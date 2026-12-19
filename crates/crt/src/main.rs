@@ -177,7 +177,7 @@ const HELP: &str =
   --list-vehicles       List vehicles. Use --vehicle-info ID for the ordered mounts.
   --list-vehicle-parts  List parts. Use --vehicle-part-info ID for tools and flags.
   --list-vehicle-groups List spawn groups. Use --vehicle-group-info ID for weights.
-  --quest-id MISSION_ID  Start a BN field assignment at its original step.
+  --quest-id MISSION_ID  Start a supported BN mission at its original step.
                    Accept at the shelter with \"a. and travel east to the site.
                    Use \"e. beside the marked animal, computer or peaceful target.
                    Talk with \"i. for contacts. Return to the giver with \"c.
@@ -2112,6 +2112,12 @@ fn report(game: &Mission) -> serde_json::Value {
             result["community_report"] = json!(game.community_report());
             if let Some(variables) = game.world.mission_variables() {
                 result["mission_variables"] = json!(variables);
+            }
+            if let Some(rewards) = game.world.mission_rewards() {
+                result["mission_rewards"] = json!(rewards);
+                result["mission_pets"] = json!(game.world.monsters().iter().filter_map(|m|
+                    Some(json!({"name": m.pet_name()?, "id": m.kind.id(), "at": m.position, "hp": m.hp}))
+                ).collect::<Vec<_>>());
             }
             result["community_recipes"] = json!(game.world.community_recipes().collect::<Vec<_>>());
         }

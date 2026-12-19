@@ -3,7 +3,7 @@
 
 mod data;
 pub(in crate::world) mod events;
-pub use events::{MissionEvents, MissionVariables};
+pub use events::{MissionEvents, MissionRewards, MissionVariables, ResidentRewards};
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -247,6 +247,7 @@ pub(super) struct Community {
     origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
+    medicine: BTreeMap<u64, String>,
     pub(super) state: State,
 }
 
@@ -283,6 +284,7 @@ impl World<'_> {
             data: data.clone(),
             origin: None,
             imported_webs: Vec::new(),
+            medicine: BTreeMap::new(),
             state: State {
                 rules: fingerprint.finish(),
                 factions,

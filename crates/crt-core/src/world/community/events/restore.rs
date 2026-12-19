@@ -61,7 +61,10 @@ impl State {
                 .context("invalid mission giver")?;
             if event.phase == Phase::Recruit {
                 ensure!(
-                    event.mission.is_empty() && event.uid.is_none() && replay.allies.insert(id),
+                    event.mission.is_empty()
+                        && event.uid.is_none()
+                        && event.pet_zone.is_none()
+                        && replay.allies.insert(id),
                     "invalid recruitment"
                 );
                 continue;
@@ -121,11 +124,13 @@ impl State {
                 }
                 Phase::Recruit => unreachable!(),
             }
-            replay.apply(id, event.phase, def)?;
+            replay.apply(event, def)?;
             n.select_quest(slot)?;
         }
         ensure!(
-            saved.variables == replay.variables && saved.allies == replay.allies,
+            saved.variables == replay.variables
+                && saved.allies == replay.allies
+                && saved.rewards == replay.rewards,
             "invalid mission variables"
         );
         for (n, expected) in self.npcs.iter().zip(actors) {

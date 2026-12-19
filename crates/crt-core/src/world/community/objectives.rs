@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuestEvidence {
+    Delivery {
+        zone: String,
+        position: Point,
+        instance: u64,
+    },
     Field {
         zone: String,
         progress: super::FieldProgress,
@@ -90,10 +95,49 @@ impl World<'_> {
         }
     }
 
+    /// The objective is an ordinary BN item. Only the source placement
+    /// is unique. Bringing an equivalent item from elsewhere is valid.
+    fn place_mission_items(&mut self) -> Result<()> {
+        if self.mission_rewards().is_none() {
+            return Ok(());
+        }
+        let jobs: Vec<_> = self
+            .npcs()
+            .filter_map(|n| {
+                let q = n.quest.as_ref()?;
+                if q.native_uid.is_some() || q.status != QuestStatus::Active || q.evidence.is_some()
+                {
+                    return None;
+                }
+                let target = self.npc_quest(n.id)?.events.rewards.delivery.as_ref()?;
+                let section = sections(&self.map).find(|s| s.map == target.map)?;
+                Some((n.id, section.translate(target.at)?, target.clone()))
+            })
+            .collect();
+        for (id, position, target) in jobs {
+            let instance = self.place_single_by_id(position, &target.item)?;
+            for extra in target.extras {
+                self.place_single_by_id(position, &extra)?;
+            }
+            let zone = self.active_zone().to_owned();
+            self.npc_mut(id)
+                .quest
+                .as_mut()
+                .expect("active quest")
+                .evidence = Some(QuestEvidence::Delivery {
+                zone,
+                position,
+                instance,
+            });
+        }
+        Ok(())
+    }
+
     /// Resolve a targeted place_npcs update once on the matching map. A
     /// naturally present resident on the same section can fill the role.
     pub(super) fn update_objectives(&mut self) -> Result<()> {
         self.setup_field()?;
+        self.place_mission_items()?;
         self.record_visits();
         let pending: Vec<_> = self
             .npcs()
@@ -250,7 +294,22 @@ impl World<'_> {
 
     pub(super) fn validate_evidence(&self, giver: &Npc, saved: &State, goal: &Goal) -> Result<()> {
         let q = giver.quest.as_ref().expect("quest");
+        let delivery = self
+            .mission_definition(&q.id)
+            .and_then(|def| def.events.rewards.delivery.as_ref())
+            .filter(|_| self.mission_rewards().is_some());
         let Some(evidence) = &q.evidence else {
+            ensure!(
+                q.status != QuestStatus::Active
+                    || !delivery.is_some_and(|t| self.visited_zones().any(|zone| {
+                        (zone == self.active_zone()
+                            || self.civilian_arrival(zone) > q.accepted_at.unwrap_or(0))
+                            && self
+                                .zone_map(zone)
+                                .is_some_and(|m| sections(m).any(|s| s.map == t.map))
+                    })),
+                "missing mission item placement"
+            );
             ensure!(
                 q.status != QuestStatus::Completed
                     || !matches!(
@@ -266,6 +325,25 @@ impl World<'_> {
             "unearned mission evidence"
         );
         match (goal, evidence) {
+            (
+                Goal::Item { item, .. },
+                QuestEvidence::Delivery {
+                    zone,
+                    position,
+                    instance,
+                },
+            ) => {
+                let t = delivery.context("unexpected mission item")?;
+                let source = self.zone_map(zone).context("unknown mission item zone")?;
+                ensure!(
+                    item == &t.item
+                        && *instance > 0
+                        && *instance <= self.items.last_id
+                        && sections(source)
+                            .any(|s| s.map == t.map && s.translate(t.at) == Some(*position)),
+                    "invalid mission item placement"
+                );
+            }
             (Goal::Assignment(task), QuestEvidence::Field { zone, progress }) => {
                 self.validate_field(giver, saved, task, zone, progress)?
             }

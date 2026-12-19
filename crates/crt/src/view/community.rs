@@ -126,7 +126,14 @@ impl View {
         let report = game.community_report()?;
         let npc = game.world.npc(report.id)?;
         let lang = self.language;
-        let detail = if let Some(recipe) = report.learned.first() {
+        let pet = report
+            .completed
+            .as_deref()
+            .filter(|_| game.world.mission_rewards().is_some())
+            .and_then(|id| game.world.mission_definition(id)?.mission_pet_name());
+        let detail = if let Some(name) = pet {
+            format!("{} {name}", lang.text("동물 동료", "Animal companion"))
+        } else if let Some(recipe) = report.learned.first() {
             format!("{} {recipe}", lang.text("학습", "Learned"))
         } else if report.input.trade() {
             format!("{} {}¢", lang.text("잔액", "Credit"), npc.balance())
@@ -251,6 +258,29 @@ impl View {
                         npc.web_speed_penalty()
                     )),
                 )
+            } else if let Some(status) = world
+                .mission_rewards()
+                .and_then(|r| r.residents.get(&npc.id))
+            {
+                if status.infection {
+                    self.paint(DANGER, line(tr("감염   속도 -80", "Infection   Speed -80")))
+                } else if status
+                    .revival_until
+                    .is_some_and(|at| at > world.elapsed_moves())
+                {
+                    self.paint(
+                        AMBER,
+                        line(tr("발효종 회복 중", "Sourdough starter recovering")),
+                    )
+                } else if !status.traits.is_empty() {
+                    line(&format!(
+                        "{} {}",
+                        tr("특성", "Traits"),
+                        status.traits.iter().cloned().collect::<Vec<_>>().join(", ")
+                    ))
+                } else {
+                    rule.clone()
+                }
             } else {
                 rule.clone()
             },
@@ -354,15 +384,24 @@ impl View {
                             def.value
                         )),
                     ));
-                    let goal = lang.mission_goal(&def.goal, q.kills, def.kills);
+                    let mut goal = lang.mission_goal(&def.goal, q.kills, def.kills);
+                    let delivery = def
+                        .mission_item_site()
+                        .filter(|_| world.mission_rewards().is_some());
+                    if let Some(map) = delivery {
+                        goal.push_str(&format!(" @ {map}"));
+                    }
                     let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
                         tr("보고 가능  ", "Report ready  ")
-                    } else if matches!(
-                        def.goal,
-                        Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
-                    ) && session.mission.campaign.as_ref().is_some_and(|c| {
-                        c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
-                    }) {
+                    } else if (delivery.is_some()
+                        || matches!(
+                            def.goal,
+                            Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
+                        ))
+                        && session.mission.campaign.as_ref().is_some_and(|c| {
+                            c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
+                        })
+                    {
                         tr("동쪽  ", "East  ")
                     } else {
                         ""

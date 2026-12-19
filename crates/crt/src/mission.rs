@@ -632,6 +632,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::MissionEvents {
                     game.world.enable_mission_events(self.bn_import)?;
                 }
+                if self.campaign_rules >= CampaignRules::MissionRewards {
+                    game.world.enable_mission_rewards()?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

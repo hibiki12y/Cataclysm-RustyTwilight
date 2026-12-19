@@ -259,3 +259,46 @@ fn field_assignment_resumes_before_accepting_and_after_receiving_the_drive() {
         crt.reject(invalid);
     }
 }
+
+/// The accepted inhaler job and the cured resident must survive between
+/// processes. A second report cannot consume another item or pay again.
+#[test]
+fn mission_rewards_cure_the_opener_once_and_resume_the_paid_report() {
+    let crt = Sandbox::new("");
+    let mission = "MISSION_GET_INHALER";
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        mission,
+        "--shelter-item",
+        "inhaler",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    let patient = &start["mission_rewards"]["residents"]["1"];
+    assert_eq!(patient["traits"][0], "ASTHMA");
+    assert_eq!(patient["investigate_noises"], false);
+    let report = crt.replay(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
+    assert_eq!(report["community_report"]["completed"], mission);
+    assert_eq!(
+        report["mission_rewards"]["residents"]["1"]["investigate_noises"],
+        true
+    );
+    assert_eq!(report["npcs"][0]["credit"], 150000);
+    assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let paid_slot = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), paid_slot);
+    assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
+    crt.reject(&[
+        "--campaign",
+        "--quest-id",
+        mission,
+        "--quest-giver",
+        "isherwood_carlos",
+        "--replay",
+        "",
+    ]);
+}

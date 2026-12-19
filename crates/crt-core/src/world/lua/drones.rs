@@ -26,6 +26,7 @@ impl<'a> World<'a> {
             native: None,
             held: Vec::new(),
             summon: None,
+            mission_pet: None,
             spell_effects: vec![],
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),
@@ -142,7 +143,10 @@ impl<'a> World<'a> {
                 .expect("approved remote")
                 .record_drone(&zone, birth)?;
             next.lua_actor_event(crate::mods::Event::Monster(DRONE, false))?;
-            next.zombies.push(actor);
+            let index = next
+                .zombies
+                .partition_point(|m| m.spawn_index < actor.spawn_index);
+            next.zombies.insert(index, actor);
         }
         next.running = false;
         next.reset_aim();

@@ -289,15 +289,33 @@ impl<'a> World<'a> {
     }
     pub fn mutations(&self) -> impl Iterator<Item = &'a Mutation> + Clone + '_ {
         let data = self.map.catalog();
-        self.mutations
-            .iter()
-            .flat_map(|s| &s.active)
+        let rewards = self.mission_rewards();
+        let active = self.mutations.iter().flat_map(|s| &s.active);
+        let added = rewards
+            .into_iter()
+            .flat_map(|r| &r.player_traits)
+            .filter(|(id, granted)| {
+                **granted
+                    && !self
+                        .mutations
+                        .as_ref()
+                        .is_some_and(|s| s.active.contains(*id))
+            })
+            .map(|(id, _)| id);
+        active
+            .chain(added)
+            .filter(|id| self.has_mutation(id))
             .filter_map(|id| data.mutation(id))
     }
     pub fn has_mutation(&self, id: &str) -> bool {
-        self.mutations
-            .as_ref()
-            .is_some_and(|s| s.active.contains(id))
+        self.mission_rewards()
+            .and_then(|r| r.player_traits.get(id))
+            .copied()
+            .unwrap_or_else(|| {
+                self.mutations
+                    .as_ref()
+                    .is_some_and(|s| s.active.contains(id))
+            })
     }
     pub fn mutation_effects(&self) -> MutationEffects {
         #[cfg(feature = "lua")]

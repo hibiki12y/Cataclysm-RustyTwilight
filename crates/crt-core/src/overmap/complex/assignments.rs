@@ -83,6 +83,53 @@ fn place_actor(world: &mut World<'_>, at: Point, from: Point, id: &str) -> Resul
 }
 
 impl<'a> Building<'a> {
+    /// Keep the actual item tile, including storage such as the bakery
+    /// refrigerator. Only carve access if the west wall seals that room.
+    pub fn mission_item_section(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        quest: &MissionDefinition,
+        seed: u64,
+    ) -> Result<Self> {
+        let id = quest
+            .mission_item_site()
+            .context("missing item destination")?;
+        let mut generated = maps.build_start(data, id, seed)?;
+        let section = generated
+            .map
+            .section
+            .clone()
+            .context("missing mission footprint")?;
+        let at = section
+            .translate(quest.mission_item_anchor().context("missing item anchor")?)
+            .context("invalid mission item location")?;
+        let entry = entrance(&mut generated.map, at, false)?;
+        let initial = World::from_sector(generated, seed)?;
+        let gates = {
+            let connected = initial.map().connected_to(entry);
+            ensure!(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| at.neighbor(d))
+                    .any(&connected),
+                "mission item is unreachable"
+            );
+            SIDES.map(|dir| gate(&initial, dir, &connected))
+        };
+        ensure!(gates[3].is_some(), "no western entrance to {id}");
+        let ground = Floor {
+            initial,
+            sections: vec![section],
+            offset: [0, 0],
+        };
+        Ok(Self {
+            id: id.into(),
+            seed,
+            floors: BTreeMap::from([(0, ground)]),
+            gates,
+        })
+    }
+
     /// A field assignment uses a real section or regional terrain. Roll the
     /// objective pack separately from ordinary spawns, retaining their slots.
     pub fn assignment(

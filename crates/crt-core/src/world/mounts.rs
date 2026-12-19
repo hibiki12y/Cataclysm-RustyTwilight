@@ -71,6 +71,13 @@ fn cargo(data: &Catalog, items: &[StartingItem]) -> u64 {
 impl Monster<'_> {
     fn pet(&self) -> Option<Pet> {
         self.definition.filter(|def| def.animal_mount())?;
+        if self.mission_pet.is_some() {
+            // BN's animal gift does not equip the tack from an earlier job.
+            return Some(Pet {
+                saddled: false,
+                rider: false,
+            });
+        }
         self.native.as_ref()?.pet
     }
 
@@ -235,7 +242,10 @@ impl<'a> World<'a> {
 
     fn riding_weight(&self, m: &Monster) -> u64 {
         let (_, cm) = self.rider_size();
-        let gear = &m.native.as_ref().expect("native pet").items;
+        let gear = m
+            .native
+            .as_ref()
+            .map_or(&[][..], |native| native.items.as_slice());
         let body = if self.has_mutation("DEBUG_WEIGHTLESSNESS") {
             0
         } else {
@@ -266,7 +276,7 @@ impl<'a> World<'a> {
         let Some(cell) = self.map.at(p) else {
             return false;
         };
-        let def = m.definition.expect("native pet");
+        let def = m.definition.expect("mountable animal");
         m.disabled_until() <= self.elapsed_moves
             && m.riding_speed(self.map.catalog()) > 0
             && !self.deep(p)
@@ -309,7 +319,7 @@ impl<'a> World<'a> {
             .context("no adjacent animal")?;
         let m = &self.zombies[i];
         let pet = m.pet().context("not a tame riding animal")?;
-        let def = m.definition.expect("native pet");
+        let def = m.definition.expect("mountable animal");
         ensure!(
             self.skill("survival") >= if pet.saddled { 1 } else { 4 },
             "insufficient survival skill"

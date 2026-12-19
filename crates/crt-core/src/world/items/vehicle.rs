@@ -36,6 +36,21 @@ impl World<'_> {
         self.items.cargo.insert(id, batch);
         Ok(())
     }
+    /// Reuse ordinary consumption to clear charges and provenance belonging
+    /// to medicine the BN assignment explicitly removes from its giver.
+    pub(in crate::world) fn discard_stored_medicine(&mut self, id: u64) -> Result<()> {
+        let item = self.cargo_item(id).context("missing mission medicine")?;
+        ensure!(
+            matches!(self.item_id(item.kind), "inhaler" | "antibiotics"),
+            "unexpected medicine"
+        );
+        let zone = self.active_zone().to_owned();
+        self.drop_stored_items(&zone, self.player, std::iter::once(id));
+        for _ in 0..item.count {
+            self.items.consume_one(id);
+        }
+        Ok(())
+    }
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);

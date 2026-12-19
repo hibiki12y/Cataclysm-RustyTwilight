@@ -14,6 +14,7 @@ impl World<'_> {
         let community = self.community.as_ref().expect("enabled");
         let data = &community.data;
         saved.validate_rescues()?;
+        let expected_gear = |n: &super::Npc| saved.expected_gear(n, &community.medicine);
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.
         ensure!(
@@ -25,7 +26,7 @@ impl World<'_> {
                         && saved.native_contact == n.native_contact
                         && saved.debt <= n.debt
                         && if saved.alive() {
-                            saved.gear == n.gear
+                            saved.gear == expected_gear(n)
                         } else {
                             saved.gear.is_none()
                         }
@@ -58,7 +59,7 @@ impl World<'_> {
             ensure!(
                 n.id as usize == i + 1
                     && template.name == n.name
-                    && n.faction == template.faction
+                    && n.faction == saved.expected_faction(n.id, &template.faction)
                     && n.hostile
                         == (template.hostile
                             || data.factions()[&n.faction].hostile

@@ -19,6 +19,7 @@ impl<'a> Mission<'a> {
     ) -> Result<()> {
         let rules = data.community_catalog()?;
         let campaign = self.campaign.as_mut().context("missing campaign")?;
+        let reward_rules = campaign.rules >= super::CampaignRules::MissionRewards;
         let selected = quest_id.or_else(|| {
             if campaign.rules < super::CampaignRules::Objectives {
                 return None;
@@ -33,7 +34,11 @@ impl<'a> Mission<'a> {
                 campaign.building.is_none(),
                 "field assignment needs its own site"
             );
-            let (r, g) = rules.with_assignment(id, quest_giver)?;
+            let (r, g) = if campaign.rules >= super::CampaignRules::MissionRewards {
+                rules.with_mission(id, quest_giver)?
+            } else {
+                rules.with_assignment(id, quest_giver)?
+            };
             campaign.quest_id = Some(id.into());
             (r, Some(g))
         } else {
@@ -70,6 +75,17 @@ impl<'a> Mission<'a> {
                 let mut seen = std::collections::BTreeSet::new();
                 let mut current = Some(quest);
                 while let Some(q) = current.filter(|q| seen.insert(q.id.as_str())) {
+                    if reward_rules && q.mission_item_site().is_some() {
+                        let section = std::sync::Arc::new(Building::mission_item_section(
+                            data,
+                            campaign.maps,
+                            q,
+                            seed,
+                        )?);
+                        campaign.quest_site = Some(section.clone());
+                        campaign.field_route.insert(Building::REGION, section);
+                        break;
+                    }
                     match &q.goal {
                         Goal::Assignment(_) => {
                             use crt_core::overmap::RegionCoord;
@@ -110,6 +126,19 @@ impl<'a> Mission<'a> {
                                             x += 1;
                                         }
                                     }
+                                }
+                                if reward_rules && step.mission_item_site().is_some() {
+                                    ensure!(x <= 16, "too many mission sites");
+                                    let area = Building::mission_item_section(
+                                        data,
+                                        campaign.maps,
+                                        step,
+                                        seed,
+                                    )?;
+                                    campaign
+                                        .field_route
+                                        .insert(RegionCoord::new(x, 0), std::sync::Arc::new(area));
+                                    x += 1;
                                 }
                                 next = step
                                     .followup
@@ -173,7 +202,12 @@ impl<'a> Mission<'a> {
             world.spawn_npc(resident, square)?;
             // The valley uses a hand-built river palette and has no BN
             // harvest groups. Put the physical quest supplies on its shore.
-            if resident == RESIDENT && data.item_kind("cattail_stalk").is_some() {
+            if resident == RESIDENT
+                && data.item_kind("cattail_stalk").is_some()
+                && (!reward_rules
+                    || rules.templates()[resident].mission.as_deref()
+                        == Some("MISSION_LEARN_ABOUT_CATTAIL_JELLY"))
+            {
                 let map = world.map();
                 let bank = (1..map.height() - 1)
                     .flat_map(|y| (1..map.width() - 1).map(move |x| Point { x, y }))

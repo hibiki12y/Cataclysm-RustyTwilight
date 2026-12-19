@@ -274,3 +274,19 @@ fn mission_events_select_the_current_dialogue_stage() {
     });
     assert_eq!(session.mission.world.elapsed_moves(), 200);
 }
+
+/// The mission panel names the actual BN bakery at both supported widths.
+#[test]
+fn mission_rewards_show_danas_map_target_in_both_languages() {
+    let mut game = neighbors(&["refugee_DanaNunez"]);
+    let world = &mut game.mission.world;
+    world.enable_mission_events(None).unwrap();
+    world.enable_mission_rewards().unwrap();
+    game.replay("\"a.\"m").unwrap();
+    screens(&game, |_, screen| {
+        assert!(
+            screen.contains("landough_calrisean ×1 @ bakery"),
+            "{screen}"
+        )
+    });
+}

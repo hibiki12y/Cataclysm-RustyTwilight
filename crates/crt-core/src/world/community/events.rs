@@ -1,7 +1,10 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
 mod definition;
+mod pets;
 mod restore;
+pub(in crate::world) use pets::{Pet, PET_SLOT};
+pub(super) mod rewards;
 use super::{
     CommunityCatalog, Duty, Goal, MissionDefinition, Npc, Objective, Quest, QuestStatus, World,
 };
@@ -9,6 +12,7 @@ use crate::{fingerprint::Fingerprint, BnSave};
 use anyhow::{bail, ensure, Context, Result};
 pub use definition::MissionEvents;
 use definition::{Change, Effect};
+pub use rewards::{MissionRewards, ResidentRewards};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +40,8 @@ pub(super) struct EventState {
     pub(super) variables: MissionVariables,
     allies: BTreeSet<u32>,
     history: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rewards: Option<MissionRewards>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -46,6 +52,8 @@ struct Step {
     uid: Option<i32>,
     mission: String,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pet_zone: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -136,7 +144,14 @@ impl MissionVariables {
 }
 
 impl EventState {
-    fn apply(&mut self, id: u32, phase: Phase, def: &MissionDefinition) -> Result<Option<Duty>> {
+    fn apply(&mut self, step: &Step, def: &MissionDefinition) -> Result<Option<Duty>> {
+        let id = step.giver;
+        let phase = step.phase;
+        ensure!(
+            step.pet_zone.is_some()
+                == (self.rewards.is_some() && def.events.rewards.pet(phase).is_some()),
+            "invalid mission animal origin"
+        );
         let script = match phase {
             Phase::Accept => &def.events.start,
             Phase::Report => &def.events.end,
@@ -171,6 +186,9 @@ impl EventState {
                 _ => {}
             }
         }
+        if let Some(rewards) = &mut self.rewards {
+            rewards.apply(step, def, &mut self.allies, &mut duty)?;
+        }
         Ok(duty)
     }
 }
@@ -198,6 +216,7 @@ impl World<'_> {
             },
             allies: BTreeSet::new(),
             history: Vec::new(),
+            rewards: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -232,6 +251,7 @@ impl World<'_> {
                     uid: None,
                     mission: String::new(),
                     phase: Phase::Recruit,
+                    pet_zone: None,
                 });
             }
         }
@@ -245,14 +265,21 @@ impl World<'_> {
         let n = &mut c.state.npcs[id as usize - 1];
         let q = n.quest.as_ref().context("missing mission")?;
         let def = &c.data.missions()[&q.id];
-        let duty = s.apply(id, phase, def)?;
-        s.history.push(Step {
+        let step = Step {
             at: self.elapsed_moves,
             giver: id,
             uid: q.native_uid,
             mission: q.id.clone(),
             phase,
-        });
+            pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
+                .then(|| n.zone.clone()),
+        };
+        let duty = s.apply(&step, def)?;
+        let physical = s.rewards.as_ref().map(|r| r.changes(&step, def));
+        s.history.push(step);
+        if let Some(changes) = physical {
+            self.apply_mission_changes(id, changes)?;
+        }
         if let Some(next) = duty {
             ensure!(
                 next == Duty::Follow || !self.is_vehicle_passenger(id),

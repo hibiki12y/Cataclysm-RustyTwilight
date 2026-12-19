@@ -55,11 +55,21 @@ impl World<'_> {
         Ok(())
     }
 
-    #[cfg(feature = "lua")]
     pub(crate) fn npc_topic(&self, id: u32) -> Result<&str> {
         self.can_talk(id)?;
         let n = self.npc(id).expect("nearby");
-        Ok(&self.community.as_ref().expect("enabled").data.templates()[&n.template].chat)
+        let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
+        let friendly = self
+            .mission_rewards()
+            .and_then(|r| r.residents.get(&id))
+            .is_some_and(|r| {
+                r.faction.as_deref() == Some("no_faction") || (r.thanked && topic != "TALK_FRIEND")
+            });
+        Ok(if friendly {
+            "TALK_STRANGER_FRIENDLY"
+        } else {
+            topic
+        })
     }
     #[cfg(feature = "lua")]
     pub fn dialogue_line(&self, topic: &str) -> Option<&str> {
@@ -72,14 +82,14 @@ impl World<'_> {
             .map(String::as_str)
     }
     pub fn talk_npc(&self, id: u32) -> Result<Conversation> {
-        self.can_talk(id)?;
+        let topic = self.npc_topic(id)?;
         let n = self.npc(id).expect("nearby");
         let data = &self.community.as_ref().expect("enabled").data;
         let template = &data.templates()[&n.template];
         let greeting = data
             .0
             .greetings
-            .get(&template.chat)
+            .get(topic)
             .unwrap_or(&data.classes()[&template.class].description)
             .clone();
         let quest = self.npc_quest(id);

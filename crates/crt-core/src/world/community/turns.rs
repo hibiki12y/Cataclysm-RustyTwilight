@@ -212,8 +212,15 @@ impl World<'_> {
             let (at, hostile, duty, strength) = (npc.position, npc.hostile, npc.duty, npc.strength);
             let (speed, might) = self.companion_bonuses(id);
             let strength = strength.saturating_add(might);
+            // BN effects.json makes the mission infection permanent with
+            // a speed penalty of 80 until the cure removes the effect.
+            let infection = self
+                .mission_rewards()
+                .and_then(|r| r.residents.get(&id))
+                .is_some_and(|r| r.infection);
             let pace = MOVES_PER_TURN
                 .saturating_add(speed)
+                .saturating_sub(if infection { 80 } else { 0 })
                 .saturating_sub(npc.needs.speed_penalty())
                 .saturating_sub(u32::from(npc.web_speed_penalty()))
                 .max(25);

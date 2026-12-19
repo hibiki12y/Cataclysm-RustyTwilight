@@ -451,3 +451,5 @@ fn mission_events_radio_report_assigns_the_real_hub_and_releases_the_escort() {
     assert!(copy.interact_npc(1, report()).is_err());
     assert_eq!(copy.mission_variables(), Some(vars));
 }
+
+mod rewards;

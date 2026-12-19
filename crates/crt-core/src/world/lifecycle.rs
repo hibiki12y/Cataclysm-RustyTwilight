@@ -100,6 +100,7 @@ impl<'a> Monster<'a> {
             spawn_index: slot,
             spell_effects: Vec::new(),
             summon: None,
+            mission_pet: None,
             position,
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),
@@ -141,6 +142,7 @@ impl Population {
             }
             let slot = actor.spawn_index;
             let (home, original, born) = migration::origin(&self.visitors, id, slot, self.arrived);
+            let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
             let age = now.saturating_sub(born) / DAY;
             if age == 0 {
                 continue;
@@ -239,7 +241,6 @@ impl World<'_> {
     pub(super) fn civilian_seed(&self) -> u64 {
         self.lifecycle.as_ref().map_or(0, |s| s.seed)
     }
-    #[cfg(feature = "lua")]
     pub(super) fn civilian_arrival(&self, id: &str) -> u64 {
         self.lifecycle
             .as_ref()
@@ -271,14 +272,18 @@ impl World<'_> {
             .zombies
             .iter()
             .rev()
-            .find(|m| m.summon.is_none())
+            .find(|m| m.summon.is_none() && m.mission_pet.is_none())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
             .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
-            .and_then(|z| z.changed.last_key_value())
+            .and_then(|z| {
+                z.changed
+                    .range(..super::community::events::PET_SLOT)
+                    .next_back()
+            })
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 

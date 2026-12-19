@@ -6,13 +6,15 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MissionEvents {
+    #[serde(skip)]
+    pub(in crate::world::community) rewards: super::rewards::Program,
     pub accepted: String,
     pub inquire: String,
     pub failure: String,
     pub(super) start: Vec<Effect>,
     pub(super) end: Vec<Effect>,
     pub(in crate::world::community) lethal_failure: bool,
-    pub(super) world_target: bool,
+    pub(in crate::world::community) world_target: bool,
     pub(super) add_mission: Option<String>,
 }
 
@@ -89,6 +91,7 @@ impl MissionEvents {
         let dialogue = &row["dialogue"];
         let start = &row["start"];
         Self {
+            rewards: super::rewards::Program::read(row),
             accepted: text(&dialogue["accepted"]).into(),
             inquire: text(&dialogue["inquire"]).into(),
             failure: text(&dialogue["failure"]).into(),

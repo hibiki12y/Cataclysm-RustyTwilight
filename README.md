@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.98.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.99.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1089,6 +1089,17 @@ cargo run --quiet --locked -- --load ride-v098.json --replay '@gd_2d'
 
 Press **@G** to break free and ride one more tile. Dismount to the south with **_2D**. The horse stays at (51,48) and you stand at (51,49). The trip takes 1.96 seconds.
 
+## Deliver an inhaler and collect the reward
+
+Press **"** to talk to the resident, then **A** and **.** to accept the job. The first command saves it there.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelter-item inhaler --replay '"a.' --save inhaler-v099.json
+cargo run --quiet --locked -- --load inhaler-v099.json --replay '"c.' --save inhaler-v099.json
+```
+
+Talk to the resident again and press **C** and **.** to hand over the inhaler. The resident resumes investigating noises and you have 150,000 cents of trading credit. You can collect this reward only once.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1580,7 +1591,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.98.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.99.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

@@ -2177,3 +2177,59 @@ fn mission_events_lethal_failure_obeys_the_native_clock() {
 
 #[path = "bn_world/mounts.rs"]
 mod mounts;
+
+/// A newly accepted medical offer consumes only the patient's own stock
+/// and the physical medicine in its gear. Reload must not replace either.
+#[test]
+fn mission_rewards_remove_the_patients_medicine_once() {
+    let files = uyen_files();
+    edit_native(&files, "master.gsav", |m| {
+        m["active_missions"][1]["type_id"] = json!("MISSION_GET_ANTIBIOTICS");
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["inv"] = json!([{"typeid":"antibiotics","charges":1},{"typeid":"antibiotics"},{"typeid":"hammer"}]);
+        o["npcs"][0]["worn"] = json!([{"typeid":"jacket_leather"}]);
+    });
+    let save = files.load().unwrap();
+    drop(files);
+    let build = || {
+        let mut w = event_start(&save);
+        w.enable_mission_rewards().unwrap();
+        w
+    };
+    let mut w = build();
+    let giver = w.npc(1).unwrap();
+    let gear = giver.gear.as_ref().unwrap();
+    let medicine = gear
+        .ids()
+        .find(|&id| w.item_id(w.cargo_item(id).unwrap().kind) == "antibiotics")
+        .unwrap();
+    let jacket = gear.worn[0];
+    assert!(giver.stock.contains_key("antibiotics"));
+    w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
+    assert!(w.cargo_item(medicine).is_none());
+    assert!(!w.npc(1).unwrap().stock.contains_key("antibiotics"));
+    assert_eq!(w.npc(1).unwrap().stock["hammer"], 1);
+    let mut resumed = build();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(resumed.interact_npc_quest(1, 1, NpcAction::Accept).is_err());
+    assert!(resumed.cargo_item(jacket).is_some());
+    assert!(resumed.cargo_item(medicine).is_none());
+    resumed
+        .interact_npc_quest(
+            1,
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+    let mut paid = build();
+    paid.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(paid.cargo_item(medicine).is_none());
+    assert!(paid.cargo_item(jacket).is_some());
+    assert!(!paid.mission_rewards().unwrap().residents[&1].infection);
+}

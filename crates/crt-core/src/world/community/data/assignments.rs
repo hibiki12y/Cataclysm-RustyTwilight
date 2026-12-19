@@ -46,27 +46,27 @@ pub enum Objective {
     Safety,
 }
 
+fn chain_issuer<'a>(id: &str, rules: &'a Rules) -> Option<&'a str> {
+    rules.templates.values().find_map(|t| {
+        let mut mission = t.mission.as_deref();
+        for _ in 0..=rules.missions.len() {
+            let current = mission?;
+            if current == id {
+                return Some(t.id.as_str());
+            }
+            mission = rules.missions.get(current)?.followup.as_deref();
+        }
+        None
+    })
+}
+
 fn issuer(id: &str, rules: &Rules) -> Option<String> {
     // The three non-chain entries come from dialogue and the opening
     // scenario. Choose the actual BN resident when one is named.
     let giver = match id {
         "MISSION_BEGGAR_2_PERMISSION" => "refugee_beggar2",
         "MISSION_FREE_MERCHANTS_HUB_DELIVERY_1" => "evac_merchant",
-        _ => rules
-            .templates
-            .values()
-            .find_map(|t| {
-                let mut mission = t.mission.as_deref();
-                for _ in 0..=rules.missions.len() {
-                    let current = mission?;
-                    if current == id {
-                        return Some(t.id.as_str());
-                    }
-                    mission = rules.missions.get(current)?.followup.as_deref();
-                }
-                None
-            })
-            .unwrap_or("NPC_evac_shelter_survivor"),
+        _ => chain_issuer(id, rules).unwrap_or("NPC_evac_shelter_survivor"),
     };
     rules
         .templates
@@ -279,6 +279,48 @@ impl CommunityCatalog {
         }
         rules.hash = rules.standard_hash;
         Self(Arc::new(rules))
+    }
+
+    /// Direct starts are limited to the actual chain owner, or an opener
+    /// explicitly permitted by the BN origins. Keep prior rewards unearned.
+    pub fn with_mission(&self, id: &str, giver: Option<&str>) -> Result<(Self, String)> {
+        let def = self.missions().get(id).context("unknown mission")?;
+        if matches!(def.goal, Goal::Assignment(_)) {
+            return self.with_assignment(id, giver);
+        }
+        ensure!(
+            def.goal != Goal::Unsupported
+                && (!def.events.world_target
+                    || def.events.rewards.delivery.is_some()
+                    || matches!(def.goal, Goal::Visit(_) | Goal::Person { .. })),
+            "mission requires an unsupported target"
+        );
+        let owner = chain_issuer(id, &self.0)
+            .or_else(|| {
+                def.events
+                    .rewards
+                    .opener
+                    .then_some("NPC_evac_shelter_survivor")
+            })
+            .context("mission requires its original issuer")?;
+        ensure!(
+            giver.map_or(true, |g| g == owner),
+            "incorrect mission giver"
+        );
+        let mut rules = self.standard().0.as_ref().clone();
+        let n = rules
+            .templates
+            .get_mut(owner)
+            .context("unknown mission giver")?;
+        ensure!(
+            !n.hostile && !rules.factions[&n.faction].hostile,
+            "hostile mission giver"
+        );
+        n.mission = Some(id.into());
+        let mut fp = Fingerprint::new();
+        fp.record(&(&rules, id, owner))?;
+        rules.hash = fp.finish();
+        Ok((Self(Arc::new(rules)), owner.into()))
     }
 
     /// Start at one named step without granting any previous step's credit.

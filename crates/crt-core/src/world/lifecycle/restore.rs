@@ -58,7 +58,11 @@ impl World<'_> {
         for actor in &mut initial.zombies {
             let slot = actor.spawn_index;
             let (home, original, born) = super::migration::origin(&z.visitors, id, slot, z.arrived);
-            ensure!(born <= now, "invalid monster origin date");
+            let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
+            ensure!(
+                (born >= z.arrived || actor.mission_pet.is_none()) && born <= now,
+                "invalid monster origin date"
+            );
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
@@ -127,7 +131,7 @@ impl World<'_> {
                     c.slot == slot
                         && c.monster == actor.kind.id()
                         && initial.map.at(c.position).is_some()
-                        && c.died_at >= z.arrived
+                        && c.died_at >= z.arrived.max(born)
                         && c.died_at <= now
                         && !def.is_some_and(|d| d.flags.contains("NO_CORPSE")),
                     "invalid corpse"
