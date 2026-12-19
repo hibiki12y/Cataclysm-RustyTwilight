@@ -30,6 +30,8 @@ pub(super) struct SitePlan {
     pub(super) factory: Option<super::convoy::FactoryPlan>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) hub: Vec<super::factory::Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dialogue: Option<super::supply::DialogueModifiers>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -65,6 +67,7 @@ impl SitePlan {
                 Some("MISSION_ROBOFAC_INTERCOM_2" | "MISSION_ROBOFAC_INTERCOM_3")
             )
             .then(|| row["end"].clone()),
+            dialogue: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),
             expedition: false,

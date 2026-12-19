@@ -5,6 +5,7 @@ use crate::{random::Random, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 const JOB: &str = "MISSION_SCIENCE_REP_1";
 const NPC: &str = "NPC_scavenger_docmission";
@@ -17,6 +18,52 @@ pub enum Approach {
     Persuade,
     Intimidate,
     Buy,
+}
+
+/// The two columns follow the BN persuasion and intimidation trials.
+/// Only the revised supply job stores this data in its rule fingerprint.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct DialogueModifiers {
+    mutations: BTreeMap<String, [i16; 2]>,
+    implants: BTreeMap<String, [i16; 2]>,
+}
+impl DialogueModifiers {
+    pub(super) fn read(data: &crate::Catalog) -> Self {
+        Self {
+            mutations: data
+                .mutations()
+                .filter(|m| m.social != [0, 0])
+                .map(|m| (m.id.clone(), m.social))
+                .collect(),
+            implants: data
+                .bionics()
+                .filter(|b| b.passive_dialogue())
+                .map(|b| (b.id.clone(), b.social))
+                .collect(),
+        }
+    }
+    fn bonus(&self, w: &World<'_>, choice: Approach) -> i32 {
+        let i = usize::from(choice == Approach::Intimidate);
+        let mutations = w.mutations().filter_map(|m| self.mutations.get(&m.id));
+        let implants = w
+            .installed_bionics()
+            .filter_map(|(b, _)| self.implants.get(&b.id));
+        mutations.chain(implants).map(|v| i32::from(v[i])).sum()
+    }
+    fn valid(&self, choice: Approach, score: i32) -> bool {
+        let (i, mut lo, mut hi) = match choice {
+            Approach::Persuade => (0, 2, 70),
+            // Two points for stimulants and four lost while drunk.
+            Approach::Intimidate => (1, -2, 57),
+            Approach::Buy => return score == 0,
+        };
+        for a in self.mutations.values().chain(self.implants.values()) {
+            let n = i32::from(a[i]);
+            lo += n.min(0);
+            hi += n.max(0);
+        }
+        (lo..=hi).contains(&score)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,7 +127,7 @@ impl Terms {
     // BN uses the same personality throughout the conversation. Base
     // mental stats are neutral in CRT. NC_SCAVENGER_DOCMISSION rolls its
     // generic speech level as 3d2 minus 3.
-    fn chance(&self, actor: Participant, choice: Approach, score: u8, opinion: Opinion) -> u8 {
+    fn chance(&self, actor: Participant, choice: Approach, score: i32, opinion: Opinion) -> u8 {
         let mut rng = Random(actor.seed ^ 0x7363_6176_656e_6765);
         let aggression = rng.below(21) as i32 - 10;
         let bravery = rng.below(14) as i32 - 3;
@@ -139,7 +186,7 @@ struct Participant {
 struct Attempt {
     at: u64,
     choice: Approach,
-    score: u8,
+    score: i32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -235,7 +282,58 @@ impl World<'_> {
         });
         Ok(())
     }
-    fn social_score(&self, choice: Approach) -> u8 {
+    fn social_score(&self, choice: Approach) -> i32 {
+        let modifiers = self
+            .mission_definition(JOB)
+            .and_then(|q| q.site.dialogue.as_ref());
+        let Some(modifiers) = modifiers else {
+            return i32::from(self.legacy_social_score(choice));
+        };
+        let base = match choice {
+            Approach::Persuade => i32::from(self.legacy_social_score(choice)),
+            Approach::Intimidate => {
+                let force = 2 * i32::from(self.spell_survivor().map_or(8, |s| s.strength));
+                let gun = self
+                    .weapon()
+                    .and_then(|w| self.item_definition(w))
+                    .is_some_and(|d| d.kind == "GUN");
+                let stim = self.needs().is_some_and(|n| n.stimulant > 20);
+                let drunk = self.native_modifier_active("drunk") || self.has_spell_effect("drunk");
+                force
+                    + 10 * i32::from(gun)
+                    + 5 * i32::from(self.threatening_weapon())
+                    + 2 * i32::from(stim)
+                    - 4 * i32::from(drunk)
+            }
+            Approach::Buy => return 0,
+        };
+        base + modifiers.bonus(self, choice)
+    }
+
+    // BN awards a single five-point bonus for any qualifying damage type.
+    // Use the equipped copy's wear and selected melee profile.
+    fn threatening_weapon(&self) -> bool {
+        use crate::DamageType;
+        let Some(item) = self.weapon() else {
+            return false;
+        };
+        let Some(def) = self.item_definition(item) else {
+            return false;
+        };
+        let level = self
+            .weapon_instance()
+            .and_then(|id| self.weapon_condition(id))
+            .map_or(0, |w| w.level);
+        if let Some(a) = self.preview_weapon_attack(item) {
+            a.bash(def, level) >= 12
+                || a.amount(DamageType::Cut, level) >= 12
+                || a.amount(DamageType::Stab, level) >= 12
+        } else {
+            def.bashing_at_level(level) >= 12 || def.cutting_at_level(level) >= 12
+        }
+    }
+
+    fn legacy_social_score(&self, choice: Approach) -> u8 {
         match choice {
             Approach::Persuade => {
                 self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence))
@@ -356,6 +454,9 @@ impl World<'_> {
             return Ok(());
         };
         let terms = terms.context("unexpected supply drop")?;
+        let modifiers = self
+            .mission_definition(JOB)
+            .and_then(|q| q.site.dialogue.as_ref());
         let npc = state
             .npcs
             .iter()
@@ -384,11 +485,14 @@ impl World<'_> {
                 !acquired
                     && a.at >= earliest
                     && a.at < self.elapsed_moves
-                    && match a.choice {
-                        Approach::Buy => a.score == 0,
-                        Approach::Persuade => (2..=70).contains(&a.score),
-                        Approach::Intimidate => (2..=55).contains(&a.score),
-                    },
+                    && modifiers.map_or_else(
+                        || match a.choice {
+                            Approach::Buy => a.score == 0,
+                            Approach::Persuade => (2..=70).contains(&a.score),
+                            Approach::Intimidate => (2..=55).contains(&a.score),
+                        },
+                        |m| m.valid(a.choice, a.score)
+                    ),
                 "invalid negotiation"
             );
             earliest = a.at + 1;

@@ -136,8 +136,9 @@ pub enum CampaignRules {
     RobofacConvoy,
     Photonics,
     Anomaly,
-    #[default]
     GunWear,
+    #[default]
+    DialogueModifiers,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

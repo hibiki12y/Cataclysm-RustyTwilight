@@ -320,7 +320,11 @@ impl Start<'_> {
                                     return false;
                                 }
                                 data.bionic(id).is_some_and(|b| {
-                                    if self.powers.surgery_kit {
+                                    if self.campaign_rules >= CampaignRules::DialogueModifiers
+                                        && b.passive_dialogue()
+                                    {
+                                        true
+                                    } else if self.powers.surgery_kit {
                                         data.surgical_bionic(b)
                                     } else {
                                         b.supported()

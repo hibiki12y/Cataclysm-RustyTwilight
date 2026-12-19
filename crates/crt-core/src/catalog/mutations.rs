@@ -57,6 +57,9 @@ pub(crate) struct CutRange {
 pub struct Mutation {
     #[serde(skip)]
     pub(crate) natural: NaturalAttack,
+    // Only the revised dialogue rules fingerprint these two modifiers.
+    #[serde(skip)]
+    pub(crate) social: [i16; 2],
     pub id: String,
     // Older mutation fingerprints predate clothing sizing. The workshop
     // hashes the resolved body sizes only when this rule is enabled.
@@ -238,6 +241,11 @@ pub(super) fn resolve(
         }
         let mut branch: Mutation = serde_json::from_value(row.clone())?;
         branch.read_extras(&row)?;
+        for (i, key) in ["persuade", "intimidate"].into_iter().enumerate() {
+            if let Some(v) = row["social_modifiers"].get(key) {
+                branch.social[i] = serde_json::from_value(v.clone())?;
+            }
+        }
         let food_enchantments = &row["mut_enchantments"];
         branch.food_poison_immune =
             super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");

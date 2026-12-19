@@ -41,7 +41,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::Anomaly {
+            if campaign.rules >= super::CampaignRules::DialogueModifiers {
+                rules.with_dialogue_modifiers(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::Anomaly {
                 rules.with_anomaly(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::Photonics {
                 rules.with_photonics(id, quest_giver, data, campaign.maps, initial_seed)?

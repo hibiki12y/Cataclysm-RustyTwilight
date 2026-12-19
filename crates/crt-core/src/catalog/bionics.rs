@@ -82,9 +82,16 @@ pub struct Bionic {
     #[serde(skip)]
     pub(crate) food_poison_immune: bool,
     #[serde(skip)]
+    pub(crate) social: [i16; 2],
+    #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
 }
 impl Bionic {
+    /// Each social enchantment currently declared by BN is passive.
+    pub fn passive_dialogue(&self) -> bool {
+        self.social != [0, 0] && !self.flags.contains("BIONIC_TOGGLED")
+    }
+
     pub fn generator(&self) -> bool {
         matches!(
             self.id.as_str(),
@@ -221,6 +228,14 @@ impl Implants {
                 .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
             for v in e["values"].as_array().into_iter().flatten() {
                 match (active, v["value"].as_str()) {
+                    (false, Some(key @ ("PERSUADE" | "INTIMIDATE")))
+                        if e.get("conditions").is_none() && v.get("add").is_some() =>
+                    {
+                        let i = usize::from(key == "INTIMIDATE");
+                        b.social[i] = b.social[i]
+                            .checked_add(serde_json::from_value(v["add"].clone())?)
+                            .context("invalid social enchantment")?;
+                    }
                     (true, Some("STRENGTH")) => {
                         b.active_strength = serde_json::from_value(v["add"].clone())?
                     }

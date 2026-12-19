@@ -175,3 +175,140 @@ fn supply_drop_preserves_the_original_issuer() {
         .with_supply_drop(JOB, Some("evac_merchant"), &d.data, &d.maps, 42)
         .is_err());
 }
+
+fn conversation(
+    revised: bool,
+    prepare: impl FnOnce(&mut World<'static>),
+) -> (World<'static>, World<'static>, Building<'static>, u32) {
+    let d = data();
+    let book = d.data.community_catalog().unwrap();
+    let (rules, _) = if revised {
+        book.with_dialogue_modifiers(JOB, None, &d.data, &d.maps, 1)
+    } else {
+        book.with_supply_drop(JOB, None, &d.data, &d.maps, 1)
+    }
+    .unwrap();
+    let b = Building::mission_route(&d.data, &d.maps, &rules, JOB, 1)
+        .unwrap()
+        .remove(0);
+    let mut initial = base(&rules, "science_rep");
+    prepare(&mut initial);
+    initial.enable_mission_events(None).unwrap();
+    initial.enable_mission_rewards().unwrap();
+    let mut w = initial.clone();
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    w.enter_zone_at(
+        &Building::REGION.zone_id(),
+        Some(b.fresh(0).unwrap()),
+        b.gate(Direction::West).unwrap(),
+    )
+    .unwrap();
+    w.populate_residents(b.sections(0), 1).unwrap();
+    let id = w.supply_drop().unwrap().scavenger;
+    let at = w.npc(id).unwrap().position;
+    approach(&mut w, at);
+    (w, initial, b, id)
+}
+
+/// Real BN traits and a passive voice implant can produce a negative
+/// persuasion score. Keep its signed value and replay the refusal on load.
+#[test]
+fn dialogue_modifiers_traits_and_implants_have_signed_persistent_scores() {
+    let prepare = |w: &mut World<'static>| {
+        w.set_survivor(crate::Survivor::new(&data().data)).unwrap();
+        w.enable_mutations(&["SNARL", "SPIRITUAL"]).unwrap();
+        w.enable_bionics(&["bio_voice"], 0).unwrap();
+    };
+    let (old, _, _, id) = conversation(false, prepare);
+    let neutral = old.negotiation(id).unwrap();
+    let (mut w, initial, b, id) = conversation(true, prepare);
+    let choice = w.negotiation(id).unwrap();
+    assert_eq!(choice.persuade, neutral.persuade.saturating_sub(75));
+    assert_eq!(choice.intimidate, (neutral.intimidate + 40).min(100));
+    assert!(w
+        .interact_npc(id, NpcAction::Persuade)
+        .unwrap()
+        .received
+        .is_empty());
+    let w = restore(&w, &b, &initial);
+    assert!(w.supply_drop().unwrap().issued.is_none());
+    let mut altered = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let score = &mut altered["community"]["supply_drop"]["attempts"][0]["score"];
+    assert!(score.as_i64().unwrap() < 0);
+    *score = json!(-1000000);
+    assert!(initial
+        .clone()
+        .restore_snapshot(&serde_json::from_value(altered).unwrap(), |_| b.fresh(0))
+        .is_err());
+}
+
+/// The wielded copy contributes at most five points regardless of how
+/// many damage types meet the threshold. Stimulation only counts above 20.
+#[test]
+fn dialogue_modifiers_use_cut_stab_and_the_current_stimulant_threshold() {
+    let prepare = |w: &mut World<'static>| {
+        w.set_survivor(crate::Survivor::new(&data().data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+    };
+    let (plain, _, _, id) = conversation(true, prepare);
+    let before = plain.negotiation(id).unwrap();
+    for weapon in ["knife_combat", "machete", "katana"] {
+        let (mut w, _, _, id) = conversation(true, |w| {
+            prepare(w);
+            let id = w
+                .give_starting_item(data().data.item_kind(weapon).unwrap())
+                .unwrap();
+            w.wield_starting_item(id).unwrap();
+        });
+        w.needs.as_mut().unwrap().medication(0, 20);
+        assert_eq!(
+            w.negotiation(id).unwrap().intimidate,
+            before.intimidate + 5,
+            "{weapon}"
+        );
+        w.needs.as_mut().unwrap().medication(0, 8);
+        assert_eq!(w.negotiation(id).unwrap().intimidate, before.intimidate + 7);
+        assert_eq!(w.negotiation(id).unwrap().persuade, before.persuade);
+    }
+}
+
+/// Import the native effect timer, then compare the same negotiations
+/// with the former rules until the real world clock expires the penalty.
+#[test]
+fn dialogue_modifiers_drunk_penalty_expires_on_the_native_clock() {
+    let prepare = |w: &mut World<'static>| {
+        let mut save = json!({"turn":90062,"player":{
+            "name":"Traveler","abs_pos":[1,2,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "base_age":25,"profession":"graffiti_crew","scenario":"evacuee",
+            "thirst":30,"fatigue":90,"stamina":7654,"stored_calories":17500,
+            "skills":{"melee":{"level":3}},
+            "effects":{"drunk":{"12":{"eff_type":"drunk","bp":"num_bp","duration":8,"intensity":1}}}
+        }});
+        for part in crate::BodyPart::MAIN {
+            save["player"]["body"][part.id()] = json!({"hp_cur":84,"hp_max":84});
+        }
+        let source = crate::BnSave::parse(&format!("# version 30\n{save}"), &data().data).unwrap();
+        w.import_bn_save(&source).unwrap();
+    };
+    let (mut old, _, _, id) = conversation(false, prepare);
+    let (mut w, _, _, other) = conversation(true, prepare);
+    assert!(w.native_modifier_active("drunk"));
+    assert_eq!(
+        w.negotiation(other).unwrap().intimidate + 4,
+        old.negotiation(id).unwrap().intimidate
+    );
+    w.advance_time(800).unwrap();
+    old.advance_time(800).unwrap();
+    assert!(!w.native_modifier_active("drunk"));
+    assert_eq!(
+        w.negotiation(other).unwrap().intimidate,
+        old.negotiation(id).unwrap().intimidate
+    );
+}

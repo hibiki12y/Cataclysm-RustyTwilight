@@ -426,6 +426,26 @@ impl CommunityCatalog {
             })
     }
 
+    /// Bind the resolved BN mutation and implant tables to this new
+    /// negotiation. Prior saves retain their original trial thresholds.
+    pub fn with_dialogue_modifiers(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        if id != "MISSION_SCIENCE_REP_1" {
+            return self.with_anomaly(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let task = rules.missions.get_mut(id).context("missing supply job")?;
+        task.site.dialogue = Some(super::super::supply::DialogueModifiers::read(data));
+        revised.with_anomaly(id, giver, data, maps, seed)
+    }
+
     /// Direct intercom starts receive only the selected job. The tower
     /// belongs exclusively to the new campaign rules.
     pub fn with_photonics(

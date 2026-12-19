@@ -17,6 +17,9 @@ pub use surgery::{SurgeryPreview, SurgeryReport};
 #[serde(deny_unknown_fields)]
 pub(super) struct Bionics {
     rules: u64,
+    // Passive profession implants cannot be added by editing a checkpoint.
+    #[serde(skip)]
+    social: BTreeSet<String>,
     // This capability comes exclusively from the approved initial world.
     #[cfg(feature = "lua")]
     #[serde(skip)]
@@ -42,7 +45,7 @@ impl Bionics {
             &self.active,
             self.power,
             self.surgery.is_some(),
-            |b| self.test_module(b),
+            |b| self.test_module(b) || self.social.contains(&b.id),
         )?;
         Ok(())
     }
@@ -112,7 +115,8 @@ impl Bionics {
         );
         ensure!(
             active.iter().all(|id| installed.contains_key(id)
-                && data.bionic(id).is_some_and(|b| test_module(b)
+                && data.bionic(id).is_some_and(|b| (test_module(b)
+                    && b.flags.contains("BIONIC_TOGGLED"))
                     || if surgical {
                         data.surgical_switch(b)
                     } else {
@@ -211,6 +215,12 @@ impl<'a> World<'a> {
         );
         let mut state = Bionics {
             rules: self.map.catalog().bionic_hash()?,
+            social: installed
+                .iter()
+                .filter_map(|id| self.map.catalog().bionic(id))
+                .filter(|b| b.passive_dialogue())
+                .map(|b| b.id.clone())
+                .collect(),
             #[cfg(feature = "lua")]
             callback_kit: false,
             devices: (surgery.is_some() && self.map.catalog().implant_rules())
@@ -582,6 +592,7 @@ impl<'a> World<'a> {
             );
         }
         let mut next = saved.clone();
+        next.social.clone_from(&initial.social);
         #[cfg(feature = "lua")]
         {
             next.callback_kit = initial.callback_kit;
