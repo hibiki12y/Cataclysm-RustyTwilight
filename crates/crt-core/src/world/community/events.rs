@@ -231,6 +231,16 @@ impl World<'_> {
     /// Enable after populating the native floors. Existing assignments have
     /// already run their start hooks in BN and must retain the saved values.
     pub fn enable_mission_events(&mut self, save: Option<&BnSave>) -> Result<()> {
+        self.start_mission_events(save, false)
+    }
+
+    /// The reading cursor depends on additional BN dialogue and description
+    /// fields. Older saves must still validate against the earlier table.
+    pub fn enable_mission_dialogue(&mut self, save: Option<&BnSave>) -> Result<()> {
+        self.start_mission_events(save, true)
+    }
+
+    fn start_mission_events(&mut self, save: Option<&BnSave>, dialogue: bool) -> Result<()> {
         let c = self.community.as_mut().context("community disabled")?;
         ensure!(
             self.elapsed_moves == 0 && c.state.events.is_none(),
@@ -248,8 +258,19 @@ impl World<'_> {
         }
         let mut hash = Fingerprint::new();
         hash.record(&origin)?;
+        if dialogue {
+            hash.record(&c.data.0.mission_snippets)?;
+        }
         for (id, def) in c.data.missions() {
             hash.record(&(id, &def.events))?;
+            if dialogue {
+                hash.record(&(
+                    &def.description,
+                    &def.describe,
+                    &def.rejected,
+                    &def.success_lie,
+                ))?;
+            }
         }
         let mut events = EventState {
             rules: hash.finish(),

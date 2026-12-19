@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.139.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.140.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1549,6 +1549,18 @@ cargo run --quiet --locked -- --load help-v139.json --replay 'c.'
 
 두 경우 모두 흡입기를 건네고 의뢰인이 회복합니다. 무보수로 도우면 신용은 0이고 `volunteer_opinions`에 신뢰가 9 오른 것으로 나옵니다. **C**를 선택하면 150,000센트를 받습니다. 일반 보상이 있는 의뢰에서만 **U**가 나타납니다. 이미 받은 신용과 별도로 지급하는 물품은 유지합니다.
 
+## 거절한 의뢰를 다시 수락하기
+
+카를로스에게 말을 걸고 **O**로 제안을 거절한 상태를 저장합니다. **M**으로 다시 의뢰를 보고 **A**와 **.**으로 수락합니다. 모루를 건넨 뒤 다시 말을 걸고 **L**을 누르면 직전 의뢰의 답변을 읽을 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelter-item anvil --seed 42 --replay '"o' --save reply-v140.json
+cargo run --quiet --locked -- --load reply-v140.json --replay 'ma."c."l'
+cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelter-item inhaler --seed 42 --replay '"a."u."l' --save helped-v140.json
+```
+
+제안을 거절해도 시간은 지나지 않습니다. **X**로 진행 중인 의뢰를 포기하면 실패로 기록됩니다. **J/K**로 긴 답변을 스크롤하고 **M**으로 다음 의뢰를 확인하세요. 메뉴는 한국어와 영어를 지원하며 대사는 BN 데이터에 있는 언어로 나옵니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -2025,7 +2037,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.139.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.140.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

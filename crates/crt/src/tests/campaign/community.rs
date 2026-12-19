@@ -1,6 +1,7 @@
 //! Exercise real campaign input, including checkpoints midway through a task.
 
 mod giver_routes;
+mod mission_dialogue;
 mod payment;
 
 use super::*;
@@ -458,7 +459,7 @@ fn field_scrolling_keeps_a_reopenable_checkpoint() {
     assert!(s.community.field);
     let resident = s.community.selected(&s.mission.world).unwrap();
     assert_eq!(resident.id, guard);
-    let count = s.community.dialogue(&s.mission.world, resident).len();
+    let count = s.community.dialogue(&s.mission, resident).len();
     assert!(count > 1);
     let canonical = checkpoint::encode(data, &s).unwrap();
     for key in ['j', 'k'] {

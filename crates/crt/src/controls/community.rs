@@ -1,11 +1,14 @@
 //! Browse friendly survivors in talking range for free. Only a confirmed NPC
 //! action changes the world and enters the replay history.
 
+mod dialogue;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{Npc, NpcAction},
     Freshness, World,
 };
+use dialogue::Reading;
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -83,6 +86,8 @@ pub struct CommunityMenu {
     pub npc: usize,
     #[serde(skip_serializing_if = "first_quest")]
     pub quest_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reading: Option<Reading>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub field: bool,
     pub input: CommunityInput,
@@ -145,7 +150,8 @@ impl CommunityMenu {
         Self::neighbors(world).nth(self.npc)
     }
 
-    pub fn dialogue(&self, world: &World, npc: &Npc) -> Vec<String> {
+    pub fn dialogue(&self, game: &Mission, npc: &Npc) -> Vec<String> {
+        let world = &game.world;
         use CommunityInput::*;
         let mut rows = Vec::new();
         #[cfg(feature = "lua")]
@@ -161,6 +167,14 @@ impl CommunityMenu {
         if self.input == Talk {
             if let Ok(chat) = world.talk_npc(npc.id) {
                 wrap(&chat.greeting, &mut rows);
+            }
+        } else if let Some(speech) = self.speech(game, npc) {
+            wrap(speech.name, &mut rows);
+            for line in [speech.text, speech.offer, speech.advice]
+                .into_iter()
+                .flatten()
+            {
+                wrap(&world.mission_text(line), &mut rows);
             }
         } else if matches!(
             self.input,
@@ -239,11 +253,12 @@ impl CommunityMenu {
             .collect()
     }
 
-    fn len(&self, world: &World, npc: &Npc) -> usize {
+    fn len(&self, game: &Mission, npc: &Npc) -> usize {
+        let world = &game.world;
         if self.input.trade() {
             self.goods(world, npc).len()
         } else {
-            self.dialogue(world, npc).len()
+            self.dialogue(game, npc).len()
         }
     }
 
@@ -260,7 +275,7 @@ impl CommunityMenu {
             && self == hidden_cursor
             && self
                 .selected(&game.world)
-                .is_some_and(|npc| self.index < self.dialogue(&game.world, npc).len())
+                .is_some_and(|npc| self.index < self.dialogue(game, npc).len())
         {
             self.index = 0;
         }
@@ -338,7 +353,12 @@ impl CommunityMenu {
         if self.input.negotiation() && world.negotiation(npc.id).is_none() {
             return false;
         }
-        let len = self.len(world, npc);
+        if self.reading.is_some()
+            && (self.input != CommunityInput::Mission || self.speech(game, npc).is_none())
+        {
+            return false;
+        }
+        let len = self.len(game, npc);
         self.quest_index < npc.quests().count().max(1)
             && self.index < len.max(1)
             && (!self.typing || (self.input.trade() && len > 0))
@@ -472,7 +492,7 @@ impl Session<'_> {
                 w.lua_close_dialogue(id)?;
             }
         }
-        if key == '"' {
+        if key == '"' || (key == '.' && self.community.reading.is_some()) {
             self.cancel();
             return Ok(());
         }
@@ -522,15 +542,40 @@ impl Session<'_> {
                 #[cfg(feature = "lua")]
                 self.open_lua_dialogue(None)?;
             }
+            'o' | 'l' => {
+                let reading = if key == 'o' {
+                    ensure!(
+                        menu.can_decline(&self.mission, npc),
+                        "no available mission offer"
+                    );
+                    Reading::Declined
+                } else {
+                    ensure!(
+                        menu.can_read_reply(&self.mission, npc),
+                        "no recent mission reply"
+                    );
+                    Reading::Reply
+                };
+                *menu = CommunityMenu {
+                    npc: menu.npc,
+                    quest_index: menu.quest_index,
+                    input: Mission,
+                    reading: Some(reading),
+                    ..Default::default()
+                };
+            }
             'j' | 'k' => {
-                let len = menu.len(world, npc).max(1);
+                let len = menu.len(&self.mission, npc).max(1);
                 menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
                 menu.typing = false;
             }
             '0'..='9' if menu.input.trade() => {
                 let base = if menu.typing { menu.index + 1 } else { 0 };
                 let n = base * 10 + (key as usize - '0' as usize);
-                ensure!((1..=menu.len(world, npc)).contains(&n), "invalid trade row");
+                ensure!(
+                    (1..=menu.len(&self.mission, npc)).contains(&n),
+                    "invalid trade row"
+                );
                 menu.index = n - 1;
                 menu.typing = true;
             }
@@ -656,6 +701,10 @@ impl Session<'_> {
             info["mission"] = json!(selected);
             if world.can_decline_payment(npc.id, menu.quest_index) {
                 info["can_decline_payment"] = json!(true);
+            }
+            if let Some(speech) = menu.speech(&self.mission, npc) {
+                info["dialogue"] = json!(speech);
+                info["dialogue"]["rows"] = json!(menu.dialogue(&self.mission, npc).len());
             }
             if let Some(q) = npc.quests().nth(menu.quest_index).filter(|q| {
                 q.native_uid.is_some()

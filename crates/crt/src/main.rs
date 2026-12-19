@@ -162,6 +162,8 @@ const HELP: &str =
                    Auto-travel avoids known hazards and stops on new discoveries.
                    Press \" near a friendly survivor. [ and ] switch neighbors.
                    I talks, M shows the mission, A accepts, C completes, X abandons.
+                   O declines an offer without taking it. L rereads the last reply.
+                   J/K scroll. Press . to close a reply or M to review the job.
                    F follows, G guards, T settles, V forages. S sells, B buys, D donates.
                    Select a row with J/K or a number and confirm with . or Enter.
                    Press $ near a vehicle. B boards or exits, E toggles the engine,

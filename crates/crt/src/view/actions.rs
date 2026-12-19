@@ -382,6 +382,12 @@ impl Language {
                 actions
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
+            Mode::Community if game.community.reading() => vec![
+                ('m', tr("의뢰", "Mission")),
+                ('j', tr("다음 줄", "Next line")),
+                ('k', tr("이전 줄", "Previous line")),
+                ('.', tr("닫기", "Close")),
+            ],
             Mode::Community
                 if game
                     .community
@@ -432,6 +438,14 @@ impl Language {
                 {
                     options.insert(1, ('p', tr("설득", "Persuade")));
                     options.insert(2, ('h', tr("위협", "Intimidate")));
+                }
+                if let Some(npc) = game.community.selected(world) {
+                    if game.community.can_decline(mission, npc) {
+                        options.push(('o', tr("제안 거절", "Decline offer")));
+                    }
+                    if game.community.can_read_reply(mission, npc) {
+                        options.push(('l', tr("직전 응답", "Last reply")));
+                    }
                 }
                 if world.field_target().is_some() {
                     options.insert(0, ('e', tr("현장 행동", "Field action")));

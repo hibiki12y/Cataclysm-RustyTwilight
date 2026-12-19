@@ -16,6 +16,7 @@ const KINDS: &[&str] = &[
     "item_group",
     "faction",
     "talk_topic",
+    "snippet",
     "mapgen",
 ];
 
@@ -109,6 +110,15 @@ pub struct MissionDefinition {
     pub followup: Option<String>,
     /// BN missiondef.cpp reads legacy numeric deadlines in days.
     pub deadline_days: Option<[u32; 2]>,
+    // These topics enter the event fingerprint only for new campaigns.
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub describe: String,
+    #[serde(skip)]
+    pub rejected: String,
+    #[serde(skip)]
+    pub success_lie: String,
     pub offer: String,
     pub advice: String,
     pub success: String,
@@ -131,6 +141,8 @@ pub(super) struct Rules {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub native_reports: BTreeMap<i32, super::NativeReport>,
     pub greetings: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub mission_snippets: BTreeMap<String, String>,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
     pub supply_topic: Option<Value>,
@@ -276,6 +288,10 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         generic_rewards: row.get("has_generic_rewards").map_or(true, |v| v == true),
         followup: optional_text(&row["followup"]),
         deadline_days,
+        description: text(&row["description"]).to_owned(),
+        describe: text(&dialogue["describe"]).to_owned(),
+        rejected: text(&dialogue["rejected"]).to_owned(),
+        success_lie: text(&dialogue["success_lie"]).to_owned(),
         offer: text(&dialogue["offer"]).to_owned(),
         advice: text(&dialogue["advice"]).to_owned(),
         success: text(&dialogue["success"]).to_owned(),
@@ -453,12 +469,18 @@ impl CommunityCatalog {
         Self::build_layers(rows, n)
     }
     fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
-        let mut rules = Rules::default();
+        let mut rules = Rules {
+            mission_snippets: super::dialogue::snippets(&rows),
+            ..Rules::default()
+        };
         let mut groups = crate::mapgen::ItemGroups::default();
         let mut pending = BTreeMap::new();
         let mut maps = std::collections::BTreeSet::new();
         for (index, row) in rows.into_iter().enumerate() {
             let kind = text(&row["type"]);
+            if kind == "snippet" {
+                continue;
+            }
             if kind == "item_group" {
                 groups.insert(&row, false)?;
                 continue;

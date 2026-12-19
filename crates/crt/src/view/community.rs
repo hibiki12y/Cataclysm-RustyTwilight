@@ -491,13 +491,57 @@ impl View {
                 line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
             ];
             lines.extend(
-                menu.dialogue(world, npc)
+                menu.dialogue(&session.mission, npc)
                     .iter()
                     .skip(menu.index)
                     .take(usize::from(rows.saturating_sub(9)))
                     .map(|text| line(text)),
             );
             lines.extend([controls, close]);
+            return lines;
+        }
+        if let Some(speech) = menu
+            .speech(&session.mission, npc)
+            .filter(|_| menu.reading())
+        {
+            use crt_core::community::MissionTopic;
+            let stage = match speech.topic {
+                MissionTopic::Rejected => tr("제안 거절", "Offer declined"),
+                MissionTopic::Accepted => tr("의뢰 수락", "Mission accepted"),
+                MissionTopic::Success => tr("보고 완료", "Mission reported"),
+                MissionTopic::Failure => tr("의뢰 실패", "Mission failed"),
+                _ => unreachable!("only replies can be read here"),
+            };
+            let mut lines = vec![
+                title,
+                self.paint(MINT, line(&format!("{stage}   {}", npc.name))),
+                rule,
+            ];
+            let dialogue = menu.dialogue(&session.mission, npc);
+            lines.extend(
+                dialogue
+                    .iter()
+                    .skip(menu.index)
+                    .take(usize::from(rows.saturating_sub(11)))
+                    .map(|text| line(text)),
+            );
+            if let Some(next) = speech.next.and_then(|id| world.mission_definition(id)) {
+                lines.push(self.paint(
+                    AMBER,
+                    line(&format!(
+                        "{}   {}",
+                        tr("M 후속 의뢰", "M next mission"),
+                        next.name
+                    )),
+                ));
+            }
+            lines.push(line(&format!(
+                "J/K {}/{}   {}",
+                menu.index + 1,
+                dialogue.len().max(1),
+                tr("M 의뢰   . 닫기", "M mission   . close")
+            )));
+            lines.push(close);
             return lines;
         }
         let rep = world.reputation(&npc.faction).expect("known faction");
@@ -831,7 +875,7 @@ impl View {
                     )));
                 }
             }
-            let dialogue = menu.dialogue(world, npc);
+            let dialogue = menu.dialogue(&session.mission, npc);
             let prompt = if menu.input == Talk && world.quest_contact(npc.id) {
                 use crt_core::community::VaultTopic;
                 Some(match world.vault_topic(npc.id) {
@@ -893,8 +937,20 @@ impl View {
                 )),
             ));
         }
+        let mut shortcuts = Vec::new();
+        if menu.can_decline(&session.mission, npc) {
+            shortcuts.push(tr("O 제안 거절", "O decline offer"));
+        }
+        if menu.can_read_reply(&session.mission, npc) {
+            shortcuts.push(tr("L 직전 응답", "L last reply"));
+        }
+        let divider = if shortcuts.is_empty() {
+            rule
+        } else {
+            self.paint(MINT, line(&shortcuts.join("   ")))
+        };
         lines.extend([
-            rule,
+            divider,
             line(tr(
                 "I 대화   M 의뢰   A 수락   C 완료   X 포기",
                 "I talk   M job   A accept   C finish   X abandon",

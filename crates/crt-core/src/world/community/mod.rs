@@ -5,6 +5,8 @@ mod chains;
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
+mod dialogue;
+pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
 pub use events::{
     MissionEvents, MissionRewards, MissionVariables, ResidentRewards, VolunteerOpinion,

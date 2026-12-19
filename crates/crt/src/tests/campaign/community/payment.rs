@@ -126,3 +126,48 @@ fn mission_payment_rejects_legacy_and_scripted_reports() {
         );
     }
 }
+
+/// Resume on the unpaid choice and read the giver's original response.
+/// Opening the reply again must not charge time or apply the favor twice.
+#[test]
+fn mission_payment_shows_the_original_reply_after_waiving_credit() {
+    const ID: &str = "MISSION_GET_INHALER";
+    let mut run = job(CampaignRules::MissionDialogue, ID, "inhaler");
+    run.replay("\"a.\"u").unwrap();
+    let info = run.community_info();
+    assert_eq!(info["can_decline_payment"], true);
+    assert_eq!(info["dialogue"]["topic"], "inquire");
+    assert_eq!(info["dialogue"]["text"], "Find any inhaler yet?");
+    let mut run = resume(&run);
+    for language in [Language::Ko, Language::En] {
+        check_panel(
+            &run,
+            language,
+            language.text("포기할 신용 150000¢", "Waive 150000¢"),
+        );
+    }
+    run.key('.').unwrap();
+    let moves = run.mission.world.elapsed_moves();
+    let opinion = run.mission.world.volunteer_opinions().unwrap()[&1];
+    assert_eq!(opinion.waived_credit, 150_000);
+    run.replay("\"l").unwrap();
+    let run = resume(&run);
+    let info = run.community_info();
+    assert_eq!(info["dialogue"]["mission"], ID);
+    assert_eq!(info["dialogue"]["topic"], "success");
+    assert_eq!(
+        info["dialogue"]["text"],
+        "Oh thank god!  I'll be right as rain in no time."
+    );
+    for language in [Language::Ko, Language::En] {
+        check_panel(&run, language, "Oh thank god!");
+    }
+    assert_eq!(
+        run.mission.community_report().unwrap().input,
+        CommunityInput::Volunteer
+    );
+    let w = &run.mission.world;
+    assert_eq!(w.elapsed_moves(), moves);
+    assert_eq!(w.npc(1).unwrap().credit, 0);
+    assert_eq!(w.volunteer_opinions().unwrap()[&1], opinion);
+}

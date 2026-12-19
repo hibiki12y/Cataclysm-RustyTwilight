@@ -659,7 +659,9 @@ impl Start<'_> {
                 } else {
                     game.start_community(data, self.quest_giver, self.quest_id)?;
                 }
-                if self.campaign_rules >= CampaignRules::MissionEvents {
+                if self.campaign_rules >= CampaignRules::MissionDialogue {
+                    game.world.enable_mission_dialogue(self.bn_import)?;
+                } else if self.campaign_rules >= CampaignRules::MissionEvents {
                     game.world.enable_mission_events(self.bn_import)?;
                 }
                 if self.campaign_rules >= CampaignRules::MissionRewards {

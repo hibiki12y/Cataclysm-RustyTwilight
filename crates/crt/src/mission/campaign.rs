@@ -152,8 +152,9 @@ pub enum CampaignRules {
     NativeBoarding,
     GiverRoutes,
     NativeProvision,
-    #[default]
     MissionPayment,
+    #[default]
+    MissionDialogue,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
