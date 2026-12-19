@@ -391,6 +391,11 @@ impl World<'_> {
             anyhow::bail!("environment disabled")
         };
         e.here.add(index(&self.map, p), kind, intensity);
+        if kind == FieldKind::Web {
+            if let Some(id) = self.npc_at(p).map(|n| n.id) {
+                self.enter_resident_web(id);
+            }
+        }
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -403,6 +408,9 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("checked in preview");
         for (p, intensity) in cells {
             e.here.add(index(&self.map, p), kind, intensity);
+        }
+        if kind == FieldKind::Web {
+            self.resolve_resident_webs();
         }
         self.invalidate_visibility();
         self.observe();

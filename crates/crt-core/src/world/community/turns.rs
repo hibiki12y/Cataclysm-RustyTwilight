@@ -34,6 +34,7 @@ impl World<'_> {
     pub(in crate::world) fn yield_square(&mut self, target: Point) {
         if let Some(id) = self.npc_at(target).map(|n| n.id) {
             self.npc_mut(id).position = self.player;
+            self.enter_resident_web(id);
         }
     }
 
@@ -119,12 +120,13 @@ impl World<'_> {
         let followers: Vec<_> = self
             .npcs()
             .filter(|n| n.alive() && n.zone == old && n.duty == Duty::Follow)
-            .map(|n| (n.id, n.position))
+            .map(|n| (n.id, n.position, n.webbed))
             .collect();
-        for (id, at) in followers {
-            let landing = (self.boarded_vehicle().is_none() && distance(at, departure) <= 2)
-                .then(|| self.near_free(self.player, 1))
-                .flatten();
+        for (id, at, webbed) in followers {
+            let landing =
+                (webbed == 0 && self.boarded_vehicle().is_none() && distance(at, departure) <= 2)
+                    .then(|| self.near_free(self.player, 1))
+                    .flatten();
             if let Some(point) = landing {
                 let zone = self.active_zone().to_owned();
                 let n = self.npc_mut(id);
@@ -200,6 +202,7 @@ impl World<'_> {
             let pace = MOVES_PER_TURN
                 .saturating_add(speed)
                 .saturating_sub(npc.needs.speed_penalty())
+                .saturating_sub(u32::from(npc.web_speed_penalty()))
                 .max(25);
             let moves = npc.moves.saturating_add(pace).min(5_000_000);
             self.npc_mut(id).moves = moves;
@@ -264,6 +267,16 @@ impl World<'_> {
     }
 
     fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+        // npc::move_to pays for the attempt even on success. An idle NPC
+        // does not call Character::wait_effects, and adjacent melee bypasses
+        // move_to entirely.
+        let npc = self.npc(id).expect("walker");
+        if npc.webbed > 0 {
+            let strength = npc.strength.saturating_add(self.companion_bonuses(id).1);
+            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            self.struggle_resident_web(id, strength);
+            return;
+        }
         if step == self.player
             || self.npc_at(step).is_some()
             || self.zombies.iter().any(|z| z.position == step)
@@ -280,6 +293,7 @@ impl World<'_> {
             if n.moves >= cost {
                 n.moves -= cost;
                 n.position = step;
+                self.enter_resident_web(id);
             }
         } else if self.map.change_door(step, true) {
             self.refresh_senses();

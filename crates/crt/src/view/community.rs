@@ -238,7 +238,20 @@ impl View {
                 "{}   {}   {},{}",
                 npc.faction, npc.template, npc.position.x, npc.position.y
             )),
-            rule.clone(),
+            if npc.webbed > 0 {
+                self.paint(
+                    DANGER,
+                    line(&format!(
+                        "{} ×{}   {} -{}",
+                        tr("거미줄 얽힘", "Webbed"),
+                        npc.webbed,
+                        tr("속도", "Speed"),
+                        npc.web_speed_penalty()
+                    )),
+                )
+            } else {
+                rule.clone()
+            },
         ];
         if let Some(gear) = &npc.gear {
             let arm = gear

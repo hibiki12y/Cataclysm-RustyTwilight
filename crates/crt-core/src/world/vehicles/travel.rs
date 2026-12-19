@@ -252,6 +252,7 @@ impl World<'_> {
         self.move_passengers(&next);
         self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
         self.tear_web(arrival);
+        self.tear_passenger_webs(&next);
         if let Some((name, seed)) = population {
             // Visiting on foot and driving in use the same seed and
             // resolve resident positions before parked vehicles.

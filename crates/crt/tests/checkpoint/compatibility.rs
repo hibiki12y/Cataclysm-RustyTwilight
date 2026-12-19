@@ -2012,3 +2012,53 @@ fn imported_effects_resume_and_restart_after_removing_the_world() {
         }
     }
 }
+
+/// Import an entangled follower and an immune guard. Remove the BN world
+/// after a failed roll, then compare the next two turns with a single replay.
+#[test]
+fn resident_webs_resume_after_a_failed_move_without_the_native_world() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("webs");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "webs/source.sav";
+    write_survivor(&crt, path);
+    let mut region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[
+        {"id":2,"abs_pos":[-23,60,1],"name":"Neighbor","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+        "attitude":3,"str_max":8,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+        "body":{"torso":{"hp_cur":83,"hp_max":87}},
+        "effects":{"webbed":{"12":{"bp":12,"eff_type":"webbed","duration":1,"intensity":3}}}},
+        {"id":3,"abs_pos":[-22,62,1],"name":"Walker","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+        "attitude":1,"str_max":8,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+        "body":{"torso":{"hp_cur":83,"hp_max":87}},"mutations":{"WEB_WALKER":{}}}
+    ]});
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],
+        "fields":[2,2,["fd_web",3,0]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let write_region =
+        |data: &Value| fs::write(dir.join("o.-1.0"), format!("# version 30\n{data}")).unwrap();
+    write_region(&region);
+    let args = ["--seed", "2", "--import-bn-world", path, "--replay"];
+    let direct = crt.replay(&[&args[..], &["...."]].concat());
+    let failed = crt.replay(&[&args[..], &["..", "--save", SAVE]].concat());
+    let npc = &failed["npcs"][0];
+    assert_eq!(npc["position"], json!({"x":49,"y":60}));
+    assert_eq!(npc["webbed"], 3);
+    assert_eq!(npc["moves"], 40);
+    assert_eq!(failed["npcs"][1]["web_walker"], true);
+    assert!(failed["npcs"][1].get("webbed").is_none());
+    let slot: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    let fields = &slot["game"]["state"]["world"]["environment"]["here"];
+    assert_eq!(fields["7490"]["fd_web"]["intensity"], 3);
+    region["npcs"][0]["effects"]["webbed"]["12"]["intensity"] = json!(4);
+    write_region(&region);
+    crt.reject(&[&args[..], &[""]].concat());
+    fs::remove_dir_all(&dir).unwrap();
+    let free = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(free["npcs"][0]["position"], npc["position"]);
+    assert!(free["npcs"][0].get("webbed").is_none());
+    assert_eq!(free["npcs"][0]["moves"], 10);
+    let stepped = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(stepped["npcs"][0]["position"]["x"], 50);
+    assert_eq!(stepped, direct);
+    assert_eq!(stepped, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

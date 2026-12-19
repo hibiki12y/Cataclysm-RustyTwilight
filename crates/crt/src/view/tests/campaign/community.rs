@@ -216,3 +216,34 @@ fn field_assignment_displays_the_original_hunt_and_eastern_site() {
     });
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
+
+/// Inspect two neighbors in the regular talk menu. Only the trapped one
+/// shows a web and its speed penalty, including on the smaller terminal.
+#[test]
+fn resident_webs_are_visible_only_on_the_selected_neighbor() {
+    use crt_core::{Calendar, FieldKind};
+    let mut game = neighbors(&["survivor_camper", "NPC_evac_shelter_survivor"]);
+    let w = &mut game.mission.world;
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_resident_webs().unwrap();
+    w.add_field(w.npc(1).unwrap().position, FieldKind::Web, 3)
+        .unwrap();
+    game.key('"').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains("survivor_camper"), "{screen}");
+        assert!(
+            screen.contains(lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30")),
+            "{screen}"
+        );
+    });
+    game.key(']').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains("2/2"), "{screen}");
+        assert!(!screen.contains(lang.text("거미줄", "Webbed")), "{screen}");
+    });
+}

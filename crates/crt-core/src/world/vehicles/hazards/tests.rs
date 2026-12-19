@@ -614,3 +614,56 @@ fn only_moving_riders_tear_webs() {
     assert_eq!(w.field_at(end, Web), 0);
     assert_eq!(w.webbed(), 0);
 }
+
+/// A trapped recruit stays on foot. A seated passenger leaves stationary
+/// silk intact, tears it along each drive step and can be caught on exit.
+#[test]
+fn resident_webs_distinguish_passengers_from_followers_on_foot() {
+    use crate::FieldKind::Web;
+    let mut initial = plain(32, p(10, 8), &[]);
+    enable(&mut initial, 42, true);
+    people(&mut initial);
+    initial.enable_environment(Calendar::default(), 2).unwrap();
+    initial.enable_thermoregulation().unwrap();
+    initial.enable_hazard_fields().unwrap();
+    initial.enable_web_fields().unwrap();
+    initial.enable_resident_webs().unwrap();
+    let mut w = initial.clone();
+    w.spawn_vehicle("car", p(10, 10), East, 50).unwrap();
+    let rider = w.spawn_npc("friend", p(9, 8)).unwrap();
+    w.interact_npc(rider, NpcAction::Follow).unwrap();
+    let mut trapped = w.clone();
+    trapped.add_field(p(9, 8), Web, 3).unwrap();
+    trapped.vehicle_action(1, Board).unwrap();
+    assert!(!trapped.is_vehicle_passenger(rider));
+    assert_eq!(trapped.npc(rider).unwrap().webbed, 3);
+    start(&mut w);
+    assert!(w.is_vehicle_passenger(rider));
+    let seat = w.npc(rider).unwrap().position;
+    w.add_field(seat, Web, 2).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.field_at(seat, Web), 2);
+    assert_eq!(w.npc(rider).unwrap().webbed, 0);
+    assert_eq!(drive(&mut w, 1), 1);
+    let along = w.npc(rider).unwrap().position.neighbor(East).unwrap();
+    let end = along.neighbor(East).unwrap();
+    w.add_field(along, Web, 1).unwrap();
+    w.add_field(end, Web, 3).unwrap();
+    assert_eq!(drive(&mut w, 1), 2);
+    assert_eq!(w.npc(rider).unwrap().position, end);
+    assert_eq!(w.field_at(along, Web), 0);
+    assert_eq!(w.field_at(end, Web), 0);
+    assert_eq!(w.npc(rider).unwrap().webbed, 0);
+    w.vehicle_action(1, Brake).unwrap();
+    w.vehicle_action(1, crate::vehicles::VehicleAction::Stop)
+        .unwrap();
+    let mut preview = w.clone();
+    preview.vehicle_action(1, Exit).unwrap();
+    let exit = preview.npc(rider).unwrap().position;
+    w.add_field(exit, Web, 3).unwrap();
+    w.vehicle_action(1, Exit).unwrap();
+    assert!(!w.is_vehicle_passenger(rider));
+    assert_eq!(w.npc(rider).unwrap().webbed, 3);
+    assert_eq!(w.field_at(exit, Web), 0);
+    reload(initial, &w);
+}

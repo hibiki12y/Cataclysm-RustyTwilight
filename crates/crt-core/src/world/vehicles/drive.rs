@@ -324,6 +324,7 @@ impl World<'_> {
             if let Some(at) = v.seat(data) {
                 self.tear_web(at);
             }
+            self.tear_passenger_webs(v);
             if stop {
                 break;
             }

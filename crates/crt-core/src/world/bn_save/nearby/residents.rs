@@ -1,6 +1,7 @@
 //! A merchant's abstract stock cannot represent wear, a specific load or
 //! a half-empty tool. Such objects stay with the resident as physical gear.
 use super::{Inventory, StartingItem};
+use crate::world::bn_save::{actors::effects, effects::Shared};
 use crate::world::community::ResidentState;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -67,7 +68,20 @@ impl ResidentState {
                 .warnings
                 .insert("Some NPC needs were limited to the CRT range.".into());
         }
+        let mut shared = Shared::default();
+        effects(&n["effects"], |id, bp, seconds, intensity, permanent| {
+            if id == "webbed" {
+                shared.read(id, bp, seconds, intensity, permanent)?;
+            }
+            Ok(())
+        })?;
+        let web_walker = n["traits"]
+            .as_array()
+            .is_some_and(|traits| traits.iter().any(|t| t == "WEB_WALKER"))
+            || n["mutations"].get("WEB_WALKER").is_some();
         let mut state = Self {
+            webbed: shared.webbed,
+            web_walker,
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
             thirst: raw.thirst.max(-100),

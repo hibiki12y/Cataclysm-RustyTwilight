@@ -107,6 +107,7 @@ enum Revision {
     VehicleRefrigeration,
     TailoringAdjustments,
     ShieldBlocks,
+    ResidentWebs,
 }
 
 impl Revision {
@@ -192,6 +193,7 @@ impl Revision {
             "0.86.0" => Self::VehicleRefrigeration,
             "0.87.0" => Self::TailoringAdjustments,
             "0.88.0" => Self::ShieldBlocks,
+            "0.89.0" => Self::ResidentWebs,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -634,6 +636,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::VehicleRefrigeration => Revision::VehicleRefrigeration,
             CampaignRules::TailoringAdjustments => Revision::TailoringAdjustments,
             CampaignRules::ShieldBlocks => Revision::ShieldBlocks,
+            CampaignRules::ResidentWebs => Revision::ResidentWebs,
         };
         ensure!(
             introduced <= revision,

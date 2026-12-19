@@ -7,7 +7,7 @@ mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
 mod thermal;
-mod webs;
+pub(super) mod webs;
 pub use thermal::{BodyTemperature, ThermalClothing, ThermalPart};
 
 use super::{

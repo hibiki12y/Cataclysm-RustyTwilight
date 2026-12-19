@@ -26,10 +26,9 @@ impl World<'_> {
             })
             .collect();
         let mut assignments = std::collections::BTreeMap::new();
-        for n in self
-            .npcs()
-            .filter(|n| n.alive() && !n.hostile && n.zone == v.zone && n.duty == Duty::Follow)
-        {
+        for n in self.npcs().filter(|n| {
+            n.alive() && !n.hostile && n.webbed == 0 && n.zone == v.zone && n.duty == Duty::Follow
+        }) {
             if seats.is_empty() {
                 break;
             }
@@ -67,6 +66,26 @@ impl World<'_> {
         }
     }
 
+    /// Resolve only occupied seats on each accepted drive step. Passenger
+    /// positions are committed later, after the multi-square drive finishes.
+    pub(super) fn tear_passenger_webs(&mut self, v: &Vehicle) {
+        if !self.resident_webs_enabled() {
+            return;
+        }
+        let seats = self
+            .fleet
+            .as_ref()
+            .expect("fleet")
+            .state
+            .passengers
+            .values()
+            .filter_map(|&offset| v.position(offset))
+            .collect::<Vec<_>>();
+        for at in seats {
+            self.tear_web(at);
+        }
+    }
+
     pub(super) fn exit_square(&self, v: &Vehicle, from: Point) -> Result<Point> {
         v.parts
             .iter()
@@ -96,6 +115,7 @@ impl World<'_> {
             let from = v.position(offset).expect("registered seat");
             let to = self.exit_square(v, from)?;
             self.npc_mut(id).position = to;
+            self.enter_resident_web(id);
         }
         Ok(())
     }

@@ -21,6 +21,7 @@ impl World<'_> {
                 saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
                     n.template == saved.template
                         && n.strength == saved.strength
+                        && saved.web_walker == n.web_walker
                         && saved.native_contact == n.native_contact
                         && saved.debt <= n.debt
                         && if saved.alive() {
@@ -34,6 +35,7 @@ impl World<'_> {
         );
         ensure!(
             saved.rules == community.state.rules
+                && saved.web_rolls.is_some() == community.state.web_rolls.is_some()
                 && saved.npcs.len() <= MAX_NPCS
                 && saved.factions.keys().eq(data.factions().keys()),
             "NPC rules changed"
@@ -63,6 +65,10 @@ impl World<'_> {
                             || saved.challenged(n.id))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
+                    && n.webbed <= 3
+                    && (n.webbed == 0 || (n.alive() && saved.web_rolls.is_some()))
+                    && (!n.web_walker
+                        || (saved.web_rolls.is_some() && i < community.state.npcs.len()))
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
                     && (i < community.state.npcs.len()

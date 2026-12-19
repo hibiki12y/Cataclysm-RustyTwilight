@@ -336,6 +336,11 @@
 - Put a web and a trap on one tile. Resolve escape, teleportation
   and death before applying contact at the actor's final location.
   Look monsters up by spawn id after a trap can change the actor list.
+- In BN, check is_field_alive() after contact. A spent web can still
+  report intensity one until field cleanup. Compare two separate contacts
+  of strength two and one. The second replaces the resident's web level.
+  A pause, an adjacent attack and a position swap leave the effect intact.
+  An attempted move costs 100 even if it frees the resident.
 - Load a magazine after interrupting its disassembly. Check the
   pending job while it is inside the gun, after unloading, and after
   finishing only the remaining work. Account for every loose round.

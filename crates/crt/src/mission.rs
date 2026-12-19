@@ -632,6 +632,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::WebFields {
                 game.world.enable_web_fields()?;
+                if self.campaign_rules >= CampaignRules::ResidentWebs {
+                    game.world.enable_resident_webs()?;
+                }
             }
             return Ok(game);
         }

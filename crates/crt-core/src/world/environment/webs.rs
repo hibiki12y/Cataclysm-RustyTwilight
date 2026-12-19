@@ -10,15 +10,13 @@ pub(super) struct Webs {
     rolls: Random,
 }
 
-impl Webs {
-    fn escape(&mut self, force: u64, intensity: u8) -> bool {
-        let resistance = 6 * u64::from(intensity);
-        force >= resistance || self.rolls.below(resistance) < force
-    }
+pub(in crate::world) fn escape(rolls: &mut Random, force: u64, intensity: u8) -> bool {
+    let resistance = 6 * u64::from(intensity);
+    force >= resistance || rolls.below(resistance) < force
 }
 
 // effects.json: webbed has a base speed modifier of −20 and scales by −5.
-fn penalty(level: u8) -> u16 {
+pub(in crate::world) fn penalty(level: u8) -> u16 {
     if level == 0 {
         0
     } else {
@@ -77,6 +75,7 @@ impl World<'_> {
     pub(in crate::world) fn resolve_start_webs(&mut self) {
         if self.web_fields_enabled() {
             self.enter_player_web();
+            self.resolve_resident_webs();
             for i in 0..self.zombies.len() {
                 self.enter_monster_web(i);
             }
@@ -143,7 +142,7 @@ impl World<'_> {
     pub(in crate::world) fn struggle_web(&mut self) {
         let level = self.webbed();
         let strength = self.spell_survivor().expect("combat survivor").strength;
-        if self.webs_mut().escape(u64::from(strength), level) {
+        if escape(&mut self.webs_mut().rolls, u64::from(strength), level) {
             self.webs_mut().intensity = 0;
         }
         self.running = false;
@@ -175,7 +174,7 @@ impl World<'_> {
         let stats = victim.stats;
         let force = u64::from(stats.melee_dice) * u64::from(stats.melee_dice_sides);
         let level = victim.webbed();
-        if self.webs_mut().escape(force, level) {
+        if escape(&mut self.webs_mut().rolls, force, level) {
             self.zombies[i].timers.webbed = 0;
         }
     }

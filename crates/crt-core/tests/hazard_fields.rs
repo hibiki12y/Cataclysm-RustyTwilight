@@ -643,3 +643,147 @@ fn webbed_monster_spends_a_full_action_to_escape_before_pursuing() {
     w.advance_time(100).unwrap();
     assert_eq!(w.monsters()[0].position, p(2));
 }
+
+fn resident_world(seed: u64, modern: bool) -> World<'static> {
+    use crt_core::community::CommunityCatalog;
+    let catalog = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp"},
+            {"type":"npc","id":"raider","name_suffix":"raider","class":"helper","faction":"camp","attitude":10}
+        ]).to_string()
+    ).unwrap();
+    let mut w = game(data(), "......", seed, true);
+    w.enable_community(&catalog).unwrap();
+    w.enable_web_fields().unwrap();
+    if modern {
+        w.enable_resident_webs().unwrap();
+    }
+    w
+}
+
+/// An idle guard never attempts to walk. Each fresh contact replaces the
+/// previous intensity, while a separate cold field remains on the same tile.
+#[test]
+fn resident_webs_keep_guards_in_place_and_consume_only_live_webs() {
+    let mut w = resident_world(2, true);
+    w.add_field(p(1), Web, 2).unwrap();
+    let id = w.spawn_npc("friend", p(1)).unwrap();
+    assert_eq!(w.npc(id).unwrap().webbed, 2);
+    let before = save(&w);
+    w.add_field(p(1), ColdAir, 1).unwrap();
+    for (level, penalty) in [(2, 25), (1, 20), (3, 30)] {
+        w.add_field(p(1), Web, level).unwrap();
+        assert_eq!(w.field_at(p(1), Web), 0);
+        assert_eq!(w.field_at(p(1), ColdAir), 1);
+        let guard = w.npc(id).unwrap();
+        assert_eq!(guard.webbed, level);
+        assert_eq!(guard.web_speed_penalty(), penalty);
+    }
+    w.advance_time(1_000).unwrap();
+    let guard = w.npc(id).unwrap();
+    assert_eq!((guard.position, guard.webbed), (p(1), 3));
+    assert_eq!(
+        save(&w)["community"]["web_rolls"],
+        before["community"]["web_rolls"]
+    );
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    let displaced = w.npc(id).unwrap();
+    assert_eq!((displaced.position, displaced.webbed), (p(0), 3));
+    let mut old = resident_world(2, false);
+    let id = old.spawn_npc("friend", p(1)).unwrap();
+    old.add_field(p(1), Web, 3).unwrap();
+    assert_eq!(old.field_at(p(1), Web), 3);
+    assert_eq!(old.npc(id).unwrap().webbed, 0);
+    assert!(restore(&mut old, &before).is_err());
+}
+
+/// The first roll fails at strength eight, the next succeeds. Both cost
+/// 100 moves, so saving halfway must preserve the remaining credit and RNG.
+#[test]
+fn resident_webs_resume_a_failed_escape_before_the_next_step() {
+    let mut w = resident_world(2, true);
+    let id = w.spawn_npc("raider", p(5)).unwrap();
+    w.add_field(p(4), Web, 3).unwrap();
+    w.advance_time(100).unwrap();
+    let raider = w.npc(id).unwrap();
+    assert_eq!(
+        (raider.position, raider.webbed, raider.strength),
+        (p(4), 3, 8)
+    );
+    let start = save(&w);
+    w.advance_time(199).unwrap();
+    assert_eq!(
+        save(&w)["community"]["web_rolls"],
+        start["community"]["web_rolls"]
+    );
+    w.advance_time(1).unwrap();
+    assert_eq!(w.npc(id).unwrap().webbed, 3);
+    let saved = save(&w);
+    assert_ne!(
+        saved["community"]["web_rolls"],
+        start["community"]["web_rolls"]
+    );
+    assert_eq!(
+        saved["environment"]["webs"]["rolls"],
+        start["environment"]["webs"]["rolls"]
+    );
+    let mut resumed = resident_world(2, true);
+    restore(&mut resumed, &saved).unwrap();
+    for world in [&mut w, &mut resumed] {
+        world.advance_time(100).unwrap();
+        let raider = world.npc(id).unwrap();
+        assert_eq!((raider.position, raider.webbed), (p(4), 0));
+        world.advance_time(100).unwrap();
+        assert_eq!(world.npc(id).unwrap().position, p(3));
+    }
+    assert_eq!(save(&resumed), save(&w));
+    for (path, value) in [
+        ("/community/npcs/0/webbed", json!(4)),
+        ("/community/web_rolls", Value::Null),
+    ] {
+        let mut invalid = saved.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        let before = save(&resumed);
+        assert!(restore(&mut resumed, &invalid).is_err());
+        assert_eq!(save(&resumed), before);
+    }
+    let mut forged = saved;
+    forged["community"]["npcs"][0]["web_walker"] = json!(true);
+    assert!(restore(&mut resumed, &forged).is_err());
+}
+
+/// A raider already beside the survivor can attack without walking. Its
+/// first attack is delayed by the web, but does not consume an escape roll.
+#[test]
+fn resident_webs_slow_direct_melee_without_triggering_escape() {
+    let mut w = resident_world(2, true);
+    let id = w.spawn_npc("raider", p(1)).unwrap();
+    w.add_field(p(1), Web, 1).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(damage(&w, BodyPart::Torso), 0);
+    w.advance_time(100).unwrap();
+    assert_eq!(damage(&w, BodyPart::Torso), 8);
+    assert_eq!(w.npc(id).unwrap().webbed, 1);
+}
+
+/// A companion still caught on departure stays on their own floor. Returning
+/// to that floor must find the same trapped guard instead of a duplicate.
+#[test]
+fn resident_webs_prevent_a_follower_from_crossing() {
+    use crt_core::community::{Duty, NpcAction};
+    let mut w = resident_world(2, true);
+    let id = w.spawn_npc("friend", p(1)).unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    w.add_field(p(1), Web, 3).unwrap();
+    w.enter_zone("road", Some(bare(data(), "......"))).unwrap();
+    let friend = w.npc(id).unwrap();
+    assert_eq!(
+        (friend.zone.as_str(), friend.duty, friend.webbed),
+        ("valley", Duty::Guard, 3)
+    );
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.npcs().count(), 1);
+    assert_eq!(w.npc_at(p(1)).unwrap().webbed, 3);
+}

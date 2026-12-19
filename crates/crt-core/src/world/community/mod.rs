@@ -12,6 +12,7 @@ pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod save;
 mod turns;
+mod webs;
 pub use data::{
     Assignment, Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate,
     Objective, PersonGoal,
@@ -119,6 +120,10 @@ pub struct Npc {
     pub position: Point,
     pub hp: u16,
     pub strength: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub webbed: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_walker: bool,
     pub hostile: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     field_role: Option<String>,
@@ -167,8 +172,8 @@ impl Npc {
     }
 }
 
-fn is_zero(n: &u32) -> bool {
-    *n == 0
+fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
+    n == &T::default()
 }
 impl Npc {
     pub fn equipment_ids(&self) -> impl Iterator<Item = u64> + '_ {
@@ -221,6 +226,8 @@ impl Npc {
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web_rolls: Option<Random>,
     npcs: Vec<Npc>,
     factions: BTreeMap<String, Reputation>,
     camps: BTreeMap<String, Camp>,
@@ -233,6 +240,8 @@ pub(super) struct State {
 #[derive(Debug, Clone)]
 pub(super) struct Community {
     data: CommunityCatalog,
+    // Native residents are placed before the campaign chooses its web rules.
+    imported_webs: Vec<(u32, u8, bool)>,
     pub(super) state: State,
 }
 
@@ -267,6 +276,7 @@ impl World<'_> {
         }
         self.community = Some(Community {
             data: data.clone(),
+            imported_webs: Vec::new(),
             state: State {
                 rules: fingerprint.finish(),
                 factions,
@@ -406,6 +416,8 @@ impl World<'_> {
             position: at,
             hp: 60 + 3 * strength,
             strength,
+            webbed: 0,
+            web_walker: false,
             hostile,
             field_role: None,
             duty: Duty::Guard,
@@ -431,6 +443,7 @@ impl World<'_> {
             .state
             .npcs
             .push(npc);
+        self.enter_resident_web(id);
         Ok(id)
     }
 

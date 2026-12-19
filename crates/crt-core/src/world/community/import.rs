@@ -146,6 +146,10 @@ impl World<'_> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct ResidentState {
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub webbed: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_walker: bool,
     pub stored_kcal: i32,
     pub stomach_kcal: i32,
     pub thirst: i32,
@@ -161,7 +165,8 @@ pub(in crate::world) struct ResidentState {
 impl ResidentState {
     pub(in crate::world) fn validate(&self) -> Result<()> {
         ensure!(
-            (1..=17500).contains(&self.stored_kcal)
+            self.webbed <= 3
+                && (1..=17500).contains(&self.stored_kcal)
                 && (0..=1_000_000).contains(&self.stomach_kcal)
                 && (-100..1200).contains(&self.thirst)
                 && (0..=1_000_000).contains(&self.fatigue)
@@ -193,6 +198,13 @@ impl NpcGear {
 
 impl World<'_> {
     fn install_resident(&mut self, id: u32, state: &ResidentState) -> Result<()> {
+        if state.webbed > 0 || state.web_walker {
+            self.community
+                .as_mut()
+                .expect("enabled")
+                .imported_webs
+                .push((id, state.webbed, state.web_walker));
+        }
         let mut gear = NpcGear::default();
         let mut equip = |items: &[StartingItem], worn: bool| -> Result<()> {
             for item in items {
@@ -236,6 +248,7 @@ impl World<'_> {
 
     pub(super) fn release_resident_gear(&mut self, id: u32) {
         let npc = self.npc_mut(id);
+        npc.webbed = 0;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

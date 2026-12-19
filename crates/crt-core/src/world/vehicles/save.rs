@@ -230,6 +230,7 @@ impl World<'_> {
                 .context("passenger without driver")?;
             ensure!(
                 n.alive()
+                    && n.webbed == 0
                     && !n.hostile
                     && n.duty == crate::community::Duty::Follow
                     && n.zone == v.zone
