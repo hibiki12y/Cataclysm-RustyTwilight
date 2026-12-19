@@ -36,7 +36,7 @@ pub(super) struct Settlement {
     #[serde(skip)]
     pub(super) calendar: Calendar,
     rules: u64,
-    rolls: Random,
+    pub(super) rolls: Random,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) water_rolls: Option<Random>,
     zones: BTreeMap<String, Site>,

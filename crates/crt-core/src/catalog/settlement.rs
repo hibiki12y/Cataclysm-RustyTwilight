@@ -363,4 +363,6 @@ pub(crate) struct Gate {
     pub moves: u32,
     #[serde(default)]
     pub complex_shape: bool,
+    #[serde(default)]
+    pub bashing_damage: i32,
 }

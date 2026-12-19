@@ -22,7 +22,7 @@ pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod ranch;
 pub use necropolis::VaultTopic;
-pub use ranch::Ranch;
+pub use ranch::{Ranch, WinchResult};
 mod save;
 mod sites;
 mod supply;

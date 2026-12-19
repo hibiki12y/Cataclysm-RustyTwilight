@@ -1,0 +1,161 @@
+//! Report the real job before operating either of the two garage handles.
+use super::*;
+use crate::community::WinchResult::*;
+
+fn point(w: &World<'_>, x: u16, y: u16) -> Point {
+    w.map()
+        .section
+        .as_ref()
+        .unwrap()
+        .translate(Point { x, y })
+        .unwrap()
+}
+
+fn ready() -> (World<'static>, Vec<Area>, World<'static>) {
+    let (mut initial, route) = setup(JOB);
+    initial.enable_settlement(Default::default()).unwrap();
+    initial
+        .enable_vehicles(data().data.vehicle_catalog().unwrap(), Default::default())
+        .unwrap();
+    let mut w = initial.clone();
+    let paper = receive(&mut w, &route);
+    assert!(matches!(
+        w.apply(Action::Pickup(paper)),
+        Outcome::PickedUp(_)
+    ));
+    visit(&mut w, &route, 1);
+    let control = point(&w, 17, 1);
+    approach(&mut w, control);
+    let moves = w.elapsed_moves();
+    assert!(!w.ranch_winch(control));
+    assert!(w.operate_ranch_winch(control).is_err());
+    assert_eq!(w.elapsed_moves(), moves);
+    w.enter_zone("valley", None).unwrap();
+    w.interact_npc(1, report()).unwrap();
+    visit(&mut w, &route, 1);
+    w.player = point(&w, 16, 1);
+    (initial, route, w)
+}
+
+fn panels(w: &World<'_>, open: bool) {
+    assert_eq!(w.ranch_gate_open(), Some(open));
+    for x in 7..17 {
+        let p = point(w, x, 2);
+        assert_eq!(
+            w.map().at(p).unwrap().terrain.id,
+            if open {
+                "t_thconc_floor"
+            } else {
+                "t_door_metal_locked"
+            }
+        );
+        assert_eq!(w.map().standing_cost(p).is_some(), open);
+    }
+}
+
+/// Open from outside, restore the parked map and close from inside. A
+/// loose tool should move off the closing shutter with the same identity.
+#[test]
+fn ranch_winch_controls_share_the_original_ten_panels() {
+    let (initial, route, mut w) = ready();
+    let outside = point(&w, 17, 1);
+    let inside = point(&w, 17, 3);
+    panels(&w, false);
+    assert!(w.operate_ranch_winch(inside).is_err());
+    let before = w.elapsed_moves();
+    assert_eq!(w.operate_ranch_winch(outside).unwrap(), Opened);
+    assert_eq!(w.elapsed_moves() - before, 1800);
+    panels(&w, true);
+    assert!(w.walking_route(point(&w, 16, 3)).is_some());
+    let p = point(&w, 12, 2);
+    w.place_item_by_id(p, "hammer", 1).unwrap();
+    let id = w
+        .instances()
+        .find(|i| i.position == Some(p) && w.item_id(i.kind) == "hammer")
+        .unwrap()
+        .id;
+    visit(&mut w, &route, 0);
+    let mut w = resume(&w, &route, &initial);
+    visit(&mut w, &route, 1);
+    panels(&w, true);
+    w.player = point(&w, 16, 3);
+    assert_eq!(w.operate_ranch_winch(inside).unwrap(), Closed);
+    let w = resume(&w, &route, &initial);
+    panels(&w, false);
+    let moved = w.instance(id).unwrap().position.unwrap();
+    assert_ne!(p, moved);
+    assert!(w.map().standing_cost(moved).is_some());
+    assert_eq!(w.item_id(w.instance(id).unwrap().kind), "hammer");
+}
+
+/// Replay the same open garage with a vehicle, resident and survivor
+/// in the opening. Never save a living actor inside an impassable panel.
+#[test]
+fn ranch_winch_handles_vehicle_resident_and_player_impacts() {
+    let (initial, route, mut w) = ready();
+    let at = point(&w, 17, 1);
+    let aisle = point(&w, 12, 2);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Opened);
+    let mut jammed = w.clone();
+    let mut cell = jammed.map().at(aisle).unwrap();
+    cell.furniture = Some(data().data.furniture("f_chair").unwrap());
+    jammed.edit_site(aisle, cell);
+    let before = jammed.elapsed_moves();
+    assert_eq!(jammed.operate_ranch_winch(at).unwrap(), Blocked);
+    assert_eq!(jammed.elapsed_moves() - before, 1800);
+    let jammed = resume(&jammed, &route, &initial);
+    assert_eq!(
+        jammed.map().at(aisle).unwrap().furniture.unwrap().id,
+        "f_chair"
+    );
+    assert_eq!(jammed.ranch_gate_open(), Some(true));
+    let mut bike = w.clone();
+    let id = bike
+        .spawn_vehicle("bicycle", aisle, Direction::East, 0)
+        .unwrap();
+    let hp = |w: &World<'_>| {
+        w.vehicle(id)
+            .unwrap()
+            .parts
+            .iter()
+            .map(|p| u32::from(p.hp))
+            .sum::<u32>()
+    };
+    let before = hp(&bike);
+    assert_eq!(bike.operate_ranch_winch(at).unwrap(), Blocked);
+    let bike = resume(&bike, &route, &initial);
+    assert!(hp(&bike) < before);
+    panels(&bike, true);
+
+    let mut npc = w.clone();
+    let resident = npc.spawn_npc("ranch_construction_1", aisle).unwrap();
+    let hp = npc.npc(resident).unwrap().hp;
+    assert_eq!(npc.operate_ranch_winch(at).unwrap(), Closed);
+    let npc = resume(&npc, &route, &initial);
+    let n = npc.npc(resident).unwrap();
+    assert_eq!(n.hp, hp - 40);
+    assert_ne!(n.position, aisle);
+    assert!(npc.map().standing_cost(n.position).is_some());
+
+    w.player = point(&w, 16, 2);
+    let hp = w.hp();
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Closed);
+    let w = resume(&w, &route, &initial);
+    assert_eq!(w.hp(), hp - 40);
+    assert!(w.map().standing_cost(w.player()).is_some());
+    panels(&w, false);
+}
+
+/// A nearby attack stops a long winch action before any terrain changes.
+/// The time already spent remains charged to the survivor.
+#[test]
+fn ranch_winch_interrupts_before_moving_the_door() {
+    let (_, _, mut w) = ready();
+    let at = point(&w, 17, 1);
+    let enemy = point(&w, 15, 1);
+    w.spawn_enemy(enemy, crate::ZombieKind::Basic).unwrap();
+    let before = w.elapsed_moves();
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Interrupted);
+    assert!((1..1800).contains(&(w.elapsed_moves() - before)));
+    panels(&w, false);
+}

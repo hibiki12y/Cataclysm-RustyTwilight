@@ -527,7 +527,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn shift_opponent(&mut self, index: usize, next: crate::Point) -> bool {
+    pub(super) fn shift_opponent(&mut self, index: usize, next: crate::Point) -> bool {
         let Some(tile) = self.map.at(next) else {
             return false;
         };

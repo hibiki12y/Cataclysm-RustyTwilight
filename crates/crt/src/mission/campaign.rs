@@ -140,8 +140,9 @@ pub enum CampaignRules {
     DialogueModifiers,
     StairGuide,
     LabRooms,
-    #[default]
     NativeProgress,
+    #[default]
+    RanchWinch,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

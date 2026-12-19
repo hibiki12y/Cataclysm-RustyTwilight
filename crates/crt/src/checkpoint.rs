@@ -145,6 +145,7 @@ enum Revision {
     StairGuide,
     LabRooms,
     NativeProgress,
+    RanchWinch,
 }
 
 impl Revision {
@@ -268,6 +269,7 @@ impl Revision {
             "0.124.0" => Self::StairGuide,
             "0.125.0" => Self::LabRooms,
             "0.126.0" => Self::NativeProgress,
+            "0.127.0" => Self::RanchWinch,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -750,6 +752,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::StairGuide => Revision::StairGuide,
             CampaignRules::LabRooms => Revision::LabRooms,
             CampaignRules::NativeProgress => Revision::NativeProgress,
+            CampaignRules::RanchWinch => Revision::RanchWinch,
         };
         ensure!(
             introduced <= revision,

@@ -308,6 +308,22 @@ impl MissionState {
                     } else {
                         nearby(report.target)
                     })
+                    && match report.winch {
+                        Some(result) => {
+                            use crt_core::community::WinchResult::*;
+                            report.input == HomesteadInput::Gate
+                                && game.ranch_winch(report.target)
+                                && report.moves > 0
+                                && report.completed == result.completed()
+                                && match result {
+                                    Opened => game.world.ranch_gate_open() == Some(true),
+                                    Closed => game.world.ranch_gate_open() == Some(false),
+                                    Blocked | Interrupted => true,
+                                }
+                        }
+                        None =>
+                            report.input != HomesteadInput::Gate || !game.ranch_winch(report.target),
+                    }
                     && report.input.available(game)
                     && report.input != HomesteadInput::Inspect
                     && report.moves <= now

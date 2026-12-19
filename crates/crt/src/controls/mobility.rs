@@ -140,6 +140,7 @@ impl Session<'_> {
                 moves: elapsed,
                 completed: false,
                 harvested: 0,
+                winch: None,
             });
         }
         if world.hp() == 0 {

@@ -107,6 +107,19 @@ impl View {
                 ));
             }
         }
+        if let Some(result) = report.winch {
+            use crt_core::community::WinchResult::*;
+            let text = match result {
+                Opened => lang.text("차고 문이 열렸습니다.", "Garage door opened."),
+                Closed => lang.text("차고 문이 닫혔습니다.", "Garage door closed."),
+                Blocked => lang.text("차고 문이 걸렸습니다.", "Garage door blocked."),
+                Interrupted => lang.text("윈치 조작이 중단됐습니다.", "Winch interrupted."),
+            };
+            return Some(fit_name(
+                &format!("{text}   {}s", seconds(report.moves)),
+                width,
+            ));
+        }
         let result = if report.completed {
             lang.text("완료", "Done")
         } else if report.input == HomesteadInput::Security {
@@ -461,7 +474,14 @@ impl View {
                 },
             ));
             lines.push(line("1 ↙   2 ↓   3 ↘"));
-            if game.levels_enabled() {
+            if game.ranch_winch(target) && world.can_see(target) {
+                let hint = match world.ranch_gate_open() {
+                    Some(false) => tr("G 차고 윈치로 문 열기", "G winch the garage door open"),
+                    Some(true) => tr("G 차고 윈치로 문 닫기", "G winch the garage door shut"),
+                    None => tr("G 차고 윈치 점검", "G inspect garage winch"),
+                };
+                lines.push(self.paint(MINT, line(hint)));
+            } else if game.levels_enabled() {
                 lines.push(line(tr(
                     "G 레버   U 울타리 넘기   N 난간 내려가기",
                     "G lever   U climb fence   N descend ledge",
@@ -724,6 +744,10 @@ impl View {
                     Light => tr(
                         "선택한 칸의 땔감과 주변의 성냥이 필요합니다.",
                         "Needs firewood on site and a charged firestarter.",
+                    ),
+                    Gate if game.ranch_winch(target) && world.can_see(target) => tr(
+                        "문이 닫힐 때 통로 안의 사람과 차량이 다칠 수 있습니다.",
+                        "Closing can injure people and damage vehicles.",
                     ),
                     Gate => tr(
                         "옆의 레버로 연결된 문을 여닫습니다.",

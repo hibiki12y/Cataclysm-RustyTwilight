@@ -1,5 +1,8 @@
 //! A prospectus belongs to one accepted merchant job. Re-entering the
 //! ranch keeps the same staff, including casualties and recruited NPCs.
+mod winch;
+pub use winch::WinchResult;
+
 use super::{Encounter, Gift, MissionDefinition, NpcReport, QuestStatus, State, World};
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};

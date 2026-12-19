@@ -942,3 +942,127 @@ fn anomaly_destination_is_on_the_intercom_panel() {
     assert!(run.mission.region_exit(Direction::East).is_some());
     assert!(!run.mission.world.quest_ready(1));
 }
+
+/// Use real campaign controls to report the prospectus and approach both
+/// sides of the garage. Reload before confirming and after each operation.
+#[test]
+fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
+    use crt_core::community::WinchResult;
+    fn reach(run: &mut Session<'_>, target: Point) {
+        for _ in 0..180 {
+            let w = &run.mission.world;
+            if w.player() == target {
+                return;
+            }
+            if w.grabbed() {
+                run.replay("@g").unwrap();
+                continue;
+            }
+            let route = w.walking_route(target).unwrap_or_else(|| {
+                panic!(
+                    "cannot reach {target:?} from {:?} in {}",
+                    w.player(),
+                    run.mission.region_name()
+                )
+            });
+            run.key(crate::controls::step_key(route.steps[0])).unwrap();
+        }
+        panic!(
+            "stopped at {:?} on way to {target:?}",
+            run.mission.world.player()
+        )
+    }
+    let job = "MISSION_FREE_MERCHANTS_EVAC_3";
+    let (catalog, maps) = checkout();
+    let mut run = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            quest_id: Some(job),
+            survivor: Some(Survivor {
+                strength: 20,
+                dexterity: 20,
+                melee: 10,
+                ..Survivor::new(catalog)
+            }),
+            ..Default::default()
+        }
+        .build(catalog, Some(maps))
+        .unwrap(),
+    );
+    run.replay("\"a.aeddvag").unwrap();
+    let gate = run.mission.region_exit(Direction::East).unwrap();
+    for _ in 0..96 {
+        if run.mission.world.player() == gate {
+            break;
+        }
+        run.key('>').unwrap();
+    }
+    run.key('d').unwrap();
+    let foreman = run.mission.world.ranch().unwrap().foreman;
+    walk(&mut run, Some(foreman));
+    run.replay("\"i.").unwrap();
+    let paper = run.mission.world.ranch().unwrap().issued.unwrap();
+    run.replay(&format!(",{paper}.")).unwrap();
+    turn_in(&mut run, job, 50_000);
+    for _ in 0..2 {
+        let at = run.mission.region_exit(Direction::East).unwrap();
+        reach(&mut run, at);
+        run.key('d').unwrap();
+    }
+    assert_eq!(run.mission.region_name(), "evac_center_8");
+    for (y, result, ko, en) in [
+        (
+            3,
+            WinchResult::Opened,
+            "차고 윈치로 문 열기",
+            "winch the garage door open",
+        ),
+        (
+            1,
+            WinchResult::Closed,
+            "차고 윈치로 문 닫기",
+            "winch the garage door shut",
+        ),
+    ] {
+        reach(&mut run, Point { x: 16, y });
+        let start = run.mission.world.elapsed_moves();
+        run.replay("|6g").unwrap();
+        run = resume(&run);
+        for (language, label) in [(Language::Ko, ko), (Language::En, en)] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&run, cols, rows);
+                assert!(frame.contains(label), "{frame}");
+            }
+        }
+        assert_eq!(run.mission.world.elapsed_moves(), start);
+        run.key('.').unwrap();
+        let mut before = start;
+        for _ in 0..4 {
+            let report = run.mission.homestead_report().unwrap();
+            assert!(report.moves > 0);
+            assert_eq!(run.mission.world.elapsed_moves(), before + report.moves);
+            if report.winch != Some(WinchResult::Interrupted) {
+                break;
+            }
+            // A wound from the return trip can interrupt a long action.
+            // Resuming the report cannot move a shutter behind the player.
+            assert!(!report.completed);
+            run = resume(&run);
+            assert_eq!(run.mission.world.ranch_gate_open(), Some(y == 1));
+            before = run.mission.world.elapsed_moves();
+            run.replay("|6g.").unwrap();
+        }
+        let report = run.mission.homestead_report().unwrap();
+        assert_eq!(report.winch, Some(result), "{report:?}");
+        assert!(report.completed);
+        assert_eq!(run.mission.world.elapsed_moves(), before + report.moves);
+        run = resume(&run);
+        assert_eq!(run.mission.homestead_report().unwrap().winch, Some(result));
+        assert_eq!(run.mission.world.ranch_gate_open(), Some(y == 3));
+    }
+}

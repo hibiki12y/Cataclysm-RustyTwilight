@@ -87,6 +87,8 @@ pub struct HomesteadReport {
     pub moves: u64,
     pub completed: bool,
     pub harvested: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winch: Option<crt_core::community::WinchResult>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -320,6 +322,13 @@ impl HomesteadMenu {
 }
 
 impl Mission<'_> {
+    pub(crate) fn ranch_winch(&self, at: Point) -> bool {
+        self.campaign
+            .as_ref()
+            .is_some_and(|c| c.rules >= crate::mission::CampaignRules::RanchWinch)
+            && self.world.ranch_winch(at)
+    }
+
     pub fn homestead_report(&self) -> Option<&HomesteadReport> {
         self.campaign.as_ref()?.homestead_report.as_ref()
     }
@@ -341,6 +350,7 @@ impl Mission<'_> {
         // Commit the entire world only after that operation succeeds.
         let mut next = self.world.clone();
         let mut harvested = 0;
+        let mut winch = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
             Build => {
@@ -412,6 +422,11 @@ impl Mission<'_> {
                 next.ignite_at(target)?;
                 true
             }
+            Gate if self.ranch_winch(target) => {
+                let result = next.operate_ranch_winch(target)?;
+                winch = Some(result);
+                result.completed()
+            }
             Gate => {
                 next.toggle_gate(target)?;
                 true
@@ -473,6 +488,7 @@ impl Mission<'_> {
             moves,
             completed,
             harvested,
+            winch,
         });
         self.world = next;
         self.last = None;

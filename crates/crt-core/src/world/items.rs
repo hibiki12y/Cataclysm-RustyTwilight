@@ -541,6 +541,46 @@ impl World<'_> {
         Ok(first)
     }
 
+    /// A closing NOITEM door pushes whole physical batches onto an open
+    /// tile. Loose liquids spill, and glass can break on impact.
+    pub(super) fn clear_gate_items(&mut self, from: Point, to: Point) {
+        let breakable = self
+            .instances()
+            .filter(|i| i.position == Some(from))
+            .filter_map(|i| {
+                let def = self.item_definition(i.kind)?;
+                (def.liquid || def.materials.contains("glass")).then_some((i.id, def.liquid))
+            })
+            .collect::<Vec<_>>();
+        for (id, liquid) in breakable {
+            if liquid
+                || self
+                    .settlement
+                    .as_mut()
+                    .expect("working winch")
+                    .rolls
+                    .below(2)
+                    == 0
+            {
+                self.dismiss_item(id);
+            }
+        }
+        if let Some(stacks) = self.items.ground.remove(&from) {
+            for (item, count) in stacks {
+                self.items.add_ground(to, item, count);
+            }
+            for batch in self
+                .items
+                .batches
+                .values_mut()
+                .filter(|b| b.position == Some(from))
+            {
+                batch.position = Some(to);
+            }
+            self.invalidate_visibility();
+        }
+    }
+
     /// At most one stack per kind, in objective-first order regardless of placement order.
     pub fn items_at(&self, pos: Point) -> &[(Item, u16)] {
         self.items.ground.get(&pos).map_or(&[], Vec::as_slice)
