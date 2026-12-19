@@ -1,5 +1,6 @@
 //! Merge completed book readings with instructor events in time order.
 //! Earlier campaigns only recorded which manual taught each spell.
+mod native;
 use super::{SpellTraining, State, World};
 use crate::{character::Training, world::community::events::EventState, Catalog};
 use anyhow::{ensure, Context, Result};
@@ -18,6 +19,12 @@ struct Reading {
 #[serde(deny_unknown_fields)]
 pub(super) struct BookLessons {
     read: Vec<Reading>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    native: Option<native::NativeReading>,
     /// Keep directly learned spells first in the selection menu.
     pub(super) bonus: BTreeSet<String>,
 }

@@ -635,6 +635,41 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
     classroom(world, student, lesson, paused=paused, private=reapply)
 
 
+def spell_reading(world, *, lamp=None, implant=False):
+    """Restore only the last tick of a non-suspendable spellbook activity."""
+    night = bool(lamp or implant)
+    student = dict(
+        speed=100 if night else 83,
+        magic=dict(mana=613, spellbook=[]),
+        activity=dict(
+            type="ACT_STUDY_SPELL",
+            actor=None,
+            index=-1,
+            position=-(2**31),
+            targets=[],
+            auto_resume=False,
+            name="magic_missile",
+            moves_total=360_000,
+            moves_left=100 if night else 29,
+            str_values=["", "learn"],
+            values=[0, 0, 0, 3599 if night else 4337],
+        ),
+    )
+    if lamp:
+        student.update(worn=[item("backpack")], inv=[item(lamp)])
+    if implant:
+        student.update(
+            my_bionics=[dict(id="bio_flashlight"), dict(id="bio_power_storage")],
+            power_level="12 kJ",
+            max_power_level="100 kJ",
+        )
+    character(
+        world / "test.sav", (2405, 2405, 0), turn=86_417 if night else 43_200, **student
+    )
+    overmap(world)
+    submap(world, terrain=[["t_floor" if night else "t_grass", 144]])
+
+
 def spell_lesson(world, *, practice=False, enroll=False):
     """Start at the last turn, pause a known spell, or request a full lesson."""
     book = [dict(id="magic_missile", xp=6632)] if practice else []
@@ -1078,6 +1113,10 @@ def main():
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         saved_lesson(dest / "reapply_lesson", reapply=True)
+        spell_reading(dest / "spell_reading")
+        spell_reading(dest / "spell_lamp", lamp="atomic_lamp")
+        spell_reading(dest / "spell_dark", lamp="atomic_lamp_off")
+        spell_reading(dest / "spell_implant", implant=True)
         spell_lesson(dest / "spell_lesson")
         spell_lesson(dest / "spell_practice", practice=True)
         spell_lesson(dest / "spell_tuition", enroll=True)

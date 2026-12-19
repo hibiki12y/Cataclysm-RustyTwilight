@@ -535,3 +535,14 @@
   work when re-enrolling, charge for the current spellbook and count the
   last XP award even at the level cap. An existing class must not restore
   forgotten bonus spells.
+- An active ACT_STUDY_SPELL has no saved book id and cannot be suspended.
+  Record exact work including the final partial turn. Test darkness and
+  a time-free implant toggle before reading as well as an action taking
+  time. Keep any paused teacher's class separate and verify its price
+  after the book is finished.
+- For a reading at night, try a bright outdoor square and a roofed one.
+  Compare an uncovered lamp, the covered form and a time-free flashlight
+  toggle from the same save. Check the player's light and the spell award.
+- After expanding a mission site, replay all earlier routes that visit
+  it, including a later job's destination. Recheck both ends of gates,
+  the exact item number and the objectives after reopening.

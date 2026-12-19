@@ -24,6 +24,14 @@ pub enum PowersPage {
     Spells,
     Books,
 }
+
+/// BN records the active learning task by spell, without an item ID.
+/// Append it after carried books so every physical book keeps its number.
+pub(crate) enum BookLesson<'a> {
+    Manual { book: u64, spell: &'a str },
+    Resume(crt_core::PendingSpellStudy<'a>),
+}
+
 impl PowersPage {
     fn available(world: &World) -> Vec<Self> {
         use PowersPage::*;
@@ -323,7 +331,7 @@ impl PowersMenu {
 
     /// Known spells below their cap remain available for practice in new campaigns.
     /// Older sessions retain the original order and hide known spells.
-    pub fn lessons<'a>(world: &'a World) -> Vec<(u64, &'a str)> {
+    pub(crate) fn lessons<'a>(world: &'a World) -> Vec<BookLesson<'a>> {
         let mut entries = Vec::new();
         for item in world.instances().filter(|it| it.position.is_none()) {
             let Some(def) = world.item_definition(item.kind) else {
@@ -331,9 +339,15 @@ impl PowersMenu {
             };
             for id in &def.teaches_spells {
                 if world.can_study_spell(id) {
-                    entries.push((item.id, id.as_str()));
+                    entries.push(BookLesson::Manual {
+                        book: item.id,
+                        spell: id,
+                    });
                 }
             }
+        }
+        if let Some(study) = world.pending_spell_study() {
+            entries.push(BookLesson::Resume(study));
         }
         entries
     }
@@ -520,17 +534,23 @@ impl PowersMenu {
                 next.set_bionic(&implant.id, on)?;
                 report.units = u32::from(on);
             }
-            Books => {
-                let (id, spell) = Self::lessons(&next)
-                    .get(self.index)
-                    .copied()
-                    .context("no lesson")?;
-                let name = spell.to_owned();
-                let before = next.spell_progress(&name);
-                report.complete = next.study_spell(id, &name)?;
-                report.experience =
-                    before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
-            }
+            Books => match Self::lessons(&next)
+                .into_iter()
+                .nth(self.index)
+                .context("no lesson")?
+            {
+                BookLesson::Manual { book, spell } => {
+                    let name = spell.to_owned();
+                    let before = next.spell_progress(&name);
+                    report.complete = next.study_spell(book, &name)?;
+                    report.experience =
+                        before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
+                }
+                BookLesson::Resume(_) => {
+                    command = "0me".into();
+                    report.complete = next.resume_spell_study()?;
+                }
+            },
             Spells => {
                 let (spell, _) = Self::spells(&next)
                     .nth(self.index)
@@ -785,6 +805,13 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
+            'e' if menu.page == PowersPage::Books && world.pending_spell_study().is_some() => {
+                *menu = PowersMenu {
+                    page: PowersPage::Books,
+                    index: count - 1,
+                    ..Default::default()
+                };
+            }
             'h' | 'l' | 'u' | 'n' if menu.page == PowersPage::Spells && count > 0 => {
                 let direction = match key {
                     'h' => Direction::West,
@@ -924,14 +951,29 @@ impl PowersMenu {
                 }
             }
             Books => {
-                if let Some((book, spell)) = Self::lessons(world).get(self.index) {
-                    menu["book"] = json!(book);
-                    menu["spell"] = json!(spell);
-                    if world.spell_progression() {
-                        menu["progress"] = json!(world.spell_progress(spell));
-                        menu["moves"] = json!(world.spell_study_time(spell));
+                let lessons = Self::lessons(world);
+                if matches!(lessons.last(), Some(BookLesson::Resume(_))) {
+                    menu["resume_row"] = json!(lessons.len());
+                }
+                match lessons.get(self.index) {
+                    Some(BookLesson::Manual { book, spell }) => {
+                        menu["book"] = json!(book);
+                        menu["spell"] = json!(spell);
+                        if world.spell_progression() {
+                            menu["progress"] = json!(world.spell_progress(spell));
+                            menu["moves"] = json!(world.spell_study_time(spell));
+                            menu["can_read"] = json!(world.can_read_spellbook());
+                        }
+                    }
+                    Some(BookLesson::Resume(study)) => {
+                        menu["resume"] = json!(true);
+                        menu["spell"] = json!(study.spell);
+                        menu["required"] = json!(study.required);
+                        menu["remaining_work"] = json!(study.remaining);
+                        menu["moves"] = json!(study.moves);
                         menu["can_read"] = json!(world.can_read_spellbook());
                     }
+                    None => {}
                 }
             }
             Spells => {

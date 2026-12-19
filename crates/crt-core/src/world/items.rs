@@ -221,6 +221,28 @@ impl Items {
         self.batches.get_mut(&id).expect("isolated item")
     }
 
+    /// Totals include cargo and parked zones. Only stacks on this floor
+    /// emit here. Skip even the ground index if all lamps are carried.
+    pub(super) fn ground_lights(&self, kinds: &BTreeMap<Item, u16>) -> Vec<(Point, u16)> {
+        if !kinds.keys().any(|kind| {
+            self.quantities
+                .get(kind)
+                .is_some_and(|q| q.total > q.carried)
+        }) {
+            return Vec::new();
+        }
+        self.ground
+            .iter()
+            .filter_map(|(&at, stacks)| {
+                let power = stacks
+                    .iter()
+                    .filter_map(|(kind, _)| kinds.get(kind))
+                    .max()?;
+                Some((at, *power))
+            })
+            .collect()
+    }
+
     fn add_ground(&mut self, pos: Point, item: Item, count: u16) {
         Self::add_to_stacks(self.ground.entry(pos).or_default(), item, count);
     }

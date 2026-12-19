@@ -278,6 +278,9 @@ impl Compatibility {
             if let Some(lesson) = save.native_lesson() {
                 state["bn_import"]["lesson"] = json!(lesson);
             }
+            if let Some(study) = save.spell_study() {
+                state["bn_import"]["spell_study"] = json!(study);
+            }
             if let Some(mut info) = save.world_info() {
                 if !game.world.traps_enabled() {
                     info.as_object_mut()

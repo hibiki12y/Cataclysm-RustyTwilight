@@ -11,6 +11,7 @@ mod levels;
 mod mobility;
 pub use mobility::MobilityMenu;
 mod powers;
+pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
 mod tactics;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};

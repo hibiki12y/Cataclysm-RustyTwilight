@@ -3,7 +3,7 @@
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, WATER};
 use crate::{
-    controls::{PowersMenu, PowersPage, Session},
+    controls::{BookLesson, PowersMenu, PowersPage, Session},
     mission::Mission,
 };
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
@@ -44,6 +44,13 @@ impl View {
     pub(super) fn powers_feedback(&self, game: &Mission, width: usize) -> Option<String> {
         use PowersPage::*;
         let tr = |ko, en| self.language.text(ko, en);
+        if let Some(study) = game.world.pending_spell_study() {
+            let hint = tr(
+                "0 M E  시간이 흐르기 전 이어 읽기",
+                "0 M E  Resume before time passes",
+            );
+            return Some(fit_name(&format!("{hint}  {}", study.spell), width));
+        }
         let r = game.campaign.as_ref()?.powers_report?;
         let text = match r.action {
             Spells if !r.complete => tr("집중 실패", "Lost concentration").into(),
@@ -1006,7 +1013,48 @@ impl View {
                 }
             }
             Books => {
-                for (idx, (id, name)) in PowersMenu::lessons(w).into_iter().enumerate() {
+                let lessons = PowersMenu::lessons(w);
+                let has_resume = matches!(lessons.last(), Some(BookLesson::Resume(_)));
+                let resumes = matches!(lessons.get(menu.index), Some(BookLesson::Resume(_)));
+                if !lessons.is_empty() && !w.can_read_spellbook() {
+                    let warning = if resumes {
+                        tr(
+                            "어두워서 한 턴 후 학습이 취소됩니다.",
+                            "Too dark. Study stops after one turn.",
+                        )
+                    } else {
+                        tr(
+                            "어둡습니다. 밝은 칸에서 읽으세요.",
+                            "Too dark. Move into the light to read.",
+                        )
+                    };
+                    details.push(warning.into());
+                }
+                for (idx, lesson) in lessons.into_iter().enumerate() {
+                    let (id, name) = match lesson {
+                        BookLesson::Manual { book, spell } => (book, spell),
+                        BookLesson::Resume(study) => {
+                            entries.push(format!("{}  {}", tr("이어 읽기", "Resume"), study.spell));
+                            if idx == menu.index {
+                                details.push(format!(
+                                    "{} {}/{}   {} {}s",
+                                    tr("남은 작업", "Work left"),
+                                    study.remaining,
+                                    study.required,
+                                    tr("예상", "Est."),
+                                    seconds(study.moves.into())
+                                ));
+                                details.push(
+                                    tr(
+                                        "다른 행동으로 시간이 흐르면 취소됩니다.",
+                                        "Any other action that takes time cancels this.",
+                                    )
+                                    .into(),
+                                );
+                            }
+                            continue;
+                        }
+                    };
                     let it = w.instance(id).expect("carried book");
                     let progress = w.spell_progress(name);
                     let action = if !w.spell_progression() {
@@ -1018,15 +1066,6 @@ impl View {
                     };
                     entries.push(format!("{action}#{id}  {name}  ({})", w.item_id(it.kind)));
                     if idx == menu.index && w.spell_progression() {
-                        if !w.can_read_spellbook() {
-                            details.push(
-                                tr(
-                                    "어둡습니다. 밝은 칸에서 읽으세요.",
-                                    "Too dark. Move into the light to read.",
-                                )
-                                .into(),
-                            );
-                        }
                         let moves = w.spell_study_time(name).expect("known lesson");
                         details.push(format!(
                             "{} {}s",
@@ -1044,7 +1083,17 @@ impl View {
                         }
                     }
                 }
-                if w.spell_progression() {
+                if resumes {
+                    tr(
+                        "E 이어 읽기 선택   . 계속",
+                        "E select active study   . continue",
+                    )
+                } else if has_resume {
+                    tr(
+                        "E 이어 읽기 선택   . 학습 또는 연습",
+                        "E select active study   . learn or practice",
+                    )
+                } else if w.spell_progression() {
                     tr(
                         ". 선택한 주문 학습 또는 연습",
                         ". learn or practice the selected spell",

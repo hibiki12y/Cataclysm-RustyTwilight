@@ -379,3 +379,162 @@ fn cached_sight_uses_exact_map_lines_after_door_changes() {
     );
     assert_eq!(w.scent_at(Point { x: 0, y: u16::MAX }), 0);
 }
+
+fn lamp_data(power: u16, shift_ids: bool) -> Catalog {
+    let flag = format!("LIGHT_{power}");
+    let mut rows = vec![
+        json!({"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT","roof":"roof"}),
+        json!({"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#","roof":"roof"}),
+        json!({"type":"GENERIC","abstract":"lamp","weight":"5 g","volume":"25 ml","flags":[flag]}),
+        json!({"type":"GENERIC","id":"beacon","copy-from":"lamp"}),
+        json!({"type":"GENERIC","id":"covered","copy-from":"lamp","delete":{"flags":[flag]}}),
+        json!({"type":"GENERIC","id":"ember","copy-from":"lamp","extend":{"flags":["LITCIG"]}}),
+        json!({"type":"GENERIC","id":"broken","flags":["LIGHT_0","LIGHT_-1","LIGHT_bad"]}),
+        json!({"type":"TOOL","id":"powered","flags":[flag]}),
+    ];
+    if shift_ids {
+        rows.push(json!({"type":"GENERIC","id":"aardvark"}));
+    }
+    Catalog::from_json(&Value::Array(rows).to_string()).unwrap()
+}
+
+fn room<'a>(data: &'a Catalog, row: &str) -> World<'a> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[row],"fill_ter":"t_floor","terrain":{"#":"t_wall"}
+    }))
+    .unwrap();
+    World::new(spec.build(data).unwrap(), p(0)).unwrap()
+}
+
+fn night<'a>(data: &'a Catalog, row: &str) -> World<'a> {
+    let mut world = room(data, row);
+    world
+        .enable_senses(Calendar::new(0, 0, 30).unwrap())
+        .unwrap();
+    world
+}
+
+/// Load the two real open lamps, their covered forms and a battery tool.
+/// Moving the same object into inventory must switch the emission point.
+#[test]
+fn passive_lights_use_the_real_open_atomic_lamps() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let data = Catalog::load_for_mission(&root).unwrap();
+    for (name, power) in [
+        ("atomic_lamp", 20),
+        ("atomic_light", 8),
+        ("atomic_lamp_off", 0),
+        ("atomic_light_off", 0),
+        ("flashlight_on", 0),
+    ] {
+        let mut w = night(&data, ".........");
+        let id = w.place_single_by_id(p(1), name).unwrap();
+        assert_eq!(w.light_at(p(0)), 0, "{name}");
+        w.enable_passive_lights().unwrap();
+        assert_eq!(w.light_at(p(1)), power, "{name}");
+        assert_eq!(w.light_at(p(0)), power * 4 / 5, "{name}");
+        assert_eq!(
+            w.apply(crt_core::Action::Pickup(id)),
+            Outcome::PickedUp(data.item_kind(name).unwrap())
+        );
+        assert_eq!(w.light_at(p(0)), power, "{name}");
+        assert!(!w.light_on());
+        assert_eq!(w.lamp_seconds(), 10_000);
+    }
+}
+
+/// Keep the survivor stationary. Only the dropped lamp can reveal the fifth
+/// square. Upon pickup its glyph must remain in memory after reloading.
+#[test]
+fn passive_lights_move_with_items_and_refresh_memory() {
+    use crt_core::Action::{Drop, Pickup};
+    let data = lamp_data(40, false);
+    let kind = data.item_kind("beacon").unwrap();
+    let mut w = night(&data, ".........");
+    let id = w.place_single_by_id(p(1), "beacon").unwrap();
+    w.enable_passive_lights().unwrap();
+    assert_eq!(w.apply(Pickup(id)), Outcome::PickedUp(kind));
+    assert_eq!(w.light_at(p(0)), 40);
+    w.enter_zone_at("hall", Some(room(&data, ".........")), p(0))
+        .unwrap();
+    assert_eq!(w.visibility(p(5)), Visibility::Unseen);
+    assert_eq!(
+        w.apply(Drop {
+            id,
+            count: 1,
+            position: p(1)
+        }),
+        Outcome::Dropped(kind)
+    );
+    assert_eq!(w.light_at(p(0)), 32);
+    assert_eq!(w.visibility(p(5)), Visibility::Visible);
+    assert_eq!(w.remembered(p(5)), Some('.'));
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.light_at(p(0)), 0);
+    assert_eq!(w.visibility(p(5)), Visibility::Remembered);
+
+    let mut fresh = night(&data, ".........");
+    fresh.place_single_by_id(p(1), "beacon").unwrap();
+    fresh.enable_passive_lights().unwrap();
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(room(&data, ".........")))
+        .unwrap();
+    assert_eq!(saved(&fresh), saved(&w));
+    fresh.enter_zone("hall", None).unwrap();
+    assert_eq!(fresh.light_at(p(0)), 32);
+    assert_eq!(fresh.apply(Pickup(id)), Outcome::PickedUp(kind));
+    assert_eq!(fresh.visibility(p(5)), Visibility::Remembered);
+    assert_eq!(fresh.light_at(p(0)), 40);
+}
+
+/// Inheritance can remove light or select a processed item. Even a large
+/// stack of lamps on the far side of a wall must not light the player.
+#[test]
+fn passive_lights_filter_nonconstant_sources_and_respect_walls() {
+    let data = lamp_data(40, false);
+    let mut w = night(&data, "..#......");
+    for id in ["covered", "ember", "broken", "powered"] {
+        w.place_single_by_id(p(1), id).unwrap();
+    }
+    w.place_item_by_id(p(3), "beacon", u16::MAX.into()).unwrap();
+    w.enable_passive_lights().unwrap();
+    assert_eq!(w.light_at(p(3)), 40);
+    assert_eq!(w.light_at(p(1)), 0);
+    assert_eq!(w.light_at(p(0)), 0);
+    assert!(w.remembered(p(3)).is_none());
+}
+
+/// Alter only the catalog's compact indices, then the actual light rule.
+/// The former must reload and the latter must fail without changing state.
+#[test]
+fn passive_lights_hash_stable_ids_and_leave_legacy_rules_untouched() {
+    let data = lamp_data(40, false);
+    let shifted = lamp_data(40, true);
+    let changed = lamp_data(41, false);
+    assert_ne!(data.item_kind("beacon"), shifted.item_kind("beacon"));
+    let mut w = room(&data, ".........");
+    assert!(w.enable_passive_lights().is_err());
+    w.enable_senses(Calendar::new(0, 0, 30).unwrap()).unwrap();
+    let old = w.snapshot().unwrap();
+    let mut legacy = night(&changed, ".........");
+    legacy.restore_snapshot(&old, |_| unreachable!()).unwrap();
+    w.enable_passive_lights().unwrap();
+    let current = w.snapshot().unwrap();
+    let bytes = saved(&w);
+    assert!(w.enable_passive_lights().is_err());
+    assert!(w.restore_snapshot(&old, |_| unreachable!()).is_err());
+    assert_eq!(saved(&w), bytes);
+    let mut copy = night(&shifted, ".........");
+    copy.enable_passive_lights().unwrap();
+    copy.restore_snapshot(&current, |_| unreachable!()).unwrap();
+    assert_eq!(saved(&copy), bytes);
+    let mut other = night(&changed, ".........");
+    other.enable_passive_lights().unwrap();
+    let before = saved(&other);
+    assert!(other
+        .restore_snapshot(&current, |_| unreachable!())
+        .is_err());
+    assert_eq!(saved(&other), before);
+    legacy.apply(Wait);
+    assert!(legacy.enable_passive_lights().is_err());
+}

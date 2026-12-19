@@ -199,11 +199,10 @@ impl BnSave {
 
     /// Only the original BN import can discard a bad activity. Normalized
     /// saves still have to pass the strict checks in enable_native_training.
-    pub(super) fn check_spell_lesson(&mut self, preview: &mut World<'_>) -> Result<()> {
+    pub(super) fn check_spell_lesson(&mut self, preview: &World<'_>) {
         let Some(lesson) = self.native_lesson().filter(|l| l.expert.is_some()) else {
-            return Ok(());
+            return;
         };
-        preview.import_bn_save(self)?;
         let offer = self
             .native_areas()
             .flat_map(|area| &area.actors.residents)
@@ -216,7 +215,6 @@ impl BnSave {
         {
             self.omit_lesson();
         }
-        Ok(())
     }
 
     pub fn native_lesson(&self) -> Option<&NativeLesson> {

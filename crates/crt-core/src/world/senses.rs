@@ -4,6 +4,7 @@
 
 mod field;
 mod passages;
+mod passive;
 mod save;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -62,6 +63,7 @@ pub(super) struct Senses {
     passages: Vec<passages::Passage>,
     spill: Vec<(Point, u8)>,
     spill_at: Option<(u64, u8)>,
+    passive: Option<passive::Lights>,
     light_on: bool,
     battery_moves: u32,
     here: Trace,
@@ -119,6 +121,7 @@ impl Senses {
             passages: Vec::new(),
             spill: Vec::new(),
             spill_at: None,
+            passive: None,
             light_on: false,
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
@@ -196,11 +199,11 @@ impl Senses {
         sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
-        sight: Sight,
+        sight: &Sight,
     ) -> u8 {
         let Sight {
             player, implant, ..
-        } = sight;
+        } = *sight;
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
@@ -221,14 +224,19 @@ impl Senses {
         {
             light = light.max(field::falloff(lamp, d));
         }
-        for &(at, power) in &self.spill {
+        for (at, power) in self
+            .spill
+            .iter()
+            .map(|&(at, power)| (at, u16::from(power)))
+            .chain(sight.passive.ground.iter().copied())
+        {
             let range = distance(at, p);
             if range <= 12
                 && self.unobstructed(map, at, p)
                 && vehicles.map_or(true, |v| v.clear(at, p))
                 && env.map_or(true, |e| e.unobscured(map, at, p))
             {
-                light = light.max(field::falloff(u16::from(power), range));
+                light = light.max(field::falloff(power, range));
             }
         }
         env.map_or(light, |e| light.max(e.fire_light(map, p)))
@@ -241,7 +249,7 @@ impl Senses {
         sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
-        sight: Sight,
+        sight: &Sight,
     ) -> bool {
         let player = sight.player;
         let d = distance(player, p);
@@ -264,8 +272,8 @@ impl Senses {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Sight {
+    passive: passive::Sources,
     blinded: bool,
     player: Point,
     implant: u16,
@@ -275,6 +283,11 @@ struct Sight {
 
 impl World<'_> {
     fn sight(&self) -> Sight {
+        let passive = self
+            .senses
+            .as_ref()
+            .and_then(|s| s.passive.as_ref())
+            .map_or_else(passive::Sources::default, |lights| lights.sources(self));
         Sight {
             blinded: self.bile_blinded()
                 || self.conjured_blindness()
@@ -284,7 +297,9 @@ impl World<'_> {
             implant: self
                 .implant_light()
                 .max(self.mutation_light())
-                .max(self.conjured_light()),
+                .max(self.conjured_light())
+                .max(passive.carried),
+            passive,
             shell: self.mutation_powered("SHELL2"),
             night: if self.has_spell_effect("dark_sight") {
                 f32::from(VIEW)
@@ -420,7 +435,7 @@ impl World<'_> {
                 self.ambient_light(),
                 self.environment.as_ref(),
                 self.fleet.as_ref().map(|f| &f.sight),
-                self.sight(),
+                &self.sight(),
             )
         })
     }
@@ -452,7 +467,7 @@ impl World<'_> {
                     self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    self.sight(),
+                    &self.sight(),
                 )
             },
         )
@@ -696,7 +711,11 @@ impl World<'_> {
         }
 
         let key = (self.player, s.light_on, sky, sight.blinded);
-        if s.observed == Some(key) {
+        if s.observed == Some(key)
+            && s.passive
+                .as_ref()
+                .map_or(true, |lights| lights.observed == sight.passive)
+        {
             return;
         }
         s.observed = Some(key);
@@ -709,7 +728,7 @@ impl World<'_> {
                     sky,
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    sight,
+                    &sight,
                 )
             {
                 continue;
@@ -722,6 +741,9 @@ impl World<'_> {
                 .expect("terrain");
             s.here.memory.insert(i, symbol);
             s.recorded[i as usize] = true;
+        }
+        if let Some(lights) = &mut s.passive {
+            lights.observed = sight.passive;
         }
     }
 
@@ -759,7 +781,7 @@ impl World<'_> {
                     self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    self.sight(),
+                    &self.sight(),
                 )
                 .min(100);
             let range = (u32::from(light) * u32::from(day)

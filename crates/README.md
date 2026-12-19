@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.164.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.165.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2306,7 +2306,24 @@ cargo run --quiet --locked -- --load rune-v164.json --replay 'j' --save crystal-
 
 [마법서 학습 기록](crt-core/src/world/community/events/lesson/spells/books.rs)은 책을 다 읽은 시각과 수업을 마친 순서에 따라 클래스와 보너스를 복원합니다. 읽다가 다치거나 도중에 학습이 중단되면 새 주문을 얻지 못합니다. 직접 배운 주문과 시작할 때 알던 주문은 보너스보다 먼저 표시합니다. 두루마리로 먼저 익힌 `crystallize_mana`는 원래 목록에 남습니다. 구판의 저장을 열면 그 버전의 주문 순서와 습득 규칙을 유지합니다.
 
-[실제 교재 열 종류의 검사](crt-core/tests/bn_world/spell_books.rs)에서 여덟 마법 클래스는 각자의 룬과 공용 결정화 주문을 줍니다. ADVENTURER와 BLADEMASTER는 선택한 기술만 줍니다. 타고난 클래스나 이미 획득한 클래스에 속하는 주문을 더 배워도 잊은 보너스는 돌아오지 않습니다. BN에서 독서 도중 저장한 활동은 아직 이어 읽을 수 없습니다.
+[실제 교재 열 종류의 검사](crt-core/tests/bn_world/spell_books.rs)에서 여덟 마법 클래스는 각자의 룬과 공용 결정화 주문을 줍니다. ADVENTURER와 BLADEMASTER는 선택한 기술만 줍니다. 타고난 클래스나 이미 획득한 클래스에 속하는 주문을 더 배워도 잊은 보너스는 돌아오지 않습니다.
+
+## 원본에서 읽던 마법서 마저 읽기
+
+BN에서 새 주문을 공부하던 중에 저장했다면 `--import-bn-world`와 `--magical-nights`로 불러오세요. 다른 행동으로 시간이 흐르기 전에 **0M**으로 마법서를 열고 **E**로 이어 읽기를 선택합니다. 남은 작업량과 예상 시간을 확인한 뒤 **.**을 누르세요. 예제 파일은 `python3 crates/scripts/demo-worlds.py demo`로 만듭니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/spell_reading/test.sav --magical-nights --seed 42 --replay '0me' --save reading-v165.json
+cargo run --quiet --locked -- --load reading-v165.json --replay '.' --save learned-v165.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_dark/test.sav --magical-nights --seed 42 --replay '0me.' --save dark-v165.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_implant/test.sav --magical-nights --seed 42 --replay '0b.0me.' --save light-v165.json
+```
+
+첫 예제는 속도 83에서 작업량 29만 남은 시점입니다. 한 턴 뒤 마법 화살과 MAGUS의 보너스 주문 두 개를 얻습니다. 두 번째 예제에서는 덮개를 씌운 램프가 빛을 내지 않아 한 턴 뒤 독서가 끝나고 주문을 얻지 못합니다. 마지막 예제에서는 **0B**와 **.**으로 이식 전등을 켜고 이어 읽습니다. 메뉴를 살펴보거나 저장해도 학습은 유지됩니다. 기다리거나 걸으면 취소됩니다.
+
+[원본 학습 기록](crt-core/src/world/bn_save/nearby/study.rs)에는 공부할 주문이 있고 책의 물품 번호는 없습니다. 이미 시작한 학습은 책을 잃어도 이어갈 수 있습니다. [이어 읽기](crt-core/src/world/community/events/lesson/spells/books/native.rs)는 원본의 작업량을 유지하고 매 턴 현재 속도와 조명을 확인합니다. 작업량이 한 턴에 못 미쳐도 한 턴을 사용합니다. 중단한 교사 수업이 있어도 책을 읽을 수 있습니다. 대기열에만 있는 독서는 복구하지 않습니다.
+
+[상시 광원](crt-core/src/world/senses/passive.rs)은 `GENERIC` 물품의 `LIGHT_N` 값을 사용합니다. `demo/spell_lamp`의 덮개가 열린 원자력 램프는 실내에서 밝기 20을 제공합니다. 배터리가 필요한 도구와 불붙은 담배는 상시 광원에서 제외합니다. 이전 버전에서 만든 캠페인은 처음 사용한 조명 규칙을 유지합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2886,7 +2903,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.164.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.163.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.165.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.164.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

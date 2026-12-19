@@ -47,6 +47,16 @@ pub(super) struct Magic {
     terrain: BTreeMap<String, Vec<terrain::Alteration>>,
 }
 
+/// An active BN reading before the first action in the imported world.
+/// `moves` is an estimate at the current speed, rounded to whole turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct PendingSpellStudy<'a> {
+    pub spell: &'a str,
+    pub required: u32,
+    pub remaining: u32,
+    pub moves: u32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct SpellPreview {
     pub level: u8,

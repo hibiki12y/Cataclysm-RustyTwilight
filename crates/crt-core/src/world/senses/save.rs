@@ -29,6 +29,15 @@ impl World<'_> {
     fn sense_rules(&self, s: &Senses) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&s.calendar)?;
+        if let Some(lights) = &s.passive {
+            hash.update(b"passive-lights");
+            let rules: BTreeMap<_, _> = lights
+                .kinds
+                .iter()
+                .map(|(&kind, &power)| (self.item_id(kind), power))
+                .collect();
+            hash.record(&rules)?;
+        }
         if s.layered {
             hash.update(b"layered-floors");
             if !s.passages.is_empty() {

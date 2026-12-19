@@ -463,6 +463,7 @@ impl State {
         };
         ensure!(data.spell_teachers_enabled(), "missing spell teacher rules");
         let xp = experience.context("spell lessons without spell progression")?;
+        s.check_new_spell_xp(now, xp)?;
         for id in &s.learned {
             ensure!(
                 s.minimum.contains_key(id) && data.spell(id).is_some_and(crate::Spell::supported),

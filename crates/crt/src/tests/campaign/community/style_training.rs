@@ -35,8 +35,18 @@ pub(super) fn imported_student(
 
 pub(super) fn imported_with_catalog(
     campaign_rules: crate::mission::CampaignRules,
+    catalog: &'static (Catalog, MapLibrary),
+    powers: crate::mission::PowerOptions,
+    edit: impl FnOnce(&mut serde_json::Value, &mut serde_json::Value),
+) -> Session<'static> {
+    imported_at(campaign_rules, catalog, powers, (43_200, "t_floor"), edit)
+}
+
+pub(super) fn imported_at(
+    campaign_rules: crate::mission::CampaignRules,
     (data, maps): &'static (Catalog, MapLibrary),
     powers: crate::mission::PowerOptions,
+    (turn, terrain): (u32, &str),
     edit: impl FnOnce(&mut serde_json::Value, &mut serde_json::Value),
 ) -> Session<'static> {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,7 +58,7 @@ pub(super) fn imported_with_catalog(
     ));
     fs::create_dir(&folder).unwrap();
     fs::create_dir_all(folder.join("maps/-1.-1.0")).unwrap();
-    let mut player = json!({"turn":43200,"player":{
+    let mut player = json!({"turn":turn,"player":{
         "id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000,"active_missions":[7],
         "martial_arts_data":{"ma_styles":["style_judo"],"style_selected":"style_judo"}
@@ -67,7 +77,7 @@ pub(super) fn imported_with_catalog(
           "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
     edit(&mut player["player"], &mut region["npcs"][0]);
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
-        "terrain":[["t_floor",144]],"items":[6,5,[{"typeid":"antibiotics","charges":1}]]}]);
+        "terrain":[[terrain,144]],"items":[6,5,[{"typeid":"antibiotics","charges":1}]]}]);
     for (name, value) in [
         ("source.sav", player),
         ("master.gsav", master),

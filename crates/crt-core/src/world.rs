@@ -42,7 +42,7 @@ mod zones;
 
 use anyhow::{ensure, Context, Result};
 pub use bionics::{SurgeryPreview, SurgeryReport};
-pub use bn_save::{BnSave, NativeLesson, NativeModifier};
+pub use bn_save::{BnSave, NativeLesson, NativeModifier, NativeSpellStudy};
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
@@ -60,7 +60,9 @@ pub use items::{
     LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
-pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
+pub use magic::{
+    PendingSpellStudy, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus,
+};
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
 pub use mounts::AnimalCare;

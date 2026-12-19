@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.164.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.165.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1852,6 +1852,19 @@ cargo run --quiet --locked -- --load rune-v164.json --replay 'j' --save crystal-
 
 The last command saves with Crystallize Mana selected. Joining the MAGUS class gives you three level 0 spells. You receive the class bonus once, even if you learn from a teacher first or read another book for the same class.
 
+## Finish reading a spellbook from a BN save
+
+Import the world with `--import-bn-world` and `--magical-nights` while the survivor is learning a new spell. Before spending any time, open the books with **0M** and select the active reading with **E**. Check the work left and the estimated time, then press **.** to continue. Create the examples with `python3 crates/scripts/demo-worlds.py demo`.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/spell_reading/test.sav --magical-nights --seed 42 --replay '0me' --save reading-v165.json
+cargo run --quiet --locked -- --load reading-v165.json --replay '.' --save learned-v165.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_dark/test.sav --magical-nights --seed 42 --replay '0me.' --save dark-v165.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_implant/test.sav --magical-nights --seed 42 --replay '0b.0me.' --save light-v165.json
+```
+
+The first example has 29 work units left at speed 83. One turn later you know Magic Missile and the two MAGUS bonus spells. In the second example the lamp is covered. Reading stops after a turn in the dark and you learn nothing. In the last example **0B** and **.** switch on the implanted flashlight before you read. Browsing menus and saving keep the reading available. Waiting or walking cancels it.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2343,7 +2356,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.164.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.165.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

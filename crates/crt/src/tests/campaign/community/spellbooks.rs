@@ -3,7 +3,7 @@
 use super::spell_training::{magic_data, powers, reload, with_activity};
 use super::style_training::panel;
 use super::*;
-use crate::controls::PowersMenu;
+use crate::controls::{BookLesson, PowersMenu};
 use crate::mission::CampaignRules::{self, BookSpellClasses, SpellTraining};
 use serde_json::{json, Value};
 
@@ -37,7 +37,7 @@ fn order(run: &Session<'static>) -> Vec<&'static str> {
 fn read(run: &mut Session, spell: &str) {
     let index = PowersMenu::lessons(&run.mission.world)
         .iter()
-        .position(|(_, id)| *id == spell)
+        .position(|row| matches!(row, BookLesson::Manual { spell: id, .. } if *id == spell))
         .unwrap();
     run.replay(&format!("0m{}.", index + 1)).unwrap();
 }

@@ -6,8 +6,8 @@ pub(super) mod modifiers;
 pub use modifiers::NativeModifier;
 pub(super) mod monsters;
 mod nearby;
-pub use nearby::NativeLesson;
 pub(super) use nearby::{Boarding, Journal, MAX_AREAS};
+pub use nearby::{NativeLesson, NativeSpellStudy};
 mod progress;
 use super::World;
 use crate::{
@@ -66,6 +66,12 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     native_lesson: Option<NativeLesson>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    spell_study: Option<NativeSpellStudy>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -828,6 +834,7 @@ impl BnSave {
             actors,
             missions,
             native_lesson: None,
+            spell_study: None,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -995,6 +1002,9 @@ impl BnSave {
         }
         if let Some(lesson) = &self.native_lesson {
             lesson.validate(self)?;
+        }
+        if let Some(study) = &self.spell_study {
+            study.validate(self)?;
         }
         let mut remaining = nearby::MAX_ITEMS;
         for area in self.native_areas() {

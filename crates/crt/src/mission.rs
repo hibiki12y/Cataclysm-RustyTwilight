@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && (save.spell_study().is_none()
+                            || self.campaign_rules >= CampaignRules::NativeSpellStudy)
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
                         && save.includes_native_mission_world()
@@ -641,6 +643,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(calendar)?;
+                if self.campaign_rules >= CampaignRules::NativeSpellStudy {
+                    game.world.enable_passive_lights()?;
+                }
                 if self.campaign_rules >= CampaignRules::LayeredLabs {
                     game.world
                         .enable_layered_floors(game.campaign.as_ref().and_then(Campaign::stairs))?;
@@ -707,6 +712,11 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::NativeTraining {
                     if let Some(save) = nearby {
                         game.world.enable_native_training(save)?;
+                    }
+                }
+                if self.campaign_rules >= CampaignRules::NativeSpellStudy {
+                    if let Some(save) = nearby {
+                        game.world.enable_native_spell_study(save)?;
                     }
                 }
                 if self.campaign_rules >= CampaignRules::PaidTraining {

@@ -33,6 +33,10 @@ CASES = {
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "reapply_lesson": ('"w', '."z."z.', ["--seed", "42"]),
+    "spell_reading": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_lamp": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_dark": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_implant": ("0me", "00b.0me.", ["--magical-nights", "--seed", "42"]),
     "spell_lesson": ('"z', ".", ["--magical-nights", "--seed", "42"]),
     "spell_practice": ('"w', '."z.', ["--magical-nights", "--seed", "42"]),
     # Speed falls as the student studies. The last session is shorter.
@@ -413,6 +417,46 @@ def check_saved_lesson(initial, continued, *, paused):
         raise RuntimeError("imported class, original exercise or active job changed")
 
 
+def check_spell_reading(name, initial, continued):
+    """The whole original work is never charged again, even without a book."""
+    menu = initial["powers_menu"]
+    source = initial["bn_import"]["spell_study"]
+    outdoors = name == "spell_reading"
+    lit = outdoors or name == "spell_lamp"
+    completed = name != "spell_dark"
+    learned = {"magic_missile": 0, "create_rune_magus": 0, "crystallize_mana": 0}
+    magic = continued["powers"]["magic"]
+    if not (
+        source
+        == {
+            "spell": "magic_missile",
+            "required": 360_000,
+            "remaining": 29 if outdoors else 100,
+            "turns": 4337 if outdoors else 3599,
+        }
+        and not initial["powers"]["magic"]["known"]
+        and menu["spell"] == source["spell"]
+        and menu["resume"]
+        and menu["remaining_work"] == source["remaining"]
+        and menu["moves"] == 100
+        and menu["can_read"] == lit
+        and initial["elapsed_moves"] == 0
+        and continued["elapsed_moves"] == 100
+        and continued["powers"]["report"]["complete"] == completed
+        and magic["known"] == (learned if completed else {})
+        and magic.get("classes", []) == (["MAGUS"] if completed else [])
+        and all(row["xp"] == 0 for row in magic["progress"].values())
+    ):
+        raise RuntimeError(f"{name} changed spell work, lighting or class grants")
+    if name == "spell_lamp" and initial["senses"]["light"] != 20:
+        raise RuntimeError("the uncovered lamp must illuminate the reader")
+    if name == "spell_implant" and not (
+        initial["powers"]["power_j"] == 12000
+        and continued["powers"]["power_j"] == 11984
+    ):
+        raise RuntimeError("the flashlight must start before the final reading turn")
+
+
 def check_spell_lesson(name, initial, continued):
     """Compare free completion, paid practice and a full two-hour syllabus."""
     start = initial["mission_lessons"]["1"]
@@ -583,6 +627,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name in ("spell_reading", "spell_lamp", "spell_dark", "spell_implant"):
+        check_spell_reading(name, initial, continued)
     if name in ("spell_lesson", "spell_practice", "spell_tuition"):
         check_spell_lesson(name, initial, continued)
     if name == "dave":

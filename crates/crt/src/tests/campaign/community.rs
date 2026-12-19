@@ -6,6 +6,7 @@ mod farm;
 mod giver_routes;
 mod lumbermill;
 mod mission_dialogue;
+mod native_spell_study;
 mod payment;
 mod private_training;
 mod ranch_works;

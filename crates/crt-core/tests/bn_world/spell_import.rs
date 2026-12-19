@@ -215,3 +215,6 @@ fn existing_class_does_not_reteach_missing_grants() {
 
 #[path = "spell_books.rs"]
 mod spell_books;
+
+#[path = "spell_study.rs"]
+mod spell_study;

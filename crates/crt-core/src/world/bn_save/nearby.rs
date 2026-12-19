@@ -6,9 +6,11 @@ mod consoles;
 mod fixtures;
 mod journal;
 mod lesson;
+mod study;
 pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
 pub use lesson::NativeLesson;
+pub use study::NativeSpellStudy;
 mod floors;
 mod travel;
 pub(in crate::world) use travel::MAX_AREAS;
@@ -494,7 +496,17 @@ impl BnSave {
         }
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
-        save.check_spell_lesson(&mut preview)?;
+        // A live reading may coexist with an instructor in the backlog.
+        // Reconstruct the initial character only once for both activities.
+        let current = &body["player"]["activity"];
+        let reading = current["type"] == "ACT_STUDY_SPELL";
+        if reading || save.native_lesson().is_some_and(|l| l.expert.is_some()) {
+            preview.import_bn_save(&save)?;
+            save.check_spell_lesson(&preview);
+            if reading {
+                save.read_spell_study(current, &preview);
+            }
+        }
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
         save.populate_nearby(&mut preview)?;
         Ok(save)

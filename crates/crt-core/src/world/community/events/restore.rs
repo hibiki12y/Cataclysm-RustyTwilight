@@ -65,7 +65,9 @@ impl State {
             }
         }
         let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();
-        let mut last = None;
+        // An active, non-suspendable BN reading can only occupy the
+        // interval before the first other action in the new world.
+        let mut last = saved.replay_native_reading(&mut replay, data, now)?;
         // Existing exercise cannot stand in for the XP earned after import.
         // Index it by level so a promotion can still clear the old practice.
         let mut awards = BTreeMap::new();

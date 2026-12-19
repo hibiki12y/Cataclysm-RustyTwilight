@@ -432,3 +432,6 @@ fn book_spell_classes_remember_a_scroll_read_before_enrollment() {
     assert!(fresh.study_spell(id, shared).is_err());
     assert_eq!(bytes(&fresh), bytes(&w));
 }
+
+#[path = "native_reading.rs"]
+mod native_reading;

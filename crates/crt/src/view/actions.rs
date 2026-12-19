@@ -349,6 +349,11 @@ impl Language {
                         (',', tr("이전 대상", "Prev target")),
                         (';', tr("다음 대상", "Next target")),
                     ]);
+                    if game.powers.page == crate::controls::PowersPage::Books
+                        && world.pending_spell_study().is_some()
+                    {
+                        tabs.push(('e', tr("이어 읽기 선택", "Select active study")));
+                    }
                     if game.powers.page == crate::controls::PowersPage::Spells
                         && world.spell_progression()
                     {
