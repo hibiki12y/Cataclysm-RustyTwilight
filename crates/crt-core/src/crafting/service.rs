@@ -12,6 +12,7 @@ pub enum ItemWork {
     Dismantle,
     Repair,
     Study,
+    Maintain(super::GunMaintenance),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

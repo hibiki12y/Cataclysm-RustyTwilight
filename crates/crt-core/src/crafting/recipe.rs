@@ -97,7 +97,7 @@ fn levels(values: Vec<Value>) -> Result<Levels> {
     Ok(pairs.into_iter().collect())
 }
 
-fn moves(value: &Value) -> Result<u32> {
+pub(super) fn moves(value: &Value) -> Result<u32> {
     if let Some(moves) = value.as_u64() {
         return u32::try_from(moves).context("time out of range");
     }

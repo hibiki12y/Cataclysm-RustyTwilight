@@ -13,6 +13,7 @@ mod hands;
 mod homestead;
 mod inventory;
 mod items;
+mod maintenance;
 mod mobility;
 mod needs;
 mod powers;

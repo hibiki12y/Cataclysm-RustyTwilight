@@ -1957,6 +1957,15 @@ fn gun_report(
             if let Some(state) = world.gun_condition(id) {
                 value["condition"] = serde_json::json!(state);
                 value["reliability"] = serde_json::json!(stats.reliability);
+                if world.gun_maintenance_enabled() {
+                    value["maintenance"] = world.gun_maintenance_options(id).into_iter().map(|(method, service)| {
+                        let remaining = world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method));
+                        serde_json::json!({
+                            "method": method, "moves": service.moves, "remaining": remaining,
+                            "skills": service.skills, "ready": world.gun_maintenance_preview(id,method).is_ok()
+                        })
+                    }).collect();
+                }
             }
             if let Some(mode) = world.fire_mode(id) {
                 value["mode"] = mode.into();

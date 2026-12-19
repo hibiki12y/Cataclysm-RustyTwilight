@@ -124,10 +124,10 @@ impl View {
         if let Some(work) = game.work_report() {
             use crt_core::crafting::ItemWork;
             if let Some(n) = work.remaining {
-                let key = if work.action == ItemWork::Repair {
-                    "M"
-                } else {
-                    "Z"
+                let key = match work.action {
+                    ItemWork::Repair => "M",
+                    ItemWork::Maintain(_) => "L .",
+                    _ => "Z",
                 };
                 return Some(fit_name(
                     &format!(
@@ -144,6 +144,7 @@ impl View {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
+                    ItemWork::Maintain(method) => self.language.maintenance_label(method, true),
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
                     ItemWork::Repair => {
@@ -176,6 +177,7 @@ impl View {
                     work.learned.len(),
                     tr("제작법", "recipes")
                 ),
+                ItemWork::Maintain(_) => String::new(),
                 ItemWork::Repair => format!("+{} XP", work.practice),
                 ItemWork::Dismantle => {
                     let mut result =

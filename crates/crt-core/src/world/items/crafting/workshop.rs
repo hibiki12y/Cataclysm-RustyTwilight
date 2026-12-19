@@ -1,5 +1,6 @@
 //! Resolve one paid BN repair or disassembly. The workshop has its own
 //! reproducible roll sequence, independent of combat, previews and retries.
+mod maintenance;
 use super::{history::Part, World};
 use crate::{
     crafting::{
@@ -27,6 +28,8 @@ pub(in crate::world::items) struct Workshop {
     sizing: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<Job>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maintenance: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +73,7 @@ struct Plan {
 }
 enum Task {
     Mend(Mend),
+    Maintain(crate::GunCondition),
     Recover {
         parts: Vec<Part>,
         difficulty: u8,
@@ -92,13 +96,13 @@ impl Plan {
     fn adjustment(&self) -> Option<Adjustment> {
         match &self.task {
             Task::Mend(m) => m.chance.tailoring.map(|t| t.action),
-            Task::Recover { .. } => None,
+            Task::Recover { .. } | Task::Maintain(_) => None,
         }
     }
     fn tool(&self) -> Option<&str> {
         match &self.task {
             Task::Mend(m) => Some(&m.chance.tool),
-            Task::Recover { .. } => None,
+            Task::Recover { .. } | Task::Maintain(_) => None,
         }
     }
 }
@@ -118,6 +122,7 @@ impl World<'_> {
             sizing: None,
             ingredient_age: false,
             job: None,
+            maintenance: None,
         });
         Ok(())
     }
@@ -219,6 +224,7 @@ impl World<'_> {
                 && w.seed == initial.seed
                 && w.tailoring == initial.tailoring
                 && w.sizing == initial.sizing
+                && w.maintenance == initial.maintenance
                 && w.ingredient_age == initial.ingredient_age
                 && w.attempts <= self.elapsed_moves,
             "changed workshop rules or seed"
@@ -251,6 +257,13 @@ impl World<'_> {
                             .map(|r| r.time_moves)
                             .or_else(|| recipes.paper_pages(def)?.checked_mul(10))
                             == Some(j.total)
+                }
+                ItemWork::Maintain(method) => {
+                    w.maintenance.is_some()
+                        && j.tool.is_none()
+                        && recipes
+                            .gun_service(method)
+                            .is_some_and(|m| m.moves == j.total)
                 }
                 ItemWork::Study => false,
             };
@@ -296,6 +309,16 @@ impl World<'_> {
                         .values()
                         .find_map(|z| z.ground.parked_kind(j.item))
                 });
+            if let ItemWork::Maintain(method) = j.action {
+                ensure!(
+                    self.items
+                        .ammo
+                        .condition
+                        .get(&j.item)
+                        .is_some_and(|c| method.applies(*c)),
+                    "missing gun fault for saved maintenance"
+                );
+            }
             ensure!(
                 self.zone_map(&j.zone)
                     .and_then(|m| m.at(j.origin))
@@ -577,6 +600,7 @@ impl World<'_> {
         let prepare = |w: &Self| match action {
             ItemWork::Repair => w.repair_plan(recipes, id, known),
             ItemWork::Dismantle => w.recovery_plan(recipes, id),
+            ItemWork::Maintain(method) => w.maintenance_plan(recipes, id, method),
             ItemWork::Study => unreachable!(),
         };
         let plan = prepare(self)?;
@@ -635,15 +659,22 @@ impl World<'_> {
             return Ok(());
         }
         report.skill = confirmed.skill;
-        let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;
         match confirmed.task {
-            Task::Mend(m) => self.finish_repair(report, m, &mut confirmed.use_items, &mut rng)?,
+            Task::Maintain(after) => {
+                self.apply_consumption(&confirmed.use_items);
+                self.set_gun_condition(id, after);
+            }
+            Task::Mend(m) => {
+                let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;
+                self.finish_repair(report, m, &mut confirmed.use_items, &mut rng)?;
+            }
             Task::Recover {
                 parts,
                 difficulty,
                 location,
                 from_craft,
             } => {
+                let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;
                 let (_, source) = self.items.batch(id).context("missing source")?;
                 let level =
                     crate::catalog::damage_level(source.damage, self.repair_limit(source.kind));

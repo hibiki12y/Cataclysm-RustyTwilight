@@ -1128,6 +1128,9 @@ impl<'a> Mission<'a> {
                 }
             }
         }
+        if options.campaign && options.campaign_rules >= CampaignRules::GunMaintenance {
+            self.world.prepare_gun_maintenance()?;
+        }
         if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
             self.world.prepare_shields()?;
         }

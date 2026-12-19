@@ -1,6 +1,8 @@
 //! BN recipes, reusable requirements, and the capabilities of real tools.
 //! These records are loaded only for sessions that use crafting.
 mod capabilities;
+mod maintenance;
+pub use maintenance::{GunMaintenance, GunService};
 mod recipe;
 mod service;
 pub(crate) use service::RepairChoice;
@@ -20,6 +22,7 @@ use std::path::Path;
 
 const KINDS: &[&str] = &[
     "recipe",
+    "fault",
     "uncraft",
     "material",
     "MIGRATION",
@@ -50,6 +53,8 @@ pub struct RecipeCatalog {
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
     pub(crate) workshop_rules: u64,
+    pub(crate) gun_methods: BTreeMap<GunMaintenance, GunService>,
+    pub(crate) maintenance_rules: u64,
     repair_parts: BTreeMap<String, String>,
     requirements: BTreeMap<String, Requirements>,
     raw: BTreeMap<String, Value>,
@@ -76,6 +81,7 @@ impl RecipeCatalog {
         Self::build(optional::parse(text, KINDS)?)
     }
     fn build(rows: Vec<Value>) -> Result<Self> {
+        let mut faults = BTreeMap::new();
         let mut recipes = BTreeMap::new();
         let mut explicit = BTreeMap::new();
         let mut repair_parts = BTreeMap::new();
@@ -84,6 +90,11 @@ impl RecipeCatalog {
         let mut migrations = BTreeMap::new();
         for row in rows {
             match row["type"].as_str() {
+                Some("fault") => {
+                    if let Some(id) = row["id"].as_str().filter(|id| id.starts_with("fault_gun_")) {
+                        faults.insert(id.to_owned(), row);
+                    }
+                }
                 Some("material") => {
                     if let Some(part) = row["repaired_with"].as_str() {
                         repair_parts.insert(optional::id(&row)?.to_owned(), part.to_owned());
@@ -137,6 +148,13 @@ impl RecipeCatalog {
             catalog.requirements.insert(id.clone(), needs);
         }
         catalog.raw = raw;
+        for fault in faults.into_values() {
+            catalog.load_gun_methods(fault)?;
+        }
+        // A separate fingerprint keeps pre-maintenance workshop saves stable.
+        let mut rules = crate::fingerprint::Fingerprint::new();
+        rules.record(&(&catalog.gun_methods, &catalog.tools.qualities))?;
+        catalog.maintenance_rules = rules.finish();
         for (id, row) in optional::inherit(recipes, recipe::inherit)? {
             if row.get("abstract").is_some() {
                 continue;

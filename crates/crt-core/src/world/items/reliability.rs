@@ -138,6 +138,15 @@ impl World<'_> {
         )
     }
 
+    pub(super) fn set_gun_condition(&mut self, id: u64, condition: GunCondition) {
+        if condition == GunCondition::default() {
+            self.items.ammo.condition.remove(&id);
+        } else {
+            self.items.isolate(id);
+            self.items.ammo.condition.insert(id, condition);
+        }
+    }
+
     pub fn gun_event(&self) -> Option<GunEvent> {
         self.ranged.as_ref()?.gun_event
     }
@@ -170,6 +179,10 @@ impl World<'_> {
             .expect("configured gun")
             .reliability;
         let round = self.map.catalog().ammo_stats(ammo).expect("loaded round");
+        // A new trigger can replace the fault a paused job was working on.
+        if let Some(workshop) = &mut self.items.workshop {
+            workshop.interrupt_maintenance(id);
+        }
         let result = condition.check(
             gun,
             round,
@@ -177,12 +190,7 @@ impl World<'_> {
             &mut self.ranged.as_mut().expect("enabled").rolls,
             event,
         );
-        if condition == GunCondition::default() {
-            self.items.ammo.condition.remove(&id);
-        } else {
-            self.items.isolate(id);
-            self.items.ammo.condition.insert(id, condition);
-        }
+        self.set_gun_condition(id, condition);
         let damage = match result {
             Ok(damage) => damage,
             Err(reason) => {

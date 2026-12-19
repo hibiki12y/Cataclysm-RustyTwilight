@@ -52,10 +52,13 @@ impl World<'_> {
         };
         let mut next = self.clone();
         match action {
-            ItemWork::Dismantle | ItemWork::Repair if next.items.workshop.is_some() => {
+            ItemWork::Dismantle | ItemWork::Repair | ItemWork::Maintain(_)
+                if next.items.workshop.is_some() =>
+            {
                 next.work_interval(recipes, &mut result, budget, known)?
             }
             ItemWork::Dismantle => next.dismantle(recipes, &mut result)?,
+            ItemWork::Maintain(_) => bail!("gun maintenance is unavailable"),
             ItemWork::Study => next.study(recipes, &mut result)?,
             ItemWork::Repair => next.repair(recipes, &mut result)?,
         }

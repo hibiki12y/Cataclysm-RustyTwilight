@@ -157,6 +157,14 @@ impl Language {
                 (',', tr("주변 물품", "Nearby")),
                 ('i', tr("닫기", "Close")),
             ],
+            Mode::Carried | Mode::Nearby if game.menu.maintenance.is_some() => vec![
+                ('w', tr("이전 정비", "Previous method")),
+                ('s', tr("다음 정비", "Next method")),
+                ('a', tr("이전 조건", "Prev need")),
+                ('d', tr("다음 조건", "Next need")),
+                ('.', tr("정비", "Maintain")),
+                ('l', tr("목록으로", "Back")),
+            ],
             Mode::Carried if game.menu.gun_mods => vec![
                 ('w', tr("이전 부착물", "Previous mod")),
                 ('s', tr("다음 부착물", "Next mod")),
@@ -212,6 +220,16 @@ impl Language {
                                 actions.push(('n', tr("총포 수리 도구 25", "Gunsmith kit 25")));
                             }
                         }
+                    }
+                }
+                if world.gun_maintenance_enabled() && !mission.phase.finished() {
+                    let rows = game.menu.rows(world, game.mode);
+                    if game
+                        .menu
+                        .index(&rows)
+                        .is_some_and(|i| !world.gun_maintenance_options(rows[i].id).is_empty())
+                    {
+                        actions.push(('l', tr("총기 정비", "Gun maintenance")));
                     }
                 }
                 if mission.recipes().is_some() {

@@ -349,3 +349,75 @@ fn a_mismatched_hoodie_shows_the_wearers_resize_action() {
         );
     }
 }
+
+/// Inspect all three choices on the imported rifle. A blocked cleaning
+/// must be free, while ejecting the casing records one replayable second.
+#[test]
+fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":["fault_gun_blackpowder","fault_gun_chamber_spent"],
+        "contents":[{"typeid":"stanag30","contents":[{"typeid":"bp_223","charges":11}]}]}}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    game.replay(";/m4a1.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("L 총기 정비", "L Gun maintenance")),
+            "{screen}"
+        )
+    });
+    game.key('l').unwrap();
+    screens(&game, |lang, screen| {
+        for hint in [
+            lang.text("탄피 배출", "Eject spent casing"),
+            lang.text("흑색화약 세척과 윤활", "Clean blackpowder and lubricate"),
+            lang.text("정비 가능", "Ready for maintenance"),
+            "1.00s",
+            "3300.00s",
+        ] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('s').unwrap();
+    screens(&game, |lang, screen| {
+        for hint in [
+            lang.text("정비 기술이 부족", "Insufficient maintenance skill"),
+            lang.text("기계공학 1", "Mechanics 1"),
+            lang.text("세척 후 윤활", "Requires lubrication"),
+        ] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('a').unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("SCREW 1"), "{screen}")
+    });
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    game.replay("w.").unwrap();
+    assert_eq!(game.commands(), format!(";{id}l1."));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("탄피 배출 완료", "Casing ejected")),
+            "{screen}"
+        )
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for world in [&game.mission.world, &replay.mission.world] {
+        let condition = world.gun_condition(id).unwrap();
+        assert!(condition.blackpowder && !condition.spent);
+        assert_eq!(world.elapsed_moves(), 100);
+        assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
+    }
+}

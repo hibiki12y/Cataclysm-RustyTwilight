@@ -135,6 +135,9 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
+        if let Some(menu) = menu.maintenance {
+            return self.maintenance_panel(session, menu.method, menu.offset, width, rows);
+        }
         let title = if menu.gun_mods {
             tr("총기 부착물", "GUN MODS")
         } else if let Some(mode) = menu.power {
@@ -676,6 +679,27 @@ impl View {
                 tr("작업 계속 · 남은 시간", "resume · remaining"),
                 f64::from(moves) / 100.
             );
+            &source
+        } else if let Some(options) = work
+            .map(|it| world.gun_maintenance_options(it.id))
+            .filter(|o| !o.is_empty())
+        {
+            let id = work.expect("selected gun").id;
+            source = if let Some(left) = options.iter().find_map(|(method, _)| {
+                world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(*method))
+            }) {
+                format!(
+                    "L {}  {}s",
+                    tr("총기 정비 계속", "resume gun maintenance"),
+                    seconds(u64::from(left))
+                )
+            } else {
+                format!(
+                    "L {}   ×{}",
+                    tr("총기 정비", "Gun maintenance"),
+                    options.len()
+                )
+            };
             &source
         } else if !menu.editing
             && !menu.aiming

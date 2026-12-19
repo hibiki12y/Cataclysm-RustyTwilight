@@ -2,6 +2,7 @@
 //! quantity enter the action history, independent of filtering and scrolling.
 
 use anyhow::{bail, ensure, Context, Result};
+use crt_core::crafting::{GunMaintenance, GunService, ItemWork};
 use crt_core::{Action, ItemInstance, Outcome, Side, World};
 use serde::{Deserialize, Serialize};
 
@@ -24,9 +25,26 @@ pub enum PowerMode {
     Discharge,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceMenu {
+    pub method: GunMaintenance,
+    pub offset: usize,
+}
+
+fn requirements(service: &GunService) -> usize {
+    let req = &service.requirements;
+    service.skills.len()
+        + req.components.iter().map(Vec::len).sum::<usize>()
+        + req.tools.iter().map(Vec::len).sum::<usize>()
+        + req.qualities.iter().map(Vec::len).sum::<usize>()
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemMenu {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gun_mods: bool,
@@ -57,15 +75,24 @@ impl ItemMenu {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        (!self.gun_mods
-            || (mode == Mode::Carried
+        (self.maintenance.is_none()
+            || (!self.gun_mods
+                && self.id.is_some()
+                && !self.typing_id
+                && self.count.is_none()
                 && !self.editing
                 && !self.aiming
-                && self.count.is_none()
                 && self.power.is_none()
-                && self.pour_from.is_none()
-                && self.filter.is_empty()
-                && self.sort == Sort::Id))
+                && self.pour_from.is_none()))
+            && (!self.gun_mods
+                || (mode == Mode::Carried
+                    && !self.editing
+                    && !self.aiming
+                    && self.count.is_none()
+                    && self.power.is_none()
+                    && self.pour_from.is_none()
+                    && self.filter.is_empty()
+                    && self.sort == Sort::Id))
             && self.filter.len() <= 64
             && self
                 .filter
@@ -102,6 +129,15 @@ impl ItemMenu {
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
+        if let Some(menu) = self.maintenance {
+            return self.id.is_some_and(|id| {
+                self.index(&self.rows(world, mode)).is_some()
+                    && world
+                        .gun_maintenance_options(id)
+                        .iter()
+                        .any(|&(m, s)| menu.method == m && menu.offset < requirements(s).max(1))
+            });
+        }
         if self.gun_mods {
             return mode == Mode::Carried
                 && world.gun_mods_enabled()
@@ -129,6 +165,7 @@ impl ItemMenu {
     pub fn pending_callback(&self, world: &World, mode: Mode) -> Option<(Action, String, bool)> {
         let key = self.callback_key?;
         if self.gun_mods
+            || self.maintenance.is_some()
             || !mode.item_list()
             || self.pour_from.is_some()
             || self.editing
@@ -294,6 +331,55 @@ impl Session<'_> {
         Ok(())
     }
 
+    fn maintenance_key(&mut self, mut menu: MaintenanceMenu, key: char) -> Result<()> {
+        let id = self.menu.id.context("missing maintenance target")?;
+        let options = self.mission.world.gun_maintenance_options(id);
+        let index = options
+            .iter()
+            .position(|(m, _)| *m == menu.method)
+            .context("gun fault changed")?;
+        let count = options.len();
+        match key {
+            'l' => {
+                self.menu.maintenance = None;
+                return Ok(());
+            }
+            'a' | 'd' => {
+                let n = requirements(options[index].1).max(1);
+                menu.offset = (menu.offset + if key == 'a' { n - 1 } else { 1 }) % n;
+            }
+            'w' | 'k' | 's' | 'j' | '1'..='4' => {
+                let next = match key {
+                    'w' | 'k' => (index + count - 1) % count,
+                    's' | 'j' => (index + 1) % count,
+                    _ => (key as u8 - b'1') as usize,
+                };
+                menu.method = options.get(next).context("select a listed method")?.0;
+                menu.offset = 0;
+            }
+            '.' => {
+                self.mission
+                    .item_work(id, ItemWork::Maintain(menu.method))?;
+                self.record_item_work(id, &format!("l{}.", index + 1));
+                return Ok(());
+            }
+            _ => bail!("choose a maintenance method"),
+        }
+        self.menu.maintenance = Some(menu);
+        Ok(())
+    }
+
+    fn record_item_work(&mut self, id: u64, keys: &str) {
+        let list = if self.mode == Mode::Carried { ';' } else { ',' };
+        self.cancel();
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.push(list);
+        self.commands.push_str(&id.to_string());
+        self.commands.push_str(keys);
+        self.commit_commands();
+    }
+
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
         let carried = self.mode == Mode::Carried;
         if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
@@ -313,6 +399,9 @@ impl Session<'_> {
                 self.cancel();
             }
             return Ok(());
+        }
+        if let Some(menu) = self.menu.maintenance {
+            return self.maintenance_key(menu, key);
         }
         if let Some(mode) = self.menu.power {
             return self.power_key(mode, key);
@@ -464,10 +553,23 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
+            ('l', None) if world.gun_maintenance_enabled() && !self.mission.phase.finished() => {
+                let id = selected()?.id;
+                let options = world.gun_maintenance_options(id);
+                let method = options
+                    .iter()
+                    .find(|(m, _)| world.work_remaining(id, ItemWork::Maintain(*m)).is_some())
+                    .or_else(|| options.first())
+                    .context("no gun faults to mend")?
+                    .0;
+                self.menu.id = Some(id);
+                self.menu.typing_id = false;
+                self.menu.count = None;
+                self.menu.maintenance = Some(MaintenanceMenu { method, offset: 0 });
+            }
             ('b' | 'm' | 'z' | 'y', None)
                 if self.mission.recipes().is_some() && !self.mission.phase.finished() =>
             {
-                use crt_core::crafting::ItemWork;
                 let id = selected()?.id;
                 if key == 'y' {
                     self.mission.purify_water(id)?;
@@ -479,13 +581,7 @@ impl Session<'_> {
                     };
                     self.mission.item_work(id, task)?;
                 }
-                self.cancel();
-                self.legacy_pickup = None;
-                self.commands.truncate(self.committed);
-                self.commands.push(if carried { ';' } else { ',' });
-                self.commands.push_str(&id.to_string());
-                self.commands.push(key);
-                self.commit_commands();
+                self.record_item_work(id, &key.to_string());
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));

@@ -449,3 +449,6 @@ mod burst;
 
 #[path = "gun_mods/reliability.rs"]
 mod reliability;
+
+#[path = "gun_mods/maintenance.rs"]
+mod maintenance;

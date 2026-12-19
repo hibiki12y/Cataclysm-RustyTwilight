@@ -2671,3 +2671,78 @@ fn gun_reliability_resumes_a_spent_case_without_the_bn_source() {
     assert_eq!(resumed["equipment"]["ranged"]["rounds"], 10);
     assert_eq!(resumed["elapsed_moves"], 200);
 }
+
+/// Start the 55-minute combined job, reopen the requirements menu and
+/// save. After deleting the import, finish at the bench with the same bottles.
+#[test]
+fn gun_maintenance_resumes_a_partially_cleaned_rifle_and_its_menu() {
+    let crt = Sandbox::new("");
+    let file = "workbench.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["skills"] = json!({"mechanics":1});
+    player["weapon"] = json!({"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":["fault_gun_blackpowder","fault_gun_unlubricated"],
+        "contents":[{"typeid":"stanag30","contents":[{"typeid":"bp_223","charges":11}]}]});
+    player["worn"] = json!([{"typeid":"backpack"}]);
+    player["inv"] = json!([{"typeid":"screwdriver"},{"typeid":"pipe_cleaner"},{"typeid":"rag"},
+        {"typeid":"bottle_plastic","contents":[{"typeid":"vinegar","charges":5}]},
+        {"typeid":"bottle_plastic","contents":[{"typeid":"cooking_oil","charges":2}]}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let prefix = ";/m4a1.ls.;/m4a1.la";
+    let suffix = format!(".{}", ";/m4a1.l.".repeat(4));
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let paused = crt.replay(&[&args[..], &[prefix, "--save", SAVE]].concat());
+    assert_eq!(paused["work_report"]["remaining"], 270000);
+    assert_eq!(
+        paused["work_report"]["consumption"]["components"],
+        json!([])
+    );
+    let gun = &paused["equipment"]["ranged"];
+    assert_eq!(gun["maintenance"][1]["remaining"], 270000);
+    assert_eq!(gun["condition"]["dirt"], 185);
+    let direct = crt.replay(
+        &[
+            &args[..],
+            &[&format!("{prefix}{suffix}"), "--save", "direct.json"],
+        ]
+        .concat(),
+    );
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let resumed = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &suffix,
+        "--save",
+        "resumed.json",
+    ]);
+    assert_eq!(direct, resumed);
+    assert_eq!(
+        fs::read(crt.dir.join("direct.json")).unwrap(),
+        fs::read(crt.dir.join("resumed.json")).unwrap()
+    );
+    assert_eq!(resumed["elapsed_moves"], 330000);
+    let gun = &resumed["equipment"]["ranged"];
+    assert_eq!(gun["condition"]["unlubricated"], false);
+    assert_eq!(gun["condition"]["dirt"], 0);
+    assert_eq!(gun["rounds"], 11);
+    assert_eq!(gun["maintenance"], json!([]));
+    let report = &resumed["work_report"];
+    assert_eq!(report["completed"], true);
+    assert_eq!(
+        report["action"]["maintain"],
+        "mend_fault_gun_blackpowder_clean_and_lube"
+    );
+    assert_eq!(
+        report["consumption"]["components"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        resumed,
+        crt.replay(&["--load", "resumed.json", "--replay", ""])
+    );
+}

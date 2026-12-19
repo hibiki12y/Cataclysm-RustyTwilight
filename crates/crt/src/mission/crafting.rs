@@ -195,6 +195,26 @@ impl<'a> Mission<'a> {
                             && r.consumption == Default::default())),
                 "invalid workshop result"
             );
+            if let ItemWork::Maintain(method) = r.action {
+                let service = recipes.gun_service(method).context("missing gun service")?;
+                let condition = self.world.gun_condition(r.item);
+                ensure!(
+                    self.world.gun_maintenance_enabled()
+                        && r.moves > 0
+                        && r.moves <= service.moves
+                        && r.skill.is_none()
+                        && r.practice == 0
+                        && r.produced.is_empty()
+                        && (!r.completed || condition.is_some_and(|state| !method.applies(state)))
+                        && (!r.completed
+                            || self
+                                .world
+                                .instance(r.item)
+                                .is_some_and(|i| self.world.item_id(i.kind) == r.kind))
+                        && (r.completed || r.consumption == Default::default()),
+                    "invalid gun maintenance report"
+                );
+            }
             if let Some(m) = &r.repair {
                 use crt_core::crafting::RepairOutcome::*;
                 let expected = match m.outcome {
