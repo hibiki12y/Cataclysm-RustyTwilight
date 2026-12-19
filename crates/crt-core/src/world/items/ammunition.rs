@@ -106,7 +106,7 @@ impl World<'_> {
 
     pub fn wield_starting_item(&mut self, id: u64) -> Result<()> {
         ensure!(
-            self.elapsed_moves == 0 && self.hp > 0 && self.items.weapon.is_none(),
+            self.elapsed_moves == 0 && self.hp > 0 && self.weapon().is_none(),
             "starting weapon requires empty hands before play"
         );
         let it = self

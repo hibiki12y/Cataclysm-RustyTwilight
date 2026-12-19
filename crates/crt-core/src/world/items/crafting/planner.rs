@@ -37,6 +37,8 @@ struct Planner<'a> {
     batch: u16,
     budget: u32,
     nearby_fire: bool,
+    implants: Vec<&'a str>,
+    implant_j: u64,
 }
 
 #[derive(Default, Clone)]
@@ -158,8 +160,13 @@ impl Plan {
     fn tool(&mut self, planner: &Planner<'_>, input: &Component, mut remaining: u32) -> bool {
         let stock = &planner.stock;
         let id = input.id.as_str();
+        let integrated = planner.implants.contains(&id);
         if input.count < 0 {
-            return self.reusable(stock, remaining, |name| name == id);
+            return self.reusable(
+                stock,
+                remaining.saturating_sub(u32::from(integrated)),
+                |name| name == id,
+            );
         }
         let powered = planner.recipes.batteries(id);
         let mut found_tool = None;
@@ -180,6 +187,13 @@ impl Plan {
                 {
                     return true;
                 }
+            }
+        }
+        if integrated && id == "toolset" {
+            let need = u64::from(remaining) * 1000;
+            if planner.implant_j.saturating_sub(self.report.implant_j) >= need {
+                self.report.implant_j += need;
+                return true;
             }
         }
         false
@@ -205,11 +219,17 @@ impl Planner<'_> {
         if index == materials {
             for group in &req.qualities {
                 if !group.iter().any(|q| {
-                    plan.reusable(&self.stock, u32::from(q.amount), |name| {
+                    let qualifies = |name: &str| {
                         self.recipes
                             .quality(name, &q.id)
                             .is_some_and(|v| v >= q.level)
-                    })
+                    };
+                    let count = self.implants.iter().filter(|name| qualifies(name)).count() as u32;
+                    plan.reusable(
+                        &self.stock,
+                        u32::from(q.amount).saturating_sub(count),
+                        qualifies,
+                    )
                 }) {
                     return Ok(None);
                 }
@@ -368,6 +388,15 @@ impl World<'_> {
             batch,
             budget: 65_536,
             nearby_fire: self.nearby_fire(),
+            implants: self
+                .installed_bionics()
+                .filter(|(b, _)| {
+                    matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
+                        || b.id == "bio_tools" && self.bionic_active(&b.id)
+                })
+                .filter_map(|(b, _)| b.fake_item.as_deref())
+                .collect(),
+            implant_j: self.bionic_power_j(),
         };
         planner
             .search(0, Plan::default())?

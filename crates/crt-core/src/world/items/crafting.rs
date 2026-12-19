@@ -41,6 +41,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn apply_consumption(&mut self, usage: &Consumption) {
+        if usage.implant_j > 0 {
+            self.change_implant_power(-(usage.implant_j as i64));
+        }
         for spent in &usage.components {
             if let Some(container) = spent.holder {
                 self.remove_liquid_portions(container, spent.count as u16);

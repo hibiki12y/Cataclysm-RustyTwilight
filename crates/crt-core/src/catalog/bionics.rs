@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Implants {
+    #[serde(skip)]
+    expanded: bool,
     slots: BTreeMap<String, u16>,
     definitions: BTreeMap<String, Bionic>,
 }
@@ -50,9 +52,19 @@ pub struct Bionic {
     pub fuel_options: BTreeSet<String>,
     #[serde(skip_serializing)]
     pub fuel_efficiency: f64,
-    #[cfg(feature = "lua")]
     #[serde(skip_serializing)]
     pub(crate) passive_fuel_efficiency: f64,
+    #[serde(skip_serializing)]
+    pub fuel_capacity: u32,
+    #[serde(skip_serializing)]
+    pub fuel_multiplier: u32,
+    #[serde(skip_serializing)]
+    pub exothermic_power_gen: bool,
+    #[serde(skip_serializing)]
+    pub fake_item: Option<String>,
+    #[serde(skip_serializing)]
+    #[serde(rename = "kcal_trigger_cost")]
+    pub kcal_trigger: u32,
     #[serde(skip_serializing)]
     pub can_uninstall: Option<bool>,
     #[serde(skip_serializing)]
@@ -69,6 +81,49 @@ pub struct Bionic {
     pub remote_j: u32,
 }
 impl Bionic {
+    pub fn generator(&self) -> bool {
+        matches!(
+            self.id.as_str(),
+            "bio_batteries"
+                | "bio_ethanol"
+                | "bio_fuel_cell_gasoline"
+                | "bio_fuel_cell_hydrogen"
+                | "bio_metabolics"
+                | "bio_atomic_battery"
+                | "bn_bio_solar"
+                | "bio_torsionratchet"
+                | "bio_reactor"
+                | "bio_advreactor"
+        ) && self.flags.contains("BIONIC_POWER_SOURCE")
+            && (self.time == 1 || self.id == "bio_torsionratchet")
+            && self.fuel_efficiency > 0.0
+            && !self.fuel_options.is_empty()
+    }
+    pub fn implant_weapon(&self) -> bool {
+        matches!(self.id.as_str(), "bio_claws" | "bio_blade" | "bio_monowire")
+            && self.flags.contains("BIONIC_WEAPON")
+            && self.fake_item.is_some()
+    }
+    pub(crate) fn advanced_switch(&self) -> bool {
+        self.flags.contains("BIONIC_TOGGLED")
+            && (self.generator()
+                || self.implant_weapon()
+                || self.id == "bio_tools"
+                || matches!(
+                    self.id.as_str(),
+                    "bio_climate"
+                        | "bio_faraday"
+                        | "bio_heatsink"
+                        | "bio_gas_remover"
+                        | "bio_gills"
+                        | "bio_evap"
+                        | "bio_painkiller"
+                        | "bio_nanobots"
+                        | "bio_cloak"
+                        | "bio_blindfold"
+                ))
+    }
+
     pub fn switchable(&self) -> bool {
         self.flags.contains("BIONIC_TOGGLED")
             && (self.light > 0
@@ -189,6 +244,33 @@ impl Implants {
     }
 }
 impl Catalog {
+    /// Opt in before loading a BN survivor or creating a new surgical world.
+    pub fn enable_implant_rules(&mut self) {
+        self.implants.expanded = true;
+    }
+    pub fn implant_rules(&self) -> bool {
+        self.implants.expanded
+    }
+    pub fn surgical_bionic(&self, b: &Bionic) -> bool {
+        b.surgical()
+            || self.implant_rules()
+                && (b.advanced_switch()
+                    || matches!(
+                        b.id.as_str(),
+                        "bio_syringe"
+                            | "bio_surgical_razor"
+                            | "bio_razors"
+                            | "bio_lighter"
+                            | "bio_dis_acid"
+                            | "bio_noise"
+                            | "bio_leaky"
+                            | "bio_sleepy"
+                    ))
+    }
+    pub(crate) fn surgical_switch(&self, b: &Bionic) -> bool {
+        b.surgical_switch() || self.implant_rules() && b.advanced_switch()
+    }
+
     pub fn bionic(&self, id: &str) -> Option<&Bionic> {
         self.implants.definitions.get(id)
     }
@@ -233,6 +315,26 @@ impl Catalog {
     pub(crate) fn bionic_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.implants)?;
+        if self.implant_rules() {
+            h.record(&"implants-v61")?;
+            for b in self.bionics() {
+                h.record(&(
+                    &b.id,
+                    b.fuel_capacity,
+                    b.fuel_multiplier,
+                    b.exothermic_power_gen,
+                    b.passive_fuel_efficiency,
+                    &b.fake_item,
+                    b.kcal_trigger,
+                    self.surgical_bionic(b),
+                    self.surgical_switch(b),
+                    b.fake_item
+                        .as_ref()
+                        .and_then(|name| self.item_definition(name))
+                        .map(|d| (d, &d.melee_attacks)),
+                ))?;
+            }
+        }
         Ok(h.finish())
     }
 }

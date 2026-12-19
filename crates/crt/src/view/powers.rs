@@ -20,6 +20,7 @@ impl Language {
             Install => self.text("모듈 설치", "Install CBM"),
             Fuel => self.text("연료 충전", "Refuel"),
             Remove => self.text("모듈 제거", "Remove CBM"),
+            Sterilize => self.text("회수 모듈 멸균", "Sterilize CBM"),
             Grid => self.text("전력망 충전", "Grid charging"),
             Spells => self.text("주문", "Spells"),
             Books => self.text("주문 교재", "Spellbooks"),
@@ -90,6 +91,10 @@ impl View {
             }
             Install => tr("모듈 설치 완료", "CBM installed").into(),
             Remove => return None,
+            Sterilize => tr("모듈 멸균 완료", "CBM sterilized").into(),
+            Fuel if game.world.implant_fuel().is_some() => {
+                format!("{} ×{}", tr("체내 연료 저장", "Stored fuel"), r.units)
+            }
             Fuel if r.fuel_j.is_some() => format!("{} +{} J", tr("충전", "Charged"), r.fuel_j?),
             Fuel | Grid => format!("{} +{} kJ", tr("충전", "Charged"), r.units),
             Spells if r.healed != 0 => format!("{} +{} HP", tr("치유", "Healed"), r.healed),
@@ -138,7 +143,12 @@ impl View {
                     tr("일시 정지", "PAUSED")
                 )),
             ),
-            line(if w.smart_purification_enabled() {
+            line(if w.implant_fuel().is_some() {
+                tr(
+                    "B 생체  I 설치  X 제거  Z 멸균  F 연료  G 전력  [ ]",
+                    "B CBM I add X cut Z sterilize F fuel G grid [ ]",
+                )
+            } else if w.smart_purification_enabled() {
                 tr(
                     "V 변이  A 능동  D 투약  P 선택 정화  [ ] 이동",
                     "V traits A abilities D doses P purify [ ] tabs",
@@ -548,6 +558,16 @@ impl View {
                             tr("유지", "Upkeep"),
                             b.upkeep_j
                         ));
+                        if let Some(space) = w.tank_space(b) {
+                            details.push(format!(
+                                "{} {}/{}  {} {}",
+                                tr("체내 연료", "Tank"),
+                                b.fuel_capacity - space,
+                                b.fuel_capacity,
+                                tr("발열", "Heat"),
+                                w.implant_heat()
+                            ));
+                        }
                         let slots = b
                             .occupied_bodyparts
                             .iter()
@@ -603,12 +623,17 @@ impl View {
                         tr("마취제 필요", "Anesthetic needed"),
                         p.anesthesia,
                         p.available,
-                        if p.station {
+                        if p.manual {
+                            tr("수동 수술", "Manual")
+                        } else if p.station {
                             tr("수술대 준비됨", "Autodoc ready")
                         } else {
                             tr("수술대 필요", "No Autodoc")
                         }
                     ));
+                    if let Some(id) = p.assistant {
+                        details.push(format!("{} #{id}", tr("수술 보조자", "Surgical assistant")));
+                    }
                     details.push(
                         if !p.compatible {
                             tr(
@@ -636,6 +661,41 @@ impl View {
                 }
             }
             Remove => unreachable!("removal needs surgery"),
+            Sterilize => {
+                let items = menu.items(w);
+                entries.extend(
+                    items
+                        .iter()
+                        .map(|it| format!("#{}  {}", it.id, w.item_id(it.kind))),
+                );
+                if let Some((method, moves)) = items
+                    .get(menu.index)
+                    .and_then(|it| w.sterilization_preview(it.id))
+                {
+                    let label = if method == "chemical" {
+                        tr("약품 멸균", "Chemical")
+                    } else {
+                        tr("고압 멸균", "Autoclave")
+                    };
+                    details.push(format!("{label}  {}s", seconds(moves.into())));
+                } else {
+                    details.push(
+                        tr(
+                            "응급 3 · 전자 1 · 멸균기 · 물 8 · 멸균팩",
+                            "First aid 3, electronics 1, autoclave, water ×8, pouch",
+                        )
+                        .into(),
+                    );
+                    details.push(
+                        tr(
+                            "또는 응급 6 · 소독약 · 포장재",
+                            "Or first aid 6, chemicals and bag",
+                        )
+                        .into(),
+                    );
+                }
+                tr(". 회수한 모듈 멸균", ". sterilize recovered CBM")
+            }
             Grid => {
                 let n = w.implant_grid_limit();
                 if n > 0 {
@@ -680,6 +740,19 @@ impl View {
                         ));
                         continue;
                     }
+                    if let Some((ratio, energy)) = w.reactor_fuel(it.id) {
+                        if i == menu.index {
+                            unit = ratio.saturating_mul(energy);
+                        }
+                        entries.push(format!(
+                            "#{}  ×{}  {}  (+{})",
+                            it.id,
+                            w.pack_charges(it.id).unwrap_or(1),
+                            w.item_id(it.kind),
+                            ratio
+                        ));
+                        continue;
+                    }
                     let cell = w.battery(it.id).expect("charged cell");
                     entries.push(format!(
                         "#{}  {}/{} kJ  {}",
@@ -706,7 +779,14 @@ impl View {
                         .into(),
                     );
                 }
-                tr("* 수량 입력   . 충전", "* set amount   . transfer energy")
+                if w.implant_fuel().is_some() {
+                    tr(
+                        "* 수량  . 체내 저장 · B에서 발전기 켜기",
+                        "* amount  . fill tank  B switch generator",
+                    )
+                } else {
+                    tr("* 수량 입력   . 충전", "* set amount   . transfer energy")
+                }
             }
             Books => {
                 for (idx, (id, name)) in PowersMenu::lessons(w).into_iter().enumerate() {

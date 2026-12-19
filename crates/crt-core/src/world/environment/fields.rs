@@ -341,6 +341,33 @@ impl World<'_> {
         self.observe();
     }
 
+    pub(in crate::world) fn clear_implant_gases(&mut self) {
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        let mut changed = false;
+        e.here.cells.retain(|&i, cell| {
+            let p = point(&self.map, i);
+            if self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)) <= 5
+                && self.map.sees(self.player, p)
+            {
+                for kind in [Smoke, FieldKind::ToxicGas, FieldKind::FungalHaze] {
+                    if let Some(cloud) = cell.get_mut(&kind) {
+                        changed = true;
+                        cloud.intensity -= 1;
+                        if cloud.intensity == 0 {
+                            cell.remove(&kind);
+                        }
+                    }
+                }
+            }
+            !cell.is_empty()
+        });
+        if changed {
+            self.invalidate_visibility();
+        }
+    }
+
     pub(in crate::world) fn weave_web(&mut self, intensity: u8) {
         if let Some(e) = &mut self.environment {
             e.here

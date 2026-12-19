@@ -587,3 +587,50 @@ fn smart_shot_cost_selection_and_replay() {
     });
     assert_eq!(state(&s.mission.world), after);
 }
+
+/// Load one real battery through the quantity prompt, enable its generator
+/// and inspect both the tank status and the sterilization key at minimum size.
+#[test]
+fn generator_and_sterilization_screen() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut data, maps) = Catalog::load_with_maps(&root).unwrap();
+    data.enable_implant_rules();
+    let initial = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(&data)),
+        powers: crate::mission::PowerOptions {
+            surgery_kit: true,
+            implants: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .build(&data, Some(&maps))
+    .unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("0f*7.0b....0b").unwrap();
+    screens(&s, |lang, screen| {
+        for word in [
+            "bio_batteries",
+            lang.text("체내 연료 5/2000", "Tank 5/2000"),
+            lang.text("발열 0", "Heat 0"),
+            lang.text("Z 멸균", "Z sterilize"),
+        ] {
+            assert!(screen.contains(word), "{word} missing in {screen}");
+        }
+    });
+    s.key('z').unwrap();
+    screens(&s, |lang, screen| {
+        for word in [
+            lang.text("회수 모듈 멸균", "Sterilize CBM"),
+            lang.text("응급 3", "First aid 3"),
+            lang.text("또는 응급 6", "Or first aid 6"),
+        ] {
+            assert!(screen.contains(word), "{word} missing in {screen}");
+        }
+    });
+    let mut same = Session::new(initial);
+    same.replay(s.commands()).unwrap();
+    assert_eq!(state(&same.mission.world), state(&s.mission.world));
+}

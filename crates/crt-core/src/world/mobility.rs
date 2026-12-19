@@ -218,6 +218,10 @@ impl World<'_> {
         let Some(oxygen) = self.oxygen() else {
             return;
         };
+        let mut turns = turns;
+        while turns > u64::from(oxygen) && self.implant_trigger("bio_gills") {
+            turns = turns.saturating_sub(5);
+        }
         let left = oxygen.saturating_sub(turns.min(255) as u8);
         self.mobility.as_mut().expect("enabled").oxygen = Some(left);
         let drowning = turns.saturating_sub(u64::from(oxygen));
@@ -241,9 +245,19 @@ impl World<'_> {
         self.player = target;
         if !self.manual_pickup && self.can_access_items(target) {
             let surgery = self.surgery_enabled();
+            let advanced = self.implant_fuel().is_some()
+                && self
+                    .items_at(target)
+                    .iter()
+                    .any(|(kind, _)| self.item_id(*kind) == "autoclave");
             let data = self.map.catalog();
             self.last_pickups = self.items.take_at(target, |kind| {
                 surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
+                    || advanced
+                        && matches!(
+                            data.item_id(kind),
+                            "autoclave" | "medium_storage_battery" | "jug_plastic"
+                        )
             });
         }
         self.enter_water();

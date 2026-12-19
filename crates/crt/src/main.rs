@@ -35,7 +35,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit | --implant-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -105,6 +105,10 @@ const HELP: &str =
   --mutation-kit   Carry a syringe, alpha and beast serums, generic serum and purifier.
                    Open 0D, select a test tube and press . to inject one dose.
                    Check category scores and threshold progress in 0V.
+  --implant-kit    Include advanced CBMs, internal fuel tanks and solar charging.
+                   Use 0F to load fuel. Toggle a generator in 0B to burn one charge per turn.
+                   Use 0I/0X away from the Autodoc for manual surgery. Use 0Z to
+                   sterilize a recovered CBM with an autoclave or chemicals.
   --surgery-kit    Start by an Autodoc, couch, anesthesia kit and ethanol flask.
                    Includes storage, battery and ethanol implants and spare CBMs.
                    Use 0I to install, 0X to remove, 0F for cells or bottled fuel,
@@ -705,6 +709,12 @@ fn main() -> Result<()> {
                 powers.mutation_kit = true;
                 continue;
             }
+            Some("--implant-kit") => {
+                ensure!(!powers.surgery_kit, "choose one surgery kit");
+                powers.surgery_kit = true;
+                powers.implants = true;
+                continue;
+            }
             Some("--surgery-kit") => {
                 ensure!(!powers.surgery_kit, "--surgery-kit can only be used once");
                 powers.surgery_kit = true;
@@ -906,6 +916,7 @@ fn main() -> Result<()> {
         "--lua-training requires a new valley --campaign with --lua-mods lua_special_attack_demo"
     );
     if compatibility.import.is_some() {
+        powers.implants = true;
         ensure!(
             !compatibility.world
                 || (site.is_none()
@@ -2136,6 +2147,10 @@ fn report(game: &Mission) -> serde_json::Value {
                     "last":w.last_purified(),
                     "accepts_mutagen":w.accepts_mutagen(),
                 });
+            }
+            if let Some(fuels) = w.implant_fuel() {
+                result["powers"]["implant_fuel"] = json!(fuels);
+                result["powers"]["implant_heat"] = json!(w.implant_heat());
             }
             if w.surgery_enabled() {
                 result["powers"]["surgery"] = json!({

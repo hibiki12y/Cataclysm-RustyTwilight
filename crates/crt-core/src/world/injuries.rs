@@ -544,6 +544,54 @@ impl World<'_> {
         h.pain = (i64::from(h.pain) - relief).clamp(0, i64::from(u16::MAX)) as u16;
     }
 
+    /// BN nanobots staunch one wound per thirty seconds and repair
+    /// intact parts once every two minutes, paying per healed part.
+    pub(super) fn repair_tissue(&mut self, repair: bool) {
+        let Some(health) = &mut self.injuries else {
+            return;
+        };
+        let mut parts = BodyPart::MAIN;
+        parts.sort_by_key(|p| (!p.is_vital(), health.part(*p).hp));
+        if let Some(p) = parts.iter().find(|&&p| health.part(p).bleeding > 0) {
+            let part = &mut health.parts[p.main_index()];
+            part.bleeding -= 1;
+            if part.bleeding == 0 {
+                part.bleed_seconds = 0;
+            }
+        }
+        if !repair {
+            return;
+        }
+        parts.sort_by_key(|p| i32::from(health.part(*p).hp) - 10 * i32::from(p.is_vital()));
+        let b = self
+            .map
+            .catalog()
+            .bionic("bio_nanobots")
+            .expect("installed");
+        let energy = b.kcal_trigger.min(100_000) as i32;
+        for p in parts {
+            let part = self.injuries().expect("injuries").part(p);
+            if part.hp == 0 || part.hp >= part.max_hp {
+                continue;
+            }
+            if energy > 0
+                && !self
+                    .needs()
+                    .is_some_and(|n| n.stored_kcal - energy >= n.healthy_kcal * 85 / 100)
+            {
+                break;
+            }
+            if !self.implant_trigger("bio_nanobots") {
+                break;
+            }
+            if let Some(n) = &mut self.needs {
+                n.charge_needs(energy, 0, 0);
+            }
+            self.injuries.as_mut().expect("injuries").parts[p.main_index()].heal(1);
+        }
+        self.sync_injuries();
+    }
+
     pub(super) fn spend_blood(&mut self, part: BodyPart, cost: u16) {
         let health = self.injuries.as_mut().expect("magic requires injuries");
         health.parts[part.main_index()].hp -= cost;

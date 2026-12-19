@@ -1,0 +1,501 @@
+//! Internal tanks store BN fuel charges. Loading a tank and subsequently
+//! burning a charge are separate actions. A full bank never wastes a charge.
+use super::{Bionic, Bionics, Catalog, Outcome, World, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Devices {
+    fuel: BTreeMap<String, u32>,
+    heat: u16,
+    /// BN charge_time is one turn for supported toggled generators.
+    startup: BTreeSet<String>,
+    auto_start: BTreeMap<String, u8>,
+}
+impl Devices {
+    pub(super) fn validate(&self, data: &Catalog, state: &Bionics) -> Result<()> {
+        let generator = |id: &String| {
+            state.installed.contains_key(id)
+                && data
+                    .bionic(id)
+                    .is_some_and(|b| b.generator() && b.time == 1)
+        };
+        ensure!(
+            self.startup
+                .iter()
+                .all(|id| generator(id) && state.active.contains(id))
+                && self
+                    .auto_start
+                    .iter()
+                    .all(|(id, n)| generator(id) && *n <= 100),
+            "invalid generator control"
+        );
+        ensure!(self.heat <= 1000, "invalid implant heat");
+        Bionics::validate_fuel(data, &state.installed, &self.fuel)
+    }
+    pub(super) fn same_reserves(&self, initial: &Self) -> bool {
+        self.fuel == initial.fuel
+            && self.heat == initial.heat
+            && self.auto_start == initial.auto_start
+    }
+    pub(super) fn switch(&mut self, b: &Bionic, on: bool) {
+        if on && b.generator() && b.time == 1 {
+            self.startup.insert(b.id.clone());
+        } else {
+            self.startup.remove(&b.id);
+        }
+    }
+    pub(super) fn remove(&mut self, b: &Bionic) {
+        self.startup.remove(&b.id);
+        self.auto_start.remove(&b.id);
+        for id in &b.fuel_options {
+            self.fuel.remove(id);
+        }
+    }
+    fn stored(&self, b: &Bionic) -> u64 {
+        b.fuel_options
+            .iter()
+            .filter_map(|s| self.fuel.get(s))
+            .map(|&n| u64::from(n))
+            .sum()
+    }
+}
+
+impl Bionics {
+    pub(in crate::world) fn validate_fuel(
+        data: &Catalog,
+        installed: &BTreeMap<String, u16>,
+        fuel: &BTreeMap<String, u32>,
+    ) -> Result<()> {
+        ensure!(
+            fuel.is_empty() || data.implant_rules(),
+            "internal tanks disabled"
+        );
+        let mut unclaimed = fuel.clone();
+        for id in installed.keys() {
+            let b = data.bionic(id).context("unknown generator")?;
+            if !b.generator() {
+                continue;
+            }
+            let mut used = 0u64;
+            for name in &b.fuel_options {
+                if let Some(n) = unclaimed.remove(name) {
+                    ensure!(
+                        n > 0
+                            && data
+                                .item_definition(name)
+                                .is_some_and(|d| d.fuel_j > 0 && !d.flags.contains("PERPETUAL")),
+                        "invalid internal fuel"
+                    );
+                    used += u64::from(n);
+                }
+            }
+            ensure!(
+                used <= u64::from(b.fuel_capacity),
+                "internal fuel tank over capacity"
+            );
+        }
+        ensure!(unclaimed.is_empty(), "fuel has no compatible tank");
+        Ok(())
+    }
+}
+impl World<'_> {
+    pub fn implant_fuel(&self) -> Option<&BTreeMap<String, u32>> {
+        Some(&self.bionics.as_ref()?.devices.as_ref()?.fuel)
+    }
+    pub fn implant_heat(&self) -> u16 {
+        self.bionics
+            .as_ref()
+            .and_then(|s| s.devices.as_ref())
+            .map_or(0, |d| d.heat)
+    }
+    pub(in crate::world) fn import_implant_fuel(
+        &mut self,
+        fuel: &BTreeMap<String, u32>,
+        startup: &BTreeSet<String>,
+        auto_start: &BTreeMap<String, u8>,
+    ) -> Result<()> {
+        if fuel.is_empty() && startup.is_empty() && auto_start.is_empty() {
+            return Ok(());
+        }
+        let s = self.bionics.as_mut().context("missing BN implants")?;
+        Bionics::validate_fuel(self.map.catalog(), &s.installed, fuel)?;
+        let d = s.devices.as_mut().context("missing internal tanks")?;
+        d.fuel.clone_from(fuel);
+        d.startup.clone_from(startup);
+        d.auto_start.clone_from(auto_start);
+        s.devices
+            .as_ref()
+            .expect("imported")
+            .validate(self.map.catalog(), s)
+    }
+    pub fn tank_space(&self, b: &Bionic) -> Option<u32> {
+        let d = self.bionics.as_ref()?.devices.as_ref()?;
+        (b.generator() && b.fuel_capacity > 0 && self.has_bionic(&b.id))
+            .then(|| b.fuel_capacity.saturating_sub(d.stored(b) as u32))
+    }
+    /// A whole reactor cell is converted into internal charges at the
+    /// generator's catalog multiplier. It cannot be partially consumed.
+    pub fn reactor_fuel(&self, id: u64) -> Option<(u32, u32)> {
+        let it = self.instance(id)?;
+        let def = self.item_definition(it.kind)?;
+        if it.position.is_some()
+            || it.equipped
+            || def.id != "plut_cell"
+            || self.conjuration(id).is_some()
+        {
+            return None;
+        }
+        self.installed_bionics()
+            .filter(|(b, _)| {
+                self.tank_space(b).is_some()
+                    && b.fuel_options.contains(&def.id)
+                    && b.fuel_multiplier > 0
+            })
+            .map(|(b, _)| {
+                (
+                    b.fuel_multiplier,
+                    (f64::from(def.fuel_j) * b.fuel_efficiency).round() as u32,
+                )
+            })
+            .max()
+    }
+    pub(super) fn store_implant_fuel(&mut self, id: u64, requested: u32) -> Result<u32> {
+        ensure!(
+            self.hp > 0 && self.instance(id).is_some_and(|i| i.position.is_none()),
+            "need carried fuel"
+        );
+        let mut multiplier = 1;
+        let (fuel, available) = if let Some((ratio, _)) = self.reactor_fuel(id) {
+            multiplier = ratio;
+            (
+                "plut_cell".to_owned(),
+                u32::from(self.pack_charges(id).context("missing cell")?),
+            )
+        } else if let Some(cell) = self.battery(id) {
+            ("battery".to_owned(), cell.charges)
+        } else {
+            let stack = self.contents(id).context("need a fuel container")?;
+            ensure!(self.liquid_fuel_j(id).is_some(), "invalid liquid fuel");
+            (
+                self.item_id(stack.kind).to_owned(),
+                u32::from(stack.charges),
+            )
+        };
+        let room = self
+            .installed_bionics()
+            .filter(|(b, _)| b.fuel_options.contains(&fuel))
+            .filter_map(|(b, _)| self.tank_space(b))
+            .max()
+            .unwrap_or(0);
+        let n = requested.min(available).min(room / multiplier);
+        ensure!(n > 0, "no usable fuel or tank space");
+        if fuel == "plut_cell" {
+            for _ in 0..n {
+                self.spend_portion(id);
+            }
+        } else if fuel == "battery" {
+            ensure!(
+                self.change_battery(id, n, false) == Ok(Outcome::Discharged(n)),
+                "battery unavailable"
+            );
+        } else {
+            self.remove_liquid_portions(id, n as u16);
+        }
+        let d = self
+            .bionics
+            .as_mut()
+            .expect("enabled")
+            .devices
+            .as_mut()
+            .expect("internal tanks");
+        *d.fuel.entry(fuel).or_default() += n * multiplier;
+        self.reset_aim();
+        self.advance_time(self.elapsed_cost(MOVES_PER_TURN))?;
+        Ok(n)
+    }
+    fn generator_fuel<'a>(&self, b: &'a Bionic) -> Option<&'a str> {
+        let tank = self.implant_fuel()?;
+        b.fuel_options
+            .iter()
+            .find(|id| match id.as_str() {
+                "metabolism" => self
+                    .needs()
+                    .is_some_and(|n| n.stored_kcal > n.healthy_kcal * 4 / 5),
+                "sunlight" | "muscle" => true,
+                "c_atomic_battery_power" => b.passive_fuel_efficiency == 0.,
+                _ => tank.contains_key(*id),
+            })
+            .map(String::as_str)
+    }
+    pub(super) fn generator_ready(&self, b: &Bionic) -> bool {
+        self.generator_fuel(b).is_some()
+    }
+    fn solar_factor(&self, second: u64) -> f64 {
+        if self.sheltered(self.player) || self.elevation() < 0 {
+            return 0.;
+        }
+        let Some(s) = &self.senses else {
+            return 0.;
+        };
+        let sky = s.calendar.at(second * u64::from(MOVES_PER_TURN));
+        if !sky.is_day {
+            return 0.;
+        }
+        let light = sky.light + self.weather().map_or(0., |w| f32::from(w.light_modifier));
+        f64::from(light.max(0.)) / 100.
+    }
+    fn generate(&mut self, b: &Bionic, second: u64, movement: bool) {
+        let active = self.bionic_active(&b.id);
+        if !movement {
+            let state = self.bionics.as_mut().expect("enabled");
+            let devices = state.devices.as_mut().expect("enabled");
+            if devices.startup.remove(&b.id) {
+                return;
+            }
+            if !active
+                && devices
+                    .auto_start
+                    .get(&b.id)
+                    .is_some_and(|&n| state.power * 100 <= state.capacity * u64::from(n))
+                && state.power >= u64::from(b.activation_j)
+                && self.generator_ready(b)
+            {
+                let state = self.bionics.as_mut().expect("enabled");
+                state.power -= u64::from(b.activation_j);
+                state.active.insert(b.id.clone());
+                return;
+            }
+        }
+        let fuel = if active {
+            let Some(id) = self.generator_fuel(b) else {
+                self.bionics.as_mut().expect("enabled").active.remove(&b.id);
+                return;
+            };
+            id
+        } else if movement {
+            "muscle"
+        } else if b.passive_fuel_efficiency > 0.
+            && b.fuel_options.contains("c_atomic_battery_power")
+        {
+            "c_atomic_battery_power"
+        } else {
+            return;
+        };
+        let Some(def) = self.map.catalog().item_definition(fuel) else {
+            return;
+        };
+        let eff = if active {
+            b.fuel_efficiency
+        } else {
+            b.passive_fuel_efficiency
+        };
+        let energy = if fuel == "metabolism" {
+            (def.fuel_j / 1000).saturating_mul(4184)
+        } else {
+            def.fuel_j
+        };
+        let factor = if fuel == "sunlight" {
+            self.solar_factor(second)
+        } else {
+            1.
+        };
+        let amount = (f64::from(energy) * eff * factor).round() as u64;
+        if amount == 0 {
+            return;
+        }
+        let state = self.bionics.as_mut().expect("enabled");
+        let room = state.capacity - state.power;
+        if !movement && amount > room {
+            state.active.remove(&b.id);
+            return;
+        }
+        if fuel == "metabolism" {
+            let n = self.needs.as_mut().expect("checked calories");
+            let kcal = (def.fuel_j / 1000) as i32;
+            if n.stored_kcal - kcal < n.healthy_kcal * 4 / 5 {
+                state.active.remove(&b.id);
+                return;
+            }
+            n.charge_needs(kcal, 0, 0);
+        } else if !def.flags.contains("PERPETUAL") {
+            let d = state.devices.as_mut().expect("enabled");
+            let Some(stored) = d.fuel.get_mut(fuel) else {
+                return;
+            };
+            *stored -= 1;
+            if *stored == 0 {
+                d.fuel.remove(fuel);
+            }
+            if b.exothermic_power_gen {
+                let excess = u64::from(energy).saturating_sub(amount);
+                d.heat = d
+                    .heat
+                    .saturating_add((excess / 1000).min(1000) as u16)
+                    .min(1000);
+            }
+        }
+        state.power += amount.min(room);
+    }
+    /// Resolve the independent devices on every crossed second. The ratchet
+    /// uses successful steps, including steps costing less than one second.
+    pub(super) fn advance_devices(&mut self, result: Outcome, turns: u64) {
+        let data = self.map.catalog();
+        if result == Outcome::Moved
+            && self.boarded_vehicle().is_none()
+            && self.has_bionic("bio_torsionratchet")
+        {
+            self.generate(
+                data.bionic("bio_torsionratchet").expect("installed"),
+                0,
+                true,
+            );
+        }
+        if turns == 0 {
+            return;
+        }
+        let generators: Vec<_> = self
+            .installed_bionics()
+            .map(|(b, _)| b)
+            .filter(|b| {
+                b.generator()
+                    && b.id != "bio_torsionratchet"
+                    && (self.bionic_active(&b.id)
+                        || b.passive_fuel_efficiency > 0.
+                        || self
+                            .bionics
+                            .as_ref()
+                            .and_then(|s| s.devices.as_ref())
+                            .is_some_and(|d| d.auto_start.contains_key(&b.id)))
+            })
+            .collect();
+        let faulty =
+            ["bio_dis_acid", "bio_noise", "bio_leaky", "bio_sleepy"].map(|id| self.has_bionic(id));
+        if generators.is_empty()
+            && !faulty.contains(&true)
+            && self.implant_heat() == 0
+            && ![
+                "bio_nanobots",
+                "bio_gas_remover",
+                "bio_painkiller",
+                "bio_evap",
+            ]
+            .iter()
+            .any(|id| self.bionic_active(id))
+        {
+            let s = self.bionics.as_mut().expect("enabled");
+            if s.installed.contains_key("bio_drain") {
+                s.advance_drain(data, turns);
+            } else {
+                s.advance(data, turns);
+            }
+            return;
+        }
+        let end = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        for second in (end - turns + 1)..=end {
+            for b in &generators {
+                self.generate(b, second, false);
+            }
+            let s = self.bionics.as_mut().expect("enabled");
+            if s.installed.contains_key("bio_drain") {
+                s.advance_drain(data, 1)
+            } else {
+                s.advance(data, 1)
+            }
+            let d = s.devices.as_mut().expect("enabled");
+            if second % 10 == 0 {
+                d.heat = d.heat.saturating_sub(1);
+            }
+            if faulty.contains(&true) {
+                self.implant_faults(faulty, second);
+                if self.hp == 0 {
+                    break;
+                }
+            }
+            if self.bionic_active("bio_gas_remover") {
+                self.clear_implant_gases();
+            }
+            if self.bionic_active("bio_painkiller")
+                && self.injuries().is_some_and(|h| h.pain() > 0)
+                && self.implant_trigger("bio_painkiller")
+            {
+                self.spell_pain(1);
+            }
+            if second % 30 == 0 && self.bionic_active("bio_nanobots") {
+                self.repair_tissue(second % 120 == 0);
+            }
+            if second % 300 == 0 && self.bionic_active("bio_evap") {
+                let water = self
+                    .weather()
+                    .map_or(0, |w| (i32::from(w.humidity) * 3 + 50) / 100);
+                if let Some(n) = &mut self.needs {
+                    n.thirst = (n.thirst - water).max(-100);
+                    if water == 0 || n.thirst <= 0 {
+                        self.bionics
+                            .as_mut()
+                            .expect("enabled")
+                            .active
+                            .remove("bio_evap");
+                    }
+                }
+            }
+        }
+    }
+    /// One independent roll per installed fault and elapsed second, using
+    /// the existing malfunction stream rather than the combat or surgery dice.
+    fn implant_faults(&mut self, enabled: [bool; 4], second: u64) {
+        let rolls = &mut self
+            .bionics
+            .as_mut()
+            .expect("enabled")
+            .surgery
+            .as_mut()
+            .expect("surgical")
+            .discharge;
+        let [acid, noise, leak, sleepy] =
+            std::array::from_fn(|i| enabled[i] && rolls.below([9000, 3000, 360, 3000][i]) == 0);
+        if acid {
+            for part in crate::BodyPart::MAIN {
+                self.receive_damage(part, 1, crate::InjuryKind::Bash);
+            }
+        }
+        if noise {
+            self.noise(self.player, 90, second * u64::from(MOVES_PER_TURN));
+        }
+        if let Some(n) = &mut self.needs {
+            if leak {
+                n.health = (n.health - 1).max(-200);
+            }
+            if sleepy && !n.sleeping {
+                n.fatigue = n.fatigue.saturating_add(1);
+            }
+        }
+    }
+    pub(in crate::world) fn implant_trigger(&mut self, id: &str) -> bool {
+        let Some(b) = self.map.catalog().bionic(id) else {
+            return false;
+        };
+        let Some(s) = &mut self.bionics else {
+            return false;
+        };
+        if !s.active.contains(id) {
+            return false;
+        }
+        if let Some(n) = s.power.checked_sub(u64::from(b.trigger_j)) {
+            s.power = n;
+            true
+        } else {
+            s.active.remove(id);
+            false
+        }
+    }
+    pub(in crate::world) fn implant_immunity(&self, kind: crate::DamageType) -> bool {
+        match kind {
+            crate::DamageType::Heat => self.bionic_active("bio_heatsink"),
+            crate::DamageType::Electric => self.bionic_active("bio_faraday"),
+            _ => false,
+        }
+    }
+}

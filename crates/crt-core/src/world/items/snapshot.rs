@@ -494,7 +494,10 @@ impl World<'_> {
             );
             let kind = batch.kind;
             if Some(id) == saved.weapon {
-                ensure!(self.weapon_stats(kind).is_some(), "invalid wielded weapon");
+                ensure!(
+                    self.implant_weapon().is_none() && self.weapon_stats(kind).is_some(),
+                    "invalid wielded weapon"
+                );
                 self.items.equip_weapon(Some(id));
             } else {
                 let stats = self.armor_stats(kind).context("invalid worn armor")?;

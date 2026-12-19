@@ -79,6 +79,7 @@ enum Revision {
     Isometric,
     Traps,
     Radiation,
+    Implants,
 }
 
 impl Revision {
@@ -136,6 +137,7 @@ impl Revision {
             "0.58.0" => Self::Isometric,
             "0.59.0" => Self::Traps,
             "0.60.0" => Self::Radiation,
+            "0.61.0" => Self::Implants,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -541,6 +543,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Isometric => Revision::Isometric,
             CampaignRules::Traps => Revision::Traps,
             CampaignRules::Radiation => Revision::Radiation,
+            CampaignRules::Implants => Revision::Implants,
         };
         ensure!(
             introduced <= revision,
@@ -768,6 +771,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .campaign_rules
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Surgery),
         "invalid surgery kit rules"
+    );
+    ensure!(
+        !game.powers.implants
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Implants),
+        "invalid advanced implant rules"
     );
     ensure!(
         game.powers.arcana

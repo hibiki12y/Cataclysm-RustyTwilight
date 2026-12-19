@@ -19,6 +19,7 @@ pub enum PowersPage {
     Install,
     Fuel,
     Remove,
+    Sterilize,
     Grid,
     Spells,
     Books,
@@ -37,6 +38,9 @@ impl PowersPage {
         if world.surgery_enabled() {
             tabs.extend([Remove, Grid]);
         }
+        if world.implant_fuel().is_some() {
+            tabs.push(Sterilize);
+        }
         if world.magic_enabled() {
             tabs.extend([Spells, Books]);
         }
@@ -52,6 +56,7 @@ impl PowersPage {
             Self::Install => 'i',
             Self::Fuel => 'f',
             Self::Remove => 'x',
+            Self::Sterilize => 'z',
             Self::Grid => 'g',
             Self::Spells => 's',
             Self::Books => 'm',
@@ -220,6 +225,9 @@ impl PowersReport {
                                     && u64::from(last.moves) == self.moves
                             }))
                 }
+                Sterilize => {
+                    plain && self.units == 0 && self.moves > 0 && world.implant_fuel().is_some()
+                }
                 Install | Books => plain && self.units == 0 && self.moves > 0,
                 Remove => false,
                 Purify => {
@@ -318,9 +326,11 @@ impl PowersMenu {
                                     .is_some_and(|def| def.mutagen.is_some())
                         }
                         PowersPage::Install => world.implant_item(it.id).is_some(),
+                        PowersPage::Sterilize => world.nonsterile_cbm(it.id),
                         PowersPage::Fuel => {
                             world.battery(it.id).is_some_and(|cell| cell.charges > 0)
                                 || world.liquid_fuel_j(it.id).is_some()
+                                || world.reactor_fuel(it.id).is_some()
                         }
                         _ => false,
                     }
@@ -346,7 +356,7 @@ impl PowersMenu {
             Grid => usize::from(world.implant_grid_limit() > 0),
             Spells => world.known_spells().count(),
             Books => Self::lessons(world).len(),
-            Doses | Install | Fuel => self.items(world).len(),
+            Doses | Install | Sterilize | Fuel => self.items(world).len(),
         }
     }
 
@@ -423,7 +433,7 @@ impl PowersMenu {
                     2
                 };
             }
-            Doses | Install | Fuel => {
+            Doses | Install | Sterilize | Fuel => {
                 let item = self
                     .items(&next)
                     .get(self.index)
@@ -445,12 +455,18 @@ impl PowersMenu {
                         report.units = next.mutations().count() as u32;
                     }
                     Install => report.complete = next.install_bionic(item.id)?,
+                    Sterilize => report.complete = next.sterilize_cbm(item.id)?,
                     Fuel => {
                         if let Some(amount) = self.amount {
                             ensure!(amount > 0, "enter positive charges");
                             command.push_str(&format!("*{amount}"));
                         }
-                        let unit = next.liquid_fuel_j(item.id).unwrap_or(1000);
+                        let unit = next
+                            .liquid_fuel_j(item.id)
+                            .or_else(|| {
+                                next.reactor_fuel(item.id).map(|(n, j)| n.saturating_mul(j))
+                            })
+                            .unwrap_or(1000);
                         report.units =
                             next.fuel_bionics(item.id, self.amount.unwrap_or(u32::MAX))?;
                         report.fuel_j = next
@@ -909,7 +925,7 @@ impl PowersMenu {
                     }
                 }
             }
-            Doses | Install | Fuel => {
+            Doses | Install | Sterilize | Fuel => {
                 if let Some(item) = self.items(world).get(self.index) {
                     menu["instance"] = json!(item.id);
                     menu["id"] = json!(world.item_id(item.kind));
@@ -920,12 +936,20 @@ impl PowersMenu {
                             menu["syringe"] = json!(world.has_syringe());
                         }
                     }
+                    if self.page == Sterilize {
+                        menu["method"] = json!(world.sterilization_preview(item.id));
+                    }
                     if world.surgery_enabled() && self.page == Install {
                         menu["operation"] =
                             json!(world.surgery_preview(world.item_id(item.kind), false).ok());
                     }
                     if world.surgery_enabled() && self.page == Fuel {
-                        menu["unit_j"] = json!(world.liquid_fuel_j(item.id).unwrap_or(1000));
+                        menu["unit_j"] = json!(world
+                            .liquid_fuel_j(item.id)
+                            .or_else(|| world
+                                .reactor_fuel(item.id)
+                                .map(|(n, j)| n.saturating_mul(j)))
+                            .unwrap_or(1000));
                     }
                 }
             }

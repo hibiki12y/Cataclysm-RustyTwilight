@@ -201,6 +201,10 @@ pub struct Usage {
     pub recoverable: bool,
 }
 
+fn no_implant_power(value: &u64) -> bool {
+    *value == 0
+}
+
 /// The exact physical choices for one operation. Reusable tools are never
 /// consumed as components, even when listed under both roles.
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -209,6 +213,8 @@ pub struct Consumption {
     pub components: Vec<Usage>,
     pub tools: Vec<Usage>,
     pub reusable: BTreeSet<u64>,
+    #[serde(default, skip_serializing_if = "no_implant_power")]
+    pub implant_j: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

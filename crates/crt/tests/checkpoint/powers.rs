@@ -575,3 +575,37 @@ fn arcana_summons_resume_without_duplicate_cats() {
         crt.replay(&[&start[..], &["--replay", "w0m.0s.0s.0s."]].concat())
     );
 }
+
+/// The first generator second is startup. Store the active timer on disk,
+/// reload into another process and compare the exact remaining fuel and power.
+#[test]
+fn implant_tank_startup_and_replay() {
+    let crt = Sandbox::new("");
+    let ready = crt.replay(&[
+        "--campaign",
+        "--implant-kit",
+        "--replay",
+        "0f*7.0b.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(ready["powers"]["implant_fuel"]["battery"], 7);
+    assert_eq!(ready["powers"]["power_j"], 0);
+    let after = crt.replay(&["--load", SAVE, "--replay", "...0b", "--save", SAVE]);
+    assert_eq!(after["powers"]["power_j"], 2000);
+    assert_eq!(after["powers"]["implant_fuel"]["battery"], 5);
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        after,
+        crt.replay(&["--campaign", "--implant-kit", "--replay", "0f*7.0b....0b"])
+    );
+    crt.reject(&["--implant-kit", "--replay", ""]);
+    crt.reject(&[
+        "--campaign",
+        "--implant-kit",
+        "--surgery-kit",
+        "--replay",
+        "",
+    ]);
+    crt.reject(&["--load", SAVE, "--implant-kit", "--replay", ""]);
+}

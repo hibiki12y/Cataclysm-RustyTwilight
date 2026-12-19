@@ -39,7 +39,7 @@ impl World<'_> {
         hand: Option<Side>,
         armor_percent: u16,
     ) {
-        if self.spell_immune(unit.kind) {
+        if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
             return;
         }

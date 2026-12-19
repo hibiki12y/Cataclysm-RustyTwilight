@@ -96,7 +96,7 @@ impl World<'_> {
     }
 
     fn environmental_damage(&mut self, kind: DamageType, n: u16) {
-        if self.hp == 0 || n == 0 || self.spell_immune(kind) {
+        if self.hp == 0 || n == 0 || self.spell_immune(kind) || self.implant_immunity(kind) {
             return;
         }
         if self.injuries.is_some() {
@@ -174,6 +174,8 @@ impl World<'_> {
         let gear = self.climate_gear();
         let indoors = self.sheltered(self.player);
         let local = self.terrain_temperature_c();
+        let regulated = self.bionic_active("bio_climate");
+        let heat = i32::from(self.implant_heat() / 10);
         let cold = [0, 6, 16, 20][usize::from(self.field_at(self.player, ColdAir))];
         let wet = self
             .map
@@ -206,6 +208,7 @@ impl World<'_> {
         };
         let feels = ambient - cold + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
             - i32::from(exp.wetness) / 8;
+        let feels = if regulated { feels.clamp(9, 28) } else { feels } + heat;
         let target = (3700 + (feels - 9).min(0) * 11 + (feels - 28).max(0) * 18).clamp(2500, 4500);
         let delta = target - i32::from(exp.body_temp_centi_c);
         exp.body_temp_centi_c += (delta.signum() * ((delta.abs() + 29) / 30)) as i16;

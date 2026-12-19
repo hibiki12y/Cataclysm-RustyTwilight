@@ -369,6 +369,7 @@ impl<'a> World<'a> {
             next.validate_native_floors()?;
         }
         next.restore_community(s.community.as_ref())?;
+        next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.restore_feedback(s)?;

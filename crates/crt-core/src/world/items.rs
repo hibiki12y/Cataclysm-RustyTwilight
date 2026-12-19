@@ -278,6 +278,10 @@ impl<'a> World<'a> {
             .flat_map(|d| d.melee_attacks.values())
             .filter(move |a| a.available(reach))
     }
+    pub(super) fn clear_weapon_attack(&mut self) {
+        self.items.attack = None;
+    }
+
     pub fn selected_weapon_attack(&self) -> Option<&'a crate::MeleeAttack> {
         let key = self.items.attack.as_deref()?;
         self.weapon_attacks().find(|a| a.id == key)
@@ -632,7 +636,7 @@ impl World<'_> {
                 return Outcome::TooHeavy;
             }
             if !load.can_store(weight, volume, self.dangerous_pickups) {
-                let slot = if self.items.weapon.is_none() && self.weapon_stats(kind).is_some() {
+                let slot = if self.weapon().is_none() && self.weapon_stats(kind).is_some() {
                     Outcome::Wielded(kind)
                 } else if self
                     .armor_stats(kind)
@@ -819,6 +823,9 @@ impl World<'_> {
         }
         let next = (!item.equipped).then_some(id);
         if self.weapon_stats(kind).is_some() {
+            if self.implant_weapon().is_some() {
+                return Outcome::HandsBusy;
+            }
             if self.limited_inventory() && !self.fits_equipment(next, &self.items.worn, None) {
                 return Outcome::NoStorage;
             }
@@ -895,6 +902,7 @@ impl World<'_> {
     pub fn weapon(&self) -> Option<Item> {
         self.weapon_instance()
             .map(|id| self.items.batches[&id].kind)
+            .or_else(|| self.implant_weapon())
     }
 
     pub fn armor(&self) -> Option<Item> {
@@ -902,6 +910,10 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        if self.implant_weapon() == Some(item) {
+            let def = self.item_definition(item)?;
+            return WeaponStats::melee(def, def.weight_mg <= 0 || def.volume_ml <= 0).ok();
+        }
         if self.weapon_attacks_enabled() {
             if let Some(stats) = self.map.catalog().profiled_weapon_stats(item) {
                 return Some(stats);

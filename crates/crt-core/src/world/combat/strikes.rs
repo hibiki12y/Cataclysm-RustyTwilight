@@ -200,14 +200,39 @@ impl<'a> World<'a> {
                 to_hit: 0,
                 bash: 0,
                 edge: DamageType::Cut,
-                cutting: self.mutation_modifiers().cut_dmg_bonus,
+                cutting: self.mutation_modifiers().cut_dmg_bonus.saturating_add(
+                    if self.has_bionic("bio_razors") && self.gloves_instance().is_none() {
+                        if self.shield_instance().is_none() {
+                            4
+                        } else {
+                            2
+                        }
+                    } else {
+                        0
+                    },
+                ),
                 unarmed: true,
                 empty: true,
             };
         };
         let def = self.item_definition(kind).expect("weapon definition");
+        // An extended CBM has no inventory copy. Use its BN attack
+        // profile even when the optional physical attack selector is off.
+        let implant = self.implant_weapon() == Some(kind);
+        let profile = if implant {
+            profile.or_else(|| {
+                self.map
+                    .catalog()
+                    .definition_for_item(kind)?
+                    .melee_attacks
+                    .get("STRIKE")
+            })
+        } else {
+            profile
+        };
         let condition = self
             .preferred_gear_id(kind)
+            .filter(|_| !implant)
             .and_then(|id| self.weapon_condition(id));
         let level = condition.map_or(0, |state| state.level);
         let unarmed = def.flags.contains("UNARMED_WEAPON");

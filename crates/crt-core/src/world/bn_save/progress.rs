@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(default)]
 pub(super) struct Native {
     my_bionics: Vec<Implant>,
+    values: Value,
     power_level: Value,
     max_power_level: Value,
     magic: Option<Spellbook>,
@@ -24,6 +25,10 @@ struct Implant {
     powered: bool,
     #[serde(default)]
     ammo_count: u32,
+    #[serde(default)]
+    charge: i32,
+    #[serde(default)]
+    auto_start_threshold: Option<f64>,
 }
 #[derive(Deserialize)]
 struct Spellbook {
@@ -42,6 +47,12 @@ struct Lesson {
 pub(super) struct Progress {
     mutations: BTreeSet<String>,
     implants: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fuel: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    startup: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    auto_start: BTreeMap<String, u8>,
     active: BTreeSet<String>,
     power_j: u64,
     mana: Option<u32>,
@@ -88,17 +99,71 @@ impl Progress {
         }
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
-            let Some(b) = data.bionic(&module.id).filter(|b| b.surgical()) else {
+            let Some(b) = data.bionic(&module.id).filter(|b| data.surgical_bionic(b)) else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
             };
-            if module.powered && b.surgical_switch() {
+            if data.implant_rules() && b.generator() && b.time == 1 {
+                if module.powered && module.charge > 0 {
+                    ensure!(module.charge == 1, "invalid generator timer");
+                    result.startup.insert(module.id.clone());
+                }
+                if let Some(n) = module.auto_start_threshold {
+                    if n != -1. {
+                        ensure!(
+                            (0.0..=1.0).contains(&n),
+                            "invalid automatic generator threshold"
+                        );
+                        result
+                            .auto_start
+                            .insert(module.id.clone(), (n * 100.).round() as u8);
+                    }
+                }
+            }
+            if module.powered && data.surgical_switch(b) {
                 result.active.insert(module.id.clone());
             } else if module.powered || module.ammo_count != 0 {
                 warnings.insert("Some bionic activation or ammunition states were reset.".into());
             }
             let count = result.implants.entry(module.id).or_default();
             *count = count.checked_add(1).context("too many BN implants")?;
+        }
+        if data.implant_rules() {
+            // A deployed BN weapon appears both in my_bionics and as the
+            // current fake weapon. The activation is the sole owner in CRT.
+            if let Some(weapon) = result
+                .active
+                .iter()
+                .filter_map(|id| data.bionic(id))
+                .find(|b| b.implant_weapon())
+                .and_then(|b| b.fake_item.as_deref())
+            {
+                if let Some(item) = player.weapon.take() {
+                    ensure!(
+                        item["typeid"] == weapon || item["typeid"] == "null",
+                        "conflicting physical and bionic weapons"
+                    );
+                }
+            }
+            for name in result.implants.keys() {
+                let b = data.bionic(name).expect("known implant");
+                if !b.generator() || b.fuel_capacity == 0 {
+                    continue;
+                }
+                for id in &b.fuel_options {
+                    if let Some(v) = input.values.get(id) {
+                        let n = v
+                            .as_str()
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .or_else(|| v.as_u64().and_then(|n| n.try_into().ok()))
+                            .context("invalid BN bionic fuel")?;
+                        if n > 0 {
+                            result.fuel.insert(id.clone(), n);
+                        }
+                    }
+                }
+            }
+            Bionics::validate_fuel(data, &result.implants, &result.fuel)?;
         }
         result.power_j = u64::from(crate::catalog::joules(&input.power_level)?);
         let capacity =
@@ -171,6 +236,13 @@ impl Progress {
                     .chain(self.spells.keys())
                     .chain(&self.recipes)
                     .all(|id| valid_id(id))
+                && self.startup.is_subset(&self.active)
+                && self
+                    .auto_start
+                    .iter()
+                    .all(|(id, n)| self.implants.contains_key(id) && *n <= 100)
+                && self.fuel.len() <= 64
+                && self.fuel.iter().all(|(s, n)| valid_id(s) && *n > 0)
                 && self.implants.len() <= 4096
                 && self.implants.values().all(|&n| n != 0)
                 && self.implants.values().map(|&n| u64::from(n)).sum::<u64>() <= 4096
@@ -224,6 +296,7 @@ impl Progress {
         }
         world.enable_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
+        world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
         if data.spell_progression() {
             world.import_magic(intelligence, &self.spells, self.mana)?;
         } else {

@@ -155,3 +155,39 @@ fn callback_kit_respects_carrying_capacity() {
     );
     assert!(reports(&w, "You unwield"));
 }
+
+/// An approved callback generator must still use the BN callback rates
+/// when the same world has a second, ordinary implant with an internal tank.
+#[test]
+fn callback_and_internal_tank_use_the_same_reserve() {
+    let (mut data, _) =
+        ModIndex::discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods"))
+            .unwrap()
+            .resolve_existing(&[ID])
+            .unwrap()
+            .load_with_maps()
+            .unwrap();
+    data.enable_implant_rules();
+    let make = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 2, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_surgery(&["bio_power_storage", "bio_batteries"], 0, 8)
+            .unwrap();
+        w.enable_lua(&data.start_lua(&[ID]).unwrap()).unwrap();
+        w
+    };
+    let mut w = make();
+    w.advance_time(200).unwrap();
+    assert_eq!(w.bionic_power_j(), 4000);
+    w.set_bionic(GEN, false).unwrap();
+    let mut copy = make();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    copy.advance_time(100).unwrap();
+    assert_eq!(copy.bionic_power_j(), 5000);
+    assert!(copy.implant_fuel().unwrap().is_empty());
+}

@@ -422,6 +422,9 @@ impl World<'_> {
     }
 
     pub fn can_see(&self, p: Point) -> bool {
+        if self.bionic_active("bio_blindfold") && p != self.player {
+            return false;
+        }
         if self.mutation_powered("SHELL2") && distance(self.player, p) > 2 {
             return false;
         }
@@ -704,7 +707,9 @@ impl World<'_> {
         if d <= 1 {
             return true;
         }
-        let seen = !actor.blinded(self.map.catalog()) && !self.has_spell_effect("invisibility");
+        let seen = !actor.blinded(self.map.catalog())
+            && !self.has_spell_effect("invisibility")
+            && !self.bionic_active("bio_cloak");
         let Some(s) = &self.senses else {
             return seen
                 && u32::from(d) * 100

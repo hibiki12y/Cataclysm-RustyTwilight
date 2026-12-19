@@ -74,8 +74,9 @@ pub enum CampaignRules {
     Arcana,
     Isometric,
     Traps,
-    #[default]
     Radiation,
+    #[default]
+    Implants,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

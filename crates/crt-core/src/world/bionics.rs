@@ -2,6 +2,8 @@
 //! one kilojoule. Ongoing drains use the same whole seconds as stamina.
 
 mod fuel;
+mod generators;
+use generators::Devices;
 mod surgery;
 use super::{Outcome, World, MOVES_PER_TURN};
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
@@ -21,6 +23,8 @@ pub(super) struct Bionics {
     callback_kit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surgery: Option<Operations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    devices: Option<Devices>,
     installed: BTreeMap<String, u16>,
     active: BTreeSet<String>,
     power: u64,
@@ -67,7 +71,7 @@ impl Bionics {
             ensure!(
                 (test_module(b)
                     || if surgical {
-                        b.surgical()
+                        data.surgical_bionic(b)
                     } else {
                         b.supported()
                     })
@@ -96,10 +100,19 @@ impl Bionics {
         }
         ensure!(power <= capacity, "energy exceeds installed storage");
         ensure!(
+            active
+                .iter()
+                .filter_map(|id| data.bionic(id))
+                .filter(|b| b.implant_weapon())
+                .count()
+                <= 1,
+            "multiple extended implant weapons"
+        );
+        ensure!(
             active.iter().all(|id| installed.contains_key(id)
                 && data.bionic(id).is_some_and(|b| test_module(b)
                     || if surgical {
-                        b.surgical_switch()
+                        data.surgical_switch(b)
                     } else {
                         b.switchable()
                     })),
@@ -122,7 +135,7 @@ impl Bionics {
             return true;
         }
         if self.surgery.is_some() {
-            b.surgical_switch()
+            b.surgical_switch() || self.devices.is_some() && b.advanced_switch()
         } else {
             b.switchable()
         }
@@ -198,6 +211,8 @@ impl<'a> World<'a> {
             rules: self.map.catalog().bionic_hash()?,
             #[cfg(feature = "lua")]
             callback_kit: false,
+            devices: (surgery.is_some() && self.map.catalog().implant_rules())
+                .then(Devices::default),
             surgery,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
@@ -215,6 +230,14 @@ impl<'a> World<'a> {
     }
     /// Reactivating via a player command would charge the startup cost twice.
     pub(super) fn activate_imported_bionics(&mut self, active: &BTreeSet<String>) -> Result<()> {
+        ensure!(
+            self.weapon_instance().is_none()
+                || !active
+                    .iter()
+                    .filter_map(|id| self.map.catalog().bionic(id))
+                    .any(|b| b.implant_weapon()),
+            "conflicting imported weapons"
+        );
         let state = self.bionics.as_mut().context("missing BN implants")?;
         state.active.clone_from(active);
         state.validate(self.map.catalog())?;
@@ -260,6 +283,19 @@ impl<'a> World<'a> {
     pub fn bionic_active(&self, id: &str) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.active.contains(id))
     }
+    /// Extended weapons are references to the BN fake item. They cannot
+    /// become transferable inventory objects or leave a copy when retracted.
+    pub fn implant_weapon(&self) -> Option<crate::Item> {
+        let state = self.bionics.as_ref()?;
+        state.devices.as_ref()?;
+        let data = self.map.catalog();
+        state
+            .active
+            .iter()
+            .filter_map(|id| data.bionic(id))
+            .find(|b| b.implant_weapon())
+            .and_then(|b| data.item_kind(b.fake_item.as_deref()?))
+    }
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
     }
@@ -282,6 +318,23 @@ impl<'a> World<'a> {
             self.hp > 0 && self.bionic_switchable(b) && self.has_bionic(id),
             "cannot switch this bionic"
         );
+        if on && b.implant_weapon() {
+            ensure!(
+                self.weapon().is_none()
+                    && self.combat_enabled()
+                    && b.fake_item
+                        .as_deref()
+                        .and_then(|id| self.map.catalog().item_kind(id))
+                        .is_some(),
+                "implant weapon requires an empty hand"
+            );
+        }
+        if on && b.generator() && self.implant_fuel().is_some() {
+            ensure!(
+                self.generator_ready(b),
+                "generator needs a compatible fuel source"
+            );
+        }
         let state = self.bionics.as_mut().expect("installed");
         if on {
             ensure!(
@@ -294,11 +347,21 @@ impl<'a> World<'a> {
             let state = self.bionics.as_mut().expect("installed");
             state.power -= u64::from(b.activation_j);
             state.active.insert(id.into());
+            if let Some(d) = &mut state.devices {
+                d.switch(b, true);
+            }
         } else {
             ensure!(state.active.contains(id), "inactive bionic");
             #[cfg(feature = "lua")]
             self.lua_bionic_callback(id, "on_deactivate")?;
-            self.bionics.as_mut().expect("installed").active.remove(id);
+            let state = self.bionics.as_mut().expect("installed");
+            state.active.remove(id);
+            if let Some(d) = &mut state.devices {
+                d.switch(b, false);
+            }
+        }
+        if b.implant_weapon() {
+            self.clear_weapon_attack();
         }
         self.invalidate_visibility();
         self.observe();
@@ -349,6 +412,9 @@ impl<'a> World<'a> {
     }
     /// Draw only full charges that fit, retaining the same physical cell.
     pub fn fuel_bionics(&mut self, cell: u64, requested: u32) -> Result<u32> {
+        if self.implant_fuel().is_some() {
+            return self.store_implant_fuel(cell, requested);
+        }
         if self.surgery_enabled() && self.battery(cell).is_none() {
             return self.fuel_liquid(cell, requested);
         }
@@ -405,11 +471,14 @@ impl<'a> World<'a> {
                 s.active.remove("bio_jointservo");
             }
         }
-        if s.installed.contains_key("bio_drain") && s.surgery.is_some() {
+        if s.devices.is_some() {
+            self.advance_devices(result, turns);
+        } else if s.installed.contains_key("bio_drain") && s.surgery.is_some() {
             s.advance_drain(data, turns);
         } else {
             s.advance(data, turns);
         }
+        let s = self.bionics.as_mut().expect("enabled");
         #[cfg(feature = "lua")]
         if s.callback_kit && s.installed.contains_key("bio_perpetual_test") {
             let rates = data
@@ -468,6 +537,22 @@ impl<'a> World<'a> {
         };
         let initial = self.bionics.as_ref().context("unexpected bionics")?;
         ensure!(saved.rules == initial.rules, "changed implant rules");
+        ensure!(
+            initial.devices.is_some() == saved.devices.is_some(),
+            "changed implant capabilities"
+        );
+        if let Some(d) = &saved.devices {
+            d.validate(self.map.catalog(), saved)?;
+            if self.elapsed_moves == 0 {
+                ensure!(
+                    initial
+                        .devices
+                        .as_ref()
+                        .is_some_and(|start| d.same_reserves(start)),
+                    "unearned implant fuel"
+                );
+            }
+        }
         match (&initial.surgery, &saved.surgery) {
             (Some(ops), Some(received)) => {
                 ops.check_history(self, initial, saved, received, last_id)?

@@ -35,7 +35,7 @@ impl World<'_> {
                         .is_some_and(|d| d.flags.contains("FIREWOOD"))
             })
             .context("place firewood on the selected square")?;
-        let (tool, moves, charges) = self
+        let ignition = self
             .instances()
             .filter_map(|it| {
                 if it.position.is_some_and(|q| !self.can_access_items(q)) {
@@ -50,10 +50,23 @@ impl World<'_> {
                     && self.tool_charges(it.id)? >= charges)
                     .then_some((it.id, moves, charges))
             })
-            .min_by_key(|&(id, time, _)| (time, id))
-            .context("missing charged firestarter")?;
+            .min_by_key(|&(id, time, _)| (time, id));
+        let moves = if let Some((tool, moves, charges)) = ignition {
+            self.spend_tool_charges(tool, charges);
+            moves
+        } else {
+            let b = self
+                .map
+                .catalog()
+                .bionic("bio_lighter")
+                .filter(|b| {
+                    self.has_bionic(&b.id) && self.bionic_power_j() >= u64::from(b.activation_j)
+                })
+                .context("missing charged firestarter")?;
+            self.change_implant_power(-i64::from(b.activation_j));
+            MOVES_PER_TURN
+        };
         self.consume_material(fuel.id, 1);
-        self.spend_tool_charges(tool, charges);
         self.add_field(p, Fire, 1)?;
         self.work(moves)
     }

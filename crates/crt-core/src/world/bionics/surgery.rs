@@ -5,6 +5,9 @@ use super::{Bionic, Bionics, Catalog, World, MOVES_PER_TURN};
 use crate::{random::Random, BodyPart, Direction, InjuryKind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+mod sterilize;
+use sterilize::Cycle;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -12,8 +15,10 @@ pub(super) struct Operations {
     rules: u64,
     intelligence: u8,
     rolls: Random,
-    discharge: Random,
+    pub(super) discharge: Random,
     history: Vec<SurgeryReport>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sterilized: BTreeMap<u64, Cycle>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -24,6 +29,10 @@ pub struct SurgeryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     pub removal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<u32>,
     pub end: u64,
     pub moves: u32,
     pub chance: u8,
@@ -46,6 +55,10 @@ pub struct SurgeryPreview {
     pub anesthesia: u32,
     pub available: u32,
     pub station: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<u32>,
     pub compatible: bool,
 }
 
@@ -62,8 +75,9 @@ fn adjusted(skill: u16) -> f32 {
     raw - (raw - raw / 10.).min(40.)
 }
 
-fn chance(skill: u16, difficulty: u8, removal: bool) -> u8 {
-    let x = adjusted(skill) / (4. * (f32::from(difficulty) + if removal { 2. } else { 0. }));
+fn chance(skill: u16, difficulty: u8, removal: bool, assisted: bool) -> u8 {
+    let x = adjusted(skill) * if assisted { 2. } else { 1. }
+        / (4. * (f32::from(difficulty) + if removal { 2. } else { 0. }));
     let threshold = (100. * x / (x + (1. / x).sqrt())) as u8;
     // BN rolls from 1..=100 on removal and requires a strictly positive margin.
     threshold.saturating_sub(u8::from(removal))
@@ -82,6 +96,7 @@ impl Operations {
             rolls: Random(world.combat.0 ^ 0x7375_7267_6572_7921),
             discharge: Random(world.combat.0 ^ 0x6469_7363_6861_7267),
             history: Vec::new(),
+            sterilized: BTreeMap::new(),
         })
     }
 
@@ -98,6 +113,7 @@ impl Operations {
             "changed surgery data"
         );
         let data = w.map.catalog();
+        ops.validate_cycles(w)?;
         let mut state = initial.clone();
         let mut last = 0;
         let mut drop_id = 0;
@@ -118,7 +134,11 @@ impl Operations {
                     && event.end <= w.elapsed_moves
                     && event.end.saturating_sub(last) >= u64::from(event.moves)
                     && (4..=256).contains(&event.skill)
-                    && event.chance == chance(event.skill, d, event.removal)
+                    && (data.implant_rules() || (!event.manual && event.assistant.is_none()))
+                    && (!event.manual || event.anesthesia == 0)
+                    && event.assistant != Some(0)
+                    && event.chance
+                        == chance(event.skill, d, event.removal, event.assistant.is_some())
                     && (event.anesthesia == 0 || event.anesthesia == anesthesia(d, event.removal))
                     && event.recovered.is_some() == (event.removal && event.success),
                 "invalid surgery history"
@@ -159,6 +179,9 @@ impl Bionics {
             if *n == 0 {
                 self.installed.remove(id);
                 self.active.remove(id);
+                if let Some(devices) = self.devices.as_mut() {
+                    devices.remove(b);
+                }
             }
             self.power = self
                 .power
@@ -238,7 +261,7 @@ impl Bionics {
                 .bionics()
                 .filter(|b| {
                     b.flags.contains("BIONIC_FAULTY")
-                        && b.surgical()
+                        && data.surgical_bionic(b)
                         && !self.installed.contains_key(&b.id)
                         && self.clone().change_module(data, &b.id, false).is_ok()
                 })
@@ -285,12 +308,13 @@ impl<'a> World<'a> {
     }
     pub fn nonsterile_cbm(&self, id: u64) -> bool {
         self.operations().is_some_and(|s| {
-            s.history.iter().any(|r| {
-                r.recovered == Some(id)
-                    && self
-                        .instance(id)
-                        .is_some_and(|it| self.item_id(it.kind) == r.id)
-            })
+            !s.sterilized.contains_key(&id)
+                && s.history.iter().any(|r| {
+                    r.recovered == Some(id)
+                        && self
+                            .instance(id)
+                            .is_some_and(|it| self.item_id(it.kind) == r.id)
+                })
         })
     }
     pub fn implant_item(&self, id: u64) -> Option<&'a Bionic> {
@@ -314,7 +338,7 @@ impl<'a> World<'a> {
             return None;
         }
         data.bionic(name)
-            .filter(|b| b.surgical() && difficulty(data, &def.id).is_ok())
+            .filter(|b| data.surgical_bionic(b) && difficulty(data, &def.id).is_ok())
     }
 
     pub fn at_autodoc(&self) -> bool {
@@ -352,17 +376,53 @@ impl<'a> World<'a> {
             .map(|it| (it.id, self.tool_charges(it.id).unwrap_or(0)))
     }
 
-    fn surgery_skill(&self) -> (u16, bool) {
+    fn surgery_assistant(&self) -> Option<u32> {
+        self.implant_fuel()?;
+        self.npcs()
+            .filter(|n| {
+                n.alive()
+                    && !n.hostile
+                    && n.zone == self.active_zone()
+                    && n.duty == crate::community::Duty::Follow
+                    && self
+                        .player
+                        .x
+                        .abs_diff(n.position.x)
+                        .max(self.player.y.abs_diff(n.position.y))
+                        == 1
+                    && self.sees(self.player, n.position)
+            })
+            .map(|n| n.id)
+            .min()
+    }
+    pub(in crate::world) fn check_surgery_assistants(&self) -> Result<()> {
+        if let Some(ops) = self.operations() {
+            ensure!(
+                ops.history
+                    .iter()
+                    .filter_map(|e| e.assistant)
+                    .all(|id| self.npc(id).is_some()),
+                "unknown surgery assistant"
+            );
+        }
+        Ok(())
+    }
+    fn surgery_skill(&self, manual: bool) -> (u16, bool) {
         let intel = self.operations().expect("enabled").intelligence;
         let int =
             (i32::from(intel) + self.spell_bonus(|r| r.intelligence) + self.implant_stat("INT"))
                 .clamp(1, 20) as u16;
         let medical = self.has_mutation("PROF_MED");
         let autodoc = self.has_mutation("PROF_AUTODOC");
+        let [primary, secondary, minor] = if manual {
+            ["electronics", "firstaid", "mechanics"]
+        } else {
+            ["firstaid", "computer", "electronics"]
+        };
         let n = int * 4
-            + u16::from(self.skill("firstaid")) * 4
-            + u16::from(self.skill("computer")) * 3
-            + u16::from(self.skill("electronics"))
+            + u16::from(self.skill(primary)) * 4
+            + u16::from(self.skill(secondary)) * 3
+            + u16::from(self.skill(minor))
             + u16::from(medical) * 3
             + u16::from(autodoc) * 7;
         (n, medical || autodoc)
@@ -376,19 +436,33 @@ impl<'a> World<'a> {
             .context("surgery disabled")?;
         let data = self.map.catalog();
         let d = difficulty(data, id)?;
-        let exempt = self.has_bionic("bio_painkiller")
+        let station = self.at_autodoc();
+        let manual = !station
+            && state.devices.is_some()
+            && self.boarded_vehicle().is_none()
+            && !self.swimming();
+        let assistant = self.surgery_assistant();
+        let exempt = manual
+            || self.has_bionic("bio_painkiller")
             || self.has_mutation("NOPAIN")
             || self.has_mutation("DEBUG_BIONICS");
         Ok(SurgeryPreview {
             difficulty: d,
-            chance: chance(self.surgery_skill().0, d, removal),
+            chance: chance(
+                self.surgery_skill(manual).0,
+                d,
+                removal,
+                assistant.is_some(),
+            ),
             moves: self.elapsed_cost(u32::from(d) * 20 * 60 * MOVES_PER_TURN),
             anesthesia: if exempt { 0 } else { anesthesia(d, removal) },
             available: self
                 .anesthetic_kits()
                 .map(|(_, n)| n)
                 .fold(0, u32::saturating_add),
-            station: self.at_autodoc(),
+            station,
+            manual,
+            assistant,
             compatible: state.clone().change_operation(data, id, removal).is_ok()
                 && (!removal || self.can_drop_at(self.player)),
         })
@@ -416,10 +490,10 @@ impl<'a> World<'a> {
             .unwrap_or(&b.id);
         let p = self.surgery_preview(source, removing)?;
         ensure!(
-            self.hp > 0 && p.station && p.compatible && p.anesthesia <= p.available,
+            self.hp > 0 && (p.station || p.manual) && p.compatible && p.anesthesia <= p.available,
             "unavailable operation"
         );
-        let (skill, trained) = self.surgery_skill();
+        let (skill, trained) = self.surgery_skill(p.manual);
         let start = self.elapsed_moves;
         let mut next = self.clone();
         next.running = false;
@@ -429,7 +503,8 @@ impl<'a> World<'a> {
             || next.elapsed_moves - start != u64::from(p.moves)
             || next.damage_taken > 0
             || next.blocked_damage > 0
-            || !next.at_autodoc()
+            || p.station && !next.at_autodoc()
+            || p.assistant.is_some() && p.assistant != next.surgery_assistant()
             || item.is_some_and(|id| next.implant_item(id).is_none())
         {
             *self = next;
@@ -449,6 +524,8 @@ impl<'a> World<'a> {
             id: b.id.clone(),
             source: (source != b.id).then(|| source.to_owned()),
             removal: removing,
+            manual: p.manual,
+            assistant: p.assistant,
             end: next.elapsed_moves,
             moves: p.moves,
             chance: p.chance,
@@ -461,10 +538,23 @@ impl<'a> World<'a> {
             skill,
             trained,
         };
+        if p.manual && !removing {
+            let n = 100 - u32::from(p.chance);
+            for (skill, xp) in [
+                ("electronics", n * 3 / 2),
+                ("firstaid", n),
+                ("mechanics", n / 2),
+            ] {
+                next.practice(skill, xp, 10);
+            }
+        }
         let state = next.bionics.as_mut().expect("enabled");
         if let Some((lo, hi)) = state.resolve_operation(next.map.catalog(), &mut r, p.difficulty)? {
             next.surgical_damage(b, lo, hi);
             r.damage = next.damage_taken;
+        }
+        if self.implant_weapon() != next.implant_weapon() {
+            next.clear_weapon_attack();
         }
         if let Some(id) = item {
             next.spend_portion(id);

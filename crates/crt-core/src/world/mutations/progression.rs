@@ -358,8 +358,10 @@ impl<'a> World<'a> {
         Some(stack)
     }
     pub fn has_syringe(&self) -> bool {
-        self.instances()
-            .any(|it| it.position.is_none() && self.item_id(it.kind) == "syringe")
+        self.has_bionic("bio_syringe")
+            || self
+                .instances()
+                .any(|it| it.position.is_none() && self.item_id(it.kind) == "syringe")
     }
     pub fn give_starting_injection(&mut self, kind: Item) -> Result<u64> {
         ensure!(

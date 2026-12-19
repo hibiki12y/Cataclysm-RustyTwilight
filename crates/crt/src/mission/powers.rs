@@ -80,6 +80,8 @@ pub struct PowerOptions {
     pub spell_progression: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arcana: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub implants: bool,
 }
 
 impl PowerOptions {
@@ -100,6 +102,9 @@ impl PowerOptions {
                 && (!self.arcana || self.spell_progression),
             "progression requires magic"
         );
+        if self.implants {
+            catalog.enable_implant_rules();
+        }
         if self.magical_nights {
             // The overlay already supplied the pack's spells and items.
             // Preserve replacements selected by subsequent packs.
@@ -136,7 +141,17 @@ impl PowerOptions {
     }
 
     pub(super) fn kit_implants(self) -> &'static [&'static str] {
-        if self.surgery_kit {
+        if self.surgery_kit && self.implants {
+            &[
+                "bio_power_storage",
+                "bio_batteries",
+                "bio_ethanol",
+                "bn_bio_solar",
+                "bio_torsionratchet",
+                "bio_climate",
+                "bio_faraday",
+            ]
+        } else if self.surgery_kit {
             &["bio_power_storage", "bio_batteries", "bio_ethanol"]
         } else if self.augmentation_kit {
             &["bio_power_storage", "bio_batteries"]
@@ -230,6 +245,23 @@ impl PowerOptions {
             world.place_liquid(flask, kind("chem_ethanol")?, 8)?;
             world.give_starting_item(kind("bio_power_storage_mkII")?)?;
             world.give_starting_item(kind("bio_targeting")?)?;
+            if self.implants {
+                for id in [
+                    "bio_blade",
+                    "bio_tools",
+                    "bio_nanobots",
+                    "bio_gas_remover",
+                    "bio_syringe",
+                    "pouch_autoclave",
+                ] {
+                    world.give_starting_item(kind(id)?)?;
+                }
+                world.place_single_by_id(shelf, "autoclave")?;
+                let battery = world.place_single_by_id(shelf, "medium_storage_battery")?;
+                world.set_initial_charge(battery, 6000)?;
+                let jug = world.place_single_by_id(shelf, "jug_plastic")?;
+                world.place_liquid(jug, kind("water_clean")?, 8)?;
+            }
         }
         if self.magical_nights {
             ensure!(

@@ -37,6 +37,17 @@ impl World<'_> {
         })
     }
 
+    /// A portable autoclave can use the heavy storage battery on the floor.
+    pub(in crate::world) fn draw_autoclave_power(&mut self, id: u64) -> Result<()> {
+        let before = self
+            .battery(id)
+            .ok_or_else(|| anyhow::anyhow!("missing autoclave battery"))?
+            .charges;
+        ensure!(before >= 5000, "insufficient autoclave charge");
+        self.items.isolate(id).stored_charges = Some(before - 5000);
+        Ok(())
+    }
+
     /// Initialize one starter cell or an integral tool before the first turn.
     pub fn set_initial_charge(&mut self, id: u64, charge: u32) -> Result<()> {
         ensure!(

@@ -204,6 +204,13 @@ impl Start<'_> {
             "a building site needs a new campaign"
         );
         ensure!(
+            !self.powers.implants
+                || self.campaign_rules >= CampaignRules::Implants
+                    && (self.powers.surgery_kit || self.bn_import.is_some())
+                    && data.implant_rules(),
+            "advanced implants require a new surgical campaign or import"
+        );
+        ensure!(
             !self.powers.smart_purifier || self.campaign_rules >= CampaignRules::Purification,
             "smart purification requires a new campaign"
         );
@@ -286,7 +293,7 @@ impl Start<'_> {
                                 }
                                 data.bionic(id).is_some_and(|b| {
                                     if self.powers.surgery_kit {
-                                        b.surgical()
+                                        data.surgical_bionic(b)
                                     } else {
                                         b.supported()
                                     }
