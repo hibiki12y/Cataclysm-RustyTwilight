@@ -25,6 +25,7 @@ fn imported_for_rules(
         (CampaignRules::NativeHorde, "native_horde"),
         (CampaignRules::NativeAnimals, "native_animals"),
         (CampaignRules::NativePacks, "native_packs"),
+        (CampaignRules::NativeCity, "native_city"),
     ] {
         if rules < introduced {
             assert_eq!(journal.remove(key), Some(serde_json::Value::Bool(true)));

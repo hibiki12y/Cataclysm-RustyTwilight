@@ -36,6 +36,10 @@ impl BnSave {
             ("MISSION_RESCUE_DOG", "house"),
         ]
         .into_iter()
+        .chain(
+            self.includes_native_city()
+                .then_some(("MISSION_KILL_ZOMBIE_MOM", "house")),
+        )
         .flat_map(|(job, terrain)| self.assigned_sites(job, terrain))
         .collect()
     }
@@ -73,7 +77,8 @@ impl BnSave {
                     && record.read_only.is_none()
                     && record.terms.type_id == job
                     && record.terms.step == 0
-                    && sites.contains(&tile))
+                    && (sites.contains(&tile)
+                        || terrain == "house" && self.city_center_fallback(tile)))
                 .then_some((uid, tile))
             })
             .collect()
@@ -81,7 +86,7 @@ impl BnSave {
 
     /// A label obtained from an adjacent overmap does not imply the
     /// underlying squares were saved. Require at least one real submap.
-    fn saved_surface_sites<'a>(
+    pub(super) fn saved_surface_sites<'a>(
         &'a self,
         terrain: &'a str,
     ) -> impl Iterator<Item = (&'a super::super::Nearby, [i32; 3])> + 'a {
@@ -234,7 +239,7 @@ impl BnSave {
     }
 }
 
-fn choose_site(sites: &mut [[i32; 3]], seed: u64) -> Option<[i32; 3]> {
+pub(super) fn choose_site(sites: &mut [[i32; 3]], seed: u64) -> Option<[i32; 3]> {
     if sites.is_empty() {
         return None;
     }

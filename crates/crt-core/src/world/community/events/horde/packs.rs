@@ -1,20 +1,33 @@
-//! Isherwood offers use the same BN placement, replay and actor rules as
+//! Isherwood and city offers use the same BN placement, replay and actor rules as
 //! the horde. Every member is tagged, but any one can satisfy the goal.
 mod carrier;
+mod city;
 use super::{
     Book, Community, EventState, Fingerprint, Goal, Monster, NativeTarget, Result, Site, SlotRange,
     State, World, FIRST, JOB, MAX_WAVES, STRIDE,
 };
 use crate::world::community::{
     native::{JESSE_ONE, JESSE_TWO},
-    Assignment, Objective,
+    Assignment, Gift, Objective,
 };
 use anyhow::{ensure, Context};
 pub(in crate::world::community) use carrier::CatTrip;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(in crate::world::community) const CATS: &str = "MISSION_ISHERWOOD_CLAIRE_3";
-const JOBS: [&str; 3] = [JESSE_ONE, JESSE_TWO, CATS];
+pub(super) const DOG: &str = "MISSION_RESCUE_DOG";
+const MOTHER: &str = "MISSION_KILL_ZOMBIE_MOM";
+// Indices are persistent slot ranges. Append new jobs without renumbering.
+const JOBS: [&str; 5] = [JESSE_ONE, JESSE_TWO, CATS, DOG, MOTHER];
+
+enum Group {
+    Isherwood,
+    City(Option<String>),
+}
+
+pub(super) fn is_city(job: &str) -> bool {
+    matches!(job, DOG | MOTHER)
+}
 // Native maps are at most 120×120. Leave the v173 horde and all migrant
 // slots intact, and allocate a disjoint range per mission definition.
 const START: usize = 1 << 20;
@@ -38,6 +51,23 @@ impl SlotRange {
                 task.map == "forest_thick"
             }
             (Objective::Rescue { .. }, CATS) => task.map == "cabin_isherwood",
+            (
+                Objective::Rescue {
+                    monster,
+                    tool,
+                    pack: [1, 1],
+                },
+                DOG,
+            ) => task.map == "house_01" && monster == "mon_dog" && tool == "dog_whistle",
+            (
+                Objective::Hunt {
+                    monster,
+                    pack: [1, 1],
+                    all: false,
+                    ..
+                },
+                MOTHER,
+            ) => task.map == "house_01" && monster == "mon_zombie",
             _ => false,
         };
         valid.then_some(Self {
@@ -96,17 +126,48 @@ impl World<'_> {
         sites: BTreeMap<String, [i32; 3]>,
         seed: u64,
     ) -> Result<()> {
+        self.prepare_packs(sites, seed, Group::Isherwood)
+    }
+
+    fn prepare_packs(
+        &mut self,
+        sites: BTreeMap<String, [i32; 3]>,
+        seed: u64,
+        group: Group,
+    ) -> Result<()> {
+        let city = matches!(group, Group::City(_));
+        let city_rules = if let Group::City(name) = &group {
+            ensure!(
+                name.as_ref().map_or(true, |n| !n.trim().is_empty()
+                    && n != "NONE"
+                    && n.len() <= 256
+                    && !n.chars().any(char::is_control)),
+                "invalid mission name"
+            );
+            let mut hash = Fingerprint::new();
+            hash.record(&(seed, &sites, name))?;
+            Some(hash.finish())
+        } else {
+            None
+        };
         let mut resolved = BTreeMap::new();
         let mut books = BTreeMap::new();
         for (job, tile) in sites {
+            ensure!(is_city(&job) == city, "wrong assignment group");
             let index = JOBS
                 .iter()
                 .position(|id| *id == job)
                 .context("unknown native pack")?;
             let stream = seed ^ 0x7061_636b_5f62_6e00 ^ index as u64;
-            let Some(site) = Site::read(self, &job, tile, stream)? else {
+            let Some(mut site) = Site::read(self, &job, tile, stream)? else {
                 continue;
             };
+            if job == MOTHER {
+                let Group::City(Some(name)) = &group else {
+                    continue;
+                };
+                site.name = Some(name.clone());
+            }
             let mut hash = Fingerprint::new();
             hash.record(&(&job, &site))?;
             books.insert(
@@ -124,7 +185,8 @@ impl World<'_> {
             self.elapsed_moves == 0
                 && e.history.is_empty()
                 && e.hordes.is_some()
-                && e.packs.is_none()
+                && e.packs.is_some() == city
+                && e.city_rules.is_none()
                 && c.data.0.native_animals,
             "native packs require a new campaign"
         );
@@ -136,9 +198,18 @@ impl World<'_> {
             if def.goal == Goal::Unsupported {
                 def.goal = Goal::NativeReport;
             }
+            // place_dog is a C++ start function and has no JSON item effect.
+            if job == DOG && !def.supplies.iter().any(|g| g.item == "dog_whistle") {
+                def.supplies.push(Gift {
+                    item: "dog_whistle".into(),
+                    count: 1,
+                    container: None,
+                });
+            }
         }
-        c.pack_sites = resolved;
-        e.packs = Some(books);
+        c.pack_sites.extend(resolved);
+        e.packs.get_or_insert_with(BTreeMap::new).extend(books);
+        e.city_rules = city_rules;
         Ok(())
     }
 

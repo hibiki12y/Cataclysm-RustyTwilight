@@ -188,8 +188,9 @@ pub enum CampaignRules {
     NativeTracker,
     NativeHorde,
     NativeAnimals,
-    #[default]
     NativePacks,
+    #[default]
+    NativeCity,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

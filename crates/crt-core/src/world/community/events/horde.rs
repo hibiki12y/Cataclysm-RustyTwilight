@@ -137,9 +137,15 @@ impl Site {
         let Some(Goal::Assignment(task)) = catalog.missions().get(job).map(|d| &d.goal) else {
             return Ok(None);
         };
-        let Some(range @ [lo, hi]) = task.native_range else {
+        let range = if packs::is_city(job) {
+            // The imported city already selected a complete house.
+            [0, u16::MAX]
+        } else if let Some(range) = task.native_range {
+            range
+        } else {
             return Ok(None);
         };
+        let [lo, hi] = range;
         let Some([px, py, _]) = world.map().absolute_position(world.player()) else {
             return Ok(None);
         };
@@ -217,7 +223,7 @@ impl Site {
                 .iter()
                 .map(|m| map.absolute_position(m.at).context("missing pack origin"))
                 .collect::<Result<Vec<_>>>()?;
-            if job == packs::CATS {
+            if matches!(job, packs::CATS | packs::DOG) {
                 NativeTarget::Animal(origins)
             } else {
                 NativeTarget::HuntAny(origins)
@@ -237,8 +243,9 @@ impl Site {
     }
 
     fn wave_for_slot(&self, zone: &str, slot: usize) -> Option<usize> {
-        let offset = slot.checked_sub(FIRST)?;
-        (zone == self.zone && offset % STRIDE == self.leader).then_some(offset / STRIDE)
+        let offset = slot.checked_sub(self.slots.first)?;
+        (zone == self.zone && offset % self.slots.stride == self.leader)
+            .then_some(offset / self.slots.stride)
     }
 
     fn actors<'a>(&self, data: &'a Catalog, index: usize) -> Result<Vec<Monster<'a>>> {
@@ -442,13 +449,13 @@ impl<'a> World<'a> {
         Ok(book.waves.len() * site.roster.len())
     }
 
-    fn assigned_leader(&self, zone: &str, slot: usize) -> Option<(&Site, Wave)> {
+    fn assigned_leader(&self, job: &str, zone: &str, slot: usize) -> Option<(&Site, Wave)> {
         let c = self.community.as_ref()?;
-        let site = c.horde_site.as_deref()?;
+        let site = c.spawn_site(job)?;
         let index = site.wave_for_slot(zone, slot)?;
         Some((
             site,
-            *c.state.events.as_ref()?.hordes.as_ref()?.waves.get(index)?,
+            *c.state.events.as_ref()?.spawn_book(job)?.waves.get(index)?,
         ))
     }
 
@@ -457,7 +464,7 @@ impl<'a> World<'a> {
         zone: &str,
         slot: usize,
     ) -> Option<&str> {
-        self.assigned_leader(zone, slot)?.0.name.as_deref()
+        self.assigned_leader(JOB, zone, slot)?.0.name.as_deref()
     }
 
     pub(in crate::world) fn record_horde_kill(&mut self, actor: &Monster<'_>) {
@@ -470,7 +477,7 @@ impl<'a> World<'a> {
             return;
         }
         let (zone, slot) = self.monster_origin(actor);
-        let Some((site, wave)) = self.assigned_leader(zone, slot) else {
+        let Some((site, wave)) = self.assigned_leader(JOB, zone, slot) else {
             return;
         };
         if let NativeTarget::Hunt(origins) = &site.proof {

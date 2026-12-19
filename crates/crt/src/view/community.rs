@@ -100,7 +100,10 @@ impl Language {
                 "지정 고양이 찾기 · 수락 시 닭장 지급",
                 "Find a marked cat · Receive a cage on acceptance",
             ),
-            AnimalJob::Dog => self.animal_goal(job),
+            AnimalJob::Dog => self.text(
+                "잃어버린 개 찾기 · 수락 시 개 호루라기 지급",
+                "Find the lost dog · Receive a dog whistle",
+            ),
         }
     }
 
@@ -109,6 +112,26 @@ impl Language {
         let location = |site: &str| match hint.destination() {
             Some([x, y, z]) => format!("{site} OMT ({x},{y}) Z{z:+}  "),
             None => String::new(),
+        };
+        let city_label = |center| {
+            if center {
+                self.text("도심", "City center")
+            } else {
+                self.text("주택", "House")
+            }
+        };
+        let named_hunt = |site: &str, name: &str, slain: usize, total: usize| {
+            let mut site = location(site);
+            let prefix = self.text("", "Kill ");
+            let suffix = format!("{} {slain}/{total}", self.text(" 처치", ""));
+            let fixed = prefix.width() + suffix.width();
+            // A signed address at the map limit can consume the entire
+            // name field. Keep the address and make room for a short name.
+            if site.width() + fixed + name.width().min(6) > width {
+                site = location("").trim_start().to_owned();
+            }
+            let space = width.saturating_sub(site.width() + fixed);
+            format!("{site}{prefix}{}{suffix}", fit_name(name, space))
         };
         match hint {
             NativeMissionHint::CatCarrier { cage, carried } => {
@@ -154,13 +177,18 @@ impl Language {
                 ),
             }
             .into(),
-            NativeMissionHint::Animal { job, progress, .. } => {
+            NativeMissionHint::Animal {
+                job,
+                progress,
+                city_center,
+                ..
+            } => {
                 let label = match job {
                     AnimalJob::Wolves | AnimalJob::Unknown => {
                         self.text("울창한 숲", "Dense forest")
                     }
                     AnimalJob::Cats => self.text("이셔우드 산장", "Isherwood cabin"),
-                    AnimalJob::Dog => self.text("주택", "House"),
+                    AnimalJob::Dog => city_label(*city_center),
                 };
                 let mut goal = self.animal_goal(*job).to_owned();
                 if let Some((slain, total)) = progress {
@@ -193,13 +221,25 @@ impl Language {
                 .into(),
             NativeMissionHint::Horde {
                 name, slain, total, ..
-            } => {
-                let site = location(self.text("숲", "Forest"));
-                let prefix = self.text("", "Kill ");
-                let suffix = format!("{} {slain}/{total}", self.text(" 처치", ""));
-                let space = width.saturating_sub(site.width() + prefix.width() + suffix.width());
-                format!("{site}{prefix}{}{suffix}", fit_name(name, space))
-            }
+            } => named_hunt(self.text("숲", "Forest"), name, *slain, *total),
+            NativeMissionHint::MotherSlain => self
+                .text(
+                    "어머니를 안식에 들게 함 · 보고 가능",
+                    "Mother laid to rest · Report ready",
+                )
+                .into(),
+            NativeMissionHint::Mother {
+                name,
+                slain,
+                total,
+                city_center,
+                ..
+            } => named_hunt(
+                city_label(*city_center),
+                name.unwrap_or(self.text("좀비가 된 어머니", "zombie mother")),
+                *slain,
+                *total,
+            ),
             NativeMissionHint::Tracker { name, badge, .. } => {
                 let mut action = if *badge {
                     self.text("배지 의뢰 수락", "Accept badge job")
@@ -1553,15 +1593,17 @@ impl View {
                     } else if let Some(job) = session.native_animal_job(q) {
                         if q.status == QuestStatus::Offered
                             && !menu.missing_target(world, npc)
-                            && session
-                                .mission
-                                .bn_world()
-                                .is_some_and(|save| save.includes_native_packs())
+                            && session.mission.bn_world().is_some_and(|save| match job {
+                                AnimalJob::Dog => save.includes_native_city(),
+                                _ => save.includes_native_packs(),
+                            })
                         {
                             lang.animal_offer(job).into()
                         } else {
                             lang.animal_goal(job).into()
                         }
+                    } else if session.native_city_job(q) {
+                        tr("좀비가 된 어머니 처치", "Kill the zombie mother").into()
                     } else if session.native_horde_job(q) {
                         tr("호드 우두머리 처치", "Kill the horde master").into()
                     } else if session.native_tracker_job(q) {

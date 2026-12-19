@@ -16,6 +16,14 @@ pub(crate) enum AnimalJob {
 pub(crate) enum NativeMissionHint<'a> {
     Recruited,
     Slain,
+    MotherSlain,
+    Mother {
+        site: Option<[i32; 3]>,
+        city_center: bool,
+        name: Option<&'a str>,
+        slain: usize,
+        total: usize,
+    },
     AnimalReady(AnimalJob),
     CatCarrier {
         cage: u64,
@@ -28,6 +36,7 @@ pub(crate) enum NativeMissionHint<'a> {
         job: AnimalJob,
         site: Option<[i32; 3]>,
         progress: Option<(usize, usize)>,
+        city_center: bool,
     },
     Horde {
         forest: Option<[i32; 3]>,
@@ -45,11 +54,12 @@ pub(crate) enum NativeMissionHint<'a> {
 impl NativeMissionHint<'_> {
     pub(crate) fn destination(&self) -> Option<[i32; 3]> {
         match self {
-            Self::Animal { site, .. } => *site,
+            Self::Animal { site, .. } | Self::Mother { site, .. } => *site,
             Self::Horde { forest, .. } => *forest,
             Self::Tracker { cabin, .. } => *cabin,
             Self::Recruited
             | Self::Slain
+            | Self::MotherSlain
             | Self::AnimalReady(_)
             | Self::CatAction { .. }
             | Self::CatCarrier { .. } => None,
@@ -61,7 +71,7 @@ impl NativeMissionHint<'_> {
     pub(crate) fn priority(&self) -> u8 {
         match self {
             Self::CatAction { .. } | Self::CatCarrier { .. } => 0,
-            Self::Recruited | Self::Slain | Self::AnimalReady(_) => 2,
+            Self::Recruited | Self::Slain | Self::MotherSlain | Self::AnimalReady(_) => 2,
             _ if self.destination().is_some() => 0,
             _ => 1,
         }
@@ -92,6 +102,17 @@ impl Session<'_> {
         }
     }
 
+    pub(crate) fn native_city_job(&self, q: &Quest) -> bool {
+        matches!(
+            q.id.as_str(),
+            "MISSION_RESCUE_DOG" | "MISSION_KILL_ZOMBIE_MOM"
+        ) && q.native_uid.is_some()
+            && self
+                .mission
+                .bn_world()
+                .is_some_and(|save| save.includes_native_city())
+    }
+
     pub(crate) fn native_horde_job(&self, q: &Quest) -> bool {
         q.id == "MISSION_KILL_HORDE_MASTER"
             && q.native_uid.is_some()
@@ -116,6 +137,15 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let uid = q.native_uid?;
+        let city_site = || {
+            let site = world.native_city_target(uid);
+            let center = site.is_some_and(|tile| {
+                self.mission
+                    .bn_world()
+                    .is_some_and(|save| !save.native_city_house(tile))
+            });
+            (site, center)
+        };
         if let Some(job) = self.native_animal_job(q) {
             if matches!(job, AnimalJob::Cats) {
                 if let Some((_, _, release)) = self.mission.cat_action().filter(|t| t.0 == uid) {
@@ -136,11 +166,35 @@ impl Session<'_> {
                 NativeObjective::Animal => None,
                 _ => return None,
             };
+            let (site, city_center) = if self.native_city_job(q) {
+                city_site()
+            } else {
+                (world.native_animal_target(uid), false)
+            };
             return Some(NativeMissionHint::Animal {
                 job,
-                site: world.native_animal_target(uid),
+                site,
+                city_center,
                 progress,
             });
+        }
+        if self.native_city_job(q) {
+            // The rescue dog was handled above. An imported mother may
+            // already have evolved, so use the mission UID for her name.
+            return match world.native_objective(uid)? {
+                NativeObjective::Ready => Some(NativeMissionHint::MotherSlain),
+                NativeObjective::Hunt { slain, total } => {
+                    let (site, city_center) = city_site();
+                    Some(NativeMissionHint::Mother {
+                        site,
+                        city_center,
+                        name: world.native_mother_name(uid),
+                        slain,
+                        total,
+                    })
+                }
+                _ => None,
+            };
         }
         if self.native_horde_job(q) {
             return match world.native_objective(uid)? {

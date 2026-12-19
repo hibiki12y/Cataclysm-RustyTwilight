@@ -8,6 +8,7 @@ mod levels;
 mod masks;
 mod mobility;
 mod native_animals;
+mod native_city;
 mod native_followups;
 mod native_horde;
 mod native_packs;

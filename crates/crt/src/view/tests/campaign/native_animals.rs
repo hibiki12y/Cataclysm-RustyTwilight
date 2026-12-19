@@ -113,6 +113,7 @@ fn a_long_animal_marker_keeps_the_coordinates_and_the_kill_counter() {
             job: AnimalJob::Unknown,
             site: Some([x, y, 0]),
             progress: Some((0, 1)),
+            city_center: false,
         };
         for lang in [Language::Ko, Language::En] {
             let width = usize::from(MIN_COLS - 4);

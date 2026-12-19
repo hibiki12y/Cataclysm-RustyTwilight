@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.175.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.176.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,7 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
-- [Hunt wolves and rescue animals](#hunt-wolves-and-rescue-animals) or [bring a cat back to Claire](#bring-a-cat-back-to-claire).
+- [Hunt wolves and rescue animals](#hunt-wolves-and-rescue-animals), [bring a cat back to Claire](#bring-a-cat-back-to-claire) or [find a target in town](#find-a-mission-target-in-town).
 - [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
@@ -1631,6 +1631,18 @@ cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed
 
 Five cats stay in the cabin and one appears beside Claire. To catch one yourself, stand beside it, press **"** to open the conversation, select **E** and confirm with **Enter**. Use the same keys to release the cat before reporting back. The last command starts a separate example and accepts Jesse’s first hunt to reveal the forest coordinates.
 
+## Find a mission target in town
+
+Run `python3 crates/scripts/demo-worlds.py demo`. Each example opens the conversation with **"**, accepts the request with **A** and **Enter**, then shows the objective with **"** and **M**.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/city_dog/test.sav --seed 42 --replay '"a."m' --save dog-v176.json
+cargo run --quiet --locked -- --import-bn-world demo/city_mother/test.sav --seed 42 --replay '"a."m' --save mother-v176.json
+cargo run --quiet --locked -- --import-bn-world demo/city_center/test.sav --seed 42 --replay '"a."m' --save center-v176.json
+```
+
+The dog rescue gives you a whistle. The request to find a missing mother shows her name, Mavis on seed 42. Both jobs point to `[116, 100, 0]`. The third example has no saved house in the selected town, so the marker points to the center at `[113, 100, 0]`.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2502,7 +2514,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.175.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.176.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

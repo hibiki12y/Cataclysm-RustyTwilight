@@ -979,6 +979,28 @@ def pack_jobs(dest):
     )
 
 
+def city_jobs(dest):
+    """The larger city's bounds win even with a house in the nearer town."""
+    cities = [
+        dict(x=105, y=100, size=1, name="Hill"),
+        dict(x=113, y=100, size=3, name="Garden"),
+    ]
+    surface = [
+        ["field", 18105],
+        ["house_01", 1],
+        ["field", 10],
+        ["house_33_west", 1],
+        ["field", 14283],
+    ]
+    road_job(dest / "city_dog", "RESCUE_DOG", "Keeper", surface, cities=cities)
+    road_job(
+        dest / "city_mother", "KILL_ZOMBIE_MOM", "Neighbor", surface, cities=cities
+    )
+    center = [[name, count] for name, count in surface]
+    center[3][0] = "houseboat"
+    road_job(dest / "city_center", "RESCUE_DOG", "Keeper", center, cities=cities)
+
+
 def tracker(world, *, forest=False):
     """The next free id belongs to a gunslinger who is not on the map yet."""
     character(
@@ -1603,6 +1625,7 @@ def main():
         horde(dest / "horde")
         animal_jobs(dest)
         pack_jobs(dest)
+        city_jobs(dest)
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

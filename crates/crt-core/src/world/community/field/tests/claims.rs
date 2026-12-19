@@ -33,6 +33,7 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
 }
 
 mod animals;
+mod city;
 mod horde;
 mod packs;
 mod tracker;

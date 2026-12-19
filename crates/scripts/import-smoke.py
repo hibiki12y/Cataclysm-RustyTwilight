@@ -55,6 +55,9 @@ CASES = {
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
+    "city_dog": ('"m', '""a."m', ["--seed", "42"]),
+    "city_mother": ('"m', '""a."m', ["--seed", "42"]),
+    "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
         '"a.' + "d" * 273 + "s" * 10 + '"e.',
@@ -1094,6 +1097,37 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name in {"city_dog", "city_mother", "city_center"}:
+        offer = initial["community"]
+        menu = continued["community"]
+        mother = name == "city_mother"
+        tile = [113 if name == "city_center" else 116, 100, 0]
+        if not (
+            offer["quest"]["status"] == "offered"
+            and "city_target" not in offer
+            and "mother_name" not in offer
+            and "dog_whistle" not in initial["inventory"]
+            and continued["elapsed_moves"] == 100
+            and menu["quest"]["native_uid"] == 7
+            and menu["quest"]["status"] == "active"
+            and menu["city_target"] == tile
+            and not continued["monsters"]
+        ):
+            raise RuntimeError(f"{name} revealed the wrong city or quest stage")
+        if mother:
+            if not (
+                "dog_whistle" not in continued["inventory"]
+                and menu["mother_name"] == "Mavis"
+                and menu["native_objective"] == {"hunt": {"slain": 0, "total": 1}}
+            ):
+                raise RuntimeError("the named target changed after reloading the offer")
+        elif not (
+            menu["animal_target"] == tile
+            and menu["native_objective"] == "animal"
+            and "mother_name" not in menu
+            and continued["inventory"]["dog_whistle"] == 1
+        ):
+            raise RuntimeError("the dog and the whistle belong to the rescue offer")
     if name == "wolves_road":
         start = initial["community"]
         accepted = continued["community"]

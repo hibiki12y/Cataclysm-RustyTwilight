@@ -1,6 +1,7 @@
 //! A mission type can occur more than once, even for the same resident.
 //! The avatar owns the history. The overmap owns the offers, and master.gsav
 //! owns the identity and terms of each mission instance.
+mod cities;
 mod targets;
 use super::{actors::decode, valid_id, BnSave, Source};
 use crate::{
@@ -156,6 +157,10 @@ pub(in crate::world) struct Journal {
     native_animals: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_packs: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_city: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cities: Vec<cities::City>,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,6 +329,8 @@ impl Record {
             | ("MISSION_KILL_HORDE_MASTER", "MGOAL_KILL_MONSTER") => journal.native_tracker,
             ("MISSION_ISHERWOOD_JESSE_1" | "MISSION_ISHERWOOD_JESSE_2", "MGOAL_KILL_MONSTER")
             | ("MISSION_ISHERWOOD_CLAIRE_3", "MGOAL_FIND_MONSTER") => journal.native_packs,
+            ("MISSION_RESCUE_DOG", "MGOAL_FIND_MONSTER")
+            | ("MISSION_KILL_ZOMBIE_MOM", "MGOAL_KILL_MONSTER") => journal.native_city,
             _ => false,
         };
         let reserved = reservable
@@ -527,6 +534,7 @@ impl Journal {
         self.native_horde = true;
         self.native_animals = true;
         self.native_packs = true;
+        self.native_city = true;
         let reserved = self
             .contacts
             .values()
@@ -668,6 +676,7 @@ impl Journal {
 
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
+        self.validate_cities(save)?;
         if let Some(next) = self.next_mission_id {
             ensure!(
                 self.native_targets
@@ -680,6 +689,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_city || self.native_packs,
+            "missing BN native city baseline"
+        );
         ensure!(
             !self.native_packs || self.native_animals,
             "missing BN native packs baseline"
@@ -946,6 +959,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_city(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_city)
     }
 
     pub fn includes_native_packs(&self) -> bool {

@@ -2,7 +2,7 @@
 //! terrain type. Select only tiles on the saved, connected surface.
 use super::*;
 
-fn road() -> Files {
+pub(super) fn road() -> Files {
     let f = Files::new();
     let path = f.0.join("maps/0.-1.0");
     fs::create_dir_all(&path).unwrap();
@@ -95,6 +95,7 @@ fn native_pack_offers_retain_the_legacy_journal_policy() {
         assert_eq!(world.native_animal_target(7), None);
         let mut raw = serde_json::to_value(save).unwrap();
         let journal = raw["missions"].as_object_mut().unwrap();
+        journal.remove("native_city").unwrap();
         journal.remove("native_packs").unwrap();
         let forged: BnSave = serde_json::from_value(raw.clone()).unwrap();
         let mut w = forged.build_nearby(data()).unwrap();

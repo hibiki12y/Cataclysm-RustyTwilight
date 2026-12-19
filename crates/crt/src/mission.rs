@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_city()
+                            == (self.campaign_rules >= CampaignRules::NativeCity)
                         && save.includes_native_packs()
                             == (self.campaign_rules >= CampaignRules::NativePacks)
                         && save.includes_native_animals()
@@ -797,6 +799,13 @@ impl Start<'_> {
                         if self.campaign_rules >= CampaignRules::NativePacks {
                             game.world
                                 .enable_native_packs(save.native_pack_sites(data, seed)?, seed)?;
+                        }
+                        if self.campaign_rules >= CampaignRules::NativeCity {
+                            game.world.enable_native_city_jobs(
+                                save.native_city_sites(seed),
+                                save.native_city_name(seed),
+                                seed,
+                            )?;
                         }
                     }
                 }

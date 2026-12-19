@@ -24,7 +24,16 @@ pub(super) struct Actors {
 }
 
 #[derive(Deserialize)]
+struct City {
+    x: i32,
+    y: i32,
+    size: u16,
+}
+
+#[derive(Deserialize)]
 struct Region {
+    #[serde(default)]
+    cities: Vec<City>,
     layers: Vec<Vec<(String, u32)>>,
     #[serde(default)]
     npcs: Vec<Value>,
@@ -122,6 +131,9 @@ impl Nearby {
                 continue;
             };
             let region: Region = decode(&bytes)?;
+            for city in region.cities {
+                journal.city([mx, my], [city.x, city.y], city.size)?;
+            }
             wiring.read(
                 mx,
                 my,

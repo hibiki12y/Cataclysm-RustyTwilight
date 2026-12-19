@@ -32,6 +32,7 @@ impl Monster<'_> {
             };
         }
         if self.mission_pet.is_some()
+            || self.is_rescue_dog()
             || self.tamed_by_feeding()
             || self.summon.as_ref().is_some_and(|s| s.friendly())
         {

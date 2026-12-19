@@ -1132,6 +1132,17 @@ impl Session<'_> {
                             site: Some(tile), ..
                         }) => {
                             info["animal_target"] = json!(tile);
+                            if self.native_city_job(q) {
+                                info["city_target"] = json!(tile);
+                            }
+                        }
+                        Some(NativeMissionHint::Mother { name, site, .. }) => {
+                            if let Some(name) = name {
+                                info["mother_name"] = json!(name);
+                            }
+                            if let Some(tile) = site {
+                                info["city_target"] = json!(tile);
+                            }
                         }
                         Some(NativeMissionHint::Horde { name, forest, .. }) => {
                             info["horde_name"] = json!(name);

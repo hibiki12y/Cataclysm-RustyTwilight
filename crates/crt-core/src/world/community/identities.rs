@@ -49,6 +49,9 @@ impl World<'_> {
         if let Some(name) = monster.native.as_ref().and_then(|m| m.name.as_deref()) {
             return Some(name);
         }
+        if let Some(name) = self.city_monster_name(monster) {
+            return Some(name);
+        }
         let (zone, slot) = self.monster_origin(monster);
         if let Some(name) = self.horde_leader_name(zone, slot) {
             return Some(name);

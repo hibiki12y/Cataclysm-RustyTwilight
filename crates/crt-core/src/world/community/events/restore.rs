@@ -352,6 +352,7 @@ impl State {
                 && saved.tracker == replay.tracker
                 && saved.hordes == replay.hordes
                 && saved.packs == replay.packs
+                && saved.city_rules == replay.city_rules
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );
