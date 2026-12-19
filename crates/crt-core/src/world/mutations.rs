@@ -295,9 +295,27 @@ impl<'a> World<'a> {
             .is_some_and(|s| s.active.contains(id))
     }
     pub fn mutation_effects(&self) -> MutationEffects {
-        self.mutations
+        let effects = self
+            .mutations
             .as_ref()
-            .map_or_else(MutationEffects::default, |s| s.effects)
+            .map_or_else(MutationEffects::default, |s| s.effects);
+        #[cfg(feature = "lua")]
+        if let Some(class) = self
+            .lua_rpg()
+            .and_then(|r| r.class.as_deref())
+            .and_then(|id| self.map.catalog().mutation(id))
+        {
+            let extra = class.effects;
+            return MutationEffects {
+                movecost_modifier: effects.movecost_modifier * extra.movecost_modifier,
+                attackcost_modifier: effects.attackcost_modifier * extra.attackcost_modifier,
+                noise_modifier: effects.noise_modifier * extra.noise_modifier,
+                dodge_modifier: effects.dodge_modifier + extra.dodge_modifier,
+                night_vision_range: effects.night_vision_range.max(extra.night_vision_range),
+                ..effects
+            };
+        }
+        effects
     }
     pub(super) fn consume_mutagen(&mut self, item: Item) {
         let data = self.map.catalog();

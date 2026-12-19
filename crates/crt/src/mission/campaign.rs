@@ -85,8 +85,9 @@ pub enum CampaignRules {
     VehicleHazards,
     NativeInventory,
     MartialTechniques,
-    #[default]
     LinkedDevices,
+    #[default]
+    RpgProgression,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

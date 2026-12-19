@@ -75,6 +75,11 @@ impl World<'_> {
                         Some(super::QuestEvidence::Field{progress:super::FieldProgress::Eliminate{npc,..},..}) if *npc==n.id)
                 }),"invalid assignment target");
             }
+            #[cfg(feature = "lua")]
+            ensure!(
+                n.rpg.is_none() || self.lua_rpg().is_some_and(|r| r.shared_kills.is_some()),
+                "unexpected RPG character"
+            );
             n.needs.validate(n.hp)?;
             kills += u64::from(n.kills);
             let map = self.zone_map(&n.zone).context("unknown NPC zone")?;

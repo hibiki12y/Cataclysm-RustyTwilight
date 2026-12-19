@@ -2020,8 +2020,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());
-            if game.world.npcs().any(|n| n.gear.is_some()) {
-                result["npc_items"]=json!(game.world.npcs().flat_map(|n|n.gear.iter().flat_map(move |g|g.ids().map(move |id|(n.id,id))))
+            if game
+                .world
+                .npcs()
+                .any(|n| n.equipment_ids().next().is_some())
+            {
+                result["npc_items"]=json!(game.world.npcs().flat_map(|n|n.equipment_ids().map(move |id|(n.id,id)))
                     .filter_map(|(owner,id)|game.world.cargo_item(id).map(|item|json!({"npc":owner,"instance":id,"id":game.world.item_id(item.kind),"count":item.count}))).collect::<Vec<_>>());
             }
             result["camps"] = json!(game.world.camps().collect::<Vec<_>>());
@@ -2055,7 +2059,7 @@ fn report(game: &Mission) -> serde_json::Value {
             result["training"] = json!({
                 "skills": training.skills, "practice": training.practice,
                 "experience": training.experience, "focus": training.focus,
-                "effective_focus":training.effective_focus(), "morale": training.morale,
+                "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
             });
         }
         if game.world.senses_enabled() {

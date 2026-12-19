@@ -213,7 +213,10 @@ impl World<'_> {
             .and_then(|r| r.topic))
     }
     pub fn lua_close_dialogue(&mut self, id: u32) -> Result<()> {
-        self.lua_dialogue(id, "TALK_DONE", None, "on_dialogue_end")?;
+        let mut next = self.clone();
+        next.lua_dialogue(id, "TALK_DONE", None, "on_dialogue_end")?;
+        next.rpg_dialogue_end(id)?;
+        *self = next;
         Ok(())
     }
     fn lua_dialogue(

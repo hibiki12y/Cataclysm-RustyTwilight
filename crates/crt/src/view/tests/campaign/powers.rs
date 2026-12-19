@@ -685,3 +685,53 @@ fn spell_effects_describe_cost_target_and_child() {
     assert!(s.mission.world.monsters()[0].position.x > target.x);
     replayed(initial, &s);
 }
+
+/// Replay the real mod through the same device control as a live session.
+/// The class warning must fit before confirmation, and the recovering
+/// character must be able to inspect the remaining time when reopening the menu.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_abandonment_warns_before_charging_and_shows_the_effect_clock() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    let (data, maps) = crt_core::mods::ModIndex::discover(&root)
+        .unwrap()
+        .resolve_existing(&["rpg_system"])
+        .unwrap()
+        .load_with_start_maps()
+        .unwrap();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(&data)),
+        ..Default::default()
+    }
+    .build(&data, Some(&maps))
+    .unwrap();
+    game.world
+        .enable_lua(&data.start_lua(&["rpg_system"]).unwrap())
+        .unwrap();
+    let mut s = Session::new(game);
+    s.replay("0u1.1.1.0u1.1.3").unwrap();
+    let before = s.mission.world.elapsed_moves();
+    assert_eq!(s.mission.world.damaged_soul_remaining(), 0);
+    screens(&s, |lang, screen| {
+        for text in [
+            lang.text("직업 포기", "Abandon class"),
+            lang.text("72시간", "72h"),
+            lang.text("속도 -25", "25 speed"),
+            lang.text("사기 -20", "Morale -20"),
+            lang.text("0 취소", "0 cancel"),
+        ] {
+            assert!(screen.contains(text), "{text} in {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+    s.replay(".0u1.").unwrap();
+    assert!(s.mission.world.damaged_soul_remaining() > 0);
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("영혼 손상 회복까지", "Damaged soul heals in")),
+            "{screen}"
+        );
+    });
+}

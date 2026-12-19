@@ -209,6 +209,8 @@ pub struct Catalog {
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
+    #[cfg(feature = "lua")]
+    pub(crate) damaged_soul: bool,
     stamina: StaminaRules,
     needs: NeedsRates,
     healing_rate: f32,
@@ -893,6 +895,8 @@ impl Sources {
             item_groups: self.item_groups,
             monsters,
             injuries: injuries.rules,
+            #[cfg(feature = "lua")]
+            damaged_soul: injuries.damaged_soul,
             items,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),

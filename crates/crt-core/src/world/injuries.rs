@@ -771,6 +771,8 @@ impl World<'_> {
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
         let healing = self.mutation_healing();
+        #[cfg(feature = "lua")]
+        let soul_end = self.lua_rpg().and_then(|r| r.damaged_soul_until);
         let Some(injuries) = &mut self.injuries else {
             return;
         };
@@ -779,7 +781,16 @@ impl World<'_> {
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
         for second in before + 1..=now / turn {
-            if !injuries.has_effects() && healing == 0. {
+            // BN pain_amount is applied once. Each subsequent second
+            // draws the unresisted modifier between zero and pain_max.
+            #[cfg(feature = "lua")]
+            let damaged = soul_end.is_some_and(|end| second * turn <= end);
+            #[cfg(not(feature = "lua"))]
+            let damaged = false;
+            if damaged && injuries.pain < 100 {
+                injuries.pain = (injuries.pain + self.injury_rolls.below(3) as u16).min(100);
+            }
+            if !damaged && !injuries.has_effects() && healing == 0. {
                 break;
             }
             let mut lost = injuries.tick(

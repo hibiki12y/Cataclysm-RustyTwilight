@@ -143,7 +143,7 @@ impl World<'_> {
         s.dexterity = self.mutation_modifiers().dexterity.apply(s.dexterity);
         #[cfg(feature = "lua")]
         {
-            s.dexterity = s.dexterity.saturating_add(self.rpg_bonus(1));
+            s.dexterity = self.rpg_attribute(s.dexterity, 1);
         }
         s.dexterity = (i32::from(s.dexterity) + self.implant_stat("DEX")).clamp(1, 20) as u8;
         if !self.spell_effects().is_empty() {
@@ -158,7 +158,7 @@ impl World<'_> {
         let base = self.magic.as_ref().expect("magic enabled").intelligence;
         let base = self.mutation_modifiers().intelligence.apply(base);
         #[cfg(feature = "lua")]
-        let base = base.saturating_add(self.rpg_bonus(2));
+        let base = self.rpg_attribute(base, 2);
         (i32::from(base) + self.implant_stat("INT") + self.spell_bonus(|r| r.intelligence))
             .clamp(1, 20) as u8
     }

@@ -203,11 +203,15 @@ impl World<'_> {
             }) {
                 self.npc_mut(id).moves -= MOVES_PER_TURN;
                 let damage = strength.saturating_add(2);
+                #[cfg(feature = "lua")]
+                let maximum = self.zombies[index].stats.hp;
                 if self.zombies[index].hp > damage {
                     self.zombies[index].hp -= damage;
                 } else if self.kill_monster(index) {
                     let n = self.npc_mut(id);
                     n.kills = n.kills.saturating_add(1);
+                    #[cfg(feature = "lua")]
+                    self.lua_rpg_kill(maximum, Some(id));
                 }
                 continue;
             }

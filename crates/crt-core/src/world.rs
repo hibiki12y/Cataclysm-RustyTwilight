@@ -899,6 +899,13 @@ impl<'a> World<'a> {
             self.release_dead_riders();
         }
         self.advance_vehicle_power(start);
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.damaged_soul_until.is_some())
+        {
+            self.refresh_soul();
+        }
         self.advance_training(start, result);
         self.expire_spells(turns);
         #[cfg(feature = "lua")]
@@ -961,8 +968,9 @@ impl<'a> World<'a> {
                     .monster_definition(id)
                     .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
                 session.notify_death(crate::mods::Event::Killed(id, difficulty, base));
-                session.rpg_kill(maximum);
             }
+            #[cfg(feature = "lua")]
+            self.lua_rpg_kill(maximum, None);
             Outcome::Killed
         } else {
             self.zombies[index].hp -= damage;

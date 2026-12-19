@@ -342,6 +342,13 @@ pub fn activate(
                         .map(|s| s.down),
                 )?;
             }
+            if game
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgProgression)
+            {
+                game.world.use_legacy_rpg()?;
+            }
             if selection.lua_training {
                 ensure!(
                     game.campaign.is_some() && ids.contains(&"lua_special_attack_demo"),

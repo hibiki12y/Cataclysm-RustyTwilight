@@ -173,14 +173,6 @@ impl World<'_> {
         let diagonal = diagonal && self.distance == Distance::Circular;
         let mut modifiers = self.mutation_effects();
         modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
-        #[cfg(feature = "lua")]
-        if let Some(class) = self
-            .lua_rpg()
-            .and_then(|r| r.class.as_deref())
-            .and_then(|id| self.map.catalog().mutation(id))
-        {
-            modifiers.movecost_modifier *= class.effects.movecost_modifier;
-        }
         self.map
             .catalog()
             .stamina_rules()
@@ -203,7 +195,13 @@ impl World<'_> {
             .saturating_sub(self.combat_speed_penalty())
             .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
         #[cfg(feature = "lua")]
-        let speed = speed.saturating_add(u32::from(self.rpg_bonus(4)));
+        let speed = speed
+            .saturating_add(u32::from(self.rpg_bonus(4)))
+            .saturating_sub(if self.damaged_soul_remaining() > 0 {
+                25
+            } else {
+                0
+            });
         let bonus = self
             .installed_bionics()
             .map(|(b, _)| b.speed_bonus)

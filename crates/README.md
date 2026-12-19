@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.71.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.72.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -931,6 +931,19 @@ cargo run --quiet --locked --features lua -- --load anchor-v071.json --lua-mods 
 
 [장치 검사](crt-core/tests/lua_devices.rs)는 대피소와 지하의 거리, 지도 경계를 넘는 부활, 충전량 보존과 막힌 도착지의 취소를 확인합니다. 순간이동은 지정된 앵커의 실제 칸에 도착합니다. [스마트홈 검사](crt-core/tests/lua_remote.rs)는 원격 조작 시 등록한 집의 전력만 소모하는지 확인합니다.
 
+## 정찰병의 승급 조건 확인하기
+
+원본 `rpg_system`은 비활성 모드입니다. **0 U**로 직업 메뉴를 열어 정찰병을 선택한 뒤 관리 화면으로 돌아갑니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods rpg_system --replay '0u1.1.4.0u1.1.' --save scout-v072.json
+cargo run --quiet --locked --features lua -- --load scout-v072.json --lua-mods rpg_system --replay '1.'
+```
+
+레인저와 장인의 요구 조건이 표시됩니다. 이 예제에서는 레벨이 부족해 레인저가 될 수 없습니다. 거절된 선택에는 시간이 들지 않습니다. 세 번째 항목으로 직업을 포기하면 72시간 동안 약해집니다.
+
+[직업 검사](crt-core/tests/lua_rpg.rs)는 기본 직업 네 가지와 상위 직업 여덟 가지, 동료의 경험치와 직업 포기 후 `damaged_soul`을 확인합니다. 같은 지역의 살아 있는 동료는 처치 경험치의 절반을 받습니다. 절반 단위도 저장되며 동료가 얻은 물리 단말기는 동료의 소지품으로 남습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1509,7 +1522,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.71.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.70.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.72.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.71.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

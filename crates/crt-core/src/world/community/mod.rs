@@ -108,6 +108,9 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Npc {
+    #[cfg(feature = "lua")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpg: Option<NpcProgress>,
     pub id: u32,
     pub template: String,
     pub name: String,
@@ -140,10 +143,40 @@ pub struct Npc {
     moves: u32,
 }
 
+/// NPCs earn points but the bundled menu is avatar-only. Keep their
+/// inventory ids separate from immutable, imported BN equipment.
+#[cfg(feature = "lua")]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NpcProgress {
+    pub interface: Option<u64>,
+    pub kills: u32,
+    pub shared_kills: u32,
+    pub xp: u64,
+    pub half_xp: bool,
+    pub level: u8,
+    pub points: u8,
+    pub slots: u8,
+}
+#[cfg(feature = "lua")]
+impl Npc {
+    pub(crate) fn rpg_ally(&self) -> bool {
+        self.alive()
+            && !self.hostile
+            && matches!(self.duty, Duty::Follow | Duty::Settled | Duty::Forage)
+    }
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 impl Npc {
+    pub fn equipment_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        let items = self.gear.iter().flat_map(NpcGear::ids);
+        #[cfg(feature = "lua")]
+        let items = items.chain(self.rpg.and_then(|p| p.interface));
+        items
+    }
     pub fn quests(&self) -> impl Iterator<Item = &Quest> {
         self.quest.iter().chain(&self.other_quests)
     }
@@ -363,6 +396,8 @@ impl World<'_> {
             }
         }
         let npc = Npc {
+            #[cfg(feature = "lua")]
+            rpg: None,
             id,
             template: template.into(),
             name: rule.name.clone(),

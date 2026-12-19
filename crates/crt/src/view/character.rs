@@ -99,7 +99,7 @@ impl View {
                 line(&format!(
                     "{} {:+}   {} {}   {} {}",
                     tr("사기", "Morale"),
-                    training.morale,
+                    training.effective_morale(),
                     tr("집중력", "Focus"),
                     training.focus,
                     tr("학습 시", "Effective"),

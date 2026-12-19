@@ -208,6 +208,41 @@ impl View {
                 if let Ok((title, rows)) = menu.device.expect("checked").rows(w) {
                     lines[1] = line(&title);
                     entries = rows;
+                    if title == "=== Select Class ===" {
+                        for entry in &mut entries {
+                            if entry == "✖ Abandon class" {
+                                *entry = tr(
+                                    "✖ 직업 포기 (72시간 페널티)",
+                                    "✖ Abandon class (72h penalty)",
+                                )
+                                .into();
+                            }
+                        }
+                        if w.lua_rpg().is_some_and(|r| r.class.is_some()) {
+                            details.push(
+                                tr(
+                                    "포기 시 모든 능력치 -4, 속도 -25",
+                                    "Abandoning costs 4 of each stat and 25 speed",
+                                )
+                                .into(),
+                            );
+                            details.push(format!(
+                                "{}  {}s",
+                                tr(
+                                    "사기 -20, 통증 증가  행동 시간",
+                                    "Morale -20, pain rises  Action"
+                                ),
+                                seconds(u64::from(w.elapsed_cost(100)))
+                            ));
+                        }
+                    }
+                    if w.damaged_soul_remaining() > 0 {
+                        details.push(format!(
+                            "{}  {}s",
+                            tr("영혼 손상 회복까지", "Damaged soul heals in"),
+                            seconds(w.damaged_soul_remaining())
+                        ));
+                    }
                 }
                 tr(
                     ". 장치 사용 또는 항목 선택 · 0 취소",

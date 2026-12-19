@@ -1,7 +1,9 @@
-//! Only player progress crosses the sandbox. Each operation reconstructs
+//! Only validated character progress crosses the sandbox. Each operation reconstructs
 //! the original hooks and checks their proposed changes before committing.
 mod bindings;
+mod classes;
 mod menu;
+mod party;
 use super::{checked, devices::messages, dispatch, LuaMenu, Program, Session};
 use crate::World;
 use anyhow::{ensure, Context, Result};
@@ -11,6 +13,8 @@ use std::collections::BTreeMap;
 pub(in crate::catalog::mods::lua) const ID: &str = "rpg_system";
 pub(super) const ACTION: &str = "RPG_SYSTEM_MENU";
 const ITEM: &str = "system_interface";
+const SOUL_SECONDS: u32 = 72 * 3600;
+const SOUL_MOVES: u64 = SOUL_SECONDS as u64 * crate::MOVES_PER_TURN as u64;
 // Stable menu order and attribute indices, independent of Lua table hashes.
 const CLASSES: [(&str, &str, usize); 4] = [
     ("RPG_WARRIOR", "[Warrior]", 0),
@@ -64,6 +68,14 @@ pub struct RpgProgress {
     pub interface: u64,
     pub kills: u32,
     pub xp: u64,
+    /// Half an XP is exact in BN and must survive two independent saves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub half_xp: bool,
+    /// Absence selects the original avatar-only hooks and menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_kills: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_soul_until: Option<u64>,
     pub level: u8,
     pub points: u8,
     pub assigned: [u8; 4],
@@ -75,38 +87,58 @@ pub struct RpgProgress {
     base: [u8; 4],
 }
 impl RpgProgress {
-    fn level_for(xp: u64) -> u8 {
-        ((xp as f64 / 2.2387).powf(1. / 3.65).floor() as u8).min(40)
+    fn experience(&self) -> f64 {
+        self.xp as f64 + if self.half_xp { 0.5 } else { 0. }
+    }
+    fn level_for(&self) -> u8 {
+        ((self.experience() / 2.2387).powf(1. / 3.65).floor() as u8).min(40)
     }
     fn next(&self) -> f64 {
-        2.2387 * f64::from((self.level + 1).min(40)).powf(3.65) - self.xp as f64
+        2.2387 * f64::from((self.level + 1).min(40)).powf(3.65) - self.experience()
     }
-    fn validate(&self, kills: u32) -> Result<()> {
+    fn validate_growth(&self, kills: u32) -> Result<()> {
+        let shared = self.shared_kills.unwrap_or(0);
+        let weight = 2 * u64::from(self.kills) + u64::from(shared);
         ensure!(
-            self.interface > 0
-                && self.kills <= kills
-                && (u64::from(self.kills)..=u64::from(self.kills) * 6553).contains(&self.xp)
-                && self.level == Self::level_for(self.xp)
+            self.kills <= kills
+                && shared <= kills - self.kills
+                && (!self.half_xp || shared > 0)
+                && self
+                    .xp
+                    .checked_mul(2)
+                    .and_then(|v| v.checked_add(u64::from(self.half_xp)))
+                    .is_some_and(|xp| (weight..=weight * 6553).contains(&xp))
+                && self.level == self.level_for()
                 && self.slots == 1 + self.level / 5
                 && u16::from(self.points)
                     + self.assigned.iter().copied().map(u16::from).sum::<u16>()
                     == u16::from(self.level / 2),
             "invalid RPG progression"
         );
-        if let Some(class) = &self.class {
+        Ok(())
+    }
+    fn validate(&self, lua: &Lua, world: &World) -> Result<()> {
+        self.validate_growth(world.kills())?;
+        if let Some(end) = self.damaged_soul_until {
             ensure!(
-                CLASSES
-                    .iter()
-                    .any(|&(id, _, i)| class == id && self.base[i] + self.assigned[i] >= 8),
-                "invalid RPG class"
+                self.shared_kills.is_some()
+                    && world.map().catalog().damaged_soul
+                    && end
+                        .checked_sub(world.elapsed_moves())
+                        .is_some_and(|left| (1..=SOUL_MOVES).contains(&left)),
+                "invalid damaged soul duration"
             );
         }
-        Ok(())
+        ensure!(self.interface > 0, "missing RPG interface");
+        if let Some(id) = self.class.as_deref() {
+            ensure!(self.eligible(lua, world, id)?, "invalid RPG class");
+        }
+        self.validate_party(world)
     }
     fn fields(&self) -> BTreeMap<String, String> {
         let mut values = BTreeMap::from([
             ("rpg_level".into(), self.level.to_string()),
-            ("rpg_exp".into(), self.xp.to_string()),
+            ("rpg_exp".into(), self.experience().to_string()),
             ("rpg_stat_points".into(), self.points.to_string()),
             ("rpg_max_traits".into(), self.slots.to_string()),
             ("rpg_level_scaling".into(), "100".into()),
@@ -125,7 +157,9 @@ impl RpgProgress {
         );
         for (name, expected) in self.fields() {
             let got = user.values.get(&name).context("missing RPG attribute")?;
-            if name == "rpg_xp_to_next_level" {
+            if name == "rpg_exp" {
+                ensure!(got.parse::<f64>()? == self.experience(), "invalid XP");
+            } else if name == "rpg_xp_to_next_level" {
                 ensure!(
                     (got.parse::<f64>()? - self.next()).abs() <= 1e-9 * (1. + self.next().abs()),
                     "invalid XP target"
@@ -143,24 +177,23 @@ impl RpgProgress {
         checked(dispatch(lua, "on_character_reset_stats", params))?;
         let user = checked(player.borrow::<bindings::Player>())?;
         self.check_projection(&user)?;
-        let mut expected = [0; 5];
-        expected[..4].copy_from_slice(&self.assigned);
-        if let Some(class) = &self.class {
-            let defs: Table = checked(lua.named_registry_value("crt.rpg.defs"))?;
-            let row: Table = checked(defs.raw_get(class.as_str()))?;
-            let bonuses: Table = checked(row.raw_get("stat_bonuses"))?;
-            for (i, key) in ["str", "dex", "int", "per", "speed"].iter().enumerate() {
-                let n = checked(bonuses.raw_get::<_, Option<f64>>(*key))?.unwrap_or(0.);
-                ensure!((0.0..=1.0).contains(&n), "invalid class bonus");
-                expected[i] += (n * f64::from(self.level)).floor() as u8;
-            }
-        }
+        let expected = self.bonuses(lua, self.class.as_deref())?;
         ensure!(expected == user.bonus, "invalid RPG bonus");
         self.bonus = expected;
         Ok(())
     }
 }
 impl Session {
+    pub(crate) fn finish_soul(&mut self, now: u64) {
+        if let Some(r) = self
+            .rpg
+            .as_mut()
+            .filter(|r| r.damaged_soul_until.is_some_and(|until| now >= until))
+        {
+            r.damaged_soul_until = None;
+            self.message(format!("{ID}: The spiritual damage heals."));
+        }
+    }
     pub(crate) fn has_rpg(&self) -> bool {
         self.programs.iter().any(Program::rpg)
     }
@@ -193,6 +226,7 @@ impl Session {
             RpgProgress {
                 interface: id,
                 slots: 1,
+                shared_kills: Some(0),
                 ..Default::default()
             }
         } else {
@@ -206,9 +240,15 @@ impl Session {
             t.map_or(8, |t| t.stats.intelligence),
             t.map_or(8, |t| t.stats.perception),
         ];
-        r.validate(world.kills())?;
+        if let Some(old) = self.rpg.as_ref() {
+            ensure!(
+                old.shared_kills.is_some() == r.shared_kills.is_some(),
+                "RPG rules changed"
+            );
+        }
         let grant = new && r.interface == next;
         let lua = self.rpg_vm(&r, None, new, !grant)?;
+        r.validate(&lua, world)?;
         checked(dispatch(
             &lua,
             if new {
@@ -227,35 +267,46 @@ impl Session {
         self.finish_rpg(&lua, r)?;
         Ok(grant)
     }
-    pub(crate) fn rpg_kill(&mut self, hp: u16) {
-        if let Some(r) = self.rpg.clone() {
-            if let Err(e) = self.award(r, hp) {
-                self.report_error(e);
-            }
-        }
-    }
-    fn award(&mut self, mut r: RpgProgress, hp: u16) -> Result<()> {
-        let lua = self.rpg_vm(&r, None, false, true)?;
-        let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
-        let p = checked(lua.create_table())?;
-        checked(p.raw_set("killer", avatar.clone()))?;
-        checked(p.raw_set("mon", bindings::Victim(hp)))?;
-        checked(dispatch(&lua, "on_mon_death", p))?;
-        r.kills = r.kills.checked_add(1).context("RPG kill overflow")?;
-        r.xp += u64::from((hp / 10).max(1));
-        let level = RpgProgress::level_for(r.xp);
-        r.points += level / 2 - r.level / 2;
-        r.level = level;
-        r.slots = 1 + level / 5;
-        r.refresh(&lua, &avatar)?;
-        self.finish_rpg(&lua, r)
-    }
-    pub(crate) fn rpg_stamina(&self) -> Result<u32> {
+    /// Supply one deterministic sample to the approved ranger timer only.
+    /// The normal Lua sandbox still has neither random nor randomseed.
+    pub(crate) fn rpg_thirst(&self, thirst: i32, seed: u64, tick: u64) -> Result<Option<i32>> {
         let Some(r) = self
             .rpg
             .as_ref()
-            .filter(|r| r.level > 0 && r.class.as_deref() == Some("RPG_WARRIOR"))
+            .filter(|r| r.class.as_deref() == Some("RPG_RANGER"))
         else {
+            return Ok(None);
+        };
+        let lua = self.rpg_vm(r, None, false, true)?;
+        let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
+        checked(avatar.borrow_mut::<bindings::Player>())?.thirst = thirst;
+        let random = crate::random::Random(seed ^ 0x7270_675f_7469_636b ^ tick).uniform();
+        let math: Table = checked(lua.globals().raw_get("math"))?;
+        let sample = checked(lua.create_function(move |_, (): ()| Ok(random)))?;
+        checked(math.raw_set("random", sample))?;
+        let timer: Function = checked(lua.named_registry_value("crt.rpg.timer"))?;
+        checked(timer.call::<_, ()>(()))?;
+        let who = checked(avatar.borrow::<bindings::Player>())?;
+        r.check_projection(&who)?;
+        let expected = if thirst >= 40 && random > 0.75 {
+            (-0.05 * f64::from(r.level) * 4.).floor() as i32
+        } else {
+            0
+        };
+        ensure!(
+            who.relief == expected && who.stamina == 0,
+            "unexpected ranger timer change"
+        );
+        Ok(Some(who.relief))
+    }
+    pub(crate) fn rpg_stamina(&self) -> Result<u32> {
+        let Some(r) = self.rpg.as_ref().filter(|r| {
+            r.level > 0
+                && matches!(
+                    r.class.as_deref(),
+                    Some("RPG_WARRIOR" | "RPG_BERSERKER" | "RPG_GUARDIAN")
+                )
+        }) else {
             return Ok(0);
         };
         let lua = self.rpg_vm(r, None, false, true)?;

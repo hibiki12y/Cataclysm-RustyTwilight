@@ -16,6 +16,9 @@ pub struct Training {
     pub experience: u64,
     pub focus: u16,
     pub morale: i16,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) damaged_soul: bool,
     pub(crate) stats: Attributes,
     traits: BTreeSet<String>,
     rolls: Random,
@@ -93,6 +96,8 @@ impl Training {
             experience: 0,
             focus: 100,
             morale: 0,
+            #[cfg(feature = "lua")]
+            damaged_soul: false,
             rolls: Random(seed ^ 0x6c65_6172_6e69_6e67),
             next_decay: 10,
         };
@@ -126,6 +131,15 @@ impl Training {
             as u16
     }
 
+    /// Permanent effects have their own lifetime and do not distort the
+    /// decay of ordinary morale while they are active.
+    pub fn effective_morale(&self) -> i16 {
+        #[cfg(feature = "lua")]
+        if self.damaged_soul {
+            return self.morale.saturating_sub(20);
+        }
+        self.morale
+    }
     pub fn adjust_morale(&mut self, amount: i16) {
         self.morale = self.morale.saturating_add(amount).clamp(-200, 400);
     }
@@ -136,7 +150,7 @@ impl Training {
         } else {
             i32::from(pain)
         };
-        let target = equilibrium(i32::from(self.morale) - penalty, fatigue);
+        let target = equilibrium(i32::from(self.effective_morale()) - penalty, fatigue);
         let gap = i32::from(target) - i32::from(self.focus);
         if gap != 0 {
             let magnitude = gap.unsigned_abs();

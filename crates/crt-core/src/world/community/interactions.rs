@@ -148,6 +148,8 @@ impl World<'_> {
         }
         next.npc_mut(id).select_quest(index)?;
         next.perform_npc(id, action, &mut report)?;
+        #[cfg(feature = "lua")]
+        next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
         next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         report.elapsed = next.elapsed_moves - self.elapsed_moves;

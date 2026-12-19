@@ -55,7 +55,7 @@ impl World<'_> {
         let base = self.training().map_or(8, |t| t.stats.perception);
         let base = self.mutation_modifiers().perception.apply(base);
         #[cfg(feature = "lua")]
-        let base = base.saturating_add(self.rpg_bonus(3));
+        let base = self.rpg_attribute(base, 3);
         (i32::from(base) + self.implant_stat("PER") + self.spell_bonus(|r| r.perception))
             .clamp(1, 20) as u8
     }

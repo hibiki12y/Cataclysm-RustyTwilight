@@ -1068,6 +1068,61 @@ fn rpg_class_menu_survives_a_process_boundary() {
         1
     );
     crt.reject(&["--load", "class.json", "--replay", ""]);
+    let promotion = crt.replay(&[
+        "--load",
+        "class.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.",
+        "--save",
+        "promotion.json",
+    ]);
+    let options = &promotion["powers_menu"]["options"];
+    assert!(options[0].as_str().unwrap().contains("Ranger"));
+    assert!(options[0].as_str().unwrap().contains("Lv 0/10"));
+    assert!(options[1].as_str().unwrap().contains("Craftsman"));
+    let reopened = crt.replay(&["--load", "promotion.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(reopened["powers_menu"], promotion["powers_menu"]);
+    let blocked = crt.replay(&[
+        "--load",
+        "promotion.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "1.",
+    ]);
+    assert_eq!(blocked["lua_rpg"], after["lua_rpg"]);
+    assert_eq!(blocked["elapsed_moves"], after["elapsed_moves"]);
+    assert!(blocked["lua_messages"]
+        .to_string()
+        .contains("don't meet the requirements"));
+    let abandoned = crt.replay(&[
+        "--load",
+        "promotion.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "3.",
+        "--save",
+        "abandoned.json",
+    ]);
+    assert!(abandoned["lua_rpg"]["class"].is_null());
+    assert_eq!(
+        abandoned["lua_rpg"]["damaged_soul_until"],
+        after["elapsed_moves"].as_u64().unwrap() + 25920000
+    );
+    assert_eq!(
+        abandoned["elapsed_moves"],
+        after["elapsed_moves"].as_u64().unwrap() + 100
+    );
+    assert_eq!(abandoned["training"]["morale"], -20);
+    assert!(abandoned["injuries"]["pain"].as_u64().unwrap() >= 2);
+    assert!(abandoned["speed"].as_u64().unwrap() <= 75);
+    let restored = crt.replay(&["--load", "abandoned.json", "--lua-mods", id, "--replay", ""]);
+    for field in ["lua_rpg", "training", "speed", "injuries", "elapsed_moves"] {
+        assert_eq!(restored[field], abandoned[field], "{field}");
+    }
 }
 
 /// Start below ground and delete the source. A trip to the surface and

@@ -90,6 +90,7 @@ enum Revision {
     NativeInventory,
     MartialTechniques,
     LinkedDevices,
+    RpgProgression,
 }
 
 impl Revision {
@@ -158,6 +159,7 @@ impl Revision {
             "0.69.0" => Self::NativeInventory,
             "0.70.0" => Self::MartialTechniques,
             "0.71.0" => Self::LinkedDevices,
+            "0.72.0" => Self::RpgProgression,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -583,6 +585,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeInventory => Revision::NativeInventory,
             CampaignRules::MartialTechniques => Revision::MartialTechniques,
             CampaignRules::LinkedDevices => Revision::LinkedDevices,
+            CampaignRules::RpgProgression => Revision::RpgProgression,
         };
         ensure!(
             introduced <= revision,

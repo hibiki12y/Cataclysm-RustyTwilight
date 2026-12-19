@@ -10,6 +10,29 @@ impl World<'_> {
     pub(in crate::world) fn rpg_bonus(&self, index: usize) -> u8 {
         self.lua_rpg().map_or(0, |r| r.bonus[index])
     }
+    pub fn damaged_soul_remaining(&self) -> u64 {
+        self.lua_rpg()
+            .and_then(|r| r.damaged_soul_until)
+            .unwrap_or(0)
+            .saturating_sub(self.elapsed_moves)
+    }
+    pub(in crate::world) fn rpg_attribute(&self, base: u8, index: usize) -> u8 {
+        let value = base.saturating_add(self.rpg_bonus(index));
+        if self.damaged_soul_remaining() > 0 {
+            value.saturating_sub(4).max(1)
+        } else {
+            value
+        }
+    }
+    pub(in crate::world) fn refresh_soul(&mut self) {
+        if let Some(session) = self.lua_session.as_mut() {
+            session.finish_soul(self.elapsed_moves);
+        }
+        let damaged = self.damaged_soul_remaining() > 0;
+        if let Some(t) = self.training.as_mut() {
+            t.damaged_soul = damaged;
+        }
+    }
     pub(super) fn start_rpg(&mut self) -> Result<()> {
         if !self.lua_session.as_ref().is_some_and(Session::has_rpg) {
             return Ok(());
@@ -80,6 +103,7 @@ impl World<'_> {
             "invalid issued interface"
         );
         self.lua_session = Some(session);
+        self.refresh_soul();
         Ok(())
     }
     pub(super) fn lua_rpg_use(&mut self, id: u64, choices: &[i32]) -> Result<Option<LuaMenu>> {
@@ -98,10 +122,22 @@ impl World<'_> {
             return Ok(result);
         }
         if next.lua_rpg() != self.lua_rpg() {
+            if self.damaged_soul_remaining() == 0 && next.damaged_soul_remaining() > 0 {
+                if let Some(h) = next.injuries() {
+                    let pain = 2.min(100u16.saturating_sub(h.pain()));
+                    next.spell_pain(-i64::from(pain));
+                }
+                next.refresh_soul();
+            }
             next.running = false;
             next.reset_aim();
             next.invalidate_visibility();
-            next.advance_activity(next.elapsed_cost(100))?;
+            let payer = if self.lua_rpg().is_some_and(|r| r.shared_kills.is_some()) {
+                &*self
+            } else {
+                &next
+            };
+            next.advance_activity(payer.elapsed_cost(100))?;
         }
         *self = next;
         Ok(None)
@@ -113,7 +149,27 @@ impl World<'_> {
             return;
         }
         let maximum = self.stamina_max();
+        let seed = self.civilian_seed();
         if let Some(session) = &mut self.lua_session {
+            if let Some(needs) = self
+                .needs
+                .as_mut()
+                .filter(|n| n.thirst >= 40 && n.death.is_none())
+            {
+                for tick in start / PERIOD + 1..=self.elapsed_moves / PERIOD {
+                    if needs.thirst < 40 {
+                        break;
+                    }
+                    match session.rpg_thirst(needs.thirst, seed, tick) {
+                        Ok(Some(delta)) => needs.thirst += delta,
+                        Ok(None) => break,
+                        Err(e) => {
+                            session.report_error(e);
+                            break;
+                        }
+                    }
+                }
+            }
             match session.rpg_stamina() {
                 Ok(0) => (),
                 Ok(gain) => {
@@ -125,5 +181,61 @@ impl World<'_> {
                 Err(e) => session.report_error(e),
             }
         }
+    }
+}
+
+impl World<'_> {
+    /// Older campaigns recorded an avatar-only RPG menu and kill stream.
+    pub fn use_legacy_rpg(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0,
+            "RPG rules require an unmodified start"
+        );
+        if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
+            r.shared_kills = None;
+        }
+        Ok(())
+    }
+
+    pub(in crate::world) fn rpg_dialogue_end(&mut self, id: u32) -> Result<()> {
+        let Some(session) = self.lua_session.as_ref().filter(|s| s.has_rpg()) else {
+            return Ok(());
+        };
+        let n = self.npc(id).context("missing RPG contact")?;
+        let has = n.rpg.is_some_and(|p| p.interface.is_some())
+            || n.gear.iter().flat_map(|g| g.ids()).any(|item| {
+                self.cargo_item(item)
+                    .is_some_and(|i| self.item_id(i.kind) == "system_interface")
+            });
+        if let Some(mut grant) = session.rpg_grant(n, has)? {
+            let kind = self
+                .map
+                .catalog()
+                .item_kind("system_interface")
+                .context("missing system interface")?;
+            let item = self.insert_items(kind, 1, None)?;
+            self.store_cargo(item)?;
+            grant.interface = Some(item);
+            self.npc_mut(id).rpg = Some(grant);
+        }
+        Ok(())
+    }
+    pub(in crate::world) fn lua_rpg_kill(&mut self, hp: u16, killer: Option<u32>) {
+        if !self
+            .lua_rpg()
+            .is_some_and(|r| killer.is_none() || r.shared_kills.is_some())
+        {
+            return;
+        }
+        let mut session = self.lua_session.take().expect("RPG enabled");
+        match session.rpg_kill(self, hp, killer) {
+            Ok(changes) => {
+                for (id, progress) in changes {
+                    self.npc_mut(id).rpg = Some(progress);
+                }
+            }
+            Err(e) => session.report_error(e),
+        }
+        self.lua_session = Some(session);
     }
 }

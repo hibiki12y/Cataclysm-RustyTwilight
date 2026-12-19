@@ -234,6 +234,8 @@ pub(super) struct Sources {
     pub(super) rules: InjuryRules,
     bandaged: Option<Bandaged>,
     seen_bleed: bool,
+    #[cfg(feature = "lua")]
+    pub(super) damaged_soul: bool,
 }
 
 impl Sources {
@@ -280,6 +282,18 @@ impl Sources {
             }
         };
         match record["id"].as_str() {
+            // Only the approved class menu can apply this exact BN effect.
+            // An override with different costs must not unlock a free reset.
+            #[cfg(feature = "lua")]
+            Some("damaged_soul") => {
+                self.damaged_soul = duration().ok() == Some(72 * 3600)
+                    && record["morale"] == "morale_damaged_soul"
+                    && record["base_mods"]
+                        == serde_json::json!({
+                            "str_mod":[-4],"dex_mod":[-4],"int_mod":[-4],"per_mod":[-4],
+                            "speed_mod":[-25],"pain_amount":[2],"pain_max":[2],"pain_max_val":[100],"morale":[-20]
+                        });
+            }
             Some("bleed") => {
                 ensure!(!self.seen_bleed, "duplicate bleed effect");
                 self.seen_bleed = true;

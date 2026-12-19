@@ -28,9 +28,22 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
+        let mut cargo = HashSet::new();
+        #[cfg(feature = "lua")]
+        for id in self.npcs().filter_map(|n| n.rpg?.interface) {
+            ensure!(
+                cargo.insert(id)
+                    && self
+                        .cargo_item(id)
+                        .is_some_and(
+                            |item| self.item_id(item.kind) == "system_interface" && item.count == 1
+                        ),
+                "invalid NPC system interface"
+            );
+        }
         let (Some(saved), Some(fleet)) = (saved, self.fleet.as_ref()) else {
             ensure!(
-                saved.is_none() && self.fleet.is_none() && self.items.cargo.is_empty(),
+                saved.is_none() && self.fleet.is_none() && self.items.cargo.len() == cargo.len(),
                 "vehicle rule mismatch"
             );
             return Ok(());
@@ -56,7 +69,6 @@ impl World<'_> {
         );
         let data = &fleet.data;
         let mut occupied = HashMap::new();
-        let mut cargo = HashSet::new();
         for id in self
             .npcs()
             .filter_map(|n| n.gear.as_ref())
