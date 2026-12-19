@@ -10,6 +10,14 @@ fn imported() -> Session<'static> {
 }
 
 fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
+    imported_teacher(activity, Default::default(), |_| {})
+}
+
+pub(super) fn imported_teacher(
+    activity: Option<serde_json::Value>,
+    campaign_rules: crate::mission::CampaignRules,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Session<'static> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
@@ -32,7 +40,7 @@ fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
         "uid":7,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,
         "status":"in_progress","deadline":44000
     }]});
-    let region = json!({"layers":vec![json!([["field",32400]]);21],
+    let mut region = json!({"layers":vec![json!([["field",32400]]);21],
         "npcs":[{"id":2,"name":"Tutor","abs_pos":[-8,-7,0],"my_fac":"no_faction",
           "myclass":"NC_DOCTOR","attitude":1,"str_max":9,"inv":[],
           "martial_arts_data":{"ma_styles":["style_none","style_kicks","style_wingchun",
@@ -40,6 +48,7 @@ fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
           "skills":{"speech":{"level":5}},
           "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
           "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    edit(&mut region["npcs"][0]);
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
         "terrain":[["t_floor",144]],"items":[6,5,[{"typeid":"antibiotics","charges":1}]]}]);
     for (name, value) in [
@@ -56,6 +65,7 @@ fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
         campaign: true,
         seed: Some(42),
         bn_import: Some(&save),
+        campaign_rules,
         ..Default::default()
     }
     .build(data, Some(maps))
@@ -67,7 +77,7 @@ fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
     Session::new(game)
 }
 
-fn panel(run: &Session, labels: &[(&str, &str)]) {
+pub(super) fn panel(run: &Session, labels: &[(&str, &str)]) {
     for (cols, rows) in [(56, 21), (80, 24)] {
         for language in [Language::Ko, Language::En] {
             let frame = View {

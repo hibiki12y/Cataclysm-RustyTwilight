@@ -33,6 +33,8 @@ pub(in crate::world::community) struct Study {
     melee: u8,
     interrupted: bool,
     pub(super) after_report: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) after_private: bool,
 }
 
 /// Work is measured in activity moves. Wall time is charged separately
@@ -222,7 +224,8 @@ impl SkillLesson {
                 && work.speed <= 100_000
                 && (1..=20).contains(&work.intelligence)
                 && work.melee <= 10
-                && (!work.after_report || self.last_session.is_none())
+                && (!work.after_private || self.mission.is_none())
+                && (!(work.after_report || work.after_private) || self.last_session.is_none())
                 && work.elapsed > 0
                 && work.elapsed <= limit
                 && (work.interrupted || work.elapsed == limit),
@@ -252,15 +255,25 @@ impl EventState {
         let Some(choice) = &step.lesson else {
             return Ok(());
         };
-        let lessons = self.lessons.as_mut().context("reward lessons disabled")?;
         ensure!(
-            step.phase == Phase::Report
-                && !step.unpaid
-                && def.generic_rewards
-                && lessons
-                    .get(&step.giver)
-                    .map_or(true, |l| l.finished_at.is_some()),
+            step.phase == Phase::Report && !step.unpaid && def.generic_rewards,
             "no training reward"
+        );
+        self.begin_lesson(step, choice, Some(def.id.clone()))
+    }
+
+    pub(super) fn begin_lesson(
+        &mut self,
+        step: &Step,
+        choice: &Enrollment,
+        mission: Option<String>,
+    ) -> Result<()> {
+        let lessons = self.lessons.as_mut().context("lessons disabled")?;
+        ensure!(
+            lessons
+                .get(&step.giver)
+                .map_or(true, |l| l.finished_at.is_some()),
+            "unfinished lesson"
         );
         if let Enrollment::Style { style } = choice {
             let learned = self
@@ -276,7 +289,7 @@ impl EventState {
             );
         }
         let lesson = SkillLesson {
-            mission: Some(def.id.clone()),
+            mission,
             subject: choice.clone(),
             required: choice.required().context("invalid lesson")?,
             worked: 0,
@@ -287,7 +300,7 @@ impl EventState {
             last_rate: None,
         };
         lessons.insert(step.giver, lesson);
-        Ok(())
+        self.training_cooldown(step.giver, step.at)
     }
 
     pub(super) fn study_step(
@@ -391,11 +404,18 @@ impl World<'_> {
         id: u32,
         style: &str,
     ) -> Result<Enrollment> {
+        ensure!(self.offers_lesson(id, 0), "no reward lesson");
+        self.style_subject(id, style)
+    }
+
+    pub(in crate::world::community) fn style_subject(
+        &self,
+        id: u32,
+        style: &str,
+    ) -> Result<Enrollment> {
         ensure!(
-            self.offers_lesson(id, 0)
-                && self
-                    .teachable_styles(id)
-                    .is_some_and(|rows| rows.iter().any(|s| s.id == style)),
+            self.teachable_styles(id)
+                .is_some_and(|rows| rows.iter().any(|s| s.id == style)),
             "unavailable style lesson"
         );
         Ok(Enrollment::Style {
@@ -439,14 +459,17 @@ impl World<'_> {
             && self
                 .npc_quest_at(id, index)
                 .is_some_and(|d| d.generic_rewards)
-            && (self
-                .teachable_styles(id)
-                .is_some_and(|rows| !rows.is_empty())
-                || self.teachable_skills(id).is_some_and(|rows| {
-                    rows.iter().any(|r| {
-                        r.student < 10 && 60 + 30 * u32::from(r.student) > u32::from(r.teacher)
-                    })
-                }))
+            && self.has_teachable_subject(id)
+    }
+
+    pub(super) fn has_teachable_subject(&self, id: u32) -> bool {
+        self.teachable_styles(id)
+            .is_some_and(|rows| !rows.is_empty())
+            || self.teachable_skills(id).is_some_and(|rows| {
+                rows.iter().any(|r| {
+                    r.student < 10 && 60 + 30 * u32::from(r.student) > u32::from(r.teacher)
+                })
+            })
     }
 
     pub(in crate::world::community) fn enroll_for(
@@ -455,6 +478,14 @@ impl World<'_> {
         skill: &str,
     ) -> Result<Enrollment> {
         ensure!(self.offers_lesson(id, 0), "no reward lesson");
+        self.skill_subject(id, skill)
+    }
+
+    pub(in crate::world::community) fn skill_subject(
+        &self,
+        id: u32,
+        skill: &str,
+    ) -> Result<Enrollment> {
         let row = self
             .teachable_skills(id)
             .and_then(|rows| rows.into_iter().find(|r| r.id == skill))
@@ -473,7 +504,7 @@ impl World<'_> {
     pub(in crate::world::community) fn study_with(
         &mut self,
         id: u32,
-        after_report: bool,
+        enrolling: bool,
     ) -> Result<()> {
         self.can_talk(id)?;
         let lesson = self.pending_lesson(id).context("no unfinished lesson")?;
@@ -506,7 +537,8 @@ impl World<'_> {
             },
             melee,
             interrupted: !finished,
-            after_report,
+            after_report: enrolling && !mission.is_empty(),
+            after_private: enrolling && mission.is_empty(),
         };
         let step = Step {
             at,
@@ -575,7 +607,8 @@ impl World<'_> {
                     && event.lesson.is_some()
             }
             Phase::Study(work) => {
-                work.after_report == reporting
+                !work.after_private
+                    && work.after_report == reporting
                     && event.at.checked_add(u64::from(work.elapsed)) == Some(self.elapsed_moves)
                     && if reporting {
                         lesson.started_at == at
@@ -701,6 +734,7 @@ mod tests {
             melee: 0,
             interrupted: false,
             after_report: false,
+            after_private: false,
         };
         for period in 0..29 {
             l.apply(100 + period * 6000, work, 0).unwrap();
@@ -742,6 +776,7 @@ mod tests {
                     level,
                     interrupted: false,
                     after_report: true,
+                    after_private: false,
                     elapsed: SESSION,
                 };
                 while l.remaining() > 0 {
@@ -775,6 +810,7 @@ mod tests {
             level: 0,
             interrupted: false,
             after_report: true,
+            after_private: false,
         };
         l.apply(100, work, 0).unwrap();
         assert_eq!(l.remaining(), 2500);

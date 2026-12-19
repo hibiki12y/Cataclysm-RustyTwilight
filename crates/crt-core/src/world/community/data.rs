@@ -40,6 +40,8 @@ pub struct Class {
     pub(crate) strength: [i16; 2],
     #[serde(skip)]
     pub(super) teacher: super::teachers::Teacher,
+    #[serde(skip)]
+    pub(super) instructor: super::events::tuition::Instructor,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,6 +175,8 @@ pub(super) struct Rules {
     pub companion_rewards: bool,
     #[serde(skip)]
     pub training_reward: bool,
+    #[serde(skip)]
+    pub tuition: super::events::tuition::Topics,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -532,6 +536,7 @@ impl CommunityCatalog {
             }
             if kind == "talk_topic" {
                 rules.trade_topics.read(&row);
+                rules.tuition.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
                     rules.payment_terms = super::events::payment::Terms::read(&row, true);
                     rules.scripted_terms = super::events::payment::Terms::read(&row, false);
@@ -619,6 +624,7 @@ impl CommunityCatalog {
                                 shop: optional_text(&row["shopkeeper_item_group"]),
                                 strength,
                                 teacher: super::teachers::Teacher::class(&row),
+                                instructor: super::events::tuition::Instructor::class(&row),
                             },
                         )
                         .is_some()

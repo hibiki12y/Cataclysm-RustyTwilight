@@ -29,6 +29,13 @@ pub enum NpcAction {
         skills: BTreeMap<String, u8>,
         style: String,
     },
+    AskTraining,
+    PrivateLesson {
+        skill: String,
+    },
+    PrivateStyle {
+        style: String,
+    },
     ResumeLesson,
     Abandon,
     Buy(String),
@@ -250,7 +257,14 @@ impl World<'_> {
             action,
             NpcAction::Train { .. } | NpcAction::TrainStyle { .. }
         );
-        ensure!(!resumes || index == 0, "a lesson has no mission slot");
+        let private = matches!(
+            action,
+            NpcAction::PrivateLesson { .. } | NpcAction::PrivateStyle { .. }
+        );
+        ensure!(
+            index == 0 || !(resumes || private || action == NpcAction::AskTraining),
+            "a lesson has no mission slot"
+        );
         next.npc_mut(id).select_quest(index)?;
         if !resumes {
             next.perform_npc(id, action, &mut report)?;
@@ -262,12 +276,12 @@ impl World<'_> {
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         }
         if resumes
-            || (trains
+            || ((trains || private)
                 && next.can_talk(id).is_ok()
                 && next.damage_taken == 0
                 && next.blocked_damage == 0)
         {
-            next.study_with(id, trains)?;
+            next.study_with(id, trains || private)?;
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         report.credit = next.npc(id).expect("registered").credit;
@@ -294,6 +308,15 @@ impl World<'_> {
             _ => None,
         };
         match action {
+            NpcAction::AskTraining => self.request_training(id)?,
+            NpcAction::PrivateLesson { skill } => {
+                let choice = self.skill_subject(id, &skill)?;
+                self.buy_lesson(id, choice)?;
+            }
+            NpcAction::PrivateStyle { style } => {
+                let choice = self.style_subject(id, &style)?;
+                self.buy_lesson(id, choice)?;
+            }
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
@@ -393,6 +416,7 @@ impl World<'_> {
                 let count = n.stock.entry(name).or_default();
                 *count = count.checked_add(1).context("shop stack full")?;
                 n.earn(price)?;
+                self.record_trade(id, i64::from(price));
             }
             NpcAction::Buy(name) => {
                 let supply = name == "microcentrifuge" && self.negotiation(id).is_some();
@@ -425,6 +449,7 @@ impl World<'_> {
                     }],
                     report,
                 )?;
+                self.record_trade(id, -i64::from(price));
                 if supply {
                     self.purchase_supply(report)?;
                 }

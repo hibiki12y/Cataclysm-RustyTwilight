@@ -7,6 +7,7 @@ mod giver_routes;
 mod lumbermill;
 mod mission_dialogue;
 mod payment;
+mod private_training;
 mod ranch_works;
 mod roof_permission;
 mod solar_array;

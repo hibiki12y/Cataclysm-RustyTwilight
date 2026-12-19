@@ -10,9 +10,10 @@ mod data;
 mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
+pub use events::tuition::{TrainingBlock, TrainingOffer, TrainingRoute};
 pub use events::{
     MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards, SkillLesson,
-    VolunteerOpinion,
+    TrainingAccount, TrainingRequest, VolunteerOpinion,
 };
 mod factory;
 mod farm;
@@ -33,7 +34,7 @@ mod necropolis;
 mod objectives;
 pub(in crate::world) use import::NativeReport;
 pub use import::NpcGear;
-pub(super) use import::{Resident, ResidentState};
+pub(super) use import::{InstructorRecord, Resident, ResidentState};
 mod ranch;
 mod ranch_works;
 pub use necropolis::VaultTopic;

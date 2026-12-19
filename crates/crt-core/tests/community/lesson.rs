@@ -255,3 +255,50 @@ fn mission_training_stops_when_a_zombie_attacks_the_teacher() {
     assert_eq!(w.npc(1).unwrap().credit, 0);
     assert_eq!(w.reputation("camp"), reputation);
 }
+
+/// Use the real Foodperson class and quest. Ten loyalty cards should
+/// unlock the direct request, and reloading must keep the same instructor.
+#[test]
+fn tuition_foodperson_respects_the_loyalty_card_hand_in_after_reload() {
+    use crt_core::community::TrainingRoute;
+    let opening = |seed| {
+        let (data, _, defs) = checkout();
+        let mut w = blank(data);
+        let profile = CharacterProfile::valley(Survivor::new(data), 0);
+        w.set_survivor(profile.survivor(data)).unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_community(defs).unwrap();
+        w.spawn_npc("true_foodperson", p(1)).unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.enable_mission_payments(seed).unwrap();
+        w.enable_mission_standing(seed).unwrap();
+        w.enable_scripted_rewards().unwrap();
+        w.enable_companion_rewards(None).unwrap();
+        w.enable_teacher_skills(seed).unwrap();
+        w
+    };
+    for (seed, success) in [(98, true), (108, false)] {
+        let mut w = opening(seed);
+        let before = bytes(&w);
+        let offer = w.training_offer(1, 0).unwrap();
+        assert_eq!(offer.route, TrainingRoute::Foodperson);
+        assert!(offer.chance.is_some());
+        assert_eq!(offer.resolve(seed, 1, 0), success);
+        assert_eq!(w.training_offer(1, 0), Some(offer));
+        assert_eq!(before, bytes(&w));
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        w.place_item_by_id(p(1), "fp_loyalty_card", 10).unwrap();
+        w.interact_npc(1, complete()).unwrap();
+        let direct = w.training_offer(1, 0).unwrap();
+        assert_eq!((direct.chance, direct.blocked), (None, None));
+        assert!(direct.resolve(seed, 1, 0));
+        assert_eq!(direct.price(Some(0)), 1000);
+        let mut restored = opening(seed);
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.training_offer(1, 0), Some(direct));
+        assert_eq!(restored.teachable_skills(1), w.teachable_skills(1));
+    }
+}

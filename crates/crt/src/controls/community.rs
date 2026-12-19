@@ -5,7 +5,7 @@ mod dialogue;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    community::{Npc, NpcAction, TeacherSkill, TeacherStyle},
+    community::{Npc, NpcAction, TeacherSkill, TeacherStyle, TrainingOffer},
     Freshness, World,
 };
 use dialogue::Reading;
@@ -32,6 +32,8 @@ pub enum CommunityInput {
     Volunteer,
     Teach,
     Train,
+    AskTraining,
+    PrivateLesson,
     Abandon,
     Buy,
     Sell,
@@ -55,11 +57,24 @@ impl CommunityInput {
             Volunteer => 'u',
             Teach => 'y',
             Train => 'z',
+            AskTraining | PrivateLesson => 'w',
             Abandon => 'x',
             Buy => 'b',
             Sell => 's',
             Donate => 'd',
         }
+    }
+
+    fn training_menu(offer: TrainingOffer) -> Self {
+        if offer.chance.is_none() && offer.blocked.is_none() {
+            Self::PrivateLesson
+        } else {
+            Self::AskTraining
+        }
+    }
+
+    pub(crate) fn lists_lessons(self) -> bool {
+        matches!(self, Self::Teach | Self::Train | Self::PrivateLesson)
     }
 
     pub fn negotiation(self) -> bool {
@@ -150,6 +165,14 @@ pub(crate) struct LessonList<'a> {
 impl LessonList<'_> {
     pub fn len(&self) -> usize {
         self.styles.len() + self.skills.len()
+    }
+
+    pub fn price(&self, index: usize, offer: TrainingOffer) -> Option<u32> {
+        if index < self.styles.len() {
+            Some(offer.price(None))
+        } else {
+            Some(offer.price(Some(self.skill(index)?.student)))
+        }
     }
 
     pub fn skill(&self, index: usize) -> Option<&TeacherSkill<'_>> {
@@ -288,6 +311,13 @@ impl CommunityMenu {
                 || world.offers_lesson(npc.id, self.quest_index))
     }
 
+    pub(crate) fn private_offer(&self, world: &World, npc: &Npc) -> Option<TrainingOffer> {
+        if !self.can_browse_skills(world, npc) {
+            return None;
+        }
+        world.private_training(npc.id)
+    }
+
     pub(crate) fn lessons<'a>(world: &'a World, npc: &Npc) -> LessonList<'a> {
         LessonList {
             styles: world.teachable_styles(npc.id).unwrap_or_default(),
@@ -299,7 +329,7 @@ impl CommunityMenu {
         let world = &game.world;
         if self.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
             1
-        } else if matches!(self.input, CommunityInput::Teach | CommunityInput::Train) {
+        } else if self.input.lists_lessons() {
             Self::lessons(world, npc).len()
         } else if self.input.trade() {
             self.goods(world, npc).len()
@@ -400,6 +430,17 @@ impl CommunityMenu {
         {
             return false;
         }
+        if matches!(
+            self.input,
+            CommunityInput::AskTraining | CommunityInput::PrivateLesson
+        ) && (self.quest_index != 0
+            || self
+                .private_offer(world, npc)
+                .map(CommunityInput::training_menu)
+                != Some(self.input))
+        {
+            return false;
+        }
         if self.input == CommunityInput::Volunteer
             && !world.can_decline_payment(npc.id, self.quest_index)
         {
@@ -432,6 +473,30 @@ impl CommunityMenu {
             Forage => NpcAction::Forage,
             Accept => NpcAction::Accept,
             Train if game.world.pending_lesson(npc.id).is_some() => NpcAction::ResumeLesson,
+            AskTraining => NpcAction::AskTraining,
+            PrivateLesson => {
+                let list = Self::lessons(&game.world, npc);
+                let offer = self
+                    .private_offer(&game.world, npc)
+                    .context("no private lesson")?;
+                let fee = list
+                    .price(self.index, offer)
+                    .context("no selected lesson")?;
+                ensure!(
+                    fee <= npc.credit,
+                    "sell items to this teacher for credit first"
+                );
+                if let Some(row) = list.styles.get(self.index) {
+                    NpcAction::PrivateStyle {
+                        style: row.id.to_owned(),
+                    }
+                } else {
+                    let row = list.skill(self.index).context("no selected lesson")?;
+                    NpcAction::PrivateLesson {
+                        skill: row.id.to_owned(),
+                    }
+                }
+            }
             Complete | Volunteer | Train => {
                 let skills = game
                     .training()
@@ -652,6 +717,16 @@ impl Session<'_> {
                 menu.typing = true;
             }
             '.' => {
+                let id = npc.id;
+                let asking = menu.input == AskTraining;
+                if asking
+                    && menu
+                        .private_offer(world, npc)
+                        .is_some_and(|o| o.blocked.is_some())
+                {
+                    self.cancel();
+                    return Ok(());
+                }
                 if let Err(error) = self.mission.interact(menu) {
                     menu.blocked = true;
                     return Err(error);
@@ -662,13 +737,29 @@ impl Session<'_> {
                     "n".repeat(menu.quest_index),
                     menu.input.key()
                 );
-                if menu.input == Train {
+                if matches!(menu.input, Train | PrivateLesson) {
                     command.push_str(&"j".repeat(menu.index));
                 } else if menu.input.trade() {
                     command.push_str(&(menu.index + 1).to_string());
                 }
                 command.push('.');
                 self.cancel();
+                if asking && !self.mission.phase.finished() {
+                    let world = &self.mission.world;
+                    let teacher = CommunityMenu::neighbors(world).position(|n| n.id == id);
+                    if let Some(index) = teacher.filter(|_| {
+                        world
+                            .private_training(id)
+                            .is_some_and(|o| o.blocked.is_none() && o.chance.is_none())
+                    }) {
+                        self.mode = Mode::Community;
+                        self.community.npc = index;
+                        self.community.input = PrivateLesson;
+                        // Action history always ends in move mode. The checkpoint
+                        // stores the live, still-open lesson selector separately.
+                        command.push('"');
+                    }
+                }
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
@@ -687,8 +778,24 @@ impl Session<'_> {
                     (key, menu.quest_index)
                 };
                 let input = [
-                    Talk, Persuade, Intimidate, Mission, Follow, Guard, Settle, Forage, Accept,
-                    Complete, Volunteer, Teach, Train, Abandon, Buy, Sell, Donate,
+                    Talk,
+                    Persuade,
+                    Intimidate,
+                    Mission,
+                    Follow,
+                    Guard,
+                    Settle,
+                    Forage,
+                    Accept,
+                    Complete,
+                    Volunteer,
+                    Teach,
+                    Train,
+                    AskTraining,
+                    Abandon,
+                    Buy,
+                    Sell,
+                    Donate,
                 ]
                 .into_iter()
                 .find(|i| i.key() == key)
@@ -697,15 +804,29 @@ impl Session<'_> {
                     input != Train || menu.can_train(world, npc),
                     "no reward lesson"
                 );
+                let input = if input == AskTraining {
+                    let offer = menu
+                        .private_offer(world, npc)
+                        .context("no private lesson")?;
+                    CommunityInput::training_menu(offer)
+                } else {
+                    input
+                };
                 let continuing = input == Train && world.pending_lesson(npc.id).is_some();
                 let index = if !continuing
-                    && matches!((menu.input, input), (Teach, Train) | (Train, Teach))
+                    && menu.input != input
+                    && menu.input.lists_lessons()
+                    && input.lists_lessons()
                 {
                     menu.index
                 } else {
                     0
                 };
-                let quest_index = if continuing { 0 } else { quest_index };
+                let quest_index = if continuing || matches!(input, AskTraining | PrivateLesson) {
+                    0
+                } else {
+                    quest_index
+                };
                 ensure!(
                     input != Teach || menu.can_browse_skills(world, npc),
                     "no teacher available"
@@ -822,6 +943,10 @@ impl Session<'_> {
             if menu.can_train(world, npc) {
                 info["can_train"] = json!(true);
             }
+            let private = menu.private_offer(world, npc);
+            if let Some(offer) = private {
+                info["private_training"] = json!(offer);
+            }
             if menu.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
                 let lesson = world.pending_lesson(npc.id).expect("pending");
                 let key = if lesson.is_style() {
@@ -831,8 +956,15 @@ impl Session<'_> {
                 };
                 info[key] = json!(lesson.subject_id());
                 info["remaining_moves"] = json!(world.lesson_duration(lesson));
-            } else if matches!(menu.input, CommunityInput::Teach | CommunityInput::Train) {
+            } else if menu.input.lists_lessons() {
                 let list = CommunityMenu::lessons(world, npc);
+                if menu.input == CommunityInput::PrivateLesson {
+                    if let Some(fee) = private.and_then(|o| list.price(menu.index, o)) {
+                        info["private_training"]["tuition"] = json!(fee);
+                        info["private_training"]["credit"] = json!(npc.balance());
+                        info["private_training"]["can_afford"] = json!(fee <= npc.credit);
+                    }
+                }
                 if let Some(row) = list.styles.get(menu.index) {
                     info["selected_style"] = json!(row.id);
                 } else {

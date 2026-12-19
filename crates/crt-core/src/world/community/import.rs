@@ -137,6 +137,12 @@ impl World<'_> {
                 .context("unknown BN NPC class")?
                 .clone();
             class.shop = None;
+            class.instructor = super::events::tuition::Instructor::Saved(
+                row.state
+                    .as_ref()
+                    .and_then(|s| s.instructor.clone())
+                    .unwrap_or_default(),
+            );
             let state = row.state.as_ref();
             let styles = state.map_or(&[][..], |s| s.styles.as_slice());
             ensure!(
@@ -255,16 +261,47 @@ pub(in crate::world) struct ResidentState {
     pub owed: i32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructor: Option<InstructorRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub styles: Vec<String>,
     pub weapon: Vec<StartingItem>,
     pub worn: Vec<StartingItem>,
     pub carried: Vec<StartingItem>,
 }
+/// Optional native teaching data. Omit it entirely when the source lacks
+/// these fields so that re-encoding an older BN import keeps its fingerprint.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(in crate::world) struct InstructorRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intelligence: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perception: Option<u8>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub exercise: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "super::is_zero")]
+    pub asked_until: u64,
+}
+
 impl ResidentState {
     pub(in crate::world) fn validate(&self) -> Result<()> {
         ensure!(
-            self.webbed <= 3
+            self.instructor.as_ref().map_or(true, |record| {
+                *record != InstructorRecord::default()
+                    && (record.asked_until == u64::MAX
+                        || (record.asked_until % u64::from(MOVES_PER_TURN) == 0
+                            && record.asked_until / u64::from(MOVES_PER_TURN) <= i32::MAX as u64))
+                    && record.exercise.len() <= 4096
+                    && record.exercise.iter().all(|(id, points)| {
+                        let level = self.skills.get(id).copied().unwrap_or(0);
+                        !id.is_empty()
+                            && id.len() <= 128
+                            && !id.chars().any(char::is_control)
+                            && *points > 0
+                            && *points < 100 * (1 + u32::from(level)).pow(2)
+                    })
+            }) && self.webbed <= 3
                 && (1..=17500).contains(&self.stored_kcal)
                 && (0..=1_000_000).contains(&self.stomach_kcal)
                 && (-100..1200).contains(&self.thirst)

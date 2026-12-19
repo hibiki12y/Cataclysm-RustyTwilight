@@ -2,7 +2,8 @@
 //! a half-empty tool. Such objects stay with the resident as physical gear.
 use super::{Inventory, StartingItem};
 use crate::world::bn_save::{actors::effects, effects::Shared};
-use crate::world::community::ResidentState;
+use crate::world::community::{InstructorRecord, ResidentState};
+use crate::MOVES_PER_TURN;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -51,7 +52,7 @@ impl Inventory<'_> {
 
 /// BN writes the current level separately from the old peak and exercise.
 /// Older saves may provide just the numeric level. Absence is not a reroll.
-fn resident_skills(row: &Value) -> Result<BTreeMap<String, u8>> {
+fn resident_skills(row: &Value, instructor: &mut InstructorRecord) -> Result<BTreeMap<String, u8>> {
     let mut skills = BTreeMap::new();
     if let Some(raw) = row.get("skills") {
         let values = raw.as_object().context("invalid BN resident skills")?;
@@ -63,6 +64,12 @@ fn resident_skills(row: &Value) -> Result<BTreeMap<String, u8>> {
             );
             let level: u8 = serde_json::from_value(item.get("level").unwrap_or(item).clone())
                 .context("invalid BN resident skill level")?;
+            if let Some(points) = item.get("exercise").and_then(Value::as_u64) {
+                // Exercise does not increase the teacher's current skill.
+                if points > 0 && points < 100 * (1 + u64::from(level)).pow(2) {
+                    instructor.exercise.insert(id.clone(), points as u32);
+                }
+            }
             if level > 0 {
                 skills.insert(id.to_owned(), level);
             }
@@ -123,10 +130,27 @@ impl ResidentState {
                 .warnings
                 .insert("Some NPC needs were limited to the CRT range.".into());
         }
+        let stat = |current: &str, maximum: &str| {
+            [current, maximum]
+                .into_iter()
+                .find_map(|key| u8::try_from(n[key].as_u64()?).ok())
+        };
+        let mut instructor = InstructorRecord {
+            intelligence: stat("int_cur", "int_max"),
+            perception: stat("per_cur", "per_max"),
+            ..Default::default()
+        };
         let mut shared = Shared::default();
         effects(&n["effects"], |id, bp, seconds, intensity, permanent| {
             if id == "webbed" {
                 shared.read(id, bp, seconds, intensity, permanent)?;
+            } else if id == "asked_to_train" {
+                let until = if permanent {
+                    u64::MAX
+                } else {
+                    u64::from(seconds) * u64::from(MOVES_PER_TURN)
+                };
+                instructor.asked_until = instructor.asked_until.max(until);
             }
             Ok(())
         })?;
@@ -145,7 +169,8 @@ impl ResidentState {
             health: raw.healthy.round().clamp(-200., 200.) as i32,
             stimulant: raw.stim,
             owed: raw.op_of_u.owed,
-            skills: resident_skills(n)?,
+            skills: resident_skills(n, &mut instructor)?,
+            instructor: (instructor != InstructorRecord::default()).then_some(instructor),
             styles: resident_styles(n, inventory)?,
             worn: vec![],
             weapon: vec![],

@@ -383,11 +383,27 @@ impl Language {
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
             Mode::Community
-                if matches!(
-                    game.community.input,
-                    crate::controls::CommunityInput::Teach | crate::controls::CommunityInput::Train
-                ) =>
+                if game.community.input == crate::controls::CommunityInput::AskTraining =>
             {
+                let blocked = game
+                    .community
+                    .selected(world)
+                    .and_then(|n| game.community.private_offer(world, n))
+                    .is_some_and(|o| o.blocked.is_some());
+                vec![
+                    (
+                        '.',
+                        if blocked {
+                            tr("닫기", "Close")
+                        } else {
+                            tr("설득 시도", "Persuade")
+                        },
+                    ),
+                    ('i', tr("대화", "Talk")),
+                    ('y', tr("기술 목록", "Skill list")),
+                ]
+            }
+            Mode::Community if game.community.input.lists_lessons() => {
                 let training = game.community.input == crate::controls::CommunityInput::Train;
                 let actor = game.community.selected(world);
                 let continuing =
@@ -397,7 +413,11 @@ impl Language {
                     actions.insert(0, ('j', tr("다음 기술", "Next skill")));
                     actions.insert(1, ('k', tr("이전 기술", "Previous skill")));
                 }
-                if training {
+                if game.community.input == crate::controls::CommunityInput::PrivateLesson {
+                    actions.push(('y', tr("기술 목록", "Skill list")));
+                    actions.push(('s', tr("판매", "Sell")));
+                    actions.push(('.', tr("수강 신청", "Enroll")));
+                } else if training {
                     actions.push(('y', tr("기술 목록", "Skill list")));
                     actions.push((
                         '.',
@@ -410,6 +430,12 @@ impl Language {
                 } else {
                     if actor.is_some_and(|n| game.community.can_train(world, n)) {
                         actions.push(('z', tr("보상 교습", "Reward lesson")));
+                    }
+                    if actor
+                        .and_then(|n| game.community.private_offer(world, n))
+                        .is_some()
+                    {
+                        actions.push(('w', tr("개인 수업", "Private lesson")));
                     }
                     actions.push(('.', tr("닫기", "Close")));
                 }
@@ -485,6 +511,9 @@ impl Language {
                                 tr("보상 교습", "Reward lesson")
                             },
                         ));
+                    }
+                    if game.community.private_offer(world, npc).is_some() {
+                        options.push(('w', tr("개인 수업", "Private lesson")));
                     }
                     if game.community.can_decline(mission, npc) {
                         options.push(('o', tr("제안 거절", "Decline offer")));

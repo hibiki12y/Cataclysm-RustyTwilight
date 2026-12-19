@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Distribution {
+pub(super) enum Distribution {
     Constant(i16),
     OneIn(u32),
     Dice([u16; 2]),
@@ -21,7 +21,14 @@ enum Distribution {
 }
 
 impl Distribution {
-    fn roll(&self, rolls: &mut Random) -> Option<i32> {
+    pub(super) fn read(spec: &Value) -> Option<Self> {
+        spec.as_i64()
+            .and_then(|v| i16::try_from(v).ok())
+            .map(Self::Constant)
+            .or_else(|| serde_json::from_value(spec.clone()).ok())
+    }
+
+    pub(super) fn roll(&self, rolls: &mut Random) -> Option<i32> {
         use Distribution::*;
         match self {
             Constant(v) => Some(i32::from(*v)),
@@ -74,12 +81,7 @@ impl Teacher {
             } else {
                 (&mut data.bonus, &skill["bonus"])
             };
-            let Some(distribution) = spec
-                .as_i64()
-                .and_then(|v| i16::try_from(v).ok())
-                .map(Distribution::Constant)
-                .or_else(|| serde_json::from_value(spec.clone()).ok())
-            else {
+            let Some(distribution) = Distribution::read(spec) else {
                 continue;
             };
             for id in super::data::effects(&skill["skill"]).filter_map(Value::as_str) {

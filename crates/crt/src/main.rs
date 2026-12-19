@@ -2266,6 +2266,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(lessons) = game.world.mission_lessons() {
                 result["mission_lessons"] = json!(lessons);
             }
+            if let Some(accounts) = game.world.training_accounts() {
+                result["training_accounts"] = json!(accounts);
+            }
             if let Some(changes) = game.world.mission_opinions() {
                 result["mission_opinions"] = json!(changes);
             }

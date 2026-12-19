@@ -26,12 +26,16 @@ mod boarding;
 mod native_records;
 #[path = "bn_world/native_training.rs"]
 mod native_training;
+#[path = "bn_world/private_training.rs"]
+mod private_training;
 #[path = "bn_world/style_training.rs"]
 mod style_training;
 #[path = "bn_world/teacher_skills.rs"]
 mod teacher_skills;
 #[path = "bn_world/travel.rs"]
 mod travel;
+#[path = "bn_world/tuition.rs"]
+mod tuition;
 
 const MAP: &str = "maps/-1.-1.0/-1.-1.0.map";
 struct Files(PathBuf);

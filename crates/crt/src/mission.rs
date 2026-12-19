@@ -699,6 +699,9 @@ impl Start<'_> {
                         game.world.enable_native_training(save)?;
                     }
                 }
+                if self.campaign_rules >= CampaignRules::PaidTraining {
+                    game.world.enable_private_training()?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

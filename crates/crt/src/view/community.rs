@@ -4,8 +4,11 @@ use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, W
 use crate::controls::{CommunityInput, CommunityMenu, Session};
 use crate::mission::Mission;
 use crt_core::{
-    community::{Duty, Goal, NativeObjective, Objective, PersonGoal, QuestStatus},
-    Point,
+    community::{
+        Duty, Goal, NativeObjective, Npc, Objective, PersonGoal, QuestStatus, TrainingBlock,
+        TrainingOffer, TrainingRoute,
+    },
+    Point, World,
 };
 
 impl Language {
@@ -27,6 +30,8 @@ impl Language {
             Mission => self.text("의뢰", "Mission"),
             Teach => self.text("배울 수 있는 기술", "Teachable skills"),
             Train => self.text("보상 교습", "Reward lesson"),
+            AskTraining => self.text("수업 요청", "Ask for a lesson"),
+            PrivateLesson => self.text("개인 수업", "Private lesson"),
             Follow => self.text("동행 요청", "Follow"),
             Guard => self.text("경계 요청", "Guard"),
             Settle => self.text("정착 요청", "Settle"),
@@ -38,6 +43,22 @@ impl Language {
             Buy => self.text("구매", "Buy"),
             Sell => self.text("판매", "Sell"),
             Donate => self.text("식량 기부", "Donate"),
+        }
+    }
+
+    fn training_block(self, reason: TrainingBlock) -> &'static str {
+        match reason {
+            TrainingBlock::Driving => self.text("먼저 차를 세우세요.", "Stop driving first."),
+            TrainingBlock::Thirst => self.text("교사가 목이 마릅니다.", "Your teacher is thirsty."),
+            TrainingBlock::Hunger => self.text("교사가 배고파합니다.", "Your teacher is hungry."),
+            TrainingBlock::Fatigue => {
+                self.text("교사에게 휴식이 필요합니다.", "Your teacher needs rest.")
+            }
+            TrainingBlock::Cooldown => self.text("나중에 다시 요청하세요.", "Ask again later."),
+            TrainingBlock::Refused => self.text(
+                "이미 수업을 거절했습니다.",
+                "The teacher has refused to teach you.",
+            ),
         }
     }
 
@@ -182,7 +203,20 @@ impl View {
                     })
             })
         });
-        let detail = if report.input == CommunityInput::Train {
+        let detail = if report.input == CommunityInput::AskTraining {
+            let request = game.world.training_accounts()?.get(&npc.id)?.last_request?;
+            if request.success {
+                lang.text("수업을 허락했습니다.", "Lesson approved.")
+            } else if request.route == TrainingRoute::Foodperson {
+                lang.training_block(TrainingBlock::Refused)
+            } else {
+                lang.training_block(TrainingBlock::Cooldown)
+            }
+            .to_owned()
+        } else if matches!(
+            report.input,
+            CommunityInput::Train | CommunityInput::PrivateLesson
+        ) {
             let lesson = game.world.mission_lessons()?.get(&npc.id)?;
             if lesson.finished_at.is_some() {
                 if lesson.is_style() {
@@ -231,6 +265,64 @@ impl View {
             ),
             width,
         ))
+    }
+
+    fn training_request(
+        &self,
+        world: &World,
+        npc: &Npc,
+        offer: TrainingOffer,
+        line: impl Fn(&str) -> String,
+    ) -> Vec<String> {
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let mut lines = Vec::new();
+        if let Some(reason) = offer.blocked {
+            lines.push(self.paint(DANGER, line(lang.training_block(reason))));
+            if reason == TrainingBlock::Cooldown {
+                if let Some(account) = world.training_accounts().and_then(|m| m.get(&npc.id)) {
+                    let left = account.blocked_until.saturating_sub(world.elapsed_moves());
+                    lines.push(line(&format!(
+                        "{} {}s",
+                        tr("다시 요청하기까지", "Next request in"),
+                        seconds(left)
+                    )));
+                }
+            }
+            lines.push(line(tr("I 대화   . 닫기", "I talk   . close")));
+        } else if let Some(chance) = offer.chance {
+            lines.push(self.paint(
+                AMBER,
+                line(&format!(
+                    "{} {chance}%",
+                    tr("설득 성공률", "Persuasion chance")
+                )),
+            ));
+            lines.push(line(if offer.free {
+                tr("동료에게 무료로 배웁니다.", "Allies teach for free.")
+            } else {
+                tr(
+                    "허락을 받은 뒤 수업료를 확인하세요.",
+                    "Review tuition before you enroll.",
+                )
+            }));
+            lines.push(line(if offer.route == TrainingRoute::Foodperson {
+                tr(
+                    "실패하면 다시 요청할 수 없습니다.",
+                    "If you fail, you cannot ask again.",
+                )
+            } else {
+                tr(
+                    "실패하면 한 시간 뒤에 다시 요청하세요.",
+                    "If you fail, try again in one hour.",
+                )
+            }));
+            lines.push(line(tr(
+                ". 설득 시도   Y 기술 목록   I 대화",
+                ". Persuade   Y skill list   I talk",
+            )));
+        }
+        lines
     }
 
     pub(super) fn community_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -525,6 +617,20 @@ impl View {
             lines.extend([controls, close]);
             return lines;
         }
+        if menu.input == AskTraining {
+            let Some(offer) = menu.private_offer(world, npc) else {
+                return vec![
+                    title,
+                    rule,
+                    line(tr("수업을 요청할 수 없습니다.", "No lesson available.")),
+                    close,
+                ];
+            };
+            let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+            lines.extend(self.training_request(world, npc, offer, line));
+            lines.push(close);
+            return lines;
+        }
         if menu.input == Train {
             if let Some(lesson) = world.pending_lesson(npc.id) {
                 return vec![
@@ -533,7 +639,12 @@ impl View {
                     rule,
                     line(&format!(
                         "{}  {}",
-                        if lesson.mission.is_none() {
+                        if lesson.mission.is_none()
+                            && !world
+                                .training_accounts()
+                                .and_then(|a| a.get(&npc.id))
+                                .is_some_and(|a| a.lessons > 0)
+                        {
                             tr("BN 수업 계속", "Resume BN lesson")
                         } else {
                             tr("수업 계속", "Resume lesson")
@@ -560,7 +671,7 @@ impl View {
                 ];
             }
         }
-        if matches!(menu.input, Teach | Train) {
+        if menu.input.lists_lessons() {
             let list = CommunityMenu::lessons(world, npc);
             let mut lines = vec![
                 title,
@@ -576,7 +687,12 @@ impl View {
                 rule,
             ];
             let training = menu.input == Train;
-            let extra = if training { 2 } else { 0 };
+            let private = menu.private_offer(world, npc);
+            let extra = if training || menu.input == PrivateLesson {
+                2
+            } else {
+                0
+            };
             let page = usize::from(rows.saturating_sub(10 + extra)).max(1);
             let first = menu.index / page * page;
             if list.len() == 0 {
@@ -607,7 +723,50 @@ impl View {
                 };
                 lines.push(self.paint(color, line(&row)));
             }
-            let hint = if training {
+            let hint = if menu.input == PrivateLesson {
+                let fee = private.and_then(|o| list.price(menu.index, o));
+                let amount = match fee {
+                    Some(0) => tr("수업료 무료", "Tuition free").to_owned(),
+                    Some(cost) => format!("{} {cost}¢", tr("수업료", "Tuition")),
+                    None => tr("수강 불가", "Unavailable").to_owned(),
+                };
+                lines.push(self.paint(
+                    AMBER,
+                    line(&format!(
+                        "{amount}   {} {}¢",
+                        tr("거래 신용", "Credit"),
+                        npc.balance()
+                    )),
+                ));
+                if fee.is_some_and(|n| n > npc.credit) {
+                    lines.push(self.paint(
+                        DANGER,
+                        line(tr(
+                            "신용이 부족합니다. S로 물품을 판매하세요.",
+                            "Not enough credit. Press S to sell items.",
+                        )),
+                    ));
+                    tr("S 판매   Y 목록", "S sell   Y list")
+                } else {
+                    let text = if list.skill(menu.index).is_some_and(|r| r.student >= 10) {
+                        tr("이미 최고 레벨입니다.", "Already at the skill limit.")
+                    } else if menu.blocked || fee.is_none() {
+                        tr("지금은 수강할 수 없습니다.", "Cannot enroll right now.")
+                    } else if menu.index < list.styles.len() {
+                        tr(
+                            "최대 60초 수련합니다. Z로 계속하세요.",
+                            "Train up to 60s. Resume with Z.",
+                        )
+                    } else {
+                        tr(
+                            "최대 30초 학습합니다. Z로 계속하세요.",
+                            "Study up to 30s. Resume with Z.",
+                        )
+                    };
+                    lines.push(line(text));
+                    tr(". 수강 신청   Y 목록", ". Enroll   Y list")
+                }
+            } else if training {
                 if let Some(job) = world.npc_quest_at(npc.id, menu.quest_index) {
                     let amount = match world.mission_trade_credit_at(npc.id, menu.quest_index) {
                         Some(credit) => format!("{} {credit}¢", tr("대체할 신용", "Instead of")),
@@ -633,7 +792,16 @@ impl View {
                 lines.push(line(text));
                 tr(". 보고하고 배우기   Y 목록", ". Report and train   Y list")
             } else if menu.can_train(world, npc) {
-                tr("Z 보상 교습   . 닫기", "Z reward lesson   . close")
+                if private.is_some() {
+                    tr(
+                        "Z 보상 교습   W 개인 수업   . 닫기",
+                        "Z reward lesson   W private   . close",
+                    )
+                } else {
+                    tr("Z 보상 교습   . 닫기", "Z reward lesson   . close")
+                }
+            } else if private.is_some() {
+                tr("W 개인 수업   . 닫기", "W private lesson   . close")
             } else {
                 tr("I 대화   M 의뢰   . 닫기", "I talk   M mission   . close")
             };
@@ -1141,10 +1309,17 @@ impl View {
                 "I 대화   M 의뢰   A 수락   C 완료   X 포기",
                 "I talk   M job   A accept   C finish   X abandon",
             )),
-            line(tr(
-                "F 동행   G 경계   T 정착   V 채집",
-                "F follow   G guard   T settle   V forage",
-            )),
+            line(if menu.private_offer(world, npc).is_some() {
+                tr(
+                    "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
+                    "F follow  G guard  T settle  V forage  W lesson",
+                )
+            } else {
+                tr(
+                    "F 동행   G 경계   T 정착   V 채집",
+                    "F follow   G guard   T settle   V forage",
+                )
+            }),
             line(if world.can_decline_payment(npc.id, menu.quest_index) {
                 tr(
                     "B 구매   S 판매   D 식량 기부   U 무보수 완료",

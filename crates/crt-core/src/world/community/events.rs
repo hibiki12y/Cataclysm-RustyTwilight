@@ -2,6 +2,8 @@
 //! the item exchange. The source journal is read only, including its uids.
 mod companion;
 mod definition;
+mod private;
+pub use private::{TrainingAccount, TrainingRequest};
 mod lesson;
 pub(super) use lesson::Enrollment;
 pub use lesson::SkillLesson;
@@ -10,6 +12,7 @@ mod pets;
 pub use payment::VolunteerOpinion;
 mod restore;
 mod standing;
+pub(super) mod tuition;
 pub(in crate::world) use pets::{Pet, PET_SLOT};
 pub use standing::MissionOpinion;
 pub(super) mod rewards;
@@ -70,6 +73,8 @@ pub(super) struct EventState {
     lessons: Option<BTreeMap<u32, SkillLesson>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     taught_styles: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private: Option<private::PrivateTraining>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -98,6 +103,8 @@ pub(super) enum Phase {
     Recruit,
     StopEscort,
     Study(lesson::Study),
+    Private(private::Booking),
+    Trade(i64),
 }
 
 const BORIS: &str = "npctalk_var_mission_cleanup_promises_Boris_mission_1";
@@ -233,7 +240,11 @@ impl EventState {
                 self.variables.contact(def, npc)?;
                 return Ok(None);
             }
-            Phase::Recruit | Phase::StopEscort | Phase::Study(_) => {
+            Phase::Recruit
+            | Phase::StopEscort
+            | Phase::Study(_)
+            | Phase::Private(_)
+            | Phase::Trade(_) => {
                 unreachable!("not a quest event")
             }
         };
@@ -328,6 +339,7 @@ impl World<'_> {
             standing: None,
             lessons: None,
             taught_styles: None,
+            private: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {

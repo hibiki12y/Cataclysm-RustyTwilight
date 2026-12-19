@@ -174,6 +174,7 @@ enum Revision {
     CompanionRewards,
     NativeTraining,
     SkillRecovery,
+    PaidTraining,
 }
 
 impl Revision {
@@ -326,6 +327,7 @@ impl Revision {
             "0.154.0" => Self::CompanionRewards,
             "0.155.0" => Self::NativeTraining,
             "0.156.0" => Self::SkillRecovery,
+            "0.157.0" => Self::PaidTraining,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -837,6 +839,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::CompanionRewards => Revision::CompanionRewards,
             CampaignRules::NativeTraining => Revision::NativeTraining,
             CampaignRules::SkillRecovery => Revision::SkillRecovery,
+            CampaignRules::PaidTraining => Revision::PaidTraining,
         };
         ensure!(
             introduced <= revision,

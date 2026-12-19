@@ -512,3 +512,16 @@
 - Supply a valid absolute deadline for an active timed mission. In a
   synthetic BN world, check its playable UID and status after a reload.
   A zero deadline leaves timed assignments in the source journal only.
+- Set both `likes_u` and `respects_u` on every test faction, including
+  `your_followers` and `no_faction`. Compare a temporary escort with a
+  permanent recruit before and after a change of duty.
+- Follow the greeting to the topic that actually offers training.
+  Foodperson starts at `TALK_TRUE_FOODPERSON` and offers both replies
+  in `TALK_FOODPERSON_MAIN`. Check a first request, a prior success
+  and a prior refusal against the loaded dialogue.
+- Read `trial.mod` as weights in a dialogue check. Only apply an
+  opinion change if it appears in the outcome. Check both results and
+  reload between asking a teacher for permission and selecting a lesson.
+- Compare the XP award, final level and exercise separately. A level
+  zero student's first 100 XP raise the skill to level one and reset
+  exercise to zero. Check all three before buying another lesson.

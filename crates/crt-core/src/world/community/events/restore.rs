@@ -54,6 +54,15 @@ impl State {
             .enumerate()
             .map(|(i, n)| initial(n, c.state.npcs.get(i), &c.data))
             .collect();
+        // New campaigns replay each teacher's credit independently of the
+        // saved final amount. Later arrivals have no opening credit or debt.
+        if replay.private.is_some() {
+            for (index, actor) in actors.iter_mut().enumerate() {
+                let source = c.state.npcs.get(index);
+                actor.credit = source.map_or(0, |n| n.credit);
+                actor.debt = source.map_or(0, |n| n.debt);
+            }
+        }
         let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();
         let mut last = None;
         // Existing exercise cannot stand in for the XP earned after import.
@@ -99,6 +108,17 @@ impl State {
                         }),
                     "lesson does not follow the report"
                 );
+                ensure!(
+                    !work.after_private
+                        || index.checked_sub(1).is_some_and(|i| {
+                            let previous = &saved.history[i];
+                            previous.giver == id
+                                && matches!(previous.phase,
+                            Phase::Private(booking @ super::private::Booking::Start{..})
+                            if booking.end(previous.at).ok()==Some(event.at))
+                        }),
+                    "lesson does not follow enrollment"
+                );
                 let end = replay.study_step(event, work, initial_training)?;
                 ensure!(end <= now, "unfinished study interval");
                 let lesson = &replay.lessons.as_ref().expect("validated lesson")[&id];
@@ -108,19 +128,41 @@ impl State {
             }
             if let Some(lesson) = &event.lesson {
                 ensure!(
-                    event.phase == Phase::Report
+                    matches!(event.phase, Phase::Report | Phase::Private(_))
                         && lesson.matches_teacher(c, n)
                         && lesson.matches_student(training),
                     "invalid lesson teacher"
                 );
             }
+            if let Phase::Trade(change) = event.phase {
+                replay.replay_trade(event, n, change)?;
+                continue;
+            }
+            let faction = replay
+                .rewards
+                .as_ref()
+                .and_then(|r| r.residents.get(&id))
+                .and_then(|r| r.faction.as_deref())
+                .unwrap_or(starting_factions[id as usize - 1])
+                .to_owned();
+            if let Phase::Private(booking) = event.phase {
+                let chat = &c.data.templates()[&n.template].chat;
+                replay.book(
+                    event,
+                    booking,
+                    n,
+                    c.teacher_seed.context("missing instructor seed")?,
+                    chat,
+                    &faction,
+                )?;
+                let end = booking.end(event.at)?;
+                ensure!(end <= now, "unfinished training conversation");
+                last = Some(end - 1);
+                continue;
+            }
             if matches!(event.phase, Phase::Recruit | Phase::StopEscort) {
                 ensure!(
-                    event.mission.is_empty()
-                        && event.uid.is_none()
-                        && event.pet_zone.is_none()
-                        && !event.unpaid
-                        && replay.change_company(id, event.phase),
+                    event.independent() && replay.change_company(id, event.phase),
                     "invalid change of company"
                 );
                 continue;
@@ -186,17 +228,27 @@ impl State {
                         event.at,
                     );
                 }
-                Phase::Recruit | Phase::StopEscort | Phase::Study(_) => unreachable!(),
+                Phase::Recruit
+                | Phase::StopEscort
+                | Phase::Study(_)
+                | Phase::Private(_)
+                | Phase::Trade(_) => unreachable!(),
             }
             // Report to the faction in force before the end script. A
             // mission can recruit or dismiss its own giver on completion.
-            let faction = replay
-                .rewards
-                .as_ref()
-                .and_then(|r| r.residents.get(&id))
-                .and_then(|r| r.faction.as_deref())
-                .unwrap_or(starting_factions[id as usize - 1])
-                .to_owned();
+            if replay.private.is_some()
+                && event.phase == Phase::Report
+                && !event.unpaid
+                && event.lesson.is_none()
+                && (def.generic_rewards
+                    || !replay
+                        .payments
+                        .as_ref()
+                        .is_some_and(|p| p.scripted_enabled()))
+                && !replay.companion_after(id, &faction, def, QuestStatus::Active)
+            {
+                n.earn(def.value)?;
+            }
             replay.apply(event, def, &faction, &n.name)?;
             n.select_quest(slot)?;
         }
@@ -219,12 +271,14 @@ impl State {
                 && saved.standing == replay.standing
                 && saved.lessons == replay.lessons
                 && saved.taught_styles == replay.taught_styles
+                && saved.private == replay.private
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );
         for (n, expected) in self.npcs.iter().zip(actors) {
             ensure!(
-                n.completed == expected.completed
+                (saved.private.is_none() || n.balance() == expected.balance())
+                    && n.completed == expected.completed
                     && n.quests().count() == expected.quests().count(),
                 "invalid mission offers"
             );

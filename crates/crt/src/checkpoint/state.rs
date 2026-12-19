@@ -173,6 +173,8 @@ impl MissionState {
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
             let training = report.input == CommunityInput::Train;
+            let request = report.input == CommunityInput::AskTraining;
+            let private = report.input == CommunityInput::PrivateLesson;
             let done = unpaid
                 || report.input == CommunityInput::Complete
                 || (training && report.completed.is_some());
@@ -267,7 +269,12 @@ impl MissionState {
                             }
                         }))
                     && (report.completed.is_some() == done)
-                    && (training || !game.world.just_studied())
+                    && (request == game.world.just_requested_training())
+                    && (training || private || !game.world.just_studied())
+                    && (!(private || request)
+                        || now.checked_sub(report.moves).is_some_and(|at| game
+                            .world
+                            .confirms_private_training(report.id, at, request)))
                     && (!training
                         || now
                             .checked_sub(report.moves)
