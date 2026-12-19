@@ -150,6 +150,7 @@ impl World<'_> {
     }
 
     fn environmental_damage(&mut self, kind: DamageType, n: u16) {
+        let n = n.saturating_sub(self.mutation_armor(kind));
         if self.hp == 0 || n == 0 || self.hazard_immune(kind) {
             return;
         }

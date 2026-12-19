@@ -417,7 +417,7 @@ impl<'a> World<'a> {
         let consumed = self.consume_requirements(recipes, &needs, 1)?;
         let start = self.elapsed_moves;
         self.noise(p, 72, start);
-        self.work(plan.duration_moves)?;
+        self.work(self.construction_time(plan.duration_moves))?;
         let completed = self.hp > 0 && self.work_site_clear(p);
         if completed {
             self.edit_site(p, cell);

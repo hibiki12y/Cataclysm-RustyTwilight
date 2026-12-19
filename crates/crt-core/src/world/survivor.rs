@@ -28,6 +28,9 @@ impl Survivor {
     }
 
     pub fn validate(&self, catalog: &Catalog) -> Result<()> {
+        self.validate_with_max(catalog.stamina_rules().maximum)
+    }
+    pub(super) fn validate_with_max(&self, maximum: u32) -> Result<()> {
         ensure!(
             (1..=20).contains(&self.strength),
             "strength must be in 1..=20"
@@ -37,7 +40,6 @@ impl Survivor {
             "dexterity must be in 1..=20"
         );
         ensure!(self.melee <= 10, "melee must be in 0..=10");
-        let maximum = catalog.stamina_rules().maximum;
         ensure!(self.stamina <= maximum, "stamina must be in 0..={maximum}");
         Ok(())
     }
@@ -149,7 +151,31 @@ impl World<'_> {
     }
 
     pub fn stamina_max(&self) -> u32 {
-        self.map.catalog().stamina_rules().maximum
+        self.survivor_stamina_rules().maximum
+    }
+
+    fn survivor_stamina_rules(&self) -> crate::StaminaRules {
+        let rules = self.map.catalog().stamina_rules();
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.selected_traits().next().is_some())
+        {
+            let multiplier: f32 = self
+                .selected_rpg_mutations()
+                .filter_map(|m| m.selection.max_stamina_modifier)
+                .product();
+            let extra: f32 = self
+                .selected_rpg_mutations()
+                .map(|m| m.selection.stamina_regen_modifier)
+                .sum();
+            return crate::StaminaRules {
+                maximum: ((rules.maximum as f32 * multiplier) as u32).max(rules.maximum / 10),
+                regen: (rules.regen as f32 * (multiplier + extra)) as u32,
+                ..rules
+            };
+        }
+        rules
     }
 
     pub fn attack_cost(&self) -> u32 {
@@ -244,7 +270,7 @@ impl World<'_> {
         let Some(mut s) = self.survivor else {
             return;
         };
-        let rules = self.map.catalog().stamina_rules();
+        let rules = self.survivor_stamina_rules();
         let burn = match result {
             Outcome::Hit | Outcome::Killed | Outcome::Missed => self.stamina_cost(),
             Outcome::Moved => s.loaded_move_burn(moves, rules, self.running, load),

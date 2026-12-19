@@ -69,6 +69,12 @@ pub struct Mutation {
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) perks: perks::Perks,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) rpg_label: Option<(String, String)>,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) selection: perks::Selected,
     #[serde(skip)]
     pub power: Option<MutationPower>,
     #[serde(skip)]
@@ -205,6 +211,13 @@ pub(super) fn resolve(
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;
+            if id.starts_with("RPG_TRAIT_") {
+                branch.selection = perks::Selected::read(&row)?;
+                branch.rpg_label = row["name"]
+                    .as_str()
+                    .zip(row["description"].as_str())
+                    .map(|(name, desc)| (name.to_owned(), desc.to_owned()));
+            }
         }
         branch.power = MutationPower::read(&row, enchantments)?;
         branch.limits = serde_json::from_value(row)?;

@@ -82,9 +82,12 @@ impl PartHealth {
 
     /// Medicine heals a broken limb without a splint at one quarter speed.
     pub fn healing_per_day_x100(&self, part: BodyPart, treatment: BandageTreatment) -> u32 {
+        self.dressing_rate(part, treatment, 0.25)
+    }
+    fn dressing_rate(&self, part: BodyPart, treatment: BandageTreatment, mending: f32) -> u32 {
         let rate = treatment.healing_per_day_x100(part, self.bandage_seconds);
         if self.fractured {
-            rate / 4
+            (rate as f64 * f64::from(mending)) as u32
         } else {
             rate
         }
@@ -337,7 +340,14 @@ impl Injuries {
 
     /// Process one elapsed second. A fatal infection also ends the encounter
     /// when the original wound was on an arm or leg.
-    fn tick(&mut self, turn: u64, rules: &InjuryRules, rolls: &mut Random, first_aid: bool) -> u16 {
+    fn tick(
+        &mut self,
+        turn: u64,
+        rules: &InjuryRules,
+        rolls: &mut Random,
+        first_aid: bool,
+        mending: f32,
+    ) -> u16 {
         let regen = turn % u64::from(REGEN_INTERVAL) == 0;
         if regen && self.pain > 0 {
             self.pain = self
@@ -367,7 +377,7 @@ impl Injuries {
             if state.bandaged {
                 let treatment = rules.treatment().expect("active dressing");
                 if regen {
-                    let rate = state.healing_per_day_x100(part, treatment);
+                    let rate = state.dressing_rate(part, treatment, mending);
                     let healing = rounded(
                         rolls,
                         u64::from(rate) * u64::from(REGEN_INTERVAL),
@@ -419,6 +429,17 @@ impl World<'_> {
         self.map.catalog().injury_rules().treatment()
     }
 
+    /// Current bandage healing rate, including recovery on a broken limb.
+    pub fn bandage_rate(&self, part: BodyPart) -> u32 {
+        match (self.injuries(), self.bandage_treatment()) {
+            (Some(wounds), Some(rule)) => {
+                wounds
+                    .part(part)
+                    .dressing_rate(part, rule, self.mending_rate())
+            }
+            _ => 0,
+        }
+    }
     pub fn treatment_healing(&self, part: BodyPart) -> u16 {
         match (self.injuries(), self.bandage_treatment()) {
             (Some(wounds), Some(rule)) => wounds.part(part).immediate(part, rule),
@@ -517,7 +538,7 @@ impl World<'_> {
     }
 
     pub(super) fn contact_bleed(&mut self, part: BodyPart, seconds: u16) {
-        if self.has_spell_effect("bio_weave") {
+        if self.prevents_bleeding() {
             return;
         }
         let wound = &mut self.injuries.as_mut().expect("combat injuries").parts[part.main_index()];
@@ -533,7 +554,7 @@ impl World<'_> {
         units: impl IntoIterator<Item = (DamageType, u16)>,
         bleed_flag: bool,
     ) {
-        let can_bleed = !self.has_spell_effect("bio_weave");
+        let can_bleed = !self.prevents_bleeding();
         let lost = self.injuries.as_mut().expect("enabled").hit(
             part,
             units,
@@ -622,10 +643,16 @@ impl World<'_> {
     }
 
     pub(super) fn heal_spell(&mut self, amount: u16) -> u16 {
-        let health = self.injuries.as_mut().expect("magic requires injuries");
+        self.heal_parts(amount, false)
+    }
+
+    /// Character::healall also reaches parts at zero HP. Spell healing
+    /// keeps its existing rule for limbs that still need a splint.
+    pub(super) fn heal_parts(&mut self, amount: u16, include_broken: bool) -> u16 {
+        let health = self.injuries.as_mut().expect("healing requires injuries");
         let mut gained = 0u16;
         for part in &mut health.parts {
-            if part.hp > 0 {
+            if include_broken || part.hp > 0 {
                 gained = gained.saturating_add(part.heal(amount));
             }
         }
@@ -771,6 +798,7 @@ impl World<'_> {
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
         let healing = self.mutation_healing();
+        let mending = self.mending_rate();
         #[cfg(feature = "lua")]
         let soul_end = self.lua_rpg().and_then(|r| r.damaged_soul_until);
         let Some(injuries) = &mut self.injuries else {
@@ -798,6 +826,7 @@ impl World<'_> {
                 rules,
                 &mut self.injury_rolls,
                 self.last_treated.is_some(),
+                mending,
             );
             if healing != 0.
                 && second % u64::from(REGEN_INTERVAL) == 0
@@ -816,7 +845,7 @@ impl World<'_> {
                             rules,
                             &mut self.injury_rolls,
                         ));
-                    } else if state.hp > 0 {
+                    } else if state.hp > 0 || (state.fractured && mending == 1.) {
                         state.heal(amount);
                     }
                 }

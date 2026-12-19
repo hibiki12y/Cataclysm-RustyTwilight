@@ -158,9 +158,7 @@ impl World<'_> {
             self.protect(part, &mut unit, hand, percent);
             self.implant_protect(part, &mut unit, percent);
             self.shell_protect(part, &mut unit, percent);
-            unit.mitigate(
-                u32::from(self.mutation_physical_armor(unit.kind)) * u32::from(percent) / 100,
-            );
+            unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
             unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);

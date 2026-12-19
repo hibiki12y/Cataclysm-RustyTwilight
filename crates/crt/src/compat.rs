@@ -363,6 +363,12 @@ pub fn activate(
                 .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgTraits)
             {
                 game.world.use_legacy_rpg_traits()?;
+            } else if game
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgTraitSelection)
+            {
+                game.world.use_legacy_rpg_trait_selection()?;
             }
             if selection.lua_training {
                 ensure!(

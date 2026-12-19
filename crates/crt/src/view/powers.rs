@@ -205,9 +205,73 @@ impl View {
         let help = match menu.page {
             #[cfg(feature = "lua")]
             Mutations if menu.device.is_some() => {
-                if let Ok((title, rows)) = menu.device.expect("checked").rows(w) {
+                if let Ok((title, rows, description)) =
+                    menu.device.expect("checked").preview(w, menu.index)
+                {
                     lines[1] = line(&title);
                     entries = rows;
+                    if title.starts_with("=== Select Trait (") {
+                        if let Some(r) = w.lua_rpg() {
+                            lines[1] = line(&format!(
+                                "{}  {}/{}",
+                                tr("특성 선택", "Select Trait"),
+                                r.selected_traits().count(),
+                                r.slots
+                            ));
+                        }
+                        if entries
+                            .get(menu.index)
+                            .is_some_and(|s| s.starts_with("✖ Reset Traits"))
+                        {
+                            details.push(
+                                tr(
+                                    "모든 특성 초기화 · 슬롯 유지",
+                                    "Reset all traits and keep slots",
+                                )
+                                .into(),
+                            );
+                            details.push(
+                                tr(
+                                    "영혼 손상 72시간 · 모든 능력치 -4, 속도 -25",
+                                    "Damaged soul for 72h, stats -4, speed -25",
+                                )
+                                .into(),
+                            );
+                        } else {
+                            let mut row = String::new();
+                            for word in description.split_whitespace() {
+                                if !row.is_empty()
+                                    && unicode_width::UnicodeWidthStr::width(row.as_str())
+                                        + 1
+                                        + unicode_width::UnicodeWidthStr::width(word)
+                                        > width
+                                {
+                                    details.push(std::mem::take(&mut row));
+                                }
+                                if !row.is_empty() {
+                                    row.push(' ');
+                                }
+                                row.push_str(word);
+                            }
+                            if !row.is_empty() {
+                                details.push(row);
+                            }
+                        }
+                    } else if title.starts_with("[System]") {
+                        if let Some(r) = w.lua_rpg() {
+                            for entry in &mut entries {
+                                if entry.starts_with("Assign Traits (") || entry == "Manage Traits"
+                                {
+                                    *entry = format!(
+                                        "{}  {}/{}",
+                                        tr("특성 관리", "Manage Traits"),
+                                        r.selected_traits().count(),
+                                        r.slots
+                                    );
+                                }
+                            }
+                        }
+                    }
                     if title == "=== Select Class ===" {
                         for entry in &mut entries {
                             if entry == "✖ Abandon class" {

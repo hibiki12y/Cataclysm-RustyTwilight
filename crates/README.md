@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.77.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.78.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1009,6 +1009,19 @@ cargo run --quiet --locked --features lua -- --load mage-v077.json --lua-mods rp
 
 [직업별 검사](crt-core/tests/lua_rpg/traits.rs)는 직업과 일반 변이의 합산, 수호자의 방어, 암살자의 감각, 학자의 독서 시간과 장인의 제작 속도를 비교합니다. 직업이 바뀌어도 이미 마친 공부와 제작 작업량은 보존됩니다. 장인의 기술 보정은 제작 화면에 표시되며, 현재 제작 경로에는 성공 판정 주사위가 없습니다.
 
+## 첫 특성을 선택하고 초기화하기
+
+처음에는 특성 한 개를 고를 수 있고 5레벨마다 한 칸이 더 열립니다. 아래 예제는 **0 U**에서 단말기를 열고 8번 `Efficient Metabolism`을 고릅니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods rpg_system --replay '0u1.2.8.' --save trait-v078.json
+cargo run --quiet --locked --features lua -- --load trait-v078.json --lua-mods rpg_system --replay '0u1.2.28.'
+```
+
+재개하면 28번으로 모든 특성을 초기화합니다. 빈 한 칸을 다시 쓸 수 있지만 72시간 동안 `damaged_soul`의 영향을 받습니다. 목록을 구경하거나 조건에 맞지 않는 항목을 고르면 시간이 지나지 않습니다.
+
+[특성 선택 검사](crt-core/tests/lua_rpg/selection.rs)는 원본 특성 27종과 선택할 때의 능력치·레벨·직업, 5분마다 적용하는 전력·건강·방사선 효과를 확인합니다. 열과 산 피해를 줄이는 특성은 피복과 별도로 적용됩니다. 침구의 수면 부족 완화와 특성에 따른 피로 회복도 구분합니다. 체온은 1분마다 보정하고 건강 보너스는 소수점 아래 두 자리까지 누적합니다. 손을 하나만 쓰는 무장 무술의 빈손 판정은 아직 구분하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1587,7 +1600,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.77.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.76.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.78.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.77.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

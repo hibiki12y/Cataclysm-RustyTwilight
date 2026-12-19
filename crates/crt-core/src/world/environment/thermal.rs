@@ -312,6 +312,15 @@ impl World<'_> {
         };
         let ambient = ambient + offset;
         let regulated = self.bionic_active("bio_climate");
+        // A legacy body-temperature unit is 2 mC. The lower adjustment
+        // always applies. Only use the rest to approach normal temperature.
+        #[cfg(feature = "lua")]
+        let offsets = self
+            .selected_rpg_mutations()
+            .map(|m| m.selection.bodytemp_modifiers)
+            .fold([0, 0], |[lo, hi], [a, b]| {
+                [lo + i32::from(a.min(b)) / 5, hi + i32::from(a.max(b)) / 5]
+            });
         let heat = i32::from(self.implant_heat() / 10).min(80);
         let e = self.environment.as_mut().expect("climate");
         let exp = &mut e.exposure;
@@ -348,6 +357,10 @@ impl World<'_> {
                 insulated
             };
             target += 20 * (local_heat + heat);
+            #[cfg(feature = "lua")]
+            {
+                target = 3700_i32.clamp(target + offsets[0], target + offsets[1]);
+            }
             if regulated {
                 target = target.clamp(3500, 3900);
             }

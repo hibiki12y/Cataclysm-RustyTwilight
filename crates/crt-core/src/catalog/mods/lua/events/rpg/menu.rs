@@ -57,6 +57,8 @@ impl List {
                         && (player.can_abandon
                             || !rows(player.class.as_deref(), player.extended).is_empty()))
                     || s.starts_with("Assign Stats (")
+                    || (!player.labels.is_empty()
+                        && (s.starts_with("Assign Traits (") || s == "Manage Traits"))
             });
             if player.class.is_some() {
                 options.sort_by_key(|(_, (s, _))| {
@@ -101,6 +103,32 @@ impl List {
                     .any(|(i, (_, (s, _)))| rank(s) != i)
             {
                 return Err(Error::runtime("invalid RPG class list"));
+            }
+        } else if title.starts_with("=== Select Trait (") && !player.labels.is_empty() {
+            // Lua pairs() does not promise a stable order. Resolve each label
+            // to a catalog id, then map the chosen row to its native index.
+            let count = player.labels.len();
+            let rank = |text: &str| {
+                if text.starts_with("✖ Reset Traits") {
+                    return count;
+                }
+                if text == "← Back" {
+                    return count + 1;
+                }
+                player
+                    .labels
+                    .values()
+                    .position(|(name, _)| text.contains(name))
+                    .unwrap_or(count + 2)
+            };
+            options.sort_by_key(|(_, (s, _))| rank(s));
+            if options.len() != count + 2
+                || options
+                    .iter()
+                    .enumerate()
+                    .any(|(n, (_, (s, _)))| rank(s) != n)
+            {
+                return Err(Error::runtime("invalid RPG trait menu"));
             }
         } else if !title.starts_with("=== Assign Stat Points (") || options.len() != 5 {
             return Err(Error::runtime("unsupported RPG menu"));
@@ -172,6 +200,9 @@ fn selection(
     } else {
         1
     };
+    if r.traits.is_some() && first == 2 + i32::from(r.points > 0) {
+        return r.select_trait(lua, world, i, player);
+    }
     if first == class_menu {
         let classes = rows(r.class.as_deref(), r.shared_kills.is_some());
         let can_abandon = player.can_abandon && r.class.is_some();
@@ -218,7 +249,7 @@ impl Session {
         choices: &[i32],
     ) -> anyhow::Result<Option<LuaMenu>> {
         ensure!(
-            choices.len() <= 2 && choices.iter().all(|&n| (1..=5).contains(&n)),
+            choices.len() <= 2 && choices.iter().all(|&n| (1..=64).contains(&n)),
             "invalid RPG choices"
         );
         let mut r = self.rpg.clone().context("missing RPG state")?;

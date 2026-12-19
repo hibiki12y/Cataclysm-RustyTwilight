@@ -9,6 +9,11 @@ impl Mutations {
             .active
             .iter()
             .map(|id| data.mutation(id).expect("known").modifiers);
+        self.modifiers = Self::combined_modifiers(traits);
+    }
+    fn combined_modifiers(
+        traits: impl Iterator<Item = MutationModifiers> + Clone,
+    ) -> MutationModifiers {
         let stat = |get: fn(MutationModifiers) -> StatModifier| {
             traits
                 .clone()
@@ -25,7 +30,7 @@ impl Mutations {
                 .fold((0_f32, 0_f32), |(lo, hi), n| (lo.min(n), hi.max(n)));
             lo + hi
         };
-        self.modifiers = MutationModifiers {
+        MutationModifiers {
             strength: stat(|m| m.strength),
             dexterity: stat(|m| m.dexterity),
             perception: stat(|m| m.perception),
@@ -46,12 +51,23 @@ impl Mutations {
             hp_adjustment: extreme(|m| f32::from(m.hp_adjustment)) as i16,
             healing_awake: extreme(|m| m.healing_awake),
             healing_resting: extreme(|m| m.healing_resting),
-        };
+        }
     }
 }
 
 impl World<'_> {
     pub fn mutation_modifiers(&self) -> MutationModifiers {
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.selected_traits().next().is_some())
+        {
+            let ordinary = self.mutations().filter(|_| self.mutation_progression());
+            let combined = ordinary
+                .chain(self.extra_class())
+                .chain(self.selected_rpg_mutations());
+            return Mutations::combined_modifiers(combined.map(|m| m.modifiers));
+        }
         let mods = self
             .mutations
             .as_ref()

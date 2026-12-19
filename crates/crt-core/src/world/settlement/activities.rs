@@ -16,11 +16,21 @@ pub struct BuildActivity {
     pub zone: String,
     pub worked: u32,
     pub total: u32,
+    /// Work completed in addition to paid time, in hundredths of a move.
+    #[serde(default, skip_serializing_if = "no_bonus")]
+    bonus: u64,
     started: u64,
+}
+fn no_bonus(n: &u64) -> bool {
+    *n == 0
 }
 impl BuildActivity {
     pub fn remaining(&self) -> u32 {
-        self.total.saturating_sub(self.worked)
+        self.remaining_at(100)
+    }
+    fn remaining_at(&self, rate: u32) -> u32 {
+        let left = u64::from(self.total.saturating_sub(self.worked)) * 100;
+        left.saturating_sub(self.bonus).div_ceil(u64::from(rate)) as u32
     }
 
     pub(in crate::world) fn validate(&self, w: &World<'_>) -> Result<()> {
@@ -36,7 +46,9 @@ impl BuildActivity {
                 && map.at(self.target).is_some()
                 && self.total == plan.duration_moves
                 && self.worked > 0
-                && self.worked < self.total
+                && self.remaining() > 0
+                && self.bonus
+                    <= u64::from(self.worked) * u64::from(w.maximum_construction_rate() - 100)
                 && self
                     .started
                     .checked_add(u64::from(self.worked))
@@ -48,6 +60,36 @@ impl BuildActivity {
 }
 
 impl World<'_> {
+    fn maximum_construction_rate(&self) -> u32 {
+        #[cfg(feature = "lua")]
+        if self.lua_rpg().is_some_and(|r| r.traits.is_some()) {
+            if let Some(mult) = self
+                .map
+                .catalog()
+                .mutation("RPG_TRAIT_MASTER_CRAFTSMAN")
+                .and_then(|m| m.selection.construction_speed_modifier)
+            {
+                return ((mult * 100.).round() as u32).max(100);
+            }
+        }
+        100
+    }
+    fn construction_rate(&self) -> u32 {
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.has_rpg_trait("RPG_TRAIT_MASTER_CRAFTSMAN"))
+        {
+            return self.maximum_construction_rate();
+        }
+        100
+    }
+    pub fn construction_time(&self, moves: u32) -> u32 {
+        (u64::from(moves) * 100).div_ceil(u64::from(self.construction_rate())) as u32
+    }
+    pub fn construction_remaining(&self, job: &BuildActivity) -> u32 {
+        job.remaining_at(self.construction_rate())
+    }
     pub fn current_build(&self) -> Option<&BuildActivity> {
         self.mobility.as_ref()?.job.as_ref()
     }
@@ -58,7 +100,7 @@ impl World<'_> {
 
     pub(super) fn building_time(&self, p: Point, id: &str, total: u32) -> Result<u32> {
         let Some(job) = self.current_build() else {
-            return Ok(total);
+            return Ok(self.construction_time(total));
         };
         ensure!(
             job.zone == self.active_zone()
@@ -68,7 +110,7 @@ impl World<'_> {
                 && job.total == total,
             "return to the same building site or cancel"
         );
-        Ok(job.remaining())
+        Ok(self.construction_remaining(job))
     }
 
     pub fn construct_for(
@@ -107,6 +149,7 @@ impl World<'_> {
             target: p,
             zone: self.active_zone().into(),
             worked: 0,
+            bonus: 0,
             total: plan.duration_moves,
             started: self.elapsed_moves,
         });
@@ -114,14 +157,17 @@ impl World<'_> {
         self.running = false;
         let start = self.elapsed_moves;
         self.noise(p, 72, start);
+        let rate = self.construction_rate();
         self.advance_activity(remaining.min(budget))?;
         let moves = (self.elapsed_moves - start) as u32;
         job.worked += moves;
-        if self.hp == 0 || job.worked < job.total || !self.work_site_clear(p) {
+        job.bonus += u64::from(rate - 100) * u64::from(moves);
+        if self.hp == 0 || job.remaining() > 0 || !self.work_site_clear(p) {
             if self.hp > 0 {
                 // A creature that reaches the plot on the last turn blocks the
                 // final placement. Keep the last movement point uncommitted.
                 job.worked = job.worked.min(job.total - 1);
+                job.bonus = job.bonus.min(u64::from(job.total - job.worked - 1) * 100);
                 self.mobility.as_mut().expect("enabled").job = (job.worked > 0).then_some(job);
             }
             return Ok(BuildReport {

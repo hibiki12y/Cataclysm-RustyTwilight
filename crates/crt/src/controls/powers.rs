@@ -156,6 +156,11 @@ impl DeviceMenu {
         Ok(&self.choices[..n])
     }
     pub fn rows(self, w: &World) -> Result<(String, Vec<String>)> {
+        let (title, options, _) = self.preview(w, 0)?;
+        Ok((title, options))
+    }
+
+    pub(crate) fn preview(self, w: &World, index: usize) -> Result<(String, Vec<String>, String)> {
         ensure!(w.has_lua_devices(), "Lua devices unavailable");
         let choices = self.answers()?;
         if let Some(id) = self.tool {
@@ -163,9 +168,16 @@ impl DeviceMenu {
                 .clone()
                 .lua_use_device(id, choices)?
                 .context("invalid saved Lua submenu")?;
+            let description = menu
+                .options
+                .values()
+                .nth(index)
+                .map(|(_, d)| d.clone())
+                .unwrap_or_default();
             return Ok((
                 menu.title,
                 menu.options.into_values().map(|(s, _)| s).collect(),
+                description,
             ));
         }
         ensure!(choices.is_empty(), "missing Lua device");
@@ -181,6 +193,7 @@ impl DeviceMenu {
                     label
                 })
                 .collect(),
+            String::new(),
         ))
     }
 }

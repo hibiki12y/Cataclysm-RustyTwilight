@@ -686,31 +686,39 @@ fn spell_effects_describe_cost_target_and_child() {
     replayed(initial, &s);
 }
 
+#[cfg(feature = "lua")]
+fn rpg_session() -> Session<'static> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+    static DATA: OnceLock<(Catalog, crt_core::MapLibrary)> = OnceLock::new();
+    let (data, maps) = DATA.get_or_init(|| {
+        crt_core::mods::ModIndex::discover(&root)
+            .unwrap()
+            .resolve_existing(&["rpg_system"])
+            .unwrap()
+            .load_with_start_maps()
+            .unwrap()
+    });
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    game.world
+        .enable_lua(&data.start_lua(&["rpg_system"]).unwrap())
+        .unwrap();
+    Session::new(game)
+}
+
 /// Replay the real mod through the same device control as a live session.
 /// The class warning must fit before confirmation, and the recovering
 /// character must be able to inspect the remaining time when reopening the menu.
 #[cfg(feature = "lua")]
 #[test]
 fn rpg_abandonment_warns_before_charging_and_shows_the_effect_clock() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
-    let (data, maps) = crt_core::mods::ModIndex::discover(&root)
-        .unwrap()
-        .resolve_existing(&["rpg_system"])
-        .unwrap()
-        .load_with_start_maps()
-        .unwrap();
-    let mut game = Start {
-        campaign: true,
-        seed: Some(42),
-        survivor: Some(Survivor::new(&data)),
-        ..Default::default()
-    }
-    .build(&data, Some(&maps))
-    .unwrap();
-    game.world
-        .enable_lua(&data.start_lua(&["rpg_system"]).unwrap())
-        .unwrap();
-    let mut s = Session::new(game);
+    let mut s = rpg_session();
     s.replay("0u1.1.1.0u1.1.3").unwrap();
     let before = s.mission.world.elapsed_moves();
     assert_eq!(s.mission.world.damaged_soul_remaining(), 0);
@@ -734,4 +742,42 @@ fn rpg_abandonment_warns_before_charging_and_shows_the_effect_clock() {
             "{screen}"
         );
     });
+}
+
+/// Open the shipped 29-row menu with replay keys, preview its description
+/// and the three-day reset warning in both languages before committing.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_traits_show_the_highlighted_description_and_the_reset_price() {
+    let mut s = rpg_session();
+    s.replay("0u1.2.8").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("특성 선택  0/1", "Select Trait  0/1")),
+            "{screen}"
+        );
+        assert!(
+            screen
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("40% less food"),
+            "{screen}"
+        );
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay(".0u1.2.28").unwrap();
+    assert_eq!(s.mission.world.damaged_soul_remaining(), 0);
+    screens(&s, |lang, screen| {
+        for text in [
+            lang.text("특성 선택  1/1", "Select Trait  1/1"),
+            lang.text("슬롯 유지", "keep slots"),
+            lang.text("72시간", "72h"),
+            lang.text("0 취소", "0 cancel"),
+        ] {
+            assert!(screen.contains(text), "{text} in {screen}");
+        }
+    });
+    s.key('.').unwrap();
+    assert!(s.mission.world.damaged_soul_remaining() > 0);
 }

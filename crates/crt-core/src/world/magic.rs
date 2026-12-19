@@ -698,7 +698,7 @@ impl<'a> World<'a> {
                     };
                     self.protect(BodyPart::Torso, &mut unit, None, 100);
                     self.implant_protect(BodyPart::Torso, &mut unit, 100);
-                    unit.mitigate(u32::from(self.mutation_physical_armor(unit.kind)));
+                    unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
                     self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
                     result.self_damage = self.damage_taken;
                 }

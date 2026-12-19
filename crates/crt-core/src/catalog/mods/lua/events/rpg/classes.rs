@@ -70,6 +70,16 @@ impl RpgProgress {
             }
             Some(base)
         };
+        self.requirements_met(lua, world, id, base)
+    }
+
+    pub(super) fn requirements_met(
+        &self,
+        lua: &Lua,
+        world: &World,
+        id: &str,
+        base: Option<&str>,
+    ) -> Result<bool> {
         let row = definition(lua, id)?;
         let req: Table = checked(row.raw_get("requirements"))?;
         if self.level < checked(req.raw_get::<_, Option<u8>>("level"))?.unwrap_or(0) {

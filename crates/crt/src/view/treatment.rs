@@ -224,7 +224,7 @@ impl View {
                 .or_else(|| injuries.parts().find(|(_, state)| state.bandaged));
             if let Some((part, state)) = active {
                 let left = state.bandage_seconds;
-                let rate = state.healing_per_day_x100(part, treatment);
+                let rate = world.bandage_rate(part);
                 lines.push(self.paint(
                     MINT,
                     line(&format!(

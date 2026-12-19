@@ -389,6 +389,11 @@ impl<'a> World<'a> {
         );
         #[cfg(feature = "lua")]
         next.restore_lua_session(s.lua_storage.as_ref())?;
+        ensure!(
+            next.survivor
+                .map_or(true, |s| s.stamina <= next.stamina_max()),
+            "invalid saved stamina"
+        );
         next.validate_mana()?;
         *self = next;
         Ok(())
@@ -411,7 +416,8 @@ impl<'a> World<'a> {
             "saved simulation rules do not match"
         );
         if let Some(profile) = s.survivor {
-            profile.validate(data)?;
+            // The active trait set is validated after the Lua session loads.
+            profile.validate_with_max(u32::MAX)?;
             let mut original = self.survivor.context("missing original survivor")?;
             if let Some(learned) = &s.training {
                 learned.validate(self.training.as_ref().context("training disabled")?)?;

@@ -152,37 +152,39 @@ impl World<'_> {
         }
         let maximum = self.stamina_max();
         let seed = self.civilian_seed();
-        if let Some(session) = &mut self.lua_session {
-            if let Some(needs) = self
-                .needs
-                .as_mut()
-                .filter(|n| n.thirst >= 40 && n.death.is_none())
-            {
-                for tick in start / PERIOD + 1..=self.elapsed_moves / PERIOD {
-                    if needs.thirst < 40 {
-                        break;
-                    }
-                    match session.rpg_thirst(needs.thirst, seed, tick) {
-                        Ok(Some(delta)) => needs.thirst += delta,
-                        Ok(None) => break,
-                        Err(e) => {
-                            session.report_error(e);
-                            break;
-                        }
-                    }
+        let Some(mut session) = self.lua_session.take() else {
+            return;
+        };
+        for tick in start / PERIOD + 1..=self.elapsed_moves / PERIOD {
+            let thirst = self.needs.as_ref().map_or(0, |n| n.thirst);
+            let changes = match session.rpg_tick(thirst, seed, tick) {
+                Ok(Some(changes)) => changes,
+                Ok(None) => break,
+                Err(e) => {
+                    session.report_error(e);
+                    break;
+                }
+            };
+            if let Some(s) = &mut self.survivor {
+                s.stamina = s.stamina.saturating_add(changes.stamina).min(maximum);
+            }
+            if let Some(n) = self.needs.as_mut().filter(|n| n.death.is_none()) {
+                n.thirst += changes.relief;
+                if changes.health > 0 && n.health < 100 {
+                    let r = session.rpg.as_mut().expect("RPG timer");
+                    let total = r.health_fraction + changes.health;
+                    n.health += i32::from(total / 100);
+                    r.health_fraction = if n.health >= 100 { 0 } else { total % 100 };
                 }
             }
-            match session.rpg_stamina() {
-                Ok(0) => (),
-                Ok(gain) => {
-                    if let Some(s) = &mut self.survivor {
-                        s.stamina = (u64::from(s.stamina) + u64::from(gain) * ticks)
-                            .min(u64::from(maximum)) as u32;
-                    }
-                }
-                Err(e) => session.report_error(e),
+            if changes.power_j > 0 {
+                self.change_implant_power(i64::from(changes.power_j));
+            }
+            if changes.radiation > 0 {
+                self.rpg_reduce_radiation(changes.radiation);
             }
         }
+        self.lua_session = Some(session);
     }
 }
 
@@ -196,6 +198,7 @@ impl World<'_> {
         if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
             r.shared_kills = None;
             r.trait_rules = None;
+            r.traits = None;
         }
         Ok(())
     }
@@ -208,6 +211,20 @@ impl World<'_> {
         );
         if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
             r.trait_rules = None;
+            r.traits = None;
+        }
+        Ok(())
+    }
+
+    /// The first class mutation rules had no selectable RPG traits.
+    pub fn use_legacy_rpg_trait_selection(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0,
+            "RPG rules require an unmodified start"
+        );
+        if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
+            r.traits = None;
+            r.trait_rules = Some(self.map.catalog().rpg_trait_rules()?);
         }
         Ok(())
     }
@@ -245,7 +262,10 @@ impl World<'_> {
         let mut session = self.lua_session.take().expect("RPG enabled");
         match session.rpg_kill(self, hp, killer) {
             Ok(changes) => {
-                for (id, progress) in changes {
+                if changes.heal > 0 && self.injuries.is_some() && self.hp > 0 {
+                    self.heal_parts(changes.heal, true);
+                }
+                for (id, progress) in changes.party {
                     self.npc_mut(id).rpg = Some(progress);
                 }
             }

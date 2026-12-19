@@ -297,3 +297,8 @@
   both slots. A panic also produces stderr and a nonzero exit code.
 - When extending the BN world report, restore a pre-feature save and
   compare the set of keys, including counts that would default to zero.
+- Check RPG protection in both climate models. Detailed field contact
+  rolls per body part. Compare a single torso hit with the same seed and
+  time, and verify the absorbed amount after reloading the selected trait.
+- Combine a deployed sleeping mat and Tireless Worker on the same save.
+  Compare fatigue separately from sleep deprivation after five minutes.

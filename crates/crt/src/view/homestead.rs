@@ -99,7 +99,7 @@ impl View {
                     &format!(
                         "{}   {}s   {}",
                         lang.text("|> 건설 계속", "|> resume build"),
-                        seconds(u64::from(job.remaining())),
+                        seconds(u64::from(game.world.construction_remaining(job))),
                         job.blueprint
                     ),
                     width,
@@ -192,7 +192,7 @@ impl View {
                         "{prompt}   {},{}   {}s",
                         job.origin.x,
                         job.origin.y,
-                        seconds(u64::from(job.remaining()))
+                        seconds(u64::from(world.construction_remaining(job)))
                     )),
                 )
             } else {
@@ -276,7 +276,7 @@ impl View {
                     .expect("construction output");
                 lines.push(line(&format!(
                     "{}s  →  {result}",
-                    seconds(u64::from(plan.duration_moves))
+                    seconds(u64::from(world.construction_time(plan.duration_moves)))
                 )));
                 let recipes = game.recipes().expect("settlement recipes");
                 let skills = &game.training().expect("construction skills").skills;

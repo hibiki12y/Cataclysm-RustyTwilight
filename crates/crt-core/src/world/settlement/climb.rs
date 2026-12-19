@@ -147,6 +147,13 @@ impl World<'_> {
         let burden = (enc(BodyPart::LegL) + enc(BodyPart::LegR)) * 0.5 + enc(BodyPart::Torso);
         let skill = f64::from(dex) * 0.5 + f64::from(self.skill("dodge")) - burden / 10.;
         let mut modifier = (1. - 0.04 * skill).clamp(0., 1.);
+        #[cfg(feature = "lua")]
+        for factor in self
+            .selected_rpg_mutations()
+            .filter_map(|m| m.selection.falling_damage_multiplier)
+        {
+            modifier *= f64::from(factor);
+        }
         let rolls = &mut self
             .settlement
             .as_mut()

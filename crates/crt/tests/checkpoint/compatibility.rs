@@ -1704,6 +1704,79 @@ fn rpg_mage_uses_the_same_mana_rules_across_processes() {
     assert_eq!(restored["lua_rpg"], abandoned["lua_rpg"]);
 }
 
+/// Save with the trait list open, select a row in another process and
+/// reset it through a two-digit choice. Restore requires the same mod grant.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_trait_selection_is_stable_across_restarts() {
+    let crt = Sandbox::new("");
+    let id = "rpg_system";
+    let initial = crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.2.",
+        "--save",
+        SAVE,
+    ]);
+    let menu = &initial["powers_menu"];
+    assert_eq!(menu["title"], "=== Select Trait (0/1) ===");
+    assert_eq!(menu["options"].as_array().unwrap().len(), 29);
+    assert!(menu["options"][7]
+        .as_str()
+        .unwrap()
+        .contains("Efficient Metabolism"));
+    let restored = crt.replay(&["--load", SAVE, "--lua-mods", id, "--replay", ""]);
+    assert_eq!(restored["powers_menu"], *menu);
+    let chosen = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "8.",
+        "--save",
+        "trait.json",
+    ]);
+    assert_eq!(
+        chosen["lua_rpg"]["traits"][0]["id"],
+        "RPG_TRAIT_EFFICIENT_METABOLISM"
+    );
+    let reopened = crt.replay(&[
+        "--load",
+        "trait.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.2.",
+    ]);
+    assert!(reopened["powers_menu"]["options"][7]
+        .as_str()
+        .unwrap()
+        .contains("(Owned)"));
+    let reset = crt.replay(&[
+        "--load",
+        "trait.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.2.28.",
+        "--save",
+        "reset.json",
+    ]);
+    assert_eq!(reset["lua_rpg"]["traits"], json!([]));
+    assert_eq!(reset["lua_rpg"]["slots"], 1);
+    assert_eq!(
+        reset["lua_rpg"]["damaged_soul_until"].as_u64().unwrap(),
+        chosen["elapsed_moves"].as_u64().unwrap() + 25_920_000
+    );
+    let restored = crt.replay(&["--load", "reset.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(restored["lua_rpg"], reset["lua_rpg"]);
+    crt.reject(&["--load", "reset.json", "--replay", ""]);
+}
+
 /// A v0.46 BN neighborhood predates map traps. Do not publish a count
 /// for a field the original import did not read, even after resaving.
 #[test]

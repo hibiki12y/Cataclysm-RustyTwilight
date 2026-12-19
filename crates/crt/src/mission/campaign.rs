@@ -91,8 +91,9 @@ pub enum CampaignRules {
     MartialSelection,
     HazardFields,
     TrapEffects,
-    #[default]
     RpgTraits,
+    #[default]
+    RpgTraitSelection,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

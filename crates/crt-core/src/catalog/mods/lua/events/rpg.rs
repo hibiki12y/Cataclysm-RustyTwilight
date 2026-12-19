@@ -4,6 +4,7 @@ mod bindings;
 mod classes;
 mod menu;
 mod party;
+mod traits;
 use super::{checked, devices::messages, dispatch, LuaMenu, Program, Session};
 use crate::World;
 use anyhow::{ensure, Context, Result};
@@ -77,6 +78,11 @@ pub struct RpgProgress {
     /// Older saves never applied the additional class mutation properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trait_rules: Option<u64>,
+    /// None belongs to campaigns that predate the trait menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) traits: Option<Vec<traits::Selection>>,
+    #[serde(default, skip_serializing_if = "traits::no_fraction")]
+    pub(crate) health_fraction: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged_soul_until: Option<u64>,
     pub level: u8,
@@ -136,6 +142,7 @@ impl RpgProgress {
         if let Some(id) = self.class.as_deref() {
             ensure!(self.eligible(lua, world, id)?, "invalid RPG class");
         }
+        self.validate_traits(lua, world)?;
         self.validate_party(world)
     }
     fn fields(&self) -> BTreeMap<String, String> {
@@ -145,7 +152,10 @@ impl RpgProgress {
             ("rpg_stat_points".into(), self.points.to_string()),
             ("rpg_max_traits".into(), self.slots.to_string()),
             ("rpg_level_scaling".into(), "100".into()),
-            ("rpg_num_traits".into(), "0".into()),
+            (
+                "rpg_num_traits".into(),
+                self.selected_traits().count().to_string(),
+            ),
             ("rpg_xp_to_next_level".into(), self.next().to_string()),
         ]);
         for (id, n) in STATS.into_iter().zip(self.assigned) {
@@ -155,7 +165,10 @@ impl RpgProgress {
     }
     fn check_projection(&self, user: &bindings::Player) -> Result<()> {
         ensure!(
-            user.class == self.class && user.values.len() == 11,
+            user.class == self.class
+                && user.values.len() == 11
+                && user.traits.len() == self.selected_traits().count()
+                && self.selected_traits().all(|id| user.traits.contains(id)),
             "unexpected RPG player changes"
         );
         for (name, expected) in self.fields() {
@@ -230,7 +243,8 @@ impl Session {
                 interface: id,
                 slots: 1,
                 shared_kills: Some(0),
-                trait_rules: Some(world.map().catalog().rpg_trait_rules()?),
+                trait_rules: Some(world.map().catalog().rpg_selection_rules()?),
+                traits: Some(Vec::new()),
                 ..Default::default()
             }
         } else {
@@ -247,7 +261,8 @@ impl Session {
         if let Some(old) = self.rpg.as_ref() {
             ensure!(
                 old.shared_kills.is_some() == r.shared_kills.is_some()
-                    && old.trait_rules == r.trait_rules,
+                    && old.trait_rules == r.trait_rules
+                    && old.traits.is_some() == r.traits.is_some(),
                 "RPG rules changed"
             );
         }
@@ -272,16 +287,23 @@ impl Session {
         self.finish_rpg(&lua, r)?;
         Ok(grant)
     }
-    /// Supply one deterministic sample to the approved ranger timer only.
-    /// The normal Lua sandbox still has neither random nor randomseed.
-    pub(crate) fn rpg_thirst(&self, thirst: i32, seed: u64, tick: u64) -> Result<Option<i32>> {
-        let Some(r) = self
-            .rpg
-            .as_ref()
-            .filter(|r| r.class.as_deref() == Some("RPG_RANGER"))
-        else {
+    /// Execute the original timer once per boundary, including when a
+    /// ranger has selected several periodic traits at the same time.
+    pub(crate) fn rpg_tick(&self, thirst: i32, seed: u64, tick: u64) -> Result<Option<Periodic>> {
+        let Some(r) = self.rpg.as_ref().filter(|r| r.level > 0) else {
             return Ok(None);
         };
+        let warrior = matches!(
+            r.class.as_deref(),
+            Some("RPG_WARRIOR" | "RPG_BERSERKER" | "RPG_GUARDIAN")
+        );
+        let ranger = thirst >= 40 && r.class.as_deref() == Some("RPG_RANGER");
+        let power = r.has_rpg_trait("RPG_TRAIT_BIONIC_SYMBIOTE");
+        let health = r.has_rpg_trait("RPG_TRAIT_VITAL_ESSENCE");
+        let blood = r.has_rpg_trait("RPG_TRAIT_RADIOACTIVE_BLOOD");
+        if !(warrior || ranger || power || health || blood) {
+            return Ok(None);
+        }
         let lua = self.rpg_vm(r, None, false, true)?;
         let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
         checked(avatar.borrow_mut::<bindings::Player>())?.thirst = thirst;
@@ -293,37 +315,33 @@ impl Session {
         checked(timer.call::<_, ()>(()))?;
         let who = checked(avatar.borrow::<bindings::Player>())?;
         r.check_projection(&who)?;
-        let expected = if thirst >= 40 && random > 0.75 {
+        let relief = if ranger && random > 0.75 {
             (-0.05 * f64::from(r.level) * 4.).floor() as i32
         } else {
             0
         };
         ensure!(
-            who.relief == expected && who.stamina == 0,
-            "unexpected ranger timer change"
+            who.relief == relief
+                && who.stamina == u32::from(warrior) * 150 * u32::from(r.level)
+                && who.power_j == u32::from(power) * 2000 * u32::from(r.level)
+                && who.radiation == u16::from(blood) * u16::from(r.level).div_ceil(2)
+                && who.health == u8::from(health) * 2 * r.level
+                && who.heal == 0,
+            "unexpected periodic RPG changes"
         );
-        Ok(Some(who.relief))
+        Ok(Some(Periodic {
+            relief: who.relief,
+            stamina: who.stamina,
+            power_j: who.power_j,
+            radiation: who.radiation,
+            health: who.health,
+        }))
     }
-    pub(crate) fn rpg_stamina(&self) -> Result<u32> {
-        let Some(r) = self.rpg.as_ref().filter(|r| {
-            r.level > 0
-                && matches!(
-                    r.class.as_deref(),
-                    Some("RPG_WARRIOR" | "RPG_BERSERKER" | "RPG_GUARDIAN")
-                )
-        }) else {
-            return Ok(0);
-        };
-        let lua = self.rpg_vm(r, None, false, true)?;
-        let timer: Function = checked(lua.named_registry_value("crt.rpg.timer"))?;
-        checked(timer.call::<_, ()>(()))?;
-        let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
-        let who = checked(avatar.borrow::<bindings::Player>())?;
-        r.check_projection(&who)?;
-        ensure!(
-            who.stamina == 150 * u32::from(r.level),
-            "unexpected periodic stamina"
-        );
-        Ok(who.stamina)
-    }
+}
+pub(crate) struct Periodic {
+    pub(crate) relief: i32,
+    pub(crate) stamina: u32,
+    pub(crate) power_j: u32,
+    pub(crate) radiation: u16,
+    pub(crate) health: u8,
 }

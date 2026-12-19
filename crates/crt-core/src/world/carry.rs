@@ -180,6 +180,13 @@ impl World<'_> {
                 .storage_ml
                 .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
         }
+        #[cfg(feature = "lua")]
+        for modifier in self
+            .selected_rpg_mutations()
+            .filter_map(|m| m.selection.packmule_modifier)
+        {
+            load.storage_ml = (load.storage_ml as f64 * f64::from(modifier)) as u64;
+        }
         for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
             if dropped == Some(first) {
                 continue;

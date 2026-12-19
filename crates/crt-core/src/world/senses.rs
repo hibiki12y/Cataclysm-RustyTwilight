@@ -486,10 +486,20 @@ impl World<'_> {
             })
     }
 
+    fn scaled_scent(&self, raw: u8) -> u8 {
+        #[cfg(feature = "lua")]
+        if let Some(modifier) = self
+            .selected_rpg_mutations()
+            .find_map(|m| m.selection.scent_modifier)
+        {
+            return (f32::from(raw) * modifier) as u8;
+        }
+        raw
+    }
     pub fn scent_at(&self, p: Point) -> u8 {
         self.senses
             .as_ref()
-            .map_or(0, |s| s.smell(p, self.elapsed_moves))
+            .map_or(0, |s| self.scaled_scent(s.smell(p, self.elapsed_moves)))
     }
 
     /// Introduce a noise at its true source. Hearing monsters investigate
@@ -775,16 +785,16 @@ impl World<'_> {
             }
         }
         if has("SMELLS") {
-            let here = s.smell(pos, now);
+            let smell = |p| self.scaled_scent(s.smell(p, now));
+            let here = smell(pos);
             if here >= if has("KEENNOSE") { 1 } else { 10 } {
                 return Direction::ALL
                     .into_iter()
                     .filter_map(|dir| pos.neighbor(dir))
                     .filter(|p| {
-                        s.smell(*p, now) > here
-                            && self.map.at(*p).is_some_and(|c| c.move_cost().is_some())
+                        smell(*p) > here && self.map.at(*p).is_some_and(|c| c.move_cost().is_some())
                     })
-                    .max_by_key(|p| s.smell(*p, now));
+                    .max_by_key(|p| smell(*p));
             }
         }
         None

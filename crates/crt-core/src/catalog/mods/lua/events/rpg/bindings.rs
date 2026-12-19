@@ -7,24 +7,77 @@ use super::{
 use mlua::{
     AnyUserData, ChunkMode, Error, Function, Lua, Result, Table, UserData, UserDataMethods, Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone)]
 struct Key(String);
 impl UserData for Key {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
         m.add_method("str", |_, k, ()| Ok(k.0.clone()));
         m.add_method("obj", |_, k, ()| Ok(k.clone()));
-        m.add_method("name", |_, k, ()| {
+        m.add_method("name", |lua, k, ()| {
+            if k.0.starts_with("RPG_TRAIT_") {
+                return trait_label(lua, &k.0).map(|(name, _)| name);
+            }
             CLASSES
                 .iter()
                 .chain(&PRESTIGE)
                 .find(|(id, _, _)| *id == k.0)
-                .map(|(_, name, _)| *name)
+                .map(|(_, name, _)| name.to_string())
                 .ok_or_else(|| Error::runtime("unsupported RPG class"))
         });
-        m.add_method("desc", |_, _, ()| Ok(""));
+        m.add_method("desc", |lua, k, ()| {
+            if k.0.starts_with("RPG_TRAIT_") {
+                return trait_label(lua, &k.0).map(|(_, desc)| desc);
+            }
+            Ok(String::new())
+        });
     }
 }
+fn trait_label(lua: &Lua, id: &str) -> Result<(String, String)> {
+    let avatar: AnyUserData = lua.named_registry_value("crt.avatar")?;
+    let user = avatar.borrow::<Player>()?;
+    user.labels
+        .get(id)
+        .cloned()
+        .ok_or_else(|| Error::runtime("unknown RPG trait"))
+}
+
+fn labels(
+    lua: &Lua,
+    world: Option<&World>,
+    r: &RpgProgress,
+) -> Result<BTreeMap<String, (String, String)>> {
+    let mut labels = BTreeMap::new();
+    let Some(world) = world.filter(|_| r.traits.is_some()) else {
+        return Ok(labels);
+    };
+    let defs: Table = lua.named_registry_value("crt.rpg.defs")?;
+    for pair in defs.pairs::<String, Table>() {
+        let (id, row) = pair?;
+        if row.raw_get::<_, String>("type")? != "trait" {
+            continue;
+        }
+        let (name, desc) = world
+            .map()
+            .catalog()
+            .mutation(&id)
+            .and_then(|m| m.rpg_label.as_ref())
+            .ok_or_else(|| Error::runtime("missing RPG trait definition"))?;
+        if row.raw_get::<_, String>("id")? != id
+            || !name.starts_with('[')
+            || !name.ends_with(']')
+            || desc.is_empty()
+        {
+            return Err(Error::runtime("invalid RPG trait label"));
+        }
+        labels.insert(id, (name.clone(), desc.clone()));
+    }
+    if !(1..=62).contains(&labels.len()) {
+        return Err(Error::runtime("invalid RPG trait list"));
+    }
+    Ok(labels)
+}
+
 pub(super) fn install(lua: &Lua, p: &Program) -> Result<()> {
     let g = lua.globals();
     let api: Table = g.raw_get("gapi")?;
@@ -80,6 +133,17 @@ pub(super) fn install(lua: &Lua, p: &Program) -> Result<()> {
         })?,
     )?;
     g.raw_set("TimeDuration", duration)?;
+    let energy = lua.create_table()?;
+    energy.raw_set(
+        "from_joule",
+        lua.create_function(|_, n: u32| {
+            if n > 80_000 {
+                return Err(Error::runtime("invalid RPG energy"));
+            }
+            Ok(n)
+        })?,
+    )?;
+    g.raw_set("Energy", energy)?;
     api.raw_set(
         "add_on_every_x_hook",
         lua.create_function(|lua, (n, f): (i32, Function)| {
@@ -169,9 +233,16 @@ impl UserData for Victim {
 pub(super) struct Player {
     pub(super) values: BTreeMap<String, String>,
     pub(super) class: Option<String>,
+    pub(super) labels: BTreeMap<String, (String, String)>,
+    pub(super) traits: BTreeSet<String>,
+    pub(super) removed_traits: BTreeSet<String>,
     pub(super) bonus: [u8; 5],
     pub(super) grant: bool,
     pub(super) stamina: u32,
+    pub(super) power_j: u32,
+    pub(super) radiation: u16,
+    pub(super) health: u8,
+    pub(super) heal: u16,
     pub(super) extended: bool,
     pub(super) can_abandon: bool,
     pub(super) abandoned: bool,
@@ -240,11 +311,17 @@ impl UserData for Player {
             Ok(())
         });
         m.add_method("has_trait", |_, p, key: AnyUserData| {
-            Ok(p.class.as_ref() == Some(&key.borrow::<Key>()?.0))
+            let id = &key.borrow::<Key>()?.0;
+            Ok(p.class.as_ref() == Some(id) || p.traits.contains(id))
         });
         m.add_method_mut(
             "remove_mutation",
             |_, p, (key, force): (AnyUserData, bool)| {
+                let id = &key.borrow::<Key>()?.0;
+                if p.id == 0 && force && p.labels.contains_key(id) && p.traits.remove(id) {
+                    p.removed_traits.insert(id.clone());
+                    return Ok(());
+                }
                 if !p.extended
                     || p.id != 0
                     || !force
@@ -260,8 +337,8 @@ impl UserData for Player {
         m.add_method_mut("add_effect", |_, p, (id, seconds): (AnyUserData, u32)| {
             if !p.can_abandon
                 || p.abandoned
-                || p.class.is_some()
-                || p.removed.is_none()
+                || !((p.class.is_none() && p.removed.is_some())
+                    || (p.traits.is_empty() && !p.removed_traits.is_empty()))
                 || id.borrow::<Key>()?.0 != "damaged_soul"
                 || seconds != super::SOUL_SECONDS
             {
@@ -273,6 +350,9 @@ impl UserData for Player {
         });
         m.add_method_mut("set_mutation", |_, p, key: AnyUserData| {
             let id = &key.borrow::<Key>()?.0;
+            if p.id == 0 && p.labels.contains_key(id) && p.traits.insert(id.clone()) {
+                return Ok(());
+            }
             if p.id != 0
                 || p.class.is_some()
                 || !rows(p.removed.as_deref(), p.extended)
@@ -307,6 +387,34 @@ impl UserData for Player {
                 Ok(())
             });
         }
+        m.add_method_mut("mod_power_level", |_, p, n: u32| {
+            if p.id != 0 || p.power_j != 0 || n > 80_000 {
+                return Err(Error::runtime("invalid RPG charge"));
+            }
+            p.power_j = n;
+            Ok(())
+        });
+        m.add_method_mut("mod_rad", |_, p, n: i32| {
+            if p.id != 0 || p.radiation != 0 || !(-20..=-1).contains(&n) {
+                return Err(Error::runtime("invalid radiation change"));
+            }
+            p.radiation = (-n) as u16;
+            Ok(())
+        });
+        m.add_method_mut("mod_healthy_mod", |_, p, (n, cap): (f64, i32)| {
+            if p.id != 0 || p.health != 0 || cap != 100 || !(0.0..=0.8).contains(&n) {
+                return Err(Error::runtime("invalid health change"));
+            }
+            p.health = (100. * n).round() as u8;
+            Ok(())
+        });
+        m.add_method_mut("healall", |_, p, n: u16| {
+            if p.id != 0 || p.heal != 0 || n == 0 || !p.traits.contains("RPG_TRAIT_VAMPIRIC") {
+                return Err(Error::runtime("invalid heal on kill"));
+            }
+            p.heal = n;
+            Ok(())
+        });
         m.add_method_mut("mod_stamina", |_, p, n: u32| {
             if p.stamina != 0 || n > 6000 {
                 return Err(Error::runtime("invalid stamina bonus"));
@@ -330,6 +438,9 @@ pub(super) fn avatar(
         Player {
             values: if new { BTreeMap::new() } else { r.fields() },
             class: r.class.clone(),
+            labels: labels(lua, world, r)?,
+            traits: r.selected_traits().map(str::to_owned).collect(),
+            removed_traits: Default::default(),
             bonus: r.bonus,
             base: r.base,
             skills: world
@@ -339,6 +450,10 @@ pub(super) fn avatar(
             grant: false,
             has,
             stamina: 0,
+            power_j: 0,
+            radiation: 0,
+            health: 0,
+            heal: 0,
             extended: r.shared_kills.is_some(),
             can_abandon: r.shared_kills.is_some()
                 && world.is_some_and(|w| w.map().catalog().damaged_soul),
@@ -384,9 +499,16 @@ pub(super) fn project_npc<'a>(
         has,
         values: r.fields(),
         class: None,
+        labels: Default::default(),
+        traits: Default::default(),
+        removed_traits: Default::default(),
         bonus: [0; 5],
         grant: false,
         stamina: 0,
+        power_j: 0,
+        radiation: 0,
+        health: 0,
+        heal: 0,
         extended: true,
         can_abandon: false,
         abandoned: false,

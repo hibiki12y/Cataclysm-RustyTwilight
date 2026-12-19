@@ -47,6 +47,7 @@ struct Weapon<'a> {
     bash: u16,
     edge: DamageType,
     cutting: u16,
+    piercing: u16,
     unarmed: bool,
     empty: bool,
 }
@@ -148,6 +149,8 @@ impl Weapon<'_> {
                 profile.amount(edge, self.level)
             } else if edge == self.edge {
                 self.cutting
+            } else if edge == DamageType::Stab {
+                self.piercing
             } else {
                 0
             };
@@ -193,12 +196,43 @@ impl Weapon<'_> {
 }
 
 impl<'a> World<'a> {
+    fn unarmed_damage(&self) -> [u16; 3] {
+        #[cfg(feature = "lua")]
+        if self
+            .selected_rpg_mutations()
+            .any(|m| m.selection.bash_dmg_bonus > 0)
+        {
+            let hands = if self.gloves_instance().is_some() {
+                0
+            } else if self.shield_instance().is_some() {
+                1
+            } else {
+                2
+            };
+            let cut = self
+                .mutations()
+                .map(|m| m.modifiers.cut_dmg_bonus)
+                .max()
+                .unwrap_or(0);
+            return self
+                .selected_rpg_mutations()
+                .fold([0, cut, 0], |[bash, cut, stab], m| {
+                    [
+                        bash.saturating_add(m.selection.bash_dmg_bonus.saturating_mul(hands)),
+                        cut.saturating_add(m.modifiers.cut_dmg_bonus.saturating_mul(hands)),
+                        stab.saturating_add(m.selection.pierce_dmg_bonus.saturating_mul(hands)),
+                    ]
+                });
+        }
+        [0, self.mutation_modifiers().cut_dmg_bonus, 0]
+    }
     fn melee_weapon(
         &self,
         weapon: Option<Item>,
         profile: Option<&'a crate::MeleeAttack>,
     ) -> Weapon<'a> {
         let Some(kind) = weapon else {
+            let [bash, cutting, piercing] = self.unarmed_damage();
             return Weapon {
                 profile: None,
                 level: 0,
@@ -207,9 +241,10 @@ impl<'a> World<'a> {
                 cut_skill: 0,
                 stab_skill: 0,
                 to_hit: 0,
-                bash: 0,
+                bash,
+                piercing,
                 edge: DamageType::Cut,
-                cutting: self.mutation_modifiers().cut_dmg_bonus.saturating_add(
+                cutting: cutting.saturating_add(
                     if self.has_bionic("bio_razors") && self.gloves_instance().is_none() {
                         if self.shield_instance().is_none() {
                             4
@@ -273,6 +308,7 @@ impl<'a> World<'a> {
                 |a| a.bash(def, level),
             ),
             edge: def.edge_type(),
+            piercing: 0,
             cutting: def.cutting_at_level(condition.map_or(0, |state| state.level)),
             unarmed,
             empty: false,

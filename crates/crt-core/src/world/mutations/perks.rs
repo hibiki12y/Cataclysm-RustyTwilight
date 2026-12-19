@@ -29,12 +29,57 @@ impl World<'_> {
     }
 
     #[cfg(feature = "lua")]
-    pub(in crate::world) fn rpg_mutations(&self) -> impl Iterator<Item = &Mutation> {
+    pub(in crate::world) fn rpg_mutations(&self) -> impl Iterator<Item = &Mutation> + Clone {
         self.rpg_traits_enabled()
             .then(|| self.mutations())
             .into_iter()
             .flatten()
             .chain(self.extra_class())
+            .chain(self.selected_rpg_mutations())
+    }
+
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn selected_rpg_mutations(
+        &self,
+    ) -> impl Iterator<Item = &Mutation> + Clone {
+        self.lua_rpg()
+            .into_iter()
+            .flat_map(|r| r.selected_traits())
+            .filter(|id| !self.has_mutation(id))
+            .filter_map(|id| self.map.catalog().mutation(id))
+    }
+
+    pub(in crate::world) fn mutation_armor(&self, kind: DamageType) -> u16 {
+        #[cfg(feature = "lua")]
+        if matches!(kind, DamageType::Acid | DamageType::Heat) {
+            let i = usize::from(kind == DamageType::Heat);
+            return self
+                .selected_rpg_mutations()
+                .map(|m| m.selection.elemental[i])
+                .fold(0, u16::saturating_add);
+        }
+        self.mutation_physical_armor(kind)
+    }
+    pub(in crate::world) fn mending_rate(&self) -> f32 {
+        #[cfg(feature = "lua")]
+        if let Some(bonus) = self
+            .selected_rpg_mutations()
+            .map(|m| m.selection.mending_modifier)
+            .reduce(f32::max)
+        {
+            return (0.25 + bonus).clamp(0., 1.);
+        }
+        0.25
+    }
+    pub(in crate::world) fn prevents_bleeding(&self) -> bool {
+        #[cfg(feature = "lua")]
+        if self
+            .selected_rpg_mutations()
+            .any(|m| m.selection.bleed_resist > 0)
+        {
+            return true;
+        }
+        self.has_spell_effect("bio_weave")
     }
 
     /// Raw percent before weather and lighting. BN floors the combined

@@ -80,6 +80,10 @@ impl RpgProgress {
     }
 }
 
+pub(crate) struct KillReward {
+    pub(crate) party: Vec<(u32, NpcProgress)>,
+    pub(crate) heal: u16,
+}
 impl Session {
     pub(crate) fn rpg_grant(&self, n: &Npc, has: bool) -> Result<Option<NpcProgress>> {
         let Some(r) = self.rpg.as_ref().filter(|r| r.shared_kills.is_some()) else {
@@ -104,7 +108,7 @@ impl Session {
         world: &World,
         hp: u16,
         killer: Option<u32>,
-    ) -> Result<Vec<(u32, NpcProgress)>> {
+    ) -> Result<KillReward> {
         let mut r = self.rpg.clone().context("RPG disabled")?;
         let lua = self.rpg_vm(&r, None, false, true)?;
         let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
@@ -154,7 +158,17 @@ impl Session {
                 "invalid NPC XP changes"
             );
         }
+        let heal = checked(avatar.borrow::<bindings::Player>())?.heal;
+        let expected = if killer.is_none() && r.has_rpg_trait("RPG_TRAIT_VAMPIRIC") {
+            ((f64::from(hp) * (0.5 * f64::from(r.level) / 100.)).floor() as u16).max(1)
+        } else {
+            0
+        };
+        ensure!(heal == expected, "invalid RPG healing");
         self.finish_rpg(&lua, r)?;
-        Ok(pending)
+        Ok(KillReward {
+            party: pending,
+            heal,
+        })
     }
 }

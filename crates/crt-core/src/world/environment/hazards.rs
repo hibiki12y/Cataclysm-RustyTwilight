@@ -269,6 +269,7 @@ impl World<'_> {
         });
         self.implant_protect(part, &mut unit, 100);
         self.shell_protect(part, &mut unit, 100);
+        unit.mitigate(u32::from(self.mutation_armor(kind)));
         let lost = unit
             .amount
             .min(self.injuries().expect("combat").part(part).hp);

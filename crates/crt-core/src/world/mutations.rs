@@ -139,6 +139,10 @@ impl Mutations {
             .active
             .iter()
             .map(|id| data.mutation(id).expect("known").effects);
+        self.effects = Self::combined(traits);
+    }
+
+    fn combined(traits: impl Iterator<Item = MutationEffects> + Clone) -> MutationEffects {
         // BN combines extrema for metabolism and senses, sums dodge, and
         // multiplies speed and cost factors.
         let extremes = |get: fn(MutationEffects) -> f32| {
@@ -149,7 +153,7 @@ impl Mutations {
             lo + hi
         };
         let factor = |get: fn(MutationEffects) -> f32| traits.clone().map(get).product::<f32>();
-        self.effects = MutationEffects {
+        MutationEffects {
             movecost_modifier: factor(|e| e.movecost_modifier),
             movecost_flatground_modifier: factor(|e| e.movecost_flatground_modifier),
             movecost_obstacle_modifier: factor(|e| e.movecost_obstacle_modifier),
@@ -163,7 +167,7 @@ impl Mutations {
             fatigue_modifier: extremes(|e| e.fatigue_modifier),
             night_vision_range: extremes(|e| e.night_vision_range),
             dodge_modifier: traits.map(|e| e.dodge_modifier).sum(),
-        };
+        }
     }
 
     fn dose(&mut self, data: &Catalog, dose: &Mutagen) {
@@ -283,7 +287,7 @@ impl<'a> World<'a> {
     pub fn mutations_enabled(&self) -> bool {
         self.mutations.is_some()
     }
-    pub fn mutations(&self) -> impl Iterator<Item = &'a Mutation> + '_ {
+    pub fn mutations(&self) -> impl Iterator<Item = &'a Mutation> + Clone + '_ {
         let data = self.map.catalog();
         self.mutations
             .iter()
@@ -296,6 +300,13 @@ impl<'a> World<'a> {
             .is_some_and(|s| s.active.contains(id))
     }
     pub fn mutation_effects(&self) -> MutationEffects {
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.selected_traits().next().is_some())
+        {
+            return Mutations::combined(self.rpg_mutations().map(|m| m.effects));
+        }
         let effects = self
             .mutations
             .as_ref()

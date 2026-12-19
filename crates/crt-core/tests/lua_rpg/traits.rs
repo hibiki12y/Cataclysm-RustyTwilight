@@ -6,7 +6,7 @@ use crt_core::{
     DamageType, Posture,
 };
 
-fn equipped(traits: &[&str]) -> World<'static> {
+pub(super) fn equipped(traits: &[&str]) -> World<'static> {
     let mut w = roster(false);
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
@@ -23,7 +23,7 @@ fn equipped(traits: &[&str]) -> World<'static> {
     w
 }
 
-fn restore(traits: &[&str], value: Value) -> World<'static> {
+pub(super) fn restore(traits: &[&str], value: Value) -> World<'static> {
     let mut w = equipped(traits);
     w.restore_snapshot(
         &serde_json::from_value(value.clone()).unwrap(),
@@ -33,7 +33,7 @@ fn restore(traits: &[&str], value: Value) -> World<'static> {
     assert_eq!(save(&w), value);
     w
 }
-fn refuse(traits: &[&str], value: Value) {
+pub(super) fn refuse(traits: &[&str], value: Value) {
     let mut w = equipped(traits);
     let before = save(&w);
     assert!(w
@@ -42,12 +42,15 @@ fn refuse(traits: &[&str], value: Value) {
     assert_eq!(save(&w), before);
 }
 
-fn trained(traits: &[&str]) -> World<'static> {
+pub(super) fn trained(traits: &[&str]) -> World<'static> {
     let mut state = save(&equipped(traits));
     for m in state["zones"][0]["monsters"].as_array_mut().unwrap() {
         m["hp"] = json!(1);
     }
-    let mut w = restore(traits, state);
+    train_against_pair(restore(traits, state))
+}
+
+pub(super) fn train_against_pair(mut w: World<'static>) -> World<'static> {
     for d in [Direction::West, Direction::NorthEast] {
         let kills = w.kills();
         for _ in 0..10 {
@@ -60,7 +63,7 @@ fn trained(traits: &[&str]) -> World<'static> {
     assert_eq!(w.lua_rpg().unwrap().level, 10);
     w
 }
-fn promote(w: &mut World, base: i32, row: i32) {
+pub(super) fn promote(w: &mut World, base: i32, row: i32) {
     w.lua_use_device(1, &[1, base]).unwrap();
     w.lua_use_device(1, &[2, row]).unwrap();
 }
