@@ -428,6 +428,7 @@ impl MapLibrary {
                             | "occupied_lum_hotel_roof_1_1"
                             | "cardboard_castle_1_main"
                             | "cardboard_castle_1_roof"
+                            | "robofac_radio_leech"
                     ) || id.starts_with("tacoma_commune_")
                     {
                         self.mission_chunks.insert(id.to_owned(), body.clone());

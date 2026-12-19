@@ -42,31 +42,7 @@ pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
         return Ok(());
     }
     let weight = weight.try_into()?;
-    let mut entries = vec![];
-    for e in row["object"]["place_vehicles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let repeat = e.get("repeat").map(range).transpose()?.unwrap_or([1, 1]);
-        ensure!(repeat[1] <= 256, "excessive vehicle repeat count");
-        let angles = match e.get("rotation") {
-            Some(v) if v.is_array() => serde_json::from_value(v.clone())?,
-            Some(v) => vec![serde_json::from_value(v.clone())?],
-            None => vec![0],
-        };
-        ensure!(!angles.is_empty(), "empty vehicle rotations");
-        entries.push(Placement {
-            id: e["vehicle"].as_str().context("missing vehicle")?.into(),
-            x: range(&e["x"])?,
-            y: range(&e["y"])?,
-            repeat,
-            angles,
-            chance: e["chance"].as_u64().unwrap_or(100).min(100) as u8,
-            fuel: e["fuel"].as_u64().map(|n| n.min(100) as u8),
-            status: e["status"].as_i64().unwrap_or(-1),
-        });
-    }
+    let entries = read_vehicles(&row["object"]["place_vehicles"])?;
     let mut register = |v: &Value, x: usize, y: usize| -> Result<()> {
         if let Some(id) = v.as_str().filter(|s| *s != "null") {
             let origin = [u16::try_from(x * 24)?, u16::try_from(y * 24)?];
@@ -97,6 +73,31 @@ pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
         None => register(&row["om_terrain"], 0, 0)?,
     }
     Ok(())
+}
+
+fn read_vehicles(vehicles: &Value) -> Result<Vec<Placement>> {
+    let mut entries = vec![];
+    for e in vehicles.as_array().into_iter().flatten() {
+        let repeat = e.get("repeat").map(range).transpose()?.unwrap_or([1, 1]);
+        ensure!(repeat[1] <= 256, "excessive vehicle repeat count");
+        let angles = match e.get("rotation") {
+            Some(v) if v.is_array() => serde_json::from_value(v.clone())?,
+            Some(v) => vec![serde_json::from_value(v.clone())?],
+            None => vec![0],
+        };
+        ensure!(!angles.is_empty(), "empty vehicle rotations");
+        entries.push(Placement {
+            id: e["vehicle"].as_str().context("missing vehicle")?.into(),
+            x: range(&e["x"])?,
+            y: range(&e["y"])?,
+            repeat,
+            angles,
+            chance: e["chance"].as_u64().unwrap_or(100).min(100) as u8,
+            fuel: e["fuel"].as_u64().map(|n| n.min(100) as u8),
+            status: e["status"].as_i64().unwrap_or(-1),
+        });
+    }
+    Ok(entries)
 }
 
 impl World<'_> {
@@ -170,54 +171,74 @@ impl World<'_> {
             }
             *self = staged;
         }
+        let camp = self
+            .field_target()
+            .and_then(|(job, _, _)| self.mission_definition(job))
+            .and_then(|q| q.start_vehicles())
+            .map(read_vehicles)
+            .transpose()?
+            .map(|entries| Variant {
+                origin: [0, 0],
+                weight: 1,
+                entries,
+            });
         for tile in layout {
-            let Some(variants) = data.0.placements.get(&tile.map) else {
-                continue;
-            };
-            let choices = Weighted::from_counts(variants.iter().map(|v| (v, v.weight)))
-                .map_err(anyhow::Error::msg)?;
-            let section = choices.pick(&mut Random(!seed));
-            let mut rng = Random(seed ^ 0x7665_6869_636c_6573);
-            for entry in &section.entries {
-                for _ in 0..pick(entry.repeat, &mut rng) {
-                    if rng.below(100) >= u64::from(entry.chance) {
-                        continue;
-                    }
-                    let x = pick(entry.x, &mut rng);
-                    let y = pick(entry.y, &mut rng);
-                    let angle = entry.angles[rng.below(entry.angles.len() as u64) as usize];
-                    let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
-                    let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
-                    let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
-                    let model = if let Some(group) = data.groups().get(&entry.id) {
-                        let choices = Weighted::from_counts(
-                            group.iter().map(|(name, n)| (name.as_str(), *n)),
-                        )
-                        .expect("validated group");
-                        *choices.pick(&mut rng)
-                    } else {
-                        &entry.id
-                    };
-                    let wear = match entry.status {
-                        0 => 100,
-                        1 => 20,
-                        _ => 40 + rng.below(61) as u16,
-                    };
-                    if [x / 24 * 24, y / 24 * 24] != section.origin {
-                        continue;
-                    }
-                    if let Ok(id) = self.spawn_mapgen_vehicle(
-                        model,
-                        tile.translate(Point {
-                            x: x % 24,
-                            y: y % 24,
-                        })
-                        .context("invalid vehicle map coordinates")?,
-                        dir,
-                        fuel,
-                        wear,
-                    ) {
-                        ids.push(id);
+            let ordinary = data
+                .0
+                .placements
+                .get(&tile.map)
+                .map(|variants| {
+                    Weighted::from_counts(variants.iter().map(|v| (v, v.weight)))
+                        .map(|choices| *choices.pick(&mut Random(!seed)))
+                        .map_err(anyhow::Error::msg)
+                })
+                .transpose()?;
+            for section in ordinary
+                .into_iter()
+                .chain(camp.as_ref().filter(|_| tile.map == "field"))
+            {
+                let mut rng = Random(seed ^ 0x7665_6869_636c_6573);
+                for entry in &section.entries {
+                    for _ in 0..pick(entry.repeat, &mut rng) {
+                        if rng.below(100) >= u64::from(entry.chance) {
+                            continue;
+                        }
+                        let x = pick(entry.x, &mut rng);
+                        let y = pick(entry.y, &mut rng);
+                        let angle = entry.angles[rng.below(entry.angles.len() as u64) as usize];
+                        let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
+                        let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
+                        let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
+                        let model = if let Some(group) = data.groups().get(&entry.id) {
+                            let choices = Weighted::from_counts(
+                                group.iter().map(|(name, n)| (name.as_str(), *n)),
+                            )
+                            .expect("validated group");
+                            *choices.pick(&mut rng)
+                        } else {
+                            &entry.id
+                        };
+                        let wear = match entry.status {
+                            0 => 100,
+                            1 => 20,
+                            _ => 40 + rng.below(61) as u16,
+                        };
+                        if [x / 24 * 24, y / 24 * 24] != section.origin {
+                            continue;
+                        }
+                        if let Ok(id) = self.spawn_mapgen_vehicle(
+                            model,
+                            tile.translate(Point {
+                                x: x % 24,
+                                y: y % 24,
+                            })
+                            .context("invalid vehicle map coordinates")?,
+                            dir,
+                            fuel,
+                            wear,
+                        ) {
+                            ids.push(id);
+                        }
                     }
                 }
             }

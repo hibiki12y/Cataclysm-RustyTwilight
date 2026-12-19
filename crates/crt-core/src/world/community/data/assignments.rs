@@ -14,6 +14,8 @@ pub struct Assignment {
     pub at: Point,
     pub action: Objective,
     pub(crate) updates: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) extra: Option<super::super::StartSite>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -259,6 +261,7 @@ impl Assignment {
             map,
             at,
             action,
+            extra: None,
             updates: effects(&start["update_mapgen"])
                 .filter(|u| u.is_object())
                 .cloned()

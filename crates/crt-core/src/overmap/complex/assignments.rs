@@ -156,7 +156,7 @@ impl<'a> Building<'a> {
         let Goal::Assignment(task) = &quest.goal else {
             anyhow::bail!("not a field assignment")
         };
-        let mut generated = sites.field_map(data, maps, task, seed)?;
+        let mut generated = task.start_map(sites, data, maps, seed)?;
         let section = generated
             .map
             .section
@@ -227,9 +227,14 @@ impl<'a> Building<'a> {
             SIDES.map(|dir| gate(&initial, dir, &connected))
         };
         ensure!(gates[3].is_some(), "no western entrance to {}", task.map);
+        let sections = if initial.map().floor_sections.is_empty() {
+            vec![section]
+        } else {
+            initial.map().floor_sections.to_vec()
+        };
         let ground = Floor {
             initial,
-            sections: vec![section],
+            sections,
             offset: [0, 0],
         };
         Ok(Self {
@@ -258,6 +263,7 @@ impl<'a> Building<'a> {
         let mut seen = std::collections::BTreeSet::new();
         let mut current = rules.missions().get(id);
         while let Some(step) = current.filter(|q| seen.insert(&q.id)) {
+            let start = route.len();
             if let Some(kind) = step.encounter() {
                 use crate::community::Encounter;
                 let mut area = match kind {
@@ -382,6 +388,15 @@ impl<'a> Building<'a> {
                     candidate = Some(area);
                 }
                 route.push(candidate.context("missing mission destination")??);
+            }
+            if step.has_start_site() {
+                // Do not expose mission-only vehicles, traps or actors
+                // before acceptance. Visited areas remain available.
+                let site = route.get_mut(start).context("missing mission start site")?;
+                site.encounter = Some((
+                    crate::overmap::RegionCoord::new(i32::try_from(start + 1)?, 0),
+                    Some(step.id.clone()),
+                ));
             }
             ensure!(route.len() <= 16, "too many mission sites");
             current = step
@@ -607,6 +622,7 @@ impl<'a> Building<'a> {
             .section
             .clone()
             .context("missing mission footprint")?;
+        quest.place_start_mines(&mut generated.map, &section)?;
         generated.map.supply_drop = quest.encounter() == Some(Encounter::SupplyDrop);
         if quest.encounter() == Some(Encounter::Prison) {
             generated.prison_update(&section, updates, seed)?;

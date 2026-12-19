@@ -169,12 +169,22 @@ impl SiteCatalog {
     /// from the sidewalk to the southern entrance (sections 17 and 18),
     /// leaving the separately assigned back bay in its own region.
     pub(crate) fn solar_center(&self) -> Result<Self> {
+        self.refugee_sections("evac_center_8", &[(0, 2, ""), (1, 3, "_z1")])
+    }
+
+    /// The assigned guard in 19 and the hunter in 7 share one ground
+    /// floor. Preserve their original offsets without adding a route stop.
+    pub(crate) fn guard_post(&self) -> Result<Self> {
+        self.refugee_sections("evac_center_19", &[(0, 3, "")])
+    }
+
+    fn refugee_sections(&self, id: &str, layers: &[(i8, i32, &str)]) -> Result<Self> {
         let source = self
             .plans
             .get("evac_center")
             .context("missing refugee center")?;
         let mut floors = BTreeMap::new();
-        for (z, width, suffix) in [(0, 2, ""), (1, 3, "_z1")] {
+        for &(z, width, suffix) in layers {
             let raw = source
                 .get(&z)
                 .filter(|layer| !layer.duplicate)
@@ -197,7 +207,7 @@ impl SiteCatalog {
             floors.insert(z, layer);
         }
         Ok(Self {
-            plans: BTreeMap::from([("evac_center_8".into(), floors)]),
+            plans: BTreeMap::from([(id.into(), floors)]),
             ..Self::default()
         })
     }

@@ -42,6 +42,8 @@ pub(super) struct SitePlan {
     pub(super) permit_update: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) camp: Vec<super::site_tiles::Tile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) mines: Vec<Point>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) camp_region: Option<crate::overmap::RegionCoord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -117,6 +119,7 @@ impl SitePlan {
             permit_update: (row["id"] == super::roof_permission::JOB)
                 .then(|| row["end"]["effect"].clone()),
             camp: vec![],
+            mines: vec![],
             farm_update: super::farm::update(row),
             cabin: None,
             camp_region: None,

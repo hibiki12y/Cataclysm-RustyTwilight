@@ -42,6 +42,8 @@ pub use ranch::{Ranch, WinchResult};
 mod roof_permission;
 mod save;
 mod site_tiles;
+mod start_sites;
+pub(crate) use start_sites::StartSite;
 mod sites;
 mod solar_array;
 mod supply;
@@ -601,6 +603,9 @@ impl World<'_> {
         next.stock_cabin()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                if self.start_issuer_present(template) {
+                    continue;
+                }
                 // Dave and the merchant have already met the survivor in
                 // the first two areas. Both have original placements here.
                 if matches!(template.as_str(), "evac_merchant" | "refugee_beggar2")

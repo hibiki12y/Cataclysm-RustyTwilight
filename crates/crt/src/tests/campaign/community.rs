@@ -11,6 +11,7 @@ mod private_training;
 mod ranch_works;
 mod roof_permission;
 mod solar_array;
+mod start_sites;
 mod style_training;
 mod teacher_skills;
 
@@ -422,7 +423,41 @@ fn hostile_target_uses_one_permanent_resident_id() {
             serde_json::to_value(pristine.world.snapshot().unwrap()).unwrap()
         );
     }
-    walk(&mut s, Some(id));
+    // Draw the nearby zombie away from the exit before entering the
+    // west window diagonally. Hold the window to face one bandit at a time.
+    s.key('2').unwrap();
+    s.replay(&"5".repeat(20)).unwrap();
+    walk(&mut s, None);
+    assert!(s.mission.world.dangerous_trap(Point { x: 0, y: 11 }));
+    s.replay("999").unwrap();
+    assert_eq!(s.mission.world.player(), Point { x: 1, y: 11 });
+    let mut killed_escort = false;
+    for _ in 0..48 {
+        let w = &s.mission.world;
+        if !w.npc(id).unwrap().alive() {
+            break;
+        }
+        assert!(!w.quest_ready(1));
+        let foe = w
+            .npcs()
+            .find(|n| n.alive() && n.hostile && n.zone == w.active_zone() && w.npc_in_reach(n));
+        if let Some(n) = foe {
+            let other = n.id;
+            let step = Direction::ALL
+                .into_iter()
+                .find(|&dir| w.player().neighbor(dir) == Some(n.position))
+                .unwrap();
+            s.key(crate::controls::step_key(step)).unwrap();
+            if other != id && !s.mission.world.npc(other).unwrap().alive() {
+                killed_escort = true;
+                assert!(!s.mission.world.quest_ready(1));
+            }
+        } else {
+            s.key('5').unwrap();
+        }
+    }
+    assert!(killed_escort);
+    assert!(s.mission.world.dangerous_trap(Point { x: 0, y: 11 }));
     assert!(!s.mission.world.npc(id).unwrap().alive());
     assert!(s.mission.world.quest_ready(1));
     turn_in(&mut s, "MISSION_OLD_GUARD_REP_1", 50_000);

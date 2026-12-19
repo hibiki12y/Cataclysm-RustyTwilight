@@ -167,6 +167,7 @@ impl World<'_> {
                     .collect();
                 let npc = self.spawn_npc(&template, self.actor_site(at)?)?;
                 self.npc_mut(npc).field_role = Some(site.id.clone());
+                self.place_start_contact(&site.id)?;
                 for (other, p) in extra {
                     self.spawn_npc(&other, self.actor_site(p)?)?;
                 }
