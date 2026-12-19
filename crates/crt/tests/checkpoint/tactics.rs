@@ -138,3 +138,44 @@ fn a_hospital_pursuer_crosses_the_gate_after_reloading() {
     );
     assert_eq!(arrived, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Stop on the quarterstaff's reach row, resume the free selection and
+/// compare against a single replay. Switching copies clears the choice.
+#[test]
+fn a_weapon_attack_can_be_selected_across_processes() {
+    let crt = Sandbox::new("");
+    let start = ["--campaign", "--shelter-item", "q_staff"];
+    let game = |keys: &str| crt.replay(&[&start[..], &["--replay", keys]].concat());
+    let menu = crt.replay(&[&start[..], &["--replay", "w;12e@w3", "--save", SAVE]].concat());
+    assert_eq!(
+        menu["tactics_menu"],
+        json!({"page":"weapons","index":2,"typing":true})
+    );
+    assert_eq!(menu["equipment"]["weapon"], "q_staff");
+    let attacks = &menu["equipment"]["weapon_attacks"];
+    assert!(attacks["selected"].is_null());
+    assert_eq!(attacks["options"][0]["id"], "BASH_NEAR");
+    assert_eq!(attacks["options"][1]["max_range"], 2);
+    let selected = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(selected["elapsed_moves"], menu["elapsed_moves"]);
+    assert_eq!(
+        selected["equipment"]["attack_cost"],
+        menu["equipment"]["attack_cost"]
+    );
+    assert_eq!(
+        selected["equipment"]["weapon_attacks"]["selected"],
+        "BASH_REACH"
+    );
+    assert_eq!(
+        selected["equipment"]["attack_damage"],
+        attacks["options"][1]["damage"][0]["raw"]
+    );
+    assert_eq!(selected["tactics"]["report"]["action"], "weapon_attack");
+    assert_eq!(selected, game("w;12e@w3."));
+    assert_eq!(selected, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let auto = crt.replay(&["--load", SAVE, "--replay", "@w1."]);
+    assert_eq!(auto["equipment"], menu["equipment"]);
+    let other = crt.replay(&["--load", SAVE, "--replay", ";13e"]);
+    assert_eq!(other["equipment"]["weapon"], "q_staff");
+    assert!(other["equipment"]["weapon_attacks"]["selected"].is_null());
+}

@@ -57,7 +57,7 @@ pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackProfile};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub(crate) use weapon::volume_ml;
-pub use weapon::{DurabilityStats, WeaponStats};
+pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
 
 use crate::mapgen::{
     validate_palettes, ItemGroups, MapLibrary, MonsterGroups, NamedPalette, Palette, Region,

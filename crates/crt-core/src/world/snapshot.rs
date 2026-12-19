@@ -440,7 +440,7 @@ impl<'a> World<'a> {
         self.combat_rules = s
             .combat
             .as_ref()
-            .map(|c| c.restore(data, s.elapsed_moves, last))
+            .map(|c| c.restore(data, s.elapsed_moves, last, self.weapon_attacks_enabled()))
             .transpose()?;
         self.ranged = s.ranged.clone();
         if let Some(state) = &self.ranged {

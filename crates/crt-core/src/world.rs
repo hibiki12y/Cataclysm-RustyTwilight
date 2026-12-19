@@ -39,6 +39,7 @@ pub use bn_save::BnSave;
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
+    WeaponAttackUse,
 };
 pub use environment::Exposure;
 pub use injuries::{Injuries, InjuryKind, PartHealth};
@@ -886,13 +887,15 @@ impl<'a> World<'a> {
     /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.
     fn reach_target(&self, direction: Direction) -> Option<usize> {
         let reach = self.reach();
-        if reach < 2 {
+        if reach < 2 || (self.weapon_attacks_enabled() && self.boarded_vehicle().is_some()) {
             return None;
         }
         let mut pos = self.player;
         for _ in 0..reach {
             pos = pos.neighbor(direction)?;
-            if self.vehicle_at(pos).is_some() {
+            if self.vehicle_at(pos).is_some()
+                || (self.weapon_attacks_enabled() && self.npc_at(pos).is_some())
+            {
                 return None;
             }
             let cell = self.map.at(pos)?;

@@ -16,6 +16,9 @@ pub struct WeaponCondition {
 
 impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
+        if self.weapon_attacks_enabled() {
+            return self.map.catalog().profiled_durability(kind);
+        }
         #[cfg(feature = "lua")]
         if self.item_id(kind) == "stick_long"
             && self
@@ -37,6 +40,9 @@ impl World<'_> {
     pub(in crate::world) fn weapon_bashing(&self, kind: Item, level: u8) -> Option<u16> {
         self.weapon_durability(kind)?;
         let def = self.item_definition(kind)?;
+        if let Some(attack) = self.preview_weapon_attack(kind) {
+            return Some(attack.bash(def, level));
+        }
         Some(if self.weapon_wear() == WeaponWear::Legacy {
             def.bashing as u16
         } else {
@@ -55,7 +61,11 @@ impl World<'_> {
             damage,
             max_damage,
             level,
-            bashing: self.weapon_bashing(batch.kind, level)?,
+            bashing: if let Some(a) = self.instance_weapon_attack(id) {
+                a.bash(self.item_definition(batch.kind)?, level)
+            } else {
+                self.weapon_bashing(batch.kind, level)?
+            },
         })
     }
 
@@ -79,7 +89,7 @@ impl World<'_> {
             return Some(false);
         }
         if self.items.weapon == Some(id) {
-            self.items.weapon = None;
+            self.items.equip_weapon(None);
         }
         // Contents spill on breakage. CRT does not retain loose liquid on
         // the map, so the contained stack leaves play with its vessel.

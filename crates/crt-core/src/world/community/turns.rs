@@ -30,6 +30,13 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn strike_npc(&mut self, target: Point) -> Outcome {
+        if self
+            .weapon()
+            .and_then(|kind| self.preview_weapon_attack(kind))
+            .is_some_and(|a| !a.in_range(1))
+        {
+            return Outcome::Blocked;
+        }
         let id = self.npc_at(target).expect("hostile NPC").id;
         let damage = self
             .attack_damage()

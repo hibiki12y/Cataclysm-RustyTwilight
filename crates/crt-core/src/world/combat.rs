@@ -60,7 +60,17 @@ impl AttackSource {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct WeaponAttackUse {
+    pub weapon: String,
+    pub id: String,
+    pub range: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttackReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_attack: Option<WeaponAttackUse>,
     #[serde(default, skip_serializing_if = "AttackSource::is_melee")]
     pub source: AttackSource,
     pub attacker: Combatant,
@@ -97,6 +107,7 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            weapon_attack: None,
             source: AttackSource::Melee,
             attacker,
             defender,

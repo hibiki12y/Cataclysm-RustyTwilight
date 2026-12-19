@@ -1304,7 +1304,7 @@ fn main() -> Result<()> {
                 fields["food"]["effective_kcal"] = stats.effective_kcal().into();
             }
             let weapon = if combat {
-                data.combat_weapon_stats(item)
+                data.profiled_weapon_stats(item)
             } else {
                 data.weapon_stats(item)
             };
@@ -1333,9 +1333,16 @@ fn main() -> Result<()> {
                 if let Some(def) = data.definition_for_item(item) {
                     fields["conductive"] = def.conductive.into();
                     if weapon.is_some() {
-                        fields["durability"] = serde_json::to_value(data.combat_durability(item))?;
-                        fields["weapon"]["edge"] = serde_json::to_value(def.edge_type())?;
-                        fields["weapon"]["edge_damage"] = def.cutting_at_level(0).into();
+                        fields["durability"] =
+                            serde_json::to_value(data.profiled_durability(item))?;
+                        let (edge, damage) = if let Some(a) = def.preview_melee_attack() {
+                            fields["weapon"]["attacks"] = serde_json::to_value(&def.melee_attacks)?;
+                            (a.edge(), a.amount(a.edge(), 0))
+                        } else {
+                            (def.edge_type(), def.cutting_at_level(0))
+                        };
+                        fields["weapon"]["edge"] = serde_json::to_value(edge)?;
+                        fields["weapon"]["edge_damage"] = damage.into();
                     }
                 }
             }
@@ -1396,7 +1403,13 @@ fn main() -> Result<()> {
                 if combat {
                     let kinds = || data.item_ids().filter_map(|id| data.item_kind(id));
                     let weapons = kinds()
-                        .filter(|&k| data.combat_weapon_stats(k).is_some())
+                        .filter(|&k| {
+                            if mission.world.weapon_attacks_enabled() {
+                                data.profiled_weapon_stats(k).is_some()
+                            } else {
+                                data.combat_weapon_stats(k).is_some()
+                            }
+                        })
                         .count();
                     let armor = kinds()
                         .filter(|&k| data.combat_armor_stats(k).is_some())
@@ -2179,6 +2192,17 @@ fn report(game: &Mission) -> serde_json::Value {
             "covers": covers,
         });
         let world = &game.world;
+        if world.weapon_attacks_enabled() {
+            result["equipment"]["weapon_attacks"] = json!({
+                "selected": world.selected_weapon_attack().map(|a| &a.id),
+                "options": world.weapon_attacks().map(|a| json!({
+                    "id": a.id, "to_hit": a.to_hit,
+                    "min_range": a.min_range.max(1),
+                    "max_range": a.max_range.unwrap_or(u16::MAX).min(u16::from(world.reach())),
+                    "damage": world.weapon_attack_damage(&a.id),
+                })).collect::<Vec<_>>(),
+            });
+        }
         if world.ranged_enabled() {
             result["ranged"] = true.into();
             result["ranged_report"] = json!(world.ranged_report());
@@ -2362,9 +2386,12 @@ fn report(game: &Mission) -> serde_json::Value {
                     instance["weapon_condition"] = json!(condition);
                     if game.world.combat_enabled() {
                         let def = game.world.item_definition(it.kind).expect("weapon");
-                        instance["weapon_condition"]["edge"] = json!(def.edge_type());
-                        instance["weapon_condition"]["edge_damage"] =
-                            def.cutting_at_level(condition.level).into();
+                        let (edge, damage) = game.world.instance_weapon_attack(it.id).map_or_else(
+                            || (def.edge_type(), def.cutting_at_level(condition.level)),
+                            |a| (a.edge(), a.amount(a.edge(), condition.level)),
+                        );
+                        instance["weapon_condition"]["edge"] = json!(edge);
+                        instance["weapon_condition"]["edge_damage"] = damage.into();
                     }
                     instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
                 }

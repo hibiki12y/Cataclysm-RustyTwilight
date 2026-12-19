@@ -26,6 +26,8 @@ pub(in crate::world) struct Inventory {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cargo: Vec<Record>,
     weapon: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attack: Option<String>,
     worn: Vec<u64>,
     shield_side: Option<Side>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +231,7 @@ impl World<'_> {
                 .map(|(&id, &b)| self.save_record((id, b)))
                 .collect(),
             weapon: self.items.weapon,
+            attack: self.items.attack.clone(),
             worn: self.worn_armor_ids().collect(),
             shield_side: self.shield_side(),
             craft: self.items.craft.clone(),
@@ -492,12 +495,19 @@ impl World<'_> {
             let kind = batch.kind;
             if Some(id) == saved.weapon {
                 ensure!(self.weapon_stats(kind).is_some(), "invalid wielded weapon");
-                self.items.weapon = Some(id);
+                self.items.equip_weapon(Some(id));
             } else {
                 let stats = self.armor_stats(kind).context("invalid worn armor")?;
                 ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
                 self.items.worn = self.wearing(id, stats);
             }
+        }
+        if let Some(id) = &saved.attack {
+            ensure!(
+                self.weapon_attacks().any(|a| a.id == *id),
+                "invalid selected weapon attack"
+            );
+            self.items.attack = Some(id.clone());
         }
         ensure!(
             self.worn_armor_ids().eq(saved.worn.iter().copied())

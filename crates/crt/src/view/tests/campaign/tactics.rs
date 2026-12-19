@@ -308,3 +308,45 @@ fn a_mobility_campaign_does_not_gain_tactics_on_upgrade() {
         state(&session.mission.world)
     );
 }
+
+/// Inspect a real quarterstaff through both renderers, switch the chosen
+/// reach attack, and verify an old campaign keeps its five original tabs.
+#[test]
+fn weapon_choices_show_clamped_ranges_and_bilingual_costs() {
+    let mut game = dojo(&[], false);
+    let mut old = Session::new(game.clone());
+    old.replay("@").unwrap();
+    assert!(old.key('w').is_err());
+    let bad = serde_json::from_str::<TacticsMenu>(r#"{"page":"weapons"}"#).unwrap();
+    assert!(!bad.valid(&old.mission, Mode::Tactics));
+    let w = &mut game.world;
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    let id = w
+        .give_starting_item(w.map().catalog().item_kind("q_staff").unwrap())
+        .unwrap();
+    w.wield_starting_item(id).unwrap();
+    let mut session = Session::new(game);
+    session.replay("@w3").unwrap();
+    screens(&session, |lang, screen| {
+        for label in [
+            lang.text("무기 공격", "Weapon attacks"),
+            "BASH_REACH",
+            lang.text("거리 2", "Range 2"),
+            lang.text("예상 피해", "Est. damage"),
+            lang.text("지구력", "Stamina"),
+        ] {
+            assert!(screen.contains(label), "{label} in {screen}");
+        }
+    });
+    session.key('.').unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), 0);
+    assert_eq!(
+        session.mission.world.selected_weapon_attack().unwrap().id,
+        "BASH_REACH"
+    );
+    assert_eq!(session.commands(), "@w3.");
+    session.replay("@w1.").unwrap();
+    assert!(session.mission.world.selected_weapon_attack().is_none());
+}

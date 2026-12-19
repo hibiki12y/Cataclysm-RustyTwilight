@@ -1,5 +1,7 @@
 //! Base melee stats and the material resistance used when a weapon takes wear.
 
+mod attacks;
+pub use attacks::MeleeAttack;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -137,12 +139,24 @@ impl WeaponStats {
     }
 
     pub(crate) fn melee(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
+        ensure!(
+            dimensionless || item.weight_mg > 0,
+            "invalid or missing weight"
+        );
+        Self::profiled(item, dimensionless)
+    }
+
+    pub(super) fn profiled(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
         let bashing = u16::try_from(item.bashing).context("bashing exceeds 65535")?;
         let (attack_cost, weight_mg) = if dimensionless {
             // Small terrain and combat fixtures can omit both measurements.
             (MOVES_PER_TURN, 0)
         } else {
-            ensure!(item.weight_mg > 0, "invalid or missing weight");
+            // Integrated claws have a volume but no detachable mass.
+            ensure!(
+                item.weight_mg > 0 || (item.weight_mg == 0 && item.flags.contains("NO_DROP")),
+                "invalid or missing weight"
+            );
             ensure!(item.volume_ml > 0, "invalid or missing volume");
             let moves = attack_moves(item.weight_mg as u64, item.volume_ml as u64)
                 .context("weapon attack cost exceeds 65535 moves")?;

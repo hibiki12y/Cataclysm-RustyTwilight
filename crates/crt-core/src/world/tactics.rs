@@ -125,6 +125,8 @@ pub(super) struct TacticsState {
     advanced: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     effects: Option<effects::CombatEffects>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weapon_rules: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +172,7 @@ impl<'a> World<'a> {
             rules: self.map.catalog().tactics_hash()?,
             advanced: None,
             effects: None,
+            weapon_rules: None,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
             last: None,
             last_attacker: None,
@@ -189,6 +192,26 @@ impl<'a> World<'a> {
         let state = self.tactics.as_mut().context("monster tactics disabled")?;
         state.advanced = Some(self.map.catalog().advanced_tactics_hash()?);
         Ok(())
+    }
+
+    /// Opt in while constructing a fresh campaign, before placing inventory.
+    pub fn enable_weapon_attacks(&mut self) -> Result<()> {
+        ensure!(
+            self.combat_effects_enabled()
+                && !self.weapon_attacks_enabled()
+                && self.elapsed_moves == 0
+                && self.hp > 0
+                && self.zones.parked.is_empty(),
+            "weapon attacks require new combat effects world"
+        );
+        self.tactics.as_mut().expect("combat effects").weapon_rules =
+            Some(self.map.catalog().weapon_attacks_hash()?);
+        Ok(())
+    }
+    pub fn weapon_attacks_enabled(&self) -> bool {
+        self.tactics
+            .as_ref()
+            .is_some_and(|t| t.weapon_rules.is_some())
     }
 
     pub fn advanced_tactics_enabled(&self) -> bool {
@@ -459,6 +482,10 @@ impl<'a> World<'a> {
                 && (self.advanced_tactics_enabled()
                     || !s.and_then(|t| t.last).is_some_and(SpecialAttack::advanced)),
             "monster tactics changed"
+        );
+        ensure!(
+            self.tactics.as_ref().and_then(|t| t.weapon_rules) == s.and_then(|t| t.weapon_rules),
+            "weapon attack rules changed"
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {

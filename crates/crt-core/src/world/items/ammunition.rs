@@ -119,7 +119,7 @@ impl World<'_> {
             self.item_id(it.kind)
         );
         self.items.isolate(id);
-        self.items.weapon = Some(id);
+        self.items.equip_weapon(Some(id));
         Ok(())
     }
 
@@ -669,7 +669,7 @@ impl World<'_> {
         } else {
             self.items.isolate(id);
             if self.items.weapon == Some(id) {
-                self.items.weapon = None;
+                self.items.equip_weapon(None);
             }
             self.items.consume_one(id);
         }

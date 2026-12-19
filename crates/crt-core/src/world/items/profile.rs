@@ -376,7 +376,7 @@ impl Outfit {
             });
         if let Some(c) = weapon {
             world.collect(c.item);
-            world.items.weapon = Some(c.item.id);
+            world.items.equip_weapon(Some(c.item.id));
             self.issued.wielded = Some(c.item.id);
             load.weight_mg += world.dimensions(c.item).0;
         }

@@ -1,28 +1,20 @@
-//! The callback kit's stick is described by distinct near and reach attacks.
-//! Keep its melee projection separate until all attack profiles are supported.
-use super::{Catalog, DurabilityStats, ItemDefinition, WeaponStats};
+//! Keep the pre-0.54 callback kit's equipment view and source fingerprint.
+//! New campaigns read the same attack through the normal weapon rules.
+use super::{Catalog, ItemDefinition, WeaponStats};
 use anyhow::{ensure, Context, Result};
-use serde_json::Value;
 
-pub(super) fn near_stick(
-    def: &ItemDefinition,
-    attacks: &Value,
-    durability: DurabilityStats,
-) -> Option<Box<ItemDefinition>> {
-    let near = attacks
-        .as_array()?
-        .iter()
-        .find(|a| a["id"] == "BASH_NEAR" && a["max_range"] == 1)?;
-    let [damage] = near["damage"]["values"].as_array()?.as_slice() else {
+pub(super) fn near_stick(def: &ItemDefinition) -> Option<Box<ItemDefinition>> {
+    let near = def.melee_attacks.get("BASH_NEAR")?;
+    let [damage] = near.damage.as_slice() else {
         return None;
     };
-    if damage["damage_type"] != "bash" {
+    if near.max_range != Some(1) || damage.kind != crate::DamageType::Bash {
         return None;
     }
     let mut stick = def.clone();
-    stick.bashing = damage["amount"].as_i64()?.try_into().ok()?;
-    stick.to_hit = near["to_hit"].as_i64()?.try_into().ok()?;
-    stick.durability = Some(durability);
+    stick.bashing = i32::from(damage.amount);
+    stick.to_hit = near.to_hit;
+    stick.durability = Some(def.profiled_weapon?.1);
     WeaponStats::read(&stick, false).ok()?;
     Some(Box::new(stick))
 }

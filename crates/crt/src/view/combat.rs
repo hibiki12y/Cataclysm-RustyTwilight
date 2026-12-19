@@ -162,9 +162,16 @@ impl View {
     }
 
     pub(super) fn to_hit(&self, game: &Mission, weapon: Option<Item>) -> String {
-        let bonus = weapon
-            .and_then(|kind| game.world.item_definition(kind))
-            .map_or(0, |item| item.to_hit);
+        let bonus = weapon.map_or(0, |kind| {
+            game.world.preview_weapon_attack(kind).map_or_else(
+                || {
+                    game.world
+                        .item_definition(kind)
+                        .map_or(0, |item| item.to_hit)
+                },
+                |a| a.to_hit,
+            )
+        });
         format!("{}{bonus:+}", self.language.text("명중", "Hit"))
     }
 
@@ -264,6 +271,15 @@ impl View {
                     ),
                 };
                 lines.push(line(&rolls));
+                if let Some(profile) = &attack.weapon_attack {
+                    lines.push(line(&format!(
+                        "{}  {}  {} {}",
+                        profile.weapon,
+                        profile.id,
+                        tr("거리", "Range"),
+                        profile.range
+                    )));
+                }
                 if damage.is_empty() {
                     lines.push(self.paint(DIM, line(tr("피해 없음", "No damage."))));
                 } else {

@@ -21,7 +21,7 @@ pub use catalog::{
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
     DamageType, DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind,
     FoodStats, GunStats, HarvestEntry, Injection, InjuryRules, ItemDefinition, LifeCycle,
-    MagazineStats, MartialStyle, MonsterCombat, MonsterDefinition, Mutagen, Mutation,
+    MagazineStats, MartialStyle, MeleeAttack, MonsterCombat, MonsterDefinition, Mutagen, Mutation,
     MutationAction, MutationCategory, MutationCost, MutationEffects, MutationModifiers,
     MutationPower, NeedsRates, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
     SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
@@ -38,8 +38,9 @@ pub use world::{
     Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs,
     Outcome, PartHealth, Posture, PurificationPreview, RangedPreview, RangedReport,
     RangedWeaponState, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite,
-    SurgeryPreview, SurgeryReport, Survivor, Visibility, WeaponCondition, WeaponWear,
-    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    SurgeryPreview, SurgeryReport, Survivor, Visibility, WeaponAttackUse, WeaponCondition,
+    WeaponWear, WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
+    PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

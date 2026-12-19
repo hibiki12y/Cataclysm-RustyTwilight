@@ -17,6 +17,7 @@ impl Language {
             Styles => self.text("유파", "Styles"),
             Techniques => self.text("기술", "Techniques"),
             Manuals => self.text("교재", "Manuals"),
+            Weapons => self.text("무기 공격", "Weapon attacks"),
         }
     }
     fn conditions(self, game: &Mission) -> String {
@@ -96,6 +97,9 @@ impl View {
                 Style => w
                     .martial_style()
                     .map_or(tr("유파 해제", "No style"), |s| s.id.as_str()),
+                WeaponAttack => w
+                    .selected_weapon_attack()
+                    .map_or(tr("자동 선택", "Auto select"), |a| a.id.as_str()),
                 Technique => w
                     .active_technique()
                     .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str()),
@@ -134,10 +138,17 @@ impl View {
         );
         let mut lines = vec![
             self.paint(AMBER, line(&title)),
-            line(tr(
-                "V 위협  C 시체  S 유파  T 기술  M 교재",
-                "V threats C corpses S styles T techniques M manuals",
-            )),
+            line(if world.weapon_attacks_enabled() {
+                tr(
+                    "V 위협  C 시체  S 유파  T 기술  M 교재  W 무기",
+                    "V threats C corpses S styles T techniques M manuals W weapons",
+                )
+            } else {
+                tr(
+                    "V 위협  C 시체  S 유파  T 기술  M 교재",
+                    "V threats C corpses S styles T techniques M manuals",
+                )
+            }),
         ];
         let hold = if world.grabbed() {
             self.paint(
@@ -360,6 +371,78 @@ impl View {
                 tr(
                     ". 공격 선택 · 무기와 실력에 따라 달라집니다.",
                     ". choose attack · depends on weapon and skill",
+                )
+            }
+            Weapons => {
+                let selected = world.selected_weapon_attack();
+                let marker = |active| if active { "*" } else { " " };
+                choices.push(format!(
+                    "{} {}",
+                    marker(selected.is_none()),
+                    tr("자동 선택", "Auto select")
+                ));
+                let reach = u16::from(world.reach());
+                for a in world.weapon_attacks() {
+                    let min = a.min_range.max(1);
+                    let max = a.max_range.unwrap_or(reach).min(reach);
+                    let range = if min == max {
+                        min.to_string()
+                    } else {
+                        format!("{min}–{max}")
+                    };
+                    choices.push(format!(
+                        "{} {}  {} {range}  {} {:+}",
+                        marker(selected == Some(a)),
+                        a.id,
+                        tr("거리", "Range"),
+                        tr("명중", "Hit"),
+                        a.to_hit
+                    ));
+                    if menu.index + 1 == choices.len() {
+                        let damage = world.weapon_attack_damage(&a.id).unwrap_or_default();
+                        let rows = damage
+                            .into_iter()
+                            .map(|row| {
+                                let kind = self.language.damage_type(row.kind);
+                                let pen = a.unit(row.kind).map_or(0, |u| u.penetration);
+                                if pen > 0 {
+                                    format!("{kind} {} ({} {pen})", row.raw, tr("방어 관통", "AP"))
+                                } else {
+                                    format!("{kind} {}", row.raw)
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("  ");
+                        details.push(format!("{}  {rows}", tr("예상 피해", "Est. damage")));
+                    }
+                }
+                if choices.len() == 1 {
+                    details.push(
+                        tr(
+                            "현재 무기에 별도 공격이 없습니다.",
+                            "No named attacks on this weapon.",
+                        )
+                        .into(),
+                    );
+                } else if menu.index == 0 {
+                    details.push(
+                        tr(
+                            "거리와 적 방어력에 따라 공격을 고릅니다.",
+                            "Choose by distance and enemy armor.",
+                        )
+                        .into(),
+                    );
+                }
+                details.push(format!(
+                    "{} {}s  {} {}",
+                    tr("시간", "Cost"),
+                    seconds(u64::from(world.elapsed_cost(world.attack_cost()))),
+                    tr("지구력", "Stamina"),
+                    world.stamina_cost()
+                ));
+                tr(
+                    ". 선택 · * 사용 중 · 사거리 밖에서는 공격 불가",
+                    ". select · * active · attacks must be in range",
                 )
             }
             Manuals => {

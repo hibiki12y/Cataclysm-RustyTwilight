@@ -16,13 +16,16 @@ fn critical(
     rolls: &mut Random,
     survivor: Survivor,
     perception: u8,
-    to_hit: i32,
+    weapon_stats: Weapon<'_>,
     accuracy: f32,
     dodge: i32,
 ) -> bool {
-    let weapon = (0.5 + 0.1 * f64::from(to_hit)).clamp(0.0, 1.0);
+    let weapon = (0.5 + 0.1 * f64::from(weapon_stats.to_hit)).clamp(0.0, 1.0);
     let stat = 0.25 + 0.01 * f64::from(survivor.dexterity) + 0.02 * f64::from(perception);
-    let skill = 0.25 + 0.025 * (f64::from(survivor.melee) / 2.5).floor();
+    let skill = (0.25
+        + 0.025
+            * ((f64::from(survivor.melee) / 2.5).floor() + f64::from(weapon_stats.attack_skill)))
+    .min(1.0);
     let triple = weapon * stat * skill;
     let extra = if hit_roll(rolls, accuracy) > dodge as f32 * 1.5 {
         0.5 * (weapon * stat + stat * skill + weapon * skill - 3.0 * triple)
@@ -33,7 +36,13 @@ fn critical(
 }
 
 #[derive(Clone, Copy)]
-struct Weapon {
+struct Weapon<'a> {
+    profile: Option<&'a crate::MeleeAttack>,
+    level: u8,
+    attack_skill: u8,
+    bash_skill: u8,
+    cut_skill: u8,
+    stab_skill: u8,
     to_hit: i32,
     bash: u16,
     edge: DamageType,
@@ -42,7 +51,15 @@ struct Weapon {
     empty: bool,
 }
 
-impl Weapon {
+fn cutting_scale(skill: u8) -> f32 {
+    if skill < 5 {
+        0.8 + 0.08 * f32::from(skill)
+    } else {
+        0.96 + 0.04 * f32::from(skill)
+    }
+}
+
+impl Weapon<'_> {
     /// BN applies armor to the unscaled amount, then multiplies and truncates
     /// the remainder. A critical slash bypasses the first five armor points.
     fn roll(
@@ -58,7 +75,18 @@ impl Weapon {
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
-                let penetration = penetration.saturating_add_signed(bonus.penetration);
+                let penetration = penetration
+                    .saturating_add_signed(bonus.penetration)
+                    .saturating_add(
+                        self.profile
+                            .and_then(|p| p.unit(kind))
+                            .map_or(0, |u| u32::from(u.penetration)),
+                    );
+                let armor_multiplier = armor_multiplier
+                    * self
+                        .profile
+                        .and_then(|p| p.armor_percent.get(&kind))
+                        .map_or(1., |&n| f32::from(n) / 100.);
                 let multiplier = multiplier
                     * bonus.multiplier
                     * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
@@ -79,13 +107,20 @@ impl Weapon {
             };
         let strength = f32::from(survivor.strength);
         let mut fraction = move || rolls.as_deref_mut().map_or(0.5, |rng| rng.uniform() as f32);
+        let skill = f32::from(self.bash_skill);
         let weapon = (f32::from(self.bash)
             + (strength / 2.0) * (1.0 + fraction())
-            + buffs.damage(DamageType::Bash).flat as f32)
-            .max(0.);
-        let mut scale = if self.unarmed { 0.8 } else { 0.7 };
-        if !self.empty && weapon > 2.0 * strength {
-            scale *= (1.0 + 2.0 * strength / weapon) / 2.0;
+            + buffs.damage(DamageType::Bash).flat as f32
+            + if self.unarmed { skill } else { 0. })
+        .max(0.);
+        let mut scale = if self.unarmed {
+            cutting_scale(self.bash_skill)
+        } else {
+            0.7 + 0.04 * skill
+        };
+        let cap = 2.0 * (strength + skill);
+        if !self.empty && weapon > cap {
+            scale *= (1.0 + cap / weapon) / 2.0;
         }
         let floor = (strength / 20.0).min(1.0) * weapon;
         let amount = floor + (weapon - floor) * fraction();
@@ -100,33 +135,68 @@ impl Weapon {
             0,
         );
         for edge in [DamageType::Cut, DamageType::Stab] {
-            let base = if edge == self.edge { self.cutting } else { 0 };
+            let base = if let Some(profile) = self.profile {
+                profile.amount(edge, self.level)
+            } else if edge == self.edge {
+                self.cutting
+            } else {
+                0
+            };
             let amount = i32::from(base) + buffs.damage(edge).flat;
             if amount <= 0 {
                 continue;
             }
+            let skill = f32::from(self.stab_skill);
+            let stab = if skill <= 5. {
+                0.66 + 0.1 * skill
+            } else {
+                0.86 + 0.06 * skill
+            };
+            let cut = cutting_scale(self.cut_skill);
             let (mult, resistance, penetration) = match (edge, crit) {
-                (DamageType::Stab, true) => (0.66, 0.66, 0),
-                (DamageType::Stab, false) => (0.66, 1.0, 0),
-                (_, true) => (1.0, 0.75, 5),
-                (_, false) => (0.8, 1.0, 0),
+                (DamageType::Stab, true) => (stab * (1. + skill / 10.), 0.66, 0),
+                (DamageType::Stab, false) => (stab, 1.0, 0),
+                (_, true) => (cut * 1.25, 0.75, 5),
+                (_, false) => (cut, 1.0, 0),
             };
             strike(edge, amount as f32, mult, resistance, penetration);
         }
-        for kind in [DamageType::Heat, DamageType::Electric] {
-            let amount = buffs.damage(kind).flat;
+        for kind in DamageType::ALL {
+            if matches!(kind, DamageType::Bash | DamageType::Cut | DamageType::Stab) {
+                continue;
+            }
+            if self.profile.is_none() && !matches!(kind, DamageType::Heat | DamageType::Electric) {
+                continue;
+            }
+            let base = self.profile.map_or(0, |p| p.amount(kind, self.level));
+            let amount = i32::from(base) + buffs.damage(kind).flat;
             if amount > 0 {
-                strike(kind, amount as f32, 1., 1., 0);
+                let mult = if crit && self.profile.is_some() {
+                    1.5
+                } else {
+                    1.
+                };
+                strike(kind, amount as f32, mult, 1., 0);
             }
         }
         result
     }
 }
 
-impl World<'_> {
-    fn melee_weapon(&self, weapon: Option<Item>) -> Weapon {
+impl<'a> World<'a> {
+    fn melee_weapon(
+        &self,
+        weapon: Option<Item>,
+        profile: Option<&'a crate::MeleeAttack>,
+    ) -> Weapon<'a> {
         let Some(kind) = weapon else {
             return Weapon {
+                profile: None,
+                level: 0,
+                attack_skill: 0,
+                bash_skill: 0,
+                cut_skill: 0,
+                stab_skill: 0,
                 to_hit: 0,
                 bash: 0,
                 edge: DamageType::Cut,
@@ -139,14 +209,135 @@ impl World<'_> {
         let condition = self
             .preferred_gear_id(kind)
             .and_then(|id| self.weapon_condition(id));
+        let level = condition.map_or(0, |state| state.level);
+        let unarmed = def.flags.contains("UNARMED_WEAPON");
+        let skill = |id| if profile.is_some() { self.skill(id) } else { 0 };
+        let bash_skill = skill(if unarmed { "unarmed" } else { "bashing" });
+        let cut_skill = skill("cutting");
+        let stab_skill = skill("stabbing");
+        // attack_statblock::melee_skill uses the last skill-bearing unit.
+        let attack_skill = profile
+            .and_then(|p| {
+                p.damage.iter().rev().find_map(|u| match u.kind {
+                    DamageType::Bash => Some(bash_skill),
+                    DamageType::Cut => Some(cut_skill),
+                    DamageType::Stab => Some(stab_skill),
+                    _ => None,
+                })
+            })
+            .unwrap_or(0);
         Weapon {
-            to_hit: def.to_hit,
-            bash: condition.map_or_else(|| def.bashing_at_level(0), |state| state.bashing),
+            profile,
+            level,
+            attack_skill,
+            bash_skill,
+            cut_skill,
+            stab_skill,
+            to_hit: profile.map_or(def.to_hit, |a| a.to_hit),
+            bash: profile.map_or_else(
+                || condition.map_or_else(|| def.bashing_at_level(0), |state| state.bashing),
+                |a| a.bash(def, level),
+            ),
             edge: def.edge_type(),
             cutting: def.cutting_at_level(condition.map_or(0, |state| state.level)),
-            unarmed: def.flags.contains("UNARMED_WEAPON"),
+            unarmed,
             empty: false,
         }
+    }
+
+    fn melee_accuracy(&self, weapon: Weapon<'_>, buffs: &Bonuses, now: u64) -> f32 {
+        let survivor = self.survivor.expect("combat survivor");
+        let torso = self.clothing_encumbrance(BodyPart::Torso);
+        let skill = if weapon.unarmed {
+            weapon.bash_skill
+        } else {
+            weapon.attack_skill
+        };
+        (f32::from(survivor.dexterity) / 4.0
+            + f32::from(survivor.melee) / 2.0
+            + weapon.to_hit as f32
+            + buffs.hit
+            + f32::from(skill) / 3.
+            - self.combat_accuracy_penalty(now))
+            * (1.0 - torso as f32 / 100.).max(0.25)
+    }
+
+    /// Evaluate each candidate against this monster without consuming a
+    /// combat roll. The BN expected damage cap favors accuracy against foes
+    /// near death. Equal scores keep the first id in the ordered map.
+    fn pick_melee_attack(
+        &self,
+        index: usize,
+        technique: Option<&crate::Technique>,
+        now: u64,
+        buffs: &Bonuses,
+    ) -> Option<Weapon<'a>> {
+        let item = self.weapon();
+        if !self.weapon_attacks_enabled()
+            || !item
+                .and_then(|i| self.item_definition(i))
+                .is_some_and(|d| !d.melee_attacks.is_empty())
+        {
+            return Some(self.melee_weapon(item, None));
+        }
+        let target = &self.zombies[index];
+        let p = target.position;
+        let distance = self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y));
+        if distance > u16::from(self.reach()) {
+            return None;
+        }
+        if let Some(profile) = self.selected_weapon_attack() {
+            return profile
+                .in_range(distance)
+                .then(|| self.melee_weapon(item, Some(profile)));
+        }
+        let stats = self.monster_definition(target.kind).map(|d| &d.combat);
+        let dodge = if target.disabled_until() > now {
+            0.
+        } else {
+            stats.map_or(0., |s| f64::from(s.dodge))
+        };
+        let mut best = None;
+        let mut highest = -1.;
+        for profile in self.weapon_attacks().filter(|a| a.in_range(distance)) {
+            let candidate = self.melee_weapon(item, Some(profile));
+            let damage = candidate
+                .roll(
+                    self.survivor.expect("combat"),
+                    false,
+                    None,
+                    stats,
+                    technique,
+                    buffs,
+                )
+                .iter()
+                .map(|r| f64::from(r.dealt))
+                .sum::<f64>();
+            // Smooth normal CDF approximation, avoiding a platform-specific
+            // erf dependency. Real attacks still use the existing normal roll.
+            let z = f64::from(self.melee_accuracy(candidate, buffs, now)) - dodge / 5.;
+            let chance = 0.5 * (1. + (0.7978845608 * (z + 0.044715 * z * z * z)).tanh());
+            let score = chance * damage.min(2. + 1.1 * f64::from(target.hp));
+            if score > highest {
+                highest = score;
+                best = Some(candidate);
+            }
+        }
+        best
+    }
+
+    /// Average physical and elemental damage with the wielded copy's wear,
+    /// current martial arts and no target armor or critical bonus.
+    pub fn weapon_attack_damage(&self, id: &str) -> Option<Vec<DamageReport>> {
+        let profile = self.weapon_attacks().find(|a| a.id == id)?;
+        Some(self.melee_weapon(self.weapon(), Some(profile)).roll(
+            self.survivor?,
+            false,
+            None,
+            None,
+            self.active_technique(),
+            &self.current_bonuses(),
+        ))
     }
 
     /// BN average mode uses the midpoint at each roll. No armor, critical hit
@@ -158,7 +349,7 @@ impl World<'_> {
         if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
             return 0;
         }
-        self.melee_weapon(weapon)
+        self.melee_weapon(weapon, weapon.and_then(|k| self.preview_weapon_attack(k)))
             .roll(
                 survivor,
                 false,
@@ -215,15 +406,11 @@ impl World<'_> {
         completion: u64,
     ) -> Outcome {
         let survivor = self.spell_survivor().expect("combat survivor");
-        let weapon = self.melee_weapon(self.weapon());
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let torso = self.clothing_encumbrance(BodyPart::Torso);
-        let accuracy = (f32::from(survivor.dexterity) / 4.0
-            + f32::from(survivor.melee) / 2.0
-            + weapon.to_hit as f32
-            + buffs.hit
-            - self.combat_accuracy_penalty(now))
-            * (1.0 - torso as f32 / 100.0).max(0.25);
+        let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs) else {
+            return Outcome::Blocked;
+        };
+        let accuracy = self.melee_accuracy(weapon, &buffs, now);
         let mut rolls = self.combat_state().rolls;
         let target = &self.zombies[index];
         let kind = target.kind;
@@ -245,12 +432,22 @@ impl World<'_> {
             attack,
             dodge,
         );
+        if let Some(profile) = weapon.profile {
+            let p = target.position;
+            report.weapon_attack = Some(crate::WeaponAttackUse {
+                id: profile.id.clone(),
+                weapon: self
+                    .item_id(self.weapon().expect("profiled weapon"))
+                    .to_owned(),
+                range: self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)),
+            });
+        }
         let outcome = if report.result == HitResult::Hit {
             let crit = critical(
                 &mut rolls,
                 survivor,
                 self.perception(),
-                weapon.to_hit,
+                weapon,
                 accuracy,
                 dodge,
             );

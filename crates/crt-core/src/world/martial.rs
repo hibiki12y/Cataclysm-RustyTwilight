@@ -148,6 +148,19 @@ impl<'a> World<'a> {
                 .is_some_and(|i| !style.weapon_category.is_disjoint(&i.weapon_categories))
     }
 
+    fn weapon_cut(&self, weapon: Item) -> u16 {
+        let level = self
+            .preferred_gear_id(weapon)
+            .and_then(|id| self.weapon_condition(id))
+            .map_or(0, |c| c.level);
+        if let Some(attack) = self.preview_weapon_attack(weapon) {
+            return attack.amount(DamageType::Cut, level);
+        }
+        self.item_definition(weapon)
+            .filter(|d| d.edge_type() == DamageType::Cut)
+            .map_or(0, |d| d.cutting_at_level(level))
+    }
+
     fn eligible(&self, style: &MartialStyle, t: &Technique, weapon: Option<Item>) -> bool {
         let Some(a) = &self.arts else { return false };
         if !t.supported_in(self.advanced_tactics_enabled())
@@ -161,15 +174,7 @@ impl<'a> World<'a> {
             return unarmed;
         };
         if t.effects.take_weapon
-            || (t.effects.min_cut > 0
-                && !self.item_definition(w).is_some_and(|d| {
-                    d.edge_type() == DamageType::Cut
-                        && d.cutting_at_level(
-                            self.preferred_gear_id(w)
-                                .and_then(|id| self.weapon_condition(id))
-                                .map_or(0, |c| c.level),
-                        ) >= t.effects.min_cut
-                }))
+            || (t.effects.min_cut > 0 && self.weapon_cut(w) < t.effects.min_cut)
         {
             return false;
         }

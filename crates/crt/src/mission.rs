@@ -392,6 +392,20 @@ impl Start<'_> {
             if let Some(save) = self.bn_import {
                 campaign.calendar = save.calendar();
             }
+            // Equipment selection needs the new weapon rules even when
+            // a profession wields a tool before the first turn.
+            if self.campaign_rules >= CampaignRules::Tactics {
+                game.world.enable_monster_tactics()?;
+                if self.campaign_rules >= CampaignRules::AdvancedTactics {
+                    game.world.enable_advanced_tactics()?;
+                }
+                if self.campaign_rules >= CampaignRules::CombatEffects {
+                    game.world.enable_combat_effects()?;
+                }
+                if self.campaign_rules >= CampaignRules::WeaponAttacks {
+                    game.world.enable_weapon_attacks()?;
+                }
+            }
             if let Some(profile) = profile {
                 if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
@@ -458,14 +472,7 @@ impl Start<'_> {
                 game.world.enable_mobility(game.world.skill("swimming"))?;
             }
             if self.campaign_rules >= CampaignRules::Tactics {
-                game.world.enable_monster_tactics()?;
                 game.world.enable_lifecycle(seed)?;
-                if self.campaign_rules >= CampaignRules::AdvancedTactics {
-                    game.world.enable_advanced_tactics()?;
-                    if self.campaign_rules >= CampaignRules::CombatEffects {
-                        game.world.enable_combat_effects()?;
-                    }
-                }
                 let styles: Vec<_> = self
                     .bn_import
                     .into_iter()

@@ -45,13 +45,38 @@ impl Combat {
         }
     }
 
-    pub(super) fn restore(&self, data: &Catalog, now: u64, last_id: u64) -> Result<CombatState> {
+    pub(super) fn restore(
+        &self,
+        data: &Catalog,
+        now: u64,
+        last_id: u64,
+        profiles: bool,
+    ) -> Result<CombatState> {
         ensure!(
             self.dodge_turn <= now / u64::from(MOVES_PER_TURN),
             "invalid dodge turn"
         );
         let report = if let Some(log) = &self.report {
             for attack in &log.attacks {
+                if let Some(used) = &attack.weapon_attack {
+                    let item = resolve(data, &used.weapon)?;
+                    let stats = data
+                        .profiled_weapon_stats(item)
+                        .context("missing melee weapon")?;
+                    ensure!(
+                        profiles
+                            && attack.attacker == Combatant::Player
+                            && matches!(attack.defender, Combatant::Monster(_))
+                            && attack.source == crate::AttackSource::Melee
+                            && !attack.retaliation
+                            && (1..=u16::from(stats.reach)).contains(&used.range)
+                            && data
+                                .definition_for_item(item)
+                                .and_then(|d| d.melee_attacks.get(&used.id))
+                                .is_some_and(|a| a.in_range(used.range)),
+                        "invalid reported weapon attack"
+                    );
+                }
                 for actor in [&attack.attacker, &attack.defender] {
                     if let Combatant::Monster(id) = actor {
                         ensure!(

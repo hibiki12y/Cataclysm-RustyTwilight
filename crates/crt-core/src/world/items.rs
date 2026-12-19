@@ -148,6 +148,7 @@ pub(super) struct Items {
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
+    attack: Option<String>,
     ammo: ammunition::Ammunition,
     craft: Option<crate::crafting::CraftActivity>,
     /// Remaining servings or loose rounds in an opened pack.
@@ -156,6 +157,12 @@ pub(super) struct Items {
 }
 
 impl Items {
+    fn equip_weapon(&mut self, id: Option<u64>) {
+        if self.weapon != id {
+            self.attack = None;
+        }
+        self.weapon = id;
+    }
     /// Keep separate packs and individual filled containers distinct.
     pub(super) fn batches(&self) -> impl Iterator<Item = (u64, Batch)> + '_ {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
@@ -260,6 +267,63 @@ pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
     cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
 }
 
+impl<'a> World<'a> {
+    /// Attacks declared for the wielded weapon, limited by physical reach.
+    pub fn weapon_attacks(&self) -> impl Iterator<Item = &'a crate::MeleeAttack> + '_ {
+        let reach = self.reach();
+        self.weapon()
+            .filter(|_| self.weapon_attacks_enabled())
+            .and_then(|item| self.map.catalog().definition_for_item(item))
+            .into_iter()
+            .flat_map(|d| d.melee_attacks.values())
+            .filter(move |a| a.available(reach))
+    }
+    pub fn selected_weapon_attack(&self) -> Option<&'a crate::MeleeAttack> {
+        let key = self.items.attack.as_deref()?;
+        self.weapon_attacks().find(|a| a.id == key)
+    }
+    /// Auto is the default. An explicit selection is tied to a physical
+    /// copy and must never silently switch to another attack out of range.
+    pub fn set_weapon_attack(&mut self, id: Option<&str>) -> Result<()> {
+        ensure!(
+            self.weapon_attacks_enabled()
+                && self.hp > 0
+                && id.map_or(true, |id| self.weapon_attacks().any(|a| a.id == id)),
+            "unavailable weapon attack"
+        );
+        self.items.attack = id.map(str::to_owned);
+        Ok(())
+    }
+    /// A spare copy retains its default attack, even with another selected
+    /// attack on the weapon in hand.
+    pub fn instance_weapon_attack(&self, id: u64) -> Option<&'a crate::MeleeAttack> {
+        if !self.weapon_attacks_enabled() {
+            return None;
+        }
+        let kind = self.items.batch(id)?.1.kind;
+        if self.items.weapon == Some(id) {
+            self.preview_weapon_attack(kind)
+        } else {
+            self.map
+                .catalog()
+                .definition_for_item(kind)?
+                .preview_melee_attack()
+        }
+    }
+    pub fn preview_weapon_attack(&self, kind: Item) -> Option<&'a crate::MeleeAttack> {
+        if !self.weapon_attacks_enabled() {
+            return None;
+        }
+        if self.weapon() == Some(kind) {
+            if let Some(a) = self.selected_weapon_attack() {
+                return Some(a);
+            }
+        }
+        let def = self.map.catalog().definition_for_item(kind)?;
+        def.preview_melee_attack()
+    }
+}
+
 impl World<'_> {
     /// The stable BN id used in mapgen, replays and checkpoint comparisons.
     pub fn item_id(&self, item: Item) -> &str {
@@ -268,7 +332,8 @@ impl World<'_> {
 
     pub fn item_definition(&self, item: Item) -> Option<&ItemDefinition> {
         #[cfg(feature = "lua")]
-        if self.item_id(item) == "stick_long"
+        if !self.weapon_attacks_enabled()
+            && self.item_id(item) == "stick_long"
             && self
                 .lua_session
                 .as_ref()
@@ -525,7 +590,7 @@ impl World<'_> {
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         match self.pickup_preview(id) {
-            Outcome::Wielded(_) => self.items.weapon = Some(id),
+            Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
             Outcome::Worn(kind) => {
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
             }
@@ -613,7 +678,7 @@ impl World<'_> {
         } else {
             self.items.isolate(id).position = Some(position);
             if self.items.weapon == Some(id) {
-                self.items.weapon = None;
+                self.items.equip_weapon(None);
             }
             self.items.worn.remove(id);
         }
@@ -723,13 +788,13 @@ impl World<'_> {
         match outcome {
             Outcome::Wielded(_) => {
                 self.items.isolate(id);
-                self.items.weapon = Some(id);
+                self.items.equip_weapon(Some(id));
             }
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
             }
-            Outcome::Stowed(_) => self.items.weapon = None,
+            Outcome::Stowed(_) => self.items.equip_weapon(None),
             Outcome::Removed(_) => self.items.worn.remove(id),
             _ => {}
         }
@@ -773,8 +838,14 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        if self.weapon_attacks_enabled() {
+            if let Some(stats) = self.map.catalog().profiled_weapon_stats(item) {
+                return Some(stats);
+            }
+        }
         #[cfg(feature = "lua")]
-        if self.item_id(item) == "stick_long"
+        if !self.weapon_attacks_enabled()
+            && self.item_id(item) == "stick_long"
             && self
                 .lua_session
                 .as_ref()

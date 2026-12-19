@@ -67,8 +67,9 @@ pub enum CampaignRules {
     Mutagenics,
     ActiveMutations,
     CombatEffects,
-    #[default]
     Purification,
+    #[default]
+    WeaponAttacks,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

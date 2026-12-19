@@ -389,6 +389,20 @@ impl View {
                     .or_else(|| {
                         let def = world.item_definition(it.kind)?;
                         let condition = world.weapon_condition(it.id)?;
+                        if let Some(a) = world.instance_weapon_attack(it.id) {
+                            let mut stats =
+                                format!("{}   {} {:+}", a.id, tr("명중", "Hit"), a.to_hit);
+                            for unit in &a.damage {
+                                let kind = self.language.damage_type(unit.kind);
+                                let value = if unit.kind == crt_core::DamageType::Bash {
+                                    condition.bashing
+                                } else {
+                                    a.amount(unit.kind, condition.level)
+                                };
+                                stats.push_str(&format!("   {kind} {value}"));
+                            }
+                            return Some(self.paint(WATER, line(&stats)));
+                        }
                         let hit = self.to_hit(&session.mission, Some(it.kind));
                         let edge = self.language.damage_type(def.edge_type());
                         let cutting = def.cutting_at_level(condition.level);

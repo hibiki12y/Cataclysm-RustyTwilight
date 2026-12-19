@@ -118,6 +118,10 @@ pub struct ItemDefinition {
     pub seed: Option<super::Seed>,
     #[serde(skip)]
     pub warmth: i16,
+    #[serde(skip)]
+    pub melee_attacks: BTreeMap<String, super::MeleeAttack>,
+    #[serde(skip)]
+    pub(crate) profiled_weapon: Option<(WeaponStats, DurabilityStats)>,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -445,6 +449,7 @@ impl Sources {
                 next = next.checked_add(1).context("too many item definitions")?;
                 key
             };
+            loaded.definition.finish_attacks()?;
             catalog
                 .read_stats(item, &mut loaded, injuries)
                 .with_context(|| format!("{}: {id}", loaded.location))?;
@@ -492,7 +497,14 @@ impl Sources {
                 && def.volume_ml > 0
                 && def.weight_mg > 0
                 && u16::try_from(def.cutting).is_ok();
-            if armor.is_some() || catalog.weapons.contains_key(&item) || blade {
+            let explicit = !def.melee_attacks.is_empty();
+            let melee_tool = def.kind == "TOOL"
+                && (def.bashing > 0 || def.cutting > 0)
+                && (!def.weapon_categories.is_empty()
+                    || def.flags.contains("REACH_ATTACK")
+                    || !def.techniques.is_empty());
+            let profiled = explicit || melee_tool;
+            if armor.is_some() || catalog.weapons.contains_key(&item) || blade || profiled {
                 let components: Vec<_> = loaded
                     .materials
                     .iter()
@@ -503,6 +515,16 @@ impl Sources {
                     max_damage,
                     chip_resistance: chip_resistance(&components, true),
                 };
+                if profiled {
+                    if let Ok(mut stats) =
+                        WeaponStats::profiled(def, !loaded.has_weight && !loaded.has_volume)
+                    {
+                        if let Some(attack) = def.preview_melee_attack() {
+                            stats.bashing = attack.amount(crate::DamageType::Bash, 0);
+                        }
+                        def.profiled_weapon = Some((stats, durability));
+                    }
+                }
                 if let Some(&stats) = armor {
                     def.soft = components.iter().any(|m| m.soft);
                     let profile =
@@ -523,7 +545,7 @@ impl Sources {
                     if let Ok(stats) = WeaponStats::melee(def, false) {
                         catalog.blades.insert(item, (stats, durability));
                     }
-                } else {
+                } else if catalog.weapons.contains_key(&item) {
                     def.durability = Some(durability);
                 }
             }
@@ -557,17 +579,7 @@ impl Sources {
             }
             #[cfg(feature = "lua")]
             if id == "stick_long" && def.kind == "GENERIC" && def.bashing == 0 {
-                let components = def
-                    .materials
-                    .iter()
-                    .filter_map(|m| materials.get(m).copied())
-                    .collect::<Vec<_>>();
-                let durability = DurabilityStats {
-                    max_damage: loaded.max_damage.unwrap_or(4),
-                    chip_resistance: chip_resistance(&components, true),
-                };
-                catalog.callback_stick =
-                    callbacks::near_stick(def, &loaded.slot["attacks"], durability);
+                catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
             catalog.definitions.insert(item, loaded.definition);
@@ -586,7 +598,9 @@ impl ItemCatalog {
     ) -> Result<()> {
         let def = &mut loaded.definition;
         match (def.kind.as_str(), item) {
-            ("GENERIC", Item::Bat | Item::Cudgel | Item::Flail) => {
+            ("GENERIC", Item::Bat | Item::Cudgel | Item::Flail)
+                if def.bashing > 0 || def.melee_attacks.is_empty() =>
+            {
                 self.weapons.insert(
                     item,
                     WeaponStats::read(def, !loaded.has_weight && !loaded.has_volume)?,
@@ -643,10 +657,6 @@ impl Loaded {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
-        #[cfg(feature = "lua")]
-        if id == "stick_long" && record.get("attacks").is_some() {
-            self.slot["attacks"] = record["attacks"].clone();
-        }
         if kind == "BIONIC_ITEM" {
             if let Some(d) = record.get("difficulty") {
                 def.cbm_difficulty = Some(serde_json::from_value(d.clone())?);
@@ -872,6 +882,7 @@ impl Loaded {
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
         tags(record, "weapon_category", &mut def.weapon_categories)?;
+        def.edit_attacks(record)?;
         if kind == "COMESTIBLE" {
             self.food.apply(record)?;
             if let Some(action) = record.get("use_action") {

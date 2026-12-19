@@ -30,6 +30,7 @@ fn blast_report(defender: Combatant) -> AttackReport {
     AttackReport {
         attacker: Combatant::Player,
         defender,
+        weapon_attack: None,
         source: AttackSource::Blast,
         result: HitResult::Hit,
         attack_roll: 0,

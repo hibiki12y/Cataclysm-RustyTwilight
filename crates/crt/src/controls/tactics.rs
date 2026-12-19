@@ -16,15 +16,17 @@ pub enum TacticsPage {
     Styles,
     Techniques,
     Manuals,
+    Weapons,
 }
 
 impl TacticsPage {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Threats,
         Self::Corpses,
         Self::Styles,
         Self::Techniques,
         Self::Manuals,
+        Self::Weapons,
     ];
     fn key(self) -> char {
         match self {
@@ -33,6 +35,7 @@ impl TacticsPage {
             Self::Styles => 's',
             Self::Techniques => 't',
             Self::Manuals => 'm',
+            Self::Weapons => 'w',
         }
     }
 }
@@ -46,6 +49,7 @@ pub enum TacticsAction {
     Style,
     Technique,
     Study,
+    WeaponAttack,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,6 +77,12 @@ impl TacticsReport {
         world.monster_tactics_enabled()
             && self.moves <= world.elapsed_moves()
             && match self.action {
+                WeaponAttack => {
+                    world.weapon_attacks_enabled()
+                        && self.moves == 0
+                        && self.complete
+                        && self.products == 0
+                }
                 Style | Technique => self.moves == 0 && self.complete && self.products == 0,
                 Escape | Study => self.moves > 0 && self.products == 0,
                 Pulp => self.moves > 0 && self.complete && self.products == 0,
@@ -126,6 +136,7 @@ impl TacticsMenu {
             TacticsPage::Styles => 1 + w.known_styles().count(),
             TacticsPage::Techniques => 1 + w.available_techniques().count(),
             TacticsPage::Manuals => Self::manuals(w).len(),
+            TacticsPage::Weapons => 1 + w.weapon_attacks().count(),
         }
     }
 
@@ -138,6 +149,7 @@ impl TacticsMenu {
             && !game.phase.finished()
             && game.world.monster_tactics_enabled()
             && game.world.boarded_vehicle().is_none()
+            && (self.page != TacticsPage::Weapons || game.world.weapon_attacks_enabled())
             && self.index < len.max(1)
             && (!self.typing || len > 0)
     }
@@ -196,6 +208,19 @@ impl TacticsMenu {
                 next.set_technique(technique.map(|t| t.id.as_str()))?;
                 Technique
             }
+            (TacticsPage::Weapons, '.') => {
+                let attack = self
+                    .index
+                    .checked_sub(1)
+                    .map(|i| {
+                        next.weapon_attacks()
+                            .nth(i)
+                            .context("invalid weapon attack")
+                    })
+                    .transpose()?;
+                next.set_weapon_attack(attack.map(|a| a.id.as_str()))?;
+                WeaponAttack
+            }
             (TacticsPage::Manuals, '.') => {
                 let id = Self::manuals(&next)
                     .get(self.index)
@@ -240,9 +265,13 @@ impl Session<'_> {
     pub(super) fn tactics_key(&mut self, key: char) -> Result<()> {
         let menu = &mut self.tactics;
         menu.blocked = false;
-        let tabs = TacticsPage::ALL;
+        let tabs = if self.mission.world.weapon_attacks_enabled() {
+            &TacticsPage::ALL[..]
+        } else {
+            &TacticsPage::ALL[..5]
+        };
         let count = menu.len(&self.mission.world);
-        if let Some(page) = tabs.into_iter().find(|p| p.key() == key) {
+        if let Some(page) = tabs.iter().copied().find(|p| p.key() == key) {
             *menu = TacticsMenu {
                 page,
                 ..Default::default()

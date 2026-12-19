@@ -72,6 +72,7 @@ enum Revision {
     ActiveMutations,
     CombatEffects,
     Purification,
+    WeaponAttacks,
 }
 
 impl Revision {
@@ -122,6 +123,7 @@ impl Revision {
             "0.51.0" => Self::ActiveMutations,
             "0.52.0" => Self::CombatEffects,
             "0.53.0" => Self::Purification,
+            "0.54.0" => Self::WeaponAttacks,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -517,6 +519,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::ActiveMutations => Revision::ActiveMutations,
             CampaignRules::CombatEffects => Revision::CombatEffects,
             CampaignRules::Purification => Revision::Purification,
+            CampaignRules::WeaponAttacks => Revision::WeaponAttacks,
         };
         ensure!(
             introduced <= revision,
