@@ -45,8 +45,13 @@ impl World<'_> {
             if self.combat_enabled() && now / SCALE != (now - u64::from(slice)) / SCALE {
                 self.advance_monster_bleeding(now / SCALE);
             }
+            let mut field_penalties = std::collections::BTreeMap::new();
             if now / SCALE != (now - u64::from(slice)) / SCALE {
-                self.field_damage_to_monsters(now / SCALE, first_second);
+                if self.hazard_fields_enabled() {
+                    field_penalties = self.monster_hazards(now / SCALE, first_second);
+                } else {
+                    self.field_damage_to_monsters(now / SCALE, first_second);
+                }
                 if self.arcana_enabled() {
                     self.advance_summons(now);
                 }
@@ -87,6 +92,11 @@ impl World<'_> {
                 }
                 if until < now {
                     self.zombies[index].credit += (now - start.max(until)) * u64::from(speed);
+                    if let Some(&cost) = field_penalties.get(&slot) {
+                        self.zombies[index].credit = self.zombies[index]
+                            .credit
+                            .saturating_sub(u64::from(cost) * SCALE);
+                    }
                     #[cfg(feature = "lua")]
                     if let Some(order) = civilians.get(&slot) {
                         self.civilian_action(index, *order);
@@ -320,6 +330,9 @@ impl World<'_> {
             return None;
         }
         let cost = self.map.step_cost(from, to, self.distance)?;
+        if self.hazard_fields_enabled() && self.avoids_field(actor, to) {
+            return None;
+        }
         if let Some(def) = actor.definition {
             if !def.allows_water_depth(self.map.at(to)?) {
                 return None;

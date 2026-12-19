@@ -121,6 +121,10 @@ pub struct MonsterCombat {
     pub zapback: Option<u8>,
     pub acid_splash: Option<u8>,
     pub can_bleed: bool,
+    /// The hazard rules have their own fingerprint. Earlier combat hashes
+    /// deliberately omit the monster's inherited materials.
+    #[serde(skip)]
+    pub(crate) materials: BTreeSet<String>,
     resistance: [u32; DamageType::ALL.len()],
     immune: [bool; DamageType::ALL.len()],
 }
@@ -288,6 +292,7 @@ impl MonsterSource {
     pub(super) fn finish(mut self, flags: &BTreeSet<String>) -> MonsterCombat {
         let result = &mut self.combat;
         result.can_bleed = flags.contains("WARM") && self.materials.contains("flesh");
+        result.materials = self.materials;
         result.size_penalty = match self.volume_ml {
             ..=7500 => 30,
             7501..=46250 => 15,

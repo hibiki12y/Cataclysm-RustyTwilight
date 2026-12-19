@@ -88,8 +88,9 @@ pub enum CampaignRules {
     LinkedDevices,
     RpgProgression,
     TrapDeployment,
-    #[default]
     MartialSelection,
+    #[default]
+    HazardFields,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

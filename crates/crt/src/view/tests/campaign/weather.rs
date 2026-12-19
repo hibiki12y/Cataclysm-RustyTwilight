@@ -177,3 +177,32 @@ fn winter_boots_change_the_extremes_on_the_weather_screen() {
     });
     assert_eq!(game.mission.world.elapsed_moves(), clock);
 }
+
+/// The weather panel shows the current contact and remaining corrosion in
+/// both languages. Reopening it cannot apply another second of acid damage.
+#[test]
+fn weather_explains_acid_and_corrosion_without_advancing_the_clock() {
+    let mut game = climate();
+    let here = game.mission.world.player();
+    game.mission
+        .world
+        .add_field(here, FieldKind::Acid, 1)
+        .unwrap();
+    game.replay(".#").unwrap();
+    let elapsed = game.mission.world.elapsed_moves();
+    let damage = game.mission.world.damage_taken();
+    for _ in 0..2 {
+        screens(&game, |lang, screen| {
+            for label in [
+                lang.text("산성 액체 1", "Acid 1"),
+                lang.text("부식 2s", "Corrosion 2s"),
+                lang.text("# / Esc 닫기", "# / Esc back"),
+            ] {
+                assert!(screen.contains(label), "{label}: {screen}");
+            }
+        });
+        game.replay("##").unwrap();
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(game.mission.world.damage_taken(), damage);
+}

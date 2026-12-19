@@ -16,6 +16,32 @@ pub(super) struct Cloud {
     age: i64,
 }
 
+impl Cloud {
+    fn advance(&mut self, seconds: u64, life: u32) {
+        self.age = self
+            .age
+            .saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX));
+        if self.age < 0 {
+            return;
+        }
+        let lost = self.age / i64::from(life);
+        self.age %= i64::from(life);
+        self.intensity = self.intensity.saturating_sub(lost.min(3) as u8);
+    }
+}
+
+/// One ordinary second plus BN underwater_age_speedup. Fire has an
+/// additional four-minute loss each turn in map::process_fields_in_submap.
+fn fast_rate(map: &Map<'_>, p: Point, kind: FieldKind) -> u64 {
+    let bonus = u64::from(map.catalog().climate.fields[&kind].underwater_age)
+        + if kind == Fire { 240 } else { 0 };
+    if bonus != 0 && map.at(p).is_some_and(|c| has_flag(c, "SWIMMABLE")) {
+        1 + bonus
+    } else {
+        u64::from(kind == FieldKind::Electricity)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct Fields {
@@ -84,7 +110,7 @@ impl Fields {
         cloud.age = 0;
     }
 
-    pub(super) fn validate(&self, map: &Map<'_>, abilities: bool) -> Result<()> {
+    pub(super) fn validate(&self, map: &Map<'_>, abilities: bool, hazards: bool) -> Result<()> {
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
             if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
                 ensure!(
@@ -98,7 +124,7 @@ impl Fields {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
                 ensure!(
-                    (!k.requires_arcana() || map.catalog().arcana_enabled())
+                    (hazards || !k.requires_arcana() || map.catalog().arcana_enabled())
                         && (1..=3).contains(&c.intensity)
                         && ((0..i64::from(map.catalog().climate.fields[k].half_life))
                             .contains(&c.age)
@@ -141,7 +167,31 @@ impl Fields {
         changed
     }
 
-    pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8) -> bool {
+    /// Fast decay uses elapsed seconds, including on parked floors. Rain
+    /// and ordinary outdoor ageing stay on the shared weather tick.
+    pub(super) fn age_hazards(&mut self, map: &Map<'_>, seconds: u64) -> bool {
+        let mut changed = false;
+        self.cells.retain(|&i, row| {
+            let p = point(map, i);
+            row.retain(|&kind, cloud| {
+                let rate = fast_rate(map, p, kind);
+                if rate == 0 {
+                    return true;
+                }
+                let previous = cloud.intensity;
+                cloud.advance(
+                    rate.saturating_mul(seconds),
+                    map.catalog().climate.fields[&kind].half_life,
+                );
+                changed |= previous != cloud.intensity;
+                cloud.intensity != 0
+            });
+            !row.is_empty()
+        });
+        changed
+    }
+
+    pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8, hazards: bool) -> bool {
         let mut changed = false;
         self.cells.retain(|&i, row| {
             let cell = map.at(point(map, i)).expect("field tile");
@@ -151,25 +201,20 @@ impl Fields {
                     return true;
                 }
                 let rules = &map.catalog().climate.fields[kind];
-                let mut rate = 60u64;
+                let mut rate = if hazards && fast_rate(map, point(map, i), *kind) > 0 {
+                    0
+                } else {
+                    60u64
+                };
                 if outside {
                     rate += u64::from(rules.outdoor_age);
                     if *kind == Fire {
                         rate += u64::from(rain) * 120;
                     }
                 }
-                let elapsed = i64::try_from(rate.saturating_mul(minutes)).unwrap_or(i64::MAX);
-                let age = c.age.saturating_add(elapsed);
-                if age < 0 {
-                    c.age = age;
-                    return true;
-                }
-                let lost = age / i64::from(rules.half_life);
-                if lost > 0 {
-                    changed = true;
-                }
-                c.age = age % i64::from(rules.half_life);
-                c.intensity = c.intensity.saturating_sub(lost.min(3) as u8);
+                let previous = c.intensity;
+                c.advance(rate.saturating_mul(minutes), rules.half_life);
+                changed |= previous != c.intensity;
                 c.intensity > 0
             });
             !row.is_empty()
@@ -177,7 +222,13 @@ impl Fields {
         changed
     }
 
-    pub(super) fn tick(&mut self, map: &Map<'_>, weather: &Weather, rng: &mut Random) -> bool {
+    pub(super) fn tick(
+        &mut self,
+        map: &Map<'_>,
+        weather: &Weather,
+        rng: &mut Random,
+        hazards: bool,
+    ) -> bool {
         if self.cells.is_empty() {
             return false;
         }
@@ -189,6 +240,7 @@ impl Fields {
             } else {
                 0
             },
+            hazards,
         );
         let mut births = Vec::new();
         for (&i, cell) in &mut self.cells {
@@ -315,8 +367,11 @@ impl World<'_> {
             self.hp > 0
                 && self.map.at(p).is_some()
                 && (1..=3).contains(&intensity)
-                && (!kind.requires_arcana() || self.arcana_enabled())
-                && (self.mutation_powers_enabled()
+                && (self.hazard_fields_enabled()
+                    || !kind.requires_arcana()
+                    || self.arcana_enabled())
+                && (self.hazard_fields_enabled()
+                    || self.mutation_powers_enabled()
                     || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),
             "invalid field"
         );
@@ -443,6 +498,32 @@ impl World<'_> {
 }
 
 impl World<'_> {
+    /// Monster turns precede the physical ageing pass for a long action.
+    /// Project the same cloud without mutating it or consuming any RNG.
+    pub(super) fn projected_fields(
+        &self,
+        p: Point,
+        elapsed: u64,
+    ) -> impl Iterator<Item = (FieldKind, u8)> + '_ {
+        let e = self.environment.as_ref().expect("hazard fields");
+        e.here
+            .cells
+            .get(&index(&self.map, p))
+            .into_iter()
+            .flatten()
+            .filter_map(move |(&kind, &cloud)| {
+                let mut next = cloud;
+                let rate = fast_rate(&self.map, p, kind);
+                if rate > 0 && elapsed > 0 {
+                    next.advance(
+                        rate.saturating_mul(elapsed),
+                        self.map.catalog().climate.fields[&kind].half_life,
+                    );
+                }
+                (next.intensity > 0).then_some((kind, next.intensity))
+            })
+    }
+
     /// Moving through a burning or toxic square damages monsters too.
     /// Process from the back so successful deaths never shift a pending actor.
     pub(in crate::world) fn field_damage_to_monsters(&mut self, second: u64, first_second: u64) {

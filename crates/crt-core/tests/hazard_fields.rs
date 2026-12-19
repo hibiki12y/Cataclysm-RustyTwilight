@@ -1,0 +1,478 @@
+//! Field damage must reach real creature HP, worn items and persisted clocks.
+use crt_core::{
+    Action, BodyPart, Calendar, Catalog, Direction,
+    FieldKind::{self, *},
+    MapSpec, Outcome, Point, Posture, Survivor, ThermalPart, World,
+};
+use serde_json::{json, Value};
+use std::{path::Path, sync::OnceLock};
+
+fn p(x: u16) -> Point {
+    Point { x, y: 0 }
+}
+
+fn fixture(material: &str, cold: i16) -> Catalog {
+    Catalog::from_json(&json!([
+        {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"t_floor","copy-from":"t_dirt","roof":"roof"},
+        {"type":"terrain","id":"t_water_sh","copy-from":"t_dirt","flags":["TRANSPARENT","SWIMMABLE"]},
+        {"type":"MONSTER","abstract":"target","hp":200,"speed":100,"melee_dice":1,"melee_dice_sides":1,"flags":["IMMOBILE"],"material":material},
+        {"type":"MONSTER","id":"walking","copy-from":"target"},
+        {"type":"MONSTER","id":"hunter","copy-from":"target","aggression":100,"morale":100,
+         "vision_day":10,"vision_night":10,"flags":["SEES"]},
+        {"type":"MONSTER","id":"cautious","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2"]},
+        {"type":"MONSTER","id":"airborne","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2","FLIES"]},
+        {"type":"MONSTER","id":"wary","copy-from":"hunter","flags":["SEES","AVOID_DANGER_1"]},
+        {"type":"MONSTER","id":"flier","copy-from":"target","flags":["IMMOBILE","FLIES"]},
+        {"type":"MONSTER","id":"digging","copy-from":"target","flags":["IMMOBILE","DIGS"]},
+        {"type":"MONSTER","id":"robot","copy-from":"target","material":"steel","flags":["IMMOBILE","NO_BREATHE","ELECTRIC"]},
+        {"type":"MONSTER","id":"plant","copy-from":"target","material":"veggy"},
+        {"type":"MONSTER","id":"flame","copy-from":"target","flags":["IMMOBILE","FIREY"]},
+        {"type":"MONSTER","id":"armored","copy-from":"target","armor_acid":10,"armor_electric":10},
+        {"type":"MONSTER","id":"frail","copy-from":"target","hp":1},
+        {"type":"field_type","id":"fd_cold_air2","outdoor_age_speedup":"1 minute","percent_spread":0,
+            "intensity_levels":[{"convection_temperature_mod":cold},{},{}]},
+        {"type":"ARMOR","id":"boot","name":"boot","weight":"100 g","volume":"100 ml","covers":"foot_r",
+         "material_thickness":1,"coverage":100,"environmental_protection":20,"resistance":{"acid":10,"heat":20}},
+        {"type":"ARMOR","id":"mitten","name":"mitten","weight":"100 g","volume":"100 ml","covers":"hand_l",
+         "material_thickness":1,"coverage":100,"environmental_protection":20,"resistance":{"acid":10,"heat":20}},
+        {"type":"ARMOR","id":"proof","name":"protective coat","weight":"1 kg","volume":"1 L","covers":["torso"],
+         "material_thickness":1,"coverage":100,"flags":["COLD_IMMUNE","HEAT_IMMUNE","ELECTRIC_IMMUNE","ACID_IMMUNE"]}
+    ]).to_string()).unwrap()
+}
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| fixture("flesh", -6))
+}
+fn bn() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut catalog = Catalog::load_for_mission(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        catalog.enable_implant_rules();
+        catalog
+    })
+}
+fn bare<'a>(data: &'a Catalog, row: &str) -> World<'a> {
+    let spec: MapSpec = serde_json::from_value(json!({"rows":[row],"fill_ter":"t_dirt",
+        "terrain":{"i":"t_floor","s":"t_water_sh"}}))
+    .unwrap();
+    World::new(spec.build(data).unwrap(), p(0)).unwrap()
+}
+fn game<'a>(data: &'a Catalog, row: &str, seed: u64, modern: bool) -> World<'a> {
+    let mut w = bare(data, row);
+    w.seed_combat(42);
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_mobility(2).unwrap();
+    w.enable_environment(Calendar::default(), seed).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_radiation(0).unwrap();
+    if modern {
+        w.enable_hazard_fields().unwrap();
+    }
+    w
+}
+fn damage(w: &World<'_>, part: BodyPart) -> u16 {
+    let h = w.injuries().unwrap().part(part);
+    h.max_hp - h.hp
+}
+fn save(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+fn restore(w: &mut World<'_>, saved: &Value) -> anyhow::Result<()> {
+    w.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())
+}
+fn wear(w: &mut World<'_>, name: &str) -> u64 {
+    let item = w.map().catalog().item_kind(name).unwrap();
+    let id = w.give_starting_item(item).unwrap();
+    assert_eq!(w.apply(Action::ToggleInstance(id)), Outcome::Worn(item));
+    id
+}
+fn apply(w: &mut World<'_>, kind: FieldKind, level: u8) {
+    w.add_field(w.player(), kind, level).unwrap();
+    w.advance_time(100).unwrap();
+}
+
+/// A standing survivor only contacts acid through the feet. Wear one
+/// real boot slot and verify it protects the right leg's shared HP pool.
+#[test]
+fn acid_uses_foot_coverage_and_keeps_corrosion_after_leaving() {
+    let mut w = game(data(), "...", 25, true);
+    wear(&mut w, "boot");
+    apply(&mut w, Acid, 1);
+    assert_eq!(damage(&w, BodyPart::LegL), 1);
+    assert_eq!(damage(&w, BodyPart::LegR), 0);
+    assert_eq!(damage(&w, BodyPart::Torso), 0);
+    assert_eq!(w.corrosion_seconds(ThermalPart::FootL), 2);
+    assert_eq!(w.corrosion_seconds(ThermalPart::FootR), 0);
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+    w.advance_time(200).unwrap();
+    assert_eq!(w.corrosion_seconds(ThermalPart::FootL), 0);
+}
+
+/// Prone acid touches hands, legs and torso even on its weakest level.
+/// A left glove shields the hand but cannot protect the arm itself.
+#[test]
+fn prone_acid_distinguishes_gloves_from_sleeves() {
+    let mut w = game(data(), "...", 27, true);
+    wear(&mut w, "mitten");
+    w.set_posture(Posture::Prone).unwrap();
+    apply(&mut w, Acid, 1);
+    assert_eq!(damage(&w, BodyPart::LegL), 2);
+    assert_eq!(damage(&w, BodyPart::LegR), 2);
+    assert_eq!(damage(&w, BodyPart::Torso), 1);
+    assert_eq!(damage(&w, BodyPart::ArmR), damage(&w, BodyPart::ArmL) + 1);
+    assert_eq!(w.corrosion_seconds(ThermalPart::HandL), 0);
+    assert_eq!(w.corrosion_seconds(ThermalPart::HandR), 2);
+}
+
+/// A weak spark hits each main body part once, then disappears on its
+/// second turn. Check save/load in the middle of a partial second.
+#[test]
+fn electricity_has_six_targets_and_no_extra_torso_hit() {
+    let fresh = || game(data(), "...", 42, true);
+    let mut w = fresh();
+    apply(&mut w, Electricity, 1);
+    for part in BodyPart::MAIN {
+        assert_eq!(damage(&w, part), 1);
+    }
+    w.advance_time(53).unwrap();
+    let mut resumed = fresh();
+    restore(&mut resumed, &save(&w)).unwrap();
+    w.advance_time(247).unwrap();
+    for moves in [20, 27, 200] {
+        resumed.advance_time(moves).unwrap();
+    }
+    // Damage feedback describes the last command. Compare after equal commands.
+    for g in [&mut w, &mut resumed] {
+        g.advance_time(1).unwrap();
+    }
+    assert_eq!(save(&w), save(&resumed));
+    assert_eq!(w.field_at(p(0), Electricity), 0);
+    for part in BodyPart::MAIN {
+        assert_eq!(damage(&w, part), 2);
+    }
+}
+
+/// Standing flames rise from feet to torso to arms. Lying down enables
+/// all six targets. The old campaign still uses its fixed torso strike.
+#[test]
+fn fire_uses_posture_and_preserves_the_old_rule() {
+    for level in 1..=3 {
+        let mut w = game(data(), "...", 9, true);
+        apply(&mut w, Fire, level);
+        assert!(damage(&w, BodyPart::LegR) >= u16::from(level) * 2);
+        assert_eq!(damage(&w, BodyPart::Torso) > 0, level >= 2);
+        assert_eq!(damage(&w, BodyPart::ArmR) > 0, level == 3);
+        assert_eq!(damage(&w, BodyPart::Head), 0);
+    }
+    let mut prone = game(data(), "...", 9, true);
+    prone.set_posture(Posture::Prone).unwrap();
+    apply(&mut prone, Fire, 1);
+    for part in BodyPart::MAIN {
+        assert!((1..=6).contains(&damage(&prone, part)));
+    }
+    let mut legacy = game(data(), "...", 9, false);
+    apply(&mut legacy, Fire, 3);
+    assert_eq!(damage(&legacy, BodyPart::Torso), 12);
+    assert_eq!(damage(&legacy, BodyPart::LegR), 0);
+    assert!(legacy.add_field(p(0), Acid, 2).is_err());
+    assert!(save(&legacy)["environment"].get("hazards").is_none());
+}
+
+/// Worn immunity flags suppress all matching contacts together. Removing
+/// the jacket restores vulnerability without changing the actual field.
+#[test]
+fn worn_flags_apply_only_while_equipped() {
+    let mut w = game(data(), "...", 96, true);
+    let id = wear(&mut w, "proof");
+    for kind in [Acid, Electricity, Fire, ColdAir] {
+        w.add_field(p(0), kind, 3).unwrap();
+        assert_eq!(w.field_exposure(kind), 0);
+    }
+    w.advance_time(100).unwrap();
+    assert_eq!(w.damage_taken(), 0);
+    w.apply(Action::ToggleInstance(id));
+    assert!(w.damage_taken() > 0);
+    assert_eq!(w.field_exposure(Fire), 3);
+}
+
+/// Raw convection data controls minute-scale cooling, without direct
+/// HP hits. Ignore a cold field one tile away and compare the body parts.
+#[test]
+fn cold_air_is_local_and_uses_the_temperature_clock_once() {
+    let mut w = game(data(), "iii", 31, true);
+    let mut neighbor = w.clone();
+    let mut none = w.clone();
+    w.add_field(p(0), ColdAir, 2).unwrap();
+    neighbor.add_field(p(1), ColdAir, 2).unwrap();
+    for g in [&mut w, &mut neighbor, &mut none] {
+        g.advance_time(6000).unwrap();
+    }
+    assert_eq!(neighbor.exposure(), none.exposure());
+    let torso = |g: &World<'_>| g.exposure().unwrap().parts.unwrap()[0].centi_c;
+    assert!((7..=8).contains(&(torso(&none) - torso(&w))));
+    assert_eq!(w.damage_taken(), 0);
+}
+
+/// A water tile accelerates acid, fire and nuclear gas every second,
+/// including while parked. The normal minute pass cannot age it twice.
+#[test]
+fn water_ages_fields_on_active_and_parked_maps() {
+    let mut w = game(data(), ".s.", 19, true);
+    for kind in [Fire, Acid, NuclearGas, ColdAir] {
+        w.add_field(p(1), kind, 3).unwrap();
+    }
+    w.add_field(p(2), Acid, 3).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.field_at(p(1), Acid), 2);
+    assert_eq!(w.field_age_at(p(1), Acid), Some(1));
+    assert_eq!(w.field_age_at(p(1), Fire), Some(241));
+    assert_eq!(w.field_age_at(p(1), NuclearGas), Some(1801));
+    assert_eq!(w.field_age_at(p(1), ColdAir), Some(61));
+    assert_eq!(w.field_at(p(2), Acid), 3);
+    w.enter_zone("shed", Some(bare(data(), "..."))).unwrap();
+    w.advance_time(200).unwrap();
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.field_at(p(1), Acid), 0);
+    assert_eq!(w.field_age_at(p(1), Fire), Some(723));
+    assert_eq!(w.field_at(p(2), Acid), 3);
+}
+
+/// Multiple mixed fields must not grant blanket immunity. Check moving
+/// above acid, digging, electrical defenses, gas and per-type fire armor.
+#[test]
+fn mixed_fields_respect_flight_digging_materials_and_breathing() {
+    let mut w = game(data(), ".........", 71, true);
+    for (x, id) in [
+        (1, "walking"),
+        (2, "flier"),
+        (3, "digging"),
+        (4, "robot"),
+        (5, "plant"),
+        (6, "flame"),
+        (7, "armored"),
+        (8, "frail"),
+    ] {
+        w.spawn_monster(p(x), id).unwrap();
+        for kind in [Fire, Acid, Electricity, ToxicGas] {
+            w.add_field(p(x), kind, 1).unwrap();
+        }
+    }
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters().len(), 7);
+    let lost = |x: usize| 200 - w.monsters()[x - 1].hp;
+    assert!((8..=16).contains(&lost(1)));
+    assert!((2..=4).contains(&lost(2)));
+    assert_eq!(lost(3), 0);
+    assert!((1..=3).contains(&lost(4)));
+    assert!((17..=25).contains(&lost(5)));
+    assert!((3..=7).contains(&lost(6)));
+    assert!((6..=10).contains(&lost(7)));
+}
+
+/// Mixed radiation and sparks share the clock but not random streams.
+/// Compare a split action and an uninterrupted action with a radiation-only world.
+#[test]
+fn nuclear_dose_and_monster_hits_are_independent_of_action_slicing() {
+    let mut w = game(data(), "....", 18, true);
+    w.spawn_monster(p(1), "walking").unwrap();
+    w.add_field(p(0), NuclearGas, 2).unwrap();
+    let mut control = w.clone();
+    w.add_field(p(0), Electricity, 3).unwrap();
+    w.add_field(p(1), Electricity, 2).unwrap();
+    let mut split = w.clone();
+    for moves in [64, 117, 300, 171] {
+        split.advance_time(moves).unwrap();
+    }
+    w.advance_time(652).unwrap();
+    control.advance_time(652).unwrap();
+    assert_eq!(
+        w.exposure().unwrap().radiation,
+        control.exposure().unwrap().radiation
+    );
+    assert_eq!(w.monsters()[0].hp, split.monsters()[0].hp);
+    for g in [&mut w, &mut split] {
+        g.advance_time(1).unwrap();
+    }
+    assert_eq!(save(&w), save(&split));
+}
+
+/// Bind hazard-only metadata and validate timers. An earlier checkpoint
+/// must still restore after a change to materials or field convection.
+#[test]
+fn hazard_hash_and_exposure_timers_are_checked_on_restore() {
+    let changed = fixture("stone", -9);
+    let fresh = || game(data(), "...", 57, true);
+    let mut w = fresh();
+    apply(&mut w, Acid, 2);
+    let saved = save(&w);
+    restore(&mut fresh(), &saved).unwrap();
+    assert!(restore(&mut game(&changed, "...", 57, true), &saved).is_err());
+    let old = save(&game(data(), "...", 57, false));
+    restore(&mut game(&changed, "...", 57, false), &old).unwrap();
+    assert!(restore(&mut fresh(), &old).is_err());
+    for (part, bad) in [(6, 1), (9, 31)] {
+        let mut altered = saved.clone();
+        altered["environment"]["hazards"]["corrosion"][part] = json!(bad);
+        assert!(restore(&mut fresh(), &altered).is_err());
+    }
+    let mut altered = saved.clone();
+    altered["environment"]["exposure"]["fungal_penalty"] = json!(7);
+    assert!(restore(&mut fresh(), &altered).is_err());
+}
+
+/// The actual BN gas mask protects both mouth and eyes. A simultaneous
+/// plume of three gases consumes one physical filter charge per ten seconds.
+#[test]
+fn bn_filter_and_antifungal_tablets_persist_as_physical_items() {
+    let fresh = || game(bn(), "...", 7, true);
+    let mut w = fresh();
+    let mask = wear(&mut w, "mask_gas");
+    let initial = w.tool_charges(mask).unwrap();
+    for kind in [Smoke, ToxicGas, FungalHaze] {
+        w.add_field(p(0), kind, 3).unwrap();
+        assert_eq!(w.field_exposure(kind), 0);
+    }
+    w.advance_time(1000).unwrap();
+    assert_eq!(w.tool_charges(mask), Some(initial - 1));
+    assert_eq!(w.exposure().unwrap().fungal_penalty, 0);
+    assert_eq!(w.exposure().unwrap().poison, 0);
+    assert_eq!(w.exposure().unwrap().smoke, 0);
+    let mut infected = fresh();
+    let medicine = bn().item_kind("antifungal").unwrap();
+    let id = infected.give_starting_item(medicine).unwrap();
+    apply(&mut infected, FungalHaze, 1);
+    assert_eq!(infected.exposure().unwrap().fungal_penalty, 10);
+    assert_eq!(
+        infected.apply(Action::Step(Direction::East)),
+        Outcome::Moved
+    );
+    assert_eq!(
+        infected.apply(Action::Consume(id)),
+        Outcome::Consumed(medicine)
+    );
+    assert_eq!(infected.exposure().unwrap().fungal_penalty, 0);
+    assert_eq!(infected.food(id).unwrap().portions, 4);
+    let mut loaded = fresh();
+    restore(&mut loaded, &save(&infected)).unwrap();
+    assert_eq!(loaded.food(id).unwrap().portions, 4);
+}
+
+/// Use a BN hazmat suit without a respirator. Its feet resist acid and
+/// its insulation stops sparks, but the exposed mouth still admits smoke.
+#[test]
+fn bn_sealed_suit_does_not_invent_a_face_mask() {
+    let mut w = game(bn(), "...", 9, true);
+    wear(&mut w, "hazmat_suit");
+    for kind in [Acid, Electricity, Smoke] {
+        w.add_field(p(0), kind, 3).unwrap();
+    }
+    assert_eq!(w.field_exposure(Electricity), 0);
+    assert_eq!(w.field_exposure(Smoke), 3);
+    w.advance_time(100).unwrap();
+    assert_eq!(w.damage_taken(), 0);
+    assert_eq!(w.corrosion_seconds(ThermalPart::FootL), 0);
+    assert_eq!(w.exposure().unwrap().smoke, 3);
+    let mut fresh = game(bn(), "...", 9, true);
+    restore(&mut fresh, &save(&w)).unwrap();
+    assert_eq!(save(&fresh), save(&w));
+}
+
+/// Native mutations can block an entire field. Compare the extra pain of
+/// electroreceptors against an otherwise identical unmodified survivor.
+#[test]
+fn bn_mutation_immunities_and_shock_pain_use_active_traits() {
+    let mut w = game(bn(), "...", 12, true);
+    w.enable_mutations(&["M_SKIN2", "M_IMMUNE", "ACIDPROOF", "ELECTRORECEPTORS"])
+        .unwrap();
+    let mut baseline = game(bn(), "...", 12, true);
+    for kind in [Fire, Acid, FungalHaze] {
+        w.add_field(p(0), kind, 3).unwrap();
+        assert_eq!(w.field_exposure(kind), 0);
+    }
+    for g in [&mut w, &mut baseline] {
+        apply(g, Electricity, 1);
+    }
+    assert_eq!(w.damage_taken(), 6);
+    assert_eq!(w.exposure().unwrap().fungal_penalty, 0);
+    assert_eq!(
+        w.injuries().unwrap().pain(),
+        baseline.injuries().unwrap().pain() + 3
+    );
+}
+
+/// Installed CBMs are protective only while powered. Let the real world
+/// spend their energy, turn each off, and expose the same survivor again.
+#[test]
+fn bn_active_faraday_and_heatsink_protect_only_while_switched_on() {
+    for (implant, field) in [("bio_faraday", Electricity), ("bio_heatsink", Fire)] {
+        let mut w = game(bn(), "...", 4, true);
+        w.enable_surgery(&["bio_power_storage", implant], 80000, 20)
+            .unwrap();
+        w.add_field(p(0), field, 3).unwrap();
+        assert_eq!(w.field_exposure(field), 3);
+        w.set_bionic(implant, true).unwrap();
+        assert_eq!(w.field_exposure(field), 0);
+        w.advance_time(100).unwrap();
+        assert_eq!(w.damage_taken(), 0);
+        assert!(w.bionic_power_j() < 80000);
+        w.set_bionic(implant, false).unwrap();
+        w.advance_time(100).unwrap();
+        assert!(w.damage_taken() > 0);
+    }
+}
+
+/// A visible fire radiates six times squared intensity over square distance.
+/// Dense smoke must block the heat just as it blocks the fire's light.
+#[test]
+fn radiant_heat_stops_at_opaque_clouds_and_six_tiles() {
+    let mut w = game(data(), ".........", 77, true);
+    let base = w.local_temperature_c().unwrap();
+    w.add_field(p(7), Fire, 3).unwrap();
+    assert_eq!(w.local_temperature_c(), Some(base));
+    w.add_field(p(2), Fire, 3).unwrap();
+    assert!((w.local_temperature_c().unwrap() - base - 15.).abs() < 0.001);
+    w.add_field(p(1), Smoke, 3).unwrap();
+    assert_eq!(w.local_temperature_c(), Some(base));
+    assert_eq!(w.damage_taken(), 0);
+}
+
+/// Chase through a one-tile corridor. Only complex danger awareness avoids
+/// acid and gas, while flight lets a cautious monster cross the acid.
+#[test]
+fn pursuit_uses_danger_awareness_instead_of_global_avoidance() {
+    let chase = |id, field| {
+        let mut w = game(data(), ".....", 23, true);
+        w.spawn_monster(p(4), id).unwrap();
+        w.add_field(p(3), field, 1).unwrap();
+        w.advance_time(100).unwrap();
+        w.monsters()[0].position
+    };
+    assert_eq!(chase("hunter", Fire), p(3));
+    assert_eq!(chase("wary", Electricity), p(4));
+    assert_eq!(chase("wary", Acid), p(3));
+    assert_eq!(chase("cautious", Acid), p(4));
+    assert_eq!(chase("airborne", Acid), p(3));
+    assert_eq!(chase("cautious", ToxicGas), p(4));
+}
+
+/// Dense smoke costs movement even when the actor starts with zero credit.
+/// Verify the first delayed square and the retained balance on the next turn.
+#[test]
+fn smoke_penalty_is_charged_after_speed_credit() {
+    let mut w = game(data(), ".....", 17, true);
+    w.spawn_monster(p(4), "hunter").unwrap();
+    w.add_field(p(4), Smoke, 3).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].position, p(4));
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].position, p(3));
+    assert_eq!(w.monsters()[0].hp, 200);
+}

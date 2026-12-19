@@ -543,3 +543,44 @@ fn deployment_shotgun_becomes_a_wheel_hazard_and_survives_reload() {
     assert_eq!(w.known_trap(pos).unwrap().id, "tr_shotgun_2_1");
     assert!(w.instance(id).is_none());
 }
+
+/// Board a real car and a bicycle. Only the car has a roof and four
+/// enclosing sides. Remove its roof and recheck the same occupied square.
+#[test]
+fn a_roof_and_four_sides_change_fire_and_gas_contact() {
+    use crate::FieldKind::{Acid, Fire, Smoke, ToxicGas};
+    for (name, start, covered) in [("car", p(10, 8), true), ("bicycle", p(9, 9), false)] {
+        let mut w = plain(32, start, &[]);
+        enable(&mut w, 42, true);
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        let id = w.spawn_vehicle(name, p(10, 10), East, 0).unwrap();
+        w.vehicle_action(id, Board).unwrap();
+        for kind in [Fire, Acid, Smoke, ToxicGas] {
+            w.add_field(w.player(), kind, 2).unwrap();
+        }
+        assert_eq!(w.field_exposure(Acid), 0);
+        assert_eq!(w.field_exposure(Fire), u8::from(!covered));
+        for kind in [Smoke, ToxicGas] {
+            assert_eq!(w.field_exposure(kind), if covered { 0 } else { 2 });
+        }
+        if covered {
+            w.advance_time(100).unwrap();
+            assert_eq!(w.damage_taken(), 0);
+            assert_eq!(w.exposure().unwrap().poison, 0);
+            w.vehicle_mut(id)
+                .parts
+                .iter_mut()
+                .find(|part| part.offset == [0, 0] && part.part == "roof")
+                .unwrap()
+                .hp = 0;
+            assert_eq!(w.field_exposure(Fire), 1);
+            assert_eq!(w.field_exposure(Smoke), 2);
+            assert_eq!(w.field_exposure(Acid), 0);
+        }
+        w.advance_time(100).unwrap();
+        assert!(w.damage_taken() > 0);
+        assert_eq!(w.exposure().unwrap().poison, 4);
+    }
+}

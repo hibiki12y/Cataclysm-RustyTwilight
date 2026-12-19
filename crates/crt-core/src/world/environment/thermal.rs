@@ -30,7 +30,24 @@ impl ThermalPart {
     fn lower(self) -> bool {
         matches!(self, LegL | LegR | FootL | FootR)
     }
-    fn main(self) -> BodyPart {
+    pub(super) fn covered(self, stats: crate::ArmorStats, shield: Option<Side>) -> bool {
+        match self {
+            HandL => stats.covers_hand(Side::Left, shield),
+            HandR => stats.covers_hand(Side::Right, shield),
+            FootL => stats.covers_foot(Side::Left),
+            FootR => stats.covers_foot(Side::Right),
+            region => stats.covers_on(region.main(), shield),
+        }
+    }
+    pub(super) fn contact(self, stats: crate::ArmorStats, shield: Option<Side>) -> bool {
+        match self {
+            HandL | HandR if stats.suit_contact[0] => true,
+            FootL | FootR if stats.suit_contact[1] => true,
+            Mouth => stats.suit_contact[2],
+            region => region.covered(stats, shield),
+        }
+    }
+    pub(super) fn main(self) -> BodyPart {
         match self {
             Torso => BodyPart::Torso,
             Head | Mouth => BodyPart::Head,
@@ -211,12 +228,14 @@ impl World<'_> {
             };
             for (layer, part) in layers.iter_mut().zip(parts) {
                 let worn = match part.part {
+                    region
+                        if self.hazard_fields_enabled()
+                            && region.contact(stats, self.shield_side()) =>
+                    {
+                        true
+                    }
                     Mouth => self.map.catalog().mask(item).is_some(),
-                    HandL => stats.covers_hand(Side::Left, self.shield_side()),
-                    HandR => stats.covers_hand(Side::Right, self.shield_side()),
-                    FootL => stats.covers_foot(Side::Left),
-                    FootR => stats.covers_foot(Side::Right),
-                    region => stats.covers_on(region.main(), self.shield_side()),
+                    region => region.covered(stats, self.shield_side()),
                 };
                 if !worn {
                     continue;
@@ -277,14 +296,21 @@ impl World<'_> {
         let cell = self.map.at(self.player).expect("player terrain");
         let shallow = self.boarded_vehicle().is_none() && cell.terrain.flags.contains("SWIMMABLE");
         let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
-        let fire = Direction::ALL
-            .into_iter()
-            .filter_map(|d| self.player.neighbor(d))
-            .chain([self.player])
-            .map(|p| self.field_at(p, FieldKind::Fire))
-            .max()
-            .unwrap_or(0);
-        let cold = [0, 6, 16, 20][usize::from(self.field_at(self.player, FieldKind::ColdAir))];
+        let (fire, offset, local_heat) = if self.hazard_fields_enabled() {
+            let (fire, fahrenheit) = self.field_temperature(true);
+            (fire, fahrenheit * 500 / 9, 0)
+        } else {
+            let fire = Direction::ALL
+                .into_iter()
+                .filter_map(|d| self.player.neighbor(d))
+                .chain([self.player])
+                .map(|p| self.field_at(p, FieldKind::Fire))
+                .max()
+                .unwrap_or(0);
+            let cold = [0, 6, 16, 20][usize::from(self.field_at(self.player, FieldKind::ColdAir))];
+            (fire, 0, i32::from(fire) * 8 - cold)
+        };
+        let ambient = ambient + offset;
         let regulated = self.bionic_active("bio_climate");
         let heat = i32::from(self.implant_heat() / 10).min(80);
         let e = self.environment.as_mut().expect("climate");
@@ -321,7 +347,7 @@ impl World<'_> {
             } else {
                 insulated
             };
-            target += 20 * (i32::from(fire) * 8 - cold + heat);
+            target += 20 * (local_heat + heat);
             if regulated {
                 target = target.clamp(3500, 3900);
             }
@@ -355,7 +381,7 @@ impl World<'_> {
             } else {
                 DamageType::Heat
             };
-            if self.spell_immune(kind) || self.implant_immunity(kind) {
+            if self.hazard_immune(kind) {
                 continue;
             }
             drain += i32::from(cold.saturating_sub(1)) * 60 + i32::from(hot.saturating_sub(1)) * 30;

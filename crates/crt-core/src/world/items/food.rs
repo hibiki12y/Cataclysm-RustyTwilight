@@ -40,7 +40,40 @@ impl World<'_> {
     /// reference temperature the elapsed seconds equal BN's accumulated rot.
     pub fn food(&self, id: u64) -> Option<FoodState> {
         self.needs()?;
+        let item = self.instance(id)?;
+        if self.antifungal(item.kind) {
+            let portions = self.item_definition(item.kind)?.default_charges.max(1);
+            return Some(FoodState {
+                id,
+                kind: item.kind,
+                portions: self.items.portions.get(&id).copied().unwrap_or(portions),
+                age_seconds: 0,
+                freshness: Freshness::Stable,
+                preserved: false,
+                stats: FoodStats {
+                    kcal: 0,
+                    quench: 0,
+                    portions,
+                    spoils_seconds: 0,
+                    healthy: 0,
+                    stimulant: 0,
+                    fatigue_mod: 0,
+                    drink: false,
+                    raw: false,
+                    unsafe_to_eat: false,
+                    parasites: 0,
+                    contamination: 0,
+                },
+            });
+        }
         self.food_for_npc(id)
+    }
+
+    fn antifungal(&self, item: Item) -> bool {
+        self.hazard_fields_enabled()
+            && self
+                .item_definition(item)
+                .is_some_and(|d| d.use_actions.contains("ANTIFUNGAL"))
     }
 
     pub(in crate::world) fn food_for_npc(&self, id: u64) -> Option<FoodState> {
@@ -103,6 +136,9 @@ impl World<'_> {
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
+        if self.antifungal(food.kind) && self.oxygen().is_some() {
+            return Outcome::Blocked;
+        }
         if !self.accepts_mutagen()
             && self
                 .item_definition(food.kind)
@@ -152,6 +188,10 @@ impl World<'_> {
             .flags
             .contains("NO_BLOAT");
         self.remove_portion(id, food);
+        if self.antifungal(kind) {
+            self.cure_fungus();
+            return Ok(kind);
+        }
         self.needs.as_mut().expect("needs enabled").ingest(
             food.stats,
             no_bloat,

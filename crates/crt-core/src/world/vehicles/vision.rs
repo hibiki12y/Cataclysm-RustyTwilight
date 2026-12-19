@@ -92,3 +92,29 @@ impl World<'_> {
             .is_some_and(|f| f.sight.illuminates(&self.map, p))
     }
 }
+
+impl World<'_> {
+    /// vehicle::refresh_insides checks the four neighboring mounts in
+    /// vehicle coordinates. A broken roof or side leaves the seat exposed.
+    pub(in crate::world) fn inside_vehicle(&self) -> bool {
+        let Some(v) = self.boarded_vehicle() else {
+            return false;
+        };
+        let data = &self.fleet.as_ref().expect("boarded").data;
+        let Some([x, y]) = v.working(data).find_map(|(p, d)| {
+            (d.flags.contains("ROOF") && v.position(p.offset) == Some(self.player))
+                .then_some(p.offset)
+        }) else {
+            return false;
+        };
+        [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            .into_iter()
+            .all(|[dx, dy]| {
+                v.working(data).any(|(p, d)| {
+                    i32::from(p.offset[0]) == i32::from(x) + dx
+                        && i32::from(p.offset[1]) == i32::from(y) + dy
+                        && (d.flags.contains("ROOF") || d.flags.contains("OBSTACLE"))
+                })
+            })
+    }
+}

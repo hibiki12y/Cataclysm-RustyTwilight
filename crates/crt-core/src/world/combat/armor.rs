@@ -39,6 +39,25 @@ impl World<'_> {
         hand: Option<Side>,
         armor_percent: u16,
     ) {
+        let mut rolls = self.combat_state().armor;
+        self.protect_layers(unit, armor_percent, &mut rolls, |armor, shield| {
+            hand.map_or_else(
+                || armor.covers_on(part, shield),
+                |side| armor.covers_hand(side, shield),
+            )
+        });
+        self.combat_state().armor = rolls;
+    }
+
+    /// The contact determines which garment covers the hit. Field contacts
+    /// have their own random stream, independent of subsequent melee rolls.
+    pub(in crate::world) fn protect_layers(
+        &mut self,
+        unit: &mut DamageUnit,
+        armor_percent: u16,
+        rolls: &mut Random,
+        covered: impl Fn(crate::ArmorStats, Option<Side>) -> bool,
+    ) {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
             return;
@@ -48,11 +67,7 @@ impl World<'_> {
             .filter_map(|id| {
                 let item = self.instance(id)?.kind;
                 let armor = self.armor_stats(item)?;
-                let covered = hand.map_or_else(
-                    || armor.covers_on(part, self.shield_side()),
-                    |side| armor.covers_hand(side, self.shield_side()),
-                );
-                if !covered {
+                if !covered(armor, self.shield_side()) {
                     return None;
                 }
                 Some((id, item, armor.coverage, self.armor_profile(item)?))
@@ -63,7 +78,7 @@ impl World<'_> {
             if unit.amount == 0 {
                 break;
             }
-            if self.combat_state().armor.below(100) >= u64::from(coverage) {
+            if rolls.below(100) >= u64::from(coverage) {
                 continue;
             }
             let damage = self.armor_damage(id).expect("worn armor");
@@ -71,7 +86,7 @@ impl World<'_> {
             let resistance = u32::from(profile.resistance(unit.kind, damage));
             let spent = resistance.min(u32::from(unit.penetration));
             unit.mitigate(spent + ((resistance - spent) * u32::from(armor_percent)).div_ceil(100));
-            let increment = wear(&mut self.combat_state().armor, profile, incoming);
+            let increment = wear(rolls, profile, incoming);
             if increment == 0 {
                 continue;
             }

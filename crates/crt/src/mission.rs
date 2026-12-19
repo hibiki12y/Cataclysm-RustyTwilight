@@ -514,6 +514,9 @@ impl Start<'_> {
                         .unwrap_or_default();
                     game.world.enable_radiation(dose)?;
                 }
+                if self.campaign_rules >= CampaignRules::HazardFields {
+                    game.world.enable_hazard_fields()?;
+                }
                 campaign.hazard = self.hazard;
                 if !campaign.starts_away() {
                     if let Some((kind, level)) = self.hazard {

@@ -277,6 +277,12 @@
   moves, before equipping the weapon with a paid action.
 - When adding martial technique details, check that requirements, attack
   cost, weighting and the quit key remain visible together at 56×21.
+- Compare hazard replays after the same final command. The damage report
+  covers that command only. Check limb HP, corrosion, field age and
+  radiation across partial seconds, including after leaving the field.
+- When changing a damage channel, check every hit part in the CLI
+  report as well as total HP. Repeat the action from an earlier save
+  and confirm that restarting it still follows the older rules.
 - Distinguish an imported tool without a charge count from a newly
   spawned tool. Verify that an empty reader rejects the scan and that a
   charged one pays ten units per book just once across a restart.

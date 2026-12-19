@@ -49,6 +49,16 @@ impl FieldKind {
 pub(crate) struct FieldRules {
     pub half_life: u32,
     pub outdoor_age: u32,
+    #[serde(skip)]
+    pub underwater_age: u32,
+    #[serde(skip)]
+    pub convection: [i16; 3],
+    #[serde(skip)]
+    pub eye_protection: u16,
+    #[serde(skip)]
+    pub dangerous: [bool; 3],
+    #[serde(skip)]
+    pub immune_traits: Vec<String>,
     pub spread: u8,
     pub protection: u16,
     pub opaque: [bool; 3],
@@ -76,6 +86,24 @@ impl FieldRules {
         Self {
             half_life: if kind == Electricity { 2 } else { minutes * 60 },
             outdoor_age,
+            underwater_age: match kind {
+                Acid => 120,
+                NuclearGas => 1800,
+                ColdAir => 60,
+                _ => 0,
+            },
+            convection: match kind {
+                ColdAir => [-6, -16, -20],
+                Fire => [300; 3],
+                _ => [0; 3],
+            },
+            dangerous: [!matches!(kind, ColdAir | Fog | Web); 3],
+            eye_protection: if kind == FungalHaze { 15 } else { 0 },
+            immune_traits: match kind {
+                Acid => vec!["ACIDPROOF".into()],
+                FungalHaze => vec!["M_IMMUNE".into()],
+                _ => Vec::new(),
+            },
             spread,
             protection,
             opaque,
@@ -101,6 +129,7 @@ impl FieldRules {
         for (key, out) in [
             ("half_life", &mut self.half_life),
             ("outdoor_age_speedup", &mut self.outdoor_age),
+            ("underwater_age_speedup", &mut self.underwater_age),
         ] {
             if let Some(v) = row.get(key) {
                 *out = duration(v)
@@ -113,10 +142,15 @@ impl FieldRules {
             self.spread = serde_json::from_value(n.clone())?;
             ensure!(self.spread <= 100, "invalid field spread");
         }
+        if let Some(traits) = row["immunity_data"].get("traits") {
+            self.immune_traits = serde_json::from_value(traits.clone())?;
+        }
         if let Some(entries) = row["immunity_data"]["body_part_env_resistance"].as_array() {
             for entry in entries {
                 if entry[0] == "mouth" {
                     self.protection = serde_json::from_value(entry[1].clone())?;
+                } else if entry[0] == "eyes" {
+                    self.eye_protection = serde_json::from_value(entry[1].clone())?;
                 }
             }
         }
@@ -126,6 +160,16 @@ impl FieldRules {
             let mut opaque = false;
             let mut light = 0;
             for (i, level) in levels.iter().enumerate() {
+                if let Some(dangerous) = level.get("dangerous") {
+                    self.dangerous[i] = serde_json::from_value(dangerous.clone())?;
+                } else if i > 0 {
+                    self.dangerous[i] = self.dangerous[i - 1];
+                }
+                if let Some(n) = level.get("convection_temperature_mod") {
+                    self.convection[i] = serde_json::from_value(n.clone())?;
+                } else if i > 0 {
+                    self.convection[i] = self.convection[i - 1];
+                }
                 if let Some(n) = level.get("transparent") {
                     opaque = !serde_json::from_value::<bool>(n.clone())?;
                 }
@@ -259,6 +303,39 @@ impl Climate {
 }
 
 impl Catalog {
+    pub(crate) fn hazard_fields_hash(&self) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        for (kind, rules) in &self.climate.fields {
+            hash.record(&(
+                kind,
+                rules,
+                rules.underwater_age,
+                rules.convection,
+                rules.eye_protection,
+                rules.dangerous,
+                &rules.immune_traits,
+            ))?;
+        }
+        for id in self.item_ids() {
+            let Some(item) = self.item_kind(id) else {
+                continue;
+            };
+            if let Some((stats, profile)) = self.radiation_suit(item) {
+                hash.record(&(id, stats.suit_contact, profile))?;
+            }
+            if let Some(def) = self
+                .item_definition(id)
+                .filter(|d| d.use_actions.contains("ANTIFUNGAL"))
+            {
+                hash.record(&(id, def.default_charges))?;
+            }
+        }
+        for m in self.monster_definitions() {
+            hash.record(&(&m.id, &m.flags, &m.combat, &m.combat.materials))?;
+        }
+        Ok(hash.finish())
+    }
+
     pub(crate) fn thermal_hash(&self, legacy: u64) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&legacy)?;

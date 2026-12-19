@@ -326,10 +326,45 @@ impl View {
             )));
         }
         lines.push(rule);
-        lines.push(line(tr(
-            "▲ 불   ≋ 연기   ☠ 독가스   ☢ 방사성 가스",
-            "▲ Fire   ≋ Smoke   ☠ Toxic gas   ☢ Nuclear gas",
-        )));
+        let mut contact = Vec::new();
+        if world.hazard_fields_enabled() {
+            if body.fungal_penalty > 0 {
+                contact.push(format!(
+                    "{} −{}",
+                    tr("균류 감염", "Fungal infection"),
+                    body.fungal_penalty
+                ));
+            }
+            let corrosion = crt_core::ThermalPart::ALL
+                .into_iter()
+                .map(|p| world.corrosion_seconds(p))
+                .max()
+                .unwrap_or(0);
+            if corrosion > 0 {
+                contact.push(format!("{} {corrosion}s", tr("부식", "Corrosion")));
+            }
+            for (kind, _) in world.fields_at(world.player()) {
+                let level = world.field_exposure(kind);
+                let name = self.language.field_name(kind);
+                if level == 0 {
+                    contact.push(format!("{name} {}", tr("차단", "blocked")));
+                } else {
+                    contact.push(format!("{name} {level}"));
+                }
+            }
+        }
+        if contact.is_empty() {
+            lines.push(line(tr(
+                "▲ 불   ≋ 연기   ☠ 독가스   ☢ 방사성 가스",
+                "▲ Fire   ≋ Smoke   ☠ Toxic gas   ☢ Nuclear gas",
+            )));
+        } else {
+            lines.push(line(&format!(
+                "{}  {}",
+                tr("노출", "Exposure"),
+                contact.join(" · ")
+            )));
+        }
         lines.push(line(tr(
             "# / Esc 닫기   P 저장   R 재시작   Q 종료",
             "# / Esc back   P save   R restart   Q quit",

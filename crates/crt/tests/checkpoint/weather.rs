@@ -31,7 +31,7 @@ fn a_saved_forecast_matches_the_later_sky() {
 fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
     let crt = Sandbox::new("");
     for (id, level, moves, hp) in [
-        ("fd_fire", 3, 100, 86),
+        ("fd_fire", 3, 100, 91),
         ("fd_smoke", 2, 1_000, 98),
         ("fd_toxic_gas", 1, 500, 98),
         ("fd_nuke_gas", 3, 100, 97),
@@ -40,6 +40,24 @@ fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
         let start = ["--campaign", "--hazard", &field, "--replay"];
         let damage = crt.replay(&[&start[..], &["~1#", "--save", SAVE]].concat());
         assert_eq!(damage["hp"], hp);
+        if id == "fd_fire" {
+            let parts = &damage["injuries"]["parts"];
+            for (name, loss) in [
+                ("torso", 8),
+                ("arm_l", 13),
+                ("arm_r", 17),
+                ("leg_l", 17),
+                ("leg_r", 19),
+                ("head", 0),
+            ] {
+                let part = &parts[name];
+                assert_eq!(
+                    part["max_hp"].as_u64().unwrap() - part["hp"].as_u64().unwrap(),
+                    loss,
+                    "{name}"
+                );
+            }
+        }
         assert_eq!(damage["elapsed_moves"], moves);
         assert_eq!(damage["fields"][id], level);
         assert_eq!(damage, crt.replay(&["--load", SAVE, "--replay", ""]));
@@ -49,6 +67,28 @@ fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
         assert_eq!(escaped["fields"], json!({}));
         assert_eq!(escaped, crt.replay(&[&start[..], &["a~1#"]].concat()));
     }
+}
+
+/// A level-three fire used to burn only the torso. Reopen a genuine
+/// v0.74 checkpoint and restart it, preserving the old rule both times.
+#[test]
+fn pre_contact_fire_keeps_torso_only_damage() {
+    let crt = Sandbox::new("");
+    fs::write(crt.dir.join(SAVE), include_bytes!("fixtures/burn-074.json")).unwrap();
+    let old = crt.replay(&["--load", SAVE, "--replay", "", "--save", "old.json"]);
+    assert_eq!(old["hp"], 86);
+    assert_eq!(old["elapsed_moves"], 100);
+    assert!(old.get("field_exposure").is_none());
+    for name in ["torso", "arm_l", "arm_r", "leg_l", "leg_r", "head"] {
+        let part = &old["injuries"]["parts"][name];
+        let loss = if name == "torso" { 12 } else { 0 };
+        assert_eq!(
+            part["max_hp"].as_u64().unwrap() - part["hp"].as_u64().unwrap(),
+            loss,
+            "{name}"
+        );
+    }
+    assert_eq!(old, crt.replay(&["--load", "old.json", "--replay", "r~1#"]));
 }
 
 /// Both survivors pick up the same filter. Only wearing it prevents gas

@@ -160,6 +160,10 @@ pub struct ArmorStats {
     hand_armor: Option<HandArmor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     feet: Option<[bool; 2]>,
+    /// Sealed clothing can cover hands, feet and mouth without occupying
+    /// a glove or mask slot. Only hazard campaigns interpret these bits.
+    #[serde(skip)]
+    pub(crate) suit_contact: [bool; 3],
 }
 
 impl ArmorStats {
@@ -301,10 +305,15 @@ impl ArmorStats {
         if !parts.contains("torso") {
             return Ok(None);
         }
+        let contact = ["hands", "feet", "mouth"].map(|id| parts.contains(id));
         parts.retain(|p| !matches!(p.as_str(), "hands" | "feet" | "mouth"));
         let mut suit = record.clone();
         suit["covers"] = serde_json::to_value(parts)?;
-        Self::garment(def, &suit)
+        let mut armor = Self::garment(def, &suit)?;
+        if let Some(stats) = &mut armor {
+            stats.suit_contact = contact;
+        }
+        Ok(armor)
     }
 
     /// Extra footwear and handwear for the body climate model. Footwear
@@ -352,6 +361,7 @@ impl ArmorStats {
                 left: hands & 1 != 0,
                 right: hands & 2 != 0,
             }),
+            suit_contact: [false; 3],
             feet: (feet > 0).then_some([feet & 1 != 0, feet & 2 != 0]),
         })
     }
@@ -383,6 +393,7 @@ impl ArmorStats {
                 .unwrap_or(0),
             parts: hits,
             hand_armor: None,
+            suit_contact: [false; 3],
             feet: None,
         }))
     }
@@ -405,6 +416,7 @@ impl ArmorStats {
                     encumbrance,
                     parts: [true; BodyPart::ALL.len()],
                     hand_armor,
+                    suit_contact: [false; 3],
                     feet: None,
                 }))
             }
@@ -453,6 +465,7 @@ impl ArmorStats {
             encumbrance,
             parts,
             hand_armor,
+            suit_contact: [false; 3],
             feet: None,
         }))
     }

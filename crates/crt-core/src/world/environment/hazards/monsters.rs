@@ -1,0 +1,161 @@
+//! map::monster_in_field. Keep different field types independent, so
+//! a fireproof monster in mixed gas and flames can still inhale the gas.
+use super::{roll, DamageType, FieldKind, World};
+use crate::MonsterDefinition;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Contact {
+    damage: u16,
+    moves: u16,
+}
+
+fn heat_modifier(def: Option<&MonsterDefinition>) -> i16 {
+    let Some(d) = def else { return 0 };
+    let any = |set: &[&str]| set.iter().any(|m| d.combat.materials.contains(*m));
+    3 * i16::from(any(&["flesh", "iflesh"]))
+        + 12 * i16::from(any(&["veggy"]))
+        + 20 * i16::from(any(&[
+            "liquid", "paper", "powder", "wood", "cotton", "wool",
+        ]))
+        - 20 * i16::from(any(&["stone", "kevlar", "steel"]))
+}
+
+impl World<'_> {
+    /// monster::will_move_to uses three nested awareness levels. Only
+    /// complex avoidance checks the creature's resistance to other fields.
+    pub(in crate::world) fn avoids_field(
+        &self,
+        actor: &crate::Monster<'_>,
+        p: crate::Point,
+    ) -> bool {
+        let mut fields = self.fields_at(p).peekable();
+        if fields.peek().is_none() {
+            return false;
+        }
+        let Some(def) = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
+        else {
+            return false;
+        };
+        let flag = |id: &str| def.flags.contains(id);
+        let complex = flag("AVOID_DANGER_2");
+        let simple = complex || flag("AVOID_DANGER_1");
+        fields.any(|(kind, n)| match kind {
+            FieldKind::Fire => simple || flag("AVOID_FIRE"),
+            FieldKind::Electricity => simple,
+            _ if !complex
+                || !self.map.catalog().climate.fields[&kind].dangerous[usize::from(n - 1)] =>
+            {
+                false
+            }
+            FieldKind::FungalHaze => !flag("NO_BREATHE") && !def.species.contains("FUNGUS"),
+            FieldKind::Smoke | FieldKind::ToxicGas | FieldKind::NuclearGas => !flag("NO_BREATHE"),
+            FieldKind::Acid => !flag("ACIDPROOF") && !flag("FLIES"),
+            _ => true,
+        })
+    }
+
+    fn monster_contact(&self, i: usize, second: u64, elapsed: u64) -> Contact {
+        let actor = &self.zombies[i];
+        let p = actor.position;
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        let flag = |f: &str| def.is_some_and(|d| d.flags.contains(f));
+        let immune = |ty| def.is_some_and(|d| d.combat.immune(ty));
+        let resist = |ty, amount: u16| {
+            let armor = def.map_or(0, |d| d.combat.resistance(ty));
+            u32::from(amount).saturating_sub(armor) as u16
+        };
+        let mut hit = Contact::default();
+        let mut fields = self.projected_fields(p, elapsed).peekable();
+        if fields.peek().is_none() || flag("DIGS") || self.vehicle_at(p).is_some() {
+            return hit;
+        }
+        let fly = flag("FLIES");
+        let breathe = !flag("NO_BREATHE");
+        let plant = def.is_some_and(|d| d.combat.materials.contains("veggy"));
+        for (kind, level) in fields {
+            let n = u16::from(level);
+            let mut rng = self.field_rolls(second, kind, 1 + actor.spawn_index as u64);
+            match kind {
+                FieldKind::Acid if !fly && !immune(DamageType::Acid) => {
+                    hit.damage += resist(DamageType::Acid, roll(&mut rng, n, n * 3));
+                }
+                FieldKind::Electricity if !immune(DamageType::Electric) => {
+                    hit.damage += resist(DamageType::Electric, roll(&mut rng, 1, n * 3));
+                }
+                FieldKind::Fire if !immune(DamageType::Heat) && !flag("FIREY") => {
+                    let (lo, hi) = [(2, 6), (6, 12), (10, 20)][usize::from(level - 1)];
+                    let heat =
+                        roll(&mut rng, lo, hi) as i16 + heat_modifier(def) - 15 * i16::from(fly);
+                    hit.damage += resist(DamageType::Heat, heat.max(0) as u16);
+                    if !fly || n == 3 && rng.below(3) == 0 {
+                        hit.moves += 20 * (n - 1);
+                    }
+                }
+                FieldKind::Smoke if breathe => {
+                    if n == 3 {
+                        hit.moves += roll(&mut rng, 10, 20);
+                    }
+                    if plant {
+                        hit.moves += roll(&mut rng, 1, n * 12);
+                    }
+                }
+                FieldKind::ToxicGas if breathe && !immune(DamageType::Biological) => {
+                    hit.damage += resist(DamageType::Biological, n);
+                    hit.moves += n;
+                }
+                FieldKind::NuclearGas if breathe => {
+                    let (min_moves, max_moves, lo, hi) =
+                        [(0, 15, 0, 12), (20, 50, 10, 25), (60, 120, 30, 50)]
+                            [usize::from(level - 1)];
+                    hit.moves += roll(&mut rng, min_moves, max_moves);
+                    let mut damage = roll(&mut rng, lo, hi);
+                    if plant {
+                        hit.moves += roll(&mut rng, n * 5, n * 12);
+                        damage *= n;
+                    }
+                    hit.damage += damage;
+                }
+                _ => {}
+            }
+        }
+        hit
+    }
+
+    /// Apply losses before pursuit. A death or counterattack can change
+    /// vector positions, so charge movement to the stable spawn slot.
+    pub(in crate::world) fn monster_hazards(
+        &mut self,
+        second: u64,
+        first_second: u64,
+    ) -> BTreeMap<usize, u16> {
+        let mut penalties = BTreeMap::new();
+        if self
+            .environment
+            .as_ref()
+            .expect("enabled")
+            .here
+            .cells
+            .is_empty()
+        {
+            return penalties;
+        }
+        for i in (0..self.zombies.len()).rev() {
+            let contact = self.monster_contact(i, second, second - first_second - 1);
+            let actor = &mut self.zombies[i];
+            if contact.damage >= actor.hp {
+                self.kill_monster(i);
+            } else {
+                actor.hp -= contact.damage;
+                if contact.moves > 0 {
+                    penalties.insert(actor.spawn_index, contact.moves);
+                }
+            }
+        }
+        penalties
+    }
+}

@@ -2,6 +2,7 @@
 //! Only physical exposure, surviving fields and their own random stream persist.
 
 mod fields;
+mod hazards;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
@@ -36,6 +37,8 @@ pub(super) struct Environment {
     exposure: Exposure,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     radiation: Option<radiation::Radiation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hazards: Option<hazards::Hazards>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
 }
@@ -68,6 +71,7 @@ impl World<'_> {
             rolls: Random(seed ^ 0x656e_765f_6669_656c),
             exposure: Exposure::default(),
             radiation: None,
+            hazards: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),
         });
@@ -108,6 +112,7 @@ impl World<'_> {
             return moves;
         };
         let tick = if e.here.cells.contains_key(&index(&self.map, self.player))
+            || e.hazards.as_ref().is_some_and(hazards::Hazards::corroding)
             || self.radiation_tick_needed()
         {
             SECOND
@@ -146,7 +151,12 @@ impl World<'_> {
                 .as_ref()
                 .is_some_and(|e| e.here.cells.contains_key(&index(&self.map, self.player)));
             let radiation = self.radiation_tick_needed();
-            let tick = if occupied || radiation {
+            let corroding = self
+                .environment
+                .as_ref()
+                .and_then(|e| e.hazards.as_ref())
+                .is_some_and(hazards::Hazards::corroding);
+            let tick = if occupied || radiation || corroding {
                 previous + 1
             } else {
                 (previous / 60 + 1) * 60
@@ -154,10 +164,24 @@ impl World<'_> {
             if radiation {
                 self.irradiate();
             }
-            if occupied {
+            if corroding {
+                self.advance_corrosion(tick);
+            }
+            if occupied && self.hp > 0 {
                 self.breathe(tick);
             }
-            if self.arcana_enabled() {
+            let hazards = self.hazard_fields_enabled();
+            if hazards {
+                let seconds = tick.min(end) - previous;
+                let e = self.environment.as_mut().expect("enabled");
+                let changed = e.here.age_hazards(&self.map, seconds);
+                for (id, fields) in &mut e.parked {
+                    fields.age_hazards(&self.zones.parked[id].map, seconds);
+                }
+                if changed {
+                    self.invalidate_visibility();
+                }
+            } else if self.arcana_enabled() {
                 let seconds = tick.min(end) - previous;
                 let life = self.map.catalog().climate.fields[&FieldKind::Electricity].half_life;
                 let e = self.environment.as_mut().expect("enabled");
@@ -179,14 +203,14 @@ impl World<'_> {
                     .catalog()
                     .weather_at(e.calendar, e.seed, tick * SECOND);
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
-                let field_changed = e.here.tick(&self.map, &next, &mut e.rolls);
+                let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, hazards);
                 if layered {
                     // Age sparse, inactive plumes on the same minute as the
                     // active weather. Outdoor fire also responds to rainfall.
                     let rain = if next.rain { next.precipitation } else { 0 };
                     for (id, fields) in &mut e.parked {
                         if !fields.cells.is_empty() {
-                            fields.age(&self.zones.parked[id].map, 1, rain);
+                            fields.age(&self.zones.parked[id].map, 1, rain, hazards);
                         }
                     }
                 }
@@ -222,6 +246,7 @@ impl World<'_> {
                 &self.map,
                 self.elapsed_moves / MINUTE - paused_at / MINUTE,
                 0,
+                e.hazards.is_some(),
             );
         }
         e.parked
@@ -243,6 +268,7 @@ impl World<'_> {
             e.exposure.parts.is_some() == saved.exposure.parts.is_some(),
             "incompatible body temperature model"
         );
+        self.check_hazards(saved)?;
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
         saved.exposure.validate_parts(self.elapsed_moves)?;
@@ -250,10 +276,16 @@ impl World<'_> {
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"
         );
-        let abilities = self.mutation_powers_enabled();
-        saved.here.validate(&self.map, abilities)?;
+        let abilities = self.mutation_powers_enabled() || e.hazards.is_some();
+        saved
+            .here
+            .validate(&self.map, abilities, e.hazards.is_some())?;
         for (id, fields) in &saved.parked {
-            fields.validate(self.zone_map(id).context("missing field zone")?, abilities)?;
+            fields.validate(
+                self.zone_map(id).context("missing field zone")?,
+                abilities,
+                e.hazards.is_some(),
+            )?;
         }
         self.environment = Some(Environment {
             calendar: e.calendar,
@@ -305,7 +337,13 @@ impl World<'_> {
     }
 
     pub fn local_temperature_c(&self) -> Option<f32> {
-        self.terrain_temperature_c()
-            .or_else(|| self.weather().map(|w| w.temperature_c))
+        let ambient = self
+            .terrain_temperature_c()
+            .or_else(|| self.weather().map(|w| w.temperature_c))?;
+        if self.hazard_fields_enabled() {
+            let (_, offset) = self.field_temperature(false);
+            return Some(ambient + offset as f32 / 1.8);
+        }
+        Some(ambient)
     }
 }

@@ -190,8 +190,10 @@ const HELP: &str =
                    A one-way escape shown beside ] cannot be reversed.
                    Use |, direction, G for a gate lever, U to climb a chain-link fence
                    or N to descend a ledge. Check drop height before confirming with .
-  --hazard FIELD:INTENSITY   Start a new campaign in fd_fire, fd_smoke, fd_toxic_gas
-                   or fd_nuke_gas at intensity 1-3. Use # for weather and exposure.
+  --hazard FIELD:INTENSITY   Start a new campaign in a field at intensity 1-3.
+                   Choose fd_fire, fd_acid, fd_electricity, fd_cold_air2, fd_smoke,
+                   fd_toxic_gas, fd_nuke_gas, fd_fungal_haze, fd_web or fd_fog.
+                   Use # for weather, field contact and exposure.
                    G/S scan the ground/self with a Geiger counter and light cell.
                    B reads an implanted dosimeter. # closes the panel.
                    Try --campaign --hazard fd_smoke:2 --replay '~1#'
@@ -1946,6 +1948,20 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["local_temperature_c"] = json!(game.world.local_temperature_c());
             }
             result["exposure"] = json!(game.world.exposure());
+            if game.world.hazard_fields_enabled() {
+                result["field_exposure"] = json!(game
+                    .world
+                    .fields_at(point)
+                    .map(|(kind, _)| (kind, game.world.field_exposure(kind)))
+                    .collect::<std::collections::BTreeMap<_, _>>());
+                result["corrosion"] = json!(crt_core::ThermalPart::ALL
+                    .into_iter()
+                    .filter_map(|part| {
+                        let seconds = game.world.corrosion_seconds(part);
+                        (seconds > 0).then_some(json!({"part":part, "seconds":seconds}))
+                    })
+                    .collect::<Vec<_>>());
+            }
             if let Some(level) = game.world.radiation_at(point) {
                 result["radiation"] = json!({"ground":level,"items":game.world.item_radiation(),
                     "protection":game.world.radiation_protection(),"reading":game.world.radiation_reading(),

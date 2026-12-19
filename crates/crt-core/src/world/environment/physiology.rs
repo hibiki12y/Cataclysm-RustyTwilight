@@ -15,6 +15,12 @@ pub struct Exposure {
     pub radiation: u16,
     pub smoke: u16,
     pub poison: u16,
+    /// BN's fungal infection costs ten speed, or five with POISRESIST.
+    #[serde(default, skip_serializing_if = "no_infection")]
+    pub fungal_penalty: u8,
+}
+fn no_infection(n: &u8) -> bool {
+    *n == 0
 }
 impl Default for Exposure {
     fn default() -> Self {
@@ -25,6 +31,7 @@ impl Default for Exposure {
             radiation: 0,
             smoke: 0,
             poison: 0,
+            fungal_penalty: 0,
         }
     }
 }
@@ -52,8 +59,9 @@ impl Exposure {
         (thermal
             + u32::from(self.smoke) / 20
             + u32::from(self.poison) / 10
-            + u32::from(self.radiation) / 20)
-            .min(70)
+            + u32::from(self.radiation) / 20
+            + u32::from(self.fungal_penalty))
+        .min(70)
     }
 }
 
@@ -65,6 +73,7 @@ struct Gear {
     heat: u16,
     filter: Option<u64>,
     mouth: u16,
+    eyes: u16,
 }
 
 impl World<'_> {
@@ -86,6 +95,21 @@ impl World<'_> {
                     gear.filter = Some(id);
                 }
             }
+            if self.hazard_fields_enabled() {
+                if let Some(profile) = self.armor_profile(kind) {
+                    let env = profile.environmental_protection(damage);
+                    if stats.covers(BodyPart::Eyes) {
+                        gear.eyes = gear.eyes.saturating_add(if gear.filter == Some(id) {
+                            gear.mouth
+                        } else {
+                            env
+                        });
+                    }
+                    if stats.suit_contact[2] {
+                        gear.mouth = gear.mouth.saturating_add(env);
+                    }
+                }
+            }
             let torso = stats.covers(BodyPart::Torso);
             let covered = BodyPart::MAIN
                 .into_iter()
@@ -105,8 +129,28 @@ impl World<'_> {
         gear
     }
 
+    /// Visible exposure at the current square after deterministic barriers.
+    /// Partial coverage rolls remain private until the next actual hit.
+    pub fn field_exposure(&self, kind: FieldKind) -> u8 {
+        let n = self.contact_intensity(kind);
+        if n == 0 || !self.hazard_fields_enabled() {
+            return n;
+        }
+        if matches!(kind, Smoke | ToxicGas | FieldKind::FungalHaze) {
+            let gear = self.climate_gear();
+            let rules = &self.map.catalog().climate.fields[&kind];
+            if gear.mouth >= rules.protection && gear.eyes >= rules.eye_protection {
+                return 0;
+            }
+        }
+        if kind == NuclearGas && self.radiation_protection() == super::RadiationProtection::Immune {
+            return 0;
+        }
+        n
+    }
+
     fn environmental_damage(&mut self, kind: DamageType, n: u16) {
-        if self.hp == 0 || n == 0 || self.spell_immune(kind) || self.implant_immunity(kind) {
+        if self.hp == 0 || n == 0 || self.hazard_immune(kind) {
             return;
         }
         if self.injuries.is_some() {
@@ -123,8 +167,13 @@ impl World<'_> {
     pub(super) fn breathe(&mut self, second: u64) {
         let gear = self.climate_gear();
         let p = self.player;
-        let smoke = self.field_at(p, Smoke);
-        let toxic = self.field_at(p, ToxicGas);
+        let hazards = self.hazard_fields_enabled();
+        let smoke = self.contact_intensity(Smoke);
+        let toxic = self.contact_intensity(ToxicGas);
+        let fungal = hazards && self.field_at(p, FieldKind::FungalHaze) > 0;
+        if fungal {
+            self.fungal_contact(second, gear.mouth, gear.eyes);
+        }
         let nuclear = self.field_at(p, NuclearGas);
         let fire = self.field_at(p, Fire);
         let shield = if nuclear > 0 && self.radiation_enabled() {
@@ -163,12 +212,18 @@ impl World<'_> {
                 damage = damage.saturating_add(lo + e.rolls.below(1 + u64::from(hi - lo)) as u16);
             }
         }
-        if (smoke > 0 || toxic > 0) && second % 10 == 0 {
+        if (smoke > 0 || toxic > 0 || fungal) && second % 10 == 0 {
             if let Some(id) = gear.filter {
                 self.spend_tool_charges(id, 1);
             }
         }
         self.environmental_damage(DamageType::Biological, damage);
+        if hazards {
+            if self.hp > 0 {
+                self.contact_fields(second);
+            }
+            return;
+        }
         self.environmental_damage(DamageType::Acid, 2 * u16::from(self.field_at(p, Acid)));
         self.environmental_damage(
             DamageType::Electric,
@@ -182,6 +237,13 @@ impl World<'_> {
 
     pub(super) fn thermal_tick(&mut self, second: u64) {
         let regional = self.thermoregulation_enabled();
+        if self.hazard_fields_enabled() && self.has_mutation("THRESH_MYCUS") {
+            self.environment
+                .as_mut()
+                .expect("enabled")
+                .exposure
+                .fungal_penalty = 0;
+        }
         if regional {
             self.body_climate_tick(second);
         }
