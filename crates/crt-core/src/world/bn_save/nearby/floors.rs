@@ -154,6 +154,8 @@ impl BnSave {
                                 (self.includes_native_horde()
                                     || (row.name.is_none() && row.spawn_center.is_none()))
                                     && row.valid(*p, id, self.includes_imported_effects())
+                                    && row.evolution.is_some() == self.includes_native_evolution()
+                                    && row.evolution.map_or(true, |clock| clock.valid(self.turn))
                                     && row.pet.map_or(true, |pet| {
                                         self.base_height.is_some()
                                             && pet.rider
@@ -289,6 +291,12 @@ impl<'a> World<'a> {
     pub(in crate::world) fn native_source(&self, id: &str) -> Result<Self> {
         if id == "valley" {
             let mut start = self.clone();
+            if !self.zones.initial_losses.is_empty() {
+                start
+                    .zombies
+                    .extend(self.zones.initial_losses.iter().cloned());
+                start.zombies.sort_by_key(|m| m.spawn_index);
+            }
             start.zones = Default::default();
             return Ok(start);
         }

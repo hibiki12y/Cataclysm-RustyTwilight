@@ -641,3 +641,7 @@
   Test a tent canopy and a sealed roof without importing their occupants.
 - Give a test survivor enough storage for a whistle before checking its
   action. A dropped whistle cannot change the orders of friendly dogs.
+- A BN upgrade group may return the same species. Check that its deadline
+  advances and that reloading the first checkpoint does not apply an
+  archived monster's initial catch-up twice. Compare a pet and a friendly
+  animal across midnight and keep old saves free of new clock fields.

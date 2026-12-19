@@ -68,6 +68,39 @@ def item(name, content=None, **properties):
     return dict(typeid=name, **properties)
 
 
+def midnight_puppies(world):
+    """One pet and one friendly puppy share the same inherited growth deadline."""
+    pups = []
+    for x, pet in [(2401, False), (2402, True)]:
+        effects = {
+            "well_fed": {
+                "12": dict(eff_type="well_fed", bp="num_bp", duration=1234, intensity=1)
+            }
+        }
+        if pet:
+            effects["pet"] = {
+                "12": dict(eff_type="pet", bp="num_bp", duration=1, intensity=1)
+            }
+        pups.append(
+            dict(
+                typeid="mon_dog_pup",
+                pos_abs=[x, 2401, 0],
+                hp=3,
+                friendly=-1,
+                upgrades=True,
+                upgrade_time=153,
+                effects=effects,
+            )
+        )
+    character(world / "test.sav", monsters=pups, turn=137 * 86400 - 1)
+    submap(world)
+    overmap(world)
+    write(world / "master.gsav", dict(evolution_day_offset=365, active_missions=[]))
+    # World options have no save header, including for SQLite worlds.
+    with (world / "worldoptions.json").open("x", encoding="utf-8") as output:
+        json.dump([dict(name="ANIMAL_LIFE_CYCLE_SCALING", value="125%")], output)
+
+
 def survivors(root):
     for name in ["player.sav", "glock_19.sav"]:
         character(
@@ -1674,6 +1707,7 @@ def main():
         effects(dest / "effects")
         illness(dest / "illness")
         modifiers(dest / "modifiers")
+        midnight_puppies(dest / "puppies")
         fungus(dest / "fungus")
         last_filter(dest / "mask")
         parasites(dest / "parasites")

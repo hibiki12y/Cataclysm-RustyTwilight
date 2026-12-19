@@ -7,6 +7,7 @@ mod harvest;
 pub(super) use fungus::Conversion;
 mod migration;
 pub use migration::HordeSighting;
+mod native;
 mod restore;
 mod spores;
 
@@ -47,6 +48,9 @@ pub struct Corpse {
 #[serde(deny_unknown_fields)]
 struct Fate {
     evolved: bool,
+    /// Native checks are elapsed moves, independent of zone arrival.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    native_checks: Vec<u64>,
     /// Cumulative days, derived again at load time from the original slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stages: Vec<u64>,
@@ -79,6 +83,12 @@ struct Population {
 #[serde(deny_unknown_fields)]
 pub(super) struct Lifecycle {
     rules: u64,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    native_evolution: Option<super::bn_save::NativeEvolution>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -163,7 +173,13 @@ impl Population {
         advanced: bool,
     ) {
         for actor in monsters {
-            if actor.summon.is_some() {
+            if actor.summon.is_some()
+                || actor.native.as_ref().is_some_and(|m| m.evolution.is_some())
+                || self
+                    .changed
+                    .get(&actor.spawn_index)
+                    .is_some_and(|f| !f.native_checks.is_empty())
+            {
                 continue;
             }
             let slot = actor.spawn_index;
@@ -255,6 +271,7 @@ impl World<'_> {
         );
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
+            native_evolution: None,
             decay_rules: None,
             fungus: None,
             seed,
@@ -372,7 +389,11 @@ impl World<'_> {
             .filter_map(|c| c.revive_at)
             .filter(|&t| t > now)
             .min();
-        limit.map_or(moves, |t| (t - now).min(u64::from(moves)) as u32)
+        let moves = limit.map_or(moves, |t| (t - now).min(u64::from(moves)) as u32);
+        if let Some(clock) = self.lifecycle.as_ref().and_then(|l| l.native_evolution) {
+            return u64::from(moves).min(clock.midnight(now)) as u32;
+        }
+        moves
     }
 
     pub(super) fn advance_lifecycle(&mut self, start: u64, reenter: bool) {
@@ -395,6 +416,28 @@ impl World<'_> {
             let advanced = self.advanced_tactics_enabled();
             population.grow(&self.map, &mut self.zombies, now, s.seed, id, advanced);
         }
+        let native = s.native_evolution.filter(|c| c.factor > 0);
         self.lifecycle = Some(s);
+        let Some(clock) = native else {
+            return;
+        };
+        let tick = u64::from(MOVES_PER_TURN);
+        if reenter {
+            // Crossing a second boundary during a shorter absence does
+            // not give the dormant batch a full second to process.
+            if now.saturating_sub(start) >= tick {
+                self.advance_native(clock, now, true);
+            }
+        } else {
+            // A newly loaded pet gets its first check on the first turn.
+            // After that the day can only change at midnight.
+            let midnight = start.saturating_add(clock.midnight(start));
+            if start < tick && now >= tick && midnight != tick {
+                self.advance_native(clock, tick, false);
+            }
+            if midnight <= now {
+                self.advance_native(clock, midnight, false);
+            }
+        }
     }
 }

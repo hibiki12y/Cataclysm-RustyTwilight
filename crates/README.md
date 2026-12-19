@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.178.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.179.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2067,6 +2067,21 @@ cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bri
 
 BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 이 버전에서는 포획과 방생에 각각 100 행동점이 들며 방생 위치는 자동으로 정해집니다.
 
+## 강아지 두 마리와 자정 맞이하기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 자정 1초 전, 체력이 3인 강아지 두 마리 앞에서 시작합니다. 둘 다 우호적이고 배부르지만 두 번째 강아지만 반려동물입니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/puppies/test.sav --seed 42 --replay '' --save pup-v179.json
+cargo run --quiet --locked -- --load pup-v179.json --replay . --save dog-v179.json
+```
+
+첫 명령은 시간을 보내지 않고 저장합니다. 두 번째 명령으로 한 턴을 기다리면 반려동물이 체력 11인 성견이 됩니다. 첫 번째 강아지는 그대로입니다. `monsters`에서 두 마리의 `id`, `hp`와 `evolution`을 비교할 수 있습니다.
+
+[원본 월드 설정](crt-core/src/world/bn_save/evolution.rs)에서 진화 속도와 반복 횟수, 강제 진화 여부, 동물 성장 배율과 계절 길이를 읽습니다. [개체별 진화](crt-core/src/world/bn_save/evolution/growth.rs)는 동물의 성장일과 몬스터의 진화일을 구분합니다. 시계 보정값이 365일이어도 강아지는 실제 달력의 137일째에 자랍니다. 성장 배율이 125%이면 기본 기간 42일은 53일로 늘고 포만 효과가 지속되는 동안에는 37일로 줄어듭니다. 현재 체력은 새 최대 체력에 맞춰 내림하므로 3/8이 11/30이 됩니다.
+
+[구역 재개](crt-core/src/world/lifecycle/native.rs)에서는 휴면 중 지난 기한을 따라 여러 번 진화할 수 있습니다. 같은 종이 다시 뽑혀도 다음 기한을 누적합니다. 처음 불러올 때 체력이 0으로 줄어든 개체도 원래 슬롯을 보존합니다. 난수는 원래 위치와 기한을 바탕으로 개체별로 계산하므로 BN의 전역 난수 순서와 다를 수 있습니다. [회귀 시험](crt-core/tests/bn_world/evolution.rs)은 설정이 없을 때와 진화를 끈 경우, 첫 활성화와 자정, 저장 직후의 중복 처리를 확인합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3145,7 +3160,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.178.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.177.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.179.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.178.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -191,8 +191,9 @@ pub enum CampaignRules {
     NativePacks,
     NativeCity,
     NativeDogs,
-    #[default]
     NativeCarriers,
+    #[default]
+    NativeEvolution,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

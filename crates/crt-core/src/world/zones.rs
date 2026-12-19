@@ -16,6 +16,9 @@ use crate::{Map, Point};
 pub(super) struct Zones<'a> {
     pub(super) active: Option<String>,
     pub(super) parked: BTreeMap<String, Arc<Zone<'a>>>,
+    /// Creatures that died of lost fractional HP during initial BN catch-up
+    /// still occupy source slots when the first checkpoint is regenerated.
+    pub(super) initial_losses: Arc<Vec<Monster<'a>>>,
 }
 
 #[derive(Clone, Debug)]

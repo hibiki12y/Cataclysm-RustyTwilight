@@ -83,7 +83,11 @@ impl Source {
 
     fn record(&self, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
         #[cfg(feature = "bn-sqlite")]
-        if let Some(db) = self.db.as_ref().filter(|_| path != "master.gsav") {
+        if let Some(db) = self
+            .db
+            .as_ref()
+            .filter(|_| !matches!(path, "master.gsav" | "worldoptions.json"))
+        {
             let mut query=db.prepare("SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2")?;
             let mut rows = query.query(rusqlite::params![path, MAX_RECORD])?;
             let Some(row) = rows.next()? else {

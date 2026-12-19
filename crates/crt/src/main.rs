@@ -2878,6 +2878,11 @@ fn report(game: &Mission) -> serde_json::Value {
                                 (attack, left)
                             })
                             .collect::<std::collections::BTreeMap<_, _>>();
+                        if let Some(day) = m.native_upgrade_time() {
+                            if day>=0 || m.native_upgrades_enabled(){
+                                actor["evolution"]=json!({"upgrade_time":day, "upgrades":m.native_upgrades_enabled()});
+                            }
+                        }
                         if let Some(speed) = m.native_speed() {
                             actor["base_speed"] = speed.into();
                             actor["disabled_attacks"] = json!(cooldowns

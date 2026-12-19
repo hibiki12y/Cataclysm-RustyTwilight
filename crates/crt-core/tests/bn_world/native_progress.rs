@@ -135,6 +135,7 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
         80000
     );
     let mut old = serde_json::to_value(&save).unwrap();
+    before_evolution(&mut old);
     let journal = &mut old["missions"];
     journal.as_object_mut().unwrap().remove("native_carriers");
     journal.as_object_mut().unwrap().remove("native_dogs");
@@ -239,6 +240,7 @@ fn native_targets_only_the_tagged_software_can_be_delivered() {
     );
     assert!(w.interact_npc(1, complete()).is_err());
     let mut legacy = serde_json::to_value(&save).unwrap();
+    before_evolution(&mut legacy);
     legacy["missions"]
         .as_object_mut()
         .unwrap()
@@ -640,6 +642,7 @@ fn native_mission_world_keeps_legacy_eligibility_and_rejects_changed_destination
     let f = destination_files();
     let s = f.load().unwrap();
     let mut raw = serde_json::to_value(&s).unwrap();
+    before_evolution(&mut raw);
     raw["missions"]
         .as_object_mut()
         .unwrap()

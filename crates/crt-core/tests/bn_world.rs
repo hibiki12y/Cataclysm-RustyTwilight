@@ -22,6 +22,8 @@ fn data() -> &'static Catalog {
 }
 #[path = "bn_world/boarding.rs"]
 mod boarding;
+#[path = "bn_world/evolution.rs"]
+mod evolution;
 #[path = "bn_world/fungus.rs"]
 mod fungus;
 #[path = "bn_world/native_animals.rs"]
@@ -111,6 +113,30 @@ fn map() -> Value {
             {"id":"basketsm_bike_rear","base":{"typeid":"bike_basket"},"mount_dx":0,"mount_dy":0,"items":[{"typeid":"rock","charges":1}]}
         ]}]
     }])
+}
+
+/// Represent the journal and actors as they appeared before native
+/// evolution clocks. Strip both sides so mixed revisions stay invalid.
+fn before_evolution(save: &mut Value) {
+    save["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("evolution")
+        .unwrap();
+    let strip = |area: &mut Value| {
+        if let Some(actors) = area
+            .pointer_mut("/actors/states")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for actor in actors {
+                actor.as_object_mut().unwrap().remove("evolution").unwrap();
+            }
+        }
+    };
+    strip(&mut save["nearby"]);
+    for area in save["floors"].as_array_mut().unwrap() {
+        strip(area);
+    }
 }
 
 fn start(save: &BnSave) -> World<'static> {

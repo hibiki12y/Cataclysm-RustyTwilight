@@ -518,6 +518,7 @@ impl BnSave {
         let mut warnings = std::mem::take(&mut save.warnings);
         journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
         save.missions = Some(journal);
+        save.age_queued_spawns(data)?;
         save.warnings = warnings;
         save.read_lesson(&body["player"]);
         if let Some(lesson) = save.native_lesson() {
@@ -683,6 +684,9 @@ impl BnSave {
         self.validate()?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        if let Some(clock) = self.native_evolution() {
+            next.start_native_evolution(clock);
+        }
         *world = next;
         Ok(())
     }

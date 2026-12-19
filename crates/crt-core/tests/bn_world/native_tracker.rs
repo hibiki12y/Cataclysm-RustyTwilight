@@ -101,6 +101,7 @@ fn native_tracker_offers_retain_their_original_eligibility_checks() {
 fn native_tracker_legacy_offer_cannot_be_unlocked_by_changing_its_status() {
     let f = offer();
     let mut raw = serde_json::to_value(f.load().unwrap()).unwrap();
+    before_evolution(&mut raw);
     raw["missions"]
         .as_object_mut()
         .unwrap()

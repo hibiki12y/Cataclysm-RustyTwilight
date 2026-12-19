@@ -18,6 +18,12 @@ struct RawAttack {
 #[serde(default)]
 pub(super) struct RawMonster {
     pub(super) unique_name: String,
+    #[serde(deserialize_with = "crate::present")]
+    upgrades: Option<bool>,
+    #[serde(deserialize_with = "crate::present")]
+    upgrade_time: Option<i32>,
+    #[serde(deserialize_with = "crate::present")]
+    last_updated: Option<i64>,
     speed: Option<u16>,
     moves: i32,
     move_credit_remainder: u16,
@@ -36,6 +42,25 @@ pub(super) struct RawMonster {
     battery_item: Option<Value>,
 }
 
+/// The saved deadline is a day on BN's evolution or growth clock.
+/// last_updated is a turn in seconds, including the -1 pre-game sentinel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct MonsterEvolution {
+    pub(in crate::world) upgrades: bool,
+    pub(in crate::world) upgrade_time: i32,
+    pub(in crate::world) last_updated: i64,
+    // Friendly animals do not process active growth without the pet effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) effect_pet: bool,
+}
+
+impl MonsterEvolution {
+    pub(super) fn valid(self, turn: u32) -> bool {
+        self.upgrade_time >= -1 && (-1..=i64::from(turn)).contains(&self.last_updated)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct NativeMonster {
@@ -51,7 +76,13 @@ pub(in crate::world) struct NativeMonster {
     credit: u32,
     pub(in crate::world) mood: Mood,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) archived: bool,
+    pub(in crate::world) archived: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) evolution: Option<MonsterEvolution>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -114,7 +145,18 @@ impl RawMonster {
         } else {
             self.moves as u32 * MOVES_PER_TURN + u32::from(self.move_credit_remainder / 100)
         };
+        let mut evolution = MonsterEvolution {
+            effect_pet: false,
+            upgrades: self.upgrades.unwrap_or(def.life.upgrade.is_some()),
+            upgrade_time: self.upgrade_time.unwrap_or(-1),
+            last_updated: self.last_updated.unwrap_or(i64::from(inventory.turn)),
+        };
+        ensure!(
+            evolution.valid(inventory.turn),
+            "invalid BN monster evolution dates"
+        );
         let mut state = NativeMonster {
+            evolution: None,
             mission: None,
             spawn_center: None,
             name: (!self.unique_name.is_empty()).then_some(self.unique_name),
@@ -155,6 +197,13 @@ impl RawMonster {
                 return Ok(());
             }
             match id {
+                "pet" => {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && !evolution.effect_pet,
+                        "invalid BN pet effect"
+                    );
+                    evolution.effect_pet = true;
+                }
                 "docile"
                     if friendly < 0
                         && (def.flags.contains("DOG_WHISTLE") || def.flags.contains("DOGFOOD")) =>
@@ -212,6 +261,7 @@ impl RawMonster {
             }
             Ok(())
         })?;
+        state.evolution = Some(evolution);
         if friendly == -1 && def.animal_mount() && (!ridden || rider) {
             state.pet = Some(super::super::mounts::Pet { saddled, rider });
         }
@@ -268,6 +318,16 @@ impl RawMonster {
 }
 
 impl NativeMonster {
+    pub(super) fn apply_spawn_form(&mut self, def: &crate::MonsterDefinition) {
+        self.kind.clone_from(&def.id);
+        self.transform();
+        self.cooldowns = def
+            .tactics
+            .available(true, true)
+            .filter_map(|(kind, timing)| (timing.cooldown > 0).then_some((*kind, timing.cooldown)))
+            .collect();
+    }
+
     pub(in crate::world) fn started_at(&self, point: Point) -> bool {
         self.position == point && self.spawn_center.is_none()
     }

@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_evolution()
+                            == (self.campaign_rules >= CampaignRules::NativeEvolution)
                         && save.includes_native_carriers()
                             == (self.campaign_rules >= CampaignRules::NativeCarriers)
                         && save.includes_native_dogs()

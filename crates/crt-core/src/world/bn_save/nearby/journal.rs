@@ -163,6 +163,12 @@ pub(in crate::world) struct Journal {
     native_dogs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_carriers: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    evolution: Option<super::super::NativeEvolution>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cities: Vec<cities::City>,
     // Preserve the next unused id, including jobs outside the imported area.
@@ -552,6 +558,11 @@ impl Journal {
             + 1;
         self.next_mission_id = Some(reserved);
         self.validate_kills()?;
+        let clock = self.evolution.insert(super::super::NativeEvolution::read(
+            self.turn,
+            self.start,
+            source.read("worldoptions.json")?.as_deref(),
+        )?);
         let Some(bytes) = source.read("master.gsav")? else {
             ensure!(
                 wanted.is_empty(),
@@ -560,6 +571,9 @@ impl Journal {
             return Ok(());
         };
         let master: Value = decode(&bytes)?;
+        if let Some(offset) = master.get("evolution_day_offset") {
+            clock.day_offset = i32::deserialize(offset)?.clamp(-3650, 3650);
+        }
         let mut next = master
             .get("next_mission_id")
             .map(i32::deserialize)
@@ -683,6 +697,12 @@ impl Journal {
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
         self.validate_cities(save)?;
+        if let Some(clock) = self.evolution {
+            ensure!(
+                self.native_carriers && clock.valid(self.turn, self.start),
+                "invalid BN evolution rules or baseline"
+            );
+        }
         ensure!(
             self.native_dogs
                 || save
@@ -988,6 +1008,14 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_evolution(&self) -> bool {
+        self.native_evolution().is_some()
+    }
+
+    pub(in crate::world) fn native_evolution(&self) -> Option<super::super::NativeEvolution> {
+        self.missions.as_ref()?.evolution
     }
 
     pub fn includes_native_carriers(&self) -> bool {

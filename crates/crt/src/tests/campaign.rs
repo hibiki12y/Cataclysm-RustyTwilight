@@ -19,6 +19,27 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::NativeEvolution {
+        source["missions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("evolution")
+            .unwrap();
+        let strip = |area: &mut serde_json::Value| {
+            if let Some(actors) = area
+                .pointer_mut("/actors/states")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                for actor in actors {
+                    actor.as_object_mut().unwrap().remove("evolution").unwrap();
+                }
+            }
+        };
+        strip(&mut source["nearby"]);
+        for area in source["floors"].as_array_mut().unwrap() {
+            strip(area);
+        }
+    }
     let journal = source["missions"].as_object_mut().unwrap();
     for (introduced, key) in [
         (CampaignRules::NativeTracker, "native_tracker"),

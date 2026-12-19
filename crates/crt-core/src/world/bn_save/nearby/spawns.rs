@@ -159,3 +159,37 @@ pub(in crate::world) fn choose(
     }
     chosen
 }
+
+impl super::BnSave {
+    /// Physical BN actors have already rolled their own deadlines. Only
+    /// an unmaterialized submap entry starts from the world clock here.
+    pub(super) fn age_queued_spawns(&mut self, data: &crate::Catalog) -> Result<()> {
+        let Some(clock) = self.native_evolution() else {
+            return Ok(());
+        };
+        for area in self
+            .nearby
+            .iter_mut()
+            .chain(self.floors.iter_mut().flatten())
+        {
+            let [x, y, z] = area.origin;
+            for ((at, kind, hp), actor) in
+                area.actors.monsters.iter_mut().zip(&mut area.actors.states)
+            {
+                if actor.spawn_center.is_none() {
+                    continue;
+                }
+                let def = data.monster_definition(kind).context("unknown BN spawn")?;
+                let origin = [x + i32::from(at.x), y + i32::from(at.y), z];
+                let state = actor.evolution.as_mut().context("missing BN spawn clock")?;
+                let forms = clock.grow(data, def, state, 0, origin, false);
+                if let Some(new) = forms.last() {
+                    *hp = new.hp;
+                    kind.clone_from(&new.id);
+                    actor.apply_spawn_form(new);
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -23,6 +23,7 @@ CASES = {
     "glock_19": ("", ".", []),
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
+    "puppies": ("", ".", ["--seed", "42"]),
     "followup": ('"c', '."na.', ["--seed", "42"]),
     "dave": (
         '"a."c.' * 5 + '"1.2.',
@@ -933,6 +934,20 @@ def check_world(binary, data, directory, source):
         check_reload(resumed, directory / f"{name}-reloaded.json", continued)
     finally:
         hidden.rename(folder)
+    if name == "puppies":
+        young, pet = initial["monsters"]
+        control, adult = continued["monsters"]
+        if not (
+            initial["elapsed_moves"] == 0
+            and continued["elapsed_moves"] == 100
+            and young["id"] == pet["id"] == control["id"] == "mon_dog_pup"
+            and young["hp"] == pet["hp"] == control["hp"] == 3
+            and adult["id"] == "mon_dog"
+            and adult["hp"] == 11
+            and adult["evolution"] == dict(upgrade_time=518, upgrades=False)
+            and control["evolution"] == dict(upgrade_time=153, upgrades=True)
+        ):
+            raise RuntimeError("the midnight pet growth or the friendly control changed")
     if name == "followup":
         key = "npctalk_var_counter_refugee_center_refugee_happiness"
         npc = continued["npcs"][0]

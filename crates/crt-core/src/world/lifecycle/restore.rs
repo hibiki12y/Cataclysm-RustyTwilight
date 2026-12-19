@@ -11,7 +11,9 @@ impl World<'_> {
         zones: impl Iterator<Item = &'b str>,
     ) -> Result<u64> {
         ensure!(
-            self.lifecycle.as_ref().map(Lifecycle::rules) == saved.map(Lifecycle::rules),
+            self.lifecycle.as_ref().map(Lifecycle::rules) == saved.map(Lifecycle::rules)
+                && self.lifecycle.as_ref().and_then(|s| s.native_evolution)
+                    == saved.and_then(|s| s.native_evolution),
             "monster lifecycle rules changed"
         );
         let Some(saved) = saved else { return Ok(0) };
@@ -82,15 +84,34 @@ impl World<'_> {
                 continue;
             }
             let Some(f) = z.changed.get(&slot) else {
-                ensure!(present.contains(&slot), "missing monster history");
+                ensure!(
+                    actor.hp > 0 && present.contains(&slot),
+                    "missing monster history"
+                );
                 continue;
             };
             ensure!(
-                f.dead != present.contains(&slot)
+                (actor.hp > 0 || f.dead || f.revivals > 0)
+                    && f.dead != present.contains(&slot)
                     && (f.dead || f.remains.is_none())
-                    && (f.dead || f.evolved || f.revivals > 0 || f.fungus.is_some()),
+                    && (f.dead
+                        || f.evolved
+                        || !f.native_checks.is_empty()
+                        || f.revivals > 0
+                        || f.fungus.is_some()),
                 "inconsistent mortality"
             );
+            ensure!(
+                !f.evolved || !actor.native.as_ref().is_some_and(|m| m.evolution.is_some()),
+                "mixed evolution clocks"
+            );
+            f.restore_native(
+                actor,
+                initial.map.catalog(),
+                s.native_evolution,
+                now,
+                (home, original),
+            )?;
             let advanced = self.advanced_tactics_enabled();
             ensure!(
                 f.stages.len() <= MAX_STAGES
