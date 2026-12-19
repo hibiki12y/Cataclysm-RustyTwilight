@@ -502,6 +502,12 @@ impl<'a> Building<'a> {
             ensure!(area.sections(1).is_some(), "missing lumbermill roof");
             return Ok(area);
         }
+        if quest.ranch_works() && matches!(id, "ranch_camp" | "ranch_camp_67") {
+            let area =
+                Self::from_site(&sites.ranch_works()?, data, maps, "ranch_camp", seed, false)?;
+            ensure!(area.sections(1).is_some(), "missing Tacoma roofs");
+            return Ok(area);
+        }
         if id == "homelesscamp" {
             return Self::quest_section(data, maps, id, seed);
         }

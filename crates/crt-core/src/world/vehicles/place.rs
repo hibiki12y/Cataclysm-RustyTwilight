@@ -100,6 +100,22 @@ pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
 }
 
 impl World<'_> {
+    /// Both initial mapgen and later mission updates roll fuel and wear.
+    pub(in crate::world) fn spawn_mapgen_vehicle(
+        &mut self,
+        model: &str,
+        origin: Point,
+        facing: crate::Direction,
+        fuel: u8,
+        wear: u16,
+    ) -> Result<u32> {
+        let id = self.spawn_vehicle(model, origin, facing, fuel)?;
+        for part in &mut self.vehicle_mut(id).parts {
+            part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+        }
+        Ok(id)
+    }
+
     pub fn populate_vehicles(&mut self, map_id: &str, seed: u64) -> Result<Vec<u32>> {
         let section = SiteSection {
             map: map_id.to_owned(),
@@ -190,7 +206,7 @@ impl World<'_> {
                     if [x / 24 * 24, y / 24 * 24] != section.origin {
                         continue;
                     }
-                    if let Ok(id) = self.spawn_vehicle(
+                    if let Ok(id) = self.spawn_mapgen_vehicle(
                         model,
                         tile.translate(Point {
                             x: x % 24,
@@ -199,10 +215,8 @@ impl World<'_> {
                         .context("invalid vehicle map coordinates")?,
                         dir,
                         fuel,
+                        wear,
                     ) {
-                        for part in &mut self.vehicle_mut(id).parts {
-                            part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
-                        }
                         ids.push(id);
                     }
                 }

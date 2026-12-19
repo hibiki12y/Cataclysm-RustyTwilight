@@ -416,7 +416,8 @@ impl MapLibrary {
                             | "occupied_lum_wall_1_1"
                             | "occupied_lum_hotel_1_1"
                             | "occupied_lum_hotel_roof_1_1"
-                    ) {
+                    ) || id.starts_with("tacoma_commune_")
+                    {
                         self.mission_chunks.insert(id.to_owned(), body.clone());
                     }
                     // This one palette puts the battery's state on an item group rule.

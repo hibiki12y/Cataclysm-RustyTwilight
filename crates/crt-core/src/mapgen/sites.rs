@@ -5,6 +5,7 @@ mod expedition;
 pub(super) mod lab;
 pub(super) mod laboratory;
 mod office;
+mod ranch;
 mod starts;
 mod terrain;
 
@@ -27,6 +28,9 @@ struct Plan {
     cells: BTreeMap<(i32, i32), Part>,
     duplicate: bool,
     rooms: bool,
+    // Only sparse upper floors of the Tacoma construction site may use
+    // open air between the actual roofs. Never fill a ground-floor hole.
+    open_air: bool,
 }
 
 #[derive(Debug, Default)]
@@ -348,13 +352,23 @@ impl Plan {
         let (top, height) = bounds(|p| p.1)?;
         let area = usize::from(width) * usize::from(height);
         ensure!(
-            area <= 1 << 20 && area == plan.cells.len() * usize::from(SECTOR_SIZE).pow(2),
+            area <= 1 << 20
+                && ((plan.open_air && z > 0)
+                    || area == plan.cells.len() * usize::from(SECTOR_SIZE).pow(2)),
             "incomplete or oversized footprint for {id} {z}"
         );
         let office = (id == "office_tower")
             .then(|| office::Office::read(plan, z, [left, top]))
             .transpose()?;
-        let mut tiles = vec![None; area];
+        let gap = if plan.open_air && z > 0 {
+            Some(crate::Cell {
+                terrain: data.terrain("t_open_air").context("missing open air")?,
+                furniture: None,
+            })
+        } else {
+            None
+        };
+        let mut tiles = vec![gap; area];
         let mut sections = Vec::new();
         let mut spawns = Vec::new();
         let mut radiation = crate::map::radiation::Radiation::default();

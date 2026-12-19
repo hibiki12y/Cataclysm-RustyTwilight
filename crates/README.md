@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.148.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.149.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1738,10 +1738,10 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 
 ## 목장 차고에서 문 열고 닫기
 
-자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 차고 안쪽 윈치로 문을 연 뒤 저장합니다.
+자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 목장 동쪽의 감독관이 내준 166번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate-expanded.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
@@ -2055,6 +2055,22 @@ cargo run --quiet --locked -- --load mill-v148.json --replay ''
 [제재소](crt-core/src/world/community/lumbermill.rs)는 본체 네 구역과 지붕 네 구역, 북쪽 연결 도로 두 구역을 사용합니다. 외곽 벌목지 11구역은 생략합니다. 외벽 공사 뒤에는 북쪽으로 돌아가 (35, 24)의 보강문을 여세요. 숙소가 완성되면 (46, 65)에서 **]**로 가장자리를 딛고 올라가고 **[**로 내려올 수 있습니다. 이 동작은 숙소 지붕 가장자리에 한정됩니다.
 
 [조작 검사](crt/src/tests/campaign/community/lumbermill.rs)는 납품할 물품을 선반에 미리 놓고 수락, 보고, 출입과 등반을 실행합니다. 담요 의뢰에서 바로 시작하면 숙소만 짓습니다.
+
+## 진료소에 실험 도구 전달하기
+
+간호사의 다섯 번째 의뢰를 수락하고 화학 실험 도구를 건넵니다. 동쪽으로 가서 목장에 들어간 뒤 저장합니다. 서쪽으로 나갔다가 곧바로 돌아옵니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_RANCH_NURSE_5 --strength 20 --dexterity 20 --melee 10 --shelter-item chemistry_set --replay '"a."c.' --save nurse-v149.json
+cargo run --quiet --locked -- --load nurse-v149.json --replay 'aeddvag>>>>>>>>d' --save clinic-v149.json
+cargo run --quiet --locked -- --load clinic-v149.json --replay 'ad'
+```
+
+간호사는 다음 의뢰를 제안합니다. 목장 서쪽 입구는 (0, 48)이고 진료소의 실험 도구는 (113, 21)에 있습니다. `item_instances`에서 두 방문의 `chemistry_set`을 비교하면 같은 물건 한 개가 남아 있습니다.
+
+[타코마 목장](crt-core/src/world/community/ranch_works.rs)에서는 감독관 17건, 간호사 10건, 바텐더 5건 중 28건이 지도 갱신 75개를 실행합니다. 남쪽 지상 28구역과 위층 14구역, 사일로 상부 두 층을 구성합니다. 북쪽 목장 구역은 생략했습니다. 원본에는 주민 14명과 차량 15대의 배치 지시가 있습니다. 차량이 들어갈 수 없는 자리에는 새 차량을 만들지 않습니다.
+
+[연속 보고 검사](crt-core/src/world/community/field/tests/ranch_works.rs)는 물품을 준비한 뒤 한 월드에서 세 의뢰 계열을 끝까지 진행합니다. 완공한 층을 재방문해 주민 번호와 물품 위치, 차량 수를 대조합니다. 이미 가져간 물건과 사망한 주민은 다시 생기지 않습니다. 공사장의 물건을 치울 때는 접힌 차량과 만료 기록이 필요한 소환물을 보존합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2634,7 +2650,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.148.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.147.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.149.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.148.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

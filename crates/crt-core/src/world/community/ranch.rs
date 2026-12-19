@@ -136,7 +136,7 @@ impl<'a> World<'a> {
             let gates = task.ranch_gates(self.map.catalog())?;
             return repair(&mut self.map, &gates);
         }
-        let Some(section) = self.map.section.as_ref().filter(|s| s.map == SITE) else {
+        let Some(section) = super::site_tiles::section(&self.map, SITE) else {
             return Ok(());
         };
         if self.ranch().is_some() || !self.ranch_active() {
@@ -219,8 +219,7 @@ impl<'a> World<'a> {
                 !selected
                     || !state.populated.iter().any(|z| self
                         .zone_map(z)
-                        .and_then(|m| m.section.as_ref())
-                        .is_some_and(|s| s.map == SITE)),
+                        .is_some_and(|m| super::site_tiles::section(m, SITE).is_some())),
                 "missing ranch staff"
             );
             return Ok(());
@@ -231,8 +230,7 @@ impl<'a> World<'a> {
                 && state.populated.contains(&r.zone)
                 && self
                     .zone_map(&r.zone)
-                    .and_then(|m| m.section.as_ref())
-                    .is_some_and(|s| s.map == SITE)
+                    .is_some_and(|m| super::site_tiles::section(m, SITE).is_some())
                 && resident(r.foreman, FOREMAN)
                 && resident(r.worker, WORKER)
                 && (completed(state)

@@ -42,6 +42,12 @@ pub(super) struct SitePlan {
     pub(super) camp_region: Option<crate::overmap::RegionCoord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) worksites: Vec<super::worksites::Worksite>,
+    #[serde(skip)]
+    pub(super) ranch_update: Option<Value>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) ranch_works: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) ranch_arrivals: Vec<super::ranch_works::Arrival>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) factory: Option<super::convoy::FactoryPlan>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -107,6 +113,12 @@ impl SitePlan {
             cabin: None,
             camp_region: None,
             worksites: vec![],
+            ranch_update: row["id"]
+                .as_str()
+                .and_then(super::ranch_works::stage)
+                .map(|_| row["end"]["update_mapgen"].clone()),
+            ranch_works: false,
+            ranch_arrivals: vec![],
             dialogue: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),

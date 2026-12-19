@@ -173,6 +173,13 @@ impl MissionVariables {
 }
 
 impl EventState {
+    pub(super) fn first_report(&self, mission: &str) -> Option<u64> {
+        self.history
+            .iter()
+            .find(|s| s.phase == Phase::Report && s.mission == mission)
+            .map(|s| s.at)
+    }
+
     pub(super) fn reported_at(&self, uid: i32, when: u64) -> bool {
         self.history
             .iter()

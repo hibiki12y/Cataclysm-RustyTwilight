@@ -214,3 +214,66 @@ impl LootPlacement {
         Ok(())
     }
 }
+
+impl Catalog {
+    /// Mission updates can paint only supplies over an existing building.
+    /// Reuse the regular mapgen validation, draw limits and repeat rules.
+    pub(crate) fn mission_stock(
+        &self,
+        source: &serde_json::Value,
+        size: [u16; 2],
+        rolls: &mut Random,
+    ) -> Result<Vec<Spawn>> {
+        #[derive(Deserialize)]
+        struct Stock {
+            #[serde(default)]
+            place_item: Vec<super::SpawnRule>,
+            #[serde(default)]
+            place_items: Vec<ItemPlacement>,
+            #[serde(default)]
+            items: std::collections::BTreeMap<char, ItemPlacement>,
+        }
+        let rules = Stock::deserialize(source)?;
+        let mut out = SpawnRolls::default();
+        let bounds = Some((size[0], size[1]));
+        if !rules.items.is_empty() {
+            for rule in rules.items.values() {
+                rule.validate(None, self)?;
+            }
+            let rows = source["rows"]
+                .as_array()
+                .context("missing mission stock rows")?;
+            ensure!(rows.len() == usize::from(size[1]), "invalid stock height");
+            for (y, line) in rows.iter().enumerate() {
+                let line = line.as_str().context("invalid mission stock row")?;
+                ensure!(
+                    line.chars().count() == usize::from(size[0]),
+                    "invalid stock width"
+                );
+                for (x, glyph) in line.chars().enumerate() {
+                    if let Some(rule) = rules.items.get(&glyph) {
+                        rule.roll(
+                            Some(Point {
+                                x: x as u16,
+                                y: y as u16,
+                            }),
+                            self,
+                            rolls,
+                            &mut out,
+                        )?;
+                    }
+                }
+            }
+        }
+        for rule in rules.place_item {
+            rule.validate(SpawnKind::Item, bounds, self)?;
+            rule.roll(None, self, rolls, &mut out)?;
+        }
+        for rule in rules.place_items {
+            rule.validate(bounds, self)?;
+            rule.roll(None, self, rolls, &mut out)?;
+        }
+        out.spawns.retain(|s| self.spawn_enabled(s.kind, &s.id));
+        Ok(out.spawns)
+    }
+}

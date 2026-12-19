@@ -230,6 +230,14 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Removing a trap for construction does not award disarm loot or practice.
+    pub(super) fn clear_mission_trap(&mut self, p: Point) {
+        if self.traps_enabled() {
+            let key = index(&self.map, p);
+            self.trap_area_mut().remove(key);
+        }
+    }
+
     pub(super) fn enter_traps(&mut self) {
         let Some(state) = &mut self.traps else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");

@@ -467,6 +467,14 @@ impl World<'_> {
         self.noise(p, 50, self.elapsed_moves);
         self.invalidate_visibility();
     }
+    /// BN remove_all clears every local field before new equipment is installed.
+    pub(in crate::world) fn clear_mission_fields(&mut self, p: Point) {
+        if let Some(e) = &mut self.environment {
+            e.here.cells.remove(&index(&self.map, p));
+            self.invalidate_visibility();
+        }
+    }
+
     pub(in crate::world) fn reduce_fire(&mut self, p: Point) {
         let i = index(&self.map, p);
         let cells = &mut self.environment.as_mut().expect("enabled").here.cells;

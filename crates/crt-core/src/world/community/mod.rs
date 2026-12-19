@@ -35,6 +35,7 @@ pub(in crate::world) use import::NativeReport;
 pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod ranch;
+mod ranch_works;
 pub use necropolis::VaultTopic;
 pub use ranch::{Ranch, WinchResult};
 mod save;
@@ -281,6 +282,8 @@ pub(super) struct State {
     native_actions: BTreeMap<i32, Vec<native::Action>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranch: Option<Ranch>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ranch_receipts: BTreeMap<String, Option<ranch_works::Receipt>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supply_drop: Option<SupplyDrop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -569,17 +572,18 @@ impl World<'_> {
         let c = self.community.as_ref().context("community disabled")?;
         let zone = self.active_zone().to_owned();
         if c.state.populated.contains(&zone) {
-            if self
-                .map
-                .floor_sections
-                .iter()
-                .any(|s| s.map == "robofachq_surface_entrance")
-                || self.needs_cabin_stock(&c.state)
+            if self.map.floor_sections.iter().any(|s| {
+                matches!(
+                    s.map.as_str(),
+                    "robofachq_surface_entrance" | "ranch_camp_67"
+                )
+            }) || self.needs_cabin_stock(&c.state)
             {
                 let mut next = self.clone();
                 let mut ids = Vec::new();
                 next.populate_factory(&mut ids, seed, false)?;
                 next.stock_cabin()?;
+                next.populate_ranch_arrivals(&mut ids)?;
                 next.update_objectives()?;
                 *self = next;
                 return Ok(ids);
@@ -646,6 +650,7 @@ impl World<'_> {
         next.register_convoy()?;
         next.populate_factory(&mut ids, seed, true)?;
         next.populate_ranch(&mut ids)?;
+        next.populate_ranch_arrivals(&mut ids)?;
         next.populate_drop(&mut ids)?;
         next.update_objectives()?;
         *self = next;

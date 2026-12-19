@@ -484,6 +484,7 @@ impl World<'_> {
                 self.install_camp_upgrade(&def)?;
                 self.install_worksites(&def)?;
                 self.stock_cabin()?;
+                self.install_ranch_arrivals(&def)?;
                 self.install_factory(&def)?;
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;

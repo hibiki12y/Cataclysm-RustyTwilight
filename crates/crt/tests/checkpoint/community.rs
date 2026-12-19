@@ -459,7 +459,7 @@ fn ranch_prospectus_checkpoint_reserves_the_garage() {
     ]);
     assert_eq!(
         start["quest_route"],
-        json!([{"map":"ranch_camp_67","region":[1,0]},{"map":"evac_center_8","region":[2,0]}])
+        json!([{"map":"ranch_camp","region":[1,0]},{"map":"evac_center_8","region":[2,0]}])
     );
     assert_eq!(start["community_report"]["received"], 0);
     assert_eq!(start["npcs"][0]["quest"]["status"], "active");

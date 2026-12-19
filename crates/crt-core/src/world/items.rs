@@ -403,10 +403,14 @@ impl World<'_> {
         ensure!(spawn.kind == SpawnKind::Item, "expected an item placement");
         let first = self.items.last_id;
         self.place_item_by_id(spawn.position, &spawn.id, spawn.count)?;
+        self.apply_spawn_modifiers(first + 1, spawn)
+    }
+
+    pub(super) fn apply_spawn_modifiers(&mut self, first: u64, spawn: &Spawn) -> Result<()> {
         if let Some(found) = spawn.firearm.as_deref() {
             self.items
                 .found
-                .push((first + 1, spawn.count as u16, found.clone()));
+                .push((first, spawn.count.try_into()?, found.clone()));
             if self.gun_wear {
                 self.prepare_found_guns()?;
             }

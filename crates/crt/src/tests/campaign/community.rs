@@ -7,6 +7,7 @@ mod giver_routes;
 mod lumbermill;
 mod mission_dialogue;
 mod payment;
+mod ranch_works;
 mod teacher_skills;
 
 use super::*;

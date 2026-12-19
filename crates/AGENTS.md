@@ -500,3 +500,6 @@
 - Check the complete route after selecting a job by giver and by ID.
   The drive-belt delivery reserves the occupied mill before the merchant
   site. Verify both region coordinates and the primary site on reload.
+- Compare the process-level quest route with both the full map and
+  the sector used by the BN update. The prospectus route starts at
+  `ranch_camp`. Only the original update refers to `ranch_camp_67`.

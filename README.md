@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.148.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.149.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1408,10 +1408,10 @@ Stand beside the giver, press **"** to talk and **M** to review the job. Press *
 
 ## Open and close the ranch garage
 
-Accept the third Free Merchants job and deliver the ranch prospectus. Operate the inside winch to open the gate and save.
+Accept the third Free Merchants job and deliver the ranch prospectus. The foreman stands in the east half of the ranch. Pick up prospectus #166, return it to the merchant, then use the inside winch at the refugee center and save.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate-expanded.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
@@ -1655,6 +1655,18 @@ cargo run --quiet --locked -- --load mill-v148.json --replay ''
 ```
 
 You arrive at (0, 23) in `Occupied Lumbermill` with 15 loggers on site. The next stop is `evac_center_18`. The job is still open in this example. Deliver the nails to build the perimeter and a reinforced door. Deliver six blankets in the next job to build a roofed bunkhouse with six beds.
+
+## Deliver a chemistry set to the clinic
+
+Take the nurse's fifth job and hand over a chemistry set. Head east to the ranch and save. Leave to the west and immediately return.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_RANCH_NURSE_5 --strength 20 --dexterity 20 --melee 10 --shelter-item chemistry_set --replay '"a."c.' --save nurse-v149.json
+cargo run --quiet --locked -- --load nurse-v149.json --replay 'aeddvag>>>>>>>>d' --save clinic-v149.json
+cargo run --quiet --locked -- --load clinic-v149.json --replay 'ad'
+```
+
+The nurse offers the next job. You enter the ranch at (0, 48). The chemistry set is at (113, 21) in the clinic. Compare the `chemistry_set` entries under `item_instances` after each visit. You will find a single item with the same ID.
 
 ## Take a side trip
 
@@ -2147,7 +2159,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.148.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.149.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

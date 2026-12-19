@@ -17,6 +17,7 @@ impl World<'_> {
         self.validate_native_actions(saved)?;
         self.validate_scenario(saved)?;
         self.validate_ranch(saved)?;
+        self.validate_ranch_arrivals(saved)?;
         self.validate_drop(saved)?;
         self.validate_hospital(saved)?;
         self.validate_convoy(saved)?;
