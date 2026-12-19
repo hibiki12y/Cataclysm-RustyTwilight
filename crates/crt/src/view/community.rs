@@ -539,10 +539,11 @@ impl View {
             }
             let dialogue = menu.dialogue(world, npc);
             if menu.input == Talk && world.quest_contact(npc.id) {
-                lines.push(line(tr(
-                    ". 의뢰 메시지 전달",
-                    ". Deliver the mission message",
-                )));
+                lines.push(line(if world.prospectus_contact(npc.id) {
+                    tr(". 목장 안내서 받기", ". Ask for the ranch prospectus")
+                } else {
+                    tr(". 의뢰 메시지 전달", ". Deliver the mission message")
+                }));
             }
             for text in
                 dialogue.iter().skip(menu.index).take(space.saturating_sub(

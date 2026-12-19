@@ -263,7 +263,10 @@ impl<'a> Building<'a> {
                 let mut area = match kind {
                     Encounter::Office => Self::office_tower(data, maps, &sites, seed)?,
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
-                    Encounter::Prototype | Encounter::Prison | Encounter::Analyzer => {
+                    Encounter::Ranch
+                    | Encounter::Prototype
+                    | Encounter::Prison
+                    | Encounter::Analyzer => {
                         Self::route_section(data, maps, &sites, step, &step.route_maps()[0], seed)?
                     }
                 };
@@ -272,6 +275,16 @@ impl<'a> Building<'a> {
                     step.id.clone(),
                 ));
                 route.push(area);
+                if kind == Encounter::Ranch {
+                    route.push(Self::route_section(
+                        data,
+                        maps,
+                        &sites,
+                        step,
+                        "evac_center_8",
+                        seed,
+                    )?);
+                }
             } else if matches!(step.goal, Goal::Assignment(_)) {
                 route.push(Self::assignment(data, maps, &sites, step, seed)?);
             } else if step.mission_item_site().is_some() {

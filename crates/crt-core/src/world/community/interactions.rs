@@ -181,6 +181,7 @@ impl World<'_> {
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
         match action {
+            NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
             NpcAction::Talk => self.confirm_contact(id)?,
             NpcAction::Follow => {
                 ensure!(
@@ -340,6 +341,9 @@ impl World<'_> {
                 self.mission_event(id, Phase::Report)?;
                 self.npc_mut(id).earn(def.value)?;
                 self.complete_mission(id, &def);
+                if def.encounter() == Some(super::Encounter::Ranch) {
+                    self.install_ranch_gates(&def)?;
+                }
                 report.message = def.success;
                 report.completed = Some(def.id.clone());
                 report.learned = def.recipes;
@@ -424,7 +428,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn pay_gifts(&mut self, gifts: &[Gift], report: &mut NpcReport) -> Result<()> {
+    pub(super) fn pay_gifts(&mut self, gifts: &[Gift], report: &mut NpcReport) -> Result<()> {
         if gifts.is_empty() {
             return Ok(());
         }

@@ -172,6 +172,13 @@ impl MissionState {
             use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let done = report.input == CommunityInput::Complete;
+            let prospectus = report.input == CommunityInput::Talk
+                && report.received == 1
+                && game.world.ranch().is_some_and(|r| {
+                    r.foreman == report.id
+                        && r.issued_at == now.checked_sub(report.moves)
+                        && r.issued.is_some()
+                });
             let valid_message = if game.world.mission_variables().is_none() {
                 report.message.is_empty()
             } else {
@@ -204,6 +211,7 @@ impl MissionState {
                     && report.moves <= now
                     && report.input != CommunityInput::Mission
                     && (report.input != CommunityInput::Talk
+                        || prospectus
                         || game.world.npcs().any(|giver| {
                             use crt_core::community::{FieldProgress, QuestEvidence};
                             match giver.quest.as_ref().and_then(|q| q.evidence.as_ref()) {
@@ -228,6 +236,7 @@ impl MissionState {
                         .iter()
                         .all(|r| game.world.learned_from_npcs(r))
                     && (report.received == 0
+                        || prospectus
                         || matches!(
                             report.input,
                             CommunityInput::Accept | CommunityInput::Complete | CommunityInput::Buy

@@ -517,3 +517,5 @@ mod sites;
 mod encounters;
 
 mod terminal;
+
+mod ranch;

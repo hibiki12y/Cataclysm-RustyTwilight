@@ -12,6 +12,8 @@ mod interactions;
 mod objectives;
 pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
+mod ranch;
+pub use ranch::Ranch;
 mod save;
 mod sites;
 mod terminal;
@@ -240,6 +242,8 @@ pub(super) struct State {
     scenario: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analyzer: Option<terminal::Log>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranch: Option<Ranch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
@@ -518,6 +522,7 @@ impl World<'_> {
             .state
             .populated
             .insert(zone);
+        next.populate_ranch(&mut ids)?;
         next.update_objectives()?;
         *self = next;
         Ok(ids)

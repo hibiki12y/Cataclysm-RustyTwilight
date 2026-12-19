@@ -15,6 +15,7 @@ impl World<'_> {
         let data = &community.data;
         saved.validate_rescues()?;
         self.validate_scenario(saved)?;
+        self.validate_ranch(saved)?;
         let expected_gear = |n: &super::Npc| saved.expected_gear(n, &community.medicine);
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.

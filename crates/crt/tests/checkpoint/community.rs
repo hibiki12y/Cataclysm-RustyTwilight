@@ -437,3 +437,27 @@ fn mission_terminals_checkpoint_preserves_the_lab_and_issued_box() {
     );
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// A separate process must retain the merchant's newly accepted task and
+/// future garage without granting a prospectus before meeting its foreman.
+#[test]
+fn ranch_prospectus_checkpoint_reserves_the_garage() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_FREE_MERCHANTS_EVAC_3",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        start["quest_route"],
+        json!([{"map":"ranch_camp_67","region":[1,0]},{"map":"evac_center_8","region":[2,0]}])
+    );
+    assert_eq!(start["community_report"]["received"], 0);
+    assert_eq!(start["npcs"][0]["quest"]["status"], "active");
+    assert!(start.get("ranch_prospectus").is_none());
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

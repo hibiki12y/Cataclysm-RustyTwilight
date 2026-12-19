@@ -420,6 +420,48 @@ impl CommunityCatalog {
             })
     }
 
+    /// Keep the two preceding assignments on their original maps and
+    /// reserve an actual foreman and the garage for the third step.
+    pub fn with_ranch_prospectus(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        let job = "MISSION_FREE_MERCHANTS_EVAC_3";
+        if !matches!(
+            id,
+            "MISSION_FREE_MERCHANTS_EVAC_1" | "MISSION_FREE_MERCHANTS_EVAC_2"
+        ) && id != job
+        {
+            return self.with_office_tower(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let task = rules
+            .missions
+            .get_mut(job)
+            .context("missing prospectus job")?;
+        task.enable_encounter()?;
+        task.ranch_gates(data)?;
+        ensure!(
+            task.rewards
+                .iter()
+                .any(|s| s.item == "FMCNote" && s.count == 50),
+            "missing merchant notes"
+        );
+        if id != job {
+            rules
+                .missions
+                .get_mut(id)
+                .context("missing merchant job")?
+                .enable_chain_route();
+        }
+        revised.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// A working lab is inserted before the sarcophagus only on the
     /// revised route. Existing saves retain their original eastern region.
     pub fn with_mission_terminals(
@@ -454,7 +496,7 @@ impl CommunityCatalog {
             // The flag itself has no destination. Reserve the later steps
             // without auto-accepting them or giving the player a recorder.
             let flag = rules.missions.get_mut(id).context("missing flag mission")?;
-            flag.enable_terminal_route();
+            flag.enable_chain_route();
         }
         revised.with_mission_sites(id, giver, data, maps, seed)
     }

@@ -684,3 +684,43 @@ fn office_tower_retrieve_accounts_and_report_back() {
         "MISSION_GET_SAFE_BOX"
     );
 }
+
+/// Travel with the normal campaign keys and confirm a conversation at the
+/// real foreman. Reloading the prompt must neither grant nor duplicate paper.
+#[test]
+fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
+    let mut run = field_assignment("MISSION_FREE_MERCHANTS_EVAC_3");
+    let target = run.mission.world.ranch().unwrap().foreman;
+    walk(&mut run, Some(target));
+    run.replay("\"i").unwrap();
+    let mut run = resume(&run);
+    assert_eq!(
+        run.community.selected(&run.mission.world).unwrap().id,
+        target
+    );
+    for (language, text) in [
+        (Language::Ko, "목장 안내서 받기"),
+        (Language::En, "Ask for the ranch prospectus"),
+    ] {
+        let frame = View {
+            language,
+            color: false,
+        }
+        .frame(&run, 72, 27);
+        assert!(frame.contains(text), "{frame}");
+    }
+    assert!(run.mission.world.ranch().unwrap().issued.is_none());
+    run.key('.').unwrap();
+    let mut run = resume(&run);
+    let w = &run.mission.world;
+    let id = w.ranch().unwrap().issued.unwrap();
+    assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
+    assert_eq!(
+        w.item_id(w.instance(id).unwrap().kind),
+        "commune_prospectus"
+    );
+    assert!(!w.quest_contact(target));
+    let before = w.elapsed_moves();
+    assert!(run.replay("\"i.").is_err());
+    assert_eq!(run.mission.world.elapsed_moves(), before);
+}

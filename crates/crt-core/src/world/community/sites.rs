@@ -18,6 +18,8 @@ pub(super) struct SitePlan {
     pub encounter: Option<Encounter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     route: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -45,6 +47,8 @@ impl SitePlan {
             placement,
             encounter: None,
             route: None,
+            report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
+                .then(|| row["end"]["update_mapgen"].clone()),
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
             maps,
@@ -402,6 +406,7 @@ impl super::CommunityCatalog {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
     Office,
+    Ranch,
     Analyzer,
     Prototype,
     Cabin,
@@ -409,7 +414,7 @@ pub(crate) enum Encounter {
 }
 
 impl MissionDefinition {
-    pub(super) fn enable_terminal_route(&mut self) {
+    pub(super) fn enable_chain_route(&mut self) {
         self.site.route = Some(true);
     }
 
@@ -419,6 +424,9 @@ impl MissionDefinition {
 
     fn encounter_spec(&self) -> Option<(Encounter, &'static str, &'static str)> {
         Some(match self.id.as_str() {
+            "MISSION_FREE_MERCHANTS_EVAC_3" => {
+                (Encounter::Ranch, "ranch_camp_67", "commune_prospectus")
+            }
             "MISSION_GET_BLACK_BOX_TRANSCRIPT" => {
                 (Encounter::Analyzer, "lab", "black_box_transcript")
             }

@@ -2166,6 +2166,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(variables) = game.world.mission_variables() {
                 result["mission_variables"] = json!(variables);
             }
+            if let Some(ranch) = game.world.ranch() {
+                result["ranch_prospectus"] = json!(ranch);
+            }
             if let Some(analyzer) = game.world.analyzer() {
                 result["mission_analyzer"] = json!(analyzer);
             }
