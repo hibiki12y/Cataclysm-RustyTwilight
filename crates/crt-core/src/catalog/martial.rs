@@ -28,6 +28,8 @@ pub struct MartialStyle {
     pub allow_melee: bool,
     pub weapons: BTreeSet<String>,
     pub strictly_melee: bool,
+    #[serde(skip_serializing)]
+    pub force_unarmed: bool,
     pub weapon_category: BTreeSet<String>,
     #[serde(skip_deserializing)]
     pub autolearn_melee: Option<u8>,

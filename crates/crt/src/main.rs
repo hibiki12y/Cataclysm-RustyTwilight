@@ -240,6 +240,8 @@ const HELP: &str =
   --weapon-wear normal|always|off
                    Survival melee wear per hit. Normal uses material and skill,
                    always damages breakable weapons on every hit, off disables wear.
+                   In new campaigns the same setting controls parry wear and
+                   projectile interceptions. Passive armor wear is separate.
   --manual-pickup  Select nearby items with , instead of collecting them on a step.
                    In survival, check weight and storage. First gear can go straight on.
   --dangerous-pickups  With --survival --manual-pickup, allow up to 4x safe weight.
@@ -1383,6 +1385,22 @@ fn main() -> Result<()> {
             if combat {
                 if let Some(def) = data.definition_for_item(item) {
                     fields["conductive"] = def.conductive.into();
+                    let shield = data.blocking_armor(item);
+                    let bonus = def.block_bonus(shield.is_some());
+                    if bonus > 0 && (weapon.is_some() || shield.is_some()) {
+                        let chance =
+                            |part| shield.map_or(0, |(a, _)| a.intercept_chance(bonus, part, None));
+                        fields["campaign_block"] = serde_json::json!({
+                            "bonus": bonus,
+                            "worn": shield.is_some(),
+                            "projectile_torso": chance(crt_core::BodyPart::Torso),
+                            "projectile_leg": chance(crt_core::BodyPart::LegL),
+                        });
+                        if let Some((armor, profile)) = shield {
+                            fields["armor"] = armor_report(armor, None);
+                            armor_details(&mut fields["armor"], profile, 0);
+                        }
+                    }
                     if weapon.is_some() {
                         fields["durability"] =
                             serde_json::to_value(data.profiled_durability(item))?;
@@ -2456,6 +2474,13 @@ fn report(game: &Mission) -> serde_json::Value {
             gear["gloves"] = json!(world.gloves_instance().and_then(item_id));
             gear["shield"] = json!(world.shield_instance().and_then(item_id));
             gear["shield_side"] = json!(world.shield_side());
+            if let Some(id) = world.blocking_instance() {
+                gear["block"] = json!({
+                    "instance": id, "item": item_id(id),
+                    "projectile_torso": world.projectile_block_chance(BodyPart::Torso),
+                    "projectile_leg": world.projectile_block_chance(BodyPart::LegL),
+                });
+            }
             gear["encumbrance"] = json!({
                 "hand_l": world.hand_encumbrance(Side::Left),
                 "hand_r": world.hand_encumbrance(Side::Right),

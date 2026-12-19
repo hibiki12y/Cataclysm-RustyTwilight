@@ -42,9 +42,13 @@ impl World<'_> {
     /// floating-point result before applying the durable weapon multiplier.
     /// Generated weapons have no crafted components and use their own materials.
     pub fn wear_chance(&self, kind: Item) -> Option<u32> {
+        self.melee_wear_chance(kind, self.weapon_durability(kind)?.chip_resistance)
+    }
+
+    /// Striking with a weapon and parrying with strapped armor use the same odds.
+    pub(super) fn melee_wear_chance(&self, kind: Item, chip: u32) -> Option<u32> {
         let player = self.survivor()?;
         let def = self.item_definition(kind)?;
-        let chip = self.weapon_durability(kind)?.chip_resistance;
         if def.flags.contains("UNBREAKABLE_MELEE") {
             return None;
         }

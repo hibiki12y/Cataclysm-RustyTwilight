@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.87.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.88.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -12,6 +12,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 
 - [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back) or [drive](#drive-and-service-a-vehicle).
+- [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -959,6 +960,21 @@ cargo run --quiet --locked -- --load fitted-v087.json --replay ''
 
 On seed 61 the survivor uses one rag and one charge of thread to fit garment 12. Garment 13 keeps its original size. Newly crafted adjustable clothing normally fits already, so an undamaged piece can be reinforced immediately.
 
+## Block a hit with a riot shield
+
+In a new campaign, press **;** and select a worn shield to see the chance of intercepting a projectile aimed at the torso or a leg. Use **[** or **]** to switch arms. Press **?** after a hit to inspect the damage and wear.
+
+The first command picks up two riot shields at the shelter and equips number 12. The next three use the generated `demo/shield/test.sav` to take three blows from a zombie.
+
+```sh
+cargo run --quiet --locked -- --campaign --shelter-item shield_riot --seed 42 --replay 'w;12e;12'
+cargo run --quiet --locked -- --import-bn-world 'demo/shield/test.sav' --seed 42 --weapon-wear always --replay '.' --save shield-v088.json
+cargo run --quiet --locked -- --load shield-v088.json --replay ';4e.' --save parry-v088.json
+cargo run --quiet --locked -- --load parry-v088.json --replay '.'
+```
+
+Shield 1 starts on the right arm with two points of wear. It stops all five points of the first torso hit. Trying to wield the two-handed club in slot 4 before the next blow fails without spending time. The third blow breaks the shield. The spare in slot 3 stays intact.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1242,7 +1258,7 @@ Leather gloves cover both hands at 95% and add 10 encumbrance per hand. The wood
 and hand at 90% and can block up to 3 damage on that arm, independently of the jacket.
 It prevents you from wielding a two-handed weapon such as the greatclub. A wooden targe
 (`--shelter-item shield_targe_wooden`) covers one arm at 55% and leaves both hands free.
-Use `--combat` for damage to worn armor. Direct hits to hands and active shield blocks are still pending.
+Use `--combat` for damage to worn armor. Ordinary melee attacks cannot target a hand directly. New campaigns also support [active blocks](#block-a-hit-with-a-riot-shield).
 
 ### Check weapon wear
 
@@ -1450,7 +1466,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.87.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.88.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -1599,8 +1615,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **116,958 checks** include
-42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **120,398 checks** include
+42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,

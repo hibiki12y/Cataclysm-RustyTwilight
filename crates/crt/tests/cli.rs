@@ -1365,6 +1365,44 @@ fn wounded_valley_route_collects_dressings_and_treats_the_correct_leg() {
     }
 }
 
+/// The combat query and the equipped campaign item use the same shield
+/// stats. A weapon with WBLOCK still cannot intercept a bullet.
+#[test]
+fn inspect_a_campaign_shield_and_a_parrying_weapon() {
+    let inspect =
+        |id| -> Value { serde_json::from_str(&success(&["--item-info", id, "--combat"])).unwrap() };
+    let riot = inspect("shield_riot");
+    assert_eq!(
+        riot["armor"]["covers"],
+        json!(["arm_either", "hand_either"])
+    );
+    assert_eq!(riot["armor"]["resistance"]["bullet"], 8);
+    assert_eq!(
+        riot["campaign_block"],
+        json!({"bonus":8,"worn":true,"projectile_torso":90,"projectile_leg":75})
+    );
+    let targe = inspect("shield_targe_wooden");
+    assert_eq!(targe["armor"]["coverage"], 55);
+    assert_eq!(
+        targe["campaign_block"],
+        json!({"bonus":6,"worn":true,"projectile_torso":44,"projectile_leg":27})
+    );
+    let pair = inspect("2byarm_guard");
+    assert_eq!(pair["armor"]["covers"], json!(["arm_l", "arm_r"]));
+    assert_eq!(
+        pair["campaign_block"],
+        json!({"bonus":4,"worn":true,"projectile_torso":52,"projectile_leg":18})
+    );
+    let bat = inspect("bat");
+    assert_eq!(
+        bat["campaign_block"],
+        json!({"bonus":4,"worn":false,"projectile_torso":0,"projectile_leg":0})
+    );
+    let plain: Value = serde_json::from_str(&success(&["--item-info", "shield_riot"])).unwrap();
+    assert!(plain.get("campaign_block").is_none());
+    assert!(plain.get("armor").is_none());
+}
+
 /// Inspect an actual blade, a layered vest and a monster. Compare with
 /// the game's resolved values before running the route in the same mode.
 #[test]

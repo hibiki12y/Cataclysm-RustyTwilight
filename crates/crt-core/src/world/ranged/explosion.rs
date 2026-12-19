@@ -32,6 +32,8 @@ fn blast_report(defender: Combatant) -> AttackReport {
         defender,
         technique: None,
         weapon_attack: None,
+        spell: None,
+        block: None,
         source: AttackSource::Blast,
         result: HitResult::Hit,
         attack_roll: 0,
@@ -238,7 +240,7 @@ impl World<'_> {
             }],
             false,
             Some(armor),
-            0,
+            Default::default(),
         );
     }
 }

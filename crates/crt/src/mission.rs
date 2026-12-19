@@ -561,6 +561,9 @@ impl Start<'_> {
                     game.world.enable_martial_techniques()?;
                     if self.campaign_rules >= CampaignRules::MartialSelection {
                         game.world.enable_martial_selection()?;
+                        if self.campaign_rules >= CampaignRules::ShieldBlocks {
+                            game.world.enable_equipment_blocks()?;
+                        }
                     }
                 }
                 if let Some(style) = self.bn_import.and_then(crt_core::BnSave::selected_style) {
@@ -1052,6 +1055,9 @@ impl<'a> Mission<'a> {
             .or_else(|| combat.then(InjuryStart::default));
         let baseline =
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
+        if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
+            self.world.prepare_shields()?;
+        }
         if options.campaign && options.campaign_rules >= CampaignRules::Radiation {
             self.world.prepare_radiation_gear()?;
         }

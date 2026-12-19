@@ -2,6 +2,95 @@
 
 use super::*;
 
+/// Resume on the worn riot shield, switch arms and try to wield a hammer.
+/// At strength one the 566 g hammer needs both hands, so the failed attempt
+/// must preserve the shield, its spare and the cost of the earlier switch.
+#[test]
+fn riot_shield_selection_survives_a_process_restart() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--strength",
+        "1",
+        "--shelter-item",
+        "shield_riot",
+        "--replay",
+    ];
+    let left = crt.replay(&[&start[..], &["w;12e;12", "--save", SAVE]].concat());
+    let block = json!({
+        "instance": 12, "item": "shield_riot", "projectile_torso": 90, "projectile_leg": 75,
+    });
+    assert_eq!(left["equipment"]["block"], block);
+    assert_eq!(left["equipment"]["shield_side"], "left");
+    assert_eq!(
+        instance(&left, 12)["armor"]["covers"],
+        json!(["arm_l", "hand_l"])
+    );
+    let spare = instance(&left, 13);
+    assert_eq!(spare["id"], "shield_riot");
+    assert_eq!(spare["equipped"], false);
+    assert_eq!(
+        spare["armor"]["covers"],
+        json!(["arm_either", "hand_either"])
+    );
+
+    let right = crt.replay(&["--load", SAVE, "--replay", "]", "--save", SAVE]);
+    assert_eq!(right["equipment"]["block"], block);
+    assert_eq!(right["equipment"]["shield_side"], "right");
+    assert_eq!(instance(&right, 12)["equipped"], true);
+    assert_eq!(
+        instance(&right, 12)["armor"]["covers"],
+        json!(["arm_r", "hand_r"])
+    );
+    assert_eq!(instance(&right, 13), spare);
+    assert_eq!(right, crt.replay(&[&start[..], &["w;12e;12]"]].concat()));
+
+    assert_eq!(instance(&right, 46)["id"], "hammer");
+    assert_eq!(instance(&right, 46)["two_handed"], true);
+    let blocked = crt.replay(&["--load", SAVE, "--replay", ";46e", "--save", SAVE]);
+    assert_eq!(blocked, right);
+    let slot: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(slot["game"]["state"]["last"], json!(["hands_busy", 0]));
+    assert_eq!(blocked, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// v0.87 saved a damaged wooden shield and bat with a riot shield
+/// selected in the pack. Resave the imported spellcaster, then switch
+/// arms and attack to check both the old equipment rules and the next hit.
+#[test]
+fn legacy_shields_keep_their_original_armor_and_weapon_wear() {
+    let crt = Sandbox::new("");
+    let original = include_bytes!("fixtures/shield-087.json");
+    fs::write(crt.dir.join(SAVE), original).unwrap();
+    let report = crt.replay(&["--load", SAVE, "--replay", "", "--save", "new.json"]);
+    assert_eq!(report["equipment"]["shield"], "shield_wooden");
+    assert_eq!(report["equipment"]["shield_side"], "left");
+    assert!(report["equipment"].get("block").is_none());
+    assert_eq!(instance(&report, 1)["armor"]["damage"], 2);
+    assert_eq!(instance(&report, 3)["weapon_condition"]["damage"], 1);
+    let spare = instance(&report, 4);
+    assert_eq!(spare["id"], "shield_riot");
+    assert_eq!(spare["equipped"], false);
+    assert!(spare.get("armor").is_none());
+    assert_eq!(report["powers"]["magic"]["known"]["magic_missile"], 1);
+
+    let mut prior: Value = serde_json::from_slice(original).unwrap();
+    let current: Value =
+        serde_json::from_slice(&fs::read(crt.dir.join("new.json")).unwrap()).unwrap();
+    prior["game"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+    assert_eq!(current["game"], prior["game"]);
+
+    let next = crt.replay(&["--load", "new.json", "--replay", ";;1]d"]);
+    assert_eq!(next["elapsed_moves"], 402);
+    assert_eq!(next["equipment"]["shield_side"], "right");
+    assert_eq!(instance(&next, 1)["armor"]["damage"], 2);
+    assert_eq!(instance(&next, 3)["weapon_condition"]["damage"], 2);
+    assert_eq!(instance(&next, 4), spare);
+    assert_eq!(next["injuries"]["parts"]["leg_l"]["hp"], 77);
+    assert_eq!(next, crt.replay(&["--load", SAVE, "--replay", ";;1]d"]));
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+}
+
 /// A boxing lesson costs one chapter. Preserve the selected style and
 /// unfinished row number, then resume the free technique selection.
 #[test]

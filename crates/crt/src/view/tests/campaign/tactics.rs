@@ -44,6 +44,101 @@ fn state(world: &World) -> serde_json::Value {
     serde_json::to_value(world.snapshot().unwrap()).unwrap()
 }
 
+/// Browse two identical riot shields and switch the worn one to the other
+/// arm. Only that copy shows interception odds. At strength one the shelter
+/// hammer also checks the two-handed warning in both equipment orders.
+#[test]
+fn riot_shield_details_follow_the_worn_copy() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor {
+            strength: 1,
+            ..Survivor::new(data)
+        }),
+        shelter_item: Some("shield_riot"),
+        ..Default::default()
+    };
+    let mut s = Session::new(start.build(data, Some(maps)).unwrap());
+    s.replay("w;12e;12").unwrap();
+    let worn = |s: &Session, side| {
+        screens(s, |lang, screen| {
+            let (parts, hands) = match side {
+                Side::Left => (
+                    lang.text("왼팔·왼손", "L arm/hand"),
+                    lang.text("왼쪽 10  오른쪽 0", "L 10  R 0"),
+                ),
+                Side::Right => (
+                    lang.text("오른팔·오른손", "R arm/hand"),
+                    lang.text("왼쪽 0  오른쪽 10", "L 0  R 10"),
+                ),
+            };
+            for label in [
+                lang.text("> #12  진압 방패", "> #12  riot shield"),
+                lang.text("피복률 100%", "Cover 100%"),
+                lang.text(
+                    "투사체 방어 몸통 90%  다리 75%",
+                    "Intercept torso 90%  leg 75%",
+                ),
+                lang.text(
+                    "방패 옮기기   [ 왼쪽   ] 오른쪽",
+                    "Move shield   [ left   ] right",
+                ),
+                parts,
+                hands,
+            ] {
+                assert!(screen.contains(label), "{label}\n{screen}");
+            }
+        });
+    };
+    worn(&s, Side::Left);
+    let before = s.mission.world.elapsed_moves();
+    s.key('s').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("> #13  진압 방패", "> #13  riot shield")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("한쪽 팔·손", "One arm/hand")),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(lang.text("투사체 방어", "Intercept")),
+            "{screen}"
+        );
+    });
+    s.key('w').unwrap();
+    worn(&s, Side::Left);
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+    s.replay("];12").unwrap();
+    worn(&s, Side::Right);
+    assert_eq!(s.mission.world.blocking_instance(), Some(12));
+
+    for (keys, ko, en) in [
+        (";;46", "방패를 먼저 벗으세요.", "Remove your shield first."),
+        (
+            ";12e;46e;12",
+            "양손 무기를 먼저 넣으세요.",
+            "Stow your two-handed weapon first.",
+        ),
+    ] {
+        s.replay(keys).unwrap();
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text("E 양손 무기·방패 충돌", "E hands busy")),
+                "{screen}"
+            );
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+        let before = s.mission.world.elapsed_moves();
+        s.key('e').unwrap();
+        assert_eq!(s.mission.last, Some((Outcome::HandsBusy, 0)));
+        assert_eq!(s.mission.world.elapsed_moves(), before);
+    }
+}
+
 /// Scrolling, changing tabs and invalid selections must leave time and
 /// replay history untouched and show a useful bilingual prompt.
 #[test]

@@ -152,6 +152,10 @@ impl<'a> World<'a> {
             self.radiation_gear == self.radiation_enabled(),
             "unfinished radiation setup"
         );
+        ensure!(
+            self.shield_gear == self.equipment_blocks_enabled(),
+            "unfinished shield setup"
+        );
         let tiles = std::iter::once(&self.map)
             .chain(self.zones.parked.values().map(|z| &z.map))
             .try_fold(0usize, |total, map| {
@@ -479,7 +483,7 @@ impl<'a> World<'a> {
         self.combat_rules = s
             .combat
             .as_ref()
-            .map(|c| c.restore(data, s.elapsed_moves, last, self.weapon_attacks_enabled()))
+            .map(|c| c.restore(self, s.elapsed_moves, last))
             .transpose()?;
         if let Some(report) = self.combat_report() {
             for attack in &report.attacks {

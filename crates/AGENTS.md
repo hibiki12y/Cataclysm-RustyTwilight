@@ -350,3 +350,22 @@
   fit of recovered segmented clothing such as a T-shirt, even when the
   armor portions cannot yet be worn. Reinforcement protects the garment
   and must not raise its wearer's damage resistance.
+- Load the full catalog for combat tests with real death drops. Restore the
+  same starting monsters before replaying the next guard and damage rolls.
+- Test saved BN shield sides on both wooden shields and on a newer shield.
+  Count direct interception and its passive sleeve coverage separately. An
+  item that breaks while parrying still protects against that last blow.
+- Check GetHit before the guard budget, then Block and the counter before
+  recording the incoming hit. Test a counter that kills the attacker while
+  another monster occupies the next slot. Direct special attacks skip this
+  path. Test spell impact and projectile interception separately from traps.
+- At 56 columns, break a shield on an incoming hit and check the map
+  summary for the item number, prevented damage, body part and breakage.
+  Check both sides of a pair of arm guards and the single-sided straps
+  separately when adding BLOCK_WHILE_WORN items to the BN reference.
+- Use a fresh survivor for each turn-zero loadout. After advancing time
+  to reset the block budget, the survivor can no longer receive starting
+  items. Check the equipped guard and its removal for every variant.
+- After changing combat, follow the campaign path all the way to the
+  radio tower. A nonlethal hit on the second zombie can consume another
+  northeast step. Check the return stairs as well as the floor and kills.

@@ -140,6 +140,50 @@ fn a_loaded_survivor_can_reach_the_eastern_gate_without_drowning() {
     verify_crossing(212, 0);
 }
 
+/// Reload the last pre-block campaign before the pursuing zombie attacks.
+/// The grab and bite must survive a second save without the new arm blocks
+/// moving the torso wound or changing health on the return to the valley.
+#[test]
+fn a_pre_block_campaign_keeps_its_torso_wound() {
+    use crate::mission::CampaignRules;
+    use crt_core::BodyPart::*;
+
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::TailoringAdjustments,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut city = Session::new(start.build(data, Some(maps)).unwrap());
+    city.replay("aeddvag>>>>>>>>d;2.>da").unwrap();
+    let mut run = resume(&city);
+    assert!(!run.mission.world.equipment_blocks_enabled());
+    run.replay("gg>").unwrap();
+    assert!(run.mission.world.grabbed());
+    let mut home = resume(&run);
+    home.replay("@g1>;2ea").unwrap();
+    let w = &home.mission.world;
+    assert_eq!(w.active_zone(), "valley");
+    assert!(!w.grabbed());
+    assert_eq!(w.weapon_instance(), Some(2));
+    assert_eq!(w.blocking_instance(), None);
+    assert_eq!(w.hp(), 92);
+    let wounds = w.injuries().unwrap();
+    for (part, hp) in [
+        (Head, 84),
+        (Torso, 77),
+        (ArmL, 79),
+        (ArmR, 84),
+        (LegL, 84),
+        (LegR, 80),
+    ] {
+        assert_eq!(wounds.part(part).hp, hp, "{part:?}");
+    }
+    assert!(wounds.part(LegR).bitten);
+}
+
 /// Try a different boundary on each seed and compare the first action
 /// after restoring in the neighboring BN site to uninterrupted play.
 #[test]

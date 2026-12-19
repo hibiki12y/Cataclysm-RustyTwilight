@@ -211,6 +211,10 @@ impl View {
         // Reserve one line for contents or battery controls without changing
         // pages as the cursor moves.
         let show_details = menu.pour_from.is_some()
+            || world.equipment_blocks_enabled()
+                && items
+                    .iter()
+                    .any(|it| world.shield_instance() == Some(it.id))
             || items.iter().any(|it| {
                 world
                     .item_definition(it.kind)
@@ -436,7 +440,36 @@ impl View {
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
                 .unwrap_or_default();
             if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
-                if let Some(cell) = selected
+                if let Some(shield) = selected
+                    .filter(|it| {
+                        world.equipment_blocks_enabled()
+                            && it.equipped
+                            && world
+                                .item_definition(it.kind)
+                                .is_some_and(|d| d.flags.contains("BLOCK_WHILE_WORN"))
+                            && world.armor_stats(it.kind).is_some()
+                    })
+                    .map(|it| it.id)
+                {
+                    contents = if world.blocking_instance() == Some(shield) {
+                        format!(
+                            "{} {} {}%  {} {}%",
+                            tr("투사체 방어", "Intercept"),
+                            tr("몸통", "torso"),
+                            world.projectile_block_chance(crt_core::BodyPart::Torso),
+                            tr("다리", "leg"),
+                            world.projectile_block_chance(crt_core::BodyPart::LegL)
+                        )
+                    } else if let Some(id) = world.blocking_instance() {
+                        if world.weapon_instance() == Some(id) {
+                            tr("주무기로 방어", "Parrying with weapon").to_owned()
+                        } else {
+                            format!("{} #{id}", tr("방어 장비", "Blocking item"))
+                        }
+                    } else {
+                        tr("팔 부상으로 방어 불가", "Arm disabled").to_owned()
+                    };
+                } else if let Some(cell) = selected
                     .and_then(|it| world.battery(it.id))
                     .filter(|_| power_controls)
                 {

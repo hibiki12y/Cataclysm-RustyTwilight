@@ -143,6 +143,9 @@ pub struct ArmorProfile {
     pub layer: ArmorLayer,
     pub covered_parts: u8,
     pub chip_resistance: u32,
+    /// A parry uses the strongest material even when the armor is not STURDY.
+    #[serde(skip)]
+    pub guard_chip_resistance: u32,
     pub max_damage: u32,
     pub sturdy: bool,
     pub fragile: bool,
@@ -227,6 +230,7 @@ impl ArmorProfile {
             layer: ArmorLayer::read(&def.flags),
             covered_parts: covered_parts as u8,
             chip_resistance: chip_resistance(materials, sturdy),
+            guard_chip_resistance: chip_resistance(materials, true),
             max_damage,
             sturdy,
             fragile: def.flags.contains("FRAGILE"),

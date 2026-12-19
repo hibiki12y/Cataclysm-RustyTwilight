@@ -696,6 +696,13 @@ impl<'a> World<'a> {
         }
     }
 
+    fn on_melee_block(&mut self, index: usize, now: u64, remote: bool) {
+        self.trigger_buffs(BuffEvent::Block, now, now);
+        if !remote {
+            self.counterattack(index, now, false);
+        }
+    }
+
     pub(in crate::world) fn monster_strike(
         &mut self,
         index: usize,
@@ -831,11 +838,33 @@ impl<'a> World<'a> {
                 _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
             }
         };
-        let guard = if projectile {
-            0
+        // BN's block_hit grants ongethit before checking the guard budget.
+        // A new bonus can therefore protect against the triggering blow.
+        let equipment_blocks = self.equipment_blocks_enabled();
+        // JSON monster attack actors and shocks deal damage directly.
+        // GRAB follows its grapple with an ordinary melee attack.
+        let blockable_melee = special.is_none() || special == Some(Grab) && stats.melee_dice > 0;
+        let buffs = if equipment_blocks
+            && blockable_melee
+            && !self.needs.as_ref().is_some_and(|n| n.sleeping)
+        {
+            self.trigger_buffs(BuffEvent::GetHit, now, now);
+            self.martial_bonuses(self.weapon(), now)
         } else {
-            self.martial_guard(now, &units, &buffs)
+            buffs
         };
+        let guard = if !equipment_blocks || blockable_melee || special == Some(Acid) {
+            self.incoming_guard(now, part, &units, &buffs, projectile)
+        } else {
+            Default::default()
+        };
+        let part = guard.target(part);
+        let melee_guard = guard.melee();
+        // A parry can trigger a riposte even if it prevents no damage.
+        // Keep the incoming hit even if the riposte removes the attacker.
+        if equipment_blocks && melee_guard {
+            self.on_melee_block(index, now, remote);
+        }
         let before = self.damage_taken;
         self.resolve_incoming(
             report,
@@ -853,13 +882,12 @@ impl<'a> World<'a> {
                 self.contact_effects(kind, p, part, now);
             }
         }
-        if self.damage_taken > before {
-            self.trigger_buffs(BuffEvent::GetHit, now, now);
-        }
-        if guard > 0 && self.last_hit_blocked() > 0 {
-            self.trigger_buffs(BuffEvent::Block, now, now);
-            if !remote {
-                self.counterattack(index, now, false);
+        if !equipment_blocks {
+            if self.damage_taken > before {
+                self.trigger_buffs(BuffEvent::GetHit, now, now);
+            }
+            if melee_guard && self.last_hit_blocked() > 0 {
+                self.on_melee_block(index, now, remote);
             }
         }
         true

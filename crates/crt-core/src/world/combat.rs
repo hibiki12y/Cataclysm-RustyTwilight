@@ -67,9 +67,26 @@ pub struct WeaponAttackUse {
     pub range: u16,
 }
 
+/// Persist the physical item even when its last successful block broke it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EquipmentBlock {
+    pub id: u64,
+    pub item: String,
+    /// A shield caught the attack outside the arm it already covers.
+    pub intercepted: bool,
+    /// Damage prevented before ordinary armor and passive reductions.
+    pub prevented: u16,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttackReport {
+    /// A damaging spell, either cast by the survivor or triggered by a trap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<EquipmentBlock>,
     /// The resolved move, including an eligible feint on a paid miss.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technique: Option<String>,
@@ -101,7 +118,12 @@ pub struct ArmorDamage {
 }
 
 impl AttackReport {
-    fn new(attacker: Combatant, defender: Combatant, attack_roll: i32, dodge_roll: i32) -> Self {
+    pub(in crate::world) fn new(
+        attacker: Combatant,
+        defender: Combatant,
+        attack_roll: i32,
+        dodge_roll: i32,
+    ) -> Self {
         // Both monster::melee_attack and Character::melee_attack accept a tie.
         let result = if attack_roll >= dodge_roll {
             HitResult::Hit
@@ -111,8 +133,10 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            spell: None,
             technique: None,
             weapon_attack: None,
+            block: None,
             source: AttackSource::Melee,
             attacker,
             defender,

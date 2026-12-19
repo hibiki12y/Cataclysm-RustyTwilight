@@ -96,6 +96,7 @@ impl View {
         let attack = log.attacks.last()?;
         let tr = |ko, en| self.language.text(ko, en);
         let mut text = format!("  {} {}", tr("공격 횟수", "Attacks"), log.attacks.len());
+        let mut impact = String::new();
         if matches!(attack.defender, Combatant::Player) {
             let result = match attack.result {
                 HitResult::Dodge => tr("내 회피", "You dodged"),
@@ -104,8 +105,16 @@ impl View {
                 HitResult::Critical => tr("치명타 피격", "Critical taken"),
             };
             text.push_str(&format!("   {result}"));
+            if let Some(block) = &attack.block {
+                impact = format!(
+                    "   #{} {} {}",
+                    block.id,
+                    tr("막음", "blocked"),
+                    block.prevented
+                );
+            }
             if let Some(part) = attack.part {
-                text.push_str(&format!(" {}", self.language.body_part(part)));
+                impact.push_str(&format!(" {}", self.language.body_part(part)));
             }
         } else {
             for row in &attack.damage {
@@ -128,10 +137,21 @@ impl View {
         } else {
             String::new()
         };
+        // Reserve both the physical block and the wear warning. At 56 columns
+        // the full hit label can hide how much the shield stopped as it broke.
         let room = usize::from(cols).saturating_sub(suffix.width());
+        if attack.block.is_some() && text.width() + impact.width() > room {
+            text = format!(
+                "  {} {} {}",
+                tr("공격", "Attacks"),
+                log.attacks.len(),
+                self.language.hit_result(&attack.result)
+            );
+        }
+        let header = fit_name(&text, room.saturating_sub(impact.width()));
         Some(self.paint(
             if warning { DANGER } else { WATER },
-            format!("{}{suffix}", fit_name(&text, room)),
+            format!("{header}{}{suffix}", fit_name(&impact, room)),
         ))
     }
 
@@ -250,22 +270,23 @@ impl View {
                     HitResult::Hit => PALE,
                 };
                 lines.push(self.paint(tint, format!("  {left} → {right}{}", suffix.trim_end())));
-                let rolls = match attack.source {
+                let rolls = match (attack.source, attack.spell.as_deref()) {
+                    (_, Some(id)) => format!("{} {id}", tr("주문", "Spell")),
                     // Both projectile values are recorded in thousandths
                     // of a square. They are not opposed melee rolls.
-                    AttackSource::Projectile => format!(
+                    (AttackSource::Projectile, None) => format!(
                         "{} {:.3}    {} {:.3}",
                         tr("표적 크기", "Target size"),
                         f64::from(attack.attack_roll) / 1000.0,
                         tr("탄도 오차", "Shot error"),
                         f64::from(attack.dodge_roll) / 1000.0,
                     ),
-                    AttackSource::Blast => tr("폭발 피해", "Blast damage").into(),
-                    AttackSource::Trap => tr("함정 피해", "Trap damage").into(),
-                    AttackSource::Melee if attack.retaliation => {
+                    (AttackSource::Blast, None) => tr("폭발 피해", "Blast damage").into(),
+                    (AttackSource::Trap, None) => tr("함정 피해", "Trap damage").into(),
+                    (AttackSource::Melee, None) if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
                     }
-                    AttackSource::Melee => format!(
+                    (AttackSource::Melee, None) => format!(
                         "{} {}    {} {}",
                         tr("명중 판정", "Attack roll"),
                         attack.attack_roll,
@@ -274,6 +295,20 @@ impl View {
                     ),
                 };
                 lines.push(line(&rolls));
+                if let Some(block) = &attack.block {
+                    let label = if block.intercepted {
+                        tr("가로막음", "Intercept")
+                    } else {
+                        tr("받아넘김", "Parry")
+                    };
+                    lines.push(self.paint(
+                        MINT,
+                        line(&format!(
+                            "{label} {}  #{}  {}",
+                            block.prevented, block.id, block.item
+                        )),
+                    ));
+                }
                 if let Some(profile) = &attack.weapon_attack {
                     lines.push(line(&format!(
                         "{}  {}  {} {}",

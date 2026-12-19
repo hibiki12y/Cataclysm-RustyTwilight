@@ -6,23 +6,42 @@ use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
-    /// In dressing order. The original rules keep only the most recent garment.
-    clothing: Vec<u64>,
+    /// Clothing and shield in dressing order for ties on a blocking layer.
+    /// Other garments keep their original position before gloves and shield.
+    layers: Vec<u64>,
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
 }
 
 impl Worn {
+    fn shield_id(&self) -> Option<u64> {
+        self.shield.map(|(id, _)| id)
+    }
+
+    fn shield_index(&self) -> usize {
+        self.shield_id()
+            .and_then(|id| self.layers.iter().position(|&old| old == id))
+            .unwrap_or(self.layers.len())
+    }
+
+    fn clothing(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
+        self.layers
+            .iter()
+            .copied()
+            .filter(|&id| Some(id) != self.shield_id())
+    }
+
     pub(in crate::world) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.clothing
+        let (inner, outer) = self.layers.split_at(self.shield_index());
+        inner
             .iter()
             .copied()
             .chain(self.gloves)
-            .chain(self.shield.map(|(id, _)| id))
+            .chain(outer.iter().copied())
     }
 
     pub(super) fn remove(&mut self, id: u64) {
-        self.clothing.retain(|&old| old != id);
+        self.layers.retain(|&old| old != id);
         if self.gloves == Some(id) {
             self.gloves = None;
         } else if self.shield.is_some_and(|(shield, _)| shield == id) {
@@ -51,6 +70,11 @@ impl World<'_> {
     }
 
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
+        if self.shield_gear {
+            if let Some(shield) = self.map.catalog().blocking_armor(item) {
+                return Some(shield.1);
+            }
+        }
         if self.radiation_gear {
             if let Some(suit) = self.map.catalog().radiation_suit(item) {
                 return Some(suit.1);
@@ -71,13 +95,11 @@ impl World<'_> {
 
     /// The old single-slot API presents the outermost layer on the torso.
     pub fn armor_instance(&self) -> Option<u64> {
-        let clothing = &self.items.worn.clothing;
+        let mut clothing = self.items.worn.clothing();
         if !self.combat_enabled() {
-            return clothing.last().copied();
+            return clothing.next_back();
         }
         clothing
-            .iter()
-            .copied()
             .filter(|&id| {
                 self.armor_stats(self.items.batches[&id].kind)
                     .is_some_and(|a| a.covers(BodyPart::Torso))
@@ -114,9 +136,8 @@ impl World<'_> {
     pub fn clothing_encumbrance(&self, part: BodyPart) -> u32 {
         self.items
             .worn
-            .clothing
-            .iter()
-            .filter_map(|&id| self.armor_instance_stats(id))
+            .clothing()
+            .filter_map(|id| self.armor_instance_stats(id))
             .map(|armor| armor.encumbrance_on(part))
             .sum()
     }
@@ -126,7 +147,7 @@ impl World<'_> {
     }
 
     pub fn shield_instance(&self) -> Option<u64> {
-        self.items.worn.shield.map(|(id, _)| id)
+        self.items.worn.shield_id()
     }
 
     pub fn shield_side(&self) -> Option<Side> {
@@ -213,24 +234,41 @@ impl World<'_> {
         } else if stats.is_gloves() {
             worn.gloves.is_none()
         } else {
-            !worn
-                .clothing
-                .iter()
-                .any(|&old| self.overlaps(old, kind, stats))
+            !worn.clothing().any(|old| self.overlaps(old, kind, stats))
         }
     }
 
     pub(super) fn wearing(&self, id: u64, stats: ArmorStats) -> Worn {
         let mut worn = self.items.worn.clone();
         if stats.is_shield() {
+            if let Some(old) = worn.shield_id() {
+                worn.remove(old);
+            }
             worn.shield = Some((id, self.preferred_side(stats)));
+            worn.layers.push(id);
         } else if stats.is_gloves() {
             worn.gloves = Some(id);
         } else {
             let kind = self.items.batch(id).expect("selected garment").1.kind;
-            worn.clothing
-                .retain(|&old| !self.overlaps(old, kind, stats));
-            worn.clothing.push(id);
+            let shield = worn.shield_id();
+            worn.layers
+                .retain(|&old| Some(old) == shield || !self.overlaps(old, kind, stats));
+            // BN inserts new armor after existing pieces on its layer. Retain
+            // that tie in the saved worn ids without reordering other clothes.
+            let over_shield = shield.is_some_and(|sid| {
+                self.map
+                    .catalog()
+                    .blocking_armor(kind)
+                    .is_some_and(|(_, guard)| {
+                        self.armor_profile(self.items.batches[&sid].kind)
+                            .is_some_and(|s| s.layer == guard.layer)
+                    })
+            });
+            if over_shield {
+                worn.layers.push(id);
+            } else {
+                worn.layers.insert(worn.shield_index(), id);
+            }
         }
         worn
     }

@@ -5,6 +5,7 @@ mod arcana;
 mod chain;
 mod displacement;
 mod effects;
+mod impact;
 mod progression;
 mod summons;
 mod targeting;
@@ -696,10 +697,15 @@ impl<'a> World<'a> {
                         amount: power.clamp(0, 65535) as u16,
                         penetration: spell.penetration(cast.level),
                     };
-                    self.protect(BodyPart::Torso, &mut unit, None, 100);
-                    self.implant_protect(BodyPart::Torso, &mut unit, 100);
-                    unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
-                    self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
+                    if !self.equipment_blocks_enabled() {
+                        // Legacy casts always hit the torso and spend no location rolls.
+                        self.protect(BodyPart::Torso, &mut unit, None, 100);
+                        self.implant_protect(BodyPart::Torso, &mut unit, 100);
+                        unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+                        self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
+                    } else if unit.amount > 0 {
+                        self.spell_hit_player(spell, crate::AttackSource::Projectile, unit);
+                    }
                     result.self_damage = self.damage_taken;
                 }
                 if spell.flags.contains("SWAP_POS") {

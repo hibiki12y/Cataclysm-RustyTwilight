@@ -45,7 +45,7 @@ fn dark_basement_keeps_the_bat_and_the_open_door() {
 #[test]
 fn tower_height_and_return_are_persistent() {
     let crt = Sandbox::new("");
-    let path = "aeddva!yssssnnnddduwwwwwwwwwuwwwwwwdddddwwwwwwwwwwwwwwwwwwwwwwwwuuuuuuuuuuuuuuuuwuuuuwwwwwu]]]]]]";
+    let path = "aeddva!yssssnnnddduwwwwwwwwwuwwwwwwdddddwwwwwwwwwwwwwwwwwwwwwwwwuuuuuuuuuuuuuuuuuwuuuuwwwwwu]]]]]]";
     let top = crt.replay(&["--campaign", "--replay", path, "--save", SAVE]);
     assert_eq!(top["kills"], 2);
     assert_eq!(top["region"]["z"], 6);
@@ -55,6 +55,7 @@ fn tower_height_and_return_are_persistent() {
     crt.reject(&["--load", SAVE, "--replay", "]", "--save", SAVE]);
     let back = crt.replay(&["--load", SAVE, "--replay", "[[[[[[", "--save", SAVE]);
     assert_eq!(back["player"], json!([115, 28]));
+    assert_eq!(back["stairs"], json!({"down":false,"up":true}));
     assert_eq!(back["region"]["z"], 0);
     assert_eq!(
         back,

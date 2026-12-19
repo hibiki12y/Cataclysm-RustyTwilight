@@ -18,6 +18,9 @@ pub struct StartingItem {
     /// Whole wear increments for a single item from a native save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damage: Option<u32>,
+    /// The arm chosen in BN belongs only to this particular worn shield.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shield_side: Option<crate::Side>,
     /// Native BN accumulated rot of the food or contained drink in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot_seconds: Option<u32>,

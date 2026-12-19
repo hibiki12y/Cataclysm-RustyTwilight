@@ -175,6 +175,22 @@ pub struct ItemDefinition {
 }
 
 impl ItemDefinition {
+    /// WBLOCK techniques work when wielded. The fallback bonus requires
+    /// wearing a BLOCK_WHILE_WORN item instead.
+    pub fn block_bonus(&self, worn: bool) -> u8 {
+        if self.techniques.contains("WBLOCK_3") {
+            8
+        } else if self.techniques.contains("WBLOCK_2") {
+            6
+        } else if self.techniques.contains("WBLOCK_1") {
+            4
+        } else if worn && self.flags.contains("BLOCK_WHILE_WORN") {
+            2
+        } else {
+            0
+        }
+    }
+
     /// Mass of the specified number of charges or discrete items in milligrams.
     pub fn weight_for(&self, count: u16) -> u64 {
         if self.flags.contains("NO_DROP") {
@@ -211,12 +227,29 @@ pub(super) struct ItemCatalog {
     pub(super) masks: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
+    blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
 }
 
 impl Catalog {
+    /// Return only items that can specify a side when importing a BN save.
+    pub(crate) fn shield_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.blocking_armor(item)
+            .filter(|(stats, _)| stats.is_shield())
+    }
+
+    /// Shields and paired arm guards, including campaign-only types. Older games
+    /// consult their original armor catalog without adding these slots.
+    pub fn blocking_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        // The two original wooden shields already occupy regular armor slots.
+        self.items.blockers.get(&item).copied().or_else(|| {
+            let stats = self.armor_stats(item).filter(|a| a.is_shield())?;
+            Some((stats, self.armor_profile(item)?))
+        })
+    }
+
     pub(crate) fn extremity_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
         self.items.extremities.get(&item).copied()
     }
@@ -287,6 +320,9 @@ impl Catalog {
             let key = Item::Dynamic(start + i as u32);
             // Legacy standalone books were registered as generic items only.
             if equipment {
+                if let Some(piece) = extra.blockers.remove(&old) {
+                    self.items.blockers.insert(key, piece);
+                }
                 if let Some(piece) = extra.extremities.remove(&old) {
                     self.items.extremities.insert(key, piece);
                 }
@@ -605,7 +641,17 @@ impl Sources {
                     .max()
                     .unwrap_or(0);
                 if armor.is_none() {
-                    if let Some(stats) = ArmorStats::extremity(def, &loaded.slot) {
+                    if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
+                        if let Ok(profile) = ArmorProfile::read(
+                            stats,
+                            def,
+                            &loaded.slot,
+                            &cloth,
+                            loaded.max_damage.unwrap_or(4),
+                        ) {
+                            catalog.blockers.insert(item, (stats, profile));
+                        }
+                    } else if let Some(stats) = ArmorStats::extremity(def, &loaded.slot) {
                         if let Ok(profile) = ArmorProfile::read(
                             stats,
                             def,

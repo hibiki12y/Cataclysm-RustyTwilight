@@ -1047,16 +1047,40 @@ auto write_monster_combat(JsonOut& json) -> void {
 /// The fifth damage increment destroys a standard garment.
 auto write_combat_armor(JsonOut& json) -> void {
     const auto scope = rng_scope(42U);
-    for (const auto* name :
-         {"jacket_leather", "kevlar", "gloves_leather", "gauntlet_fencing", "gauntlet_fencing_l",
-          "shield_wooden", "shield_targe_wooden", "striped_shirt", "striped_pants", "hoodie",
-          "hat_hard", "helmet_army", "ballistic_vest_light", "pants_leather"}) {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto blocks_when_worn = [](const auto* type) -> bool {
+        return type->has_flag(flag_BLOCK_WHILE_WORN)
+            && (type->src.empty() || type->src.back().second != mod_id("test_data"));
+    };
+    auto names =
+        item_controller->all() | filter(blocks_when_worn)
+        | transform([](const auto* type) { return type->get_id().str(); })
+        | ranges::to<std::set<std::string>>();
+    names.insert(
+        {"jacket_leather", "kevlar", "gloves_leather", "gauntlet_fencing", "gauntlet_fencing_l",
+         "striped_shirt", "striped_pants", "hoodie", "hat_hard", "helmet_army",
+         "ballistic_vest_light", "pants_leather"});
+    for (const auto& name : names) {
         CAPTURE(name);
         const auto id = itype_id(name);
         REQUIRE(id.is_valid());
         auto armor = item::spawn(id);
         if (armor->is_sided()) { REQUIRE(armor->set_side(side::LEFT)); }
         const auto prefix = id.str() + ".";
+        if (armor->has_flag(flag_BLOCK_WHILE_WORN)) {
+            const auto bonus =
+                armor->has_technique(matec_id("WBLOCK_3"))   ? 8
+                : armor->has_technique(matec_id("WBLOCK_2")) ? 6
+                : armor->has_technique(matec_id("WBLOCK_1"))
+                    ? 4
+                    : 2;
+            json.member(prefix + "block_bonus", bonus);
+            json.member(prefix + "block_chip", armor->chip_resistance());
+            json.member(prefix + "block_coverage", armor->get_avg_coverage());
+            json.member(prefix + "sided", armor->is_sided());
+            json.member(prefix + "restricts_hands", armor->has_flag(flag_RESTRICT_HANDS));
+        }
         json.member(prefix + "layer", static_cast<int>(armor->get_layer()));
         json.member(prefix + "conductive", armor->conductive());
         json.member(prefix + "parts", armor->get_covered_body_parts().count());
@@ -2500,4 +2524,58 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     json.end_object();
     file.close();
     REQUIRE(file.good());
+}
+
+/// Use a trained real avatar so the shield always catches the blow to the torso.
+/// Hitting its own arm must apply only the skill factor before armor is resolved.
+TEST_CASE("rusty_twilight_active_shield_coverage", "[.][crt]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto scope = rng_scope(42U);
+    auto enemy = monster(mtype_id("mon_zombie"), tripoint_bub_ms(60, 60, 0));
+    REQUIRE_FALSE(you.wear_item(item::spawn("shield_riot"), false));
+    auto& shield = you.best_shield();
+    REQUIRE(shield.typeId() == itype_id("shield_riot"));
+    CHECK(shield.get_avg_coverage() == 100);
+    CHECK(you.get_str() == 8);
+    auto arm = bodypart_id(shield.covers(body_part_arm_l) ? body_part_arm_l : body_part_arm_r);
+    auto torso = bodypart_id(body_part_torso);
+    you.set_skill_level(skill_id("melee"), 10);
+    auto damage = damage_instance(DT_BASH, 40.0f, 1.0f);
+    damage.add_damage(DT_ACID, 20.0f);
+    you.blocks_left = 1;
+    REQUIRE(you.block_hit(&enemy, torso, damage));
+    CHECK(you.blocks_left == 0);
+    CHECK(damage.type_damage(DT_BASH)
+          == Approx((41.0f - shield.bash_resist()) * logarithmic_range(0, 40, 26)));
+    CHECK(damage.type_damage(DT_ACID) == Approx(20.0f));
+    CHECK_FALSE(you.block_hit(&enemy, torso, damage));
+    auto covered = damage_instance(DT_BASH, 40.0f);
+    you.blocks_left = 1;
+    REQUIRE(you.block_hit(&enemy, arm, covered));
+    CHECK(covered.type_damage(DT_BASH) == Approx(40.0f * logarithmic_range(0, 40, 26)));
+    auto projectile = damage_instance(DT_BULLET, 40.0f, 2.0f);
+    CHECK_FALSE(you.block_ranged_hit(&enemy, arm, projectile));
+    auto intercepted = false;
+    for (auto attempt = 0; attempt < 20 && !intercepted; ++attempt) {
+        intercepted = you.block_ranged_hit(&enemy, torso, projectile);
+    }
+    REQUIRE(intercepted);
+    CHECK(projectile.type_damage(DT_BULLET)
+          == Approx(40.0f - std::max(0, shield.bullet_resist() - 2)));
+    CHECK(projectile.get_armor_pen(DT_BULLET) == Approx(std::max(0, 2 - shield.bullet_resist())));
+    REQUIRE_FALSE(you.wield(item::spawn("bat")));
+    REQUIRE(you.best_shield().typeId() == itype_id("shield_riot"));
+    damage = damage_instance(DT_ACID, 20.0f);
+    damage.add_damage(DT_ELECTRIC, 20.0f);
+    you.blocks_left = 1;
+    REQUIRE(you.block_hit(&enemy, torso, damage));
+    CHECK(damage.type_damage(DT_ACID) == Approx(4.0f));
+    CHECK(damage.type_damage(DT_ELECTRIC) == Approx(4.0f));
+    you.set_part_hp_cur(arm, you.get_part_hp_max(arm) / 8);
+    CHECK(you.best_shield().typeId() == itype_id("bat"));
+    you.set_part_hp_cur(arm, you.get_part_hp_max(arm) / 8 + 1);
+    CHECK(you.best_shield().typeId() == itype_id("shield_riot"));
 }

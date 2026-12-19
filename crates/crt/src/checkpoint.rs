@@ -106,6 +106,7 @@ enum Revision {
     ImportedEffects,
     VehicleRefrigeration,
     TailoringAdjustments,
+    ShieldBlocks,
 }
 
 impl Revision {
@@ -190,6 +191,7 @@ impl Revision {
             "0.85.0" => Self::ImportedEffects,
             "0.86.0" => Self::VehicleRefrigeration,
             "0.87.0" => Self::TailoringAdjustments,
+            "0.88.0" => Self::ShieldBlocks,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -631,6 +633,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::ImportedEffects => Revision::ImportedEffects,
             CampaignRules::VehicleRefrigeration => Revision::VehicleRefrigeration,
             CampaignRules::TailoringAdjustments => Revision::TailoringAdjustments,
+            CampaignRules::ShieldBlocks => Revision::ShieldBlocks,
         };
         ensure!(
             introduced <= revision,

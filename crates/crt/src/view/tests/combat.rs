@@ -376,3 +376,89 @@ fn long_names_keep_the_defender_and_result_visible_when_badly_hurt() {
         }
     }
 }
+
+/// Three blows wear and then destroy the riot shield in the imported demo.
+/// Check the same physical block on the narrow map and both combat pages.
+#[test]
+fn shield_wear_does_not_truncate_the_block_on_the_map() {
+    use crate::mission::Start;
+    use crt_core::{BnSave, WeaponWear};
+    use serde_json::json;
+    use std::fs;
+
+    let (data, maps) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-shield-log-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let path = dir.join("test.sav");
+    let disabled = json!({"enabled":false,"cooldown":0});
+    let native = json!({"turn":43200,"player":{
+        "name":"Explorer","id":1,"abs_pos":[2,2,0],"str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"skills":{"melee":{"level":10}},
+        "worn":[{"typeid":"shield_riot","damaged":2000,"item_vars":{"lateral":"2"}}]
+    },"active_monsters":[{"typeid":"mon_zombie","pos_abs":[3,2,0],"hp":41,"speed":100,
+        "special_attacks":{"GRAB":disabled,"bite":disabled,"scratch":disabled}}]});
+    fs::write(&path, format!("# version 30\n{native}")).unwrap();
+    fs::write(
+        dir.join("maps/0.0.0/0.0.0.map"),
+        json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]).to_string(),
+    )
+    .unwrap();
+    let save = BnSave::load_world(&path, data);
+    fs::remove_dir_all(dir).unwrap();
+    let save = save.unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        weapon_wear: WeaponWear::Always,
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    for (part, prevented, wear) in [
+        (BodyPart::Torso, 5, Some(3)),
+        (BodyPart::ArmR, 4, Some(4)),
+        (BodyPart::LegL, 8, None),
+    ] {
+        game.key('.').unwrap();
+        for lang in [Language::Ko, Language::En] {
+            let target = lang.body_part(part);
+            let amount = format!("#1 {} {prevented} {target}", lang.text("막음", "blocked"));
+            let (warning, state) = match wear {
+                Some(n) => (
+                    lang.text("방어구 손상", "Armor wear"),
+                    format!("{} {n}", lang.text("손상", "Wear")),
+                ),
+                None => (
+                    lang.text("방어구 파괴", "Armor destroyed"),
+                    lang.text("파괴", "Destroyed").to_owned(),
+                ),
+            };
+            let item = format!("#1   {state}   {}", lang.text("진압 방패", "riot shield"));
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = |s: &Session| sized_frame(s, lang, cols, rows);
+                let map = screen(&game);
+                assert!(
+                    map.lines()
+                        .any(|l| l.contains(&amount) && l.contains(warning)),
+                    "{map}"
+                );
+                game.key('?').unwrap();
+                let attack = screen(&game);
+                assert!(
+                    attack.contains(target)
+                        && attack.contains(&format!("{prevented}  #1  shield_riot")),
+                    "{attack}"
+                );
+                game.key(']').unwrap();
+                let armor = screen(&game);
+                assert!(armor.contains(&item), "{armor}");
+                for page in [attack, armor] {
+                    assert!(page.ends_with(lang.text("Q 종료", "Q quit")), "{page}");
+                }
+                game.key('?').unwrap();
+                assert_eq!(screen(&game), map);
+            }
+        }
+    }
+}

@@ -172,6 +172,29 @@ def zombie():
     )
 
 
+def shield(world):
+    """An equipped, damaged riot shield and a spare share the same item type."""
+    monster = dict(
+        typeid="mon_zombie",
+        pos_abs=[3, 2, 0],
+        hp=41,
+        speed=100,
+        special_attacks={
+            attack: dict(cooldown=0, enabled=False) for attack in ("GRAB", "bite", "scratch")
+        },
+    )
+    character(
+        world / "test.sav",
+        (2, 2, 0),
+        monsters=[monster],
+        turn=43200,
+        skills={"melee": {"level": 10}},
+        worn=[item("shield_riot", damaged=2000, item_vars={"lateral": "2"}), item("backpack")],
+        inv=[item("shield_riot"), item("greatclub_wood")],
+    )
+    submap(world, 0, 0)
+
+
 def effects(world):
     """An adjacent zombie stays visible during blindness but cannot act while stunned."""
 
@@ -380,6 +403,7 @@ def main():
         supplies(dest)
         traps(dest)
         effects(dest / "effects")
+        shield(dest / "shield")
         food_truck(dest / "food_truck")
     except OSError as error:
         parser.error(str(error))

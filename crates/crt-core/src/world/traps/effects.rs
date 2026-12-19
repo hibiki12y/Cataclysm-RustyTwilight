@@ -41,6 +41,8 @@ fn report(defender: Combatant) -> AttackReport {
         source: AttackSource::Trap,
         technique: None,
         weapon_attack: None,
+        spell: None,
+        block: None,
         attacker: Combatant::Player,
         defender,
         result: HitResult::Hit,
@@ -138,7 +140,7 @@ impl World<'_> {
                         }],
                         false,
                         Some(armor),
-                        0,
+                        Default::default(),
                     );
                 }
             }
@@ -399,11 +401,6 @@ impl World<'_> {
                         let power = self
                             .roll_trap(min.max(0) as u32, max.max(0) as u32)
                             .min(u32::from(u16::MAX)) as u16;
-                        if matches!(spell.effect, Some(SpellEffect::Noise)) {
-                            noise = power.min(255) as u8;
-                        } else if let Some(kind) = spell.trap_damage().filter(|_| power > 0) {
-                            hits.push((Torso, kind, power));
-                        }
                         if let Some((intensity, radius)) = spell.trap_fire() {
                             let squares = crate::world::senses::square(&self.map, p, radius)
                                 .collect::<Vec<_>>();
@@ -411,6 +408,23 @@ impl World<'_> {
                                 if self.map.standing_cost(at).is_some() && self.map.sees(p, at) {
                                     let _ = self.add_field(at, FieldKind::Fire, intensity);
                                 }
+                            }
+                        }
+                        if matches!(spell.effect, Some(SpellEffect::Noise)) {
+                            noise = power.min(255) as u8;
+                        } else if let Some(kind) = spell.trap_damage().filter(|_| power > 0) {
+                            if actor.is_none() && self.equipment_blocks_enabled() {
+                                self.spell_hit_player(
+                                    spell,
+                                    AttackSource::Trap,
+                                    DamageUnit {
+                                        kind,
+                                        amount: power,
+                                        penetration: spell.penetration(0),
+                                    },
+                                );
+                            } else {
+                                hits.push((Torso, kind, power));
                             }
                         }
                     }

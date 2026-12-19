@@ -3,12 +3,13 @@
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::super::{
     combat::CombatState, items::snapshot::resolve, ranged::RangedState, ArmorDamage, AttackReport,
     CombatReport, Combatant, World,
 };
-use crate::{random::Random, Catalog, ZombieKind, MOVES_PER_TURN};
+use crate::{random::Random, ZombieKind, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,19 +46,77 @@ impl Combat {
         }
     }
 
-    pub(super) fn restore(
-        &self,
-        data: &Catalog,
-        now: u64,
-        last_id: u64,
-        profiles: bool,
-    ) -> Result<CombatState> {
+    pub(super) fn restore(&self, world: &World<'_>, now: u64, last_id: u64) -> Result<CombatState> {
+        let data = world.map.catalog();
+        let profiles = world.weapon_attacks_enabled();
         ensure!(
             self.dodge_turn <= now / u64::from(MOVES_PER_TURN),
             "invalid dodge turn"
         );
         let report = if let Some(log) = &self.report {
+            let mut armor_damage = Vec::new();
+            for (id, item_id, damage, destroyed) in &log.armor {
+                let item = resolve(data, item_id)?;
+                let profile = world
+                    .armor_profile(item)
+                    .context("missing damaged armor definition")?;
+                ensure!(
+                    *id > 0 && *id <= last_id && *destroyed == (*damage > profile.max_damage),
+                    "invalid armor damage record"
+                );
+                armor_damage.push(ArmorDamage {
+                    id: *id,
+                    item,
+                    item_id: item_id.clone(),
+                    damage: *damage,
+                    destroyed: *destroyed,
+                });
+            }
+            // A single paid action may wear a shield on several different hits.
+            // Index the final event by physical copy, including a terminal break.
+            let mut last_wear = BTreeMap::new();
+            if world.equipment_blocks_enabled() {
+                for wear in &armor_damage {
+                    if let Some(prev) = last_wear.insert(wear.id, wear) {
+                        ensure!(
+                            !prev.destroyed && prev.item == wear.item && prev.damage <= wear.damage,
+                            "inconsistent armor wear sequence"
+                        );
+                    }
+                }
+                for wear in last_wear.values() {
+                    if let Some(it) = world.instance(wear.id) {
+                        // Paid workshop repairs finish after hostile turns.
+                        ensure!(
+                            !wear.destroyed
+                                && it.kind == wear.item
+                                && (world.repair_outcomes()
+                                    || world.armor_damage(wear.id) == Some(wear.damage)),
+                            "armor wear does not match inventory"
+                        );
+                    }
+                }
+            }
             for attack in &log.attacks {
+                if let Some(id) = &attack.spell {
+                    world.validate_spell_hit(attack, id)?;
+                } else {
+                    // Fragments and blast pressure have their own Blast source.
+                    ensure!(
+                        attack.source != crate::AttackSource::Projectile
+                            || attack.attacker != Combatant::Player
+                            || attack.defender != Combatant::Player,
+                        "missing self-hit spell"
+                    );
+                }
+                if let Some(block) = &attack.block {
+                    world.validate_equipment_block(
+                        attack,
+                        block,
+                        last_id,
+                        last_wear.get(&block.id).copied(),
+                    )?;
+                }
                 if let Some(used) = &attack.weapon_attack {
                     let item = resolve(data, &used.weapon)?;
                     let stats = data
@@ -86,24 +145,6 @@ impl Combat {
                         );
                     }
                 }
-            }
-            let mut armor_damage = Vec::new();
-            for (id, item_id, damage, destroyed) in &log.armor {
-                let item = resolve(data, item_id)?;
-                let profile = data
-                    .armor_profile(item)
-                    .context("missing damaged armor definition")?;
-                ensure!(
-                    *id > 0 && *id <= last_id && *destroyed == (*damage > profile.max_damage),
-                    "invalid armor damage record"
-                );
-                armor_damage.push(ArmorDamage {
-                    id: *id,
-                    item,
-                    item_id: item_id.clone(),
-                    damage: *damage,
-                    destroyed: *destroyed,
-                });
             }
             ensure!(
                 log.attacks

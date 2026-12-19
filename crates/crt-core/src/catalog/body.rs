@@ -183,6 +183,27 @@ impl ArmorStats {
         matches!(self.hand_armor, Some(HandArmor::Shield { .. }))
     }
 
+    /// Percentage for a hit outside this shield's own coverage. Projectile
+    /// checks use no melee skill, even on a character with a trained stance.
+    pub fn intercept_chance(self, bonus: u8, part: BodyPart, melee: Option<u8>) -> u8 {
+        if bonus == 0 {
+            return 0;
+        }
+        let leg = matches!(part, BodyPart::LegL | BodyPart::LegR);
+        let percent = match (bonus, leg) {
+            (8, false) => 90,
+            (8, true) => 75,
+            (6, false) => 80,
+            (6, true) => 50,
+            (4, false) => 70,
+            (4, true) => 25,
+            _ if melee.is_some() => 100,
+            _ => 0,
+        };
+        let base = u16::from(self.coverage) * percent / 100;
+        (base + u16::from(melee.unwrap_or(0))).min(100) as u8
+    }
+
     /// A strapped targe permits two-handed weapons even while it protects an arm.
     pub fn restricts_hands(self) -> bool {
         matches!(
@@ -254,6 +275,27 @@ impl ArmorStats {
             _ => return Ok(None),
         };
         Self::from_fields(record, hand_armor)
+    }
+
+    /// Shields use a free arm. Paired arm guards use their clothing layer
+    /// and cover both arms without occupying the shield slot.
+    pub(super) fn blocking_armor(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        if !def.flags.contains("BLOCK_WHILE_WORN") || record.get("armor_portion_data").is_some() {
+            return None;
+        }
+        let parts = string_set(&record["covers"]).ok()?;
+        if parts.len() == 1 && parts.contains("arms") {
+            return Self::from_fields(record, None).ok().flatten();
+        }
+        Self::from_fields(
+            record,
+            Some(HandArmor::Shield {
+                hand: false,
+                restricts_hands: def.flags.contains("RESTRICT_HANDS"),
+            }),
+        )
+        .ok()
+        .flatten()
     }
 
     /// Plain single-coverage clothing can use the existing hit targets. Leave

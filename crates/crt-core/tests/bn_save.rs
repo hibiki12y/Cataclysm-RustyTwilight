@@ -1134,3 +1134,166 @@ fn imported_effects_validate_clocks_intensities_and_body_parts() {
         assert_eq!(bytes(&target), before);
     }
 }
+
+fn shield_owner() -> Value {
+    let mut raw = fixture();
+    let p = &mut raw["player"];
+    p["worn"] = json!([
+        {"typeid":"shield_riot","damaged":2000,"item_vars":{"lateral":"2"}},
+        {"typeid":"backpack"}
+    ]);
+    p["weapon"] = json!({"typeid":"greatclub_wood"});
+    p["inv"] = json!([{"typeid":"shield_riot"}]);
+    raw
+}
+
+/// A worn shield keeps the saved arm and damage. An incompatible weapon
+/// stays in the pack, and changing sides must survive a later restore.
+#[test]
+fn imported_shield_follows_the_worn_copy_and_keeps_both_hands_consistent() {
+    use crt_core::{Action, Outcome, Side};
+    let save = BnSave::parse(&encoded(shield_owner()), data()).unwrap();
+    let start = || {
+        let mut w = fresh();
+        w.prepare_shields().unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_martial_arts(0, &[]).unwrap();
+        w.enable_martial_techniques().unwrap();
+        w.enable_martial_selection().unwrap();
+        w.enable_equipment_blocks().unwrap();
+        w
+    };
+    let mut w = start();
+    let shield = w.shield_instance().unwrap();
+    let spare = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "shield_riot" && it.id != shield)
+        .unwrap()
+        .id;
+    let club = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "greatclub_wood")
+        .unwrap()
+        .id;
+    assert_eq!(w.shield_side(), Some(Side::Right));
+    assert_eq!(w.blocking_instance(), Some(shield));
+    assert_eq!(w.armor_damage(shield), Some(2));
+    assert_eq!(w.armor_damage(spare), Some(0));
+    assert!(!w.instance(spare).unwrap().equipped);
+    assert_eq!(w.instance(club).unwrap().position, None);
+    assert!(w.is_two_handed(club));
+    assert_eq!(w.weapon_instance(), None);
+    assert_eq!(w.apply(Action::ToggleInstance(club)), Outcome::HandsBusy);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(w.shield_instance(), Some(shield));
+    assert_eq!(
+        w.apply(Action::SetShieldSide(shield, Side::Left)),
+        Outcome::ShieldSide(Side::Left)
+    );
+    let mut other = start();
+    other
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(other.shield_side(), Some(Side::Left));
+    assert_eq!(bytes(&other), bytes(&w));
+    assert_eq!(start().shield_side(), Some(Side::Right));
+}
+
+/// BN stores a string enum in item_vars. Preserve a left assignment,
+/// default an unspecified side, and reject malformed or misplaced sides.
+#[test]
+fn imported_shield_validates_native_and_saved_sides() {
+    use crt_core::Side;
+    for (vars, side) in [
+        (json!({"lateral":"1"}), Some(Side::Left)),
+        (json!({"lateral":"2"}), Some(Side::Right)),
+        (json!({"lateral":"0"}), None),
+        (json!({"note":"unrelated"}), None),
+    ] {
+        let mut source = shield_owner();
+        source["player"]["worn"][0]["item_vars"] = vars;
+        let save = BnSave::parse(&format!("# version 29\n{source}"), data()).unwrap();
+        assert_eq!(save.profile().items[0].shield_side, side);
+        let mut w = fresh();
+        w.prepare_shields().unwrap();
+        w.import_bn_save(&save).unwrap();
+        assert_eq!(w.shield_side(), Some(side.unwrap_or(Side::Left)));
+    }
+    let mut source = shield_owner();
+    source["player"]["worn"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("item_vars");
+    let legacy = BnSave::parse(&encoded(source), data()).unwrap();
+    let normalized = serde_json::to_value(legacy).unwrap();
+    assert!(normalized["profile"]["items"][0]
+        .get("shield_side")
+        .is_none());
+    assert_eq!(
+        serde_json::to_value(serde_json::from_value::<BnSave>(normalized.clone()).unwrap())
+            .unwrap(),
+        normalized
+    );
+    for bad in [
+        json!("3"),
+        json!("-1"),
+        json!("right"),
+        json!(2),
+        json!(true),
+        Value::Null,
+    ] {
+        let mut source = shield_owner();
+        source["player"]["worn"][0]["item_vars"]["lateral"] = bad.clone();
+        assert!(BnSave::parse(&encoded(source), data()).is_err(), "{bad}");
+    }
+    for index in [1, 2, 3] {
+        let mut forged = normalized.clone();
+        forged["profile"]["items"][index]["shield_side"] = json!("right");
+        let invalid: BnSave = serde_json::from_value(forged).unwrap();
+        let mut w = fresh();
+        w.prepare_shields().unwrap();
+        assert!(w.import_bn_save(&invalid).is_err(), "{index}");
+        assert!(w.instances().next().is_none());
+    }
+}
+
+/// The original armor catalog already contains both wooden shields. Import
+/// their saved arms and distinguish the targe that allows a two-handed club.
+#[test]
+fn wooden_shields_import_their_side_and_hand_restrictions() {
+    use crt_core::Side;
+    for (name, allows_club) in [("shield_wooden", false), ("shield_targe_wooden", true)] {
+        let mut raw = shield_owner();
+        raw["player"]["worn"][0]["typeid"] = json!(name);
+        let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
+        assert_eq!(
+            save.profile().items[0].shield_side,
+            Some(Side::Right),
+            "{name}"
+        );
+        let mut w = fresh();
+        w.prepare_shields().unwrap();
+        w.import_bn_save(&save).unwrap();
+        let shield = w.shield_instance().unwrap();
+        assert_eq!(w.item_id(w.instance(shield).unwrap().kind), name);
+        assert_eq!(w.shield_side(), Some(Side::Right));
+        assert_eq!(w.armor_damage(shield), Some(2));
+        let club = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "greatclub_wood")
+            .unwrap();
+        assert_eq!(club.position, None);
+        assert_eq!(
+            w.weapon_instance(),
+            allows_club.then_some(club.id),
+            "{name}"
+        );
+
+        raw["player"]["worn"][0]["item_vars"]["lateral"] = json!("3");
+        assert!(BnSave::parse(&encoded(raw), data()).is_err(), "{name}");
+    }
+}

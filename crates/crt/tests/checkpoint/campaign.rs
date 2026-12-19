@@ -94,7 +94,23 @@ fn opposite_entries_keep_city_loot_and_the_valley_clock() {
     assert_eq!(home["world_size"], json!([120, 120]));
     assert_eq!(home["kills"], 1);
     assert_eq!(home["monsters"].as_array().unwrap().len(), 6);
-    assert_eq!(home["hp"], 92);
+    // Unarmed blocks protect the vital pools. The separate bite still lands
+    // on the right leg, and picking up the bat does not erase either wound.
+    assert_eq!(home["hp"], 100);
+    for (part, hp) in [
+        ("head", 84),
+        ("torso", 84),
+        ("arm_l", 80),
+        ("arm_r", 78),
+        ("leg_l", 84),
+        ("leg_r", 80),
+    ] {
+        assert_eq!(grabbed["injuries"]["parts"][part]["hp"], hp, "{part}");
+        assert_eq!(home["injuries"]["parts"][part]["hp"], hp, "{part}");
+    }
+    assert_eq!(home["injuries"]["parts"]["leg_r"]["bitten"], true);
+    assert!(grabbed["equipment"].get("block").is_none());
+    assert_eq!(home["equipment"]["block"]["instance"], 2);
     assert_eq!(instance(&home, 2)["equipped"], true);
     assert_eq!(
         home,

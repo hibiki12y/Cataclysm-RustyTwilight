@@ -22,15 +22,28 @@ fn catalog() -> &'static Catalog {
             json!({"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#","flags":["WALL"]}),
             json!({"type":"MONSTER","id":"target","hp":1500,"speed":0,"vision_day":10,"vision_night":10,"aggression":100,"morale":100,"melee_skill":50,"melee_dice":3,"melee_dice_sides":1,"flags":["SEES"]}),
             json!({"type":"MONSTER","id":"attacker","copy-from":"target","speed":100}),
+            json!({"type":"MONSTER","id":"punch","copy-from":"attacker","melee_dice":8}),
+            json!({"type":"MONSTER","id":"delayed","copy-from":"attacker","speed":80}),
+            json!({"type":"MONSTER","id":"acid","copy-from":"attacker","special_attacks":[["ACID",20]]}),
+            json!({"type":"MONSTER","id":"grabber","copy-from":"attacker","special_attacks":[["GRAB",7]]}),
+            json!({"type":"MONSTER","id":"shock","copy-from":"grabber","hp":1,"melee_dice_sides":0,
+                  "melee_damage":[{"damage_type":"electric","amount":3}]}),
             json!({"type":"MONSTER","id":"unsteady","copy-from":"attacker","melee_skill":2}),
             json!({"type":"MONSTER","id":"agile","copy-from":"target","dodge":100}),
             json!({"type":"GENERIC","id":"baton","weapon_category":["BATONS"],"weight":"100 g","volume":"50 ml","attacks":[
              {"id":"BASH","damage":{"damage_type":"bash","amount":8}},
              {"id":"TIP","damage":{"damage_type":"stab","amount":25}}]}),
+            json!({"type":"GENERIC","id":"steel_baton","copy-from":"baton","flags":["CONDUCTIVE"],"techniques":["WBLOCK_1"]}),
+            json!({"type":"ARMOR","id":"jacket_leather","covers":["torso"],"material_thickness":3,"coverage":100,"encumbrance":5,"weight":"1 kg","volume":"1 L"}),
+            json!({"type":"monster_attack","id":"slam","attack_type":"melee","min_mul":1,"body_parts":[["torso",1]],
+                  "damage_max_instance":[{"damage_type":"bash","amount":10}]}),
             json!({"type":"GENERIC","id":"staff","weapon_category":["QUARTERSTAVES"],"bashing":10,"weight":"100 g","volume":"50 ml"}),
             json!({"type":"GENERIC","id":"hook","weapon_category":["HOOKED_POLES"],"bashing":10,"weight":"100 g","volume":"50 ml"}),
         ];
-        for file in ["martialarts.json","martialarts_fictional.json","techniques.json","bionics.json","body_parts.json"]{
+        for id in ["bite","scratch","smash","SMASH","ACID_BARF","LUNGE","TAZER","slam","BOOMER","GRAB_DRAG","RANGED_PULL"] {
+            rows.push(json!({"type":"MONSTER","id":id,"copy-from":"attacker","special_attacks":[{"id":id,"move_cost":100}]}));
+        }
+        for file in ["martialarts.json","martialarts_fictional.json","techniques.json","bionics.json","body_parts.json","materials.json","items/armor/shields.json"]{
             let src=std::fs::read_to_string(root().join(file)).unwrap();
             rows.extend(serde_json::from_str::<Vec<Value>>(&src).unwrap());
         }
@@ -38,18 +51,27 @@ fn catalog() -> &'static Catalog {
     })
 }
 fn world<'a>(data: &'a Catalog, style: &str, seed: u64, current: bool) -> World<'a> {
+    let fighter = Survivor {
+        strength: 20,
+        dexterity: 20,
+        melee: 10,
+        ..Survivor::new(data)
+    };
+    world_with_fighter(data, style, seed, current, fighter)
+}
+fn world_with_fighter<'a>(
+    data: &'a Catalog,
+    style: &str,
+    seed: u64,
+    current: bool,
+    fighter: Survivor,
+) -> World<'a> {
     let spec: MapSpec = serde_json::from_value(
         json!({"rows":["#........"],"fill_ter":"t_floor","terrain":{"#":"t_wall"}}),
     )
     .unwrap();
     let mut w = World::new(spec.build(data).unwrap(), p(2)).unwrap();
-    w.set_survivor(Survivor {
-        strength: 20,
-        dexterity: 20,
-        melee: 10,
-        ..Survivor::new(data)
-    })
-    .unwrap();
+    w.set_survivor(fighter).unwrap();
     w.enable_injuries().unwrap();
     w.seed_combat(seed);
     w.enable_combat().unwrap();

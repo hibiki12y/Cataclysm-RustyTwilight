@@ -1,7 +1,9 @@
 //! Known styles, the selected attack, per-turn guards and one counter per turn.
 //! Counterattacks share ordinary melee, buff triggers and death handling.
 
+mod blocking;
 mod buffs;
+pub(super) use blocking::Guard;
 mod effects;
 mod requirements;
 mod selection;
@@ -13,7 +15,7 @@ fn no_guards(n: &u16) -> bool {
 }
 
 use super::{Item, Outcome, World, MOVES_PER_TURN};
-use crate::{BodyPart, DamageType, DamageUnit, Direction, MartialStyle, Technique};
+use crate::{DamageType, DamageUnit, Direction, MartialStyle, Technique};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -26,6 +28,8 @@ pub(super) struct Arts {
     requirements: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<selection::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocking: Option<u64>,
     unarmed: u8,
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -69,6 +73,7 @@ impl<'a> World<'a> {
             rules: data.art_hash()?,
             requirements: None,
             selection: None,
+            blocking: None,
             known,
             manuals: BTreeSet::new(),
             study_moves: Default::default(),
@@ -309,9 +314,7 @@ impl<'a> World<'a> {
             return 0;
         };
         let turn = now / u64::from(MOVES_PER_TURN);
-        let repeated = arts.guarded == Some(turn);
-        if bonuses.blocks < 0
-            || (repeated && i32::from(arts.extra_guards) >= bonuses.blocks)
+        if !arts.guard_available(turn, bonuses)
             || !units.iter().any(|u| {
                 matches!(
                     u.kind,
@@ -332,34 +335,13 @@ impl<'a> World<'a> {
         } else if style.strictly_melee {
             return 0;
         }
-        let wounds = self.injuries().expect("combat");
-        let [arm_plating, leg_plating] = self.martial_plating();
         let unarmed = self.technique_skill(arts.unarmed);
-        let ready = |n: Option<u8>, plated: bool, parts: [BodyPart; 2]| {
-            (plated || n.is_some_and(|level| unarmed >= level))
-                && parts
-                    .into_iter()
-                    .any(|p| wounds.part(p).hp > 0 && !wounds.part(p).fractured)
-        };
-        if !ready(
-            style.arm_block,
-            arm_plating,
-            [BodyPart::ArmL, BodyPart::ArmR],
-        ) && !ready(
-            style.leg_block,
-            leg_plating,
-            [BodyPart::LegL, BodyPart::LegR],
-        ) {
+        if !self.limb_block_ready(style, unarmed) {
             return 0;
         }
         let power = u16::from(unarmed) + u16::from(self.survivor.expect("combat").strength) / 2;
         let arts = self.arts.as_mut().expect("enabled");
-        arts.extra_guards = if repeated {
-            arts.extra_guards.saturating_add(1)
-        } else {
-            0
-        };
-        arts.guarded = Some(turn);
+        arts.spend_guard(turn);
         (i32::from(power) + bonuses.block).clamp(1, i32::from(u16::MAX)) as u16
     }
 
@@ -545,6 +527,7 @@ impl<'a> World<'a> {
                 && saved.unarmed == initial.unarmed
                 && saved.rules == initial.rules
                 && saved.requirements == initial.requirements
+                && saved.blocking == initial.blocking
                 && saved.selection.map(|s| s.rules) == initial.selection.map(|s| s.rules)
                 && !(saved.attack.is_some() && saved.selection.is_some_and(|s| s.automatic)),
             "changed martial arts"

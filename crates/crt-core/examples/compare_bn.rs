@@ -660,14 +660,16 @@ fn compare_combat(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<
             ]);
         }
     }
+    let blockers = data.item_ids().filter(|id| {
+        data.item_definition(id)
+            .is_some_and(|d| d.flags.contains("BLOCK_WHILE_WORN"))
+    });
     for id in [
         "jacket_leather",
         "kevlar",
         "gloves_leather",
         "gauntlet_fencing",
         "gauntlet_fencing_l",
-        "shield_wooden",
-        "shield_targe_wooden",
         "striped_shirt",
         "striped_pants",
         "hoodie",
@@ -675,16 +677,38 @@ fn compare_combat(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<
         "helmet_army",
         "ballistic_vest_light",
         "pants_leather",
-    ] {
+    ]
+    .into_iter()
+    .chain(blockers)
+    {
         let item = data
             .item_kind(id)
             .with_context(|| format!("missing {id}"))?;
-        let armor = data
-            .combat_armor_stats(item)
-            .with_context(|| format!("missing {id} coverage"))?;
-        let profile = data
-            .armor_profile(item)
-            .with_context(|| format!("missing {id} profile"))?;
+        let (armor, profile) = if let Some((armor, profile)) = data.blocking_armor(item) {
+            let gear = data.definition_for_item(item).context("missing blocker")?;
+            fields.extend([
+                (format!("{id}.block_bonus"), json!(gear.block_bonus(true))),
+                (
+                    format!("{id}.block_chip"),
+                    json!(profile.guard_chip_resistance),
+                ),
+                (format!("{id}.block_coverage"), json!(armor.coverage)),
+                (format!("{id}.sided"), json!(armor.is_shield())),
+                (
+                    format!("{id}.restricts_hands"),
+                    json!(armor.restricts_hands()),
+                ),
+            ]);
+            (armor, profile)
+        } else {
+            let armor = data
+                .combat_armor_stats(item)
+                .with_context(|| format!("missing {id} coverage"))?;
+            let profile = data
+                .armor_profile(item)
+                .with_context(|| format!("missing {id} profile"))?;
+            (armor, profile)
+        };
         fields.extend([
             (format!("{id}.layer"), json!(profile.layer as u8)),
             (

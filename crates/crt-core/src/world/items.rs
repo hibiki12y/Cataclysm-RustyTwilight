@@ -990,6 +990,11 @@ impl World<'_> {
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
+        if self.shield_gear {
+            if let Some(shield) = self.map.catalog().blocking_armor(item) {
+                return Some(shield.0);
+            }
+        }
         if self.radiation_gear {
             if let Some(suit) = self.map.catalog().radiation_suit(item) {
                 return Some(suit.0);

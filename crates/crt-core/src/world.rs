@@ -40,8 +40,8 @@ pub use bionics::{SurgeryPreview, SurgeryReport};
 pub use bn_save::BnSave;
 pub use carry::Load;
 pub use combat::{
-    ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
-    WeaponAttackUse,
+    ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
+    HitResult, WeaponAttackUse,
 };
 pub use environment::{
     BodyTemperature, Exposure, RadiationProtection, RadiationReading, Scan, ThermalClothing,
@@ -311,6 +311,7 @@ pub struct World<'a> {
     environment: Option<environment::Environment>,
     traps: Option<traps::State>,
     radiation_gear: bool,
+    shield_gear: bool,
     mobility: Option<mobility::Mobility>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
@@ -375,6 +376,7 @@ impl<'a> World<'a> {
             environment: None,
             traps: None,
             radiation_gear: false,
+            shield_gear: false,
             mobility: None,
             tactics: None,
             lifecycle: None,

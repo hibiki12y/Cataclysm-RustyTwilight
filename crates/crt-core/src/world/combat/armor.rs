@@ -91,26 +91,38 @@ impl World<'_> {
             if increment == 0 {
                 continue;
             }
-            let damage = damage.saturating_add(self.absorb_reinforcement(id, increment));
-            let destroyed = damage > profile.max_damage;
-            let item_id = self.item_definition(item).expect("worn armor").id.clone();
-            if destroyed {
-                self.destroy_armor(id);
-            } else {
-                self.set_armor_damage(id, damage);
-            }
-            self.combat_state()
-                .report
-                .get_or_insert_with(CombatReport::default)
-                .armor_damage
-                .push(ArmorDamage {
-                    id,
-                    item,
-                    item_id,
-                    damage,
-                    destroyed,
-                });
+            self.wear_armor(id, item, profile, increment);
         }
+    }
+
+    /// Blocking with a shield and absorbing a hit both wear the same copy.
+    pub(in crate::world) fn wear_armor(
+        &mut self,
+        id: u64,
+        item: crate::Item,
+        profile: ArmorProfile,
+        increment: u32,
+    ) {
+        let damage = self.armor_damage(id).expect("worn armor");
+        let damage = damage.saturating_add(self.absorb_reinforcement(id, increment));
+        let destroyed = damage > profile.max_damage;
+        let item_id = self.item_definition(item).expect("worn armor").id.clone();
+        if destroyed {
+            self.destroy_armor(id);
+        } else {
+            self.set_armor_damage(id, damage);
+        }
+        self.combat_state()
+            .report
+            .get_or_insert_with(CombatReport::default)
+            .armor_damage
+            .push(ArmorDamage {
+                id,
+                item,
+                item_id,
+                damage,
+                destroyed,
+            });
     }
 
     pub(in crate::world) fn resolve_incoming(
@@ -120,21 +132,13 @@ impl World<'_> {
         units: Vec<DamageUnit>,
         bleed_flag: bool,
         armor_percent: Option<u16>,
-        mut guard: u16,
+        mut guard: crate::world::martial::Guard,
     ) {
         report.part = Some(part);
         let mut blocked = 0_u16;
         let buffs = self.current_bonuses();
         for mut unit in units {
             let raw = unit.amount;
-            if matches!(
-                unit.kind,
-                DamageType::Bash | DamageType::Cut | DamageType::Stab
-            ) {
-                let n = unit.amount.min(guard);
-                unit.amount -= n;
-                guard -= n;
-            }
             let hand = if report.retaliation && unit.kind == DamageType::Acid {
                 Some(if part == BodyPart::ArmL {
                     Side::Left
@@ -156,6 +160,7 @@ impl World<'_> {
                     _ => 100,
                 }
             });
+            guard.apply(&mut unit, percent);
             self.protect(part, &mut unit, hand, percent);
             self.implant_protect(part, &mut unit, percent);
             self.shell_protect(part, &mut unit, percent);
@@ -170,6 +175,7 @@ impl World<'_> {
                 dealt: unit.amount,
             });
         }
+        report.block = guard.report();
         self.last_hit = Some((part, blocked));
         self.blocked_damage = self.blocked_damage.saturating_add(blocked);
         let before = self.injuries().expect("combat survivor").part(part).hp;
@@ -248,7 +254,7 @@ impl World<'_> {
                 }],
                 false,
                 Some(100),
-                0,
+                Default::default(),
             );
         }
     }

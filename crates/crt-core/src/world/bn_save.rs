@@ -9,7 +9,7 @@ mod progress;
 use super::World;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
-    BodyPart, Calendar, Catalog,
+    BodyPart, Calendar, Catalog, Side,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -176,7 +176,12 @@ impl Inventory<'_> {
                     .data
                     .combat_durability(kind)
                     .map_or(0, |d| d.max_damage)
-                    .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage));
+                    .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage))
+                    .max(
+                        self.data
+                            .blocking_armor(kind)
+                            .map_or(0, |(_, d)| d.max_damage),
+                    );
                 if n < 0 || max == 0 || def.count_by_charges || def.liquid {
                     self.warnings
                         .insert("Unsupported item wear or reinforcement was omitted.".into());
@@ -551,7 +556,28 @@ impl BnSave {
         };
         let mut items = vec![];
         for row in &player.worn {
-            items.push(inventory.item(row, None, 0)?);
+            let mut item = inventory.item(row, None, 0)?;
+            if data
+                .item_kind(&item.id)
+                .and_then(|kind| data.shield_gear(kind))
+                .is_some()
+            {
+                // item::set_side stores the side enum as a decimal string
+                // in data_vars and erases it when the side is unspecified.
+                let vars = row
+                    .get("item_vars")
+                    .map(|v| v.as_object().context("invalid BN shield variables"))
+                    .transpose()?;
+                if let Some(side) = vars.and_then(|v| v.get("lateral")) {
+                    item.shield_side = match side.as_str() {
+                        Some("1") => Some(Side::Left),
+                        Some("2") => Some(Side::Right),
+                        Some("0") => None,
+                        _ => anyhow::bail!("invalid BN shield side"),
+                    };
+                }
+            }
+            items.push(item);
         }
         if let Some(weapon) = player.weapon.filter(|w| w["typeid"] != "null") {
             items.push(inventory.item(&weapon, Some("auto_wield"), 0)?);
@@ -665,6 +691,11 @@ impl BnSave {
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
+                        && (item.shield_side.is_none()
+                            || (native
+                                && depth == 0
+                                && item.flags.is_empty()
+                                && item.container.is_none()))
                         && text(&item.id)
                         && item
                             .ammo

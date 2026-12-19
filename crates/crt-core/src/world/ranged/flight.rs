@@ -189,6 +189,8 @@ impl World<'_> {
         let mut report = AttackReport {
             technique: None,
             weapon_attack: None,
+            spell: None,
+            block: None,
             source: AttackSource::Projectile,
             attacker: Combatant::Player,
             defender: Combatant::Monster(actor.kind.id().to_owned()),

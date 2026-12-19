@@ -14,6 +14,7 @@ struct Candidate {
     wear: bool,
     wield: bool,
     prefer: bool,
+    shield_side: Option<crate::Side>,
 }
 
 struct Outfit {
@@ -184,6 +185,7 @@ impl Outfit {
             wear: auto && !prefer,
             wield: auto,
             prefer,
+            shield_side: gear.shield_side,
         });
         Ok(id)
     }
@@ -199,6 +201,17 @@ impl Outfit {
                 .with_context(|| format!("unknown starting item {id}"))
         };
         let kind = resolve(&gear.id)?;
+        if gear.shield_side.is_some() {
+            ensure!(
+                world.shield_gear
+                    && depth == 0
+                    && gear.count == 1
+                    && gear.flags.is_empty()
+                    && gear.container.is_none()
+                    && data.shield_gear(kind).is_some(),
+                "invalid starting shield side"
+            );
+        }
         if gear.rot_seconds.is_some() {
             ensure!(
                 data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
@@ -306,7 +319,7 @@ impl Outfit {
                 let max = data
                     .combat_durability(kind)
                     .map_or(0, |d| d.max_damage)
-                    .max(data.armor_profile(kind).map_or(0, |d| d.max_damage));
+                    .max(world.armor_profile(kind).map_or(0, |d| d.max_damage));
                 ensure!(
                     count == 1
                         && gear.count == 1
@@ -384,13 +397,13 @@ impl Outfit {
             .candidates
             .iter()
             .filter(|c| c.wear)
-            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?)))
+            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
             .collect();
-        armor.sort_by_key(|(it, _)| {
+        armor.sort_by_key(|(it, _, _)| {
             Reverse(world.item_definition(it.kind).expect("gear").storage_ml)
         });
         let mut load = world.load();
-        for (it, stats) in armor {
+        for (it, stats, side) in armor {
             let weight = world.dimensions(it).0;
             if world.free_armor_slot(it.kind, stats)
                 && !world.needs_container(it.kind)
@@ -399,6 +412,9 @@ impl Outfit {
             {
                 world.collect(it);
                 world.items.worn = world.wearing(it.id, stats);
+                if let Some(side) = side {
+                    world.set_shield_side(it.id, side);
+                }
                 load.weight_mg += weight;
             }
         }

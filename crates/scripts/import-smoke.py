@@ -35,6 +35,7 @@ CASES = {
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
+    "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
 }
 
 
@@ -45,6 +46,26 @@ def files_under(folder):
         for p in folder.rglob("*")
         if p.is_file()
     }
+
+
+def check_shield(report, turn):
+    """Both swings must wear only the shield BN put on the right arm."""
+    items = {item["instance"]: item for item in report["item_instances"]}
+    gear = report["equipment"]
+    block = report["combat_report"]["attacks"][0]["block"]
+    if not (
+        report["elapsed_moves"] == turn * 100
+        and gear["shield_side"] == "right"
+        and gear["block"]["instance"] == block["id"] == 1
+        and block["prevented"] > 0
+        and items[1]["equipped"]
+        and items[1]["armor"]["damage"] == turn + 2
+        and not items[3]["equipped"]
+        and items[3]["armor"]["damage"] == 0
+        and items[4]["two_handed"]
+        and not items[4]["equipped"]
+    ):
+        raise RuntimeError(f"shield equipment or block changed on turn {turn}")
 
 
 def check_world(binary, data, directory, source):
@@ -108,6 +129,9 @@ def check_world(binary, data, directory, source):
         continued = replay(["--load", resumed], second, resumed)
     finally:
         hidden.rename(folder)
+    if name == "shield":
+        check_shield(initial, 1)
+        check_shield(continued, 2)
     if replay(origin, first + second, direct) != continued:
         raise RuntimeError(f"{name} diverged after resuming {second!r}")
     if direct.read_bytes() != resumed.read_bytes():
