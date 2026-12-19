@@ -2276,6 +2276,73 @@ auto write_martial(JsonOut& json) -> void {
 
 /// BN converts the legacy threshold list to a tier on load. Preserve the
 /// resolved tier and compare modifiers in millionths, including penalties.
+/// Compare each intensity separately. A fractional scale is multiplied
+/// before truncation and the reduced column can override only one stat.
+auto write_survivor_modifiers(JsonOut& json) -> void {
+    const auto ids = std::array{
+        "dazed",
+        "antitoxin",
+        "badpoison",
+        "tpollen",
+        "paralyzepoison",
+        "glare",
+        "snow_glare",
+        "smoke",
+        "teargas",
+        "spores",
+        "visuals",
+        "rat",
+        "shakes",
+        "motor_seizure",
+        "slimed",
+        "blisters",
+        "formication",
+        "sap",
+        "jetinjector",
+        "stimpack",
+        "adrenaline",
+        "adrenaline_comedown",
+        "adrenaline_mycus",
+        "meth",
+        "cig",
+        "cocaine_high",
+        "weed_high",
+        "drunk",
+        "asthma",
+        "relax_gas",
+        "datura",
+        "lack_sleep",
+        "zapped",
+        "panacea",
+        "supercharged",
+        "migo_atmosphere",
+        "fetid_goop",
+        "command_buff"};
+    const auto stats = std::array{"STR", "DEX", "PER", "INT", "SPEED"};
+    json.member("survivor_modifiers");
+    json.start_object();
+    for (const auto* const name : ids) {
+        const auto id = efftype_id(name);
+        REQUIRE(id.is_valid());
+        const auto sample =
+            effect(&id.obj(), 1_turns, bodypart_str_id::NULL_ID(), 1, calendar::turn);
+        REQUIRE(sample.get_max_intensity() > 0);
+        json.member(name);
+        json.start_array();
+        for (auto intensity = 1; intensity <= sample.get_max_intensity(); ++intensity) {
+            const auto current =
+                effect(&id.obj(), 1_turns, bodypart_str_id::NULL_ID(), intensity, calendar::turn);
+            for (const auto reduced : {false, true}) {
+                json.start_array();
+                for (const auto* const stat : stats) { json.write(current.get_mod(stat, reduced)); }
+                json.end_array();
+            }
+        }
+        json.end_array();
+    }
+    json.end_object();
+}
+
 auto write_mutations(JsonOut& json) -> void {
     json.member("mutations");
     json.start_object();
@@ -2527,6 +2594,7 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_vehicle_rules(json);
     write_tactics(json);
     write_martial(json);
+    write_survivor_modifiers(json);
     write_mutations(json);
     write_bionics(json);
     write_spells(json);

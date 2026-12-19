@@ -2,6 +2,7 @@
 //! Durations are in turns. Bites and infections count up, dressings and
 //! bleeding count down. Never subtract start_turn from the saved duration.
 use super::effects::SurvivorEffects;
+use super::modifiers::Modifiers;
 use super::{BnSave, BodyPart, Catalog, Player, World};
 use crate::world::tactics::CombatCondition;
 use anyhow::{ensure, Context, Result};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const BODY: [&str; 13] = [
+pub(super) const BODY: [&str; 13] = [
     "torso", "head", "eyes", "mouth", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
     "foot_l", "foot_r", "num_bp",
 ];
@@ -52,20 +53,21 @@ pub(super) fn effects(
             );
             ensure!(
                 row.duration >= 0
-                    || !matches!(
-                        id.as_str(),
-                        "webbed"
-                            | "blind"
-                            | "invisibility"
-                            | "fungus"
-                            | "corroding"
-                            | "foodpoison"
-                            | "tapeworm"
-                            | "recover"
-                            | "weak_antibiotic"
-                            | "antibiotic"
-                            | "strong_antibiotic"
-                    ),
+                    || !(crate::catalog::status::IDS.contains(&id.as_str())
+                        || matches!(
+                            id.as_str(),
+                            "webbed"
+                                | "blind"
+                                | "invisibility"
+                                | "fungus"
+                                | "corroding"
+                                | "foodpoison"
+                                | "tapeworm"
+                                | "recover"
+                                | "weak_antibiotic"
+                                | "antibiotic"
+                                | "strong_antibiotic"
+                        )),
                 "invalid BN effect duration"
             );
             if row.duration > 0 {
@@ -100,6 +102,12 @@ struct Wound {
 pub(super) struct Actors {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     effects: Option<SurvivorEffects>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    modifiers: Option<Modifiers>,
     wounds: Vec<Wound>,
     conditions: BTreeMap<CombatCondition, u16>,
     exercise: BTreeMap<String, u32>,
@@ -116,6 +124,7 @@ impl Actors {
         use CombatCondition::*;
         let mut result = Self {
             effects: None,
+            modifiers: None,
             wounds: vec![],
             conditions: BTreeMap::new(),
             exercise: BTreeMap::new(),
@@ -134,6 +143,7 @@ impl Actors {
                 }
             }
         }
+        let mut modifiers = Modifiers::default();
         let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
         effects(
             &player.effects,
@@ -144,6 +154,13 @@ impl Actors {
                     return Ok(());
                 }
                 if imported.read(id, bp, seconds, intensity, permanent, warnings)? {
+                    return Ok(());
+                }
+                if let Some(rule) = data.modifier_rule(id).filter(|_| !permanent) {
+                    modifiers.push(id, bp, seconds, intensity);
+                    if rule.has_symptoms {
+                        warnings.insert("Timed effects adjust character stats and speed. Other symptoms are omitted.".into());
+                    }
                     return Ok(());
                 }
                 let kind = match id {
@@ -213,10 +230,18 @@ impl Actors {
             },
         )?;
         result.effects = Some(imported);
+        result.modifiers = Some(modifiers.finish(turn, data)?);
         Ok(result)
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        if let Some(start) = &self.modifiers {
+            ensure!(
+                save.includes_disease_progression(),
+                "missing native effect state"
+            );
+            start.validate(save.turn)?;
+        }
         let profile = save.profile();
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
@@ -257,6 +282,9 @@ impl Actors {
 
     pub(super) fn apply(&self, world: &mut World<'_>, save: &BnSave) -> Result<()> {
         world.imported_effects = self.effects;
+        if let Some(start) = &self.modifiers {
+            start.apply(world)?;
+        }
         if let Some(initial) = self.effects.and_then(|e| e.illness) {
             world.enable_disease_progression()?;
             let needs = world.needs.as_mut().expect("enabled");
@@ -298,6 +326,10 @@ impl Actors {
 }
 
 impl BnSave {
+    pub fn includes_native_modifiers(&self) -> bool {
+        self.actors.as_ref().is_some_and(|a| a.modifiers.is_some())
+    }
+
     pub fn includes_disease_progression(&self) -> bool {
         self.actors
             .as_ref()

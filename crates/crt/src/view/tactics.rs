@@ -41,6 +41,7 @@ impl Language {
             Techniques => self.text("기술", "Techniques"),
             Manuals => self.text("교재", "Manuals"),
             Weapons => self.text("무기 공격", "Weapon attacks"),
+            Effects => self.text("상태 효과", "Effects"),
         }
     }
     fn conditions(self, game: &Mission) -> Vec<String> {
@@ -80,6 +81,17 @@ impl Language {
                 )
                 .into(),
             );
+        }
+        let mut effects = game.world.native_modifiers();
+        if let Some(first) = effects.next() {
+            let count = effects.count() + 1;
+            conditions.push(format!(
+                "E {} {count}   {} ×{} {}s",
+                self.text("상태 효과", "Effects"),
+                first.id,
+                first.intensity,
+                seconds(first.remaining_moves)
+            ));
         }
         conditions
     }
@@ -231,8 +243,10 @@ impl View {
             self.paint(MINT, line(tr("붙잡히지 않음", "Free to move")))
         };
         lines.push(hold);
-        for condition in technique_details(&self.language.conditions(game), width) {
-            lines.push(self.paint(DANGER, line(&condition)));
+        if menu.page != Effects {
+            for condition in technique_details(&self.language.conditions(game), width) {
+                lines.push(self.paint(DANGER, line(&condition)));
+            }
         }
         let style = world
             .martial_style()
@@ -274,6 +288,44 @@ impl View {
         let mut choices = Vec::new();
         let mut details = Vec::new();
         let help = match menu.page {
+            Effects => {
+                for (i, effect) in world.native_modifiers().enumerate() {
+                    choices.push(format!(
+                        "{} ×{}  {}s",
+                        effect.id,
+                        effect.intensity,
+                        seconds(effect.remaining_moves)
+                    ));
+                    if i == menu.index {
+                        let resistance = if effect.resisted {
+                            tr("내성 적용", "Resisted")
+                        } else {
+                            tr("일반", "Normal")
+                        };
+                        let part = if effect.part == "num_bp" {
+                            tr("전신", "Whole body")
+                        } else {
+                            effect.part
+                        };
+                        details.push(format!("{part}  {resistance}"));
+                        for (label, value) in [
+                            (tr("힘", "STR"), effect.strength),
+                            (tr("민첩", "DEX"), effect.dexterity),
+                            (tr("지각", "PER"), effect.perception),
+                            (tr("지능", "INT"), effect.intelligence),
+                            (tr("속도", "Speed"), effect.speed),
+                        ] {
+                            if value != 0 {
+                                details.push(format!("{label}{value:+}"));
+                            }
+                        }
+                    }
+                }
+                tr(
+                    "지속 시간과 내성을 반영한 능력치 변화",
+                    "Duration and modifiers after resistance",
+                )
+            }
             Threats => {
                 for (i, m) in TacticsMenu::visible(world).into_iter().enumerate() {
                     choices.push(format!(
@@ -730,8 +782,8 @@ impl View {
                 count
             )),
         ));
-        let full =
-            menu.page == Threats || menu.page == Techniques && world.martial_selection_enabled();
+        let full = matches!(menu.page, Threats | Effects)
+            || menu.page == Techniques && world.martial_selection_enabled();
         let details = if full {
             technique_details(&details, width)
         } else {

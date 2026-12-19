@@ -347,6 +347,9 @@ impl Language {
                 if world.weapon_attacks_enabled() {
                     actions.push(('w', tr("무기 공격", "Weapons")));
                 }
+                if world.native_modifiers().next().is_some() {
+                    actions.push(('e', tr("상태 효과", "Effects")));
+                }
                 actions
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],

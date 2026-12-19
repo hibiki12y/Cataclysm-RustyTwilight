@@ -396,6 +396,10 @@
 - For gun modifiers check Aftershock and its Exotic Ammo dependency.
   Compare a numeric barrel damage bonus with its derived variant as
   well as the typed damage units used by the unmodified game.
+- For imported effects, check the last move of a dose and the first
+  move of its follow-up. A later dose must not extend the time shown
+  before that dose starts. Inspect the last page of conditions at 56×21
+  and reopen a checkpoint while the user is selecting a condition.
 - Test a mount with only its native monster_saddled effect and with
   only its tack_item. Remove both when checking an unsaddled horse.
 - Compare both the animal and rider scent immediately after mounting
@@ -404,3 +408,6 @@
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.
+- Build legacy import fixtures from the fields present in that revision.
+  Removing illness or survivor effects also removes the later modifier
+  table. Verify that a mixed revision is rejected before using the fixture.

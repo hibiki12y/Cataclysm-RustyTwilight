@@ -305,6 +305,21 @@ def effects(world):
     submap(world, 0, 0)
 
 
+def modifiers(world):
+    """An antitoxin wears off while crossing a two-floor clinic."""
+    effects = {
+        key: {"12": dict(eff_type=key, bp=12, duration=duration, intensity=level)}
+        for key, duration, level in [
+            ("antitoxin", 2, 1),
+            ("adrenaline", 3, 1),
+            ("paralyzepoison", 10, 6),
+        ]
+    }
+    character(world / "test.sav", (2, 2, -1), turn=43200, effects=effects)
+    for z, stairs in [(-1, "t_stairs_up"), (0, "t_stairs_down")]:
+        submap(world, 0, 0, z, terrain=[["t_floor", 26], stairs, ["t_floor", 117]])
+
+
 def illness(world):
     """Follow overlapping doses and a tapeworm through a two-floor clinic."""
 
@@ -570,6 +585,7 @@ def main():
         traps(dest)
         effects(dest / "effects")
         illness(dest / "illness")
+        modifiers(dest / "modifiers")
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)

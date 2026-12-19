@@ -2387,3 +2387,45 @@ fn advanced_gun_mod_kit_resumes_before_converting_the_carbine() {
     assert_eq!(instance(&end, cell)["battery"]["charges"], 75);
     assert_eq!(end, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Restore the selected effect from a snapshot without the source. Wait
+/// for the antidote to expire, then compare the initial state on restart.
+#[test]
+fn native_modifiers_survive_pending_selection_and_restart() {
+    let crt = Sandbox::new("");
+    let file = "resistance.sav";
+    let mut raw: Value =
+        serde_json::from_str(write_survivor(&crt, file).split_once('\n').unwrap().1).unwrap();
+    for (id, seconds) in [("antitoxin", 1), ("badpoison", 6)] {
+        raw["player"]["effects"][id]["12"] =
+            json!({"bp":12,"eff_type":id,"duration":seconds,"intensity":1});
+    }
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let start = crt.replay(&[
+        "--import-bn",
+        file,
+        "--seed",
+        "42",
+        "--replay",
+        "@e2",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["tactics_menu"]["page"], "effects");
+    assert_eq!(start["tactics_menu"]["index"], 1);
+    assert_eq!(start["tactics"]["native_modifiers"][1]["resisted"], true);
+    assert_eq!(start["tactics"]["native_modifiers"][1]["strength"], -1);
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let expired = crt.replay(&["--load", SAVE, "--replay", "@.@e", "--save", SAVE]);
+    let row = &expired["tactics"]["native_modifiers"][0];
+    assert_eq!(row["id"], "badpoison");
+    assert_eq!(row["strength"], -3);
+    assert_eq!(row["resisted"], false);
+    assert_eq!(
+        row["remaining_moves"].as_u64().unwrap() + expired["elapsed_moves"].as_u64().unwrap(),
+        600
+    );
+    assert_eq!(expired, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r@e2"]));
+}

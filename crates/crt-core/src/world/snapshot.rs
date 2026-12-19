@@ -72,6 +72,12 @@ pub struct WorldSnapshot {
     survivor: Option<Survivor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     imported_effects: Option<super::bn_save::effects::SurvivorEffects>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    native_modifiers: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     training: Option<crate::character::Training>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,6 +198,7 @@ impl<'a> World<'a> {
             item_rules: self.item_rules()?,
             survivor: self.survivor,
             imported_effects: self.imported_effects,
+            native_modifiers: self.native_modifiers.as_ref().map(|s| s.rules),
             training: self.training.clone(),
             needs: self.needs.clone(),
             senses: self.save_senses()?,
@@ -270,7 +277,8 @@ impl<'a> World<'a> {
             "changed BN mod identities, order or content"
         );
         ensure!(
-            s.imported_effects == self.imported_effects,
+            s.imported_effects == self.imported_effects
+                && s.native_modifiers == self.native_modifiers.as_ref().map(|m| m.rules),
             "changed initial BN effects"
         );
         ensure!(

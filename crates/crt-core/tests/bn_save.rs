@@ -1316,3 +1316,6 @@ fn martial_conditions_import_worn_brass_knuckles() {
     assert_eq!(w.weapon_condition(id).unwrap().level, 1);
     assert!(w.snapshot().is_err());
 }
+
+#[path = "bn_save/modifiers.rs"]
+mod modifiers;

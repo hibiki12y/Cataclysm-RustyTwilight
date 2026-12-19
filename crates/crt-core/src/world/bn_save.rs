@@ -2,6 +2,8 @@
 //! The optional nearby importer reads a separate set of local world files.
 mod actors;
 pub(super) mod effects;
+pub(super) mod modifiers;
+pub use modifiers::NativeModifier;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::Journal;

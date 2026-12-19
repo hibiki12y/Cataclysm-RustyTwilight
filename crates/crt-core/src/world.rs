@@ -39,7 +39,7 @@ mod zones;
 
 use anyhow::{ensure, Context, Result};
 pub use bionics::{SurgeryPreview, SurgeryReport};
-pub use bn_save::BnSave;
+pub use bn_save::{BnSave, NativeModifier};
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
@@ -320,6 +320,7 @@ pub struct World<'a> {
     elapsed_moves: u64,
     survivor: Option<Survivor>,
     imported_effects: Option<bn_save::effects::SurvivorEffects>,
+    native_modifiers: Option<std::sync::Arc<bn_save::modifiers::Schedule>>,
     training: Option<crate::character::Training>,
     needs: Option<Needs>,
     senses: Option<senses::Senses>,
@@ -389,6 +390,7 @@ impl<'a> World<'a> {
             elapsed_moves: 0,
             survivor: None,
             imported_effects: None,
+            native_modifiers: None,
             training: None,
             needs: None,
             senses: None,

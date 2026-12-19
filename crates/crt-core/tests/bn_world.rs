@@ -1933,6 +1933,13 @@ fn imported_effects_validate_and_restore_monster_slots() {
         .as_object_mut()
         .unwrap()
         .remove("effects");
+    let mixed: BnSave = serde_json::from_value(normalized.clone()).unwrap();
+    assert!(mixed.validate().is_err());
+    // This revision predates the modifier table and its rule fingerprint.
+    normalized["actors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("modifiers");
     let legacy: BnSave = serde_json::from_value(normalized.clone()).unwrap();
     legacy.validate().unwrap();
     assert!(!legacy.includes_imported_effects());

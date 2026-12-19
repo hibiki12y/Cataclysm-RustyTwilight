@@ -200,6 +200,7 @@ impl World<'_> {
         let speed = load
             .speed()
             .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
+            .saturating_add_signed(self.native_bonus(|e| e.speed))
             .saturating_add_signed(self.current_bonuses().speed)
             .saturating_sub(self.combat_speed_penalty())
             .saturating_sub(u32::from(self.web_speed_penalty()))

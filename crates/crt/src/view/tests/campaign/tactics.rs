@@ -840,3 +840,75 @@ fn martial_stance_preserves_the_equipped_weapon() {
     replay.replay(session.commands()).unwrap();
     assert_eq!(state(&replay.mission.world), state(w));
 }
+
+/// Select an effect across a long native list, checking every standard
+/// viewport. Browsing and jumping between pages must leave the timer alone.
+#[test]
+fn native_modifiers_can_be_paged_without_spending_time() {
+    let (data, maps) = populated_catalog();
+    let mut player = serde_json::json!({"name":"Explorer", "str_max":8, "dex_max":8,
+        "int_max":8, "per_max":8, "stamina":8000});
+    for id in [
+        "antitoxin",
+        "badpoison",
+        "drunk",
+        "teargas",
+        "meth",
+        "glare",
+        "shakes",
+        "cig",
+        "paralyzepoison",
+        "blisters",
+        "spores",
+        "formication",
+        "asthma",
+    ] {
+        player["effects"][id]["12"] =
+            serde_json::json!({"bp":12,"eff_type":id,"duration":5,"intensity":1});
+    }
+    let raw = serde_json::json!({"turn":43200,"player":player});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut session = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    session.key('@').unwrap();
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("E 상태 효과 13", "E Effects 13")),
+            "{screen}"
+        );
+        assert!(lang
+            .actions(&session)
+            .1
+            .contains(&('e', lang.text("상태 효과", "Effects"))));
+    });
+    session.replay("e3").unwrap();
+    screens(&session, |lang, screen| {
+        assert!(screen.contains("badpoison ×1  5.00s"), "{screen}");
+        assert!(
+            screen.contains(lang.text("내성 적용", "Resisted")),
+            "{screen}"
+        );
+        assert!(screen.contains(lang.text("힘-1", "STR-1")), "{screen}");
+        assert!(
+            screen.contains(lang.text("속도-10", "Speed-10")),
+            "{screen}"
+        );
+    });
+    session.replay("e13").unwrap();
+    screens(&session, |_, screen| {
+        assert!(screen.contains("teargas ×1  5.00s"), "{screen}");
+    });
+    session.key(']').unwrap();
+    assert_eq!(session.tactics.page, TacticsPage::Threats);
+    session.key('[').unwrap();
+    assert_eq!(session.tactics.page, TacticsPage::Effects);
+    assert_eq!(session.mission.world.elapsed_moves(), 0);
+}

@@ -38,6 +38,7 @@ CASES = {
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
     "illness": ("];2", "!;3![", ["--seed", "42"]),
+    "modifiers": ("]@e3", "@..[@e", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
@@ -213,6 +214,24 @@ def check_world(binary, data, directory, source):
         check_tailor(initial, continued)
     if name == "coolers":
         check_coolers(initial, continued)
+    if name == "modifiers":
+        early = {e["id"]: e for e in initial["tactics"]["native_modifiers"]}
+        late = {e["id"]: e for e in continued["tactics"]["native_modifiers"]}
+        if not (
+            initial["region"]["z"] == 0
+            and initial["tactics_menu"]["index"] == 2
+            and early["paralyzepoison"]["speed"] == -18
+            and early["paralyzepoison"]["resisted"]
+            and "antitoxin" in early
+            and "adrenaline" in early
+            and continued["region"]["z"] == -1
+            and set(late) == {"paralyzepoison", "adrenaline_comedown"}
+            and late["paralyzepoison"]["speed"] == -30
+            and not late["paralyzepoison"]["resisted"]
+            and late["adrenaline_comedown"]["remaining_moves"]
+            == 6300 - continued["elapsed_moves"]
+        ):
+            raise RuntimeError("antitoxin expiry or adrenaline comedown changed")
     if name == "illness":
         before = initial["needs"]
         after = continued["needs"]

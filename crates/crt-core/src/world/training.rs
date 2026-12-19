@@ -56,8 +56,11 @@ impl World<'_> {
         let base = self.mutation_modifiers().perception.apply(base);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 3);
-        (i32::from(base) + self.implant_stat("PER") + self.spell_bonus(|r| r.perception))
-            .clamp(1, 20) as u8
+        (i32::from(base)
+            + self.implant_stat("PER")
+            + self.native_bonus(|e| e.perception)
+            + self.spell_bonus(|r| r.perception))
+        .clamp(1, 20) as u8
     }
 
     pub(super) fn advance_training(&mut self, start: u64, result: Outcome) {

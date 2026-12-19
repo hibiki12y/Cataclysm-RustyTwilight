@@ -18,10 +18,15 @@ impl World<'_> {
         let base = self.mutation_modifiers().strength.apply(base);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 0).min(40);
+        let bonus = self.native_bonus(|e| e.strength);
         if !self.surgery_enabled() {
-            return base;
+            return if bonus == 0 {
+                base
+            } else {
+                (i32::from(base) + bonus).clamp(1, 40) as u8
+            };
         }
-        let mut extra = self.implant_stat("STR");
+        let mut extra = self.implant_stat("STR") + bonus;
         for (b, _) in self
             .installed_bionics()
             .filter(|(b, _)| b.active_strength != 0 && self.bionic_active(&b.id))

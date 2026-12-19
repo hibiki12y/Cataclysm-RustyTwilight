@@ -42,6 +42,7 @@ struct Reference {
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
     monster_definitions: BTreeMap<String, BTreeMap<String, Value>>,
     monster_drops: BTreeMap<String, Value>,
+    survivor_modifiers: BTreeMap<String, Vec<[i32; 5]>>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
     item_definitions: BTreeMap<String, Value>,
@@ -2639,6 +2640,36 @@ fn compare_mutations(data: &Catalog, r: &Reference) -> Result<()> {
 
 /// Body part maps in BN have no ordering constraint. Compare power and
 /// storage in their native integer units and fractional effects in millionths.
+fn compare_effects(data: &Catalog, r: &Reference) -> Result<usize> {
+    ensure!(
+        r.survivor_modifiers.len() == data.modifier_rules().len()
+            && !r.survivor_modifiers.is_empty(),
+        "different survivor effect table"
+    );
+    let mut count = 0;
+    for (id, rule) in data.modifier_rules() {
+        let rows = r
+            .survivor_modifiers
+            .get(id)
+            .with_context(|| format!("missing BN effect {id}"))?;
+        ensure!(
+            rows.len() == 2 * usize::from(rule.max_intensity),
+            "{id} maximum intensity changed"
+        );
+        for (i, &native) in rows.iter().enumerate() {
+            let intensity = (i / 2 + 1) as u16;
+            let reduced = i % 2 == 1;
+            let actual = rule.values(intensity, reduced);
+            ensure!(
+                native == actual,
+                "{id} intensity {intensity} reduced={reduced}: BN {native:?}, CRT {actual:?}"
+            );
+            count += actual.len();
+        }
+    }
+    Ok(count)
+}
+
 fn compare_bionics(data: &Catalog, r: &Reference) -> Result<()> {
     for (id, slots) in &r.bionic_slots {
         ensure!(data.bionic_slots(id) == *slots, "bionic slots {id}");
@@ -2738,6 +2769,7 @@ fn main() -> Result<()> {
     compare_tactics(&data, &reference)?;
     compare_martial(&data, &reference)?;
     compare_mutations(&data, &reference)?;
+    let modifiers = compare_effects(&data, &reference)?;
     compare_bionics(&data, &reference)?;
     compare_spells(&data, &reference)?;
     compare_stats(&data, &reference)?;
@@ -2778,7 +2810,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {modifiers} timed effect modifiers, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),

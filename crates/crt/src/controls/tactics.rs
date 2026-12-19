@@ -17,16 +17,18 @@ pub enum TacticsPage {
     Techniques,
     Manuals,
     Weapons,
+    Effects,
 }
 
 impl TacticsPage {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Threats,
         Self::Corpses,
         Self::Styles,
         Self::Techniques,
         Self::Manuals,
         Self::Weapons,
+        Self::Effects,
     ];
     fn key(self) -> char {
         match self {
@@ -36,6 +38,7 @@ impl TacticsPage {
             Self::Techniques => 't',
             Self::Manuals => 'm',
             Self::Weapons => 'w',
+            Self::Effects => 'e',
         }
     }
 }
@@ -139,6 +142,7 @@ impl TacticsMenu {
             }
             TacticsPage::Manuals => Self::manuals(w).len(),
             TacticsPage::Weapons => 1 + w.weapon_attacks().count(),
+            TacticsPage::Effects => w.native_modifiers().count(),
         }
     }
 
@@ -152,6 +156,7 @@ impl TacticsMenu {
             && game.world.monster_tactics_enabled()
             && game.world.boarded_vehicle().is_none()
             && (self.page != TacticsPage::Weapons || game.world.weapon_attacks_enabled())
+            && (self.page != TacticsPage::Effects || len > 0)
             && self.index < len.max(1)
             && (!self.typing || len > 0)
     }
@@ -269,11 +274,15 @@ impl Session<'_> {
     pub(super) fn tactics_key(&mut self, key: char) -> Result<()> {
         let menu = &mut self.tactics;
         menu.blocked = false;
-        let tabs = if self.mission.world.weapon_attacks_enabled() {
-            &TacticsPage::ALL[..]
-        } else {
-            &TacticsPage::ALL[..5]
-        };
+        let world = &self.mission.world;
+        let tabs: Vec<_> = TacticsPage::ALL
+            .into_iter()
+            .filter(|page| match page {
+                TacticsPage::Weapons => world.weapon_attacks_enabled(),
+                TacticsPage::Effects => world.native_modifiers().next().is_some(),
+                _ => true,
+            })
+            .collect();
         let count = menu.len(&self.mission.world);
         if let Some(page) = tabs.iter().copied().find(|p| p.key() == key) {
             *menu = TacticsMenu {

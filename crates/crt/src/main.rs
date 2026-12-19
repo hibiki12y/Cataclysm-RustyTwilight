@@ -2369,6 +2369,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
+            let modifiers = world.native_modifiers().collect::<Vec<_>>();
+            if !modifiers.is_empty() {
+                result["tactics"]["native_modifiers"] = json!(modifiers);
+            }
             if world.native_blind_moves() > 0 {
                 result["tactics"]["blind_moves"] = world.native_blind_moves().into();
             }

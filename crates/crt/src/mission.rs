@@ -276,6 +276,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::ImportedEffects)
                     && save.includes_disease_progression()
                         == (self.campaign_rules >= CampaignRules::DiseaseProgression)
+                    && save.includes_native_modifiers()
+                        == (self.campaign_rules >= CampaignRules::NativeModifiers)
                     && save.includes_missions()
                         == (self.campaign_rules >= CampaignRules::NativeMissions)
                     && save.includes_native_inventory()

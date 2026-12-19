@@ -145,7 +145,10 @@ impl World<'_> {
         {
             s.dexterity = self.rpg_attribute(s.dexterity, 1);
         }
-        s.dexterity = (i32::from(s.dexterity) + self.implant_stat("DEX")).clamp(1, 20) as u8;
+        s.dexterity = (i32::from(s.dexterity)
+            + self.implant_stat("DEX")
+            + self.native_bonus(|e| e.dexterity))
+        .clamp(1, 20) as u8;
         if !self.spell_effects().is_empty() {
             s.strength =
                 (i32::from(s.strength) + self.spell_bonus(|r| r.strength)).clamp(1, 20) as u8;
@@ -162,8 +165,11 @@ impl World<'_> {
         let base = self.mutation_modifiers().intelligence.apply(base);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 2);
-        (i32::from(base) + self.implant_stat("INT") + self.spell_bonus(|r| r.intelligence))
-            .clamp(1, 20) as u8
+        (i32::from(base)
+            + self.implant_stat("INT")
+            + self.native_bonus(|e| e.intelligence)
+            + self.spell_bonus(|r| r.intelligence))
+        .clamp(1, 20) as u8
     }
     pub(super) fn timed_spell(&mut self, spell: &Spell, level: u8, monster: Option<usize>) {
         let Some(r) = spell.rules.as_ref() else {

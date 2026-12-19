@@ -19,6 +19,8 @@ mod protection;
 mod ranged;
 mod settlement;
 mod stamina;
+pub(crate) mod status;
+pub use status::ModifierRule;
 mod tactics;
 mod traps;
 mod weapon;
@@ -217,6 +219,7 @@ pub struct Catalog {
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
+    status: BTreeMap<String, ModifierRule>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
     stamina: StaminaRules,
@@ -628,6 +631,7 @@ struct Sources {
     magic: magic::MagicRules,
     implants: bionics::Implants,
     injuries: injury::Sources,
+    status: BTreeMap<String, ModifierRule>,
     stamina: stamina::Options,
     needs: food::Options,
     healing_rate: Option<f32>,
@@ -761,7 +765,11 @@ impl Sources {
                 self.implants.add_slot(&record)?;
                 return self.injuries.add_part(&record);
             }
-            "effect_type" => return self.injuries.add_effect(&serde_json::from_str(text)?),
+            "effect_type" => {
+                let row = serde_json::from_str(text)?;
+                ModifierRule::load(&mut self.status, &row)?;
+                return self.injuries.add_effect(&row);
+            }
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "MIGRATION" if self.layer > 0 => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
@@ -904,6 +912,7 @@ impl Sources {
             item_groups: self.item_groups,
             monsters,
             injuries: injuries.rules,
+            status: self.status,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             items,

@@ -307,6 +307,13 @@ fn disease_state_is_bounded_and_cannot_cross_a_legacy_snapshot() {
         .as_object_mut()
         .unwrap()
         .remove("illness");
+    let mixed: BnSave = serde_json::from_value(normalized.clone()).unwrap();
+    assert!(mixed.validate().is_err());
+    // This revision predates the modifier table and its rule fingerprint.
+    normalized["actors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("modifiers");
     let legacy: BnSave = serde_json::from_value(normalized).unwrap();
     let mut old = fresh();
     old.import_bn_save(&legacy).unwrap();
