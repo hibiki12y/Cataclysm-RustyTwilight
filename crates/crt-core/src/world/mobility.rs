@@ -252,6 +252,10 @@ impl World<'_> {
             && self.can_access_items(target)
             && self.map.faction_owner(target).is_none()
         {
+            let convoy = matches!(
+                self.field_target(),
+                Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
+            );
             let surgery = self.surgery_enabled();
             let advanced = self.implant_fuel().is_some()
                 && self
@@ -260,7 +264,8 @@ impl World<'_> {
                     .any(|(kind, _)| self.item_id(*kind) == "autoclave");
             let data = self.map.catalog();
             self.last_pickups = self.items.take_at(target, |kind| {
-                surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
+                convoy && data.item_id(kind) == "rmi2_corpse"
+                    || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
                     || advanced
                         && matches!(
                             data.item_id(kind),

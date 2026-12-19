@@ -296,6 +296,12 @@ impl World<'_> {
             {
                 self.hospital_drive().is_some()
             }
+            (Goal::Item { .. }, _)
+                if self.npc_quest(giver).and_then(|d| d.encounter())
+                    == Some(super::Encounter::Convoy) =>
+            {
+                self.convoy_status().is_some_and(|s| s.ready)
+            }
             (Goal::Item { item, count: 1 }, _)
                 if self
                     .npc_quest(giver)

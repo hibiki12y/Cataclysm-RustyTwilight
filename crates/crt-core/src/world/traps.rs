@@ -215,6 +215,21 @@ impl<'a> World<'a> {
             .expect("loaded floor")
     }
 
+    /// A report can install a camp on a previously explored floor. Keep
+    /// existing removals and player deployments when adding its fixtures.
+    pub(super) fn update_factory_traps(&mut self, zone: &str) {
+        if !self.traps_enabled() {
+            return;
+        }
+        let fresh = Area::new(self.zone_map(zone).expect("visited factory"));
+        if let Some(current) = self.traps.as_mut().and_then(|s| s.areas.get_mut(zone)) {
+            current.layout = fresh.layout;
+            for (key, id) in fresh.placed {
+                current.placed.entry(key).or_insert(id);
+            }
+        }
+    }
+
     pub(super) fn enter_traps(&mut self) {
         let Some(state) = &mut self.traps else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");

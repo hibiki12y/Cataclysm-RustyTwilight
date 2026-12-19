@@ -1,5 +1,6 @@
 //! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
+mod convoy;
 mod encounters;
 mod groups;
 mod item_groups;

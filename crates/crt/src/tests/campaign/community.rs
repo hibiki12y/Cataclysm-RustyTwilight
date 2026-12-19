@@ -819,3 +819,48 @@ fn hospital_blood_prompt_resumes_at_the_real_device_pair() {
     assert!(s.key('.').is_err());
     assert_eq!(s.mission.world.elapsed_moves(), before);
 }
+
+/// Walk to the site, open the live card menu and resume the same row.
+/// A remote attempt must leave time and the on-card data unchanged.
+#[test]
+fn convoy_field_menu_resumes_with_the_correct_target_and_cost() {
+    let mut game = field_assignment("MISSION_ROBOFAC_INTERCOM_2");
+    assert_eq!(game.mission.region_name(), "road_ew");
+    let start = game.mission.world.elapsed_moves();
+    game.replay("\"ejk").unwrap();
+    let mut game = resume(&game);
+    assert!(game.community.field);
+    let status = game.mission.world.convoy_status().unwrap();
+    assert!(status.on_site);
+    let body = status.corpse.unwrap();
+    for (language, title, action) in [
+        (Language::Ko, "호송대 기억 복사", "E 현장   . 확인"),
+        (Language::En, "Convoy memory scan", "E scene   . confirm"),
+    ] {
+        for (width, height) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&game, width, height);
+            for expected in [
+                title,
+                action,
+                "J/K",
+                &format!("({},{})", body.x, body.y),
+                &format!("#{}", status.kit),
+            ] {
+                assert!(frame.contains(expected), "{expected} absent from {frame}");
+            }
+        }
+    }
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), start);
+    assert!(game
+        .mission
+        .world
+        .convoy_status()
+        .unwrap()
+        .download
+        .is_none());
+}

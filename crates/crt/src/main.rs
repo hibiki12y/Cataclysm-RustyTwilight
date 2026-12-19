@@ -2175,6 +2175,12 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(drop) = game.world.supply_drop() {
                 result["supply_drop"] = json!(drop);
             }
+            if let Some(camp) = game.world.factory_camp() {
+                result["factory_camp"] = json!(camp);
+            }
+            if let Some(status) = game.world.convoy_status() {
+                result["mission_convoy"] = json!(status);
+            }
             if let Some(ranch) = game.world.ranch() {
                 result["ranch_prospectus"] = json!(ranch);
             }

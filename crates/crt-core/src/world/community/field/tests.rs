@@ -526,3 +526,5 @@ mod supply;
 mod necropolis;
 
 mod hospital;
+
+mod convoy;

@@ -131,6 +131,29 @@ impl World<'_> {
         let data = fleet.data.clone();
         let mut ids = vec![];
         office::populate(self, layout, seed, &mut ids);
+        if let Some(wrecks) = self
+            .field_target()
+            .and_then(|(job, _, _)| self.mission_definition(job))
+            .and_then(|q| q.convoy_wrecks())
+            .map(<[_]>::to_vec)
+        {
+            // The caller reserved the actual east-facing footprints during
+            // mapgen. Status 1 and fuel 0 are the normal wreck rules below.
+            let mut staged = self.clone();
+            for wreck in wrecks {
+                let id = staged.spawn_vehicle(
+                    &wreck.vehicle,
+                    wreck.origin(),
+                    crate::Direction::East,
+                    0,
+                )?;
+                for part in &mut staged.vehicle_mut(id).parts {
+                    part.hp = (part.hp / 5).max(1);
+                }
+                ids.push(id);
+            }
+            *self = staged;
+        }
         for tile in layout {
             let Some(variants) = data.0.placements.get(&tile.map) else {
                 continue;

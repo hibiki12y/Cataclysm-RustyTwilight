@@ -372,8 +372,12 @@ impl World<'_> {
                 if self.mission_variables().is_some() {
                     report.message.clone_from(&def.events.accepted);
                 }
+                let convoy = def.encounter() == Some(super::Encounter::Convoy);
                 let supplies = def.supplies.clone();
                 self.pay_gifts(&supplies, report)?;
+                if convoy {
+                    self.issue_convoy(report)?;
+                }
                 let q = self.npc_mut(id).quest.as_mut().expect("offered");
                 q.status = QuestStatus::Active;
                 q.deadline = deadline;
@@ -386,7 +390,11 @@ impl World<'_> {
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
-                self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
+                if def.encounter() == Some(super::Encounter::Convoy) {
+                    self.turn_in_convoy(id)?;
+                } else {
+                    self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
+                }
                 if matches!(def.goal, Goal::Assignment(_)) {
                     self.finish_field(id)?;
                 }
@@ -394,6 +402,7 @@ impl World<'_> {
                 self.mission_event(id, Phase::Report)?;
                 self.npc_mut(id).earn(def.value)?;
                 self.complete_mission(id, &def);
+                self.install_factory(&def)?;
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;
                 }

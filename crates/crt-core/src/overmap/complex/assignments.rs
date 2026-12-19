@@ -286,6 +286,7 @@ impl<'a> Building<'a> {
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
                     Encounter::SupplyDrop
                     | Encounter::Ranch
+                    | Encounter::Convoy
                     | Encounter::Prototype
                     | Encounter::Prison
                     | Encounter::Analyzer => {
@@ -297,6 +298,16 @@ impl<'a> Building<'a> {
                     step.id.clone(),
                 ));
                 route.push(area);
+                if kind == Encounter::Convoy {
+                    route.push(Self::from_site(
+                        &sites.hub_surface()?,
+                        data,
+                        maps,
+                        "hub_01",
+                        seed,
+                        true,
+                    )?);
+                }
                 if kind == Encounter::Ranch {
                     route.push(Self::route_section(
                         data,
@@ -462,6 +473,7 @@ impl<'a> Building<'a> {
         use crate::community::Encounter;
         let mut analyzer = None;
         let mut generated = match quest.encounter() {
+            Some(Encounter::Convoy) => maps.convoy_site(data, updates, seed)?,
             Some(Encounter::Prototype) => maps.prototype_site(data, updates, seed)?,
             Some(Encounter::Analyzer) => {
                 let (lab, console, pad) = maps.analyzer_room(data, seed)?;
@@ -481,6 +493,14 @@ impl<'a> Building<'a> {
         }
         let anchor = match (analyzer, &quest.goal) {
             (Some((_, pad)), _) => pad,
+            _ if quest.encounter() == Some(Encounter::Convoy) => {
+                generated
+                    .spawns
+                    .iter()
+                    .find(|s| s.id == "rmi2_corpse")
+                    .context("missing convoy objective")?
+                    .position
+            }
             (_, Goal::Person { at, .. }) => {
                 section.translate(*at).context("invalid contact position")?
             }
@@ -506,6 +526,19 @@ impl<'a> Building<'a> {
             for _ in 0..spawn.count {
                 place_actor(&mut initial, at, entry, &spawn.id)?;
             }
+        }
+        if quest.encounter() == Some(Encounter::Convoy) {
+            ensure!(
+                initial.map().connected_to(entry)(anchor),
+                "unreachable convoy objective"
+            );
+            initial.set_field_site(FieldSite {
+                id: quest.id.clone(),
+                at: anchor,
+                targets: Vec::new(),
+                scanner: None,
+            });
+            initial.reserve_convoy(quest)?;
         }
         if let Some((at, pad)) = analyzer {
             ensure!(

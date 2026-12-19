@@ -316,11 +316,21 @@ impl World<'_> {
     /// A terminal, a marked animal and a peaceful assassination target
     /// require a confirmed action. Rejected actions spend no time or items.
     pub fn interact_field(&mut self) -> Result<()> {
+        self.interact_field_at(0)
+    }
+
+    /// Confirm the selected physical storage card for a convoy scan.
+    /// Other field interactions have a single, implicit selection.
+    pub fn interact_field_at(&mut self, index: usize) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         let mut next = self.clone();
+        let convoy = matches!(next.field_target(), Some((super::convoy::JOB, _, _)));
+        ensure!(convoy || index == 0, "invalid field selection");
         if next.can_collect_sample() || next.hospital_console().is_some() {
             next.hospital_action()?;
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        } else if convoy {
+            next.run_convoy(index)?;
         } else if next.analyzer().is_some() {
             next.run_analyzer()?;
         } else {

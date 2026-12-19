@@ -232,6 +232,94 @@ impl View {
                     lines.push(close);
                     return lines;
                 }
+                if let Some(status) = world.convoy_status().filter(|s| s.on_site) {
+                    let body = status.corpse.map_or_else(
+                        || tr("찾을 수 없음", "not on the ground").to_owned(),
+                        |p| format!("({},{})", p.x, p.y),
+                    );
+                    let name = status
+                        .cards
+                        .get(menu.index)
+                        .map_or_else(|| tr("없음", "none").to_owned(), |id| format!("#{id}"));
+                    let hint = if status.reported {
+                        tr(
+                            "기록과 장비를 제출했습니다.",
+                            "The recording and kit have been returned.",
+                        )
+                    } else if !status.active {
+                        tr("활성 의뢰 없음", "No active assignment.")
+                    } else if status.ready {
+                        tr(
+                            "기록한 카드와 키트를 반납하세요.",
+                            "Return the recorded card and kit.",
+                        )
+                    } else if status.download.is_some() {
+                        tr(
+                            "기록을 담은 카드를 다시 챙기세요.",
+                            "Retrieve the card with the recording.",
+                        )
+                    } else if world.is_riding() {
+                        tr("먼저 내리세요.", "Dismount first.")
+                    } else if status.corpse != Some(world.player()) {
+                        tr(
+                            "시신이 있는 칸에 서세요.",
+                            "Stand on the casualty's square.",
+                        )
+                    } else if !status.kit_carried || status.cards.is_empty() {
+                        tr(
+                            "지급한 키트와 데이터 카드가 필요합니다.",
+                            "Carry the issued kit and a data card.",
+                        )
+                    } else if status.card.is_some()
+                        && status.card != status.cards.get(menu.index).copied()
+                    {
+                        tr(
+                            "다른 카드로 처음부터 기록합니다.",
+                            "Using another card restarts the scan.",
+                        )
+                    } else {
+                        tr(
+                            "한 번에 최대 10분 동안 기록합니다.",
+                            "Record for up to ten minutes per action.",
+                        )
+                    };
+                    let remaining = if status.card.is_some()
+                        && status.card != status.cards.get(menu.index).copied()
+                        && status.download.is_none()
+                    {
+                        status.moves
+                    } else {
+                        status.remaining
+                    };
+                    return vec![
+                        title,
+                        rule,
+                        line(tr("호송대 기억 복사", "Convoy memory scan")),
+                        line(&format!(
+                            "{} {}   {} #{}",
+                            tr("시신", "Body"),
+                            body,
+                            tr("키트", "Kit"),
+                            status.kit
+                        )),
+                        line(&format!(
+                            "{} {}  J/K {}",
+                            tr("데이터 카드", "Data card"),
+                            name,
+                            tr("선택", "select")
+                        )),
+                        line(&format!(
+                            "{} {} {} / {}",
+                            tr("남은 시간", "Remaining"),
+                            remaining.div_ceil(6000),
+                            tr("분", "min"),
+                            status.moves.div_ceil(6000)
+                        )),
+                        line(hint),
+                        line(tr("E 현장   . 확인", "E scene   . confirm")),
+                        close,
+                    ];
+                }
                 if let Some(panel) = world.analyzer() {
                     use crt_core::community::AnalyzerResult;
                     let pad = panel.scanner;

@@ -248,6 +248,7 @@ impl CommunityMenu {
             ..Self::default()
         };
         if self.index > 0
+            && !game.world.convoy_status().is_some_and(|s| s.on_site)
             && self == hidden_cursor
             && self
                 .selected(&game.world)
@@ -268,10 +269,16 @@ impl CommunityMenu {
             return false;
         }
         if self.field {
+            let count = world
+                .convoy_status()
+                .filter(|s| s.on_site)
+                .map_or(1, |s| s.cards.len().max(1));
             return world.field_target().is_some()
+                && self.index < count
                 && *self
                     == Self {
                         field: true,
+                        index: self.index,
                         ..Self::default()
                     };
         }
@@ -457,10 +464,15 @@ impl Session<'_> {
             return Ok(());
         }
         if menu.field && matches!(key, 'j' | 'k') {
+            if let Some(state) = world.convoy_status().filter(|s| s.on_site) {
+                let count = state.cards.len().max(1);
+                menu.index = (menu.index + if key == 'k' { count - 1 } else { 1 }) % count;
+            }
             return Ok(());
         }
         if menu.field && key == '.' {
-            self.mission.world.interact_field()?;
+            let selected = menu.index;
+            self.mission.world.interact_field_at(selected)?;
             self.mission.clear_work_reports();
             self.mission.last = None;
             if self.mission.world.hp() == 0 {
@@ -469,7 +481,9 @@ impl Session<'_> {
             self.cancel();
             self.legacy_pickup = None;
             self.commands.truncate(self.committed);
-            self.commands.push_str("\"e.");
+            self.commands.push_str("\"e");
+            self.commands.push_str(&"j".repeat(selected));
+            self.commands.push('.');
             self.commit_commands();
             return Ok(());
         }

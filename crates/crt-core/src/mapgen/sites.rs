@@ -146,6 +146,39 @@ impl SiteCatalog {
         Ok(sites)
     }
 
+    /// The Hub's detached radio tower is ten sectors away. Assemble only
+    /// the contiguous eight surface sections for the intercom route.
+    pub(crate) fn hub_surface(&self) -> Result<Self> {
+        let full = self
+            .plans
+            .get("hub_01")
+            .and_then(|f| f.get(&0))
+            .context("missing factory surface")?;
+        let cells: BTreeMap<_, _> = full
+            .cells
+            .iter()
+            .filter(|(_, p)| p.map.starts_with("robofachq_surface_"))
+            .map(|(at, p)| (*at, p.clone()))
+            .collect();
+        ensure!(
+            cells.len() == 8 && !full.duplicate,
+            "invalid factory footprint"
+        );
+        Ok(Self {
+            plans: BTreeMap::from([(
+                "hub_01".into(),
+                BTreeMap::from([(
+                    0,
+                    Plan {
+                        cells,
+                        duplicate: false,
+                    },
+                )]),
+            )]),
+            ..Self::default()
+        })
+    }
+
     /// Candidate building IDs. Actual entrances depend on the generated ground floor.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.plans

@@ -57,6 +57,7 @@ pub struct MapLibrary {
     sections: BTreeMap<String, Vec<(Section, u32)>>,
     extended: Index,
     starts: Option<Index>,
+    pub(super) mission_chunks: BTreeMap<String, Value>,
     lab_methods: std::collections::BTreeSet<String>,
     security: BTreeMap<String, Value>,
     levels: levels::Levels,
@@ -380,6 +381,16 @@ impl MapLibrary {
             if let Some(id) = entry["nested_mapgen_id"].take().as_str() {
                 if let Some(index) = &mut self.starts {
                     let mut body = entry["object"].clone();
+                    // The start projection omits NPC and vehicle placement. Retain
+                    // the matching source for mission-triggered placements.
+                    if matches!(
+                        id,
+                        "robofac_mi2_convoy_ambush_chunk"
+                            | "robofac_hq_surface_freemerchant_camp"
+                            | "robofac_hq_surface_merc_1"
+                    ) {
+                        self.mission_chunks.insert(id.to_owned(), body.clone());
+                    }
                     // This one palette puts the battery's state on an item group rule.
                     // Keep its physical battery in the same id/count model as other loot.
                     if id == "lab_finale_loot_ice" {

@@ -24,6 +24,12 @@ pub(super) struct SitePlan {
     pub(super) negotiation: Option<super::supply::Terms>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub expedition: bool,
+    #[serde(skip)]
+    pub(super) factory_end: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) factory: Option<super::convoy::FactoryPlan>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) hub: Vec<super::factory::Change>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -52,6 +58,13 @@ impl SitePlan {
             encounter: None,
             route: None,
             negotiation: None,
+            factory: None,
+            hub: vec![],
+            factory_end: matches!(
+                row["id"].as_str(),
+                Some("MISSION_ROBOFAC_INTERCOM_2" | "MISSION_ROBOFAC_INTERCOM_3")
+            )
+            .then(|| row["end"].clone()),
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),
             expedition: false,
@@ -420,6 +433,7 @@ pub(crate) enum Encounter {
     SupplyDrop,
     Ranch,
     Analyzer,
+    Convoy,
     Prototype,
     Cabin,
     Prison,
@@ -461,6 +475,7 @@ impl MissionDefinition {
             "MISSION_GET_RECORD_ACCOUNTING" => {
                 (Encounter::Office, "office_tower_1", "record_accounting")
             }
+            "MISSION_ROBOFAC_INTERCOM_2" => (Encounter::Convoy, "road_ew", "mind_scan_robofac"),
             "MISSION_ROBOFAC_INTERCOM_1" => (Encounter::Prototype, "field", "robofac_test_data"),
             "MISSION_INVESTIGATE_CULT" => (Encounter::Cabin, "cabin_strange", "etched_skull"),
             "MISSION_INVESTIGATE_PRISON_VISIONARY" => {

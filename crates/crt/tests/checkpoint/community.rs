@@ -372,7 +372,7 @@ fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
         (
             "MISSION_ROBOFAC_INTERCOM_1",
             "robofac_intercom",
-            json!([{"map":"field","region":[1,0]}]),
+            json!([{"map":"field","region":[1,0]},{"map":"road_ew","region":[2,0]},{"map":"hub_01","region":[3,0]}]),
         ),
         (
             "MISSION_INVESTIGATE_CULT",
@@ -548,4 +548,48 @@ fn hospital_blood_checkpoint_preserves_the_issued_items_and_route() {
     assert_eq!(start["npcs"][0]["quest"]["status"], "active");
     assert!(start.get("hospital_analysis").is_none());
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Reopen the received kit with a fresh executable. Reject an early
+/// payment or duplicate acceptance without overwriting the original slot.
+#[test]
+fn convoy_checkpoint_keeps_the_kit_and_card_until_the_report() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "42",
+        "--quest-id",
+        "MISSION_ROBOFAC_INTERCOM_2",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_giver"], "robofac_intercom");
+    assert_eq!(
+        start["quest_route"][0],
+        json!({"map":"road_ew","region":[1,0]})
+    );
+    assert_eq!(
+        start["quest_route"][1],
+        json!({"map":"hub_01","region":[2,0]})
+    );
+    assert_eq!(start["community_report"]["received"], 2);
+    let log = &start["mission_convoy"];
+    assert_eq!(log["active"], true);
+    assert_eq!(log["ready"], false);
+    assert_eq!(log["on_site"], false);
+    assert!(log["download"].is_null() && start.get("factory_camp").is_none());
+    for (field, id) in [("kit", "mind_splicer"), ("issued_card", "data_card")] {
+        let item = instance(&start, log[field].as_u64().unwrap());
+        assert_eq!(item["id"], id);
+        assert_eq!(item["position"], start["player"]);
+    }
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    for keys in ["\"a.", "\"c."] {
+        crt.reject(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
+        assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
+    }
 }

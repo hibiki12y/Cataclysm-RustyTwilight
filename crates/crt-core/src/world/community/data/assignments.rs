@@ -426,6 +426,42 @@ impl CommunityCatalog {
             })
     }
 
+    /// The convoy follows the prototype. Keep the pre-convoy revision
+    /// on its original one-stop route, even for continued saves.
+    pub fn with_robofac_convoy(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        use super::super::convoy::{JOB, PROTOTYPE};
+        if !matches!(id, PROTOTYPE | JOB) {
+            return self.with_hospital_blood(id, giver, data, maps, seed);
+        }
+        let mut source = self.clone();
+        let rules = Arc::make_mut(&mut source.0);
+        if id == PROTOTYPE {
+            let first = rules
+                .missions
+                .get_mut(PROTOTYPE)
+                .context("missing prototype assignment")?;
+            first.enable_encounter()?;
+            ensure!(
+                first.followup.as_deref() == Some(JOB),
+                "invalid convoy follow-up"
+            );
+        }
+        let job = rules
+            .missions
+            .get_mut(JOB)
+            .context("missing convoy assignment")?;
+        job.enable_encounter()?;
+        job.prepare_convoy(data, maps, seed)?;
+        source.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// BN selects the hospital follow-up at software assignment time
     /// from the actual issuer's class. Other clients keep their own file.
     pub fn with_hospital_blood(
@@ -802,6 +838,9 @@ impl CommunityCatalog {
                     break;
                 };
                 step.enable_encounter()?;
+                if key == "MISSION_ROBOFAC_INTERCOM_1" {
+                    break;
+                }
                 current = step.followup.clone();
             }
         }
@@ -841,7 +880,9 @@ impl CommunityCatalog {
                 .or_else(|| match id {
                     // NPC_ROBOFAC_INTERCOM.json assigns this via add_mission
                     // in the offer topic, not via mission_offered.
-                    "MISSION_ROBOFAC_INTERCOM_1" if def.encounter().is_some() => {
+                    "MISSION_ROBOFAC_INTERCOM_1" | "MISSION_ROBOFAC_INTERCOM_2"
+                        if def.encounter().is_some() =>
+                    {
                         Some("robofac_intercom")
                     }
                     "MISSION_ROBOFAC_MERC_1_GOLD" | "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB" => {

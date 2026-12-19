@@ -1,9 +1,13 @@
 //! Persistent survivors, jobs, faction trust and settlements. Definitions
 //! are shared by navigation copies and validated when restoring a campaign.
 
+mod convoy;
+pub use convoy::ConvoyStatus;
 mod data;
 pub(in crate::world) mod events;
 pub use events::{MissionEvents, MissionRewards, MissionVariables, ResidentRewards};
+mod factory;
+pub use factory::MerchantCamp;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -254,6 +258,10 @@ pub(super) struct State {
     supply_drop: Option<SupplyDrop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hospital: Option<HospitalProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    convoy: Option<convoy::Convoy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factory: Option<MerchantCamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
@@ -508,6 +516,19 @@ impl World<'_> {
         let c = self.community.as_ref().context("community disabled")?;
         let zone = self.active_zone().to_owned();
         if c.state.populated.contains(&zone) {
+            if self
+                .map
+                .floor_sections
+                .iter()
+                .any(|s| s.map == "robofachq_surface_entrance")
+            {
+                let mut next = self.clone();
+                let mut ids = Vec::new();
+                next.populate_factory(&mut ids, seed, false)?;
+                next.update_objectives()?;
+                *self = next;
+                return Ok(ids);
+            }
             self.update_objectives()?;
             return Ok(vec![]);
         }
@@ -515,6 +536,17 @@ impl World<'_> {
         let mut ids = Vec::new();
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                // This intercom already speaks for the same physical Hub
+                // through the campaign's shelter contact.
+                if template == "robofac_intercom"
+                    && self.npcs().any(|n| {
+                        n.template == *template
+                            && n.quests()
+                                .any(|q| q.id.starts_with("MISSION_ROBOFAC_INTERCOM_"))
+                    })
+                {
+                    continue;
+                }
                 if !c.data.templates().contains_key(template) {
                     continue;
                 }
@@ -532,6 +564,8 @@ impl World<'_> {
             .state
             .populated
             .insert(zone);
+        next.register_convoy()?;
+        next.populate_factory(&mut ids, seed, true)?;
         next.populate_ranch(&mut ids)?;
         next.populate_drop(&mut ids)?;
         next.update_objectives()?;

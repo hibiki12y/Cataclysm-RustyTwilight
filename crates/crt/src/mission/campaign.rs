@@ -132,8 +132,9 @@ pub enum CampaignRules {
     SupplyDrop,
     Necropolis,
     LabRoutes,
-    #[default]
     HospitalBlood,
+    #[default]
+    RobofacConvoy,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
