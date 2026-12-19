@@ -13,6 +13,7 @@ mod resumed_tuition;
 mod roof_permission;
 mod solar_array;
 mod spell_training;
+mod spellbooks;
 mod start_sites;
 mod style_training;
 mod teacher_skills;

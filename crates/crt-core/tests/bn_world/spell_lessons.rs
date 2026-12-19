@@ -299,3 +299,136 @@ fn spell_training_requires_an_explicit_unknown_level_and_previous_xp() {
         );
     }
 }
+
+/// Study from a physical book while the instructor's introductory course
+/// is paused. Replay the same reading before either a paid or a free finish.
+#[test]
+fn book_spell_classes_merge_reading_and_training_on_the_original_timeline() {
+    let files = lesson(None, 1, 21, true);
+    edit_native(&files, "test.sav", |s| {
+        s["turn"] = json!(43_200);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"wizard_beginner"}]);
+    });
+    let save = read(&files).unwrap();
+    let open = || {
+        let mut w = start(&save);
+        w.enable_spellbook_classes().unwrap();
+        w
+    };
+    let reopen = |world: &World<'_>| {
+        let mut copy = open();
+        copy.restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&copy), bytes(world));
+        copy
+    };
+    let mut w = open();
+    let book = catalog().item_kind("wizard_beginner").unwrap();
+    let id = w
+        .instances()
+        .find(|it| it.kind == book && it.position.is_none())
+        .unwrap()
+        .id;
+    let duration = w.spell_study_time(SUBJECT).unwrap();
+    assert_eq!(w.teachable_spells(1).unwrap()[0].price(false), 1000);
+    assert!(w.study_spell(id, SUBJECT).unwrap());
+    let w = reopen(&w);
+    assert_eq!(w.elapsed_moves(), u64::from(duration));
+    assert_eq!(w.teachable_spells(1).unwrap()[0].price(false), 500);
+    assert!(w.has_mutation("MAGUS"));
+    assert_eq!(w.known_spells().count(), 3);
+    assert!(w.is_class_bonus_spell("create_rune_magus"));
+    assert!(w.is_class_bonus_spell("crystallize_mana"));
+    assert!(!w.is_class_bonus_spell(SUBJECT));
+    assert_eq!(w.pending_lesson(1).unwrap().remaining(), 21);
+    let mut legacy = start(&save);
+    let initial = bytes(&legacy);
+    assert!(legacy
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(bytes(&legacy), initial);
+    for paid in [false, true] {
+        let mut student = reopen(&w);
+        let action = if paid { buy() } else { NpcAction::ResumeLesson };
+        let report = student.interact_npc(1, action).unwrap();
+        assert_eq!(report.credit, if paid { 4500 } else { 5000 });
+        let student = reopen(&student);
+        let finished = &student.mission_lessons().unwrap()[&1];
+        assert_eq!(finished.spell_expert(), Some(1));
+        assert!(!finished.learned_new_spell());
+        assert!(matches!(finished.xp, 1 | 2));
+        assert_eq!(student.known_spells().count(), 3);
+        assert_eq!(student.spell_progress(SUBJECT).unwrap().xp, finished.xp);
+        let original: Value = serde_json::from_slice(&bytes(&student)).unwrap();
+        for (path, value) in [
+            ("/community/events/spell_training/books/read/0/at", json!(1)),
+            (
+                "/community/events/spell_training/books/read/0/moves",
+                json!(duration - 1),
+            ),
+            (
+                "/community/events/spell_training/books/read/0/spell",
+                json!("crystallize_mana"),
+            ),
+            (
+                "/community/events/spell_training/books/bonus",
+                json!([SUBJECT]),
+            ),
+            ("/community/events/spell_training/classes", json!([])),
+            ("/magic/studied/magic_missile", json!("priest_beginner")),
+        ] {
+            let mut row = original.clone();
+            *row.pointer_mut(path).unwrap_or_else(|| panic!("{path}")) = value;
+            let mut fresh = open();
+            let before = bytes(&fresh);
+            assert!(
+                fresh
+                    .restore_snapshot(&serde_json::from_value(row).unwrap(), |_| unreachable!())
+                    .is_err(),
+                "{path}"
+            );
+            assert_eq!(before, bytes(&fresh));
+        }
+    }
+}
+
+/// A directly read, classless scroll has priority over later automatic
+/// grants of that same spell. A second reading cannot reset either source.
+#[test]
+fn book_spell_classes_remember_a_scroll_read_before_enrollment() {
+    let files = lesson(None, 1, 21, false);
+    edit_native(&files, "test.sav", |s| {
+        s["turn"] = json!(43_200);
+        s["player"]["inv"] = json!([{"typeid":"spell_scroll_crystallize_mana"}]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    });
+    let save = read(&files).unwrap();
+    let mut fresh = start(&save);
+    fresh.enable_spellbook_classes().unwrap();
+    let mut w = fresh.clone();
+    let book = catalog()
+        .item_kind("spell_scroll_crystallize_mana")
+        .unwrap();
+    let id = w
+        .instances()
+        .find(|it| it.kind == book && it.position.is_none())
+        .unwrap()
+        .id;
+    let shared = "crystallize_mana";
+    assert!(w.study_spell(id, shared).unwrap());
+    assert_eq!(w.known_spells().count(), 1);
+    assert!(!w.has_mutation("MAGUS"));
+    w.interact_npc(1, NpcAction::ResumeLesson).unwrap();
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&fresh), bytes(&w));
+    assert_eq!(fresh.known_spells().count(), 3);
+    assert!(!fresh.is_class_bonus_spell(shared));
+    assert!(!fresh.is_class_bonus_spell(SUBJECT));
+    assert!(fresh.is_class_bonus_spell("create_rune_magus"));
+    assert!(!fresh.can_study_spell(shared));
+    assert!(fresh.study_spell(id, shared).is_err());
+    assert_eq!(bytes(&fresh), bytes(&w));
+}

@@ -212,3 +212,6 @@ fn existing_class_does_not_reteach_missing_grants() {
     assert_eq!(resumed.spell_progress("phase_door").unwrap().xp, 0);
     assert!(resumed.inactive_class_spells().is_none());
 }
+
+#[path = "spell_books.rs"]
+mod spell_books;

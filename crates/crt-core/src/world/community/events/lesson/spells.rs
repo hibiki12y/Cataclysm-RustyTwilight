@@ -1,6 +1,7 @@
 //! An ACT_TRAIN spell course locks in the teacher's level, the student's
 //! initial level and the price. BN uses current skill and intelligence for
 //! the final XP roll. A new spell may also grant a class and its cantrips.
+mod books;
 use super::{Enrollment, SkillLesson, World};
 use crate::{
     community::{Npc, TeacherSpell, TrainingRoute},
@@ -12,6 +13,7 @@ use crate::{
     Catalog,
 };
 use anyhow::{ensure, Context, Result};
+use books::BookLessons;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,6 +52,12 @@ pub(in crate::world::community::events) struct SpellTraining {
     classes: BTreeSet<String>,
     /// Preserve class rewards whose spell effects cannot be cast in CRT.
     inactive: BTreeMap<String, u8>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    books: Option<BookLessons>,
 }
 
 impl SpellCourse {
@@ -152,8 +160,13 @@ impl SkillLesson {
 
 impl SpellTraining {
     pub(super) fn admits(&self, course: &SpellCourse) -> bool {
-        // An initially unknown spell may have been learned from a book
-        // before this enrollment. Its final presence is checked on restore.
+        // In earlier campaigns books were recorded outside the lesson
+        // history. New ones can verify knowledge at the time of enrollment.
+        if self.books.is_some()
+            && course.student.is_some() != self.minimum.contains_key(&course.spell)
+        {
+            return false;
+        }
         course.student.map_or_else(
             || !self.minimum.contains_key(&course.spell),
             |level| {
@@ -182,6 +195,35 @@ impl SpellTraining {
         Ok(())
     }
 
+    /// Only the first acquisition of a class invokes its grants. BN
+    /// force-learns them without recursively acquiring another class.
+    fn grant_spell_class(&mut self, data: &Catalog, spell: &crate::Spell) -> Result<()> {
+        let Some(class) = spell.lesson_class() else {
+            return Ok(());
+        };
+        if self.classes.contains(class) {
+            return Ok(());
+        }
+        ensure!(
+            data.spell_class_cancels(class)
+                .is_some_and(BTreeSet::is_empty),
+            "class requires confirmation"
+        );
+        self.classes.insert(class.into());
+        for (other, &level) in data
+            .spell_class_grants(class)
+            .context("unknown spell class")?
+        {
+            if other != &spell.id && !self.minimum.contains_key(other) {
+                if let Some(books) = &mut self.books {
+                    books.bonus.insert(other.clone());
+                }
+            }
+            self.grant(data, other, level)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn complete(
         &mut self,
         data: &Catalog,
@@ -203,7 +245,8 @@ impl SpellTraining {
         if let Some(before) = result.previous {
             let limit = experience_limit(spell);
             ensure!(
-                (before <= limit || self.minimum.get(id) == Some(&before))
+                (self.books.is_none() || self.minimum.contains_key(id))
+                    && (before <= limit || self.minimum.get(id) == Some(&before))
                     && self.minimum.get(id).map_or(true, |&xp| xp <= before)
                     && course
                         .student
@@ -230,21 +273,7 @@ impl SpellTraining {
                 course.student.is_none() && !self.minimum.contains_key(id),
                 "spell was already known"
             );
-            if let Some(class) = spell.lesson_class() {
-                if self.classes.insert(class.into()) {
-                    ensure!(
-                        data.spell_class_cancels(class)
-                            .is_some_and(BTreeSet::is_empty),
-                        "class requires confirmation"
-                    );
-                    for (other, &level) in data
-                        .spell_class_grants(class)
-                        .context("unknown spell class")?
-                    {
-                        self.grant(data, other, level)?;
-                    }
-                }
-            }
+            self.grant_spell_class(data, spell)?;
             self.grant(data, id, 0)?;
             lesson.new_spell = true;
         }
@@ -285,6 +314,7 @@ impl World<'_> {
             classes,
             learned: BTreeSet::new(),
             inactive: BTreeMap::new(),
+            books: None,
         });
         Ok(())
     }

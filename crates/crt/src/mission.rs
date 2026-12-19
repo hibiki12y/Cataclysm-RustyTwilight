@@ -700,6 +700,9 @@ impl Start<'_> {
                     && data.spell_teachers_enabled()
                 {
                     game.world.enable_spell_training()?;
+                    if self.campaign_rules >= CampaignRules::BookSpellClasses {
+                        game.world.enable_spellbook_classes()?;
+                    }
                 }
                 if self.campaign_rules >= CampaignRules::NativeTraining {
                     if let Some(save) = nearby {

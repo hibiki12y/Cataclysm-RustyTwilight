@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.163.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.164.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2292,6 +2292,22 @@ cargo run --quiet --locked -- --load practice-v163.json --replay '."z.' --save t
 
 중단 후 다른 방법으로 주문을 배웠다면 수업료는 현재 지식으로 계산합니다. 남은 작업과 경험치 배수는 [원본 활동](crt-core/src/world/bn_save/nearby/lesson.rs)을 따릅니다. 원본의 주문 수련은 마지막에 경험치의 소수 부분을 한 번 추첨합니다. CRT는 같은 저장에서 같은 결과를 내는 자체 난수열을 쓰므로 BN과 1 차이가 날 수 있습니다. 클래스 포기 확인이 필요한 사용자 정의 수업은 제안하지 않습니다. 교사가 없거나 수업량을 확인할 수 없으면 원본을 가져올 때 경고하고 해당 활동을 생략합니다.
 
+## 마법서에서 클래스 얻기
+
+`--magical-nights`로 시작하면 대피소에서 마법 화살을 배울 수 있습니다. **W**로 북쪽의 밝은 곳에 가서 **0M**으로 교재를 열고 **.**으로 읽으세요. **0S**로 주문 목록을 열면 마법 화살이 첫 번째에 있습니다. **J**를 한 번씩 누르면 클래스 보너스로 받은 룬과 마나 결정화 주문을 차례로 볼 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --magical-nights --seed 42 --replay 'w0m.0s' --save book-v164.json
+cargo run --quiet --locked -- --load book-v164.json --replay 'j' --save rune-v164.json
+cargo run --quiet --locked -- --load rune-v164.json --replay 'j' --save crystal-v164.json
+```
+
+마지막 명령은 마나 결정화를 선택한 상태로 저장합니다. 처음 MAGUS가 되면 0레벨 주문 세 개를 얻습니다. 교사에게 먼저 배워도, 같은 클래스의 다른 책을 읽어도 클래스 보너스는 한 번만 받습니다.
+
+[마법서 학습 기록](crt-core/src/world/community/events/lesson/spells/books.rs)은 책을 다 읽은 시각과 수업을 마친 순서에 따라 클래스와 보너스를 복원합니다. 읽다가 다치거나 도중에 학습이 중단되면 새 주문을 얻지 못합니다. 직접 배운 주문과 시작할 때 알던 주문은 보너스보다 먼저 표시합니다. 두루마리로 먼저 익힌 `crystallize_mana`는 원래 목록에 남습니다. 구판의 저장을 열면 그 버전의 주문 순서와 습득 규칙을 유지합니다.
+
+[실제 교재 열 종류의 검사](crt-core/tests/bn_world/spell_books.rs)에서 여덟 마법 클래스는 각자의 룬과 공용 결정화 주문을 줍니다. ADVENTURER와 BLADEMASTER는 선택한 기술만 줍니다. 타고난 클래스나 이미 획득한 클래스에 속하는 주문을 더 배워도 잊은 보너스는 돌아오지 않습니다. BN에서 독서 도중 저장한 활동은 아직 이어 읽을 수 없습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2870,7 +2886,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.163.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.162.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.164.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.163.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

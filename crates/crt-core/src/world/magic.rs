@@ -197,20 +197,17 @@ impl<'a> World<'a> {
         let def = data
             .definition_for_item(item.kind)
             .context("unknown spellbook")?;
-        let state = self.magic.as_ref().context("magic disabled")?;
         let spell = data.spell(id).context("unknown spell")?;
-        let practice = state.known.get(id);
         ensure!(
             self.hp > 0
-                && practice.map_or(true, |&lv| self.spell_progression() && lv < spell.level_cap)
+                && self.can_study_spell(id)
                 && self.can_read_spellbook()
-                && spell.supported()
                 && def.teaches_spells.iter().any(|s| s == id),
             "cannot learn this spell"
         );
         let before = self.elapsed_moves;
         let moves = self.spell_study_time(id).context("unavailable spell")?;
-        let practice = practice.is_some();
+        let practice = self.learned_spell_level(id).is_some();
         self.reset_aim();
         self.running = false;
         self.advance_activity(moves)?;
@@ -229,6 +226,7 @@ impl<'a> World<'a> {
                 p.study_moves.insert(id.to_owned(), moves);
             }
             state.studied.insert(id.to_owned(), def.id.clone());
+            self.finish_spellbook(id, before, moves)?;
         }
         Ok(learned)
     }
@@ -829,6 +827,7 @@ impl<'a> World<'a> {
             "changed spell book"
         );
         if let Some(state) = community {
+            state.validate_spellbooks(s.progression.as_ref().map(|p| &p.study_moves))?;
             state.restore_taught_spells(
                 data,
                 &mut known,

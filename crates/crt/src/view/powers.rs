@@ -202,6 +202,7 @@ impl View {
         ];
         let mut entries = Vec::new();
         let mut details = Vec::new();
+        let mut class_bonus = false;
         let help = match menu.page {
             #[cfg(feature = "lua")]
             Mutations if menu.device.is_some() => {
@@ -1077,7 +1078,7 @@ impl View {
                             .find(|m| m.position == p)
                             .map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2)
                     };
-                    for (idx, (spell, level)) in w.known_spells().enumerate() {
+                    for (idx, (spell, level)) in PowersMenu::spells(w).enumerate() {
                         let mut row = format!("Lv {level}  {}", spell.id);
                         if let Some(progress) = w.spell_progress(&spell.id) {
                             row.push_str(&format!(
@@ -1090,6 +1091,7 @@ impl View {
                         if idx != menu.index {
                             continue;
                         }
+                        class_bonus = w.is_class_bonus_spell(&spell.id);
                         if let Some(rules) = &spell.rules {
                             let affected = w.spell_targets(&spell.id, p).map_or(0, |x| x.len());
                             let shape = match rules.shape {
@@ -1236,7 +1238,7 @@ impl View {
                     }
                 }
                 if w.spell_progression()
-                    && w.known_spells()
+                    && PowersMenu::spells(w)
                         .nth(menu.index)
                         .is_some_and(|(s, l)| s.targets.contains("ground") && s.range(l) > 0)
                 {
@@ -1254,10 +1256,15 @@ impl View {
         lines.push(self.paint(
             DIM,
             line(&format!(
-                "{} {}/{}",
+                "{} {}/{}{}",
                 tr("선택", "Selection"),
                 if count == 0 { 0 } else { menu.index + 1 },
-                count
+                count,
+                if class_bonus {
+                    tr("   클래스 보너스", "   Class bonus")
+                } else {
+                    ""
+                }
             )),
         ));
         if entries.is_empty() {

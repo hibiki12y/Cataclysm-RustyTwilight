@@ -76,7 +76,9 @@ impl State {
                 }
             }
         }
+        let mut readings = saved.readings(data, initial_training);
         for (index, event) in saved.history.iter().enumerate() {
+            readings.before(&mut replay, &mut last, event.at)?;
             ensure!(
                 last.map_or(true, |v| v < event.at) && event.at < now,
                 "invalid mission event time"
@@ -265,6 +267,7 @@ impl State {
             replay.apply(event, def, &faction, &n.name)?;
             n.select_quest(slot)?;
         }
+        readings.before(&mut replay, &mut last, now)?;
         ensure!(
             awards
                 .values()

@@ -249,26 +249,72 @@ fn tuition_uses_bn_integer_seconds_and_minimum_fee() {
     assert_eq!(TrainingRoute::spell_price(true, 8, 5, false), 0);
 }
 
-/// Read real grants at their source levels, including an empty class
-/// and classes whose own grants are also the taught spells.
+/// Match a book from each school to the class a BN instructor reports.
+/// Check raw grants separately from level caps, including the two mutations
+/// which grant their own spell and have no physical teaching manual.
 #[test]
-fn class_grants_are_pack_data_even_if_a_spell_cannot_be_cast() {
+fn class_grants_match_the_complete_magical_nights_pack() {
     let data = catalog();
-    let magus = data.spell_class_grants("MAGUS").unwrap();
-    assert_eq!(magus.len(), 2);
-    assert_eq!(magus["create_rune_magus"], 1);
-    assert_eq!(magus["crystallize_mana"], 1);
-    assert!(data.spell_class_cancels("MAGUS").unwrap().is_empty());
-    assert!(data.spell_class_grants("BLADEMASTER").unwrap().is_empty());
-    assert_eq!(
-        data.spell_class_grants("MANA_CRYST_MANA").unwrap()["manatouched_crystal"],
-        5
-    );
-    assert_eq!(
-        data.spell_class_grants("MANA_SEEKER_BOLTS").unwrap()["manatouched_seeker_bolts"],
-        0
-    );
+    let cases = [
+        (
+            "ADVENTURER",
+            "pocket_sand",
+            Some("martial_note_pocket_sand"),
+        ),
+        ("BLADEMASTER", "iaido", Some("martial_note_iaido")),
+        ("MAGUS", "magic_missile", Some("wizard_beginner")),
+        ("ANIMIST", "bless", Some("priest_beginner")),
+        ("BIOMANCER", "light_healing", Some("priest_beginner")),
+        ("DRUID", "druid_rootstrike", Some("druid_spellbook")),
+        ("EARTHSHAPER", "stonefist", Some("novice_earth_spellbook")),
+        (
+            "KELVINIST",
+            "chilling_touch",
+            Some("novice_kelvin_spellbook"),
+        ),
+        ("STORMSHAPER", "jolt", Some("novice_storm_spellbook")),
+        ("TECHNOMANCER", "taze", Some("novice_techno_spellbook")),
+        ("MANA_CRYST_MANA", "manatouched_crystal", None),
+        ("MANA_SEEKER_BOLTS", "manatouched_seeker_bolts", None),
+    ];
+    let mut teacher = vec![json!({"id":"crystallize_mana","xp":0})];
+    teacher.extend(cases.iter().map(|(_, id, _)| json!({"id":id,"xp":0})));
+    let save = read(&books(Value::Array(teacher), json!([]))).unwrap();
+    let w = opening(&save).unwrap();
+    let offers = w.teachable_spells(1).unwrap();
+    let class_of = |id: &str| offers.iter().find(|o| o.id == id).unwrap().class;
+    assert_eq!(class_of("crystallize_mana"), None);
     assert!(data.spell_class_grants("NONE").is_none());
+    for (class, subject, book) in cases {
+        assert_eq!(class_of(subject), Some(class));
+        let teaches = |id: &str| {
+            data.item_definition(id)
+                .is_some_and(|b| b.teaches_spells.iter().any(|s| s == subject))
+        };
+        if let Some(id) = book {
+            assert!(teaches(id), "{id} should teach {subject}");
+        } else {
+            assert!(!data.item_ids().any(teaches), "{subject}");
+        }
+        assert!(data.spell_class_cancels(class).unwrap().is_empty());
+        let grants = data.spell_class_grants(class).unwrap();
+        let expected = match class {
+            "ADVENTURER" | "BLADEMASTER" => vec![],
+            "MANA_CRYST_MANA" => vec![(subject.into(), 5, 5)],
+            "MANA_SEEKER_BOLTS" => vec![(subject.into(), 0, 18)],
+            _ => vec![
+                (format!("create_rune_{}", class.to_ascii_lowercase()), 1, 0),
+                ("crystallize_mana".into(), 1, 0),
+            ],
+        };
+        assert_eq!(grants.len(), expected.len(), "{class}");
+        for (id, level, cap) in expected {
+            assert_eq!(grants[&id], level, "{class} / {id}");
+            let spell = data.spell(&id).unwrap();
+            assert!(spell.supported() && spell.rules.is_some(), "{id}");
+            assert_eq!(spell.level_cap, cap, "{id}");
+        }
+    }
 }
 
 /// Try broken grant pairs, duplicate entries and invalid cancellation

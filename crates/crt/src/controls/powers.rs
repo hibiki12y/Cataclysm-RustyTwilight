@@ -295,6 +295,18 @@ impl PowersMenu {
             .collect()
     }
 
+    /// Keep direct spells at their old number when a class supplies bonus
+    /// spells. The catalog order within each group is stable across reloads.
+    pub(crate) fn spells<'w, 'a: 'w>(
+        world: &'w World<'a>,
+    ) -> impl Iterator<Item = (&'a crt_core::Spell, u8)> + 'w {
+        [false, true].into_iter().flat_map(move |bonus| {
+            world
+                .known_spells()
+                .filter(move |(spell, _)| world.is_class_bonus_spell(&spell.id) == bonus)
+        })
+    }
+
     fn ground_target(self, w: &World, p: Point) -> bool {
         let origin = w.player();
         self.page == PowersPage::Spells
@@ -302,7 +314,7 @@ impl PowersMenu {
             && !self.typing
             && self.target == 0
             && w.map().at(p).is_some()
-            && w.known_spells().nth(self.index).is_some_and(|(s, lv)| {
+            && Self::spells(w).nth(self.index).is_some_and(|(s, lv)| {
                 s.targets.contains("ground")
                     && s.range(lv) > 0
                     && p.x.abs_diff(origin.x).max(p.y.abs_diff(origin.y)) <= s.range(lv)
@@ -318,15 +330,7 @@ impl PowersMenu {
                 continue;
             };
             for id in &def.teaches_spells {
-                if world
-                    .map()
-                    .catalog()
-                    .spell(id)
-                    .is_some_and(|s| s.supported())
-                    && !world.known_spells().any(|(spell, lv)| {
-                        &spell.id == id && (!world.spell_progression() || lv == spell.level_cap)
-                    })
-                {
+                if world.can_study_spell(id) {
                     entries.push((item.id, id.as_str()));
                 }
             }
@@ -528,8 +532,7 @@ impl PowersMenu {
                     before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
             }
             Spells => {
-                let (spell, _) = next
-                    .known_spells()
+                let (spell, _) = Self::spells(&next)
                     .nth(self.index)
                     .context("no known spell")?;
                 let target = if let Some(p) = self.aim {
@@ -932,10 +935,13 @@ impl PowersMenu {
                 }
             }
             Spells => {
-                if let Some((spell, level)) = world.known_spells().nth(self.index) {
+                if let Some((spell, level)) = Self::spells(world).nth(self.index) {
                     let targets = Self::targets(world);
                     let p = self.aim.unwrap_or(targets[self.target]);
                     menu["spell"] = json!(spell.id);
+                    if world.is_class_bonus_spell(&spell.id) {
+                        menu["class_bonus"] = json!(true);
+                    }
                     if world.arcana_enabled() {
                         menu["companion"] =
                             json!(world.npc_at(p).filter(|n| !n.hostile).map(|n| n.id));

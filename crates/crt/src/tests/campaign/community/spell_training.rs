@@ -5,7 +5,7 @@ use super::*;
 use crate::mission::{CampaignRules, PowerOptions};
 use serde_json::json;
 
-fn powers() -> PowerOptions {
+pub(super) fn powers() -> PowerOptions {
     PowerOptions {
         magical_nights: true,
         spell_progression: true,
@@ -15,7 +15,7 @@ fn powers() -> PowerOptions {
     }
 }
 
-fn magic_data() -> &'static (Catalog, MapLibrary) {
+pub(super) fn magic_data() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -32,7 +32,7 @@ fn tutor(rules: CampaignRules, credit: i32) -> Session<'static> {
     with_activity(rules, credit, |_| {})
 }
 
-fn with_activity(
+pub(super) fn with_activity(
     rules: CampaignRules,
     credit: i32,
     activity: impl FnOnce(&mut serde_json::Value),
@@ -48,7 +48,7 @@ fn with_activity(
     })
 }
 
-fn reload(run: &Session<'_>) -> Session<'static> {
+pub(super) fn reload(run: &Session<'_>) -> Session<'static> {
     let (data, maps) = magic_data();
     let bytes = checkpoint::encode(data, run).unwrap();
     let copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -56,6 +56,11 @@ fn reload(run: &Session<'_>) -> Session<'static> {
     assert_eq!(copy.mode, run.mode);
     if run.mode == crate::controls::Mode::Community {
         assert_eq!(copy.community_info(), run.community_info());
+    } else if run.mode == crate::controls::Mode::Powers {
+        assert_eq!(
+            copy.powers.info(&copy.mission.world),
+            run.powers.info(&run.mission.world)
+        );
     }
     copy
 }

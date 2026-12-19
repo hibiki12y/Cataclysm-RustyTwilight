@@ -131,7 +131,13 @@ fn study_then_cast_at_the_saved_visible_target() {
         "--save",
         SAVE,
     ]);
-    assert_eq!(aim["powers"]["magic"]["known"], json!({"magic_missile":0}));
+    assert_eq!(
+        aim["powers"]["magic"]["known"],
+        json!({"magic_missile":0,"create_rune_magus":0,"crystallize_mana":0})
+    );
+    assert_eq!(aim["powers"]["magic"]["classes"], json!(["MAGUS"]));
+    assert_eq!(aim["powers_menu"]["spell"], "magic_missile");
+    assert_eq!(aim["powers_menu"]["matches"], 3);
     let preview = &aim["powers_menu"]["preview"];
     assert_eq!(preview["cost"], 90);
     assert_eq!(preview["target"], aim["powers_menu"]["position"]);
