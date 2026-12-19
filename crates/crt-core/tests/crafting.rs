@@ -537,3 +537,6 @@ fn study_a_chapter_and_recover_book_paper() {
 
 #[path = "crafting/workshop.rs"]
 mod workshop;
+
+#[path = "crafting/ingredients.rs"]
+mod ingredients;

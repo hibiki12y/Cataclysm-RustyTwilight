@@ -23,6 +23,9 @@ pub(super) struct Part {
     recoverable: bool,
     damage: u32,
     charges: Option<u32>,
+    /// BN freezes each component's rot while it belongs to the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    age_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prior: Option<History>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,13 +40,21 @@ impl Part {
             recoverable: true,
             damage: 0,
             charges: None,
+            age_seconds: None,
             prior: None,
             alterations: None,
         }
     }
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
         let start = ids.len();
-        world.make_product(&self.kind, self.count, pos, None, ids)?;
+        world.make_aged_product(
+            &self.kind,
+            self.count,
+            pos,
+            None,
+            self.age_seconds.unwrap_or_default(),
+            ids,
+        )?;
         if self.charges.is_some()
             || self.damage != 0
             || self.prior.is_some()
@@ -105,7 +116,19 @@ impl History {
             let def = data
                 .definition_for_item(kind)
                 .context("invalid saved component")?;
+            let lifetime = data
+                .food_stats(kind)
+                .map(|s| s.spoils_seconds)
+                .filter(|&seconds| seconds > 0 && w.ingredient_age_enabled());
             for part in group {
+                ensure!(
+                    match (lifetime, part.age_seconds) {
+                        (Some(limit), Some(age)) => age <= limit,
+                        (None, None) => true,
+                        _ => false,
+                    },
+                    "invalid crafted component age"
+                );
                 ensure!(
                     part.kind == first.kind
                         && part.recoverable == first.recoverable
@@ -226,6 +249,7 @@ impl World<'_> {
                     .context("missing component definition")?;
                 let mut part = Part::plain(used.kind.clone(), used.count);
                 part.recoverable = used.recoverable;
+                part.age_seconds = self.ingredient_rot(used).map(|rot| rot.seconds);
                 if def.count_by_charges {
                     let div = used.count / u32::from(batch);
                     let rem = (used.count % u32::from(batch)) as usize;

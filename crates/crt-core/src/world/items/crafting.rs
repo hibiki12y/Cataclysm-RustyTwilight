@@ -1,5 +1,6 @@
 //! Commit a checked allocation by physical id. The same planner supports
 //! construction, recipe previews and actual fabrication.
+mod freshness;
 mod history;
 mod workshop;
 pub(super) use history::History;
@@ -220,13 +221,15 @@ impl World<'_> {
         let rate = self.craft_rate();
         let moves = job.remaining_at(rate);
         let interruptible = self.mobility_enabled();
-        if let Some(step) = budget.filter(|&n| n < moves || interruptible) {
+        if let Some(step) =
+            budget.filter(|&n| n < moves || interruptible || self.ingredient_age_enabled())
+        {
             self.craft_preview(recipes, id, batch)?;
             let before = self.elapsed_moves;
             if interruptible {
                 self.advance_activity(step.min(moves))?;
             } else {
-                self.advance_time(step)?;
+                self.advance_time(step.min(moves))?;
             }
             let elapsed = (self.elapsed_moves - before) as u32;
             job.worked = job
@@ -263,6 +266,7 @@ impl World<'_> {
             .context("no place for products")?;
         let consumption = self.check_requirements(recipes, &recipe.requirements, batch)?;
         let history = self.component_history(recipes, recipe, batch, &consumption)?;
+        let rot = self.oldest_ingredient(&consumption);
         let fitted = self.craft_fits(recipe, &consumption);
         self.apply_consumption(&consumption);
         let mut report = CraftReport {
@@ -307,12 +311,14 @@ impl World<'_> {
         } else {
             1
         };
+        let result_age = rot.age_for(self.map().catalog(), &recipe.result);
         for _ in 0..packages {
-            self.make_product(
+            self.make_aged_product(
                 &recipe.result,
                 total / packages,
                 destination,
                 container.as_deref(),
+                result_age,
                 &mut report.produced,
             )?;
         }
@@ -336,7 +342,8 @@ impl World<'_> {
                 .checked_mul(u32::from(batch))
                 .and_then(|n| n.checked_mul(u32::from(def.default_charges.max(1))))
                 .context("byproduct overflow")?;
-            self.make_product(id, n, destination, None, &mut report.byproducts)?;
+            let age = rot.age_for(self.map().catalog(), id);
+            self.make_aged_product(id, n, destination, None, age, &mut report.byproducts)?;
         }
         if fitted {
             self.fit_products(&report.produced);
@@ -354,6 +361,18 @@ impl World<'_> {
         container: Option<&str>,
         out: &mut Vec<u64>,
     ) -> Result<()> {
+        self.make_aged_product(name, amount, pos, container, 0, out)
+    }
+
+    fn make_aged_product(
+        &mut self,
+        name: &str,
+        amount: u32,
+        pos: Point,
+        container: Option<&str>,
+        age_seconds: u64,
+        out: &mut Vec<u64>,
+    ) -> Result<()> {
         let data = self.map.catalog();
         let kind = data
             .item_kind(name)
@@ -365,6 +384,7 @@ impl World<'_> {
         );
         let mut left = u16::try_from(amount).context("product quantity overflow")?;
         ensure!(left > 0, "empty product");
+        let age = i128::from(age_seconds) * i128::from(crate::MOVES_PER_TURN);
         if def.liquid {
             if let Some(name) = container {
                 let vessel = data.item_kind(name).context("unknown recipe container")?;
@@ -373,11 +393,20 @@ impl World<'_> {
                     let n = left.min(self.remaining_charges(id, kind));
                     ensure!(n > 0, "incompatible recipe container");
                     out.push(self.place_liquid(id, kind, n)?);
+                    if self.ingredient_age_enabled() {
+                        let host = self.items.batch(id).unwrap().1;
+                        let clock = if host.preserved(self) {
+                            0
+                        } else {
+                            self.elapsed_moves
+                        };
+                        self.items.isolate(id).born_at = i128::from(clock) - age;
+                    }
                     left -= n;
                 }
                 return Ok(());
             }
-            return self.fill_product(kind, left, out);
+            return self.fill_product(kind, left, age, out);
         }
         if let Some(name) = container {
             let vessel = data.item_kind(name).context("unknown recipe container")?;
@@ -385,10 +414,12 @@ impl World<'_> {
         }
         if kind == Item::Bandage || !def.count_by_charges {
             let first = self.insert_items(kind, left, Some(pos))?;
+            self.items.batches.get_mut(&first).unwrap().born_at -= age;
             out.extend(first..=self.items.last_id);
         } else {
             while left > 0 {
                 let id = self.insert_items(kind, 1, Some(pos))?;
+                self.items.batches.get_mut(&id).unwrap().born_at -= age;
                 let n = left.min(def.default_charges);
                 if n != def.default_charges {
                     self.items.portions.insert(id, n);
@@ -400,7 +431,13 @@ impl World<'_> {
         Ok(())
     }
 
-    fn fill_product(&mut self, kind: Item, mut left: u16, out: &mut Vec<u64>) -> Result<()> {
+    fn fill_product(
+        &mut self,
+        kind: Item,
+        mut left: u16,
+        age: i128,
+        out: &mut Vec<u64>,
+    ) -> Result<()> {
         let before = self.load();
         let mut candidates: Vec<_> = self
             .instances()
@@ -413,7 +450,7 @@ impl World<'_> {
         for vessel in candidates {
             let id = vessel.id;
             let n = left.min(self.remaining_charges(id, kind));
-            out.push(self.add_liquid(id, kind, n)?);
+            out.push(self.add_aged_liquid(id, kind, n, age)?);
             left -= n;
             if left == 0 {
                 break;
@@ -426,6 +463,10 @@ impl World<'_> {
     /// Reuse the same stack identity and age calculation for cooking and
     /// collection from a fixed source. Callers check capacity first.
     pub(in crate::world) fn add_liquid(&mut self, id: u64, kind: Item, n: u16) -> Result<u64> {
+        self.add_aged_liquid(id, kind, n, 0)
+    }
+
+    fn add_aged_liquid(&mut self, id: u64, kind: Item, n: u16, age: i128) -> Result<u64> {
         ensure!(
             n > 0 && n <= self.remaining_charges(id, kind),
             "invalid liquid quantity"
@@ -452,7 +493,7 @@ impl World<'_> {
         };
         let host = self.items.isolate(id);
         if self.needs.is_some() {
-            host.mix_age(i128::from(self.elapsed_moves), 0, n, liquid.charges);
+            host.mix_age(i128::from(self.elapsed_moves) - age, 0, n, liquid.charges);
         }
         host.contents = Some(liquid);
         Ok(liquid.id)

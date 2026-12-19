@@ -21,6 +21,8 @@ pub(in crate::world::items) struct Workshop {
     attempts: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tailoring: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ingredient_age: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sizing: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,7 @@ impl World<'_> {
             attempts: 0,
             tailoring: false,
             sizing: None,
+            ingredient_age: false,
             job: None,
         });
         Ok(())
@@ -160,6 +163,29 @@ impl World<'_> {
             .is_some_and(|w| w.sizing.is_some())
     }
 
+    /// Retain the rot of edible inputs in freshly made goods and in their
+    /// recoverable parts. Keep the earlier workshop rules for old campaigns.
+    pub fn enable_ingredient_age(&mut self) -> Result<()> {
+        let bench = self
+            .items
+            .workshop
+            .as_mut()
+            .context("ingredient age requires workshop rules")?;
+        ensure!(
+            self.elapsed_moves == 0 && self.needs.is_some() && !bench.ingredient_age,
+            "ingredient age requires a new survivor with needs"
+        );
+        bench.ingredient_age = true;
+        Ok(())
+    }
+
+    pub fn ingredient_age_enabled(&self) -> bool {
+        self.items
+            .workshop
+            .as_ref()
+            .is_some_and(|w| w.ingredient_age)
+    }
+
     pub fn repair_outcomes(&self) -> bool {
         self.items.workshop.is_some()
     }
@@ -193,6 +219,7 @@ impl World<'_> {
                 && w.seed == initial.seed
                 && w.tailoring == initial.tailoring
                 && w.sizing == initial.sizing
+                && w.ingredient_age == initial.ingredient_age
                 && w.attempts <= self.elapsed_moves,
             "changed workshop rules or seed"
         );
@@ -452,6 +479,13 @@ impl World<'_> {
             )
             .find(|&p| self.can_drop_at(p))
             .context("no space for parts")?;
+        ensure!(
+            !self.ingredient_age_enabled()
+                || !self
+                    .food(id)
+                    .is_some_and(|f| f.freshness == crate::Freshness::Rotten),
+            "cannot disassemble rotten food"
+        );
         let history = self.items.provenance.get(&id);
         let mut parts = Vec::new();
         let (total, count, skill, difficulty, needs) =

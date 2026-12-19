@@ -76,7 +76,9 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
     let cooked = crt.replay(&["--load", SAVE, "--replay", "+>", "--save", SAVE]);
     let product = cooked["craft_report"]["produced"][0].as_u64().unwrap();
     assert_eq!(instance(&cooked, product)["id"], "meat_cooked");
-    assert_eq!(instance(&cooked, product)["food"]["age_seconds"], 0);
+    // At this temperature 620 seconds of raw-meat rot have accrued.
+    // Cooked meat keeps twice as long, so its equivalent age doubles.
+    assert_eq!(instance(&cooked, product)["food"]["age_seconds"], 1_240);
     assert_eq!(instance(&cooked, 57)["battery"]["charges"], 87);
     assert_eq!(cooked, crt.replay(&["--load", SAVE, "--replay", ""]));
     let full = crt.replay(&[

@@ -110,6 +110,7 @@ enum Revision {
     ResidentWebs,
     CompartmentCooling,
     GarmentSizing,
+    IngredientAge,
 }
 
 impl Revision {
@@ -198,6 +199,7 @@ impl Revision {
             "0.89.0" => Self::ResidentWebs,
             "0.90.0" => Self::CompartmentCooling,
             "0.91.0" => Self::GarmentSizing,
+            "0.92.0" => Self::IngredientAge,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -643,6 +645,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::ResidentWebs => Revision::ResidentWebs,
             CampaignRules::CompartmentCooling => Revision::CompartmentCooling,
             CampaignRules::GarmentSizing => Revision::GarmentSizing,
+            CampaignRules::IngredientAge => Revision::IngredientAge,
         };
         ensure!(
             introduced <= revision,

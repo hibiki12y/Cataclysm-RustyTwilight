@@ -482,6 +482,9 @@ impl Start<'_> {
                         game.world.enable_tailoring_adjustments()?;
                     }
                 }
+                if self.campaign_rules >= CampaignRules::IngredientAge {
+                    game.world.enable_ingredient_age()?;
+                }
                 if let Some(save) = self.bn_import {
                     campaign
                         .learned

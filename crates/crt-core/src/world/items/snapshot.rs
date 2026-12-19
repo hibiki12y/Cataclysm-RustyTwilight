@@ -309,7 +309,9 @@ impl World<'_> {
             obj.born_at == 0
                 || (self.needs.is_some()
                     && obj.born_at <= i128::from(self.elapsed_moves)
-                    && (obj.born_at >= 0 || self.items.native_inventory)
+                    && (obj.born_at >= 0
+                        || self.items.native_inventory
+                        || self.ingredient_age_enabled())
                     && (obj.liquid.is_some() || data.food_stats(kind).is_some())),
             "invalid food age"
         );
@@ -390,10 +392,12 @@ impl World<'_> {
             let edible = batch.contents.map_or(kind, |liquid| liquid.kind);
             ensure!(
                 batch.born_at >= -(i128::from(i32::MAX) * i128::from(crate::MOVES_PER_TURN))
-                    && data
-                        .food_stats(edible)
-                        .is_some_and(|s| s.spoils_seconds > 0),
-                "invalid imported food age"
+                    && data.food_stats(edible).is_some_and(|s| s.spoils_seconds > 0
+                        && (self.items.native_inventory
+                            || -batch.born_at
+                                <= i128::from(s.spoils_seconds)
+                                    * i128::from(crate::MOVES_PER_TURN))),
+                "invalid initial food age"
             );
         }
         if self.items.native_inventory

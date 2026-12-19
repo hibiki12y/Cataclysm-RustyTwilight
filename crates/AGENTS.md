@@ -378,6 +378,10 @@
   the same cooling options. After storing food, the original world has
   already spent time. Keep a second unit of the same type switched off
   and compare both ages just before and after a parked power outage.
+- Cooking and disassembly can transfer different ages. Check both the
+  most spoiled fraction and each recovered ingredient. In a world
+  without interruptible movement, cap the last paid interval at the
+  remaining work even when the caller supplies an unlimited budget.
 - Verify fit and size independently on both copies of a garment. The
   loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
   prevents a size multiplier from being applied or displayed.
