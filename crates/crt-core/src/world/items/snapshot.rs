@@ -66,6 +66,8 @@ pub(in crate::world) struct Record {
     object: Object,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     magazine: Option<Object>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gun_mods: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     load: Option<(String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,8 +131,21 @@ impl World<'_> {
             .chain(self.items.cargo.values())
             .chain(parked.clone().flat_map(|z| z.ground.batches.values()))
             .chain(self.items.ammo.installed.values().map(|mag| &mag.batch))
+            .chain(
+                self.items
+                    .ammo
+                    .mods
+                    .values()
+                    .flatten()
+                    .map(|part| &part.batch),
+            )
         {
             add(batch.kind);
+            if self.gun_mods_enabled() {
+                for kind in data.integral_mods(batch.kind) {
+                    add(kind);
+                }
+            }
             count += u64::from(batch.units());
             if let Some(stack) = batch.contents {
                 add(stack.kind);
@@ -150,6 +165,9 @@ impl World<'_> {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();
+        if self.gun_mods_enabled() {
+            hash.record(&"BN gun modifications")?;
+        }
         if let Some(workshop) = &self.items.workshop {
             // The workshop stream position and original inputs affect the
             // next outcome even if all visible objects are identical.
@@ -212,6 +230,13 @@ impl World<'_> {
                     definition.map(|d| d.conductive),
                 ))?;
             }
+            if self.gun_mods_enabled() {
+                hash.record(&(
+                    data.gun_mod_stats(kind),
+                    data.gun_stats(kind).map(|g| &g.mounts),
+                    definition.map(|d| &d.weapon_categories),
+                ))?;
+            }
             if self.ranged_enabled() {
                 hash.record(&(
                     data.gun_stats(kind),
@@ -255,6 +280,13 @@ impl World<'_> {
         Record {
             object: self.save_object(id, batch),
             magazine,
+            gun_mods: ammo
+                .mods
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|m| self.save_object(m.id, m.batch))
+                .collect(),
             load: ammo
                 .loads
                 .get(&holder)
@@ -464,7 +496,32 @@ impl World<'_> {
             );
             self.items.portions.insert(id, rounds);
         }
-        let gun = data.gun_stats(batch.kind);
+        if !rec.gun_mods.is_empty() {
+            ensure!(
+                self.gun_mods_enabled() && batch.units() == 1 && rec.loose.is_none(),
+                "unexpected gun modifications"
+            );
+            let mut mods = Vec::new();
+            for part in &rec.gun_mods {
+                let batch = self.restore_object(part, ids, true)?;
+                ensure!(
+                    batch.contents.is_none() && data.gun_mod_stats(batch.kind).is_some(),
+                    "invalid installed gun modification"
+                );
+                mods.push(Installed { id: part.id, batch });
+            }
+            self.items.ammo.mods.insert(id, mods);
+        }
+        let configured = data.assembled_gun(batch.kind, &self.mod_kinds(id));
+        ensure!(
+            rec.gun_mods.is_empty() || configured.is_ok(),
+            "incompatible gun modifications"
+        );
+        let gun = if self.gun_mods_enabled() {
+            configured.as_deref().ok()
+        } else {
+            data.gun_stats(batch.kind)
+        };
         let mut holder = id;
         let mut magazine = None;
         if let Some(mag) = &rec.magazine {

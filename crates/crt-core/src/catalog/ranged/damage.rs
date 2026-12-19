@@ -94,7 +94,26 @@ pub(super) fn assign(record: &Value, key: &str, current: &mut Vec<Impact>) -> Re
         }
         return Ok(());
     };
-    let edit = edit.get("values").unwrap_or(edit);
+    // BN's legacy scalar damage_modifier is a stab unit, even on guns.
+    // Expand only the outer scalar. An array of numbers is still malformed.
+    let legacy;
+    let edit = if key == "damage_modifier" && edit.is_number() {
+        let fields = if operation == "direct" {
+            record
+        } else {
+            &record[operation]
+        };
+        legacy = serde_json::json!({
+            "damage_type": "stab",
+            "amount": edit,
+            "armor_penetration": fields.get("pierce").unwrap_or(&Value::from(0)),
+            "armor_multiplier": 1.0,
+            "damage_multiplier": 1.0,
+        });
+        &legacy
+    } else {
+        edit.get("values").unwrap_or(edit)
+    };
     let edits = edit
         .as_array()
         .map_or(std::slice::from_ref(edit), Vec::as_slice);
@@ -125,7 +144,11 @@ pub(super) fn assign(record: &Value, key: &str, current: &mut Vec<Impact>) -> Re
                     }
                 }
             }
-            let min = if key == "ranged_damage" { -20.0 } else { 0.0 };
+            let min = if matches!(key, "ranged_damage" | "damage_modifier") {
+                -20.0
+            } else {
+                0.0
+            };
             ensure!(field.is_finite() && *field >= min, "invalid {key} value");
         }
         ensure!(

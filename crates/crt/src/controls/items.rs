@@ -27,6 +27,9 @@ pub enum PowerMode {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemMenu {
+    /// The list is now restricted to actual parts on the wielded gun.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gun_mods: bool,
     pub sort: Sort,
     pub filter: String,
     pub editing: bool,
@@ -54,7 +57,16 @@ impl ItemMenu {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        self.filter.len() <= 64
+        (!self.gun_mods
+            || (mode == Mode::Carried
+                && !self.editing
+                && !self.aiming
+                && self.count.is_none()
+                && self.power.is_none()
+                && self.pour_from.is_none()
+                && self.filter.is_empty()
+                && self.sort == Sort::Id))
+            && self.filter.len() <= 64
             && self
                 .filter
                 .chars()
@@ -90,6 +102,13 @@ impl ItemMenu {
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
+        if self.gun_mods {
+            return mode == Mode::Carried
+                && world.gun_mods_enabled()
+                && world
+                    .weapon_instance()
+                    .is_some_and(|id| world.gun_mods(id).next().is_some());
+        }
         if self.power.is_some() {
             return mode == Mode::Carried
                 && world.survivor().is_some()
@@ -109,7 +128,12 @@ impl ItemMenu {
     #[cfg(feature = "lua")]
     pub fn pending_callback(&self, world: &World, mode: Mode) -> Option<(Action, String, bool)> {
         let key = self.callback_key?;
-        if !mode.item_list() || self.pour_from.is_some() || self.editing || self.power.is_some() {
+        if self.gun_mods
+            || !mode.item_list()
+            || self.pour_from.is_some()
+            || self.editing
+            || self.power.is_some()
+        {
             return None;
         }
         let rows = self.rows(world, mode);
@@ -136,6 +160,20 @@ impl ItemMenu {
     }
 
     pub fn rows(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
+        if self.gun_mods {
+            return world
+                .weapon_instance()
+                .into_iter()
+                .flat_map(|gun| world.gun_mods(gun))
+                .map(|(id, kind)| ItemInstance {
+                    id,
+                    kind,
+                    equipped: true,
+                    position: None,
+                    count: 1,
+                })
+                .collect();
+        }
         let matches_filter = |kind| {
             world
                 .item_id(kind)
@@ -314,7 +352,36 @@ impl Session<'_> {
                 },
             );
         }
+        if self.menu.gun_mods
+            && !matches!(key, 'w' | 'k' | 's' | 'j' | '0'..='9' | '\u{8}' | 'g' | '.')
+        {
+            bail!("select a fitted part and use G to remove it");
+        }
         match (key, self.menu.pour_from) {
+            ('g' | '.', None) if self.menu.gun_mods => {
+                self.act('g', Action::RemoveGunMod(selected()?.id));
+            }
+            ('g', None)
+                if carried && world.gun_mods_enabled() && !self.mission.phase.finished() =>
+            {
+                let it = selected()?;
+                if world.weapon_instance() == Some(it.id) {
+                    ensure!(
+                        world.gun_mods(it.id).next().is_some(),
+                        "no fitted gun modifications"
+                    );
+                    self.menu = ItemMenu {
+                        gun_mods: true,
+                        ..Default::default()
+                    };
+                } else {
+                    ensure!(
+                        world.map().catalog().gun_mod_stats(it.kind).is_some(),
+                        "select a carried attachment or the wielded gun"
+                    );
+                    self.act(key, Action::InstallGunMod(it.id));
+                }
+            }
             ('w' | 'k' | 's' | 'j', _) => {
                 if !rows.is_empty() {
                     let i = match index {

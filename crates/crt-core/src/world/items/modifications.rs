@@ -1,0 +1,221 @@
+//! Installed parts leave the loose inventory but retain their ID, damage
+//! and crafting history. A fitted magazine and its rounds have separate IDs.
+
+use std::borrow::Cow;
+
+use anyhow::{ensure, Result};
+
+use super::{ammunition::Installed, Item, Outcome, World};
+use crate::{GunModError, GunStats, Point, ShotStats};
+
+struct Change {
+    weapon: u64,
+    kind: Item,
+    moves: u32,
+    destination: Option<Point>,
+}
+
+impl<'a> World<'a> {
+    /// Select the equipment rules before importing a profession or BN save.
+    pub fn prepare_gun_mods(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && !self.gun_mods_enabled,
+            "prepare gunmods once before play"
+        );
+        let mut next = self.clone();
+        next.gun_mods_enabled = true;
+        let initial: Vec<_> = next
+            .items
+            .batches()
+            .filter(|(_, b)| next.map.catalog().default_mods(b.kind).next().is_some())
+            .collect();
+        for (id, b) in initial {
+            next.issue_gun_mods(id, b.kind, b.units())?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn gun_mods_enabled(&self) -> bool {
+        self.gun_mods_enabled && self.ranged_enabled()
+    }
+
+    /// A detachable default part is a physical item from the moment the
+    /// gun spawns. Native saves provide the actual inventory separately.
+    pub(super) fn issue_gun_mods(&mut self, first: u64, kind: Item, count: u16) -> Result<()> {
+        let data = self.map.catalog();
+        for part in data.default_mods(kind) {
+            for index in 0..u64::from(count) {
+                let id = first + index;
+                self.items.isolate(id);
+                let mod_id = self.insert_raw_items(part, 1, None)?;
+                self.install_mod(id, mod_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Physical IDs in installation order, even for a dropped or stowed gun.
+    pub fn gun_mods(&self, weapon: u64) -> impl Iterator<Item = (u64, Item)> + '_ {
+        self.items
+            .ammo
+            .mods
+            .get(&weapon)
+            .into_iter()
+            .flatten()
+            .map(|m| (m.id, m.batch.kind))
+    }
+
+    pub(super) fn mod_kinds(&self, weapon: u64) -> Vec<Item> {
+        self.gun_mods(weapon).map(|(_, k)| k).collect()
+    }
+
+    pub fn fitted_gun_stats(&self, id: u64) -> Option<Cow<'a, GunStats>> {
+        let kind = self.items.batch(id)?.1.kind;
+        let data = self.map.catalog();
+        if !self.gun_mods_enabled() {
+            return data.gun_stats(kind).map(Cow::Borrowed);
+        }
+        data.assembled_gun(kind, &self.mod_kinds(id)).ok()
+    }
+
+    pub fn loaded_shot(&self, id: u64) -> Option<ShotStats> {
+        let state = self.ranged_weapon(id)?;
+        let gun = self.fitted_gun_stats(id)?;
+        self.map.catalog().configured_shot(
+            &gun,
+            state.ammo?,
+            self.survivor.map_or(8, |s| s.strength),
+        )
+    }
+
+    fn plan_gun_mod(&self, id: u64, remove: bool) -> Result<Change, Outcome> {
+        use GunModError::*;
+        let err = Outcome::GunModBlocked;
+        if !self.gun_mods_enabled() || self.hp == 0 {
+            return Err(Outcome::Blocked);
+        }
+        let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
+        let it = self.instance(weapon).ok_or(Outcome::NoGun)?;
+        let catalog = self.map.catalog();
+        let gun = catalog.gun_stats(it.kind).ok_or(Outcome::NoGun)?;
+        let kind = if remove {
+            self.gun_mods(weapon)
+                .find(|&(key, _)| key == id)
+                .map(|(_, k)| k)
+        } else {
+            self.instance(id)
+                .filter(|it| {
+                    it.position.is_none()
+                        && !it.equipped
+                        && self.contents(id).is_none()
+                        && !self.items.portions.contains_key(&id)
+                })
+                .map(|it| it.kind)
+        }
+        .ok_or(err(Missing))?;
+        let part = catalog.gun_mod_stats(kind).ok_or(err(Missing))?;
+        let mut parts: Vec<_> = self
+            .gun_mods(weapon)
+            .filter(|&(key, _)| key != id)
+            .map(|(_, k)| k)
+            .collect();
+        let mut destination = None;
+        if remove {
+            if part.permanent {
+                return Err(err(Permanent));
+            }
+            // Keep every dependent optic in the player's possession. Ask for
+            // its removal first instead of silently detaching several IDs.
+            catalog
+                .assembled_gun(it.kind, &parts)
+                .map_err(|_| err(MountInUse))?;
+            destination =
+                self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
+        } else {
+            parts.push(kind);
+            catalog.assembled_gun(it.kind, &parts).map_err(err)?;
+            if part.skills.iter().any(|(name, &level)| {
+                self.skill(if name == "weapon" { &gun.skill } else { name }) < level
+            }) {
+                return Err(err(SkillRequired));
+            }
+        }
+        if part.conversion() && self.items.ammo.has_payload(weapon) {
+            return Err(err(UnloadFirst));
+        }
+        if self.hands_restricted() {
+            let def = self.item_definition(it.kind).expect("gun");
+            let base = (def.weight_for(1), def.volume_for(1));
+            let weight = self.fitted_dimensions(weapon, it.kind, base, &parts).0;
+            if self.needs_two_hands(it, weight) {
+                return Err(Outcome::HandsBusy);
+            }
+        }
+        Ok(Change {
+            weapon,
+            kind,
+            moves: if remove { 0 } else { part.install_moves },
+            destination,
+        })
+    }
+
+    /// The menu and action share the same checks. No charge, time or random
+    /// draw is spent if a different item occupies that location.
+    pub fn gun_mod_cost(&self, id: u64, remove: bool) -> Result<u32, Outcome> {
+        Ok(self.plan_gun_mod(id, remove)?.moves)
+    }
+
+    pub(super) fn install_mod(&mut self, weapon: u64, id: u64) {
+        let batch = *self.items.isolate(id);
+        self.items.batches.remove(&id);
+        self.items
+            .quantities
+            .get_mut(&batch.kind)
+            .expect("carried part")
+            .carried -= 1;
+        self.items
+            .ammo
+            .mods
+            .entry(weapon)
+            .or_default()
+            .push(Installed { id, batch });
+    }
+
+    pub(in crate::world) fn change_gun_mod(
+        &mut self,
+        id: u64,
+        remove: bool,
+    ) -> Result<(Outcome, u32), Outcome> {
+        let Change {
+            weapon,
+            kind,
+            moves,
+            destination,
+        } = self.plan_gun_mod(id, remove)?;
+        let outcome = if remove {
+            let parts = self.items.ammo.mods.get_mut(&weapon).expect("fitted parts");
+            let mut part =
+                parts.remove(parts.iter().position(|p| p.id == id).expect("fitted part"));
+            if parts.is_empty() {
+                self.items.ammo.mods.remove(&weapon);
+            }
+            part.batch.position = destination;
+            self.items.batches.insert(id, part.batch);
+            if let Some(pos) = destination {
+                self.items.add_ground(pos, kind, 1);
+            } else {
+                self.items
+                    .quantities
+                    .get_mut(&kind)
+                    .expect("fitted part")
+                    .carried += 1;
+            }
+            Outcome::GunModRemoved(kind)
+        } else {
+            self.install_mod(weapon, id);
+            Outcome::GunModInstalled(kind)
+        };
+        Ok((outcome, moves))
+    }
+}

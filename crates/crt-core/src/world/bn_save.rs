@@ -316,6 +316,39 @@ impl Inventory<'_> {
         let gun = self.data.gun_stats(kind);
         let mag = self.data.magazine_stats(kind);
         if gun.is_some() || mag.is_some() {
+            // Resolve conversions before validating the magazine. Native BN
+            // contents may put the magazine before or after a fitted part.
+            let mut mods = Vec::new();
+            for child in inner {
+                let Some(k) = child["typeid"]
+                    .as_str()
+                    .and_then(|s| self.data.item_kind(s))
+                else {
+                    continue;
+                };
+                if self.data.integral_mods(kind).any(|part| part == k) {
+                    ensure!(
+                        children(child)?.is_empty() && count(child)?.unwrap_or_default() == 0,
+                        "unsupported loaded integral gunmod"
+                    );
+                    continue;
+                }
+                if gun.is_some() && self.data.gun_mod_stats(k).is_some_and(|m| m.supported) {
+                    let part = self.item(child, None, depth + 1)?;
+                    ensure!(
+                        part.contents.is_empty() && part.charges.unwrap_or_default() == 0,
+                        "unsupported BN gunmod contents"
+                    );
+                    mods.push(k);
+                    gear.gun_mods.push(part);
+                }
+            }
+            let configured = self.data.assembled_gun(kind, &mods);
+            ensure!(
+                mods.is_empty() || configured.is_ok(),
+                "incompatible BN gun modifications"
+            );
+            let gun = configured.as_deref().ok();
             // Integral guns use curammo and charges. Detachable magazines
             // are physical items and can themselves contain a round stack.
             let mut loaded = None;
@@ -327,6 +360,9 @@ impl Inventory<'_> {
             for child in inner {
                 let id = child["typeid"].as_str().context("missing BN gun content")?;
                 let k = self.data.item_kind(id).context("unknown BN gun content")?;
+                if mods.contains(&k) || self.data.integral_mods(kind).any(|part| part == k) {
+                    continue;
+                }
                 if self.data.ammo_stats(k).is_some() {
                     ensure!(
                         children(child)?.is_empty() && loaded.is_none() && gear.magazine.is_none(),
@@ -740,6 +776,7 @@ impl BnSave {
                             && item.container.is_some())),
                     "invalid imported BN equipment"
                 );
+                gear(&item.gun_mods, remaining, depth + 1, native, inventory)?;
                 gear(&item.contents, remaining, depth + 1, native, inventory)?;
             }
             Ok(())

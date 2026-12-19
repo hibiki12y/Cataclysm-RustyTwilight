@@ -135,7 +135,9 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
-        let title = if let Some(mode) = menu.power {
+        let title = if menu.gun_mods {
+            tr("총기 부착물", "GUN MODS")
+        } else if let Some(mode) = menu.power {
             match mode {
                 PowerMode::Charge => tr("배터리 충전", "CHARGE"),
                 PowerMode::Discharge => tr("배터리 방전", "DISCHARGE"),
@@ -277,6 +279,30 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        if menu.gun_mods {
+            let preview = selected.map_or_else(
+                || tr("부착물을 선택하세요.", "Select an attachment.").to_owned(),
+                |it| {
+                    let part = world
+                        .map()
+                        .catalog()
+                        .gun_mod_stats(it.kind)
+                        .expect("fitted gunmod");
+                    let hint = match world.gun_mod_cost(it.id, true) {
+                        Ok(_) => tr("G / Enter 분리", "G / Enter remove"),
+                        Err(reason) => self.ranged_error(reason),
+                    };
+                    format!("{hint}   #{} {}", it.id, part.location)
+                },
+            );
+            lines.push(self.paint(WATER, line(&preview)));
+            lines.push(line(tr(
+                "W/S 선택   숫자 번호 입력",
+                "W/S select   Type item ID",
+            )));
+            lines.push(line(shortcuts));
+            return lines;
+        }
         if let (Some(mode), Some(it)) = (menu.power, selected) {
             lines.push(self.paint(WATER, line(&self.power_preview(session, it.id, mode))));
             lines.push(self.paint(
@@ -371,6 +397,42 @@ impl View {
         }
         if world.combat_enabled() {
             let stats = selected.and_then(|it| {
+                if world.gun_mods_enabled()
+                    && !nearby
+                    && menu.pour_from.is_none()
+                    && !menu.editing
+                    && !menu.aiming
+                {
+                    if let Some(part) = world.map().catalog().gun_mod_stats(it.kind) {
+                        let hint = match world.gun_mod_cost(it.id, false) {
+                            Ok(moves) => {
+                                let label = if part.permanent {
+                                    tr("영구 장착", "install permanently")
+                                } else {
+                                    tr("장착", "install")
+                                };
+                                format!(
+                                    "G {label}   {}s   {}",
+                                    seconds(u64::from(world.elapsed_cost(moves))),
+                                    part.location
+                                )
+                            }
+                            Err(reason) => self.ranged_error(reason).to_owned(),
+                        };
+                        return Some(self.paint(WATER, line(&hint)));
+                    }
+                    if world.weapon_instance() == Some(it.id) {
+                        if let Some((_, kind)) = world.gun_mods(it.id).next() {
+                            let hint = format!(
+                                "G {} ×{}   {}",
+                                tr("부착물 분리", "remove mod"),
+                                world.gun_mods(it.id).count(),
+                                self.item(&session.mission, kind).1
+                            );
+                            return Some(self.paint(WATER, line(&hint)));
+                        }
+                    }
+                }
                 if let Some((ammo, rounds)) = world.magazine_load(it.id) {
                     let prompt = format!(
                         "{} {rounds}   {}   {}",

@@ -936,7 +936,17 @@ impl View {
             }
             Outcome::Reloaded => tr("장전했습니다.", "Reloaded."),
             Outcome::Unloaded => tr("장전을 해제했습니다.", "Unloaded."),
-            Outcome::NoAmmo
+            Outcome::GunModInstalled(item) | Outcome::GunModRemoved(item) => {
+                let verb = if matches!(outcome, Outcome::GunModInstalled(_)) {
+                    tr("장착", "Installed")
+                } else {
+                    tr("분리", "Removed")
+                };
+                description = format!("{verb}  {}", self.item(game, item).1);
+                &description
+            }
+            Outcome::GunModBlocked(_)
+            | Outcome::NoAmmo
             | Outcome::NoMagazine
             | Outcome::MagazineFull
             | Outcome::NoGun

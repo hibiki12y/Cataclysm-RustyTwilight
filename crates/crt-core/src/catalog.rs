@@ -55,7 +55,9 @@ pub use mutations::{
     MutationModifiers, MutationPower, StatModifier,
 };
 pub use protection::{ArmorLayer, ArmorProfile};
-pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
+pub use ranged::{
+    AmmoStats, ExplosionStats, GunModError, GunModStats, GunStats, MagazineStats, ShotStats,
+};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackProfile};

@@ -101,7 +101,10 @@ impl World<'_> {
                 .expect("new pile")
                 .born_at -= i128::from(age) * i128::from(crate::MOVES_PER_TURN);
         }
-        let last = self.items.last_id;
+        // Only the products themselves may move to ground. Factory gun
+        // parts have their own later ids and stay installed on each gun.
+        let units = if kind == Item::Bandage { 1 } else { count };
+        let last = first + (u64::from(units) - 1);
         let singles = self
             .item_definition(kind)
             .is_some_and(|d| kind != Item::Bandage && d.count_by_charges && d.default_charges > 1);
@@ -116,7 +119,12 @@ impl World<'_> {
             let floor = self.zones.parked.get_mut(zone).expect("corpse location");
             let ground = &mut std::sync::Arc::make_mut(floor).ground;
             Items::add_to_stacks(ground.stacks.entry(pos).or_default(), kind, count);
-            let ids = if singles { first..=last } else { first..=first };
+            let ids: Vec<_> = self
+                .items
+                .batches
+                .range(first..=last)
+                .map(|(&id, _)| id)
+                .collect();
             for id in ids {
                 let batch = self.items.batches.remove(&id).expect("new remains");
                 ground.batches.insert(id, batch);

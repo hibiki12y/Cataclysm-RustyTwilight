@@ -2062,3 +2062,49 @@ fn resident_webs_resume_after_a_failed_move_without_the_native_world() {
     assert_eq!(stepped, direct);
     assert_eq!(stepped, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Save while selecting a fitted part on an imported, loaded weapon. Resume
+/// without the BN file and put the exact same part back using its physical ID.
+#[test]
+fn gun_mod_selection_and_loaded_magazine_resume_without_source() {
+    let crt = Sandbox::new("");
+    let file = "gun.sav";
+    let source = write_survivor(&crt, file);
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["weapon"] = json!({"typeid":"glock_19","contents":{"items":[
+        {"typeid":"glockmag","contents":{"items":[{"typeid":"9mm","charges":7}]}},
+        {"typeid":"red_dot_sight"}]}});
+    data["player"]["inv"] = json!([{"typeid":"suppressor"}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{data}")).unwrap();
+    let start = crt.replay(&["--import-bn", file, "--save", SAVE, "--replay", ""]);
+    let id = |name: &str| {
+        start["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == name)
+            .unwrap()["instance"]
+            .as_u64()
+            .unwrap()
+    };
+    let weapon = id("glock_19");
+    let suppressor = id("suppressor");
+    let gun = &start["equipment"]["ranged"];
+    assert_eq!(gun["rounds"], 7);
+    assert_eq!(gun["sight_dispersion"], 26);
+    assert_eq!(gun["shot"]["recoil"], 333);
+    assert_eq!(gun["gun_mods"][0]["item"], "red_dot_sight");
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let keys = format!(";{suppressor}g;{weapon}g{suppressor}");
+    let fitted = crt.replay(&["--load", SAVE, "--save", SAVE, "--replay", &keys]);
+    let updated = &fitted["equipment"]["ranged"];
+    assert_eq!(updated["gun_mods"][1]["instance"], suppressor);
+    assert_eq!(updated["shot"]["recoil"], 250);
+    assert_eq!(updated["magazine_instance"], gun["magazine_instance"]);
+    assert_eq!(updated["rounds"], 7);
+    let removed = crt.replay(&["--load", SAVE, "--save", SAVE, "--replay", "g"]);
+    assert_eq!(removed["equipment"]["ranged"], *gun);
+    assert_eq!(instance(&removed, suppressor)["id"], "suppressor");
+    assert_eq!(removed["elapsed_moves"], start["elapsed_moves"]);
+    assert_eq!(removed, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

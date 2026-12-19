@@ -74,6 +74,7 @@ impl Rules {
 
 #[derive(Debug, Default)]
 pub(in crate::catalog) struct Items {
+    pub(super) mods: BTreeMap<Item, super::GunModStats>,
     pub(super) guns: BTreeMap<Item, GunStats>,
     pub(super) ammo: BTreeMap<Item, AmmoStats>,
     pub(super) magazines: BTreeMap<Item, MagazineStats>,
@@ -85,6 +86,8 @@ pub(in crate::catalog) struct Items {
 
 #[derive(Clone, Default)]
 pub(in crate::catalog) struct Slot {
+    mounts: Option<Box<super::modifications::Mounts>>,
+    modification: Option<Box<super::GunModStats>>,
     projectile: Option<Box<Projectile>>,
     effects: BTreeSet<String>,
     thrown: Option<Vec<DamageUnit>>,
@@ -114,6 +117,22 @@ impl Slot {
             .map(Vec::deserialize)
             .transpose()
             .context("invalid thrown_damage")?;
+        if let Some(data) = record.get("gunmod_data") {
+            self.modification
+                .get_or_insert_with(Default::default)
+                .apply(data)?;
+        }
+        if kind == "GUNMOD" {
+            return self
+                .modification
+                .get_or_insert_with(Default::default)
+                .apply(record);
+        }
+        if kind == "GUN" {
+            self.mounts
+                .get_or_insert_with(Default::default)
+                .apply(record)?;
+        }
         if matches!(kind, "GUN" | "AMMO") {
             let ammo = kind == "AMMO";
             let shot = self.projectile.get_or_insert_with(|| {
@@ -202,6 +221,10 @@ impl Items {
         if let Some(damage) = slot.thrown {
             self.thrown.insert(item, damage);
         }
+        if let Some(mut part) = slot.modification {
+            part.finish(def);
+            self.mods.insert(item, *part);
+        }
         match def.kind.as_str() {
             "GUN" if data.get("ammo").is_some() && number(data, "ups_charges", 0_u32)? == 0 => {
                 let ammo_types = string_set(&data["ammo"]).context("invalid ammo")?;
@@ -242,6 +265,7 @@ impl Items {
                     item,
                     GunStats {
                         skill: skill.to_owned(),
+                        mounts: *slot.mounts.unwrap_or_default(),
                         ammo_types,
                         magazines,
                         clip_size,

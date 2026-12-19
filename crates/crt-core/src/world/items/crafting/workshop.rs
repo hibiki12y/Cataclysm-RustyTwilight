@@ -364,7 +364,7 @@ impl World<'_> {
     fn unloaded_for_work(&self, id: u64) -> bool {
         self.contents(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
-            && !self.items.ammo.installed.contains_key(&id)
+            && !self.items.ammo.has_attachments(id)
             && self.tool_charges(id).unwrap_or(0) == 0
             && !self.battery(id).is_some_and(|b| b.charges > 0)
     }

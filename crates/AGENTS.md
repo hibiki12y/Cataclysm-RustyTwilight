@@ -390,3 +390,6 @@
 - Verify fit and size independently on both copies of a garment. The
   loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
   prevents a size multiplier from being applied or displayed.
+- For gun modifiers check Aftershock and its Exotic Ammo dependency.
+  Compare a numeric barrel damage bonus with its derived variant as
+  well as the typed damage units used by the unmodified game.

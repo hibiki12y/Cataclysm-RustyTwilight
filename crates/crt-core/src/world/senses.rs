@@ -585,17 +585,13 @@ impl World<'_> {
             }
             Outcome::Hit | Outcome::Killed | Outcome::Missed => 75,
             Outcome::Shouted => 65 + 2 * self.survivor.map_or(8, |p| p.strength),
-            Outcome::Fired => {
-                if self
-                    .wielded_ranged()
-                    .and_then(|w| self.map.catalog().gun_stats(w.weapon))
-                    .is_some_and(|g| g.str_draw)
-                {
-                    45
-                } else {
-                    130
-                }
-            }
+            Outcome::Fired => self
+                .weapon_instance()
+                .and_then(|id| self.fitted_gun_stats(id))
+                .map_or(130, |gun| {
+                    let base: i32 = if gun.str_draw { 45 } else { 130 };
+                    base.saturating_add(gun.mounts.loudness).clamp(0, 255) as u8
+                }),
             Outcome::Thrown => {
                 let Some(report) = self.ranged_report() else {
                     return;

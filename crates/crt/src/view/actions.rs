@@ -154,6 +154,11 @@ impl Language {
                 (',', tr("주변 물품", "Nearby")),
                 ('i', tr("닫기", "Close")),
             ],
+            Mode::Carried if game.menu.gun_mods => vec![
+                ('w', tr("이전 부착물", "Previous mod")),
+                ('s', tr("다음 부착물", "Next mod")),
+                ('g', tr("분리", "Remove mod")),
+            ],
             Mode::Carried if game.menu.aiming => directions(),
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
@@ -181,6 +186,18 @@ impl Language {
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
                 if carried && world.ranged_enabled() {
                     actions.push(('@', tr("던지기", "Throw")));
+                }
+                if carried && world.gun_mods_enabled() && !mission.phase.finished() {
+                    let rows = game.menu.rows(world, game.mode);
+                    if let Some(it) = game.menu.index(&rows).map(|index| rows[index]) {
+                        if world.gun_mods(it.id).next().is_some()
+                            && world.weapon_instance() == Some(it.id)
+                        {
+                            actions.push(('g', tr("부착물 목록", "Gun mods")));
+                        } else if world.map().catalog().gun_mod_stats(it.kind).is_some() {
+                            actions.push(('g', tr("부착물 장착", "Install mod")));
+                        }
+                    }
                 }
                 if mission.recipes().is_some() {
                     actions.extend([

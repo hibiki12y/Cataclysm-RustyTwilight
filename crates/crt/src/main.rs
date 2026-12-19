@@ -216,6 +216,8 @@ const HELP: &str =
                    --survival, --encounter or --item-info. Use : to reload, - to unload,
                    * to target, [ or ] to cycle, + to aim and . to fire. * cancels.
                    To throw an item, use ; then its number and @, aim and press .
+                   In campaigns select a carried gun mod in ; and press G to install.
+                   On the wielded gun, G lists parts. Select one and press G to remove.
   --ranged-kit ID  Start with an unloaded weapon, compatible ammunition, any required
                    magazine and a grenade if available. Enables --ranged. Try
                    --survival --ranged-kit glock_19 --replay ':*d+.'
@@ -1376,6 +1378,9 @@ fn main() -> Result<()> {
             }
             if ranged {
                 fields["gun"] = serde_json::to_value(data.gun_stats(item))?;
+                if let Some(part) = data.gun_mod_stats(item) {
+                    fields["gun_mod"] = serde_json::to_value(part)?;
+                }
                 fields["ammo"] = serde_json::to_value(data.ammo_stats(item))?;
                 fields["magazine"] = serde_json::to_value(data.magazine_stats(item))?;
                 fields["explosion"] = serde_json::to_value(data.explosion_stats(item))?;
@@ -1904,12 +1909,28 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
     })
 }
 
-fn gun_report(world: &crt_core::World, gun: crt_core::RangedWeaponState) -> serde_json::Value {
-    serde_json::json!({
+fn gun_report(
+    world: &crt_core::World,
+    id: u64,
+    gun: crt_core::RangedWeaponState,
+) -> serde_json::Value {
+    let mut value = serde_json::json!({
         "weapon":world.item_id(gun.weapon), "magazine":gun.magazine.map(|i|world.item_id(i)),
         "magazine_instance":gun.magazine_id, "ammo":gun.ammo.map(|i|world.item_id(i)),
         "rounds":gun.rounds, "capacity":gun.capacity,"range":gun.range,
-    })
+    });
+    if world.gun_mods_enabled() {
+        value["gun_mods"]=world.gun_mods(id).map(|(part,kind)|serde_json::json!({
+            "instance":part,"item":world.item_id(kind),"location":world.map().catalog().gun_mod_stats(kind).map(|m|&m.location)
+        })).collect();
+        if let Some(stats) = world.fitted_gun_stats(id) {
+            value["sight_dispersion"] = stats.sight_dispersion.into();
+        }
+        if let Some(shot) = world.loaded_shot(id) {
+            value["shot"] = serde_json::json!({"dispersion":shot.dispersion,"recoil":shot.recoil,"damage":shot.damage,"speed":shot.speed});
+        }
+    }
+    value
 }
 
 fn report(game: &Mission) -> serde_json::Value {
@@ -2449,7 +2470,7 @@ fn report(game: &Mission) -> serde_json::Value {
             result["reload_cost"] = json!(world.reload_cost().map(|cost| world.elapsed_cost(cost)));
             result["equipment"]["ranged"] = world
                 .wielded_ranged()
-                .map(|gun| gun_report(world, gun))
+                .map(|gun| gun_report(world, world.weapon_instance().expect("wielded gun"), gun))
                 .unwrap_or_default();
         }
         if world.combat_enabled() {
@@ -2641,7 +2662,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 if game.world.ranged_enabled() {
                     let world = &game.world;
                     if let Some(gun) = world.ranged_weapon(it.id) {
-                        instance["gun"] = gun_report(world, gun);
+                        instance["gun"] = gun_report(world, it.id, gun);
                     }
                     if let Some(count) = world.loose_rounds(it.id) {
                         instance["rounds"] = count.into();

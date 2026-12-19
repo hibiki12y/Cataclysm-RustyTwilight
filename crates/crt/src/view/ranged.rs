@@ -292,6 +292,37 @@ impl View {
     pub(super) fn ranged_error(&self, outcome: Outcome) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
         match outcome {
+            Outcome::GunModBlocked(reason) => {
+                use crt_core::GunModError::*;
+                match reason {
+                    Missing => tr("부착물을 선택하세요.", "Select a gun modification."),
+                    Unsupported => tr(
+                        "지원하지 않는 부착물입니다.",
+                        "Unsupported gun modification.",
+                    ),
+                    Duplicate => tr("같은 부착물이 이미 있습니다.", "Already installed."),
+                    NoMount => tr("장착할 자리가 없습니다.", "No matching mount."),
+                    MountFull => tr("해당 장착 칸이 가득 찼습니다.", "Mount already occupied."),
+                    Incompatible => tr(
+                        "이 무기와 호환되지 않습니다.",
+                        "Incompatible with this weapon.",
+                    ),
+                    UnloadFirst => tr(
+                        "먼저 탄창과 탄약을 빼세요.",
+                        "Remove the magazine and rounds first.",
+                    ),
+                    SkillRequired => tr(
+                        "장착 기술이 부족합니다.",
+                        "Insufficient installation skill.",
+                    ),
+                    Permanent => tr("영구 부착물은 분리할 수 없습니다.", "Permanently attached."),
+                    MountInUse => tr(
+                        "해당 칸의 부착물부터 분리하세요.",
+                        "Remove the dependent part first.",
+                    ),
+                }
+            }
+            Outcome::NoStorage => tr("분리할 공간이 없습니다.", "No room to return the part."),
             Outcome::NoGun => tr("원거리 무기를 먼저 드세요.", "Wield a ranged weapon first."),
             Outcome::NoAmmo => tr("사용 가능한 탄약이 없습니다.", "No usable ammunition."),
             Outcome::NoMagazine => tr(

@@ -34,12 +34,25 @@ pub(super) struct Installed {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ammunition {
     pub(super) loads: BTreeMap<u64, Load>,
+    pub(super) mods: BTreeMap<u64, Vec<Installed>>,
     pub(super) installed: BTreeMap<u64, Installed>,
 }
 
 impl Ammunition {
+    pub(super) fn has_payload(&self, id: u64) -> bool {
+        self.installed.contains_key(&id) || self.loads.contains_key(&id)
+    }
+    pub(super) fn has_attachments(&self, id: u64) -> bool {
+        self.installed.contains_key(&id) || self.mods.contains_key(&id)
+    }
     pub(super) fn discard(&mut self, id: u64, quantities: &mut BTreeMap<Item, Quantities>) {
         self.loads.remove(&id);
+        for part in self.mods.remove(&id).into_iter().flatten() {
+            quantities
+                .get_mut(&part.batch.kind)
+                .expect("installed gunmod")
+                .total -= 1;
+        }
         if let Some(mag) = self.installed.remove(&id) {
             self.loads.remove(&mag.id);
             quantities
@@ -151,12 +164,23 @@ impl World<'_> {
         kind: Item,
         base: (u64, u64),
     ) -> (u64, u64) {
-        let storage = &self.items.ammo;
         if let Some(&rounds) = self.items.portions.get(&id) {
             let def = self.item_definition(kind).expect("loose ammunition");
             return (def.weight_for(rounds), def.volume_for(rounds));
         }
+        self.fitted_dimensions(id, kind, base, &self.mod_kinds(id))
+    }
+
+    pub(super) fn fitted_dimensions(
+        &self,
+        id: u64,
+        kind: Item,
+        base: (u64, u64),
+        parts: &[Item],
+    ) -> (u64, u64) {
+        let storage = &self.items.ammo;
         let (mut weight, mut volume) = base;
+        let mut extra_weight = 0u64;
         let mut holder = id;
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
@@ -167,9 +191,18 @@ impl World<'_> {
                 .gun_stats(kind)
                 .expect("gun")
                 .magazine_well_ml;
-            weight = weight.saturating_add(def.weight_for(1));
+            extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }
+        if self.gun_mods_enabled()
+            && (!parts.is_empty() || self.map.catalog().integral_mods(kind).next().is_some())
+        {
+            (weight, volume) = self
+                .map
+                .catalog()
+                .fitted_dimensions(kind, parts, (weight, volume));
+        }
+        weight = weight.saturating_add(extra_weight);
         if let Some(load) = storage.loads.get(&holder) {
             let def = self.item_definition(load.ammo).expect("loaded ammunition");
             weight = weight.saturating_add(def.weight_for(load.rounds));
@@ -233,7 +266,7 @@ impl World<'_> {
         }
         let weapon = self.items.batch(id)?.1.kind;
         let catalog = self.map.catalog();
-        let gun = catalog.gun_stats(weapon)?;
+        let gun = &*self.fitted_gun_stats(id)?;
         let installed = self.items.ammo.installed.get(&id);
         let magazine = installed.map(|m| m.batch.kind);
         let magazine_id = installed.map(|m| m.id);
@@ -254,7 +287,7 @@ impl World<'_> {
         });
         let strength = self.survivor.map_or(8, |s| s.strength);
         let range = ammo
-            .and_then(|a| catalog.shot_stats(weapon, a, strength))
+            .and_then(|a| catalog.configured_shot(gun, a, strength))
             .map_or(0, |shot| shot.range);
         Some(RangedWeaponState {
             weapon,
@@ -323,7 +356,7 @@ impl World<'_> {
         let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = catalog.gun_stats(current.weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
         let mut insert = None;
         let mut magazine = current.magazine;
@@ -488,7 +521,7 @@ impl World<'_> {
         Ok(cost)
     }
 
-    fn return_location(&self, volume: u64) -> Result<Option<Point>, Outcome> {
+    pub(super) fn return_location(&self, volume: u64) -> Result<Option<Point>, Outcome> {
         if self.limited_inventory() {
             let load = self.load();
             if load.volume_ml.saturating_add(volume) > load.storage_ml {
@@ -505,7 +538,7 @@ impl World<'_> {
         let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = catalog.gun_stats(current.weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
         let strength = self.survivor.map_or(8, |s| s.strength);
         if let Some(mut mag) = self.items.ammo.installed.get(&weapon).copied() {
             let kind = mag.batch.kind;
@@ -593,7 +626,7 @@ impl World<'_> {
 
     pub(in crate::world) fn consume_round(&mut self) -> Option<Item> {
         let weapon = self.weapon_instance()?;
-        let gun = self.map.catalog().gun_stats(self.weapon()?)?;
+        let gun = self.fitted_gun_stats(weapon)?;
         let required = gun.ammo_to_fire;
         let holder = self
             .items

@@ -261,6 +261,14 @@ fn aftershock_overlays_reach_all_optional_catalogs() {
         .unwrap()
         .load_with_maps()
         .unwrap();
+    // Exotic Ammo uses BN's legacy damage_modifier: 3 on a barrel,
+    // inherited by the heavy-duty variant. Both must reach actual shots.
+    for id in ["lead_barrel_big", "lead_barrel_heavy_duty"] {
+        let part = data.gun_mod_stats(data.item_kind(id).unwrap()).unwrap();
+        let stats = serde_json::to_value(part).unwrap();
+        assert_eq!(stats["damage"][0]["kind"], "stab");
+        assert_eq!(stats["damage"][0]["amount"], 3.0);
+    }
     assert!(data.has_item("afs_titanium_vest"));
     let vest = data
         .recipe_catalog()

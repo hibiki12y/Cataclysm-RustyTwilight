@@ -593,3 +593,55 @@ fn bow_kit_counts_only_carried_arrows_when_drawing_automatically() {
     game.key('r').unwrap();
     check_views(&game, &[("자동 20", "Auto 20")]);
 }
+
+/// Fit and remove either of two real parts using the normal filtered list.
+/// Both free actions must survive canonical replay with the magazine untouched.
+#[test]
+fn gun_mod_menu_preserves_zero_cost_commands_and_rounds() {
+    let mut mission = range().mission;
+    mission.world.prepare_gun_mods().unwrap();
+    let rack = Point { x: 5, y: 6 };
+    for id in ["red_dot_sight", "suppressor", "holo_sight"] {
+        mission.world.place_single_by_id(rack, id).unwrap();
+    }
+    let mut game = Session::new(mission);
+    game.replay("d;1e:;/red_dot.").unwrap();
+    check_views(&game, &[("G 장착", "G install"), ("sights", "sights")]);
+    assert!(Language::En
+        .actions(&game)
+        .1
+        .contains(&('g', "Install mod")));
+    let loaded = game.mission.world.wielded_ranged().unwrap();
+    let time = game.mission.world.elapsed_moves();
+    game.replay("g;6g;7").unwrap();
+    check_views(&game, &[("가득 찼습니다", "Mount already occupied")]);
+    game.replay("g;1").unwrap();
+    check_views(&game, &[("G 부착물 분리", "G remove mod"), ("×2", "×2")]);
+    game.key('g').unwrap();
+    check_views(
+        &game,
+        &[
+            ("총기 부착물", "GUN MODS"),
+            ("G / Enter 분리", "G / Enter remove"),
+        ],
+    );
+    assert!(Language::En.actions(&game).1.contains(&('g', "Remove mod")));
+    assert!(game.key('e').is_err());
+    game.replay("s.").unwrap();
+    assert_eq!(game.mission.world.instance(6).unwrap().position, None);
+    assert!(game.mission.world.instance(5).is_none());
+    assert_eq!(game.mission.world.elapsed_moves(), time);
+    assert_eq!(game.mission.world.wielded_ranged(), Some(loaded));
+    assert!(
+        game.commands().ends_with(";5g;6g;1g6g"),
+        "{}",
+        game.commands()
+    );
+    let mut copy = Session::new(game.initial.clone());
+    copy.replay(game.commands()).unwrap();
+    assert_eq!(
+        copy.mission.world.gun_mods(1).collect::<Vec<_>>(),
+        game.mission.world.gun_mods(1).collect::<Vec<_>>()
+    );
+    assert_eq!(frame(&copy, Language::Ko), frame(&game, Language::Ko));
+}

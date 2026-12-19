@@ -307,9 +307,13 @@ impl<'a> Session<'a> {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{from}f{to}"));
             }
-            Action::ToggleInstance(id) | Action::SetShieldSide(id, _) => {
-                self.commands.push_str(&format!(";{id}"))
+            Action::RemoveGunMod(id) => {
+                let weapon = self.mission.world.weapon_instance().expect("wielded gun");
+                self.commands.push_str(&format!(";{weapon}g{id}"));
             }
+            Action::InstallGunMod(id)
+            | Action::ToggleInstance(id)
+            | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
                 if key != '.' {
@@ -336,7 +340,12 @@ impl<'a> Session<'a> {
                 if self.commands.ends_with("!!!") {
                     self.commands.truncate(self.commands.len() - 2);
                 }
-            } else if cost == 0 && !matches!(outcome, Outcome::Dropped(_)) {
+            } else if cost == 0
+                && !matches!(
+                    outcome,
+                    Outcome::Dropped(_) | Outcome::GunModInstalled(_) | Outcome::GunModRemoved(_)
+                )
+            {
                 return;
             }
             self.commit_commands();
@@ -407,6 +416,8 @@ impl<'a> Session<'a> {
                 | Action::Aim(_)
                 | Action::Throw { .. }
                 | Action::Pour { .. }
+                | Action::InstallGunMod(_)
+                | Action::RemoveGunMod(_)
                 | Action::SetShieldSide(..)
                 | Action::Charge { .. }
                 | Action::Discharge { .. } => {

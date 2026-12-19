@@ -93,6 +93,8 @@ pub enum Action {
     },
     Reload,
     Unload,
+    InstallGunMod(u64),
+    RemoveGunMod(u64),
     Open(Direction),
     Close(Direction),
     Wait,
@@ -156,6 +158,9 @@ pub enum Outcome<I = Item> {
     CannotThrow,
     Reloaded,
     Unloaded,
+    GunModInstalled(I),
+    GunModRemoved(I),
+    GunModBlocked(crate::GunModError),
     NoMagazine,
     MagazineFull,
     TooWeak,
@@ -223,6 +228,9 @@ impl<I> Outcome<I> {
             Self::CannotThrow => Outcome::CannotThrow,
             Self::Reloaded => Outcome::Reloaded,
             Self::Unloaded => Outcome::Unloaded,
+            Self::GunModInstalled(k) => Outcome::GunModInstalled(map(k)?),
+            Self::GunModRemoved(k) => Outcome::GunModRemoved(map(k)?),
+            Self::GunModBlocked(e) => Outcome::GunModBlocked(e),
             Self::NoMagazine => Outcome::NoMagazine,
             Self::MagazineFull => Outcome::MagazineFull,
             Self::TooWeak => Outcome::TooWeak,
@@ -312,6 +320,7 @@ pub struct World<'a> {
     traps: Option<traps::State>,
     radiation_gear: bool,
     shield_gear: bool,
+    gun_mods_enabled: bool,
     mobility: Option<mobility::Mobility>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
@@ -377,6 +386,7 @@ impl<'a> World<'a> {
             traps: None,
             radiation_gear: false,
             shield_gear: false,
+            gun_mods_enabled: false,
             mobility: None,
             tactics: None,
             lifecycle: None,
@@ -687,6 +697,8 @@ impl<'a> World<'a> {
             | Action::Shoot(_)
             | Action::Throw { .. }
             | Action::Reload
+            | Action::InstallGunMod(_)
+            | Action::RemoveGunMod(_)
             | Action::Unload => match self.ranged_action(action) {
                 Ok((outcome, moves)) => {
                     cost = moves;

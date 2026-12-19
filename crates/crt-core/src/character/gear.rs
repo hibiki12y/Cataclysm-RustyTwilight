@@ -32,6 +32,9 @@ pub struct StartingItem {
     /// An existing detachable magazine. Do not substitute another compatible size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub magazine: Option<String>,
+    /// Installed gun modifications from BN, kept separate from loose contents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gun_mods: Vec<StartingItem>,
     pub container: Option<String>,
     pub contents: Vec<StartingItem>,
     pub flags: BTreeSet<String>,

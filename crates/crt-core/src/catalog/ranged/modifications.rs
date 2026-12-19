@@ -1,0 +1,435 @@
+//! BN gunmod slots are checked against the original weapon categories and
+//! the mounts supplied by parts already fitted to this physical weapon.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::super::{
+    food,
+    items::{assigned, tags},
+    weapon,
+};
+use super::{damage, Catalog, GunStats, Impact, Item, ItemDefinition};
+
+type Tags = BTreeSet<String>;
+type Locations = BTreeMap<String, u16>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GunModError {
+    Missing,
+    Unsupported,
+    Duplicate,
+    NoMount,
+    MountFull,
+    Incompatible,
+    UnloadFirst,
+    SkillRequired,
+    Permanent,
+    MountInUse,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct Mounts {
+    pub(crate) slots: Locations,
+    pub(crate) built_in: Tags,
+    pub(crate) defaults: Tags,
+    pub(crate) barrel_ml: u64,
+    pub(crate) sights: Vec<(u16, u16)>,
+    pub(crate) disable_sights: bool,
+    pub(crate) loudness: i32,
+}
+
+fn locations(value: &Value) -> Result<Locations> {
+    let mut slots = Locations::new();
+    for (name, count) in Vec::<(String, u16)>::deserialize(value)? {
+        ensure!(!name.is_empty(), "empty gunmod location");
+        // Item_factory uses emplace (first entry wins).
+        slots.entry(name).or_insert(count);
+    }
+    Ok(slots)
+}
+
+impl Mounts {
+    pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+        tags(record, "built_in_mods", &mut self.built_in)?;
+        tags(record, "default_mods", &mut self.defaults)?;
+        if let Some(v) = record.get("valid_mod_locations") {
+            self.slots = locations(v)?;
+        }
+        if let Some(n) = assigned(
+            record,
+            "barrel_volume",
+            i64::try_from(self.barrel_ml)?,
+            weapon::volume_ml,
+        )? {
+            self.barrel_ml = u64::try_from(n)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct GunModStats {
+    pub location: String,
+    pub install_moves: u32,
+    pub skills: BTreeMap<String, u8>,
+    pub add_mod: Locations,
+    pub integral_weight_mg: Option<i64>,
+    pub integral_volume_ml: Option<i64>,
+    pub permanent: bool,
+    pub supported: bool,
+    pub handling: i32,
+    pub dispersion: i32,
+    pub range: i32,
+    pub loudness: i32,
+    pub reload: i32,
+    pub speed: i32,
+    pub sight_dispersion: Option<u16>,
+    pub aim_speed: Option<u16>,
+    targets: Tags,
+    excludes: Tags,
+    categories: Vec<Tags>,
+    excluded_categories: Vec<Tags>,
+    blacklist: Tags,
+    acceptable: Tags,
+    ammo: Tags,
+    magazines: BTreeMap<String, Tags>,
+    weight_multiplier: Option<f64>,
+    volume_multiplier: Option<f64>,
+    ammo_multiplier: Option<f64>,
+    damage: Vec<Impact>,
+    special: bool,
+}
+
+impl GunModStats {
+    pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+        if let Some(v) = record.get("location") {
+            self.location = String::deserialize(v)?;
+        }
+        if let Some(v) = record.get("install_time") {
+            self.install_moves = if v.is_string() {
+                food::duration(v).and_then(|n| n.checked_mul(i64::from(crate::MOVES_PER_TURN)))
+            } else {
+                v.as_i64()
+            }
+            .and_then(|n| u32::try_from(n).ok())
+            .context("invalid install_time")?;
+        }
+        if let Some(v) = record.get("min_skills") {
+            self.skills = Vec::<(String, u8)>::deserialize(v)?.into_iter().collect();
+        }
+        if let Some(v) = record.get("add_mod") {
+            self.add_mod = locations(v)?;
+        }
+        if let Some(v) = record.get("magazine_adaptor") {
+            self.magazines = Vec::<(String, Tags)>::deserialize(v)?.into_iter().collect();
+        }
+        for (name, field) in [
+            ("mod_targets", &mut self.targets),
+            ("mod_exclusions", &mut self.excludes),
+            ("blacklist_mod", &mut self.blacklist),
+            ("acceptable_ammo", &mut self.acceptable),
+            ("ammo_modifier", &mut self.ammo),
+        ] {
+            tags(record, name, field)?;
+        }
+        for (key, field) in [
+            ("mod_target_category", &mut self.categories),
+            ("mod_exclusion_category", &mut self.excluded_categories),
+        ] {
+            if let Some(v) = record.get(key) {
+                *field = Vec::deserialize(v)?;
+            }
+        }
+        for (name, field) in [
+            ("handling_modifier", &mut self.handling),
+            ("dispersion_modifier", &mut self.dispersion),
+            ("range_modifier", &mut self.range),
+            ("loudness_modifier", &mut self.loudness),
+            ("reload_modifier", &mut self.reload),
+            ("speed", &mut self.speed),
+        ] {
+            if let Some(n) = assigned(record, name, i64::from(*field), Value::as_i64)? {
+                *field = i32::try_from(n)?;
+            }
+        }
+        for (name, field) in [
+            ("aim_speed", &mut self.aim_speed),
+            ("sight_dispersion", &mut self.sight_dispersion),
+        ] {
+            if let Some(n) = assigned(record, name, field.map_or(-1, i64::from), Value::as_i64)? {
+                *field = if n == -1 {
+                    None
+                } else {
+                    Some(u16::try_from(n)?)
+                };
+            }
+        }
+        for (name, field) in [
+            ("weight_multiplier", &mut self.weight_multiplier),
+            ("volume_multiplier", &mut self.volume_multiplier),
+            ("ammo_to_fire_multiplier", &mut self.ammo_multiplier),
+        ] {
+            if let Some(v) = record.get(name) {
+                *field = Some(
+                    v.as_f64()
+                        .filter(|&n| n.is_finite() && n > 0.)
+                        .context("invalid gunmod multiplier")?,
+                );
+            }
+        }
+        if let Some(n) = assigned(
+            record,
+            "integral_weight",
+            self.integral_weight_mg.unwrap_or_default(),
+            weapon::mass_mg,
+        )? {
+            self.integral_weight_mg = Some(n);
+        }
+        if let Some(n) = assigned(
+            record,
+            "integral_volume",
+            self.integral_volume_ml.unwrap_or_default(),
+            weapon::volume_ml,
+        )? {
+            self.integral_volume_ml = Some(n);
+        }
+        damage::assign(record, "damage_modifier", &mut self.damage)?;
+        // A second gun, automatic mode, UPS drain or special projectile needs
+        // its own firing path. Never silently attach it as a passive bonus.
+        self.special |= [
+            "gun_data",
+            "mode_modifier",
+            "ups_charges_modifier",
+            "ups_charges_multiplier",
+            "ammo_effects",
+            "consume_chance",
+        ]
+        .iter()
+        .any(|key| record.get(key).is_some());
+        Ok(())
+    }
+
+    pub(super) fn finish(&mut self, def: &ItemDefinition) {
+        self.permanent = def.flags.contains("IRREMOVABLE");
+        self.supported = !self.location.is_empty()
+            && !self.special
+            && !def.count_by_charges
+            && ![
+                "INSTALL_DIFFICULT",
+                "MELEE_GUNMOD",
+                "IS_ARMOR",
+                "BRASS_CATCHER",
+                "WATERPROOF_GUN",
+            ]
+            .iter()
+            .any(|&flag| def.flags.contains(flag));
+    }
+
+    pub(crate) fn conversion(&self) -> bool {
+        !self.ammo.is_empty() || !self.magazines.is_empty()
+    }
+
+    fn accepts(&self, gun: &ItemDefinition, base: &GunStats, part: &ItemDefinition) -> bool {
+        let matches = |set: &Tags| set.is_subset(&gun.weapon_categories);
+        if !(self.targets.is_empty()
+            && self.categories.is_empty()
+            && self.excludes.is_empty()
+            && self.excluded_categories.is_empty())
+        {
+            return self.targets.contains(&gun.id)
+                || (!self.excludes.contains(&gun.id)
+                    && !self.excluded_categories.iter().any(matches)
+                    && self.categories.iter().any(matches));
+        }
+        if self.location == "underbarrel"
+            && gun.flags.contains("PUMP_ACTION")
+            && !part.flags.contains("PUMP_RAIL_COMPATIBLE")
+        {
+            return false;
+        }
+        self.acceptable.is_empty() || !self.acceptable.is_disjoint(&base.ammo_types)
+    }
+
+    fn attach(&self, gun: &mut GunStats, def: &ItemDefinition) {
+        for (name, &count) in &self.add_mod {
+            let amount = gun.mounts.slots.entry(name.clone()).or_default();
+            *amount = amount.saturating_add(count);
+        }
+        gun.mounts.disable_sights |= def.flags.contains("DISABLE_SIGHTS");
+        if let (Some(sight), Some(speed)) = (self.sight_dispersion, self.aim_speed) {
+            gun.mounts.sights.push((sight, speed));
+        }
+        if !def.flags.contains("BIPOD") {
+            gun.handling = gun.handling.saturating_add(self.handling);
+        }
+        gun.mounts.loudness = gun.mounts.loudness.saturating_add(self.loudness);
+        gun.projectile.range = gun.projectile.range.saturating_add(self.range);
+        gun.projectile.dispersion = gun.projectile.dispersion.saturating_add(self.dispersion);
+        gun.projectile.speed = gun.projectile.speed.saturating_add(self.speed);
+        gun.projectile.damage = damage::combine(&gun.projectile.damage, &self.damage, 1.);
+        gun.reload_time = (i64::from(gun.reload_time).saturating_mul(100 + i64::from(self.reload))
+            / 100)
+            .clamp(0, i64::from(u32::MAX)) as u32;
+        if let Some(multiplier) = self.ammo_multiplier {
+            gun.ammo_to_fire = ((f64::from(gun.ammo_to_fire) * multiplier) as u16).max(1);
+        }
+        if !self.ammo.is_empty() {
+            gun.ammo_types.clone_from(&self.ammo);
+        }
+        if !self.magazines.is_empty() {
+            gun.magazines.clone_from(&self.magazines);
+        }
+    }
+}
+
+impl Catalog {
+    pub fn gun_mod_stats(&self, kind: Item) -> Option<&GunModStats> {
+        self.items.ranged.mods.get(&kind)
+    }
+
+    /// Non-removable factory parts are integral to the template. Unsupported
+    /// factory attachments still occupy their original slot, e.g. an auxiliary gun.
+    pub(crate) fn integral_mods(&self, weapon: Item) -> impl Iterator<Item = Item> + '_ {
+        self.gun_stats(weapon)
+            .into_iter()
+            .flat_map(|g| {
+                g.mounts
+                    .built_in
+                    .iter()
+                    .chain(g.mounts.defaults.iter().filter(|id| {
+                        self.item_kind(id)
+                            .and_then(|k| self.gun_mod_stats(k))
+                            .is_some_and(|m| !m.supported)
+                    }))
+            })
+            .filter_map(|id| self.item_kind(id))
+            .filter(|&k| self.gun_mod_stats(k).is_some())
+    }
+
+    pub(crate) fn default_mods(&self, weapon: Item) -> impl Iterator<Item = Item> + '_ {
+        self.gun_stats(weapon)
+            .into_iter()
+            .flat_map(|g| &g.mounts.defaults)
+            .filter_map(|id| self.item_kind(id))
+            .filter(|&k| self.gun_mod_stats(k).is_some_and(|m| m.supported))
+    }
+
+    /// Compatibility with a newly spawned BN gun, including its defaults.
+    pub fn configured_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let mut equipped: Vec<_> = self.default_mods(weapon).collect();
+        equipped.extend_from_slice(parts);
+        self.assembled_gun(weapon, &equipped)
+    }
+
+    /// A saved or live weapon carries its detachable factory parts explicitly.
+    /// Do not regenerate parts removed before the checkpoint.
+    pub(crate) fn assembled_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        use GunModError::*;
+        let base = self.gun_stats(weapon).ok_or(Incompatible)?;
+        if parts.is_empty() && self.integral_mods(weapon).next().is_none() {
+            return Ok(Cow::Borrowed(base));
+        }
+        let def = self.definition_for_item(weapon).ok_or(Incompatible)?;
+        let mut gun = base.clone();
+        let mut seen = BTreeSet::new();
+        let mut conversion = false;
+        for kind in self.integral_mods(weapon) {
+            let part = self.gun_mod_stats(kind).expect("integral part");
+            seen.insert(kind);
+            if let Some(n) = gun.mounts.slots.get_mut(&part.location) {
+                *n = n.saturating_sub(1);
+            }
+            part.attach(
+                &mut gun,
+                self.definition_for_item(kind).expect("integral part"),
+            );
+        }
+        for &kind in parts {
+            let part = self.gun_mod_stats(kind).ok_or(Missing)?;
+            if !part.supported {
+                return Err(Unsupported);
+            }
+            if !seen.insert(kind) {
+                return Err(Duplicate);
+            }
+            let slots = gun.mounts.slots.get_mut(&part.location).ok_or(NoMount)?;
+            *slots = slots.checked_sub(1).ok_or(MountFull)?;
+            let item = self.definition_for_item(kind).ok_or(Missing)?;
+            if (!base.mounts.defaults.contains(&item.id) && !part.accepts(def, base, item))
+                || part
+                    .blacklist
+                    .iter()
+                    .any(|slot| gun.mounts.slots.contains_key(slot))
+                || (part.conversion() && conversion)
+            {
+                return Err(Incompatible);
+            }
+            conversion |= part.conversion();
+            part.attach(&mut gun, item);
+        }
+        if conversion && !gun.integral() {
+            gun.magazines
+                .retain(|ammo, _| gun.ammo_types.contains(ammo));
+            if gun.magazines.is_empty() {
+                return Err(Incompatible);
+            }
+        }
+        let iron = if gun.mounts.disable_sights {
+            90
+        } else {
+            base.sight_dispersion
+        };
+        gun.sight_dispersion = gun
+            .mounts
+            .sights
+            .iter()
+            .map(|&(sight, _)| sight)
+            .fold(iron, u16::min);
+        Ok(Cow::Owned(gun))
+    }
+
+    pub(crate) fn fitted_dimensions(
+        &self,
+        gun: Item,
+        parts: &[Item],
+        base: (u64, u64),
+    ) -> (u64, u64) {
+        let (mut weight, mut volume) = base;
+        let (mut mass, mut size) = (0i64, 0i64);
+        for kind in self.integral_mods(gun).chain(parts.iter().copied()) {
+            let def = self.definition_for_item(kind).expect("installed gunmod");
+            let part = self.gun_mod_stats(kind).expect("installed gunmod");
+            if let Some(n) = part.weight_multiplier {
+                weight = (weight as f64 * n) as u64;
+            }
+            if let Some(n) = part.volume_multiplier {
+                volume = (volume as f64 * n) as u64;
+            }
+            mass = mass.saturating_add(part.integral_weight_mg.unwrap_or(def.weight_mg));
+            size = size.saturating_add(part.integral_volume_ml.unwrap_or(def.volume_ml));
+            if def.id == "barrel_small" {
+                let ml = self.gun_stats(gun).expect("gun").mounts.barrel_ml;
+                size = size.saturating_sub(ml as i64);
+                mass = mass.saturating_sub(ml.saturating_mul(1000).min(i64::MAX as u64) as i64);
+            }
+        }
+        (
+            weight.saturating_add_signed(mass).max(base.0 / 100),
+            volume.saturating_add_signed(size).max(base.1 / 100),
+        )
+    }
+}

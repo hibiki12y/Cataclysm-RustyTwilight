@@ -25,7 +25,7 @@ impl World<'_> {
                 && it.position.map_or(true, |p| self.can_access_items(p))
         }) && self.contents(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
-            && !self.items.ammo.installed.contains_key(&id)
+            && !self.items.ammo.has_attachments(id)
             && !self
                 .food_for_npc(id)
                 .is_some_and(|f| f.freshness == Freshness::Rotten)

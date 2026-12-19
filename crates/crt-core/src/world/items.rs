@@ -9,6 +9,7 @@ mod durability;
 mod fire;
 mod food;
 mod liquids;
+mod modifications;
 mod profile;
 pub(super) mod snapshot;
 mod tailoring;
@@ -275,7 +276,17 @@ impl Items {
         if empty {
             self.batches.remove(&first);
             self.portions.remove(&first);
-            for id in std::iter::once(first).chain(self.ammo.installed.get(&first).map(|m| m.id)) {
+            for id in std::iter::once(first)
+                .chain(self.ammo.installed.get(&first).map(|m| m.id))
+                .chain(
+                    self.ammo
+                        .mods
+                        .get(&first)
+                        .into_iter()
+                        .flatten()
+                        .map(|m| m.id),
+                )
+            {
                 self.provenance.remove(&id);
                 self.alterations.remove(&id);
                 if let Some(w) = self.workshop.as_mut() {
@@ -393,8 +404,9 @@ impl World<'_> {
     /// Return the newly assigned physical id so a scenario can initialize
     /// this copy's contents even when the square already holds identical items.
     pub fn place_single_by_id(&mut self, pos: Point, id: &str) -> Result<u64> {
+        let previous = self.items.last_id;
         self.place_item_by_id(pos, id, 1)?;
-        Ok(self.items.last_id)
+        Ok(previous + 1)
     }
 
     /// Initial placements can include objects inside locked storage. Check
@@ -442,6 +454,36 @@ impl World<'_> {
         count: u16,
         position: Option<Point>,
     ) -> Result<u64> {
+        if self.gun_mods_enabled && self.map.catalog().default_mods(item).next().is_some() {
+            // Reserve the entire stack and every supplied part before
+            // mutating the inventory, including the u16 per-kind limit.
+            let mut units = u64::from(count);
+            for part in self.map.catalog().default_mods(item) {
+                ensure!(
+                    self.items
+                        .quantities
+                        .get(&part)
+                        .map_or(0, |q| q.total)
+                        .checked_add(count)
+                        .is_some(),
+                    "too many factory gun mods"
+                );
+                units = units
+                    .checked_add(u64::from(count))
+                    .context("too many factory gun mods")?;
+            }
+            self.items
+                .last_id
+                .checked_add(units)
+                .context("item instance ids exhausted")?;
+            let first = self.insert_raw_items(item, count, position)?;
+            self.issue_gun_mods(first, item, count)?;
+            return Ok(first);
+        }
+        self.insert_raw_items(item, count, position)
+    }
+
+    fn insert_raw_items(&mut self, item: Item, count: u16, position: Option<Point>) -> Result<u64> {
         let batch = Batch {
             kind: item,
             position,

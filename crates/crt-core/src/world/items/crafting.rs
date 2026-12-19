@@ -415,7 +415,9 @@ impl World<'_> {
         if kind == Item::Bandage || !def.count_by_charges {
             let first = self.insert_items(kind, left, Some(pos))?;
             self.items.batches.get_mut(&first).unwrap().born_at -= age;
-            out.extend(first..=self.items.last_id);
+            // Factory gun modifications have their own IDs after the product.
+            let copies = if kind == Item::Bandage { 1 } else { left };
+            out.extend(first..=first + (u64::from(copies) - 1));
         } else {
             while left > 0 {
                 let id = self.insert_items(kind, 1, Some(pos))?;

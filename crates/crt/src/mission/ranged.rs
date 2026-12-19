@@ -29,13 +29,18 @@ fn magazine_for(data: &Catalog, gun: &GunStats, ammo: &AmmoStats) -> Option<Item
         .map(|(_, item)| item)
 }
 
-fn choose_kit(data: &Catalog, id: &str) -> Result<Kit> {
+fn choose_kit(data: &Catalog, id: &str, gun_mods: bool) -> Result<Kit> {
     let weapon = data
         .item_kind(id)
         .with_context(|| format!("unknown ranged weapon {id:?}"))?;
-    let gun = data
-        .gun_stats(weapon)
-        .with_context(|| format!("unsupported ranged weapon {id:?}"))?;
+    let configured;
+    let gun = if gun_mods {
+        configured = data.configured_gun(weapon, &[]).ok();
+        configured.as_deref()
+    } else {
+        data.gun_stats(weapon)
+    }
+    .with_context(|| format!("unsupported ranged weapon {id:?}"))?;
     ensure!(
         !gun.integral() || gun.clip_size >= gun.ammo_to_fire,
         "{id} cannot hold enough ammunition for one shot"
@@ -96,7 +101,7 @@ pub(super) fn equip_kit(world: &mut World, data: &Catalog, id: &str) -> Result<(
         world.ranged_enabled(),
         "a ranged kit requires ranged combat"
     );
-    let kit = choose_kit(data, id)?;
+    let kit = choose_kit(data, id, world.gun_mods_enabled())?;
     // A vehicle-mounted gun or an implanted weapon can have a valid
     // ammunition path yet be impossible to carry or wield. Leave the
     // initial inventory and its next physical id untouched on failure.

@@ -115,7 +115,7 @@ impl World<'_> {
             return Ok(None);
         }
         let required = quantity.unwrap_or(1);
-        let (holder, capacity) = if let Some(gun) = data.gun_stats(kind) {
+        let (holder, capacity) = if let Some(gun) = self.fitted_gun_stats(id).as_deref() {
             if self.accepts_round(gun, None, ammo) {
                 (
                     id,
@@ -172,7 +172,11 @@ impl Outfit {
             self.candidates.len() < usize::from(u16::MAX),
             "too many starting items"
         );
-        let id = world.insert_items(kind, count, Some(self.origin))?;
+        let id = if world.items.native_inventory {
+            world.insert_raw_items(kind, count, Some(self.origin))?
+        } else {
+            world.insert_items(kind, count, Some(self.origin))?
+        };
         if let Some(seconds) = gear.rot_seconds.filter(|_| world.item_id(kind) == gear.id) {
             world.items.isolate(id).born_at =
                 -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
@@ -236,8 +240,26 @@ impl Outfit {
             .context("missing starting item definition")?;
         let ammo = gear.ammo.as_deref().map(resolve).transpose()?;
         let magazine = gear.magazine.as_deref().map(resolve).transpose()?;
+        let parts = gear
+            .gun_mods
+            .iter()
+            .map(|part| resolve(&part.id))
+            .collect::<Result<Vec<_>>>()?;
+        let configured = data.assembled_gun(kind, &parts);
+        if !parts.is_empty() {
+            ensure!(
+                world.gun_mods_enabled()
+                    && gear.count == 1
+                    && gear.container.is_none()
+                    && configured.is_ok(),
+                "invalid starting gun modifications"
+            );
+        }
         if let Some(mag) = magazine {
-            let gun = data.gun_stats(kind).context("magazine outside a gun")?;
+            let gun = configured
+                .as_deref()
+                .ok()
+                .context("magazine outside a gun")?;
             let stats = data
                 .magazine_stats(mag)
                 .context("invalid starting magazine")?;
@@ -343,6 +365,33 @@ impl Outfit {
                     "invalid starting item wear"
                 );
                 world.items.isolate(id).damage = damage;
+            }
+            for (part, &kind) in gear.gun_mods.iter().zip(&parts) {
+                ensure!(
+                    part.count == 1
+                        && part.contents.is_empty()
+                        && part.gun_mods.is_empty()
+                        && part.magazine.is_none()
+                        && part.ammo.is_none()
+                        && part.charges.unwrap_or_default() == 0
+                        && part.container.is_none()
+                        && part.flags.is_empty()
+                        && part.shield_side.is_none()
+                        && part.rot_seconds.is_none(),
+                    "invalid nested gun modification"
+                );
+                let holder = world.insert_items(kind, 1, None)?;
+                if let Some(damage) = part.damage {
+                    ensure!(
+                        world
+                            .weapon_durability(kind)
+                            .is_some_and(|d| (1..=d.max_damage).contains(&damage)),
+                        "invalid gunmod wear"
+                    );
+                    world.items.isolate(holder).damage = damage;
+                }
+                world.install_mod(id, holder);
+                self.issued.installed.push(holder);
             }
             if let Some(mag) = magazine {
                 let holder = world.insert_items(mag, 1, None)?;

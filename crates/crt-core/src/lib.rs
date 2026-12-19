@@ -20,13 +20,14 @@ pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, AttackArea, AttackTiming, BandageStats,
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
     DamageType, DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind,
-    FoodStats, GunStats, HarvestEntry, Injection, InjuryRules, ItemDefinition, LifeCycle,
-    MagazineStats, MartialStyle, MeleeAttack, MonsterCombat, MonsterDefinition, Mutagen, Mutation,
-    MutationAction, MutationCategory, MutationCost, MutationEffects, MutationModifiers,
-    MutationPower, NeedsRates, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
-    SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
-    TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup,
-    TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
+    FoodStats, GunModError, GunModStats, GunStats, HarvestEntry, Injection, InjuryRules,
+    ItemDefinition, LifeCycle, MagazineStats, MartialStyle, MeleeAttack, MonsterCombat,
+    MonsterDefinition, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost,
+    MutationEffects, MutationModifiers, MutationPower, NeedsRates, Seed, ShotStats, Side,
+    SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape,
+    StaminaRules, StatModifier, Tactics, Technique, TechniqueEffects, TechniqueRequirements,
+    TechniqueSelection, Trap, TrapDrop, TrapSetup, TrapTool, Upgrade, VehicleTrap, WeaponStats,
+    Weather, WheelDrop, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};

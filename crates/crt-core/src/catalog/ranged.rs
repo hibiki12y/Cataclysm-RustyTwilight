@@ -1,8 +1,10 @@
-//! Unmodified firearms, projectiles and thrown items. Keep the signed gun
+//! Firearms, projectiles and thrown items. Keep the signed gun
 //! modifiers separate from ammunition until the player chooses a load.
 
 mod damage;
 mod load;
+mod modifications;
+pub use modifications::{GunModError, GunModStats};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +34,8 @@ pub struct GunStats {
     pub sight_dispersion: u16,
     /// Untrained attack cost, before drawing an arrow or paying to aim.
     pub fire_time: u32,
+    #[serde(skip)]
+    pub(crate) mounts: modifications::Mounts,
     handling: i32,
     divider: f64,
     projectile: Projectile,
@@ -189,7 +193,15 @@ impl Catalog {
     /// item::gun_damage, gun_range, gun_dispersion, gun_speed and gun_recoil
     /// for a pristine weapon, at BN's default 60-square view distance.
     pub fn shot_stats(&self, gun: Item, ammo: Item, strength: u8) -> Option<ShotStats> {
-        let weapon = self.gun_stats(gun)?;
+        self.configured_shot(self.gun_stats(gun)?, ammo, strength)
+    }
+
+    pub fn configured_shot(
+        &self,
+        weapon: &GunStats,
+        ammo: Item,
+        strength: u8,
+    ) -> Option<ShotStats> {
         let round = self.ammo_stats(ammo)?;
         if !weapon.accepts_ammo(round) {
             return None;

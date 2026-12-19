@@ -1077,6 +1077,9 @@ impl<'a> Mission<'a> {
             self.world.enable_tailoring_adjustments()?;
             self.world.enable_garment_sizing()?;
         }
+        if options.campaign && options.campaign_rules >= CampaignRules::GunMods {
+            self.world.prepare_gun_mods()?;
+        }
         if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
             self.world.prepare_shields()?;
         }

@@ -193,10 +193,16 @@ impl World<'_> {
 
     /// One aim key in target_ui::action_aim advances at most ten moves. Keep
     /// sub-minute precision between moves, including at the sight limit.
-    fn aim_steps(&self, target: Point, mut recoil: f64, sight: u16, weapon: Item) -> (u32, f64) {
+    fn aim_steps(
+        &self,
+        target: Point,
+        mut recoil: f64,
+        gun: &crate::GunStats,
+        weapon: Item,
+    ) -> (u32, f64) {
         let profile = self.spell_survivor().expect("ranged survivor");
         let def = self.item_definition(weapon).expect("gun definition");
-        let sight_speed = if def.flags.contains("DISABLE_SIGHTS") {
+        let iron_speed = if gun.mounts.disable_sights || def.flags.contains("DISABLE_SIGHTS") {
             0.0
         } else {
             6.0
@@ -206,11 +212,15 @@ impl World<'_> {
             .weapon_instance()
             .and_then(|id| self.instance(id))
             .map_or(0, |it| self.dimensions(it).1);
-        let speed = (2.0 + f64::from(profile.dexterity) + sight_speed - f64::from(hands) / 10.0)
-            * (1.0 - volume as f64 / 10_000.0).max(0.1)
-            * 6.5;
-        let mut limit =
-            f64::from(sight) + 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
+        let penalty = 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
+        let mut limit = f64::from(gun.sight_dispersion) + penalty;
+        let iron = f64::from(
+            self.map
+                .catalog()
+                .gun_stats(weapon)
+                .expect("gun")
+                .sight_dispersion,
+        ) + penalty;
         if !self.can_see(target) || !self.zombies.iter().any(|z| z.position == target) {
             let distance = f64::from(self.distance_to(self.player, target));
             limit = limit.max(1.0_f64.atan2(distance).to_degrees() * 60.0);
@@ -220,8 +230,31 @@ impl World<'_> {
         let span = logistic(4.0) - low;
         let mut moves = 0;
         while moves < 10 && recoil > limit {
+            // ranged::get_fastest_sight can switch from a quick reflex
+            // sight to a precise optic midway through the same aim action.
+            let (mut sight_speed, mut sight_limit) = if iron < recoil {
+                (iron_speed, iron)
+            } else {
+                (-1., limit)
+            };
+            for &(sight, bonus) in &gun.mounts.sights {
+                let floor = f64::from(sight) + penalty;
+                if floor < recoil && f64::from(bonus) > sight_speed {
+                    sight_speed = f64::from(bonus);
+                    sight_limit = floor;
+                }
+            }
+            if sight_speed < 0. {
+                break;
+            }
+            let speed = (2.0 + f64::from(profile.dexterity) + sight_speed
+                - f64::from(hands) / 10.0)
+                * (1.0 - volume as f64 / 10_000.0).max(0.1)
+                * 6.5;
             let rate = (logistic(8.0 * recoil.floor() / MAX_RECOIL - 4.0) - low) / span;
-            recoil = (recoil - (speed * rate).max(5.0)).max(limit);
+            recoil = (recoil - (speed * rate).max(5.0))
+                .max(limit)
+                .max(sight_limit);
             moves += 1;
         }
         (moves, recoil)
@@ -233,7 +266,9 @@ impl World<'_> {
         }
         let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = catalog.gun_stats(current.weapon).ok_or(Outcome::NoGun)?;
+        let gun = &*self
+            .fitted_gun_stats(self.weapon_instance().ok_or(Outcome::NoGun)?)
+            .ok_or(Outcome::NoGun)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let required = if gun.str_draw {
             gun.min_strength.div_ceil(2)
@@ -275,12 +310,11 @@ impl World<'_> {
             (0, 0)
         };
         let stats = catalog
-            .shot_stats(current.weapon, ammo, profile.strength)
+            .configured_shot(gun, ammo, profile.strength)
             .ok_or(Outcome::NoAmmo)?;
         let distance = self.check_target(target, stats.range)?;
         let start_recoil = self.recoil_at(target);
-        let (aim_cost, aimed_recoil) =
-            self.aim_steps(target, start_recoil, stats.sight_dispersion, current.weapon);
+        let (aim_cost, aimed_recoil) = self.aim_steps(target, start_recoil, gun, current.weapon);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
         let weapon = f64::from(stats.dispersion);
         // The zero-skill baseline keeps the legacy dispersion. Perception
@@ -407,6 +441,8 @@ impl World<'_> {
         match action {
             Action::Reload => Ok((Outcome::Reloaded, self.reload()?)),
             Action::Unload => Ok((Outcome::Unloaded, self.unload()?)),
+            Action::InstallGunMod(id) => self.change_gun_mod(id, false),
+            Action::RemoveGunMod(id) => self.change_gun_mod(id, true),
             Action::Aim(target) => {
                 let shot = self.shot(target)?;
                 if shot.preview.aim_cost == 0 {
