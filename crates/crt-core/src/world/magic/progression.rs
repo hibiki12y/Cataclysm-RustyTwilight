@@ -105,6 +105,9 @@ impl World<'_> {
                 return Some(self.elapsed_cost(moves));
             }
         }
+        if self.book_practice_enabled() && state.known.contains_key(id) {
+            return self.book_practice_moves(crate::SpellPracticeDuration::default());
+        }
         Some(60_000)
     }
 

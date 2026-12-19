@@ -553,3 +553,6 @@
 - Compare exercise before and after loading a BN skill at its limit.
   The opening experience already includes saved exercise. With a
   disabled or capped skill, keep that total and the original focus.
+- Compare the work in each saved period with the selected duration and
+  the elapsed moves with the action report. A reader can slow down in
+  the cold. Include the final partial turn in the work total.

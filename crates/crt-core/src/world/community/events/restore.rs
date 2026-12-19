@@ -79,9 +79,9 @@ impl State {
             }
         }
         replay.check_practice_exercise(data, initial_training, training, &mut awards)?;
-        let mut readings = saved.readings(data, initial_training);
+        let mut readings = saved.readings(data, initial_training, training);
         for (index, event) in saved.history.iter().enumerate() {
-            readings.before(&mut replay, &mut last, event.at)?;
+            readings.before(&mut replay, &mut last, event.at, &mut awards)?;
             ensure!(
                 last.map_or(true, |v| v < event.at) && event.at < now,
                 "invalid mission event time"
@@ -270,7 +270,7 @@ impl State {
             replay.apply(event, def, &faction, &n.name)?;
             n.select_quest(slot)?;
         }
-        readings.before(&mut replay, &mut last, now)?;
+        readings.before(&mut replay, &mut last, now, &mut awards)?;
         ensure!(
             awards
                 .values()

@@ -343,12 +343,18 @@ impl Language {
                     tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
                 }
                 if world.magic_enabled() {
-                    tabs.extend([
-                        ('s', tr("주문", "Spells")),
-                        ('m', tr("마법서", "Books")),
-                        (',', tr("이전 대상", "Prev target")),
-                        (';', tr("다음 대상", "Next target")),
-                    ]);
+                    tabs.extend([('s', tr("주문", "Spells")), ('m', tr("마법서", "Books"))]);
+                    if game.powers.practice_duration(world).is_some() {
+                        tabs.extend([
+                            (',', tr("이전 연습 시간", "Prev duration")),
+                            (';', tr("다음 연습 시간", "Next duration")),
+                        ]);
+                    } else if game.powers.page != crate::controls::PowersPage::Books {
+                        tabs.extend([
+                            (',', tr("이전 대상", "Prev target")),
+                            (';', tr("다음 대상", "Next target")),
+                        ]);
+                    }
                     if game.powers.page == crate::controls::PowersPage::Books
                         && world.pending_spell_study().is_some()
                     {

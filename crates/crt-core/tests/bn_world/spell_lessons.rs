@@ -437,3 +437,6 @@ fn book_spell_classes_remember_a_scroll_read_before_enrollment() {
 mod native_practice;
 #[path = "native_reading.rs"]
 mod native_reading;
+
+#[path = "book_practice.rs"]
+mod book_practice;

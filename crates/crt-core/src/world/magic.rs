@@ -47,6 +47,43 @@ pub(super) struct Magic {
     terrain: BTreeMap<String, Vec<terrain::Alteration>>,
 }
 
+/// The six practice options for a spell the survivor already knows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpellPracticeDuration {
+    #[default]
+    HalfHour,
+    OneHour,
+    TwoHours,
+    FourHours,
+    EightHours,
+    UntilLevel,
+}
+
+impl SpellPracticeDuration {
+    pub const ALL: [Self; 6] = [
+        Self::HalfHour,
+        Self::OneHour,
+        Self::TwoHours,
+        Self::FourHours,
+        Self::EightHours,
+        Self::UntilLevel,
+    ];
+
+    /// The level goal has no time limit. Timed choices are amounts of
+    /// work, with the number of turns depending on the reader's speed.
+    pub(in crate::world) fn work(self) -> Option<u32> {
+        match self {
+            Self::HalfHour => Some(180_000),
+            Self::OneHour => Some(360_000),
+            Self::TwoHours => Some(720_000),
+            Self::FourHours => Some(1_440_000),
+            Self::EightHours => Some(2_880_000),
+            Self::UntilLevel => None,
+        }
+    }
+}
+
 /// An active BN reading before the first action in the imported world.
 /// `moves` is an estimate at the current speed, rounded to whole turns.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -202,6 +239,9 @@ impl<'a> World<'a> {
 
     /// Study or practice from a physical manual. Only completed lessons grant a new spell.
     pub fn study_spell(&mut self, book_id: u64, id: &str) -> Result<bool> {
+        if self.book_practice_enabled() && self.learned_spell_level(id).is_some() {
+            return self.practice_from_book(book_id, id, SpellPracticeDuration::default());
+        }
         let item = self
             .instance(book_id)
             .filter(|it| it.position.is_none())

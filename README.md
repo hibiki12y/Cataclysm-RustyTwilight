@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.166.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.167.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -403,7 +403,7 @@ and press **Y** or **.** to buy one level. The last command picks the first dial
 
 ## Practice spells and aim an area effect
 
-Stand in the light and press **0 M** to learn from a book. Reading a known spell gives ten minutes of practice.
+Stand in the light and press **0 M** to learn from a book. For a known spell, choose a practice duration or stop at the next level.
 Press **0 S** and cycle targets with **,** or **;**. For ground spells move the aim point with **H/L/U/N**.
 Check the failure chance, mana, health and materials before pressing **.**.
 
@@ -1878,6 +1878,18 @@ cargo run --quiet --locked -- --import-bn-world demo/spell_disabled/test.sav --m
 
 In the first example Magic Missile has 4,880 XP. One more point raises its level. The 19 points earned before import count toward the 20 points of spellcraft practice. In the second example darkness ends the session. Magic Missile keeps its 4,531 XP and spellcraft gains 31 points. The last example has skill training turned off. The spell still gains a level while skill XP and focus stay unchanged.
 
+## Choose how long to practice from a spellbook
+
+Create the examples with `python3 crates/scripts/demo-worlds.py demo`. Press **0M** and choose a spell you already know. Press **;** to cycle through 30 minutes, 1 hour, 2 hours, 4 hours, 8 hours and the next spell level. Press **,** to go back. Start with **.**.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/book_level/test.sav --magical-nights --seed 42 --replay '0m1,' --save book-v167.json
+cargo run --quiet --locked -- --load book-v167.json --replay '.' --save raised-v167.json
+cargo run --quiet --locked -- --import-bn-world demo/book_timed/test.sav --magical-nights --seed 42 --replay '0m1;.' --save timed-v167.json
+```
+
+The first example saves with Magic Missile selected at 4,880 XP. After loading, the next point raises the spell level and ends the session. The last example sets an hour of practice. The reader slows down in the cold, so the session takes 1 hour, 14 minutes and 56 seconds. Skill training is off. Only the spell gains XP.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2369,7 +2381,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.166.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.167.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

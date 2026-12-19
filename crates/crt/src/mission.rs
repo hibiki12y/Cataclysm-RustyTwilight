@@ -716,6 +716,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::BookSpellClasses {
                         game.world.enable_spellbook_classes()?;
                     }
+                    if self.campaign_rules >= CampaignRules::BookPractice {
+                        game.world.enable_book_practice()?;
+                    }
                 }
                 if self.campaign_rules >= CampaignRules::NativeTraining {
                     if let Some(save) = nearby {

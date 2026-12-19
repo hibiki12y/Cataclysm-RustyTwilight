@@ -1,9 +1,12 @@
 //! Merge completed book readings with instructor events in time order.
 //! Earlier campaigns only recorded which manual taught each spell.
+mod manual;
 mod native;
+mod practice;
 use super::{SpellTraining, State, World};
 use crate::{character::Training, world::community::events::EventState, Catalog};
 use anyhow::{ensure, Context, Result};
+use manual::Session;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +28,13 @@ pub(super) struct BookLessons {
         skip_serializing_if = "Option::is_none"
     )]
     native: Option<native::NativeReading>,
+    /// Only campaigns with a practice duration selector keep this journal.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    sessions: Option<Vec<Session>>,
     /// Keep directly learned spells first in the selection menu.
     pub(super) bonus: BTreeSet<String>,
 }
@@ -160,6 +170,8 @@ impl State {
 
 pub(in crate::world::community::events) struct Readings<'a> {
     pending: &'a [Reading],
+    sessions: &'a [Session],
+    current: Option<&'a Training>,
     data: &'a Catalog,
     student: Option<&'a Training>,
 }
@@ -169,6 +181,7 @@ impl EventState {
         &'a self,
         data: &'a Catalog,
         student: Option<&'a Training>,
+        current: Option<&'a Training>,
     ) -> Readings<'a> {
         Readings {
             pending: self
@@ -176,8 +189,15 @@ impl EventState {
                 .as_ref()
                 .and_then(|s| s.books.as_ref())
                 .map_or(&[], |books| books.read.as_slice()),
+            sessions: self
+                .spell_training
+                .as_ref()
+                .and_then(|s| s.books.as_ref())
+                .and_then(|b| b.sessions.as_deref())
+                .unwrap_or_default(),
             data,
             student,
+            current,
         }
     }
 }
@@ -190,11 +210,30 @@ impl Readings<'_> {
         replay: &mut EventState,
         last: &mut Option<u64>,
         until: u64,
+        awards: &mut BTreeMap<(String, u8), u64>,
     ) -> Result<()> {
-        while let Some((entry, rest)) = self.pending.split_first() {
-            if entry.at >= until {
-                break;
+        loop {
+            let reading = self.pending.first();
+            if let Some((session, rest)) = self.sessions.split_first() {
+                if session.at < until && reading.map_or(true, |r| session.at < r.at) {
+                    ensure!(
+                        last.map_or(true, |t| t < session.at),
+                        "overlapping spell practice"
+                    );
+                    let training = replay
+                        .spell_training
+                        .as_mut()
+                        .context("missing spell training")?;
+                    let end = training.replay_manual(session, self, until, awards)?;
+                    self.sessions = rest;
+                    *last = Some(end - 1);
+                    continue;
+                }
             }
+            let Some((entry, rest)) = self.pending.split_first().filter(|(r, _)| r.at < until)
+            else {
+                break;
+            };
             let end = entry
                 .at
                 .checked_add(u64::from(entry.moves))

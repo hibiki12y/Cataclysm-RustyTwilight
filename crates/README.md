@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.166.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.167.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -477,7 +477,7 @@ Lua 전역 변수, 열린 파일과 실행 중인 함수는 저장하지 않습�
 
 ## 주문을 연습하고 범위 정하기
 
-밝은 곳에서 **0 M**으로 주문을 익히세요. 이미 아는 주문의 교재를 다시 읽으면 10분 동안 연습합니다.
+밝은 곳에서 **0 M**으로 주문을 익히세요. 이미 아는 주문은 시간을 정하거나 다음 레벨까지 연습할 수 있습니다.
 **0 S**에서 **,**와 **;**로 표적을 바꾸세요. 지면을 지정할 수 있으면 **H/L/U/N**으로 조준점을 옮깁니다.
 **.**을 누르기 전에 실패 확률과 소모할 마나·체력·재료를 확인하세요.
 
@@ -2342,6 +2342,22 @@ cargo run --quiet --locked -- --import-bn-world demo/spell_disabled/test.sav --m
 
 BN과 같은 능력치와 난이도 식을 쓰지만 난수열은 다릅니다. 같은 저장을 다시 열면 CRT에서 얻는 경험치와 승급 시점은 재현됩니다. BN에서 다음 턴에 얻을 점수까지 일치하지는 않습니다. `demo/spell_timed`와 `demo/spell_capped`에서는 각각 보통 속도와 속도 83에서 마지막 한 턴을 확인할 수 있습니다.
 
+## 마법서 수련 시간 정하기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **0M**으로 마법서를 열고 이미 아는 주문을 고릅니다. **;**를 누르면 30분에서 1시간, 2시간, 4시간, 8시간, 다음 승급까지 순서로 바뀝니다. **,**는 반대 방향입니다. **.**으로 시작합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/book_level/test.sav --magical-nights --seed 42 --replay '0m1,' --save book-v167.json
+cargo run --quiet --locked -- --load book-v167.json --replay '.' --save raised-v167.json
+cargo run --quiet --locked -- --import-bn-world demo/book_timed/test.sav --magical-nights --seed 42 --replay '0m1;.' --save timed-v167.json
+```
+
+첫 예제는 경험치가 4,880점인 마법 화살을 선택한 뒤 저장합니다. 다시 열고 1점을 얻으면 바로 승급해 수련이 끝납니다. 마지막 예제에서는 1시간을 지정합니다. 추위로 독서 속도가 느려져 실제로는 1시간 14분 56초가 걸립니다. 주문학 훈련을 꺼 두었으므로 주문 경험치만 오릅니다.
+
+[수련 기록](crt-core/src/world/community/events/lesson/spells/books/manual.rs)은 주문을 처음 익힌 때와 교사 수업, 마법서 수련의 순서를 보존합니다. 시간제는 승급 후에도 남은 분량을 읽습니다. 예를 들어 속도 100에서 시작한 1시간 수련은 360,000만큼 읽어야 합니다. 마지막 턴에는 남은 분량만 반영합니다. 최고 레벨이 된 주문으로 새 수련을 시작할 수 없습니다.
+
+`0m1.`, `0m1;.`, `0m1;;.`, `0m1;;;.`, `0m1,,.`, `0m1,.`으로 여섯 가지를 확인할 수 있습니다. 구판에서 시작한 캠페인은 당시의 고정 연습 시간을 유지합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2920,7 +2936,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.166.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.165.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.167.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.166.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

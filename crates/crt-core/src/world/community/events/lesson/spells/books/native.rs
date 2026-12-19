@@ -30,7 +30,7 @@ pub(super) struct NativeReading {
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
-    practice: Option<practice::Record>,
+    practice: Option<super::practice::Record>,
 }
 
 impl NativeReading {
@@ -65,6 +65,7 @@ impl SpellTraining {
         now: u64,
         xp: &std::collections::BTreeMap<String, u32>,
     ) -> Result<()> {
+        self.check_last_session(now, xp)?;
         if let Some(reading) = self.books.as_ref().and_then(|b| b.native.as_ref()) {
             let id = &reading.source.spell;
             let end = if let Some(record) = &reading.practice {

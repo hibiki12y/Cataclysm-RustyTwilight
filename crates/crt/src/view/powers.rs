@@ -40,6 +40,18 @@ impl Language {
         }
     }
 
+    fn practice_time(self, duration: crt_core::SpellPracticeDuration) -> &'static str {
+        use crt_core::SpellPracticeDuration::*;
+        match duration {
+            HalfHour => self.text("30분", "30 min"),
+            OneHour => self.text("1시간", "1 hour"),
+            TwoHours => self.text("2시간", "2 hours"),
+            FourHours => self.text("4시간", "4 hours"),
+            EightHours => self.text("8시간", "8 hours"),
+            UntilLevel => self.text("다음 주문 레벨까지", "Until the next spell level"),
+        }
+    }
+
     fn energy(self, energy: SpellEnergy) -> &'static str {
         match energy {
             SpellEnergy::Mana => self.text("마나", "Mana"),
@@ -1034,6 +1046,7 @@ impl View {
             }
             Books => {
                 let lessons = PowersMenu::lessons(w);
+                let duration = menu.practice_duration(w);
                 let has_resume = matches!(lessons.last(), Some(BookLesson::Resume(_)));
                 let resumes = matches!(lessons.get(menu.index), Some(BookLesson::Resume(_)));
                 if !lessons.is_empty() && !w.can_read_spellbook() {
@@ -1120,20 +1133,39 @@ impl View {
                     };
                     entries.push(format!("{action}#{id}  {name}  ({})", w.item_id(it.kind)));
                     if idx == menu.index && w.spell_progression() {
-                        let moves = w.spell_study_time(name).expect("known lesson");
-                        details.push(format!(
-                            "{} {}s",
-                            tr("소요 시간", "Duration"),
-                            seconds(moves.into())
-                        ));
-                        if let Some(p) = progress {
+                        if let Some(duration) = duration {
+                            let choice = self.language.practice_time(duration);
+                            let text = if let Some(moves) = w.book_practice_moves(duration) {
+                                format!(
+                                    "{} {choice}   {} {}s",
+                                    tr("연습 시간", "Practice time"),
+                                    tr("예상", "Est."),
+                                    seconds(moves.into())
+                                )
+                            } else {
+                                choice.to_owned()
+                            };
+                            details.push(text);
+                        } else {
+                            let moves = w.spell_study_time(name).expect("known lesson");
                             details.push(format!(
+                                "{} {}s",
+                                tr("소요 시간", "Duration"),
+                                seconds(moves.into())
+                            ));
+                        }
+                        if let Some(p) = progress {
+                            let mut line = format!(
                                 "XP {}/{}   {} {:.1}%",
                                 p.xp,
                                 p.next.unwrap_or(p.xp),
                                 tr("실패", "Fail"),
                                 f64::from(p.failure_bps) / 100.
-                            ));
+                            );
+                            if duration.is_some() && skill_practice_off(w, name) {
+                                line.push_str(tr("   기술 연습 꺼짐", "   Skill practice off"));
+                            }
+                            details.push(line);
                         }
                     }
                 }
@@ -1142,6 +1174,15 @@ impl View {
                         "E 이어 읽기 선택   . 계속",
                         "E select active study   . continue",
                     )
+                } else if duration.is_some() {
+                    if has_resume {
+                        tr(
+                            ", ; 연습 시간   . 연습   E 이어 읽기 선택",
+                            ", ; duration   . practice   E select active study",
+                        )
+                    } else {
+                        tr(", ; 연습 시간   . 연습", ", ; duration   . practice")
+                    }
                 } else if has_resume {
                     tr(
                         "E 이어 읽기 선택   . 학습 또는 연습",

@@ -33,6 +33,8 @@ CASES = {
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "reapply_lesson": ('"w', '."z."z.', ["--seed", "42"]),
+    "book_level": ("0m1,", ".", ["--magical-nights", "--seed", "42"]),
+    "book_timed": ("0m1;", ".", ["--magical-nights", "--seed", "42"]),
     "spell_timed": ("0me", ".", ["--magical-nights", "--seed", "42"]),
     "spell_level": ("0me", ".", ["--magical-nights", "--seed", "42"]),
     "spell_capped": ("0me", ".", ["--magical-nights", "--seed", "42"]),
@@ -422,6 +424,51 @@ def check_saved_lesson(initial, continued, *, paused):
         raise RuntimeError("imported class, original exercise or active job changed")
 
 
+def check_book_practice(name, initial, continued, resumed):
+    """Choose a duration before a checkpoint and read its physical book after loading."""
+    timed = name == "book_timed"
+    state = json.loads(resumed.read_bytes())["game"]["state"]["world"]
+    lessons = state["community"]["events"]["spell_training"]["books"]
+    (session,) = lessons["sessions"]
+    record = session["record"]
+    work = sum(p["units"] * p["turns"] for p in record["periods"])
+    menu = initial["powers_menu"]
+    spell = "magic_missile"
+    skill = "spellcraft"
+    powers = continued["powers"]
+    training = continued["training"]
+    gained = powers["magic"]["progress"][spell]["xp"] - 4880
+    if not (
+        initial["elapsed_moves"] == 0
+        and menu["spell"] == spell
+        and menu["progress"]["xp"] == 4880
+        and menu["can_read"]
+        and menu["duration"] == ("one_hour" if timed else "until_level")
+        and (menu["moves"] == 360_000 if timed else "moves" not in menu)
+        and record["end"] == "Finished"
+        and session["duration"] == menu["duration"]
+        and record["elapsed"] == powers["report"]["moves"] == continued["elapsed_moves"]
+        and (
+            work == 360_000 and continued["elapsed_moves"] >= 360_000
+            if timed
+            else 0 < continued["elapsed_moves"] < 180_000
+        )
+        and powers["report"]["complete"]
+        and set(powers["magic"]["known"]) == {spell}
+        and powers["report"]["experience"] == gained
+        and (gained > 1 if timed else gained == 1)
+        and training["experience"] == (0 if timed else 1)
+        and training.get("disabled_training", []) == ([skill] if timed else [])
+        and any(
+            i["instance"] == menu["book"] and i["id"] == "wizard_beginner"
+            for i in continued["item_instances"]
+        )
+    ):
+        raise RuntimeError(
+            f"{name} changed the goal, the carried book, or the XP award"
+        )
+
+
 def check_spell_drill(name, initial, continued):
     """An existing spell pays out exercise once without relearning the class."""
     spell = "magic_missile"
@@ -702,6 +749,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name in ("book_level", "book_timed"):
+        check_book_practice(name, initial, continued, resumed)
     if name in (
         "spell_timed",
         "spell_level",

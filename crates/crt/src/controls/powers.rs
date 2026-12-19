@@ -4,7 +4,7 @@
 use super::{Mode, Session, TacticsMenu};
 use crate::mission::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
-use crt_core::{Action, Direction, ItemInstance, Outcome, Point, World};
+use crt_core::{Action, Direction, ItemInstance, Outcome, Point, SpellPracticeDuration, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -104,6 +104,9 @@ pub struct PowersMenu {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aim: Option<Point>,
     pub amount: Option<u32>,
+    /// Omit the default so other pages and older campaigns keep their shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) duration: Option<SpellPracticeDuration>,
     typing: bool,
     #[serde(skip)]
     pub blocked: bool,
@@ -352,6 +355,27 @@ impl PowersMenu {
         entries
     }
 
+    /// Only a carried manual teaching a known spell offers a new session.
+    /// A native reading already has a goal, even when its spell is known.
+    pub(crate) fn practice_duration(self, world: &World) -> Option<SpellPracticeDuration> {
+        if self.page != PowersPage::Books || !world.book_practice_enabled() {
+            return None;
+        }
+        match Self::lessons(world).get(self.index)? {
+            BookLesson::Manual { spell, .. } if world.spell_progress(spell).is_some() => {
+                Some(self.duration.unwrap_or_default())
+            }
+            _ => None,
+        }
+    }
+
+    fn duration_index(duration: SpellPracticeDuration) -> usize {
+        SpellPracticeDuration::ALL
+            .iter()
+            .position(|&d| d == duration)
+            .expect("every practice duration has a menu entry")
+    }
+
     pub fn items(self, world: &World) -> Vec<ItemInstance> {
         world
             .instances()
@@ -425,6 +449,11 @@ impl PowersMenu {
             && PowersPage::available(w).contains(&self.page)
             && self.index < count.max(1)
             && self.aim.map_or(true, |p| self.ground_target(w, p))
+            && self.duration.map_or(true, |duration| {
+                !self.typing
+                    && duration != SpellPracticeDuration::default()
+                    && self.practice_duration(w).is_some()
+            })
             && (!self.typing || (count > 0 && self.amount.is_none() && self.target == 0))
             && (self.amount.is_none() || (self.page == PowersPage::Fuel && count > 0))
             && (self.target == 0
@@ -546,7 +575,19 @@ impl PowersMenu {
                 // BN already included XP from earlier turns in the saved spell.
                 let before = next.spell_progress(&name);
                 report.complete = if let Some(book) = book {
-                    next.study_spell(book, &name)?
+                    if let Some(duration) = self.practice_duration(&next) {
+                        // Record the shortest path from the default menu choice.
+                        let steps = Self::duration_index(duration);
+                        let back = SpellPracticeDuration::ALL.len() - steps;
+                        if steps <= back {
+                            command.push_str(&";".repeat(steps));
+                        } else {
+                            command.push_str(&",".repeat(back));
+                        }
+                        next.practice_from_book(book, &name, duration)?
+                    } else {
+                        next.study_spell(book, &name)?
+                    }
                 } else {
                     command = "0me".into();
                     next.resume_spell_study()?
@@ -836,6 +877,16 @@ impl Session<'_> {
                 ensure!(next.ground_target(world, aim), "spell cannot aim there");
                 *menu = next;
             }
+            ',' | ';' if menu.page == PowersPage::Books => {
+                let current = menu
+                    .practice_duration(world)
+                    .context("no practice duration")?;
+                let choices = SpellPracticeDuration::ALL;
+                let offset = if key == ',' { choices.len() - 1 } else { 1 };
+                let next = (PowersMenu::duration_index(current) + offset) % choices.len();
+                menu.duration = (next != 0).then_some(choices[next]);
+                menu.typing = false;
+            }
             ',' | ';' if menu.page == PowersPage::Spells && count > 0 => {
                 menu.aim = None;
                 let n = PowersMenu::targets(world).len();
@@ -866,6 +917,7 @@ impl Session<'_> {
                     } + digit as usize;
                     ensure!((1..=count).contains(&row), "invalid powers row");
                     menu.index = row - 1;
+                    menu.duration = None;
                     menu.aim = None;
                     menu.target = 0;
                     menu.typing = true;
@@ -964,7 +1016,14 @@ impl PowersMenu {
                         menu["spell"] = json!(spell);
                         if world.spell_progression() {
                             menu["progress"] = json!(world.spell_progress(spell));
-                            menu["moves"] = json!(world.spell_study_time(spell));
+                            if let Some(duration) = self.practice_duration(world) {
+                                menu["duration"] = json!(duration);
+                                if let Some(moves) = world.book_practice_moves(duration) {
+                                    menu["moves"] = json!(moves);
+                                }
+                            } else {
+                                menu["moves"] = json!(world.spell_study_time(spell));
+                            }
                             menu["can_read"] = json!(world.can_read_spellbook());
                         }
                     }

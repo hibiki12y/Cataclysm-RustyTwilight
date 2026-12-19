@@ -1,6 +1,7 @@
 //! Exercise real campaign input, including checkpoints midway through a task.
 
 mod back_bay;
+mod book_practice;
 mod camp_upgrades;
 mod farm;
 mod giver_routes;

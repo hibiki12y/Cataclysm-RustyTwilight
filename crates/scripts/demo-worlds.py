@@ -635,6 +635,23 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
     classroom(world, student, lesson, paused=paused, private=reapply)
 
 
+def book_practice(world, *, disabled=False):
+    """A carried manual, no native activity, and one point to promotion."""
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        turn=43_200,
+        speed=100,
+        focus_pool=100,
+        worn=[item("backpack")],
+        inv=[item("wizard_beginner")],
+        magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=4880)]),
+        skills=dict(spellcraft=dict(level=0, istraining=not disabled)),
+    )
+    overmap(world)
+    submap(world, terrain=[["t_grass", 144]])
+
+
 def spell_drill(world, *, promotion=False, dark=False, disabled=False, capped=False):
     """Spell XP is already in the BN book. Skill exercise is still due."""
     xp, left, counts = 282, 100, [282, 0, 0, 1799, 190]
@@ -1154,6 +1171,8 @@ def main():
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         saved_lesson(dest / "reapply_lesson", reapply=True)
+        book_practice(dest / "book_level")
+        book_practice(dest / "book_timed", disabled=True)
         spell_drill(dest / "spell_timed")
         spell_drill(dest / "spell_level", promotion=True)
         spell_drill(dest / "spell_unlit", dark=True)
