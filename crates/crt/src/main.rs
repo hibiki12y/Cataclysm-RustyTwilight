@@ -113,8 +113,10 @@ const HELP: &str =
   --magical-nights Enable Magical Nights spells and carry a beginner's spellbook.
                    Move into the light first (W in the default shelter).
                    Use 0M. to learn or practice, 0S to select and . to cast.
-                   Aim with , or ; for creatures or H/L/U/N for ground tiles.
-                   Use --shelter-item pyro for the fire spellbook north of camp.
+                   Aim with , or ; for creatures and allies, H/L/U/N for ground.
+                   Learn Phase Door with 0M2. or create a reading light with 0M3.
+                   Use --shelter-item priest_beginner for a healing and blessing
+                   manual north of camp, or spell_scroll_summon_cats to summon.
                    These options require a new campaign. Saves retain the choice.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
@@ -709,6 +711,7 @@ fn main() -> Result<()> {
                 );
                 powers.magical_nights = true;
                 powers.spell_progression = true;
+                powers.arcana = true;
                 continue;
             }
             Some("--campaign") => {
@@ -2130,6 +2133,14 @@ fn report(game: &Mission) -> serde_json::Value {
                         .map(|(s, _)| (&s.id, w.spell_progress(&s.id)))
                         .collect::<std::collections::BTreeMap<_, _>>());
                     magic["effects"] = json!(w.spell_effects());
+                    if w.arcana_enabled() {
+                        magic["arcana"] = json!({
+                            "supported":w.map().catalog().spells().filter(|s|s.supported()).count(),
+                            "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
+                            "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
+                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until(),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
+                        });
+                    }
                     magic["affected"] = json!(w
                         .monsters()
                         .iter()

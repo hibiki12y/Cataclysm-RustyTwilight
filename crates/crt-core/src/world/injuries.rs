@@ -551,6 +551,18 @@ impl World<'_> {
         self.sync_injuries();
     }
 
+    /// Redistribute health among intact main parts. Broken limbs still require splints.
+    pub(super) fn redistribute_health(&mut self) {
+        let health = self.injuries.as_mut().expect("validated health pools");
+        let live = health.parts.iter().filter(|p| p.hp > 0);
+        let count = live.clone().count().max(1) as u32;
+        let each = (live.map(|p| u32::from(p.hp)).sum::<u32>() / count) as u16;
+        for p in health.parts.iter_mut().filter(|p| p.hp > 0) {
+            p.hp = each.min(p.max_hp);
+        }
+        self.sync_injuries();
+    }
+
     pub(super) fn heal_spell(&mut self, amount: u16) -> u16 {
         let health = self.injuries.as_mut().expect("magic requires injuries");
         let mut gained = 0u16;

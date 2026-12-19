@@ -266,6 +266,7 @@ pub struct Monster<'a> {
     spawn_index: usize,
     timers: tactics::Timers,
     spell_effects: Vec<SpellStatus>,
+    summon: Option<magic::Summon>,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -535,6 +536,7 @@ impl<'a> World<'a> {
         self.zombies.push(Monster {
             timers: Default::default(),
             spell_effects: Vec::new(),
+            summon: None,
             spawn_index: self.next_monster_slot(),
             kind,
             definition,
@@ -952,6 +954,10 @@ impl<'a> World<'a> {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
+        if actor.summon.is_some() {
+            self.zombies.remove(index);
+            return true;
+        }
         let armed = self.advanced_tactics_enabled() && actor.armed();
         if !actor.loot.is_empty() || armed {
             let mut loot = actor.loot.clone();

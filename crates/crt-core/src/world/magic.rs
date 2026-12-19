@@ -1,9 +1,12 @@
 //! Known spells use the physical world for visibility, interception and
 //! damage. Preview performs the same checks without paying energy or drawing.
 
+mod arcana;
 mod effects;
 mod progression;
+mod summons;
 mod targeting;
+mod terrain;
 use super::{Outcome, World};
 use crate::crafting::RecipeCatalog;
 use crate::{
@@ -15,6 +18,7 @@ pub use effects::SpellStatus;
 pub use progression::SpellProgress;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub(super) use summons::Summon;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +33,12 @@ pub(super) struct Magic {
     rolls: Random,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progression: Option<progression::Progress>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    allies: BTreeMap<u32, Vec<SpellStatus>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    creations: BTreeMap<u64, SpellStatus>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    terrain: BTreeMap<String, Vec<terrain::Alteration>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -108,6 +118,9 @@ impl<'a> World<'a> {
             mana: 0,
             remainder: 0,
             progression: None,
+            allies: BTreeMap::new(),
+            creations: BTreeMap::new(),
+            terrain: BTreeMap::new(),
             rolls: Random(self.combat.0 ^ 0x6d61_6769_635f_726e),
         };
         if data.spell_progression() {
@@ -248,6 +261,12 @@ impl<'a> World<'a> {
             "target out of sight or range"
         );
         let effect = spell.effect.expect("supported spell");
+        if spell.rules.as_ref().and_then(|r| r.field_kind()).is_some() {
+            ensure!(
+                self.arcana_enabled() && self.environment.is_some(),
+                "spell requires an active environment"
+            );
+        }
         let valid = match effect {
             SpellEffect::Attack(_) => {
                 if target == self.player {
@@ -260,7 +279,16 @@ impl<'a> World<'a> {
                     self.spell_enemy(target) || spell.targets.contains("ground")
                 }
             }
-            SpellEffect::Heal | SpellEffect::Enchant => target == self.player,
+            SpellEffect::Heal | SpellEffect::Enchant => {
+                target == self.player && spell.targets.contains("self")
+                    || self.can_aid(spell, target)
+            }
+            SpellEffect::Create
+            | SpellEffect::Transform
+            | SpellEffect::Teleport
+            | SpellEffect::Blink
+            | SpellEffect::Redistribute
+            | SpellEffect::Summon => self.arcane_target(spell, level, target),
             SpellEffect::Recover(energy) => {
                 target == self.player
                     && (energy != SpellEnergy::Bionic || self.bionic_capacity_j() > 0)
@@ -522,6 +550,15 @@ impl<'a> World<'a> {
                     result.self_damage = next.damage_taken;
                 }
             }
+            SpellEffect::Heal | SpellEffect::Enchant if target != self.player => {
+                result.healed = next.aid_companion(spell, cast, power)?;
+            }
+            SpellEffect::Create
+            | SpellEffect::Transform
+            | SpellEffect::Teleport
+            | SpellEffect::Blink
+            | SpellEffect::Redistribute
+            | SpellEffect::Summon => next.cast_arcane(spell, cast, power)?,
             SpellEffect::Enchant => next.timed_spell(spell, cast.level, None),
             SpellEffect::Heal => {
                 result.healed =
@@ -535,7 +572,11 @@ impl<'a> World<'a> {
         if spell.flags.contains("LOUD") {
             next.noise(next.player, 90, next.elapsed_moves);
         }
+        let field = next.spell_field(spell, cast);
         next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+        if let Some((kind, cells)) = field {
+            next.place_spell_field(kind, cells);
+        }
         *self = next;
         Ok(result)
     }

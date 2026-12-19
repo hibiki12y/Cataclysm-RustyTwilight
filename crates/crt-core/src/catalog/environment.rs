@@ -25,6 +25,24 @@ pub enum FieldKind {
     Web,
     #[serde(rename = "fd_fungal_haze")]
     FungalHaze,
+    #[serde(rename = "fd_acid")]
+    Acid,
+    #[serde(rename = "fd_electricity")]
+    Electricity,
+    #[serde(rename = "fd_fog")]
+    Fog,
+    #[serde(rename = "fd_cold_air2")]
+    ColdAir,
+}
+
+impl FieldKind {
+    /// Extra fields participate only in the expanded spell rules.
+    pub fn requires_arcana(self) -> bool {
+        matches!(
+            self,
+            Self::Acid | Self::Electricity | Self::Fog | Self::ColdAir
+        )
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -50,14 +68,22 @@ impl FieldRules {
             NuclearGas => (100, 60, 15, 0, [false, false, true]),
             Web => (u32::MAX / 60, 0, 0, 0, [false, false, true]),
             FungalHaze => (4, 5, 13, 15, [false, false, true]),
+            Acid => (2, 0, 0, 0, [false; 3]),
+            Electricity => (0, 0, 0, 0, [false; 3]),
+            Fog => (50, 300, 55, 0, [true; 3]),
+            ColdAir => (5, 6000, 100, 0, [false; 3]),
         };
         Self {
-            half_life: minutes * 60,
+            half_life: if kind == Electricity { 2 } else { minutes * 60 },
             outdoor_age,
             spread,
             protection,
             opaque,
-            light: if kind == Fire { [20, 60, 160] } else { [0; 3] },
+            light: match kind {
+                Fire => [20, 60, 160],
+                Electricity => [0, 4, 20],
+                _ => [0; 3],
+            },
             radiation: if kind == NuclearGas {
                 [1, 2, 3]
             } else {
@@ -104,7 +130,10 @@ impl FieldRules {
                     opaque = !serde_json::from_value::<bool>(n.clone())?;
                 }
                 if let Some(n) = level.get("light_emitted") {
-                    light = serde_json::from_value(n.clone())?;
+                    // An isolated BN spark emits 0.01 units, below CRT's integer precision.
+                    let value = n.as_f64().context("invalid field light")?;
+                    ensure!((0.0..=255.0).contains(&value), "invalid field light");
+                    light = value.round() as u8;
                 }
                 self.opaque[i] = opaque;
                 self.light[i] = light;
@@ -143,14 +172,16 @@ pub(crate) struct Climate {
     pub legacy: BTreeMap<u32, FieldKind>,
 }
 
-// The two mutation fields are hashed separately by active campaigns.
+// Mutation fields and arcane fields have separate, opt-in fingerprints.
 fn legacy_fields<S: serde::Serializer>(
     fields: &BTreeMap<FieldKind, FieldRules>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     fields
         .iter()
-        .filter(|(key, _)| !matches!(key, FieldKind::Web | FieldKind::FungalHaze))
+        .filter(|(key, _)| {
+            !matches!(key, FieldKind::Web | FieldKind::FungalHaze) && !key.requires_arcana()
+        })
         .collect::<BTreeMap<_, _>>()
         .serialize(serializer)
 }
@@ -163,10 +194,21 @@ impl Default for Climate {
             extra_weather: Vec::new(),
             legacy: BTreeMap::new(),
             types: BTreeMap::new(),
-            fields: [Fire, Smoke, ToxicGas, NuclearGas, Web, FungalHaze]
-                .into_iter()
-                .map(|k| (k, FieldRules::defaults(k)))
-                .collect(),
+            fields: [
+                Fire,
+                Smoke,
+                ToxicGas,
+                NuclearGas,
+                Web,
+                FungalHaze,
+                Acid,
+                Electricity,
+                Fog,
+                ColdAir,
+            ]
+            .into_iter()
+            .map(|k| (k, FieldRules::defaults(k)))
+            .collect(),
         }
     }
 }

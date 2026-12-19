@@ -310,6 +310,18 @@ impl<'a> Map<'a> {
         self.originals.remove(&i).unwrap_or(prior)
     }
 
+    /// Spell changes are replayed before the ordinary sparse door delta. A
+    /// changed door cannot also serve as the source of a terrain transition.
+    pub(crate) fn spell_cell(&self, p: Point) -> Option<Cell<'a>> {
+        let i = self.index(p)?;
+        (!self.originals.contains_key(&i)).then_some(self.cells[i])
+    }
+
+    pub(crate) fn apply_spell_cell(&mut self, p: Point, cell: Cell<'a>) {
+        let i = self.index(p).expect("validated spell tile");
+        self.cells[i] = cell;
+    }
+
     /// Regular door transitions on the current floor. Terrain has priority over furniture.
     pub(crate) fn change_door(&mut self, point: Point, open: bool) -> bool {
         let Some(index) = self.index(point) else {

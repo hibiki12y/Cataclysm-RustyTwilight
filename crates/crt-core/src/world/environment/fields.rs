@@ -98,7 +98,8 @@ impl Fields {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
                 ensure!(
-                    (1..=3).contains(&c.intensity)
+                    (!k.requires_arcana() || map.catalog().arcana_enabled())
+                        && (1..=3).contains(&c.intensity)
                         && ((0..i64::from(map.catalog().climate.fields[k].half_life))
                             .contains(&c.age)
                             || map
@@ -119,13 +120,34 @@ impl Fields {
         Ok(())
     }
 
+    /// Sparks use a two-second half-life, much shorter than a weather tick.
+    pub(super) fn age_electricity(&mut self, life: u32, seconds: u64) -> bool {
+        let mut changed = false;
+        self.cells.retain(|_, row| {
+            if let Some(cloud) = row.get_mut(&FieldKind::Electricity) {
+                let age = (cloud.age as u64).saturating_add(seconds);
+                let lost = age / u64::from(life);
+                cloud.age = (age % u64::from(life)) as i64;
+                if lost > 0 {
+                    changed = true;
+                    cloud.intensity = cloud.intensity.saturating_sub(lost.min(3) as u8);
+                    if cloud.intensity == 0 {
+                        row.remove(&FieldKind::Electricity);
+                    }
+                }
+            }
+            !row.is_empty()
+        });
+        changed
+    }
+
     pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8) -> bool {
         let mut changed = false;
         self.cells.retain(|&i, row| {
             let cell = map.at(point(map, i)).expect("field tile");
             let outside = map.outdoors(point(map, i));
             row.retain(|kind, c| {
-                if *kind == Fire && cell.terrain.id == "t_lava" {
+                if *kind == FieldKind::Electricity || *kind == Fire && cell.terrain.id == "t_lava" {
                     return true;
                 }
                 let rules = &map.catalog().climate.fields[kind];
@@ -264,14 +286,21 @@ impl Fields {
         self.cells
             .iter()
             .filter_map(|(&i, row)| {
-                let fire = row.get(&Fire)?;
+                let power = [Fire, FieldKind::Electricity]
+                    .into_iter()
+                    .filter_map(|k| {
+                        let cloud = row.get(&k)?;
+                        Some(
+                            map.catalog().climate.fields[&k].light
+                                [usize::from(cloud.intensity - 1)],
+                        )
+                    })
+                    .max()?;
                 let p = point(map, i);
                 let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
                 if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
                     return None;
                 }
-                let power =
-                    map.catalog().climate.fields[&Fire].light[usize::from(fire.intensity - 1)];
                 Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
             })
             .max()
@@ -286,6 +315,7 @@ impl World<'_> {
             self.hp > 0
                 && self.map.at(p).is_some()
                 && (1..=3).contains(&intensity)
+                && (!kind.requires_arcana() || self.arcana_enabled())
                 && (self.mutation_powers_enabled()
                     || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),
             "invalid field"
@@ -298,6 +328,19 @@ impl World<'_> {
         self.observe();
         Ok(())
     }
+    /// Place an entire spell at once so fog never blocks its own far edge.
+    pub(in crate::world) fn place_spell_field(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
+        if cells.is_empty() {
+            return;
+        }
+        let e = self.environment.as_mut().expect("checked in preview");
+        for (p, intensity) in cells {
+            e.here.add(index(&self.map, p), kind, intensity);
+        }
+        self.invalidate_visibility();
+        self.observe();
+    }
+
     pub(in crate::world) fn weave_web(&mut self, intensity: u8) {
         if let Some(e) = &mut self.environment {
             e.here
@@ -375,7 +418,7 @@ impl World<'_> {
 impl World<'_> {
     /// Moving through a burning or toxic square damages monsters too.
     /// Process from the back so successful deaths never shift a pending actor.
-    pub(in crate::world) fn field_damage_to_monsters(&mut self, second: u64) {
+    pub(in crate::world) fn field_damage_to_monsters(&mut self, second: u64, first_second: u64) {
         if self
             .environment
             .as_ref()
@@ -393,6 +436,16 @@ impl World<'_> {
             for (kind, n) in self.fields_at(p) {
                 let (ty, amount) = match kind {
                     Fire => (crate::DamageType::Heat, 4 * u16::from(n)),
+                    FieldKind::Acid => (crate::DamageType::Acid, 2 * u16::from(n)),
+                    FieldKind::Electricity => {
+                        // Monster turns for a long action run before field ageing.
+                        // Account for sparks already lost in the preceding turns.
+                        let age = u64::from(self.field_age_at(p, kind).expect("active field"))
+                            + (second - first_second - 1);
+                        let life = self.map.catalog().climate.fields[&kind].half_life;
+                        let n = n.saturating_sub((age / u64::from(life)).min(3) as u8);
+                        (crate::DamageType::Electric, 2 * u16::from(n))
+                    }
                     FieldKind::ToxicGas
                         if second % 5 == 0
                             && !def.is_some_and(|d| d.flags.contains("NO_BREATHE")) =>

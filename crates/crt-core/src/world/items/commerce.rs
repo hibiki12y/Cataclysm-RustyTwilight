@@ -18,6 +18,7 @@ impl World<'_> {
     fn transferable(&self, id: u64) -> bool {
         self.instance(id).is_some_and(|it| {
             !it.equipped
+                && self.conjuration(id).is_none()
                 && (!self.vehicle_assembly_enabled()
                     || self.item_id(it.kind) != "generic_folded_vehicle")
                 && !self.needs_container(it.kind)

@@ -75,6 +75,7 @@ enum Revision {
     WeaponAttacks,
     NativeConditions,
     NativeFloors,
+    Arcana,
 }
 
 impl Revision {
@@ -128,6 +129,7 @@ impl Revision {
             "0.54.0" => Self::WeaponAttacks,
             "0.55.0" => Self::NativeConditions,
             "0.56.0" => Self::NativeFloors,
+            "0.57.0" => Self::Arcana,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -526,6 +528,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::WeaponAttacks => Revision::WeaponAttacks,
             CampaignRules::NativeConditions => Revision::NativeConditions,
             CampaignRules::NativeFloors => Revision::NativeFloors,
+            CampaignRules::Arcana => Revision::Arcana,
         };
         ensure!(
             introduced <= revision,
@@ -753,6 +756,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .campaign_rules
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Surgery),
         "invalid surgery kit rules"
+    );
+    ensure!(
+        game.powers.arcana
+            == (game.powers.magical_nights
+                && game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Arcana)),
+        "invalid arcana rules"
     );
     ensure!(
         game.powers.spell_progression

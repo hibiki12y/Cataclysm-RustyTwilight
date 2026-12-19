@@ -2,7 +2,9 @@
 //! path do not intercept it. Cones continue beyond the aiming square.
 use super::{Spell, SpellPreview, World};
 use crate::world::items::has_flag;
-use crate::{Point, SpellShape};
+use crate::{FieldKind, Point, SpellShape};
+
+type FieldCells = Vec<(Point, u8)>;
 
 fn delta(from: Point, to: Point) -> (f64, f64) {
     (
@@ -61,6 +63,32 @@ impl World<'_> {
             && dot <= len * len + 1e-9
             && offset >= -f64::from(ccw)
             && offset <= f64::from(cast.radius - ccw)
+    }
+
+    /// Use the original impact geometry before advancing through cast time.
+    /// The completed field then receives its full lifetime, even for sparks.
+    pub(super) fn spell_field(
+        &mut self,
+        spell: &Spell,
+        cast: SpellPreview,
+    ) -> Option<(FieldKind, FieldCells)> {
+        let rules = spell.rules.as_ref()?;
+        let kind = rules.field_kind()?;
+        let (center, extent) = match rules.shape {
+            SpellShape::Blast | SpellShape::Projectile => (cast.impact, cast.radius),
+            SpellShape::Cone => (self.player, cast.range.saturating_add(1)),
+            SpellShape::Line => (self.player, cast.range.saturating_add(cast.radius)),
+        };
+        let mut cells = Vec::new();
+        for point in self.nearby_squares(center, extent) {
+            if self.spell_hits(spell, cast, point) {
+                let rng = &mut self.magic.as_mut().expect("learned").rolls;
+                if let Some(intensity) = rules.field_roll(cast.level, rng) {
+                    cells.push((point, intensity));
+                }
+            }
+        }
+        Some((kind, cells))
     }
 
     /// A preview only counts visible hostiles, including for shots whose

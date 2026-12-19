@@ -180,7 +180,10 @@ impl World<'_> {
                 continue;
             }
             let (at, hostile, duty, strength) = (npc.position, npc.hostile, npc.duty, npc.strength);
+            let (speed, might) = self.companion_bonuses(id);
+            let strength = strength.saturating_add(might);
             let pace = MOVES_PER_TURN
+                .saturating_add(speed)
                 .saturating_sub(npc.needs.speed_penalty())
                 .max(25);
             let moves = npc.moves.saturating_add(pace).min(5_000_000);

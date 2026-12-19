@@ -77,10 +77,11 @@ impl<'a> Monster<'a> {
         self.last_seen = None;
         self.credit = 0;
     }
-    fn revived(slot: usize, position: Point, def: &'a MonsterDefinition) -> Self {
+    pub(super) fn revived(slot: usize, position: Point, def: &'a MonsterDefinition) -> Self {
         Self {
             spawn_index: slot,
             spell_effects: Vec::new(),
+            summon: None,
             position,
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),
@@ -116,6 +117,9 @@ impl Population {
         advanced: bool,
     ) {
         for actor in monsters {
+            if actor.summon.is_some() {
+                continue;
+            }
             let slot = actor.spawn_index;
             let (home, original, born) = migration::origin(&self.visitors, id, slot, self.arrived);
             let age = now.saturating_sub(born) / DAY;
@@ -244,7 +248,9 @@ impl World<'_> {
     pub(super) fn next_monster_slot(&self) -> usize {
         let live = self
             .zombies
-            .last()
+            .iter()
+            .rev()
+            .find(|m| m.summon.is_none())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
             .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));

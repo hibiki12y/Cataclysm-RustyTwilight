@@ -153,7 +153,8 @@ impl<'a> World<'a> {
             return;
         }
         for (i, actor) in self.zombies.iter().enumerate() {
-            if field_target(&self.map, actor.spawn_index)
+            if actor.summon.is_some()
+                || field_target(&self.map, actor.spawn_index)
                 || !mobile(actor, exit)
                 || gap(actor.position, exit) > RANGE
             {
@@ -432,7 +433,8 @@ impl World<'_> {
             else {
                 continue;
             };
-            if d.flags.contains("HEARS")
+            if actor.summon.is_none()
+                && d.flags.contains("HEARS")
                 && !field_target(&source.map, actor.spawn_index)
                 && mobile(actor, exit)
                 && gap(actor.position, exit) <= RANGE

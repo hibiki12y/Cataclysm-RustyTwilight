@@ -70,8 +70,9 @@ pub enum CampaignRules {
     Purification,
     WeaponAttacks,
     NativeConditions,
-    #[default]
     NativeFloors,
+    #[default]
+    Arcana,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

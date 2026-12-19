@@ -202,12 +202,17 @@ impl Catalog {
         let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(path)?)?;
         let mut sources = Sources::default();
         for (index, row) in rows.iter().enumerate() {
+            if self.arcana_enabled() && row.get("abstract").is_some() && row["type"] == "GENERIC" {
+                sources.add(&row.to_string(), path, index)?;
+                continue;
+            }
             let Some(id) = row["id"].as_str() else {
                 continue;
             };
             let action = &row["use_action"];
             if row["type"] != "GENERIC"
-                || row.get("copy-from").is_some()
+                || (!self.arcana_enabled() && row.get("copy-from").is_some())
+                || (self.arcana_enabled() && self.item_kind(id).is_some())
                 || id.starts_with("DEBUG_")
                 || action["type"] != "learn_spell"
                 || !action["spells"]
@@ -222,14 +227,56 @@ impl Catalog {
             ensure!(self.item_kind(id).is_none(), "duplicate spellbook {id}");
             sources.add(&row.to_string(), path, index)?;
         }
-        let extra = sources.resolve(&mut injury::Sources::default())?;
+        self.append_magic_items(sources, self.arcana_enabled())
+    }
+
+    pub(super) fn load_conjurations(&mut self, path: &Path, ids: &BTreeSet<String>) -> Result<()> {
+        let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(path)?)?;
+        let mut sources = Sources::default();
+        for (index, row) in rows.iter().enumerate() {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            if !ids.contains(id)
+                || self.item_kind(id).is_some()
+                || row.get("copy-from").is_some()
+                || !matches!(row["type"].as_str(), Some("GENERIC" | "ARMOR" | "TOOL"))
+            {
+                continue;
+            }
+            sources.add(&row.to_string(), path, index)?;
+        }
+        self.append_magic_items(sources, true)?;
+        Ok(())
+    }
+
+    fn append_magic_items(&mut self, sources: Sources, equipment: bool) -> Result<usize> {
+        let mut extra = sources.resolve(&mut injury::Sources::default())?;
         let count = extra.definitions.len();
         let start = u32::try_from(self.items.kinds.len()).context("too many items")?;
         start
             .checked_add(u32::try_from(count)?)
             .context("spellbook key overflow")?;
-        for (i, def) in extra.definitions.into_values().enumerate() {
+        for (i, (old, def)) in extra.definitions.into_iter().enumerate() {
             let key = Item::Dynamic(start + i as u32);
+            // Legacy standalone books were registered as generic items only.
+            if equipment {
+                if let Some(stats) = extra.weapons.remove(&old) {
+                    self.items.weapons.insert(key, stats);
+                }
+                if let Some(stats) = extra.blades.remove(&old) {
+                    self.items.blades.insert(key, stats);
+                }
+                if let Some(stats) = extra.armor.remove(&old) {
+                    self.items.armor.insert(key, stats);
+                }
+                if let Some(stats) = extra.garments.remove(&old) {
+                    self.items.garments.insert(key, stats);
+                }
+                if let Some(profile) = extra.profiles.remove(&old) {
+                    self.items.profiles.insert(key, profile);
+                }
+            }
             self.items.kinds.insert(def.id.clone(), key);
             self.items.definitions.insert(key, def);
         }

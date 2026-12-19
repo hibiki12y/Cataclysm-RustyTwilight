@@ -13,6 +13,10 @@ impl World<'_> {
         Some(self.physical_dimensions(id, b.kind, b.count, b.contents).1)
     }
     pub(in crate::world) fn store_cargo(&mut self, id: u64) -> Result<()> {
+        ensure!(
+            self.conjuration(id).is_none(),
+            "temporary item cannot enter vehicle cargo"
+        );
         let item = self.instance(id).context("unknown cargo")?;
         ensure!(
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),

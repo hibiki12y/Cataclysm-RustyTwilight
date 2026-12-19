@@ -278,7 +278,10 @@ impl World<'_> {
         Sight {
             blinded: self.bile_blinded(),
             player: self.player,
-            implant: self.implant_light().max(self.mutation_light()),
+            implant: self
+                .implant_light()
+                .max(self.mutation_light())
+                .max(self.conjured_light()),
             shell: self.mutation_powered("SHELL2"),
             night: if self.has_spell_effect("dark_sight") {
                 f32::from(VIEW)

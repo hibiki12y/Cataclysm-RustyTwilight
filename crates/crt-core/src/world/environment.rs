@@ -137,11 +137,23 @@ impl World<'_> {
             } else {
                 (previous / 60 + 1) * 60
             };
-            if tick > end {
-                break;
-            }
             if occupied {
                 self.breathe(tick);
+            }
+            if self.arcana_enabled() {
+                let seconds = tick.min(end) - previous;
+                let life = self.map.catalog().climate.fields[&FieldKind::Electricity].half_life;
+                let e = self.environment.as_mut().expect("enabled");
+                let changed = e.here.age_electricity(life, seconds);
+                for fields in e.parked.values_mut() {
+                    fields.age_electricity(life, seconds);
+                }
+                if changed {
+                    self.invalidate_visibility();
+                }
+            }
+            if tick > end {
+                break;
             }
             if tick % 60 == 0 {
                 let e = self.environment.as_mut().expect("enabled");

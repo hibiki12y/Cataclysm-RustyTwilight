@@ -23,7 +23,7 @@ impl SpellStatus {
     }
 }
 
-fn apply(effects: &mut Vec<SpellStatus>, spell: &Spell, level: u8, seconds: u32) {
+pub(super) fn apply(effects: &mut Vec<SpellStatus>, spell: &Spell, level: u8, seconds: u32) {
     if seconds == 0 {
         return;
     }
@@ -184,6 +184,9 @@ impl World<'_> {
         }
     }
     pub(in crate::world) fn expire_spells(&mut self, turns: u64) {
+        if self.arcana_enabled() {
+            self.expire_conjurations(turns);
+        }
         let Some(p) = self.magic.as_mut().and_then(|s| s.progression.as_mut()) else {
             return;
         };

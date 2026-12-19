@@ -773,6 +773,8 @@ impl View {
                         tr("자신", "Self")
                     } else if !w.can_see(p) {
                         tr("미확인", "Unseen")
+                    } else if let Some(n) = w.npc_at(p).filter(|_| w.arcana_enabled()) {
+                        n.name.as_str()
                     } else {
                         w.monsters()
                             .iter()
@@ -833,10 +835,33 @@ impl View {
                                     part.id()
                                 ));
                             } else if let Some(r) =
+                                spell.rules.as_ref().filter(|r| r.product.is_some())
+                            {
+                                let product = r.product.as_deref().expect("named product");
+                                let duration = r.duration(level);
+                                let time = if spell.effect == Some(crt_core::SpellEffect::Transform)
+                                {
+                                    tr("지형 변환", "terrain change").to_owned()
+                                } else if spell.flags.contains("PERMANENT") {
+                                    tr("영구", "permanent").to_owned()
+                                } else {
+                                    format!("{duration}s")
+                                };
+                                details.push(format!("{product} · {time}"));
+                            } else if let Some(kind) =
+                                spell.rules.as_ref().and_then(|r| r.field_kind())
+                            {
+                                details.push(format!(
+                                    "{} {}",
+                                    tr("필드", "Field"),
+                                    self.language.field_name(kind)
+                                ));
+                            } else if let Some(r) =
                                 spell.rules.as_ref().filter(|r| r.status.is_some())
                             {
                                 let left = w
-                                    .spell_effects()
+                                    .npc_at(p)
+                                    .map_or_else(|| w.spell_effects(), |n| w.companion_spells(n.id))
                                     .iter()
                                     .find(|e| e.spell == spell.id)
                                     .map_or(0, |e| e.seconds);

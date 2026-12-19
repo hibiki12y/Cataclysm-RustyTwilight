@@ -250,6 +250,18 @@ impl PowersMenu {
     pub fn targets(world: &World) -> Vec<Point> {
         std::iter::once(world.player())
             .chain(TacticsMenu::visible(world).into_iter().map(|m| m.position))
+            .chain(
+                world
+                    .npcs()
+                    .filter(|n| {
+                        world.arcana_enabled()
+                            && n.alive()
+                            && !n.hostile
+                            && n.zone == world.active_zone()
+                            && world.can_see(n.position)
+                    })
+                    .map(|n| n.position),
+            )
             .collect()
     }
 
@@ -876,6 +888,13 @@ impl PowersMenu {
                     let targets = Self::targets(world);
                     let p = self.aim.unwrap_or(targets[self.target]);
                     menu["spell"] = json!(spell.id);
+                    if world.arcana_enabled() {
+                        menu["companion"] =
+                            json!(world.npc_at(p).filter(|n| !n.hostile).map(|n| n.id));
+                        menu["product"] =
+                            json!(spell.rules.as_ref().and_then(|r| r.product.as_deref()));
+                        menu["field"] = json!(spell.rules.as_ref().and_then(|r| r.field_kind()));
+                    }
                     menu["level"] = json!(level);
                     menu["position"] = json!(p);
                     menu["targets"] = json!(targets.len());

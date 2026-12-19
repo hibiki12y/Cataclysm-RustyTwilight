@@ -24,6 +24,9 @@ impl MonsterDefinition {
 impl Monster<'_> {
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
+        if self.summon.as_ref().is_some_and(|s| s.friendly) {
+            return MonsterAttitude::Friend;
+        }
         #[cfg(feature = "lua")]
         match (self.kind.id(), self.lua_value("lua_ai_mode")) {
             ("mon_lua_ai_debug", Some("ignore")) => return MonsterAttitude::Ignore,

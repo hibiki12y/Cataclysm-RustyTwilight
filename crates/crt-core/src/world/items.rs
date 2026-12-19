@@ -507,6 +507,70 @@ impl World<'_> {
         self.items.quantities.get(&item).map_or(0, |q| q.carried)
     }
 
+    pub(super) fn put_creation_down(&mut self, id: u64) {
+        let batch = self.items.isolate(id);
+        let kind = batch.kind;
+        batch.position = Some(self.player);
+        self.items
+            .quantities
+            .get_mut(&kind)
+            .expect("creation")
+            .carried -= 1;
+        self.items.add_ground(self.player, kind, 1);
+    }
+
+    pub(super) fn conjured_kind(&self, id: u64) -> Option<Item> {
+        self.instance(id).map(|it| it.kind).or_else(|| {
+            self.zones
+                .parked
+                .values()
+                .find_map(|zone| zone.ground.batches.get(&id).map(|batch| batch.kind))
+        })
+    }
+
+    /// Temporary objects keep their physical id across drops, equipment and
+    /// parked maps. Remove them from the same indexes as ordinary consumption.
+    pub(super) fn dismiss_item(&mut self, id: u64) {
+        if self.instance(id).is_some() {
+            if self.items.weapon == Some(id) {
+                self.items.weapon = None;
+                self.reset_aim();
+            }
+            self.items.worn.remove(id);
+            self.items.isolate(id);
+            self.items.consume_one(id);
+            self.invalidate_visibility();
+            return;
+        }
+        if let Some(zone) = self
+            .zones
+            .parked
+            .values_mut()
+            .find(|zone| zone.ground.batches.contains_key(&id))
+        {
+            let ground = &mut std::sync::Arc::make_mut(zone).ground;
+            let batch = ground.batches.remove(&id).expect("found conjuration");
+            let p = batch.position.expect("parked object");
+            let stack = ground.stacks.get_mut(&p).expect("parked stack");
+            let count = &mut stack
+                .iter_mut()
+                .find(|(item, _)| *item == batch.kind)
+                .expect("parked item")
+                .1;
+            *count -= 1;
+            stack.retain(|(_, n)| *n != 0);
+            if stack.is_empty() {
+                ground.stacks.remove(&p);
+            }
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("item quantity")
+                .total -= 1;
+            self.items.portions.remove(&id);
+        }
+    }
+
     pub(super) fn spend_portion(&mut self, id: u64) {
         let count = self.pack_charges(id).unwrap_or(1);
         self.items.isolate(id);

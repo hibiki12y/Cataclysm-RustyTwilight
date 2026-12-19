@@ -78,6 +78,8 @@ pub struct PowerOptions {
     /// Saves from the introductory spell implementation omit this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spell_progression: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub arcana: bool,
 }
 
 impl PowerOptions {
@@ -94,14 +96,17 @@ impl PowerOptions {
         selected_magic: Option<&Path>,
     ) -> Result<()> {
         ensure!(
-            !self.spell_progression || self.magical_nights,
+            (!self.spell_progression || self.magical_nights)
+                && (!self.arcana || self.spell_progression),
             "progression requires magic"
         );
         if self.magical_nights {
             // The overlay already supplied the pack's spells and items.
             // Preserve replacements selected by subsequent packs.
             if let Some(root) = selected_magic {
-                if self.spell_progression {
+                if self.arcana {
+                    catalog.enable_arcana(root)?;
+                } else if self.spell_progression {
                     catalog.enable_spell_progression(root)?;
                 }
                 return Ok(());
@@ -115,7 +120,11 @@ impl PowerOptions {
                 "missing Magical Nights spells"
             );
             if self.spell_progression {
-                catalog.enable_spell_progression(&root)?;
+                if self.arcana {
+                    catalog.enable_arcana(&root)?;
+                } else {
+                    catalog.enable_spell_progression(&root)?;
+                }
                 catalog.load_spellbooks(&root.join("items/martial_manuals.json"))?;
             }
             ensure!(
@@ -224,7 +233,8 @@ impl PowerOptions {
         }
         if self.magical_nights {
             ensure!(
-                self.spell_progression == data.spell_progression(),
+                self.spell_progression == data.spell_progression()
+                    && self.arcana == data.arcana_enabled(),
                 "spell rules do not match campaign"
             );
             if imported {

@@ -1,0 +1,210 @@
+//! Short-lived actors participate in normal movement, combat and occupancy.
+//! They are outside the persistent population and produce no corpses or loot.
+use super::{Point, Spell, SpellEffect, SpellPreview, World};
+use crate::{Direction, Monster, MonsterAttitude, SpawnKind};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+const FIRST: usize = 1 << 30;
+const MAX: usize = 128;
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Summon {
+    pub(in crate::world) friendly: bool,
+    spell: String,
+    level: u8,
+    cast_at: u64,
+    until: u64,
+}
+impl Monster<'_> {
+    pub fn summon_until(&self) -> Option<u64> {
+        self.summon.as_ref().map(|s| s.until)
+    }
+}
+
+impl<'a> World<'a> {
+    pub(super) fn summon_sites(&self, spell: &Spell, level: u8, p: Point) -> Vec<Point> {
+        let Some(def) = spell
+            .rules
+            .as_ref()
+            .and_then(|r| r.product.as_deref())
+            .and_then(|id| self.map.catalog().monster_definition(id))
+        else {
+            return vec![];
+        };
+        if !self
+            .map
+            .catalog()
+            .spawn_enabled(SpawnKind::Monster, &def.id)
+            || self.zombies.iter().filter(|m| m.summon.is_some()).count() >= MAX
+        {
+            return vec![];
+        }
+        let radius = spell.radius(level);
+        self.nearby_squares(p, radius)
+            .filter(|&q| {
+                self.distance_to(p, q) <= radius
+                    && self.free_square(q)
+                    && (spell.flags.contains("IGNORE_WALLS") || self.sees(p, q))
+                    && self.map.at(q).is_some_and(|c| def.allows_water_depth(c))
+            })
+            .collect()
+    }
+
+    pub(in crate::world) fn restore_summon(
+        &self,
+        s: &Summon,
+        p: Point,
+        slot: usize,
+        zone_clock: u64,
+    ) -> Result<Monster<'a>> {
+        let spell = self
+            .map
+            .catalog()
+            .spell(&s.spell)
+            .context("unknown summoning spell")?;
+        let rules = spell.rules.as_ref().context("no summoning rules")?;
+        let id = rules.product.as_deref().context("no summon id")?;
+        let def = self
+            .map
+            .catalog()
+            .monster_definition(id)
+            .context("unknown summon")?;
+        ensure!(
+            self.arcana_enabled()
+                && spell.effect == Some(SpellEffect::Summon)
+                && self.map.catalog().spawn_enabled(SpawnKind::Monster, id)
+                && self
+                    .magic
+                    .as_ref()
+                    .and_then(|m| m.known.get(&s.spell))
+                    .is_some_and(|&level| level >= s.level)
+                && (FIRST..FIRST + MAX).contains(&slot)
+                && s.cast_at <= zone_clock
+                && s.until > self.elapsed_moves
+                && s.cast_at
+                    .checked_add(u64::from(rules.duration(s.level)) * 100)
+                    == Some(s.until)
+                && (spell.flags.contains("HOSTILE_50")
+                    || s.friendly != spell.flags.contains("HOSTILE_SUMMON")),
+            "invalid summon"
+        );
+        let mut actor = Monster::revived(slot, p, def);
+        actor.hp = actor.stats.hp;
+        actor.summon = Some(s.clone());
+        Ok(actor)
+    }
+
+    pub(super) fn call_creatures(
+        &mut self,
+        spell: &Spell,
+        cast: SpellPreview,
+        power: i32,
+    ) -> Result<()> {
+        let mut sites = self.summon_sites(spell, cast.level, cast.target);
+        let duration = u64::from(spell.rules.as_ref().expect("summon").duration(cast.level)) * 100;
+        for _ in 0..power.unsigned_abs().min(MAX as u32) {
+            if sites.is_empty() {
+                break;
+            }
+            let Some(slot) =
+                (FIRST..FIRST + MAX).find(|&i| !self.zombies.iter().any(|m| m.spawn_index == i))
+            else {
+                break;
+            };
+            let rolls = &mut self.magic.as_mut().expect("magic").rolls;
+            let p = sites.swap_remove(rolls.below(sites.len() as u64) as usize);
+            let friendly = !spell.flags.contains("HOSTILE_SUMMON")
+                && (!spell.flags.contains("HOSTILE_50") || rolls.below(1001) < 500);
+            let summon = Summon {
+                friendly,
+                spell: spell.id.clone(),
+                level: cast.level,
+                cast_at: self.elapsed_moves,
+                until: self
+                    .elapsed_moves
+                    .checked_add(duration)
+                    .context("summon clock overflow")?,
+            };
+            let m = self.restore_summon(&summon, p, slot, self.elapsed_moves)?;
+            self.zombies
+                .insert(self.zombies.partition_point(|z| z.spawn_index < slot), m);
+        }
+        Ok(())
+    }
+
+    pub(super) fn expire_summons(&mut self) {
+        let now = self.elapsed_moves;
+        let expired = |m: &Monster| m.summon_until().is_some_and(|until| until <= now);
+        self.zombies.retain(|m| !expired(m));
+        for zone in self.zones.parked.values_mut() {
+            if zone.monsters.iter().any(expired) {
+                std::sync::Arc::make_mut(zone)
+                    .monsters
+                    .retain(|m| !expired(m));
+            }
+        }
+    }
+
+    /// A friendly summon defends against a nearby threat, returning to the
+    /// caster when there is none. Its damage comes from the BN melee dice.
+    pub(in crate::world) fn advance_summons(&mut self, now: u64) {
+        self.zombies
+            .retain(|m| m.summon_until().map_or(true, |end| end > now));
+        let friends: Vec<_> = self
+            .zombies
+            .iter()
+            .filter(|m| m.summon.as_ref().is_some_and(|s| s.friendly))
+            .map(|m| m.spawn_index)
+            .collect();
+        for slot in friends {
+            let Some(i) = self.zombies.iter().position(|m| m.spawn_index == slot) else {
+                continue;
+            };
+            let m = &self.zombies[i];
+            let at = m.position;
+            let distance = |p: Point| at.x.abs_diff(p.x).max(at.y.abs_diff(p.y));
+            let threat = self
+                .zombies
+                .iter()
+                .enumerate()
+                .filter(|(_, z)| {
+                    z.attitude(self.player) == MonsterAttitude::Attack
+                        && distance(z.position) <= 8
+                        && self.sees(at, z.position)
+                })
+                .min_by_key(|(_, z)| distance(z.position));
+            let goal = threat.map_or(self.player, |(_, z)| z.position);
+            if distance(goal) <= 1 {
+                if let Some((enemy, _)) = threat {
+                    let stats = m.stats;
+                    if stats.melee_dice > 0 && stats.melee_dice_sides > 0 {
+                        let damage = self.roll_melee_dice(stats);
+                        if damage >= self.zombies[enemy].hp {
+                            self.kill_monster(enemy);
+                        } else {
+                            self.zombies[enemy].hp -= damage;
+                        }
+                    }
+                }
+                continue;
+            }
+            let gap = |p: Point| p.x.abs_diff(goal.x).max(p.y.abs_diff(goal.y));
+            let next = Direction::ALL
+                .into_iter()
+                .filter_map(|d| at.neighbor(d))
+                .filter(|&p| {
+                    self.free_square(p)
+                        && gap(p) < gap(at)
+                        && self
+                            .map
+                            .at(p)
+                            .is_some_and(|c| m.definition.is_some_and(|d| d.allows_water_depth(c)))
+                })
+                .min_by_key(|&p| gap(p));
+            if let Some(p) = next {
+                self.zombies[i].position = p;
+            }
+        }
+    }
+}

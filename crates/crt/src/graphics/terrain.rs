@@ -220,6 +220,10 @@ impl Display<'_, '_> {
             FieldKind::NuclearGas => ("fd_nuke_gas", "☢", AMBER),
             FieldKind::Web => ("fd_web", "}", WHITE),
             FieldKind::FungalHaze => ("fd_fungal_haze", "≋", AQUA),
+            FieldKind::Acid => ("fd_acid", "5", AQUA),
+            FieldKind::Electricity => ("fd_electricity", "9", AMBER),
+            FieldKind::ColdAir => ("fd_cold_air2", "&", AQUA),
+            FieldKind::Fog => ("fd_fog", "~", WHITE),
         };
         let mut mask = 0;
         if self.atlas.connected(id) {

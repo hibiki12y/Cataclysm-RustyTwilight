@@ -53,7 +53,9 @@ impl Conditions {
                         ensure!(value.is_boolean(), "invalid BN electricity flag");
                     }
                 }
-                let Some(kind) = kind else {
+                // Native imports only use the six general field rules. A spell
+                // pack can add extra runtime effects to a new campaign.
+                let Some(kind) = kind.filter(|k| !k.requires_arcana()) else {
                     inv.warnings
                         .insert("Unsupported field types were omitted.".into());
                     continue;

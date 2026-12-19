@@ -3,7 +3,7 @@
 
 use super::{ensure, Deserialize, FieldKind, Result, Serialize, World};
 use crate::{BodyPart, DamageType, Direction};
-use FieldKind::{Fire, NuclearGas, Smoke, ToxicGas};
+use FieldKind::{Acid, ColdAir, Electricity, Fire, NuclearGas, Smoke, ToxicGas};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +150,11 @@ impl World<'_> {
             }
         }
         self.environmental_damage(DamageType::Biological, damage);
+        self.environmental_damage(DamageType::Acid, 2 * u16::from(self.field_at(p, Acid)));
+        self.environmental_damage(
+            DamageType::Electric,
+            2 * u16::from(self.field_at(p, Electricity)),
+        );
         self.environmental_damage(
             DamageType::Heat,
             (u16::from(fire) * 4).saturating_sub(gear.heat),
@@ -160,6 +165,7 @@ impl World<'_> {
         let gear = self.climate_gear();
         let indoors = self.sheltered(self.player);
         let local = self.terrain_temperature_c();
+        let cold = [0, 6, 16, 20][usize::from(self.field_at(self.player, ColdAir))];
         let wet = self
             .map
             .at(self.player)
@@ -189,7 +195,7 @@ impl World<'_> {
         } else {
             temp.clamp(-100, 100) - i32::from(w.wind_kmh.min(80)) / 8
         };
-        let feels = ambient + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
+        let feels = ambient - cold + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
             - i32::from(exp.wetness) / 8;
         let target = (3700 + (feels - 9).min(0) * 11 + (feels - 28).max(0) * 18).clamp(2500, 4500);
         let delta = target - i32::from(exp.body_temp_centi_c);

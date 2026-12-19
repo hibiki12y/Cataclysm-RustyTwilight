@@ -315,7 +315,7 @@ fn selected_mod_and_standalone_spell_option_share_the_same_books() {
         SAVE,
     ]);
     assert_eq!(menu["powers_menu"]["spell"], "magic_missile");
-    assert_eq!(menu["powers_menu"]["matches"], 1);
+    assert_eq!(menu["powers_menu"]["matches"], 3);
     assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
     let aftershock = crt.replay(&[
         "--campaign",
@@ -544,4 +544,34 @@ fn smart_shot_resumes_selection_and_preserves_other_traits() {
         "",
     ]);
     assert_eq!(cured, crt.replay(&["--load", CURED, "--replay", ""]));
+}
+
+/// Start with a physical scroll and finish the third spell attempt after
+/// reopening the menu. The summoned ally must keep its identity and clock.
+#[test]
+fn arcana_summons_resume_without_duplicate_cats() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--magical-nights",
+        "--shelter-item",
+        "spell_scroll_summon_cats",
+    ];
+    let pending = crt.replay(&[&start[..], &["--replay", "w0m.0s.0s.0s", "--save", SAVE]].concat());
+    assert_eq!(pending["powers_menu"]["product"], "mon_cat");
+    assert_eq!(pending["powers_menu"]["spell"], "summon_cats");
+    assert_eq!(pending["powers"]["magic"]["arcana"]["summons"], json!([]));
+    let live = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "cat.json"]);
+    let cats = live["powers"]["magic"]["arcana"]["summons"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cats.len(), 1);
+    assert_eq!(cats[0]["id"], "mon_cat");
+    assert_eq!(cats[0]["attitude"], "friend");
+    assert!(cats[0]["until"].as_u64().unwrap() > live["elapsed_moves"].as_u64().unwrap());
+    assert_eq!(live, crt.replay(&["--load", "cat.json", "--replay", ""]));
+    assert_eq!(
+        live,
+        crt.replay(&[&start[..], &["--replay", "w0m.0s.0s.0s."]].concat())
+    );
 }

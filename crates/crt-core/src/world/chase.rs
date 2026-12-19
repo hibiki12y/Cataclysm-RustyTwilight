@@ -25,6 +25,7 @@ impl World<'_> {
             self.advance_poison(remaining, self.elapsed_moves);
             return;
         }
+        let first_second = (self.elapsed_moves - u64::from(remaining)) / SCALE;
         while remaining != 0 {
             let start = self.elapsed_moves - u64::from(remaining);
             let slice = self.until_detonation(start, remaining.min(MOVES_PER_TURN));
@@ -45,7 +46,10 @@ impl World<'_> {
                 self.advance_monster_bleeding(now / SCALE);
             }
             if now / SCALE != (now - u64::from(slice)) / SCALE {
-                self.field_damage_to_monsters(now / SCALE);
+                self.field_damage_to_monsters(now / SCALE, first_second);
+                if self.arcana_enabled() {
+                    self.advance_summons(now);
+                }
                 self.advance_npc_turn();
                 if self.hp == 0 {
                     return;

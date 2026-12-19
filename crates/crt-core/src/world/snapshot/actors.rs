@@ -48,6 +48,8 @@ struct Actor {
     timers: super::super::tactics::Timers,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     spell_effects: Vec<crate::SpellStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summon: Option<super::super::magic::Summon>,
     kind: Kind,
     rules: u64,
     position: Point,
@@ -88,6 +90,7 @@ impl Actor {
             slot: actor.spawn_index,
             timers: actor.timers.clone(),
             spell_effects: actor.spell_effects.clone(),
+            summon: actor.summon.clone(),
             kind: Kind::save(actor.kind),
             rules: fingerprint(actor, data, combat, advanced)?,
             position: actor.position,
@@ -254,6 +257,7 @@ impl Area {
             "invalid zone clock"
         );
         world.restore_site(&self.id, &mut initial.map, self.paused_at)?;
+        world.restore_spell_terrain(&self.id, &mut initial.map, self.paused_at)?;
         initial.map.restore_delta(&self.map)?;
         ensure!(
             initial.map.standing_cost(self.player).is_some(),
@@ -264,14 +268,17 @@ impl Area {
             "zone setup changed"
         );
         ensure!(
-            self.monsters.len() <= initial.zombies.len(),
+            self.monsters.iter().filter(|a| a.summon.is_none()).count() <= initial.zombies.len(),
             "too many monsters"
         );
         world.restore_population(
             &self.id,
             &mut initial,
             self.paused_at,
-            self.monsters.iter().map(|a| a.slot),
+            self.monsters
+                .iter()
+                .filter(|a| a.summon.is_none())
+                .map(|a| a.slot),
         )?;
         let mut previous = None;
         let mut occupied = HashSet::from([self.player]);
@@ -281,6 +288,18 @@ impl Area {
                 previous.map_or(true, |slot| slot < actor.slot) && occupied.insert(actor.position),
                 "duplicate or unsorted monster"
             );
+            if let Some(summon) = &actor.summon {
+                let restored =
+                    world.restore_summon(summon, actor.position, actor.slot, self.paused_at)?;
+                ensure!(
+                    initial
+                        .zombies
+                        .last()
+                        .map_or(true, |m| m.spawn_index < actor.slot),
+                    "duplicate summoned slot"
+                );
+                initial.zombies.push(restored);
+            }
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(
                 &initial,

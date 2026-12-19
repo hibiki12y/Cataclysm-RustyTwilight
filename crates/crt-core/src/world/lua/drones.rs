@@ -24,6 +24,7 @@ impl<'a> World<'a> {
             spawn_index: birth.slot,
             timers: Default::default(),
             held: Vec::new(),
+            summon: None,
             spell_effects: vec![],
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),

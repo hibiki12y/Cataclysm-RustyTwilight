@@ -30,6 +30,12 @@ pub enum SpellEffect {
     Recover(SpellEnergy),
     Noise,
     Enchant,
+    Create,
+    Summon,
+    Teleport,
+    Blink,
+    Redistribute,
+    Transform,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -230,6 +236,8 @@ pub(super) struct MagicRules {
     pub(super) spells: BTreeMap<String, Spell>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progression: Option<u8>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    transformations: BTreeMap<String, Value>,
     flat: bool,
     hours: u32,
     rate: u32,
@@ -240,6 +248,7 @@ impl Default for MagicRules {
         Self {
             spells: BTreeMap::new(),
             progression: None,
+            transformations: BTreeMap::new(),
             flat: false,
             hours: 8,
             rate: 100,
@@ -271,6 +280,12 @@ impl Catalog {
     pub fn spells(&self) -> impl ExactSizeIterator<Item = &Spell> {
         self.magic.spells.values()
     }
+    pub(crate) fn spell_transform(&self, id: &str) -> Option<&Value> {
+        self.magic.transformations.get(id)
+    }
+    pub fn arcana_enabled(&self) -> bool {
+        self.magic.progression == Some(2)
+    }
     pub fn load_spells(&mut self, root: &Path) -> Result<usize> {
         ensure!(
             !self.spell_progression(),
@@ -288,6 +303,13 @@ impl Catalog {
     pub(crate) fn magic_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.magic)?;
+        if self.arcana_enabled() {
+            for (kind, rules) in &self.climate.fields {
+                if kind.requires_arcana() {
+                    h.record(&(kind, rules))?;
+                }
+            }
+        }
         for book in self
             .item_ids()
             .filter_map(|id| self.item_definition(id))
