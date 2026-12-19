@@ -391,6 +391,20 @@ impl<'a> Map<'a> {
         self.originals.remove(&i).unwrap_or(prior)
     }
 
+    /// Replacing only furniture must not turn an opened terrain door into
+    /// a permanent floor. Drop a furniture transition on the replaced layer.
+    pub(crate) fn rebuild_furniture(&mut self, point: Point, furniture: Option<&'a Definition>) {
+        let i = self.index(point).expect("validated work site");
+        self.cells[i].furniture = furniture;
+        if let Some(base) = self.originals.get_mut(&i) {
+            if base.terrain.id == self.cells[i].terrain.id {
+                self.originals.remove(&i);
+            } else {
+                base.furniture = furniture;
+            }
+        }
+    }
+
     /// Spell changes are replayed before the ordinary sparse door delta. A
     /// changed door cannot also serve as the source of a terrain transition.
     pub(crate) fn spell_cell(&self, p: Point) -> Option<Cell<'a>> {

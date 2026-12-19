@@ -14,7 +14,7 @@ pub enum SpawnKind {
 }
 
 /// One successful placement. Several placements may share a square.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Spawn {
     /// Generated independently of placement draws so legacy maps keep their layout.
     pub firearm: Option<Box<super::FoundFirearm>>,

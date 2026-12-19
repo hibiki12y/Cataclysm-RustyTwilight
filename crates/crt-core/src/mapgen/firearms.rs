@@ -2,7 +2,7 @@
 //! the world selects its campaign revision, even across rotated map pieces.
 use serde_json::Value;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FoundFirearm {
     pub(crate) seed: u64,
     pub(crate) modifiers: Vec<GunModifier>,
@@ -14,7 +14,7 @@ pub(super) struct Loot {
     pub(super) modifiers: Vec<GunModifier>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub(crate) struct GunModifier {
     pub(crate) ammo: u8,
     pub(crate) magazine: u8,

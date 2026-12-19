@@ -122,14 +122,41 @@ impl Settlement {
             .get_mut(zone)
             .context("missing settlement floor")?;
         let i = index(map, at);
-        ensure!(
-            !site.crops.contains_key(&i)
-                && !site.tanks.contains_key(&i)
-                && !site.devices.contains_key(&i),
-            "camp work site in use"
-        );
+        site.check_fixture(i)?;
         site.set_tile(map, at, cell);
         site.changes.remove(&i);
+        Ok(())
+    }
+
+    /// Furniture alone supersedes earlier fixture work, while a built
+    /// wall or doorway keeps its independent terrain edit.
+    pub(super) fn replace_base_furniture(
+        &mut self,
+        zone: &str,
+        map: &Map<'_>,
+        at: Point,
+        cell: Cell<'_>,
+    ) -> Result<()> {
+        let site = self
+            .zones
+            .get_mut(zone)
+            .context("missing settlement floor")?;
+        let i = index(map, at);
+        let old = map.at(at).context("missing work site tile")?;
+        // A nested plan can repeat a working refrigerator on the same
+        // square. An identical fixture still owns its grid and tank state.
+        if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
+            site.check_fixture(i)?;
+        }
+        if let Some(edit) = site.changes.get_mut(&i) {
+            let furniture = cell.furniture.map(|f| f.id.clone());
+            edit.original.furniture.clone_from(&furniture);
+            edit.current.furniture = furniture;
+            if edit.original == edit.current {
+                site.changes.remove(&i);
+            }
+        }
+        site.update_fixture(i, old, cell);
         Ok(())
     }
 
@@ -159,6 +186,16 @@ impl Settlement {
 }
 
 impl Site {
+    fn check_fixture(&self, i: u32) -> Result<()> {
+        ensure!(
+            !self.crops.contains_key(&i)
+                && !self.tanks.contains_key(&i)
+                && !self.devices.contains_key(&i),
+            "work site in use"
+        );
+        Ok(())
+    }
+
     fn set_tile<'a>(&mut self, map: &mut Map<'a>, p: Point, cell: Cell<'a>) {
         let i = index(map, p);
         let old = map.rebuild_tile(p, cell);
@@ -170,6 +207,10 @@ impl Site {
         if entry.current == entry.original {
             self.changes.remove(&i);
         }
+        self.update_fixture(i, old, cell);
+    }
+
+    fn update_fixture(&mut self, i: u32, old: Cell<'_>, cell: Cell<'_>) {
         if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
             self.tanks.remove(&i);
         }

@@ -408,6 +408,8 @@ impl MapLibrary {
                             | "homeless_camp_refurb_3"
                             | "homeless_camp_refurb_4"
                             | "homeless_camp_refurb_5"
+                            | "isherwood_outbuilding_kilns"
+                            | "cabin_isherwood_update"
                     ) {
                         self.mission_chunks.insert(id.to_owned(), body.clone());
                     }

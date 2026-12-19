@@ -54,6 +54,11 @@ impl<'a> Mission<'a> {
         } else {
             rules
         };
+        let rules = if campaign.rules >= super::CampaignRules::FarmWorksites {
+            rules.with_farm_worksites(selected, data, campaign.maps, initial_seed)?
+        } else {
+            rules
+        };
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {

@@ -159,8 +159,9 @@ pub enum CampaignRules {
     MissionStanding,
     TeacherSkills,
     CampUpgrades,
-    #[default]
     MissionTraining,
+    #[default]
+    FarmWorksites,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

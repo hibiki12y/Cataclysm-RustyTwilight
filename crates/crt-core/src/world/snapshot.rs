@@ -363,9 +363,11 @@ impl<'a> World<'a> {
         // its original spawn slot before resolving the visitor table.
         generated += next.restore_mission_pets(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_analyzer(s.community.as_ref(), &mut generated_zones)?;
+        generated += next.restore_cabin_population(s.community.as_ref(), &mut generated_zones)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         next.restore_back_bay(s.community.as_ref(), &mut generated_zones)?;
         next.restore_camp_upgrades(s.community.as_ref(), &mut generated_zones)?;
+        next.restore_worksites(s.community.as_ref(), &mut generated_zones)?;
         next.restore_ranch_gates(s.community.as_ref(), &mut generated_zones)?;
         next.restore_factory(s.community.as_ref(), &mut generated_zones)?;
         for area in &s.zones {

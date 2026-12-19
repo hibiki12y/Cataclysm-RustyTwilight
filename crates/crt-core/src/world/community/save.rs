@@ -21,6 +21,7 @@ impl World<'_> {
         self.validate_hospital(saved)?;
         self.validate_convoy(saved)?;
         self.validate_factory(saved)?;
+        ensure!(!self.needs_cabin_stock(saved), "missing cabin supplies");
         let expected_gear = |n: &super::Npc| saved.expected_gear(n, &community.medicine);
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.

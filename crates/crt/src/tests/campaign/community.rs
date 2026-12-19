@@ -2,6 +2,7 @@
 
 mod back_bay;
 mod camp_upgrades;
+mod farm;
 mod giver_routes;
 mod mission_dialogue;
 mod payment;

@@ -324,6 +324,17 @@ impl<'a> Building<'a> {
                         seed,
                     )?);
                 }
+            } else if let Some(tower) = step.rescue_tower() {
+                // Keep the entire tower and its paired ramps. Barry is
+                // assigned on z=2, well above the existing western entrance.
+                let building = Self::new(&sites, data, maps, tower, seed)?;
+                ensure!(
+                    building
+                        .sections(2)
+                        .is_some_and(|s| s.iter().any(|p| p.map == "mi-go_scout_tower_3")),
+                    "missing prison floor"
+                );
+                route.push(building);
             } else if matches!(step.goal, Goal::Assignment(_)) {
                 route.push(Self::assignment(data, maps, &sites, step, seed)?);
             } else if step.mission_item_site().is_some() {
@@ -345,6 +356,17 @@ impl<'a> Building<'a> {
                 .followup
                 .as_ref()
                 .and_then(|key| rules.missions().get(key));
+        }
+        if let Some((map, region)) = rules
+            .missions()
+            .get(id)
+            .and_then(MissionDefinition::farm_destination)
+        {
+            ensure!(
+                region == crate::overmap::RegionCoord::new(i32::try_from(route.len() + 1)?, 0),
+                "unexpected Isherwood approach"
+            );
+            route.push(Self::quest_section(data, maps, map, seed)?);
         }
         ensure!(
             route

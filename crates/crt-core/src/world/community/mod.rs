@@ -15,6 +15,7 @@ pub use events::{
     VolunteerOpinion,
 };
 mod factory;
+mod farm;
 pub use factory::MerchantCamp;
 mod field;
 pub(crate) use field::FieldSite;
@@ -36,6 +37,7 @@ mod ranch;
 pub use necropolis::VaultTopic;
 pub use ranch::{Ranch, WinchResult};
 mod save;
+mod site_tiles;
 mod sites;
 mod supply;
 mod teachers;
@@ -48,6 +50,7 @@ pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod turns;
 mod webs;
+mod worksites;
 pub use data::{
     Assignment, Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate,
     Objective, PersonGoal,
@@ -285,6 +288,8 @@ pub(super) struct State {
     convoy: Option<convoy::Convoy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     factory: Option<MerchantCamp>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cabin_stocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
@@ -568,10 +573,12 @@ impl World<'_> {
                 .floor_sections
                 .iter()
                 .any(|s| s.map == "robofachq_surface_entrance")
+                || self.needs_cabin_stock(&c.state)
             {
                 let mut next = self.clone();
                 let mut ids = Vec::new();
                 next.populate_factory(&mut ids, seed, false)?;
+                next.stock_cabin()?;
                 next.update_objectives()?;
                 *self = next;
                 return Ok(ids);
@@ -582,6 +589,8 @@ impl World<'_> {
         let mut next = self.clone();
         let mut ids = Vec::new();
         next.populate_camp_upgrades()?;
+        next.populate_worksites()?;
+        next.stock_cabin()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
                 // The broker in the shelter already owns the refurbishment
