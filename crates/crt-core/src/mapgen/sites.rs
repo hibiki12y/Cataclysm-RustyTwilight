@@ -137,6 +137,19 @@ impl SiteCatalog {
                 let plan = floors.entry(z as i8).or_default();
                 plan.duplicate |= plan.cells.insert((x, y), Part::parse(map)).is_some();
             }
+            if id == "Occupied Lumbermill" {
+                for entry in row["connections"].as_array().into_iter().flatten() {
+                    if entry["connection"] == "local_road" {
+                        if let Ok([x @ 0..=1, -1, 0]) =
+                            serde_json::from_value::<[i32; 3]>(entry["point"].clone())
+                        {
+                            let plan = floors.entry(0).or_default();
+                            plan.duplicate |=
+                                plan.cells.insert((x, -1), Part::parse("road_ew")).is_some();
+                        }
+                    }
+                }
+            }
             if !floors.is_empty() {
                 if index < base_len {
                     sites.plans.entry(id.to_owned()).or_insert(floors);
@@ -146,6 +159,44 @@ impl SiteCatalog {
             }
         }
         Ok(sites)
+    }
+
+    /// The logging clearings form an incomplete outer ring. Keep the four
+    /// occupied sections, the matching roof and both local road connections.
+    pub(crate) fn occupied_lumbermill(&self) -> Result<Self> {
+        let id = "Occupied Lumbermill";
+        let source = self.plans.get(id).context("missing occupied mill")?;
+        let mut layers = BTreeMap::new();
+        for (z, suffix) in [(0, "ocu"), (1, "roof")] {
+            let raw = source
+                .get(&z)
+                .filter(|p| !p.duplicate)
+                .context("invalid lumbermill floor")?;
+            let mut layer = Plan::default();
+            for x in 0..=1 {
+                for y in 0..=1 {
+                    let part = raw
+                        .cells
+                        .get(&(x, y))
+                        .filter(|p| p.map == format!("lumbermill_{x}_{y}_{suffix}"))
+                        .context("invalid lumbermill section")?;
+                    layer.cells.insert((x, y), part.clone());
+                }
+                if z == 0 {
+                    let road = raw
+                        .cells
+                        .get(&(x, -1))
+                        .filter(|p| p.map == "road_ew")
+                        .context("missing mill road")?;
+                    layer.cells.insert((x, -1), road.clone());
+                }
+            }
+            layers.insert(z, layer);
+        }
+        Ok(Self {
+            plans: BTreeMap::from([(id.into(), layers)]),
+            ..Self::default()
+        })
     }
 
     /// The Hub's detached radio tower is ten sectors away. Assemble only
@@ -315,7 +366,10 @@ impl Plan {
                 x: (x - left) as u16 * SECTOR_SIZE,
                 y: (y - top) as u16 * SECTOR_SIZE,
             };
-            let (mut local, rotation) = if let Some(office) = &office {
+            let (mut local, rotation) = if id == "Occupied Lumbermill" && part.map == "road_ew" {
+                maps.country_road(data, &serde_json::json!([]), seed)
+                    .map(|g| (g, 0))
+            } else if let Some(office) = &office {
                 office.section(data, origin, seed)
             } else if id == "lab_mutagen_6_level" {
                 maps.security_floor(data, &part.map, seed, plan.rooms)

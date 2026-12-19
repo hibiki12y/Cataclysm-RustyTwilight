@@ -28,6 +28,7 @@ mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;
 mod interactions;
+mod lumbermill;
 mod necropolis;
 mod objectives;
 pub(in crate::world) use import::NativeReport;
@@ -593,6 +594,16 @@ impl World<'_> {
         next.stock_cabin()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                // The original merchant issues the job at the shelter.
+                if template == "NPC_lumbermill_merchant"
+                    && section.map == "lumbermill_1_1_ocu"
+                    && self
+                        .mission_definition(lumbermill::BLANKETS)
+                        .is_some_and(|job| !job.site.worksites.is_empty())
+                    && self.npcs().any(|n| n.template == *template)
+                {
+                    continue;
+                }
                 // The broker in the shelter already owns the refurbishment
                 // chain. A second copy would offer previously paid work again.
                 if template == "NPC_homeless_broker"

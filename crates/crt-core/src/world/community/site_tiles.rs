@@ -1,8 +1,9 @@
 //! Permanent mission map edits. Resolve a local point once, then apply
 //! only the layers specified by BN, before ordinary construction deltas.
-use crate::{overmap::SiteSection, world::settlement::Settlement, Map, Point};
+use crate::{overmap::SiteSection, world::settlement::Settlement, Catalog, Map, Point};
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Tile {
@@ -64,5 +65,56 @@ impl Tile {
         }
         map.rebuild_tile(at, cell);
         Ok(())
+    }
+}
+
+/// Fixed, unweighted BN overlays in which a space preserves both layers.
+pub(super) fn read_chunk(source: &serde_json::Value, data: &Catalog) -> Result<Vec<Tile>> {
+    Chunk::deserialize(source)?.tiles(data)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chunk {
+    mapgensize: [u16; 2],
+    rows: [String; 24],
+    terrain: BTreeMap<char, String>,
+    #[serde(default)]
+    furniture: BTreeMap<char, String>,
+}
+
+impl Chunk {
+    fn tiles(&self, data: &Catalog) -> Result<Vec<Tile>> {
+        ensure!(self.mapgensize == [24, 24], "wrong mission footprint");
+        let mut tiles = vec![];
+        for (y, line) in self.rows.iter().enumerate() {
+            ensure!(line.chars().count() == 24, "wrong mission row width");
+            for (x, symbol) in line.chars().enumerate() {
+                if symbol == ' ' {
+                    continue;
+                }
+                let terrain = self
+                    .terrain
+                    .get(&symbol)
+                    .context("unknown mission symbol")?;
+                let furniture = self.furniture.get(&symbol);
+                ensure!(
+                    data.terrain(terrain).is_some()
+                        && furniture
+                            .map_or(true, |id| id == "f_null" || data.furniture(id).is_some()),
+                    "unknown mission tile"
+                );
+                tiles.push(Tile {
+                    at: Point {
+                        x: x as u16,
+                        y: y as u16,
+                    },
+                    terrain: Some(terrain.clone()),
+                    furniture: furniture.cloned(),
+                });
+            }
+        }
+        ensure!(!tiles.is_empty(), "empty mission update");
+        Ok(tiles)
     }
 }

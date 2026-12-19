@@ -1,9 +1,8 @@
 //! The broker's deliveries change the same BN camp. Replay
 //! completed work before door changes and player construction on reload.
-use super::{CommunityCatalog, Goal, MissionDefinition, State, World};
-use crate::{overmap::RegionCoord, world::settlement::Settlement, Catalog, Map, MapLibrary, Point};
+use super::{site_tiles, CommunityCatalog, Goal, MissionDefinition, State, World};
+use crate::{overmap::RegionCoord, Catalog, MapLibrary};
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -16,55 +15,6 @@ pub(super) const JOBS: [&str; 6] = [
     "MISSION_BUILD_CAMP_6",
 ];
 const CAMP: &str = "homelesscamp";
-
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct Tile {
-    at: Point,
-    terrain: String,
-    furniture: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Chunk {
-    mapgensize: [u16; 2],
-    rows: [String; 24],
-    terrain: BTreeMap<char, String>,
-    #[serde(default)]
-    furniture: BTreeMap<char, String>,
-}
-
-impl Chunk {
-    fn tiles(&self, data: &Catalog) -> Result<Vec<Tile>> {
-        ensure!(self.mapgensize == [24, 24], "wrong camp footprint");
-        let mut tiles = vec![];
-        for (y, line) in self.rows.iter().enumerate() {
-            ensure!(line.chars().count() == 24, "wrong camp row width");
-            for (x, symbol) in line.chars().enumerate() {
-                if symbol == ' ' {
-                    continue;
-                }
-                let terrain = self.terrain.get(&symbol).context("unknown camp symbol")?;
-                let furniture = self.furniture.get(&symbol);
-                ensure!(
-                    data.terrain(terrain).is_some()
-                        && furniture.map_or(true, |id| data.furniture(id).is_some()),
-                    "unknown camp tile"
-                );
-                tiles.push(Tile {
-                    at: Point {
-                        x: x as u16,
-                        y: y as u16,
-                    },
-                    terrain: terrain.clone(),
-                    furniture: furniture.cloned(),
-                });
-            }
-        }
-        ensure!(!tiles.is_empty(), "empty camp update");
-        Ok(tiles)
-    }
-}
 
 fn valid_supplies(i: usize, goal: &Goal, data: &Catalog) -> bool {
     let (items, count): (&[&str], u32) = match i {
@@ -164,38 +114,9 @@ impl CommunityCatalog {
             );
             job.site.report = Some(update);
             job.site.camp_region = Some(RegionCoord::new(1 + fields as i32, 0));
-            job.site.camp = Chunk::deserialize(maps.mission_chunk(&chunk)?)?.tiles(data)?;
+            job.site.camp = site_tiles::read_chunk(maps.mission_chunk(&chunk)?, data)?;
         }
         Ok(self)
-    }
-}
-
-impl Tile {
-    fn position(&self, map: &Map<'_>) -> Result<Point> {
-        map.section
-            .as_ref()
-            .filter(|s| s.map == CAMP)
-            .and_then(|s| s.translate(self.at))
-            .context("wrong camp footprint")
-    }
-
-    fn apply(&self, map: &mut Map<'_>, work: Option<(&str, &mut Settlement)>) -> Result<()> {
-        let at = self.position(map)?;
-        let data = map.catalog();
-        let mut cell = map.at(at).context("missing camp tile")?;
-        cell.terrain = data
-            .terrain(&self.terrain)
-            .context("unknown camp terrain")?;
-        if let Some(id) = &self.furniture {
-            cell.furniture = Some(data.furniture(id).context("unknown camp furniture")?);
-            if let Some((zone, site)) = work {
-                return site.replace_base_tile(zone, map, at, cell);
-            }
-        } else if let Some((zone, site)) = work {
-            site.replace_base_terrain(zone, map, at, &self.terrain)?;
-        }
-        map.rebuild_tile(at, cell);
-        Ok(())
     }
 }
 
@@ -213,12 +134,13 @@ impl World<'_> {
             // The survivor can report before first entering the camp.
             return Ok(());
         };
+        let section = site_tiles::section(map, CAMP).context("wrong camp footprint")?;
         let parked = self.zones.parked.get(&zone);
         let (player, monsters) = parked.map_or((self.player, self.monsters()), |z| {
             (z.player, z.monsters.as_slice())
         });
         for tile in &job.site.camp {
-            let at = tile.position(map)?;
+            let at = tile.position(&section)?;
             ensure!(
                 player != at
                     && self.npc_in_zone(&zone, at).is_none()
@@ -232,7 +154,11 @@ impl World<'_> {
             None => &mut self.map,
         };
         for tile in &job.site.camp {
-            tile.apply(target, self.settlement.as_mut().map(|s| (zone.as_str(), s)))?;
+            tile.apply(
+                target,
+                &section,
+                self.settlement.as_mut().map(|s| (zone.as_str(), s)),
+            )?;
         }
         Ok(())
     }
@@ -272,8 +198,10 @@ impl World<'_> {
             };
             if state.is_some_and(|s| s.npcs.iter().any(|n| n.completed.contains(id))) {
                 if let Some(floor) = zones.get_mut(at.zone_id().as_str()) {
+                    let section =
+                        site_tiles::section(&floor.map, CAMP).context("wrong camp footprint")?;
                     for tile in &job.site.camp {
-                        tile.apply(&mut floor.map, None)?;
+                        tile.apply(&mut floor.map, &section, None)?;
                     }
                 }
             }

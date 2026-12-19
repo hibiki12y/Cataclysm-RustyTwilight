@@ -37,6 +37,26 @@ impl MapLibrary {
             nests == &json!([{"chunks":["robofac_mi2_convoy_ambush_chunk"],"x":0,"y":0}]),
             "unexpected convoy placement"
         );
+        let g = self.country_road(data, nests, seed)?;
+        let bodies: Vec<_> = g
+            .spawns
+            .iter()
+            .filter(|s| s.kind == SpawnKind::Item && s.id == "rmi2_corpse")
+            .collect();
+        ensure!(
+            matches!(bodies.as_slice(),[s] if s.count==1 && s.position==Point{x:14,y:17}),
+            "invalid convoy casualty"
+        );
+        Ok(g)
+    }
+
+    /// The mill's north road and the convoy use the same BN road profile.
+    pub(super) fn country_road<'a>(
+        &self,
+        data: &'a Catalog,
+        nests: &Value,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
         let rows: Vec<String> = (0..24)
             .map(|y| {
                 (0..24)
@@ -67,15 +87,6 @@ impl MapLibrary {
             turns: 0,
         });
         g.map.section_seed = Some(seed);
-        let bodies: Vec<_> = g
-            .spawns
-            .iter()
-            .filter(|s| s.kind == SpawnKind::Item && s.id == "rmi2_corpse")
-            .collect();
-        ensure!(
-            matches!(bodies.as_slice(),[s] if s.count==1 && s.position==Point{x:14,y:17}),
-            "invalid convoy casualty"
-        );
         Ok(g)
     }
 }

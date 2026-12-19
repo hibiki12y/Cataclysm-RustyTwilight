@@ -34,8 +34,10 @@ pub(super) struct SitePlan {
     pub(super) farm_update: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) cabin: Option<super::farm::Cabin>,
+    #[serde(skip)]
+    pub(super) mill_update: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(super) camp: Vec<super::camp_upgrades::Tile>,
+    pub(super) camp: Vec<super::site_tiles::Tile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) camp_region: Option<crate::overmap::RegionCoord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -95,6 +97,11 @@ impl SitePlan {
                 .as_str()
                 .filter(|id| super::camp_upgrades::JOBS.contains(id))
                 .map(|_| row["end"]["update_mapgen"].clone()),
+            mill_update: matches!(
+                row["id"].as_str(),
+                Some(super::lumbermill::NAILS | super::lumbermill::BLANKETS)
+            )
+            .then(|| row["end"]["update_mapgen"].clone()),
             camp: vec![],
             farm_update: super::farm::update(row),
             cabin: None,

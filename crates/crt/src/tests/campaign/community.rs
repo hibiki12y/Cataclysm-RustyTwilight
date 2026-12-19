@@ -4,6 +4,7 @@ mod back_bay;
 mod camp_upgrades;
 mod farm;
 mod giver_routes;
+mod lumbermill;
 mod mission_dialogue;
 mod payment;
 mod teacher_skills;
@@ -1103,17 +1104,23 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
     }
 }
 
-/// The issuer's default job and a direct start must reserve the same site.
-/// Reopening the initial offer must retain its giver and future destination.
+/// Accept by giver and by the first job ID. Reopening must keep the
+/// same sites in order, including the mill before its later trade visit.
 #[test]
 fn mission_chains_select_the_same_route_by_issuer_and_by_first_job() {
+    use crt_core::overmap::RegionCoord;
     let (data, maps) = checkout();
     let catalog = data.community_catalog().unwrap();
-    for (giver, site) in [
-        ("isherwood_claire", "cabin_isherwood"),
-        ("NPC_cabin_chemist", "evac_center_18"),
-        ("NPC_lumbermill_merchant", "evac_center_18"),
-        ("NPC_scrap_trader", "evac_center_18"),
+    let merchant = ("evac_center_18", "evac_center_18");
+    let mill = ("Occupied Lumbermill", "lumbermill_1_1_ocu");
+    for (giver, route) in [
+        (
+            "isherwood_claire",
+            &[("cabin_isherwood", "cabin_isherwood")][..],
+        ),
+        ("NPC_cabin_chemist", &[merchant][..]),
+        ("NPC_lumbermill_merchant", &[mill, merchant][..]),
+        ("NPC_scrap_trader", &[merchant][..]),
     ] {
         let id = catalog.templates()[giver].mission.as_deref().unwrap();
         for (quest_giver, quest_id) in [(Some(giver), None), (None, Some(id))] {
@@ -1134,13 +1141,17 @@ fn mission_chains_select_the_same_route_by_issuer_and_by_first_job() {
             let campaign = restored.mission.campaign.as_ref().unwrap();
             assert_eq!(campaign.quest_id.as_deref(), Some(id));
             assert_eq!(campaign.quest_giver.as_deref(), Some(giver));
-            assert_eq!(campaign.field_route.len(), 1);
-            let b = campaign.quest_site.as_ref().unwrap();
-            assert!(
-                b.sections(0).unwrap().iter().any(|s| s.map == site),
-                "{id} -> {}",
-                b.id
-            );
+            assert_eq!(campaign.field_route.len(), route.len(), "{giver} / {id}");
+            assert_eq!(campaign.quest_site.as_ref().unwrap().id, route[0].0);
+            for (index, &(building, section)) in route.iter().enumerate() {
+                let at = RegionCoord::new(index as i32 + 1, 0);
+                let actual = &campaign.field_route[&at];
+                assert_eq!(actual.id, building, "{giver} / {id} at {at:?}");
+                assert!(
+                    actual.sections(0).unwrap().iter().any(|s| s.map == section),
+                    "{id} -> {building} missing {section}"
+                );
+            }
         }
     }
 }

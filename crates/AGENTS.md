@@ -497,3 +497,6 @@
   the campaign and the separate-process checkpoint tests. Return the
   borrowed duffelbag and twenty stalks, then verify all three faction
   scores, the seven portions of jelly and the recipe after reopening.
+- Check the complete route after selecting a job by giver and by ID.
+  The drive-belt delivery reserves the occupied mill before the merchant
+  site. Verify both region coordinates and the primary site on reload.

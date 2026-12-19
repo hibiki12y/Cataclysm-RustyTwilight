@@ -228,6 +228,12 @@ impl World<'_> {
             .collect::<Result<BTreeSet<_>>>()?;
         for coord in coords.iter().filter(|c| c.z != 0) {
             let map = self.zone_map(&coord.zone_id()).context("missing floor")?;
+            if coord.z == 1
+                && coord.region == super::Building::REGION
+                && self.connected_mill_roof(map)
+            {
+                continue;
+            }
             if let Some(z) = map.lift_level(Vertical::Up) {
                 ensure!(
                     map.hub_stop().is_none() || self.hub_clearance(),

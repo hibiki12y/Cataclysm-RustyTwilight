@@ -410,6 +410,12 @@ impl MapLibrary {
                             | "homeless_camp_refurb_5"
                             | "isherwood_outbuilding_kilns"
                             | "cabin_isherwood_update"
+                            | "occupied_lum_wall_0_0"
+                            | "occupied_lum_wall_0_1"
+                            | "occupied_lum_wall_1_0"
+                            | "occupied_lum_wall_1_1"
+                            | "occupied_lum_hotel_1_1"
+                            | "occupied_lum_hotel_roof_1_1"
                     ) {
                         self.mission_chunks.insert(id.to_owned(), body.clone());
                     }

@@ -3,6 +3,7 @@
 mod assignments;
 mod hub;
 mod laboratory;
+mod lumbermill;
 mod shaft;
 
 use super::{
@@ -96,7 +97,8 @@ impl<'a> Building<'a> {
                 } else if outside && z == 0 {
                     // A sealed building must be approached from its outside
                     // gates. Keep all boarded windows and interior locks.
-                    World::from_frontier(layer.generated, seed, Point { x: 0, y: 0 })?
+                    let y = if id == "Occupied Lumbermill" { 12 } else { 0 };
+                    World::from_frontier(layer.generated, seed, Point { x: 0, y })?
                 } else {
                     shaft::initial(layer.generated, id, z, seed)?
                 },
@@ -211,14 +213,17 @@ impl<'a> Building<'a> {
         self.floors.keys().copied()
     }
 
-    fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point)> {
+    fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point, u32)> {
         let at = world.level_coord()?;
         let region = self.encounter.as_ref().map_or(Self::REGION, |(at, _)| *at);
         if at.region != region || (self.id == "hub_01" && !world.hub_clearance()) {
             return None;
         }
-        if !world.can_travel_vertical(dir) {
-            return self.elevator(world, at, dir);
+        let mill = self.id == "Occupied Lumbermill";
+        if !mill && !world.can_travel_vertical(dir) {
+            return self
+                .elevator(world, at, dir)
+                .map(|(to, p)| (to, p, MOVES_PER_TURN));
         }
         let to = at.neighbor(dir)?;
         let source = self.floors.get(&at.z)?;
@@ -236,8 +241,15 @@ impl<'a> Building<'a> {
             .zone_map(&to.zone_id())
             .unwrap_or_else(|| dest.initial.map());
         map.at(origin)?;
+        if mill {
+            let (landing, cost) = self.mill_climb(world, map, dir, origin)?;
+            if world.zone_map(&to.zone_id()).is_some() {
+                map.standing_cost(landing)?;
+            }
+            return Some((to, landing, cost));
+        }
         let landing = closest(map, origin, dir.opposite(), world.distance)?;
-        Some((to, landing))
+        Some((to, landing, MOVES_PER_TURN))
     }
 
     pub fn can_travel(&self, world: &World<'a>, dir: Vertical) -> bool {
@@ -245,7 +257,7 @@ impl<'a> Building<'a> {
     }
 
     pub fn travel(&self, world: &mut World<'a>, dir: Vertical) -> Result<()> {
-        let (to, p) = self
+        let (to, p, moves) = self
             .destination(world, dir)
             .context("no matching building stairs")?;
         let id = to.zone_id();
@@ -254,11 +266,15 @@ impl<'a> Building<'a> {
                 world.visited_zones().count() < WorldSnapshot::MAX_ZONES,
                 "visited region limit reached"
             );
-            Some(self.fresh(to.z)?)
+            let mut floor = self.fresh(to.z)?;
+            if self.id == "Occupied Lumbermill" && to.z == 1 {
+                world.prepare_mill_roof(&mut floor)?;
+            }
+            Some(floor)
         } else {
             None
         };
-        let cost = world.elapsed_cost(MOVES_PER_TURN);
+        let cost = world.elapsed_cost(moves);
         world.enter_zone_at(&id, fresh, p)?;
         world.advance_travel(cost)
     }

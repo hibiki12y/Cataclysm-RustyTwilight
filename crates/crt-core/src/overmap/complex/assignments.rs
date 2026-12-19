@@ -497,6 +497,11 @@ impl<'a> Building<'a> {
         id: &str,
         seed: u64,
     ) -> Result<Self> {
+        if id == "Occupied Lumbermill" {
+            let area = Self::from_site(&sites.occupied_lumbermill()?, data, maps, id, seed, true)?;
+            ensure!(area.sections(1).is_some(), "missing lumbermill roof");
+            return Ok(area);
+        }
         if id == "homelesscamp" {
             return Self::quest_section(data, maps, id, seed);
         }
