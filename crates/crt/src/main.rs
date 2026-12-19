@@ -50,7 +50,7 @@ const HELP: &str =
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
                    Save to a separate CRT file. The original is not needed to resume.
-  --import-bn-world SAVE  Import a saved BN neighborhood and its connected floors.
+  --import-bn-world SAVE  Import saved BN areas linked by walkable borders and stairs.
                    Close BN first. SQLite worlds require --features bn-sqlite.
                    Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
@@ -2341,11 +2341,15 @@ fn report(game: &Mission) -> serde_json::Value {
                 .or_else(|| save.world_position(p))
             {
                 result["bn_import"]["current_position"] = json!([x, y, z]);
-                result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.terrain_on_floor(p,game.world.elevation())});
+                result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.terrain_on_map(p,game.world.map())});
             }
         }
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {
             let p = game.region_exit(dir)?;
+            if game.bn_world().is_some(){
+                let (_, [x,y,z])=game.world.native_exit(dir)?;
+                return Some(json!({"direction":dir, "position":[p.x,p.y], "region":[x.div_euclid(24),y.div_euclid(24)],"landing":[x,y,z],"kind":"bn"}));
+            }
             let next = coord.neighbor(dir)?;
             Some(json!({"direction":dir, "position":[p.x,p.y], "region":[next.x,next.y], "kind":game.neighbor_kind(dir), "road":game.road(dir), "visited":game.world.zone_map(&next.zone_id()).is_some()}))
         }).collect();

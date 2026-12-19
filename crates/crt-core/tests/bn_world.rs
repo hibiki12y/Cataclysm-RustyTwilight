@@ -20,6 +20,9 @@ fn data() -> &'static Catalog {
         Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     })
 }
+#[path = "bn_world/travel.rs"]
+mod travel;
+
 const MAP: &str = "maps/-1.-1.0/-1.-1.0.map";
 struct Files(PathBuf);
 impl Drop for Files {

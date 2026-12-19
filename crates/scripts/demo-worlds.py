@@ -42,12 +42,15 @@ def character(path, position=(2400, 2400, 0), monsters=(), turn=0, **traits):
     write(path, dict(turn=turn, player=player, active_monsters=monsters))
 
 
-def submap(world, x=200, y=200, z=0, terrain=(("t_floor", 144),), **features):
-    """Each example needs at most one 12×12 submap per 24×24 overmap tile."""
-    tile_x, tile_y = x // 2, y // 2
+def map_tile(world, tile_x, tile_y, z, chunks):
+    """BN stores the submaps of a 24×24 overmap tile in a single file."""
     folder = world / "maps" / f"{tile_x // 32}.{tile_y // 32}.{z}"
+    write(folder / f"{tile_x}.{tile_y}.{z}.map", chunks)
+
+
+def submap(world, x=200, y=200, z=0, terrain=(("t_floor", 144),), **features):
     chunk = dict(version=30, coordinates=[x, y, z], terrain=terrain, **features)
-    write(folder / f"{tile_x}.{tile_y}.{z}.map", [chunk])
+    map_tile(world, x // 2, y // 2, z, [chunk])
 
 
 def overmap(world, **features):
@@ -478,11 +481,26 @@ def hunted(world):
     submap(world)
 
 
-def workstation(world):
+def workstation(world, *, across_border=False):
     """An unlocked, position-bearing console stores a single assigned download."""
+    start = 2339 if across_border else 2404
     native_job(
-        world, 2404, "GET_SOFTWARE", step=0, item_id="software_useless", value=80000
+        world, start, "GET_SOFTWARE", step=0, item_id="software_useless", value=80000
     )
+    if across_border:
+        # The imported square ends at x=2399. Cover the path from the
+        # giver at x=2338 to the border with six consecutive submaps.
+        for x in range(97, 100):
+            halves = [
+                dict(
+                    version=30,
+                    coordinates=[x * 2 + dx, 200, 0],
+                    terrain=[["t_floor", 144]],
+                )
+                for dx in (0, 1)
+            ]
+            map_tile(world, x, 100, 0, halves)
+    column = 1 if across_border else 5
     terminal = dict(
         name="Workstation",
         security=0,
@@ -493,8 +511,8 @@ def workstation(world):
     )
     submap(
         world,
-        terrain=[["t_floor", 5], "t_console", ["t_floor", 138]],
-        computers=[[5, 0], terminal],
+        terrain=[["t_floor", column], "t_console", ["t_floor", 143 - column]],
+        computers=[[column, 0], terminal],
     )
 
 
@@ -710,6 +728,7 @@ def main():
         followup(dest / "followup")
         hunted(dest / "hunt")
         workstation(dest / "workstation")
+        workstation(dest / "border", across_border=True)
         missions(dest / "world", False)
         missions(dest / "badge", True)
         buildings(dest)

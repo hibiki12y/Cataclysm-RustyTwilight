@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.130.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.131.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -580,7 +580,7 @@ cargo run --quiet --locked -- --load pursuit-v045.json --replay '.......'
 ## BN 월드에서 이어서 생존하기
 
 본인의 월드를 가져오려면 BN을 닫은 뒤 월드 폴더 안의 캐릭터 파일을 지정하세요. `--character-info`로 좌표와 주변 지형, 경고를 먼저 확인합니다.
-`--import-bn-world`는 생존자 주변 5×5개 지역에서 계단·사다리로 이어진 저장된 층을 함께 읽습니다. CRT 저장 경로는 BN 월드 폴더 밖으로 지정하세요.
+`--import-bn-world`는 통행 가능한 경계와 계단·사다리로 연결된 120×120칸 구역을 최대 64개까지 읽습니다. CRT 저장 경로는 BN 월드 폴더 밖으로 지정하세요.
 
 ```sh
 cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/world/#Q1JUIEV4cGxvcmVy.sav' --character-info
@@ -591,9 +591,9 @@ cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 기존 파일 형식의 월드에서는 `--features bn-sqlite`를 생략할 수 있습니다. 가져온 뒤에는 CRT 저장과 같은 게임 데이터만 있으면 됩니다.
 **M**으로 주변 지역을 확인하고 **R**로 가져온 시점으로 돌아갈 수 있습니다. 지원하지 않는 물품과 누락된 지도에 관한 경고를 확인하세요.
 
-[지역 변환](crt-core/src/world/bn_save/nearby.rs)은 실제 120×120칸 안에서 지형과 가구, 물품, 활성 몬스터, 주민과 의뢰, 차량 부품과 화물을 연결합니다.
+[지역 변환](crt-core/src/world/bn_save/nearby.rs)은 가져온 각 구역에서 지형과 가구, 물품, 활성 몬스터, 주민과 의뢰, 차량 부품과 화물을 연결합니다.
 [원본 읽기](crt-core/src/world/bn_save/nearby/source.rs)는 미반영된 SQLite 로그, 심볼릭 링크와 과도한 압축 데이터를 거부합니다.
-해당 구역 밖의 월드와 계단·사다리가 이어지지 않는 층은 제외합니다. [회귀 검사](crt-core/tests/bn_world.rs)는 음수 좌표의 서브맵과 저장 후 원본을 삭제한 경우를 포함합니다.
+미저장 지형은 만들지 않으며 연결되지 않은 구역은 제외합니다. [회귀 검사](crt-core/tests/bn_world.rs)는 음수 좌표의 서브맵과 저장 후 원본을 삭제한 경우를 포함합니다.
 
 ## 기존 생존자의 기술과 주문 확인하기
 
@@ -1788,6 +1788,19 @@ cargo run --quiet --locked -- --load usb-v130.json --replay '"c.'
 
 [목표 검사](crt-core/tests/bn_world.rs)는 의뢰 번호와 원래 위치로 지정한 개체를 확인합니다. 같은 종의 다른 개체를 잡아도 지정 사냥은 끝나지 않습니다. 구출 대상은 살아 있어야 하며 대화와 영입은 지정된 주민에게만 적용됩니다. 단말기는 좌표와 의뢰가 일치하고 잠금이 풀려 있어야 합니다. 중계기 설치에는 실제 부품 한 개가 듭니다. 필요한 몬스터나 장소가 저장에 없으면 임의로 만들지 않습니다.
 
+## 이웃 구역에서 파일 가져오기
+
+`demo/border`에서 동쪽 구역으로 건너가 자료를 내려받고 저장합니다. 돌아올 때는 서쪽으로 61칸을 걸어 의뢰인 옆에서 제출합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/border/test.sav --seed 42 --replay 'g>d"e.' --save border-v131.json
+cargo run --quiet --locked -- --load border-v131.json --replay 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"c.'
+```
+
+`bn_import.current_position`은 출발할 때 `[2339,2400,0]`, 저장할 때 `[2400,2400,0]`입니다. 지상에서는 **G**와 **>**로 경계까지 간 뒤 방향키를 한 번 더 눌러 건너세요. 지하에서는 같은 키가 계단을 안내합니다.
+
+[구역 연결](crt-core/src/world/bn_save/nearby/travel.rs)은 출발 구역의 수직 통로를 먼저 확인한 뒤 연결된 이웃 구역을 읽습니다. 동서남북으로 경계를 건너려면 양쪽에 걸을 수 있는 칸이 이어져야 합니다. 착지할 칸에 다른 사람이 서 있거나 차량이 있으면 건널 수 없습니다. 원본 파일은 한 건에 최대 8 MiB, 전체 64 MiB까지 읽습니다. 기존 저장에는 새 구역을 추가하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2366,7 +2379,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.130.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.129.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.131.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.130.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

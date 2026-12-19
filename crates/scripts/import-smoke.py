@@ -26,6 +26,7 @@ CASES = {
     "followup": ('"c', '."na.', ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
+    "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
     "residents": ("..", "..", ["--seed", "2"]),
     "tailor": (";14m", ";14m", ["--seed", "388"]),
     "station": ("w", "wd", []),
@@ -261,7 +262,15 @@ def check_world(binary, data, directory, source):
             and npc["other_quests"][0]["status"] == "offered"
         ):
             raise RuntimeError("imported kill, payment or next assignment changed")
-    if name == "workstation":
+    if name == "border":
+        if not (
+            initial["bn_import"]["current_position"] == [2400, 2400, 0]
+            and continued["bn_import"]["current_position"] == [2339, 2400, 0]
+            and initial["active_zone"] != "valley"
+            and continued["active_zone"] == "valley"
+        ):
+            raise RuntimeError("the survivor did not return across the saved BN border")
+    if name in ("workstation", "border"):
         npc = continued["npcs"][0]
         files = initial["native_mission_files"]
         if not (

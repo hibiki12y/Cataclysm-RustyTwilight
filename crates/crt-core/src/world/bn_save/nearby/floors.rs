@@ -1,64 +1,21 @@
 //! A saved stair is usable only when its opposite exists in the same 24×24
-//! overmap tile. Bind every connected floor to the original signed column.
-use super::{Abs, BnSave, Catalog, Inventory, Map, Nearby, Point, Source, World, SIDE};
+//! overmap tile. A stair never moves the player to another horizontal area.
+use super::{
+    travel::{name, MAX_AREAS},
+    BnSave, Catalog, Map, Nearby, Point, World, SIDE,
+};
 use crate::{
     overmap::{levels::closest, Vertical},
     vehicles::Vehicle,
     MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
-fn links(map: &Map, dir: Vertical) -> u32 {
-    squares()
-        .filter(|&p| map.at(p).is_some_and(|c| dir.available(c)))
-        .fold(0, |mask, p| mask | 1 << (p.y / 24 * 5 + p.x / 24))
-}
-fn name(z: i32, start: i32) -> String {
-    if z == start {
-        "valley".into()
-    } else {
-        format!("bn/{z}")
-    }
-}
 impl Nearby {
-    pub(super) fn connected_floors(
-        &self,
-        source: &mut Source,
-        player: Abs,
-        inv: &mut Inventory<'_>,
-    ) -> Result<Vec<Nearby>> {
-        let start = self.map(inv.data, true)?;
-        let mut floors = vec![];
-        for (dir, dz) in [(Vertical::Down, -1), (Vertical::Up, 1)] {
-            let mut z = player[2];
-            let mut exits = links(&start, dir);
-            while exits != 0 && (-10..=10).contains(&(z + dz)) {
-                z += dz;
-                let Some(area) = Nearby::read(source, [player[0], player[1], z], inv, false)?
-                else {
-                    inv.warnings
-                        .insert("Stairs without a saved destination are blocked.".into());
-                    break;
-                };
-                let map = area.map(inv.data, true)?;
-                if exits & links(&map, dir.opposite()) == 0 {
-                    inv.warnings.insert(
-                        "Stairs without a matching return in the same overmap tile are blocked."
-                            .into(),
-                    );
-                    break;
-                }
-                exits = links(&map, dir);
-                floors.push(area);
-            }
-        }
-        floors.sort_by_key(|f| f.origin[2]);
-        Ok(floors)
-    }
     pub(super) fn world<'a>(&self, map: Map<'a>, at: Point) -> Result<World<'a>> {
         let mut world = World::new(map, at)?;
         for (pos, items) in &self.ground {
@@ -121,14 +78,17 @@ impl BnSave {
     pub fn floor_heights(&self) -> Vec<i32> {
         let mut result = self.native_areas().map(|f| f.origin[2]).collect::<Vec<_>>();
         result.sort_unstable();
+        result.dedup();
         result
     }
     pub(in crate::world::bn_save) fn validate_floor_set(&self) -> Result<()> {
         if let Some(floors) = &self.floors {
             ensure!(
-                self.nearby.is_some()
-                    && floors.len() <= 20
-                    && floors.windows(2).all(|p| p[0].origin[2] < p[1].origin[2]),
+                self.nearby
+                    .as_ref()
+                    .is_some_and(|start| floors.iter().all(|a| a.origin != start.origin))
+                    && floors.len() < MAX_AREAS
+                    && floors.windows(2).all(|p| p[0].origin < p[1].origin),
                 "invalid native floors"
             );
             let zs = self.floor_heights();
@@ -214,8 +174,20 @@ impl BnSave {
         if p.x >= SIDE || p.y >= SIDE {
             return None;
         }
+        let [x, y, _] = self.nearby.as_ref()?.origin;
+        self.terrain_at(p, [x, y, i32::from(z)])
+    }
+    /// A local square and elevation alone cannot identify a neighboring BN area.
+    pub fn terrain_on_map(&self, p: Point, map: &Map<'_>) -> Option<&str> {
+        if !self.includes_floors() {
+            return self.world_terrain(p);
+        }
+        map.at(p)?;
+        self.terrain_at(p, map.native.as_ref()?.origin)
+    }
+    fn terrain_at(&self, p: Point, origin: [i32; 3]) -> Option<&str> {
         self.native_areas()
-            .find(|a| a.origin[2] == i32::from(z))?
+            .find(|a| a.origin == origin)?
             .actors
             .labels
             .get(&((p.y / 24 * 5 + p.x / 24) as u8))
@@ -241,7 +213,7 @@ impl BnSave {
         w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
         for (idx, area) in self.native_areas().enumerate() {
-            let id = name(area.origin[2], start.origin[2]);
+            let id = name(area.origin, start.origin);
             let begin = fleet.len();
             for record in &area.fleet {
                 let mut vehicle = record.materialize(w, fleet.len() as u32 + 1)?;
@@ -287,37 +259,6 @@ impl<'a> World<'a> {
         initial.charger = z.charger;
         Ok(initial)
     }
-    pub(crate) fn validate_native_floors(&self) -> Result<()> {
-        let [x, y, start] = self
-            .zone_map("valley")
-            .and_then(|m| m.native.as_ref())
-            .context("missing native start")?
-            .origin;
-        let mut maps = BTreeMap::new();
-        for id in self.visited_zones() {
-            let map = self.zone_map(id).context("missing BN floor")?;
-            let z = i32::from(map.elevation());
-            ensure!(
-                map.native.as_ref().is_some_and(|m| m.origin == [x, y, z])
-                    && id == name(z, start)
-                    && maps.insert(z, map).is_none(),
-                "invalid BN floor column"
-            );
-        }
-        let mut it = maps.iter();
-        if let Some((&first, mut lower)) = it.next() {
-            let mut prev = first;
-            for (&z, upper) in it {
-                ensure!(
-                    prev + 1 == z && links(lower, Vertical::Up) & links(upper, Vertical::Down) != 0,
-                    "disconnected BN floors"
-                );
-                prev = z;
-                lower = upper;
-            }
-        }
-        Ok(())
-    }
     fn native_landing(&self, dir: Vertical) -> Option<(String, Point)> {
         self.map.native.as_ref()?;
         if self.is_riding()
@@ -328,9 +269,10 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let start = self.zone_map("valley")?.native.as_ref()?.origin[2];
+        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let [x, y, _] = self.map.native.as_ref()?.origin;
         let z = self.level_coord()?.neighbor(dir)?.z;
-        let id = name(i32::from(z), start);
+        let id = name([x, y, i32::from(z)], start);
         let zone = self.zones.parked.get(&id)?;
         let at = closest(&zone.map, self.player, dir.opposite(), self.distance)?;
         (self.npc_in_zone(&id, at).is_none()

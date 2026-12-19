@@ -166,7 +166,9 @@ impl Mutations {
             thirst_modifier: extremes(|e| e.thirst_modifier),
             fatigue_modifier: extremes(|e| e.fatigue_modifier),
             night_vision_range: extremes(|e| e.night_vision_range),
-            dodge_modifier: traits.map(|e| e.dodge_modifier).sum(),
+            // Empty f32 sums start at -0.0 on newer Rust versions. Keep the
+            // serialized report and the character sheet consistent with BN.
+            dodge_modifier: traits.fold(0.0, |total, e| total + e.dodge_modifier),
         }
     }
 

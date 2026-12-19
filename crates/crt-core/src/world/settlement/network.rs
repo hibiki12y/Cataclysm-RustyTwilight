@@ -30,7 +30,7 @@ fn adjacent(a: Node, b: Node) -> bool {
 impl Wiring {
     pub(in crate::world) fn validate(&self) -> Result<()> {
         ensure!(
-            self.nodes.len() <= 25 * 21
+            self.nodes.len() <= 25 * super::super::bn_save::MAX_AREAS
                 && self.links.windows(2).all(|p| p[0] < p[1])
                 && self.links.iter().all(|&[a, b]| a < b
                     && self.nodes.contains(&a)

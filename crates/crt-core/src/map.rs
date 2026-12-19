@@ -103,6 +103,10 @@ pub(crate) struct LabFloor {
 #[derive(Clone, Debug)]
 pub(crate) struct NativeFloor {
     pub(crate) origin: [i32; 3],
+    /// Presence of each of the 10×10 original submaps, independent of later digging.
+    pub(crate) saved: u128,
+    /// Original paired stair and edge masks, in the order used by the importer.
+    pub(crate) connections: [u128; 6],
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
 }
 
@@ -218,7 +222,15 @@ impl<'a> Map<'a> {
     }
 
     pub fn standing_cost(&self, point: Point) -> Option<u16> {
-        self.walk_cost(self.at(point)?)
+        let cell = self.at(point)?;
+        if self
+            .native
+            .as_ref()
+            .is_some_and(|f| f.saved & (1 << (point.y / 12 * 10 + point.x / 12)) == 0)
+        {
+            return None;
+        }
+        self.walk_cost(cell)
     }
 
     /// Static blood marks from the original mission map.

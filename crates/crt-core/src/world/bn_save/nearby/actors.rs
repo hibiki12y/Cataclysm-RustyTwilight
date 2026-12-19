@@ -80,6 +80,15 @@ impl Nearby {
                     .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
             )
     }
+    fn saved_actor_position(&self, abs: Abs) -> Option<Point> {
+        let p = self.local(abs)?;
+        self.chunks
+            .iter()
+            .any(|c| {
+                c.at.x / super::SUB == p.x / super::SUB && c.at.y / super::SUB == p.y / super::SUB
+            })
+            .then_some(p)
+    }
     pub(super) fn read_actors(
         &mut self,
         floors: &mut [Nearby],
@@ -88,88 +97,110 @@ impl Nearby {
         journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
     ) -> Result<crate::world::settlement::Wiring> {
-        let [ox, oy, start] = self.origin;
+        let start = self.origin;
         let mut areas = std::iter::once(self)
             .chain(floors.iter_mut())
             .collect::<Vec<_>>();
         let mut wiring = super::wiring::Connections::new(areas.iter().map(|area| &**area));
-        let (x0, y0) = (ox / 24, oy / 24);
-        for my in y0.div_euclid(180)..=(y0 + 4).div_euclid(180) {
-            for mx in x0.div_euclid(180)..=(x0 + 4).div_euclid(180) {
-                let Some(bytes) = source.read(&format!("o.{mx}.{my}"))? else {
+        let expanded = areas.iter().any(|a| a.origin[..2] != start[..2]);
+        let mut regions = std::collections::BTreeSet::new();
+        for area in &areas {
+            let (x0, y0) = (area.origin[0] / 24, area.origin[1] / 24);
+            for my in y0.div_euclid(180)..=(y0 + 4).div_euclid(180) {
+                for mx in x0.div_euclid(180)..=(x0 + 4).div_euclid(180) {
+                    regions.insert((my, mx));
+                }
+            }
+        }
+        for (my, mx) in regions {
+            let Some(bytes) = source.read(&format!("o.{mx}.{my}"))? else {
+                continue;
+            };
+            let region: Region = decode(&bytes)?;
+            wiring.read(
+                mx,
+                my,
+                &region.electric_grid_connections,
+                inventory.warnings,
+            )?;
+            for area in &mut areas {
+                let [ox, oy, z] = area.origin;
+                let (x0, y0) = (ox / 24, oy / 24);
+                if !(x0.div_euclid(180)..=(x0 + 4).div_euclid(180)).contains(&mx)
+                    || !(y0.div_euclid(180)..=(y0 + 4).div_euclid(180)).contains(&my)
+                {
+                    continue;
+                }
+                let layer = region
+                    .layers
+                    .get((z + 10) as usize)
+                    .context("missing BN overmap floor")?;
+                let mut index = 0;
+                for (id, n) in layer {
+                    ensure!(
+                        valid_id(id) && *n > 0 && *n <= 32400 - index,
+                        "invalid BN overmap run"
+                    );
+                    for i in index..index + *n {
+                        let dx = mx * 180 + (i % 180) as i32 - x0;
+                        let dy = my * 180 + (i / 180) as i32 - y0;
+                        if (0..5).contains(&dx)
+                            && (0..5).contains(&dy)
+                            && (!expanded
+                                || area.chunks.iter().any(|c| {
+                                    i32::from(c.at.x / 24) == dx && i32::from(c.at.y / 24) == dy
+                                }))
+                        {
+                            area.actors.labels.insert((dy * 5 + dx) as u8, id.clone());
+                        }
+                    }
+                    index += *n;
+                }
+                ensure!(index == 32400, "incomplete BN overmap");
+            }
+            for n in region.npcs {
+                let abs = field(&n, "abs_pos")?;
+                let Some((area, position)) = areas
+                    .iter_mut()
+                    .find_map(|area| area.saved_actor_position(abs).map(|pos| (area, pos)))
+                else {
                     continue;
                 };
-                let region: Region = decode(&bytes)?;
-                wiring.read(
-                    mx,
-                    my,
-                    &region.electric_grid_connections,
-                    inventory.warnings,
-                )?;
-                for area in &mut areas {
-                    let z = area.origin[2];
-                    let layer = region
-                        .layers
-                        .get((z + 10) as usize)
-                        .context("missing BN overmap floor")?;
-                    let mut index = 0;
-                    for (id, n) in layer {
-                        ensure!(
-                            valid_id(id) && *n > 0 && *n <= 32400 - index,
-                            "invalid BN overmap run"
-                        );
-                        for i in index..index + *n {
-                            let dx = mx * 180 + (i % 180) as i32 - x0;
-                            let dy = my * 180 + (i / 180) as i32 - y0;
-                            if (0..5).contains(&dx) && (0..5).contains(&dy) {
-                                area.actors.labels.insert((dy * 5 + dx) as u8, id.clone());
-                            }
-                        }
-                        index += *n;
-                    }
-                    ensure!(index == 32400, "incomplete BN overmap");
+                let (cur, max): (u16, u16) = (
+                    field(&n["body"]["torso"], "hp_cur")?,
+                    field(&n["body"]["torso"], "hp_max")?,
+                );
+                if cur == 0 {
+                    continue;
                 }
-                for n in region.npcs {
-                    let abs = field(&n, "abs_pos")?;
-                    let Some((area, position)) = areas
-                        .iter_mut()
-                        .find_map(|area| area.local(abs).map(|pos| (area, pos)))
-                    else {
-                        continue;
-                    };
-                    let (cur, max): (u16, u16) = (
-                        field(&n["body"]["torso"], "hp_cur")?,
-                        field(&n["body"]["torso"], "hp_max")?,
+                ensure!(cur <= max, "invalid BN resident health");
+                let id: i32 = field(&n, "id")?;
+                journal.contact(id, &n)?;
+                let attitude: i32 = field(&n, "attitude")?;
+                let mut stock = BTreeMap::new();
+                let state = ResidentState::read(&n, inventory, &mut stock)?;
+                let follows = attitude == 3 && area.origin == start;
+                if attitude == 3 && !follows {
+                    inventory.warnings.insert(
+                        "Followers in other areas guard their original position until recruited."
+                            .into(),
                     );
-                    if cur == 0 {
-                        continue;
-                    }
-                    ensure!(cur <= max, "invalid BN resident health");
-                    let id: i32 = field(&n, "id")?;
-                    journal.contact(id, &n)?;
-                    let attitude: i32 = field(&n, "attitude")?;
-                    let mut stock = BTreeMap::new();
-                    let state = ResidentState::read(&n, inventory, &mut stock)?;
-                    let follows = attitude == 3 && area.origin[2] == start;
-                    if attitude == 3 && !follows {
-                        inventory.warnings.insert("Followers on other floors guard their original position until recruited.".into());
-                    }
-                    area.actors.residents.push(Resident {
-                        id,
-                        position,
-                        name: field(&n, "name")?,
-                        class: field(&n, "myclass")?,
-                        faction: field(&n, "my_fac")?,
-                        chat: field(&n["chatbin"], "first_topic")?,
-                        strength: field(&n, "str_max")?,
-                        health: [cur, max],
-                        hostile: attitude == 10,
-                        follows,
-                        stock,
-                        state: Some(state),
-                        job: None,
-                    });
                 }
+                area.actors.residents.push(Resident {
+                    id,
+                    position,
+                    name: field(&n, "name")?,
+                    class: field(&n, "myclass")?,
+                    faction: field(&n, "my_fac")?,
+                    chat: field(&n["chatbin"], "first_topic")?,
+                    strength: field(&n, "str_max")?,
+                    health: [cur, max],
+                    hostile: attitude == 10,
+                    follows,
+                    stock,
+                    state: Some(state),
+                    job: None,
+                });
             }
         }
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
@@ -215,7 +246,7 @@ impl Nearby {
         for (index, m) in monsters.into_iter().enumerate() {
             let Some((area, pos)) = areas
                 .iter_mut()
-                .find_map(|area| area.local(m.pos_abs).map(|pos| (area, pos)))
+                .find_map(|area| area.saved_actor_position(m.pos_abs).map(|pos| (area, pos)))
             else {
                 continue;
             };

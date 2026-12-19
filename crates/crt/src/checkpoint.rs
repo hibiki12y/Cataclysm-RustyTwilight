@@ -148,6 +148,7 @@ enum Revision {
     RanchWinch,
     HubElevator,
     NativeTargets,
+    NativeTravel,
 }
 
 impl Revision {
@@ -274,6 +275,7 @@ impl Revision {
             "0.127.0" | "0.128.0" => Self::RanchWinch,
             "0.129.0" => Self::HubElevator,
             "0.130.0" => Self::NativeTargets,
+            "0.131.0" => Self::NativeTravel,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -759,6 +761,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::RanchWinch => Revision::RanchWinch,
             CampaignRules::HubElevator => Revision::HubElevator,
             CampaignRules::NativeTargets => Revision::NativeTargets,
+            CampaignRules::NativeTravel => Revision::NativeTravel,
         };
         ensure!(
             introduced <= revision,

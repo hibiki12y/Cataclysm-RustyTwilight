@@ -6,6 +6,7 @@ mod crafting;
 mod homestead;
 mod levels;
 mod mobility;
+mod native_travel;
 mod needs;
 mod powers;
 mod senses;

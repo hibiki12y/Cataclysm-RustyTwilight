@@ -72,6 +72,9 @@ impl Session<'_> {
         let before = self.mission.world.elapsed_moves();
         self.mission.cross_boundary(dir)?;
         if self.mission.world.elapsed_moves() > before {
+            if self.guide_stair.take().is_some() {
+                self.guide = false;
+            }
             if self
                 .guide_exit
                 .is_some_and(|d| self.mission.region_exit(d).is_none())

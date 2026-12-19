@@ -249,6 +249,8 @@ impl Start<'_> {
                             == (self.campaign_rules >= CampaignRules::NativeConditions)
                         && save.includes_floors()
                             == (self.campaign_rules >= CampaignRules::NativeFloors)
+                        && (!save.includes_regions()
+                            || self.campaign_rules >= CampaignRules::NativeTravel)
                         && (!save.includes_traps() || self.campaign_rules >= CampaignRules::Traps)
                         && save.includes_power_networks()
                             == (self.campaign_rules >= CampaignRules::PowerNetworks)

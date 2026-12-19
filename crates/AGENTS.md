@@ -439,3 +439,7 @@
   Check both dischargeable batteries and ordinary ammunition magazines
   with a relative child followed by a proportional grandchild. A direct
   assignment alone cannot detect the same operation being applied twice.
+- When comparing replay reports between the MSRV and stable, compare the
+  serialized values too. An empty floating-point sum can change the sign
+  of zero even when the parsed values compare equal. Test the neutral case
+  as well as bonuses and penalties after restoring a checkpoint.

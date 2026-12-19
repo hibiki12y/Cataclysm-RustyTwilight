@@ -38,7 +38,11 @@ pub(super) fn exits(game: &Mission) -> Vec<Exit> {
                 key,
                 position: game.region_exit(direction)?,
                 destination: game.region_coord().neighbor(direction)?,
-                kind: game.neighbor_kind(direction)?,
+                kind: if game.bn_world().is_some() {
+                    RegionKind::Special
+                } else {
+                    game.neighbor_kind(direction)?
+                },
             })
         })
         .collect()
@@ -86,8 +90,7 @@ impl View {
             {
                 return format!(
                     "BN  {}  ({x},{y}) Z{z:+}",
-                    save.terrain_on_floor(player, game.world.elevation())
-                        .unwrap_or("?")
+                    save.terrain_on_map(player, game.world.map()).unwrap_or("?")
                 );
             }
         }
@@ -145,7 +148,7 @@ impl View {
             p.x.abs_diff(here.x).max(p.y.abs_diff(here.y))
         });
         let stairs = self.stair_hint(game);
-        let Some(exit) = selected.or(nearest) else {
+        let Some(exit) = selected.or(nearest).filter(|_| !game.stair_guide_enabled()) else {
             if let Some(hint) = stairs {
                 lines.push(self.paint(MINT, hint));
             }
@@ -177,7 +180,11 @@ impl View {
         // The selected route survives a crossing. The new arrival gate
         // must still explain how to step back across the same boundary.
         if let Some(at) = exits.iter().find(|exit| exit.position == here) {
-            let kind = self.language.region(at.kind);
+            let kind = if game.bn_world().is_some() {
+                tr("BN 저장 구역", "Saved BN area")
+            } else {
+                self.language.region(at.kind)
+            };
             let marker = arrow(at.direction);
             lines.push(if game.world.active_explosives().is_empty() {
                 self.paint(MINT, format!("[{}] {marker} {kind}", at.key))
@@ -320,12 +327,12 @@ impl View {
                 for x in 0..5 {
                     let selected = (x, y) == (player.x / 24, player.y / 24);
                     let label = save
-                        .terrain_on_floor(
+                        .terrain_on_map(
                             Point {
                                 x: x * 24,
                                 y: y * 24,
                             },
-                            game.world.elevation(),
+                            game.world.map(),
                         )
                         .unwrap_or("?");
                     let cell = format!(
@@ -343,11 +350,26 @@ impl View {
             if let Some(hint) = self.stair_hint(game) {
                 lines.push(hint.into());
             }
+            if save.includes_regions() {
+                for (direction, key) in SIDES.into_iter().zip(['W', 'D', 'S', 'A']) {
+                    if let Some((from, [x, y, z])) = game.world.native_exit(direction) {
+                        lines.push(fit_name(
+                            &format!(
+                                "{key} {} ({},{})  →  BN ({x},{y}) Z{z:+}",
+                                arrow(direction),
+                                from.x,
+                                from.y
+                            ),
+                            usize::from(cols),
+                        ));
+                    }
+                }
+            }
             lines.extend(self.stair_list(session));
             lines.push(
                 tr(
-                    "@ 현재 위치   ? 지도 없음   M 닫기",
-                    "@ current tile   ? no map   M close",
+                    "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",
+                    "@ current tile   ? no map   M close   Q quit",
                 )
                 .into(),
             );

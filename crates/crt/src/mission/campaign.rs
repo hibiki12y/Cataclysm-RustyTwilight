@@ -143,8 +143,9 @@ pub enum CampaignRules {
     NativeProgress,
     RanchWinch,
     HubElevator,
-    #[default]
     NativeTargets,
+    #[default]
+    NativeTravel,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -598,10 +599,15 @@ impl Mission<'_> {
     }
 
     pub fn region_exit(&self, dir: Direction) -> Option<Point> {
+        let campaign = self.campaign.as_ref()?;
+        if campaign.imported {
+            return (campaign.rules >= CampaignRules::NativeTravel)
+                .then(|| self.world.native_exit(dir).map(|(p, _)| p))
+                .flatten();
+        }
         if self.world.elevation() != 0 {
             return None;
         }
-        let campaign = self.campaign.as_ref()?;
         let coord = self.region_coord();
         if campaign
             .building_at(coord.neighbor(dir)?)
@@ -667,7 +673,17 @@ impl Mission<'_> {
         // A map is only a valid destination once every resident is
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();
-        next.change_region(dir)?;
+        if next.campaign.as_ref().is_some_and(|c| c.imported) {
+            let before = next.world.elapsed_moves();
+            next.world.travel_native_horizontal(dir)?;
+            next.clear_work_reports();
+            next.last = Some((Outcome::Moved, next.world.elapsed_moves() - before));
+            if next.world.hp() == 0 {
+                next.phase = Phase::Dead;
+            }
+        } else {
+            next.change_region(dir)?;
+        }
         *self = next;
         Ok(())
     }

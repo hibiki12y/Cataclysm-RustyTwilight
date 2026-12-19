@@ -6,6 +6,8 @@ mod fixtures;
 mod journal;
 pub(in crate::world) use journal::Journal;
 mod floors;
+mod travel;
+pub(in crate::world) use travel::MAX_AREAS;
 mod residents;
 mod source;
 mod vehicles;
@@ -201,8 +203,17 @@ impl Nearby {
 
     fn validate(&self, player: Abs, starting: bool) -> Result<()> {
         let [x, y, z] = self.origin;
+        let home = origin(player)?;
         ensure!(
-            [x, y, z] == origin([player[0], player[1], z])? && (!starting || z == player[2]),
+            if starting {
+                self.origin == home
+            } else {
+                (-10..=10).contains(&z)
+                    && x.abs_diff(home[0]) % u32::from(SIDE) == 0
+                    && y.abs_diff(home[1]) % u32::from(SIDE) == 0
+                    && x.abs_diff(home[0]).saturating_add(y.abs_diff(home[1]))
+                        <= u32::from(SIDE) * (travel::MAX_AREAS as u32 - 1)
+            },
             "BN world origin mismatch"
         );
         let seen = self.validate_chunks()?;
@@ -390,6 +401,11 @@ impl Nearby {
             map.set_elevation(i8::try_from(self.origin[2])?);
             map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
                 origin: self.origin,
+                saved: self
+                    .chunks
+                    .iter()
+                    .fold(0, |mask, c| mask | 1 << (c.at.y / SUB * 10 + c.at.x / SUB)),
+                connections: travel::connections(&map),
                 offsets: self
                     .chunks
                     .iter()
@@ -408,7 +424,7 @@ impl Nearby {
 }
 
 impl BnSave {
-    /// Load the current 5×5 overmap-tile neighborhood without writing to BN.
+    /// Load connected saved neighborhoods without writing to BN.
     pub fn load_world(path: &Path, data: &Catalog) -> Result<Self> {
         let mut source = Source::open(path)?;
         let mut text = String::new();
@@ -424,7 +440,7 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.".into());
+        save.warnings.insert("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.".into());
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -435,7 +451,7 @@ impl BnSave {
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
-        let mut floors = area.connected_floors(&mut source, player, &mut inventory)?;
+        let mut floors = area.connected_floors(&mut source, &mut inventory)?;
         save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,
@@ -484,6 +500,12 @@ impl BnSave {
             .get(&((p.y / 24 * 5 + p.x / 24) as u8))
             .map(String::as_str)
     }
+    pub fn includes_regions(&self) -> bool {
+        self.nearby.as_ref().is_some_and(|start| {
+            self.native_areas()
+                .any(|a| a.origin[..2] != start.origin[..2])
+        })
+    }
     pub fn includes_traps(&self) -> bool {
         self.nearby
             .as_ref()
@@ -518,23 +540,27 @@ impl BnSave {
             info["stored_kj"] = json!(initial.stored_kj());
         }
         if self.radiation().is_some() {
-            let counts = self
-                .native_areas()
-                .map(|floor| {
-                    let total = floor
-                        .chunks
-                        .iter()
-                        .flat_map(|c| c.radiation.chunks_exact(2))
-                        .filter(|r| r[0] > 0)
-                        .map(|r| u64::from(r[1]))
-                        .sum::<u64>();
-                    (floor.origin[2], total)
-                })
-                .collect::<std::collections::BTreeMap<_, _>>();
+            let mut counts = std::collections::BTreeMap::<i32, u64>::new();
+            for floor in self.native_areas() {
+                let total = floor
+                    .chunks
+                    .iter()
+                    .flat_map(|c| c.radiation.chunks_exact(2))
+                    .filter(|r| r[0] > 0)
+                    .map(|r| u64::from(r[1]))
+                    .sum::<u64>();
+                *counts.entry(floor.origin[2]).or_default() += total;
+            }
             info["irradiated_squares"] = json!(counts);
         }
         if self.includes_floors() {
             info["floors"] = json!(self.floor_heights());
+            if self.includes_regions() {
+                info["areas"] = json!(self
+                    .native_areas()
+                    .map(|a| json!({"origin":a.origin,"submaps":a.chunks.len()}))
+                    .collect::<Vec<_>>());
+            }
         }
         Some(info)
     }

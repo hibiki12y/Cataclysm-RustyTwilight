@@ -30,6 +30,8 @@ fn fixture() -> &'static Catalog {
         {"type":"mutation","id":"threshold","category":["FAST"],"threshreq":["impossible"],"speed_modifier":2},
         {"type":"mutation","id":"conflict","category":["FAST"],"cancels":["step","sprint"],"speed_modifier":2,"prereqs":["step"]},
         {"type":"mutation","id":"GILLS"},
+        {"type":"mutation","id":"agile","dodge_modifier":1.25},
+        {"type":"mutation","id":"clumsy","dodge_modifier":-0.75},
         {"type":"mutation","id":"waterlegs","movecost_swim_modifier":0.5,"movecost_obstacle_modifier":0.4,"attackcost_modifier":0.75},
         {"type":"mutation","id":"slow","metabolism_modifier":-0.5,"thirst_modifier":-0.5,"fatigue_modifier":-1},
         {"type":"mutation","id":"slower","metabolism_modifier":-0.8,"thirst_modifier":-1},
@@ -68,6 +70,35 @@ fn bottle(w: &mut World<'_>, vessel: &str, dose: &str, n: u16) -> u64 {
     let kind = w.map().catalog().item_kind(dose).unwrap();
     w.place_liquid(id, kind, n).unwrap();
     id
+}
+
+/// Empty trait lists must print the same zero as an unmodified survivor
+/// on every supported compiler. Check both signs after the save is rebuilt.
+#[test]
+fn dodge_report_survives_reload() {
+    let baseline = bare(fixture(), false).mutation_effects();
+    for (ids, expected) in [
+        (&[][..], 0.0_f32),
+        (&["agile"], 1.25),
+        (&["clumsy"], -0.75),
+        (&["agile", "clumsy"], 0.5),
+    ] {
+        let w = make(ids);
+        let mut restored = make(ids);
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        for world in [&w, &restored] {
+            let effects = world.mutation_effects();
+            assert_eq!(effects.dodge_modifier.to_bits(), expected.to_bits());
+            if ids.is_empty() {
+                assert_eq!(
+                    serde_json::to_vec(&effects).unwrap(),
+                    serde_json::to_vec(&baseline).unwrap()
+                );
+            }
+        }
+    }
 }
 
 /// A starting character's running, speed, lifting, eyesight and appetite
