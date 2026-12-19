@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.102.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.103.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1133,6 +1133,24 @@ cargo run --quiet --locked -- --load parasites-v102.json --replay '!;3!'
 
 Resume and press **!** to take one dose. All four parasites clear and pain reaches 42. Eat apple 3 to put 95 kcal in your stomach.
 
+## Select a Taekwondo technique while holding a knife
+
+Save the following two lines as `fighter.sav`.
+
+```text
+# version 30
+{"turn":43200,"player":{"name":"Fighter","stamina":8000,"abs_pos":[2,2,0],"str_max":10,"dex_max":10,"int_max":8,"per_max":8,"skills":{"unarmed":5,"melee":6},"weapon":{"typeid":"knife_combat"},"martial_arts_data":{"ma_styles":["style_taekwondo"],"style_selected":"style_taekwondo"}}}
+```
+
+Press **@T** and choose option 2 to disarm. Resume and press **.** to confirm.
+
+```sh
+cargo run --quiet --locked -- --import-bn fighter.sav --seed 42 --replay '@t2' --save disarm-v103.json
+cargo run --quiet --locked -- --load disarm-v103.json --replay '.'
+```
+
+Selecting the technique costs no time. A Taekwondo strike counts as unarmed even while you hold a combat knife. If the technique triggers against an armed target, the target drops its weapon.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1624,7 +1642,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.102.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.103.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

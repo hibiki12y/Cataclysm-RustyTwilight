@@ -2422,6 +2422,14 @@ fn report(game: &Mission) -> serde_json::Value {
                         "unarmed_damage_techniques":world.available_techniques().filter(|t|t.force_unarmed).map(|t| &t.id).collect::<Vec<_>>()
                     });
                 }
+                if world.technique_checks_enabled() {
+                    // Never expose unsupported effects as player-facing moves.
+                    result["tactics"]["character_techniques"] = json!(world
+                        .character_techniques()
+                        .filter(|t| t.supported_for_selection() || t.permits_counter(true))
+                        .map(|t| &t.id)
+                        .collect::<Vec<_>>());
+                }
                 if world.martial_selection_enabled() {
                     result["tactics"]["automatic_techniques"] = json!(world.automatic_techniques());
                     result["tactics"]["weapon_techniques"] =
@@ -2432,10 +2440,18 @@ fn report(game: &Mission) -> serde_json::Value {
                         .technique_choices()
                         .chain(world.weapon_techniques())
                         .map(|t| {
-                            json!({"id": t.id, "weighting":t.selection.weighting,
+                            let mut rule = json!({"id": t.id, "weighting":t.selection.weighting,
                                 "normal": t.permits_hit(false), "critical":t.permits_hit(true),
                                 "miss_recovery": t.selection.miss_recovery,
-                                "dodge_counter": t.dodge_counter, "block_counter": t.block_counter})
+                                "dodge_counter": t.dodge_counter, "block_counter": t.block_counter});
+                            if world.technique_checks_enabled() {
+                                rule["armed_target"] = json!(t.effects.disarm);
+                                rule["unarmed_strike"] = json!(t.effects.take_weapon);
+                                if t.dodge_counter || t.block_counter {
+                                    rule["ordinary_counter"] = json!(t.permits_counter(false));
+                                }
+                            }
+                            rule
                         })
                         .collect();
                 }

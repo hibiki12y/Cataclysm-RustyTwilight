@@ -53,6 +53,39 @@ impl World<'_> {
         self.arts.as_ref().is_some_and(|a| a.conditions.is_some())
     }
 
+    /// Keep legacy action lists stable for campaigns created before separate
+    /// character and attack checks. Unknown requirements remain unavailable.
+    pub fn enable_technique_checks(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.hp > 0
+                && self.martial_conditions_enabled()
+                && !self.technique_checks_enabled(),
+            "technique checks require new martial conditions"
+        );
+        let mut hash = Fingerprint::new();
+        for t in self.map.catalog().techniques() {
+            hash.record(&(&t.id, t.known_requirements))?;
+        }
+        self.arts.as_mut().expect("martial arts").technique_checks = Some(hash.finish());
+        Ok(())
+    }
+
+    pub fn technique_checks_enabled(&self) -> bool {
+        self.arts
+            .as_ref()
+            .is_some_and(|a| a.technique_checks.is_some())
+    }
+
+    /// BN's has_weapon() checks the weapon actually used to attack.
+    /// A forced unarmed stance and fist weapons both count as unarmed.
+    pub(super) fn unarmed_strike(&self, held: Option<Item>) -> bool {
+        self.martial_weapon(held).map_or(true, |w| {
+            self.item_definition(w)
+                .is_some_and(|d| d.flags.contains("UNARMED_WEAPON"))
+        })
+    }
+
     /// The weapon stays equipped for ranged actions and explicit reach attacks.
     pub fn force_unarmed(&self) -> bool {
         self.martial_conditions_enabled() && self.martial_style().is_some_and(|s| s.force_unarmed)

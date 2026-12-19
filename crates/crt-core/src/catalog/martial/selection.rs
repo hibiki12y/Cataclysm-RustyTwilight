@@ -67,6 +67,16 @@ impl Technique {
         self.selection.crit_ok || critical == self.effects.critical_only
     }
 
+    /// BN queries a counter before rolling the counterstrike itself. A later
+    /// critical damage roll cannot turn a normal block into a critical block.
+    pub fn permits_counter(&self, critical: bool) -> bool {
+        (self.dodge_counter ^ self.block_counter)
+            && !self.selection.defensive
+            && self.permits_hit(critical)
+            && (self.supported_with_requirements()
+                || self.selection.extra && !self.requirements.conditional())
+    }
+
     pub fn supported_for_selection(&self) -> bool {
         self.supported_with_requirements()
             || (self.selection.extra

@@ -121,6 +121,7 @@ enum Revision {
     AdvancedGunMods,
     NativeModifiers,
     Parasites,
+    TechniqueChecks,
 }
 
 impl Revision {
@@ -220,6 +221,7 @@ impl Revision {
             "0.100.0" => Self::AdvancedGunMods,
             "0.101.0" => Self::NativeModifiers,
             "0.102.0" => Self::Parasites,
+            "0.103.0" => Self::TechniqueChecks,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -676,6 +678,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::AdvancedGunMods => Revision::AdvancedGunMods,
             CampaignRules::NativeModifiers => Revision::NativeModifiers,
             CampaignRules::Parasites => Revision::Parasites,
+            CampaignRules::TechniqueChecks => Revision::TechniqueChecks,
         };
         ensure!(
             introduced <= revision,

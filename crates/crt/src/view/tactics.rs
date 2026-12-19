@@ -520,7 +520,12 @@ impl View {
                 for t in world.technique_choices() {
                     let locked = world.martial_techniques_enabled()
                         && !world.available_techniques().any(|ready| ready.id == t.id);
-                    let kind = if locked {
+                    let critical_counter = world.technique_checks_enabled()
+                        && t.permits_counter(true)
+                        && !t.permits_counter(false);
+                    let kind = if critical_counter {
+                        tr("치명타 반격", "Critical counter")
+                    } else if locked {
                         tr("조건 미충족", "Locked")
                     } else if world.martial_selection_enabled() && t.selection.miss_recovery {
                         tr("빗나감 회복", "Miss recovery")
@@ -540,10 +545,29 @@ impl View {
                             if world.martial_conditions_enabled() && t.force_unarmed {
                                 details.push(tr("무기 피해 제외", "No weapon damage").into());
                             }
-                            if locked && t.unarmed > 0 {
+                            if critical_counter {
+                                details.push(
+                                    tr("일반 반격에서 제외", "Unavailable on ordinary counters")
+                                        .into(),
+                                );
+                            }
+                            if world.technique_checks_enabled() && t.effects.disarm {
+                                details
+                                    .push(tr("무장한 적 필요", "Requires an armed target").into());
+                                if t.effects.take_weapon {
+                                    details.push(
+                                        tr(
+                                            "맨손 공격으로 무기 빼앗기",
+                                            "Snatch with an unarmed strike",
+                                        )
+                                        .into(),
+                                    );
+                                }
+                            }
+                            if locked && !critical_counter && t.unarmed > 0 {
                                 details.push(format!("{} {}", tr("맨손", "Unarmed"), t.unarmed));
                             }
-                            if locked && t.melee > 0 {
+                            if locked && !critical_counter && t.melee > 0 {
                                 details.push(format!("{} {}", tr("근접", "Melee"), t.melee));
                             }
                             for buff in &req.req_buffs {
@@ -628,6 +652,9 @@ impl View {
                                     details.push(format!("{} {n}", tr("가중치", "Weight")));
                                 }
                             }
+                        }
+                        if critical_counter {
+                            continue;
                         }
                         details.push(if world.technique_is_attack(t) {
                             format!(

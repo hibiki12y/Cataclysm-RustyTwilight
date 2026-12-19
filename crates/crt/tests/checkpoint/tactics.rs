@@ -401,3 +401,37 @@ fn martial_stance_preserves_the_selected_staff_attack_after_restart() {
     );
     assert_eq!(end["elapsed_moves"], first["elapsed_moves"]);
 }
+
+/// Confirm a saved Taekwondo choice after deleting the imported source.
+/// The selected knife stays equipped and no debug technique is listed.
+#[test]
+fn technique_checks_preserve_a_snatch_with_a_knife_equipped() {
+    let crt = Sandbox::new("");
+    let file = "fighter.sav";
+    let raw = json!({"turn":43200,"player":{
+        "name":"Fighter","stamina":8000,"abs_pos":[2,2,0],"str_max":10,"dex_max":10,"int_max":8,"per_max":8,
+        "skills":{"unarmed":5,"melee":6},"weapon":{"typeid":"knife_combat"},
+        "martial_arts_data":{"ma_styles":["style_taekwondo"],"style_selected":"style_taekwondo"}
+    }});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let menu = crt.replay(&[&args[..], &["@t2", "--save", SAVE]].concat());
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let snatch = "tec_taekwondo_disarm";
+    let tactics = &menu["tactics"];
+    assert_eq!(tactics["techniques"][0], snatch);
+    assert!(tactics["character_techniques"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t == snatch));
+    assert_eq!(tactics["selection_rules"][0]["armed_target"], true);
+    assert_eq!(tactics["selection_rules"][0]["unarmed_strike"], true);
+    assert!(!tactics.to_string().contains("debug"));
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let confirmed = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(confirmed["tactics"]["technique"], snatch);
+    assert_eq!(confirmed["equipment"]["weapon"], "knife_combat");
+    assert_eq!(confirmed["elapsed_moves"], menu["elapsed_moves"]);
+    assert_eq!(confirmed, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

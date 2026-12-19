@@ -121,8 +121,8 @@ impl<'a> World<'a> {
                 Trigger::Strike { critical } => {
                     self.technique_is_attack(t) && t.permits_hit(critical)
                 }
-                Trigger::Dodge => t.dodge_counter && !t.block_counter && t.permits_hit(false),
-                Trigger::Block => t.block_counter && !t.dodge_counter && t.permits_hit(false),
+                Trigger::Dodge => t.dodge_counter && t.permits_counter(false),
+                Trigger::Block => t.block_counter && t.permits_counter(false),
             };
             if !applies || t.selection.defensive || !self.valid_for_strike(t, index, now, profile) {
                 continue;

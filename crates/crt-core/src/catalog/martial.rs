@@ -57,6 +57,9 @@ pub struct TechniqueEffects {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Technique {
+    /// Character checks can be evaluated independently of supported damage effects.
+    #[serde(skip)]
+    pub(crate) known_requirements: bool,
     #[serde(skip)]
     pub effects: TechniqueEffects,
     #[serde(skip)]
@@ -123,6 +126,9 @@ impl Technique {
             .filter(|v| v.len() == 1 && v[0]["type"] == "cut")
             .and_then(|v| u16::try_from(v[0]["min"].as_u64()?).ok());
         let mut t = Self {
+            known_requirements: !flag("strictly_unarmed")
+                && row.get("req_flags").is_none()
+                && row.get("mutations_required").is_none(),
             requirements: TechniqueRequirements::read(row)?,
             selection: TechniqueSelection::read(row)?,
             effects: TechniqueEffects {
@@ -171,7 +177,10 @@ impl Technique {
             match req["name"].as_str() {
                 Some("melee") => t.melee = n,
                 Some("unarmed") => t.unarmed = n,
-                _ => t.supported = false,
+                _ => {
+                    t.supported = false;
+                    t.known_requirements = false;
+                }
             }
         }
         for bonus in row["mult_bonuses"].as_array().into_iter().flatten() {

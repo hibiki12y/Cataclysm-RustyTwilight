@@ -33,6 +33,8 @@ pub(super) struct Arts {
     blocking: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    technique_checks: Option<u64>,
     unarmed: u8,
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -78,6 +80,7 @@ impl<'a> World<'a> {
             selection: None,
             blocking: None,
             conditions: None,
+            technique_checks: None,
             known,
             manuals: BTreeSet::new(),
             study_moves: Default::default(),
@@ -202,9 +205,26 @@ impl<'a> World<'a> {
         weapon: Option<Item>,
         now: u64,
     ) -> bool {
+        if !self.technique_supported(t) {
+            return false;
+        }
+        if self.technique_checks_enabled() {
+            return self.character_meets_requirements(style, t, weapon, now)
+                && (t.selection.miss_recovery || t.grab_break || self.working_arms() > 0)
+                && (!t.effects.take_weapon || self.unarmed_strike(weapon));
+        }
+        self.character_meets_requirements(style, t, weapon, now)
+    }
+
+    fn character_meets_requirements(
+        &self,
+        style: &MartialStyle,
+        t: &Technique,
+        weapon: Option<Item>,
+        now: u64,
+    ) -> bool {
         let Some(a) = &self.arts else { return false };
-        if !self.technique_supported(t)
-            || self.technique_skill(a.unarmed) < t.unarmed
+        if self.technique_skill(a.unarmed) < t.unarmed
             || !self.survivor.is_some_and(|s| s.melee >= t.melee)
         {
             return false;
@@ -213,8 +233,13 @@ impl<'a> World<'a> {
             return false;
         }
         if self.martial_conditions_enabled() {
-            return (!t.effects.take_weapon || weapon.is_none())
-                && (t.selection.miss_recovery || t.grab_break || self.working_arms() > 0)
+            let ready = if self.technique_checks_enabled() {
+                t.known_requirements
+            } else {
+                (!t.effects.take_weapon || weapon.is_none())
+                    && (t.selection.miss_recovery || t.grab_break || self.working_arms() > 0)
+            };
+            return ready
                 && self.martial_weapon_allowed(
                     style,
                     weapon,
@@ -240,6 +265,22 @@ impl<'a> World<'a> {
         !t.force_unarmed
             && ((fist_weapon && unarmed && t.unarmed_weapons_allowed)
                 || (t.melee_allowed && self.style_weapon(style, w)))
+    }
+
+    /// Style moves meeting BN character requirements before resolving the
+    /// target, trigger or effects. This query does not authorize execution.
+    pub fn character_techniques(&self) -> impl Iterator<Item = &'a Technique> + '_ {
+        let data = self.map.catalog();
+        self.martial_style()
+            .filter(|_| self.technique_checks_enabled())
+            .into_iter()
+            .flat_map(move |s| {
+                s.techniques.iter().filter_map(move |id| {
+                    data.technique(id).filter(|t| {
+                        self.character_meets_requirements(s, t, self.weapon(), self.elapsed_moves)
+                    })
+                })
+            })
     }
 
     pub fn available_techniques(&self) -> impl Iterator<Item = &'a Technique> + '_ {
@@ -285,6 +326,12 @@ impl<'a> World<'a> {
             .chain(
                 self.available_techniques()
                     .filter(|t| !t.supported_with_requirements()),
+            )
+            // A critical-only counter qualifies for inspection but never
+            // enters the ordinary block/dodge pool or a manual attack slot.
+            .chain(
+                self.character_techniques()
+                    .filter(|t| !self.technique_supported(t) && t.permits_counter(true)),
             )
     }
 
@@ -550,6 +597,7 @@ impl<'a> World<'a> {
                 && saved.requirements == initial.requirements
                 && saved.blocking == initial.blocking
                 && saved.conditions == initial.conditions
+                && saved.technique_checks == initial.technique_checks
                 && saved.selection.map(|s| s.rules) == initial.selection.map(|s| s.rules)
                 && !(saved.attack.is_some() && saved.selection.is_some_and(|s| s.automatic)),
             "changed martial arts"
@@ -583,7 +631,9 @@ impl<'a> World<'a> {
                     && t.unarmed <= self.technique_skill(saved.unarmed)
                     && self.survivor.is_some_and(|s| s.melee >= t.melee)
                     && if counter {
-                        (t.dodge_counter || t.block_counter) && saved.countered.is_some()
+                        (t.dodge_counter || t.block_counter)
+                            && saved.countered.is_some()
+                            && (!self.technique_checks_enabled() || t.permits_counter(false))
                     } else {
                         self.technique_is_attack(t)
                     },

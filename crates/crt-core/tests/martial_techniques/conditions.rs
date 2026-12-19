@@ -290,3 +290,144 @@ fn implicit_volume_changes_only_the_two_fist_weapons() {
     assert_eq!(save(&w), save(&resumed));
     assert!(restore(&mut old, &save(&w)).is_err());
 }
+
+/// BN's has_weapon() follows used_weapon(). All five held items permit
+/// Taekwondo's snatch in the new rules, without changing old saves.
+#[test]
+fn snatching_uses_the_stance_instead_of_the_held_item() {
+    let snatch = "tec_taekwondo_disarm";
+    let mut original = world(checkout(), "style_taekwondo", 42, true);
+    enable(&mut original);
+    let mut current = original.clone();
+    current.enable_technique_checks().unwrap();
+    assert!(current.enable_technique_checks().is_err());
+    assert!(has(&original, snatch));
+    assert!(has(&current, snatch));
+    for name in [
+        "2x4",
+        "knuckle_brass",
+        "knife_combat",
+        "katana",
+        "spear_wood",
+    ] {
+        let mut old = original.clone();
+        let mut w = current.clone();
+        wield(&mut old, name);
+        let held = wield(&mut w, name);
+        assert!(!has(&old, snatch), "{name}");
+        assert!(w.character_techniques().any(|t| t.id == snatch), "{name}");
+        w.set_technique(Some(snatch)).unwrap();
+        assert_eq!(w.weapon_instance(), Some(held));
+        assert!(w.force_unarmed());
+    }
+    assert!(restore(&mut original, &save(&current)).is_err());
+    let mut forged = save(&current);
+    forged["arts"]["technique_checks"] = json!(1);
+    let before = save(&current);
+    assert!(restore(&mut current, &forged).is_err());
+    assert_eq!(save(&current), before);
+}
+
+/// Strike a real feral and a zombie after reloading. The feral drops one
+/// physical pipe and the survivor keeps the knife. A second hit cannot
+/// disarm the same target again or duplicate its weapon.
+#[test]
+fn taekwondo_drops_one_pipe_only_from_an_armed_feral() {
+    let d = checkout();
+    let snatch = "tec_taekwondo_disarm";
+    let pipe = d.item_kind("pipe").unwrap();
+    for (enemy, armed) in [("mon_feral_human_pipe", true), ("mon_zombie", false)] {
+        let mut start = world(d, "style_taekwondo", 42, true);
+        enable(&mut start);
+        start.enable_technique_checks().unwrap();
+        let mut w = start.clone();
+        let held = wield(&mut w, "knife_combat");
+        w.set_technique(Some(snatch)).unwrap();
+        w.spawn_monster(p(3), enemy).unwrap();
+        start.spawn_monster(p(3), enemy).unwrap();
+        let mut resumed = start.clone();
+        restore(&mut resumed, &save(&w)).unwrap();
+        for game in [&mut w, &mut resumed] {
+            assert_eq!(game.apply(Step(East)), Outcome::Hit, "{enemy}");
+            assert_eq!(used(game), armed.then_some(snatch), "{enemy}");
+            assert_eq!(game.monsters()[0].disarmed(), armed);
+            assert_eq!(game.weapon_instance(), Some(held));
+            if armed {
+                assert_eq!(game.items_at(p(3)), &[(pipe, 1)]);
+            } else {
+                assert!(game.items_at(p(3)).is_empty());
+            }
+        }
+        assert_eq!(save(&w), save(&resumed));
+        restore(&mut start, &save(&w)).unwrap();
+        assert_eq!(save(&start), save(&w));
+        if armed {
+            start.apply(Step(East));
+            assert_ne!(used(&start), Some(snatch));
+            assert_eq!(
+                start.items_at(p(3)).iter().find(|it| it.0 == pipe),
+                Some(&(pipe, 1))
+            );
+        }
+    }
+}
+
+/// BN tests counter availability before the hit roll. Critical-only Toad
+/// Slam is visible for inspection but an ordinary block forces Toad Smack.
+#[test]
+fn a_critical_counter_cannot_replace_the_normal_block_counter() {
+    let slam = "tec_toad_critcounter";
+    let smack = "tec_toad_counter";
+    let mut w = current("style_toad");
+    assert!(!w.technique_choices().any(|t| t.id == slam));
+    w.enable_technique_checks().unwrap();
+    let critical = w.character_techniques().find(|t| t.id == slam).unwrap();
+    assert!(critical.permits_counter(true));
+    assert!(!critical.permits_counter(false));
+    assert!(w.technique_choices().any(|t| t.id == slam));
+    assert!(!has(&w, slam));
+    assert!(w.set_technique(Some(slam)).is_err());
+    w.spawn_monster(p(3), "attacker").unwrap();
+    let mut fresh = w.clone();
+    w.apply(Wait);
+    assert_eq!(w.last_counter().unwrap().id, smack);
+    let state = save(&w);
+    restore(&mut fresh, &state).unwrap();
+    assert_eq!(save(&fresh), state);
+    let mut forged = state.clone();
+    forged["arts"]["last_counter"] = json!(slam);
+    assert!(restore(&mut fresh, &forged).is_err());
+    assert_eq!(save(&fresh), state);
+    let mut report = state.clone();
+    let counter = report["combat"]["report"]["attacks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|a| a["technique"] == smack)
+        .unwrap();
+    counter["technique"] = json!(slam);
+    assert!(restore(&mut fresh, &report).is_err());
+    assert_eq!(save(&fresh), state);
+}
+
+/// Only an explicitly supplied debug style has these character checks.
+/// Unsupported developer effects stay out of every selectable attack list.
+#[test]
+fn debug_requirements_do_not_unlock_debug_techniques() {
+    let mut ordinary = current("style_toad");
+    ordinary.enable_technique_checks().unwrap();
+    assert!(!ordinary.known_styles().any(|s| s.id == "style_debug"));
+    assert!(ordinary.set_martial_style(Some("style_debug")).is_err());
+    let mut debug = current("style_debug");
+    debug.enable_technique_checks().unwrap();
+    assert_eq!(
+        debug
+            .character_techniques()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["tec_debug_slow", "tec_debug_arpen"]
+    );
+    assert_eq!(debug.technique_choices().count(), 0);
+    assert!(debug.set_technique(Some("tec_debug_slow")).is_err());
+    assert!(debug.set_technique(Some("tec_debug_arpen")).is_err());
+}

@@ -116,8 +116,9 @@ pub enum CampaignRules {
     MissionRewards,
     AdvancedGunMods,
     NativeModifiers,
-    #[default]
     Parasites,
+    #[default]
+    TechniqueChecks,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

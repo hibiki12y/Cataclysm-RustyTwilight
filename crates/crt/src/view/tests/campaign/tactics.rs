@@ -912,3 +912,73 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     assert_eq!(session.tactics.page, TacticsPage::Effects);
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
+
+/// Learn each style from its manual and inspect the live technique page.
+/// Snatch mentions the target. Toad Slam cannot be chosen as an attack.
+#[test]
+fn technique_checks_explain_the_target_and_counter_trigger() {
+    for (book, style, tech, labels) in [
+        (
+            "manual_taekwondo",
+            "style_taekwondo",
+            "tec_taekwondo_disarm",
+            [
+                ("무장한 적 필요", "Requires an armed target"),
+                ("맨손 공격으로 무기 빼앗기", "Snatch with an unarmed strike"),
+            ],
+        ),
+        (
+            "manual_toad",
+            "style_toad",
+            "tec_toad_critcounter",
+            [
+                ("치명타 반격", "Critical counter"),
+                ("일반 반격에서 제외", "Unavailable on ordinary counters"),
+            ],
+        ),
+    ] {
+        let mut game = dojo(&[book], false);
+        let w = &mut game.world;
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_martial_techniques().unwrap();
+        w.enable_martial_selection().unwrap();
+        w.enable_equipment_blocks().unwrap();
+        w.enable_martial_conditions().unwrap();
+        w.enable_technique_checks().unwrap();
+        let mut s = Session::new(game);
+        s.replay("@m.").unwrap();
+        let row = s
+            .mission
+            .world
+            .known_styles()
+            .position(|a| a.id == style)
+            .unwrap()
+            + 2;
+        s.replay(&format!("@s{row}.")).unwrap();
+        let before = s.mission.world.elapsed_moves();
+        let choice = s
+            .mission
+            .world
+            .technique_choices()
+            .position(|t| t.id == tech)
+            .unwrap()
+            + 2;
+        s.replay(&format!("@t{choice}")).unwrap();
+        screens(&s, |lang, frame| {
+            for (ko, en) in labels {
+                assert!(frame.contains(lang.text(ko, en)), "{frame}");
+            }
+            assert!(!frame.contains("tec_debug_"), "{frame}");
+        });
+        if style == "style_toad" {
+            assert!(s.key('.').is_err());
+            assert!(s.mission.world.selected_technique().is_none());
+        } else {
+            s.key('.').unwrap();
+            assert_eq!(s.mission.world.active_technique().unwrap().id, tech);
+        }
+        assert_eq!(s.mission.world.elapsed_moves(), before);
+    }
+}

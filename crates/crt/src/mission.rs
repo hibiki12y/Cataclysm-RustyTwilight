@@ -587,6 +587,9 @@ impl Start<'_> {
                             game.world.enable_equipment_blocks()?;
                             if self.campaign_rules >= CampaignRules::MartialConditions {
                                 game.world.enable_martial_conditions()?;
+                                if self.campaign_rules >= CampaignRules::TechniqueChecks {
+                                    game.world.enable_technique_checks()?;
+                                }
                             }
                         }
                     }

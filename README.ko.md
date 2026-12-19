@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.102.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.103.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1127,6 +1127,24 @@ cargo run --quiet --locked -- --load parasites-v102.json --replay '!;3!'
 
 다시 불러와 **!**로 약을 한 회분 복용합니다. 네 종류가 모두 사라지고 통증은 42가 됩니다. 이어서 3번 사과를 먹으면 위에 95kcal가 들어옵니다.
 
+## 칼을 든 채 태권도 기술 고르기
+
+다음 두 줄을 `fighter.sav`에 저장합니다.
+
+```text
+# version 30
+{"turn":43200,"player":{"name":"Fighter","stamina":8000,"abs_pos":[2,2,0],"str_max":10,"dex_max":10,"int_max":8,"per_max":8,"skills":{"unarmed":5,"melee":6},"weapon":{"typeid":"knife_combat"},"martial_arts_data":{"ma_styles":["style_taekwondo"],"style_selected":"style_taekwondo"}}}
+```
+
+**@T**에서 2번 무기 빼앗기를 고릅니다. 다시 불러와 **.**으로 확정합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn fighter.sav --seed 42 --replay '@t2' --save disarm-v103.json
+cargo run --quiet --locked -- --load disarm-v103.json --replay '.'
+```
+
+선택하는 동안 시간은 흐르지 않습니다. 전투용 칼을 들고 있어도 태권도 자세에서는 맨손으로 공격합니다. 상대가 무장했을 때 기술이 발동하면 빼앗은 무기는 바닥에 떨어집니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -1603,7 +1621,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.102.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.103.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.
