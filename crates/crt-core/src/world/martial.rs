@@ -30,6 +30,8 @@ pub(super) struct Arts {
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     manuals: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    study_moves: std::collections::BTreeMap<String, u32>,
     style: Option<String>,
     attack: Option<String>,
     guarded: Option<u64>,
@@ -69,6 +71,7 @@ impl<'a> World<'a> {
             selection: None,
             known,
             manuals: BTreeSet::new(),
+            study_moves: Default::default(),
             unarmed,
             style: None,
             attack: None,
@@ -103,7 +106,10 @@ impl<'a> World<'a> {
             self.hp > 0 && !arts.known.contains(&style.id),
             "style already known"
         );
-        let moves = u32::from(def.study_minutes.unwrap_or(10)) * 60 * MOVES_PER_TURN;
+        let timed = self.rpg_traits_enabled();
+        let moves = u32::from(def.study_minutes.unwrap_or(10))
+            .checked_mul(self.reading_minute(0))
+            .context("study time overflow")?;
         let start = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
@@ -116,6 +122,9 @@ impl<'a> World<'a> {
             let arts = self.arts.as_mut().expect("enabled");
             arts.known.insert(style.id.clone());
             arts.manuals.insert(def.id.clone());
+            if timed {
+                arts.study_moves.insert(def.id.clone(), moves);
+            }
         }
         Ok(learned)
     }
@@ -496,6 +505,15 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut known = initial.known.clone();
         let mut spent = 0_u64;
+        let timed = self.rpg_traits_enabled();
+        ensure!(
+            if timed {
+                saved.study_moves.keys().eq(saved.manuals.iter())
+            } else {
+                saved.study_moves.is_empty()
+            },
+            "changed manual reading rules"
+        );
         for book in &saved.manuals {
             let def = data.item_definition(book).context("unknown manual")?;
             let style = def
@@ -504,7 +522,18 @@ impl<'a> World<'a> {
                 .and_then(|s| data.martial_style(s))
                 .context("invalid manual")?;
             ensure!(known.insert(style.id.clone()), "duplicate martial style");
-            spent += u64::from(def.study_minutes.unwrap_or(10)) * 60 * u64::from(MOVES_PER_TURN);
+            let minutes = u64::from(def.study_minutes.unwrap_or(10));
+            let cost = if timed {
+                let n = u64::from(saved.study_moves[book]);
+                ensure!(
+                    minutes > 0 && n % minutes == 0 && n / minutes >= u64::from(MOVES_PER_TURN),
+                    "invalid manual reading time"
+                );
+                n
+            } else {
+                minutes * 60 * u64::from(MOVES_PER_TURN)
+            };
+            spent = spent.checked_add(cost).context("study time overflow")?;
         }
         ensure!(
             spent <= self.elapsed_moves,

@@ -717,7 +717,7 @@ impl World<'_> {
         let Some(s) = &self.senses else {
             return seen
                 && u32::from(d) * 100
-                    <= u32::from(actor.stats.vision_night) * self.posture().visibility()
+                    <= u32::from(actor.stats.vision_night) * self.survivor_visibility()
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
@@ -742,7 +742,7 @@ impl World<'_> {
             let range = (u32::from(light) * u32::from(day)
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
-            let range = range * self.posture().visibility() / 100;
+            let range = range * self.survivor_visibility() / 100;
             let penalty = self.weather().map_or(1., |w| w.sight_penalty);
             if f32::from(d) * penalty <= range as f32
                 && self.sees(pos, self.player)

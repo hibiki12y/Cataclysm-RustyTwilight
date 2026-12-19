@@ -357,6 +357,12 @@ pub fn activate(
                 .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgProgression)
             {
                 game.world.use_legacy_rpg()?;
+            } else if game
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgTraits)
+            {
+                game.world.use_legacy_rpg_traits()?;
             }
             if selection.lua_training {
                 ensure!(

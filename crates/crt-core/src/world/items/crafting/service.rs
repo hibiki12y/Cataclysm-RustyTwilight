@@ -56,10 +56,16 @@ impl World<'_> {
             );
         }
         let deficit = book.intelligence.saturating_sub(student.stats.intelligence);
-        let time = book
-            .moves
-            .checked_add((book.moves / 10) * u32::from(deficit.min(10)))
-            .context("reading time overflow")?;
+        let time = if self.rpg_traits_enabled() {
+            u32::try_from(
+                (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))
+                    .div_ceil(6000),
+            )?
+        } else {
+            book.moves
+                .checked_add((book.moves / 10) * u32::from(deficit.min(10)))
+                .context("reading time overflow")?
+        };
         self.advance_time(time)?;
         if self.hp == 0 {
             return Ok(());

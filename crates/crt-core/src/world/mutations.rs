@@ -3,6 +3,7 @@
 
 mod abilities;
 mod effects;
+mod perks;
 mod progression;
 mod purification;
 use super::World;
@@ -302,7 +303,11 @@ impl<'a> World<'a> {
         #[cfg(feature = "lua")]
         if let Some(class) = self
             .lua_rpg()
-            .and_then(|r| r.class.as_deref())
+            .and_then(|r| {
+                r.class
+                    .as_deref()
+                    .filter(|id| r.trait_rules.is_none() || !self.has_mutation(id))
+            })
             .and_then(|id| self.map.catalog().mutation(id))
         {
             let extra = class.effects;

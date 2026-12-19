@@ -481,8 +481,7 @@ impl World<'_> {
                 job.batch > 0
                     && !job.recipe.is_empty()
                     && !job.zone.is_empty()
-                    && job.worked > 0
-                    && job.worked < job.total
+                    && self.valid_craft_work(job)
                     && job
                         .started
                         .checked_add(u64::from(job.worked))

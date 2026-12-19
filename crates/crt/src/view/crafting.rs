@@ -162,7 +162,7 @@ impl View {
             return Some(fit_name(&format!("{label}  {time}s  {product}"), width));
         }
         let job = game.world.current_craft()?;
-        let left = seconds(u64::from(job.remaining()));
+        let left = seconds(u64::from(game.world.craft_remaining(job)));
         let label = tr("+> 계속", "+> resume");
         Some(fit_name(&format!("{label}  {left}s  {product}"), width))
     }
@@ -192,7 +192,7 @@ impl View {
                 job.origin.x,
                 job.origin.y,
                 tr("남은 작업", "Remaining"),
-                seconds(u64::from(job.remaining()))
+                seconds(u64::from(game.world.craft_remaining(job)))
             )
         } else {
             let prefix = tr("/ 검색  ", "/ Filter  ");
@@ -249,19 +249,25 @@ impl View {
             let amount = recipe
                 .output(data, batch)
                 .map_or_else(|_| "?".into(), |n| n.to_string());
-            let eta = recipe
-                .batch_time(batch)
-                .map_or_else(|_| "?".into(), |moves| seconds(u64::from(moves)));
+            let eta = recipe.batch_time(batch).map_or_else(
+                |_| "?".into(),
+                |moves| seconds(u64::from(world.craft_time(moves))),
+            );
             let name = self.language.product(game, recipe);
             lines.push(self.paint(WATER, line(&format!("×{amount}   {eta}s   {name}"))));
             let skill = if let Some(id) = &recipe.skill_used {
                 let level = game.training().map_or(0, |training| training.level(id));
-                format!(
+                let mut text = format!(
                     "{} {level}   {} {}",
                     self.language.skill(id),
                     tr("난이도", "Difficulty"),
                     recipe.difficulty
-                )
+                );
+                let bonus = world.craft_bonus_dice(id);
+                if bonus != 0 {
+                    text.push_str(&format!("   {} {bonus:+}", tr("기술 주사위", "Skill dice")));
+                }
+                text
             } else {
                 tr("필요 기술 없음", "No primary skill").into()
             };

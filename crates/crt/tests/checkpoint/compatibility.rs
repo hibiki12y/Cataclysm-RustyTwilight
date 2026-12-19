@@ -1663,6 +1663,47 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
+/// A level-zero Mage gains the reserve without a free refill. Cross the
+/// process boundary before abandoning and verify both caps after reloading.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_mage_uses_the_same_mana_rules_across_processes() {
+    let crt = Sandbox::new("");
+    let id = "rpg_system";
+    let chosen = crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--magical-nights",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.2.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(chosen["lua_rpg"]["class"], "RPG_MAGE");
+    let magic = &chosen["powers"]["magic"];
+    assert_eq!(magic["max_mana"], 2000);
+    assert_eq!(magic["mana"], 1000);
+    let abandoned = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.3.",
+        "--save",
+        "former.json",
+    ]);
+    assert!(abandoned["lua_rpg"]["class"].is_null());
+    let magic = &abandoned["powers"]["magic"];
+    assert_eq!(magic["max_mana"], 600);
+    assert_eq!(magic["mana"], 600);
+    let restored = crt.replay(&["--load", "former.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(&restored["powers"]["magic"], magic);
+    assert_eq!(restored["lua_rpg"], abandoned["lua_rpg"]);
+}
+
 /// A v0.46 BN neighborhood predates map traps. Do not publish a count
 /// for a field the original import did not read, even after resaving.
 #[test]

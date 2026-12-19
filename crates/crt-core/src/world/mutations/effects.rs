@@ -52,9 +52,18 @@ impl Mutations {
 
 impl World<'_> {
     pub fn mutation_modifiers(&self) -> MutationModifiers {
-        self.mutations
+        let mods = self
+            .mutations
             .as_ref()
-            .map_or_else(Default::default, |s| s.modifiers)
+            .map_or_else(Default::default, |s| s.modifiers);
+        #[cfg(feature = "lua")]
+        if let Some(m) = self.extra_class() {
+            return MutationModifiers {
+                hearing_modifier: mods.hearing_modifier * m.modifiers.hearing_modifier,
+                ..mods
+            };
+        }
+        mods
     }
     pub(in crate::world) fn mutation_healing(&self) -> f32 {
         if !self.mutation_progression() {

@@ -10,14 +10,22 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const FORAGE_RADIUS: u16 = 8;
 
 impl World<'_> {
+    fn hostile_sees_player(&self, at: Point) -> bool {
+        let d = distance(at, self.player);
+        let range = if self.rpg_traits_enabled() {
+            12 * self.survivor_visibility() / 100
+        } else {
+            12
+        };
+        u32::from(d) <= range && self.sees(at, self.player)
+    }
+
     pub(in crate::world) fn has_active_npcs(&self) -> bool {
         self.npcs().any(|n| {
             n.zone == self.active_zone()
                 && n.alive()
                 && !self.is_vehicle_passenger(n.id)
-                && ((n.hostile
-                    && distance(n.position, self.player) <= 12
-                    && self.sees(n.position, self.player))
+                && ((n.hostile && self.hostile_sees_player(n.position))
                     || n.duty == Duty::Forage
                     || (n.duty == Duty::Follow && distance(n.position, self.player) > 1))
         })
@@ -217,14 +225,15 @@ impl World<'_> {
             }
             if hostile && distance(at, self.player) == 1 {
                 self.npc_mut(id).moves -= MOVES_PER_TURN;
-                self.receive_damage(BodyPart::Torso, strength, InjuryKind::Bash);
+                let damage =
+                    strength.saturating_sub(self.mutation_physical_armor(crate::DamageType::Bash));
+                self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
                 if self.hp == 0 {
                     return;
                 }
             } else if duty == Duty::Forage {
                 self.forage(id, at);
-            } else if (duty == Duty::Follow
-                || (hostile && distance(at, self.player) <= 12 && self.sees(at, self.player)))
+            } else if (duty == Duty::Follow || (hostile && self.hostile_sees_player(at)))
                 && distance(at, self.player) > 1
             {
                 self.walk_npc(id, at, self.player);

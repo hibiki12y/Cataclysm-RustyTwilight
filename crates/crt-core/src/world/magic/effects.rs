@@ -155,7 +155,10 @@ impl World<'_> {
         Some(s)
     }
     pub(super) fn spell_intelligence(&self) -> u8 {
-        let base = self.magic.as_ref().expect("magic enabled").intelligence;
+        self.effective_intelligence(self.magic.as_ref().expect("magic enabled").intelligence)
+    }
+
+    pub(in crate::world) fn effective_intelligence(&self, base: u8) -> u8 {
         let base = self.mutation_modifiers().intelligence.apply(base);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 2);

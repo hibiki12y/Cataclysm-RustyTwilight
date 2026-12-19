@@ -77,6 +77,56 @@ impl World<'_> {
         self.craft_for(recipes, id, batch, u32::MAX)
     }
 
+    fn craft_rate(&self) -> u32 {
+        #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() {
+            let rate: f32 = self
+                .rpg_mutations()
+                .filter_map(|m| m.perks.crafting_speed_modifier)
+                .product();
+            return ((rate * 100.).round() as u32).max(1);
+        }
+        100
+    }
+
+    pub fn craft_time(&self, base: u32) -> u32 {
+        (u64::from(base) * 100)
+            .div_ceil(u64::from(self.craft_rate()))
+            .min(u64::from(u32::MAX)) as u32
+    }
+
+    pub fn craft_remaining(&self, job: &CraftActivity) -> u32 {
+        job.remaining_at(self.craft_rate())
+    }
+
+    pub(super) fn valid_craft_work(&self, job: &CraftActivity) -> bool {
+        if job.worked == 0 || job.remaining() == 0 {
+            return false;
+        }
+        if job.adjustment == 0 {
+            return true;
+        }
+        // An interrupted job can outlive the original class and even a
+        // purified mutation. Bound past rates by the loaded rules.
+        #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() {
+            let (low, high) = self
+                .map
+                .catalog()
+                .mutations()
+                .filter(|m| !m.debug || self.has_mutation(&m.id))
+                .filter_map(|m| m.perks.crafting_speed_modifier)
+                .fold((100_f32, 100_f32), |(lo, hi), rate| {
+                    (lo * rate.min(1.), hi * rate.max(1.))
+                });
+            let delta = |n: f32| {
+                (i64::from((n.round() as u32).max(1)) - 100).saturating_mul(i64::from(job.worked))
+            };
+            return (delta(low)..=delta(high)).contains(&job.adjustment);
+        }
+        false
+    }
+
     pub fn current_craft(&self) -> Option<&CraftActivity> {
         self.items.craft.as_ref()
     }
@@ -155,6 +205,7 @@ impl World<'_> {
                 recipe: id.to_owned(),
                 batch,
                 worked: 0,
+                adjustment: 0,
                 total: duration,
                 origin: self.player,
                 zone: self.active_zone().to_owned(),
@@ -162,7 +213,8 @@ impl World<'_> {
                 rules,
             }
         };
-        let moves = job.remaining();
+        let rate = self.craft_rate();
+        let moves = job.remaining_at(rate);
         let interruptible = self.mobility_enabled();
         if let Some(step) = budget.filter(|&n| n < moves || interruptible) {
             self.craft_preview(recipes, id, batch)?;
@@ -173,9 +225,17 @@ impl World<'_> {
                 self.advance_time(step)?;
             }
             let elapsed = (self.elapsed_moves - before) as u32;
-            job.worked += elapsed;
-            if job.worked == job.total && self.hp > 0 {
-                let report = self.fabricate(recipes, id, batch, None)?;
+            job.worked = job
+                .worked
+                .checked_add(elapsed)
+                .context("craft time overflow")?;
+            job.adjustment = job
+                .adjustment
+                .checked_add((i64::from(rate) - 100) * i64::from(elapsed))
+                .context("craft progress overflow")?;
+            if job.remaining() == 0 && self.hp > 0 {
+                let mut report = self.fabricate(recipes, id, batch, None)?;
+                report.moves = elapsed;
                 self.items.craft = None;
                 return Ok(report);
             }

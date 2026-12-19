@@ -74,6 +74,9 @@ pub struct RpgProgress {
     /// Absence selects the original avatar-only hooks and menu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_kills: Option<u32>,
+    /// Older saves never applied the additional class mutation properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trait_rules: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged_soul_until: Option<u64>,
     pub level: u8,
@@ -227,6 +230,7 @@ impl Session {
                 interface: id,
                 slots: 1,
                 shared_kills: Some(0),
+                trait_rules: Some(world.map().catalog().rpg_trait_rules()?),
                 ..Default::default()
             }
         } else {
@@ -242,7 +246,8 @@ impl Session {
         ];
         if let Some(old) = self.rpg.as_ref() {
             ensure!(
-                old.shared_kills.is_some() == r.shared_kills.is_some(),
+                old.shared_kills.is_some() == r.shared_kills.is_some()
+                    && old.trait_rules == r.trait_rules,
                 "RPG rules changed"
             );
         }

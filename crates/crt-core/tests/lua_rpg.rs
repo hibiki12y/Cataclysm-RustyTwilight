@@ -619,3 +619,6 @@ fn a_neutral_kill_stays_private_and_the_issued_device_drops_on_death() {
     let saved = save(&resumed);
     assert_eq!(save(&load_roster(true, saved.clone())), saved);
 }
+
+#[path = "lua_rpg/traits.rs"]
+mod traits;

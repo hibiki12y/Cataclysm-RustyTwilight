@@ -625,11 +625,14 @@ impl View {
                         details.push(if world.known_styles().any(|s| s.id == id) {
                             tr("이미 습득", "Already known").into()
                         } else {
-                            format!(
-                                "{} {} min",
-                                tr("학습 시간", "Study time"),
-                                def.study_minutes.unwrap_or(10)
-                            )
+                            let moves = u64::from(def.study_minutes.unwrap_or(10))
+                                * u64::from(world.reading_minute(0));
+                            let label = tr("학습 시간", "Study time");
+                            if moves % 6000 == 0 {
+                                format!("{label} {} min", moves / 6000)
+                            } else {
+                                format!("{label} {} s", moves.div_ceil(100))
+                            }
                         });
                     }
                 }

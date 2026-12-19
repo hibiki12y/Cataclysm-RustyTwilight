@@ -236,7 +236,12 @@ pub struct CraftReport {
 pub struct CraftActivity {
     pub recipe: String,
     pub batch: u16,
+    /// Actual paid time, including intervals before changing class.
     pub worked: u32,
+    /// Additional work in hundredths of a move. Keeping the fraction makes
+    /// one-move continuations equivalent to one uninterrupted job.
+    #[serde(default, skip_serializing_if = "no_adjustment")]
+    pub(crate) adjustment: i64,
     pub total: u32,
     pub zone: String,
     pub origin: crate::Point,
@@ -244,8 +249,17 @@ pub struct CraftActivity {
     pub(crate) rules: u64,
 }
 
+fn no_adjustment(n: &i64) -> bool {
+    *n == 0
+}
+
 impl CraftActivity {
     pub fn remaining(&self) -> u32 {
-        self.total.saturating_sub(self.worked)
+        self.remaining_at(100)
+    }
+    pub(crate) fn remaining_at(&self, rate: u32) -> u32 {
+        let left = (i64::from(self.total) - i64::from(self.worked)) * 100;
+        let nominal = left.saturating_sub(self.adjustment).max(0) as u64;
+        nominal.div_ceil(u64::from(rate)).min(u64::from(u32::MAX)) as u32
     }
 }

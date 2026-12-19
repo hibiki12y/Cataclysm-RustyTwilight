@@ -223,10 +223,31 @@ impl<'a> World<'a> {
         self.magic.is_some()
     }
     pub fn mana(&self) -> u32 {
-        self.magic.as_ref().map_or(0, |s| s.mana)
+        self.magic
+            .as_ref()
+            .map_or(0, |s| s.mana.min(self.max_mana()))
+    }
+    pub(super) fn save_magic(&self) -> Option<Magic> {
+        let mut state = self.magic.clone()?;
+        state.mana = self.mana();
+        Some(state)
     }
     pub fn max_mana(&self) -> u32 {
-        self.magic.as_ref().map_or(0, Magic::maximum)
+        let Some(magic) = &self.magic else {
+            return 0;
+        };
+        #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() {
+            let base = maximum_mana(self.spell_intelligence());
+            let (mult, add) = self.rpg_mutations().fold((1_f32, 0_i32), |(mult, add), m| {
+                (
+                    mult * m.perks.mana_multiplier.unwrap_or(1.),
+                    add.saturating_add(m.perks.mana_modifier),
+                )
+            });
+            return (base as f32 * mult + add as f32) as u32;
+        }
+        magic.maximum()
     }
     pub fn known_spells(&self) -> impl Iterator<Item = (&'a Spell, u8)> + '_ {
         let data = self.map.catalog();
@@ -235,14 +256,44 @@ impl<'a> World<'a> {
             .flat_map(|s| s.known.iter())
             .map(|(id, &level)| (data.spell(id).expect("known spell"), level))
     }
+    // Use the same thousandths for every class in a new RPG session. A
+    // promotion can change the rate without losing or inflating partial mana.
+    fn mana_rate(&self, maximum: u32) -> (u64, u64) {
+        let (rate, period) = self.map.catalog().mana_rate(maximum);
+        #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() {
+            let factor: f64 = self
+                .rpg_mutations()
+                .filter_map(|m| m.perks.mana_regen_multiplier)
+                .map(f64::from)
+                .product();
+            return (
+                (f64::from(rate) * factor * 1000.).round() as u64,
+                period * 1000,
+            );
+        }
+        (u64::from(rate), period)
+    }
+    #[cfg(feature = "lua")]
+    pub(super) fn clamp_mana(&mut self) {
+        let maximum = self.max_mana();
+        if let Some(state) = self.magic.as_mut().filter(|s| s.mana >= maximum) {
+            state.mana = maximum;
+            state.remainder = 0;
+        }
+    }
+
     pub(super) fn regenerate_mana(&mut self, turns: u64) {
-        let Some(s) = &mut self.magic else { return };
-        let max = s.maximum();
-        let (rate, period) = self.map.catalog().mana_rate(max);
-        let total = s
-            .remainder
-            .saturating_add(turns.saturating_mul(u64::from(rate)));
-        s.mana = (u64::from(s.mana) + total / period).min(u64::from(max)) as u32;
+        if self.magic.is_none() {
+            return;
+        }
+        let max = self.max_mana();
+        let (rate, period) = self.mana_rate(max);
+        let s = self.magic.as_mut().expect("enabled");
+        let total = s.remainder.saturating_add(turns.saturating_mul(rate));
+        s.mana = u64::from(s.mana)
+            .saturating_add(total / period)
+            .min(u64::from(max)) as u32;
         s.remainder = if s.mana == max { 0 } else { total % period };
     }
 
@@ -407,7 +458,7 @@ impl<'a> World<'a> {
                 SpellEnergy::Health => blood_part.is_some(),
                 SpellEnergy::Fatigue => self.needs.as_ref().is_some_and(|n| n.fatigue < 575),
                 SpellEnergy::Pain => false,
-                SpellEnergy::Mana => state.mana >= cost,
+                SpellEnergy::Mana => self.mana() >= cost,
                 SpellEnergy::Stamina => survivor.stamina >= cost,
                 SpellEnergy::Bionic => self.bionic_power_j() >= u64::from(cost) * 1000,
             },
@@ -647,6 +698,7 @@ impl<'a> World<'a> {
                     };
                     self.protect(BodyPart::Torso, &mut unit, None, 100);
                     self.implant_protect(BodyPart::Torso, &mut unit, 100);
+                    unit.mitigate(u32::from(self.mutation_physical_armor(unit.kind)));
                     self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
                     result.self_damage = self.damage_taken;
                 }
@@ -704,9 +756,10 @@ impl<'a> World<'a> {
                 n.fatigue = (i64::from(n.fatigue) - delta).clamp(0, i64::from(i32::MAX)) as i32;
             }
             SpellEnergy::Mana => {
+                let maximum = self.max_mana();
                 let s = self.magic.as_mut().expect("enabled");
-                s.mana = change(s.mana, s.maximum());
-                if s.mana == s.maximum() {
+                s.mana = change(s.mana.min(maximum), maximum);
+                if s.mana == maximum {
                     s.remainder = 0;
                 }
             }
@@ -749,18 +802,27 @@ impl<'a> World<'a> {
             "changed spell book"
         );
         self.validate_progress(s, &known)?;
-        let maximum = s.maximum();
-        let (_, period) = self.map.catalog().mana_rate(maximum);
         ensure!(
-            s.mana <= maximum
-                && s.remainder < period
-                && (s.mana < maximum || s.remainder == 0)
-                && (self.elapsed_moves != 0
-                    || (s.mana == initial.mana && s.remainder == initial.remainder)),
+            self.elapsed_moves != 0 || (s.mana == self.mana() && s.remainder == initial.remainder),
             "invalid mana reserve"
         );
         self.magic = Some(s.clone());
         self.validate_spell_effects(self.spell_effects(), true)?;
+        Ok(())
+    }
+
+    /// The initial character's reserve need not be the trained player's
+    /// ceiling. Validate after equipment, mutations and the Lua party load.
+    pub(super) fn validate_mana(&self) -> Result<()> {
+        let Some(s) = &self.magic else {
+            return Ok(());
+        };
+        let maximum = self.max_mana();
+        let (_, period) = self.mana_rate(maximum);
+        ensure!(
+            s.mana <= maximum && s.remainder < period && (s.mana < maximum || s.remainder == 0),
+            "invalid mana reserve"
+        );
         Ok(())
     }
 }

@@ -2,6 +2,8 @@
 //! checks starting points and professions, which are not used by mutagen.
 
 mod abilities;
+#[cfg(feature = "lua")]
+mod perks;
 pub use abilities::{MutationAction, MutationCost, MutationPower};
 mod progression;
 pub use progression::{Injection, MutationCategory, MutationModifiers, StatModifier};
@@ -64,6 +66,9 @@ pub struct Mutation {
     pub effects: MutationEffects,
     #[serde(skip)]
     pub modifiers: MutationModifiers,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) perks: perks::Perks,
     #[serde(skip)]
     pub power: Option<MutationPower>,
     #[serde(skip)]
@@ -197,6 +202,10 @@ pub(super) fn resolve(
         }
         let mut branch: Mutation = serde_json::from_value(row.clone())?;
         branch.read_extras(&row)?;
+        #[cfg(feature = "lua")]
+        {
+            branch.perks = perks::Perks::read(&row)?;
+        }
         branch.power = MutationPower::read(&row, enchantments)?;
         branch.limits = serde_json::from_value(row)?;
         branch.limits.restricts_gear = branch

@@ -909,6 +909,10 @@ impl<'a> World<'a> {
         self.advance_training(start, result);
         self.expire_spells(turns);
         #[cfg(feature = "lua")]
+        if self.rpg_traits_enabled() && self.magic_enabled() {
+            self.clamp_mana();
+        }
+        #[cfg(feature = "lua")]
         self.lua_death();
         if self.hp == 0 {
             self.cancel_pursuits();

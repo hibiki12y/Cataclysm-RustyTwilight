@@ -113,6 +113,7 @@ impl World<'_> {
             "carry the system interface"
         );
         let mut next = self.clone();
+        next.clamp_mana();
         let result = next
             .lua_session
             .as_mut()
@@ -129,6 +130,7 @@ impl World<'_> {
                 }
                 next.refresh_soul();
             }
+            next.clamp_mana();
             next.running = false;
             next.reset_aim();
             next.invalidate_visibility();
@@ -193,6 +195,19 @@ impl World<'_> {
         );
         if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
             r.shared_kills = None;
+            r.trait_rules = None;
+        }
+        Ok(())
+    }
+
+    /// Keep the prestige menu and party XP without changing existing costs.
+    pub fn use_legacy_rpg_traits(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0,
+            "RPG rules require an unmodified start"
+        );
+        if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
+            r.trait_rules = None;
         }
         Ok(())
     }

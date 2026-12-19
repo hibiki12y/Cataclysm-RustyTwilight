@@ -95,6 +95,7 @@ enum Revision {
     MartialSelection,
     HazardFields,
     TrapEffects,
+    RpgTraits,
 }
 
 impl Revision {
@@ -168,6 +169,7 @@ impl Revision {
             "0.74.0" => Self::MartialSelection,
             "0.75.0" => Self::HazardFields,
             "0.76.0" => Self::TrapEffects,
+            "0.77.0" => Self::RpgTraits,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -598,6 +600,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MartialSelection => Revision::MartialSelection,
             CampaignRules::HazardFields => Revision::HazardFields,
             CampaignRules::TrapEffects => Revision::TrapEffects,
+            CampaignRules::RpgTraits => Revision::RpgTraits,
         };
         ensure!(
             introduced <= revision,

@@ -188,7 +188,7 @@ impl<'a> World<'a> {
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
             arts: self.arts.clone(),
-            magic: self.magic.clone(),
+            magic: self.save_magic(),
             bionics: self.bionics.clone(),
             mutations: self.mutations.clone(),
             hp: self.hp,
@@ -389,6 +389,7 @@ impl<'a> World<'a> {
         );
         #[cfg(feature = "lua")]
         next.restore_lua_session(s.lua_storage.as_ref())?;
+        next.validate_mana()?;
         *self = next;
         Ok(())
     }
