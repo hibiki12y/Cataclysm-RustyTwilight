@@ -117,6 +117,8 @@ pub(super) struct Actors {
     wounds: Vec<Wound>,
     conditions: BTreeMap<CombatCondition, u16>,
     exercise: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    recovery: BTreeMap<String, u8>,
     focus: u16,
 }
 
@@ -134,6 +136,7 @@ impl Actors {
             wounds: vec![],
             conditions: BTreeMap::new(),
             exercise: BTreeMap::new(),
+            recovery: BTreeMap::new(),
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -141,6 +144,16 @@ impl Actors {
         }
         ensure!(player.skills.len() <= 4096, "too many BN skills");
         for (id, skill) in &player.skills {
+            // savegame_json.cpp normalizes a missing or stale peak to the
+            // current level. Numeric legacy skills have no extra history.
+            if let Some(peak) = skill.get("highestlevel") {
+                let level = u8::deserialize(&skill["level"]).context("invalid BN skill level")?;
+                let peak = i32::deserialize(peak).context("invalid BN highest skill level")?;
+                if peak > i32::from(level) {
+                    ensure!(peak <= 10, "unsupported BN highest skill level");
+                    result.recovery.insert(id.clone(), peak as u8);
+                }
+            }
             if let Some(amount) = skill.get("exercise") {
                 let amount =
                     serde_json::from_value::<u32>(amount.clone()).context("invalid BN exercise")?;
@@ -256,6 +269,14 @@ impl Actors {
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
                 && (1..=400).contains(&self.focus)
+                && self.recovery.len() <= 4096
+                && self.recovery.iter().all(|(id, &peak)| {
+                    !id.trim().is_empty()
+                        && id.len() <= 128
+                        && !id.chars().any(char::is_control)
+                        && peak <= 10
+                        && profile.skills.get(id).copied().unwrap_or(0) < peak
+                })
                 && self.exercise.len() <= 4096
                 && self.exercise.iter().all(|(id, n)| {
                     let level = profile.skills.get(id).copied().unwrap_or(0);
@@ -318,6 +339,10 @@ impl Actors {
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;
         training.practice = self.exercise.clone();
+        training.recovery.clone_from(&self.recovery);
+        for id in self.recovery.keys() {
+            training.skills.entry(id.clone()).or_default();
+        }
         for (skill, points) in &self.exercise {
             training.skills.entry(skill.clone()).or_default();
             training.experience += u64::from(*points);
@@ -374,6 +399,10 @@ impl BnSave {
 
     pub fn includes_imported_effects(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.effects.is_some())
+    }
+
+    pub fn has_skill_recovery(&self) -> bool {
+        self.actors.as_ref().is_some_and(|a| !a.recovery.is_empty())
     }
 
     pub fn includes_actors(&self) -> bool {

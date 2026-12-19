@@ -177,6 +177,7 @@ impl World<'_> {
             .context("skill XP overflow")?;
         t.skills.insert(id.into(), level);
         t.practice.remove(id);
+        t.update_recovery(id);
         if id == "melee" {
             self.survivor.as_mut().expect("training survivor").melee = level;
         }

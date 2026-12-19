@@ -99,7 +99,7 @@ impl State {
                         }),
                     "lesson does not follow the report"
                 );
-                let end = replay.study_step(event, work)?;
+                let end = replay.study_step(event, work, initial_training)?;
                 ensure!(end <= now, "unfinished study interval");
                 let lesson = &replay.lessons.as_ref().expect("validated lesson")[&id];
                 work.check_student(lesson, training, &mut awards)?;

@@ -594,7 +594,7 @@ def doctor(world):
     submap(world)
 
 
-def saved_lesson(world, *, paused=False):
+def saved_lesson(world, *, paused=False, recovery=False):
     """Speech class and an unrelated active job, both with the same teacher."""
     lesson = dict(
         type="ACT_TRAIN",
@@ -603,16 +603,19 @@ def saved_lesson(world, *, paused=False):
         index=6,
         name="speech",
         moves_total=8500,
-        moves_left=21 if paused else 6681,
+        moves_left=21 if paused else 47 if recovery else 6681,
         values=[1],
     )
+    speech = dict(level=1, exercise=73)
+    if recovery:
+        speech["highestlevel"] = 2
     character(
         world / "test.sav",
         turn=43200,
         active_mission=2,
         active_missions=[2],
         focus_pool=31,
-        skills=dict(speech=dict(level=1, exercise=73)),
+        skills=dict(speech=speech),
         worn=[item("jacket_leather")],
         inv=[item("vacutainer"), item("usb_drive")],
         activity={"type": "ACT_NULL"} if paused else lesson,
@@ -1019,6 +1022,7 @@ def main():
         hunted(dest / "hunt")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
+        saved_lesson(dest / "recover_lesson", recovery=True)
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         farm_lesson(dest / "farm_lesson")

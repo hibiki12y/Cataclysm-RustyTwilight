@@ -59,7 +59,7 @@ impl World<'_> {
             initial_level < 10 && training.level(skill) == initial_level,
             "lesson skill level changed or at maximum"
         );
-        let earned = 100 * (u32::from(initial_level) + 1);
+        let earned = Training::lesson_award(initial_level, training.recovery_target(skill));
         training.experience = training
             .experience
             .checked_add(u64::from(earned))

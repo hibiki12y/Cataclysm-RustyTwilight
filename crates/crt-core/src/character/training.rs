@@ -13,6 +13,9 @@ use crate::{random::Random, Survivor};
 pub struct Training {
     pub skills: BTreeMap<String, u8>,
     pub practice: BTreeMap<String, u32>,
+    /// Original BN peak for skills that still earn the rust recovery bonus.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recovery: BTreeMap<String, u8>,
     pub experience: u64,
     pub focus: u16,
     pub morale: i16,
@@ -91,6 +94,7 @@ impl Training {
         let mut state = Self {
             skills: profile.skills.clone(),
             practice: BTreeMap::new(),
+            recovery: BTreeMap::new(),
             stats: profile.stats,
             traits: profile.traits.clone(),
             experience: 0,
@@ -110,6 +114,34 @@ impl Training {
 
     pub fn level(&self, id: &str) -> u8 {
         self.skills.get(id).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn recovery_target(&self, id: &str) -> u8 {
+        self.recovery.get(id).copied().unwrap_or(0)
+    }
+
+    // BN SkillLevel::train applies this after focus, trait penalties and
+    // the practice cap. Direct instruction bypasses focus but uses it too.
+    fn award(amount: u32, level: u8, peak: u8) -> u32 {
+        if level < peak {
+            amount.saturating_mul(2)
+        } else {
+            amount
+        }
+    }
+
+    pub(crate) fn lesson_award(level: u8, peak: u8) -> u32 {
+        Self::award(100 * (u32::from(level) + 1), level, peak)
+    }
+
+    pub(crate) fn update_recovery(&mut self, skill: &str) {
+        if self
+            .recovery
+            .get(skill)
+            .is_some_and(|&peak| self.level(skill) >= peak)
+        {
+            self.recovery.remove(skill);
+        }
     }
 
     pub fn required(&self, id: &str) -> u32 {
@@ -209,6 +241,7 @@ impl Training {
         if earned == 0 {
             return 0;
         }
+        let earned = Self::award(earned, level, self.recovery_target(skill));
         self.experience = self.experience.saturating_add(u64::from(earned));
         self.apply_exercise(skill, earned);
         let drain =
@@ -227,10 +260,24 @@ impl Training {
         if *progress >= needed {
             *rank += 1;
             *progress = 0;
+            self.update_recovery(skill);
         }
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
+        // Promotions are irreversible. A checkpoint cannot add a new bonus,
+        // change its target, or discard one before the original peak.
+        ensure!(
+            self.recovery.iter().all(|(id, &peak)| {
+                initial.recovery.get(id) == Some(&peak)
+                    && self.skills.contains_key(id)
+                    && self.level(id) < peak
+                    && peak <= 10
+            }) && initial.recovery.iter().all(|(id, &peak)| {
+                self.level(id) >= peak || self.recovery.get(id) == Some(&peak)
+            }),
+            "invalid skill recovery target"
+        );
         ensure!(
             self.stats == initial.stats
                 && self.traits == initial.traits

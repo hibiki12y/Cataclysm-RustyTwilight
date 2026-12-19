@@ -205,7 +205,7 @@ impl SkillLesson {
         self.remaining().div_ceil(rate) * MOVES_PER_TURN
     }
 
-    fn apply(&mut self, at: u64, work: Study) -> Result<()> {
+    fn apply(&mut self, at: u64, work: Study, peak: u8) -> Result<()> {
         let rate = Self::rate(work.speed, work.intelligence, work.melee);
         let limit = self.duration(rate).min(self.session_limit());
         let valid_level = match self.subject {
@@ -240,7 +240,7 @@ impl SkillLesson {
                     .context("invalid training time")?,
             );
             if !self.is_style() && work.level < 10 {
-                self.xp = 100 * (u32::from(work.level) + 1);
+                self.xp = Training::lesson_award(work.level, peak);
             }
         }
         Ok(())
@@ -290,7 +290,12 @@ impl EventState {
         Ok(())
     }
 
-    pub(super) fn study_step(&mut self, event: &Step, work: Study) -> Result<u64> {
+    pub(super) fn study_step(
+        &mut self,
+        event: &Step,
+        work: Study,
+        training: Option<&Training>,
+    ) -> Result<u64> {
         let lesson = self
             .lessons
             .as_mut()
@@ -304,7 +309,20 @@ impl EventState {
                 && event.pet_zone.is_none(),
             "invalid lesson owner"
         );
-        lesson.apply(event.at, work)?;
+        // Replay uses the original training state, even after promotion
+        // has removed this bonus from the student's live skill list.
+        let peak = if lesson.is_style() {
+            0
+        } else {
+            let student = training.context("skill lesson without training")?;
+            let skill = lesson.subject_id();
+            ensure!(
+                work.level >= student.level(skill),
+                "lesson below starting level"
+            );
+            student.recovery_target(skill)
+        };
+        lesson.apply(event.at, work, peak)?;
         if lesson.is_style() && lesson.finished_at.is_some() {
             ensure!(
                 self.taught_styles
@@ -508,7 +526,7 @@ impl World<'_> {
             .events
             .as_mut()
             .expect("lesson");
-        events.study_step(&step, work)?;
+        events.study_step(&step, work, self.training.as_ref())?;
         events.history.push(step);
         if self.pending_lesson(id).is_none() {
             match subject {
@@ -685,17 +703,17 @@ mod tests {
             after_report: false,
         };
         for period in 0..29 {
-            l.apply(100 + period * 6000, work).unwrap();
+            l.apply(100 + period * 6000, work, 0).unwrap();
             assert_eq!(l.finished_at, None);
         }
         work.interrupted = true;
-        l.apply(174100, work).unwrap();
+        l.apply(174100, work, 0).unwrap();
         assert_eq!((l.remaining(), l.finished_at, l.xp), (100, None, 0));
         work.elapsed = 100;
         work.interrupted = false;
-        l.apply(180100, work).unwrap();
+        l.apply(180100, work, 0).unwrap();
         assert_eq!((l.remaining(), l.finished_at, l.xp), (0, Some(180200), 0));
-        assert!(l.apply(180200, work).is_err());
+        assert!(l.apply(180200, work, 0).is_err());
     }
 
     /// Replay the 16 do_turn measurements from BN ACT_TRAIN with a
@@ -730,7 +748,7 @@ mod tests {
                     assert_eq!(l.xp, 0);
                     assert_eq!(l.finished_at, None);
                     work.elapsed = l.duration(rate).min(SESSION);
-                    l.apply(now, work).unwrap();
+                    l.apply(now, work, 0).unwrap();
                     work.after_report = false;
                     now += u64::from(work.elapsed);
                 }
@@ -738,7 +756,7 @@ mod tests {
                 assert_eq!(now, 100 + u64::from(seconds * MOVES_PER_TURN));
                 assert_eq!(l.finished_at, Some(now));
                 let paid = l.clone();
-                assert!(l.apply(now, work).is_err());
+                assert!(l.apply(now, work, 0).is_err());
                 assert_eq!(paid, l);
             }
         }
@@ -758,12 +776,12 @@ mod tests {
             interrupted: false,
             after_report: true,
         };
-        l.apply(100, work).unwrap();
+        l.apply(100, work, 0).unwrap();
         assert_eq!(l.remaining(), 2500);
         work.after_report = false;
         work.interrupted = true;
         work.elapsed = 2500;
-        l.apply(3100, work).unwrap();
+        l.apply(3100, work, 0).unwrap();
         assert_eq!((l.remaining(), l.xp, l.finished_at), (100, 0, None));
         work.interrupted = false;
         work.speed = 80;
@@ -772,7 +790,7 @@ mod tests {
         work.elapsed = MOVES_PER_TURN;
         assert_eq!(SkillLesson::rate(80, 12, 0), 83);
         assert_eq!(SkillLesson::rate(80, 12, 5), 101);
-        l.apply(5600, work).unwrap();
+        l.apply(5600, work, 0).unwrap();
         assert_eq!((l.remaining(), l.xp, l.finished_at), (0, 100, Some(5700)));
     }
 }

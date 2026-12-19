@@ -24,6 +24,7 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "recover_lesson": ('"z', ".", ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
@@ -501,6 +502,28 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "recover_lesson":
+        start = initial["training"]
+        end = continued["training"]
+        earned = continued["mission_lessons"]["1"]
+        if not (
+            start["skills"]["speech"] == 1
+            and start["practice"]["speech"] == 73
+            and start["recovery"] == {"speech": 2}
+            and initial["mission_lessons"]["1"]["worked"] == 8453
+            and initial["elapsed_moves"] == 0
+            and end["skills"]["speech"] == 2
+            and end["practice"]["speech"] == 0
+            and "recovery" not in end
+            and end["experience"] - start["experience"] == earned["xp"] == 400
+            and continued["elapsed_moves"] == earned["finished_at"] == 100
+            and start["focus"] == end["focus"] == 31
+            and continued["npcs"][0]["credit"] == 5000
+            and continued["npcs"][0]["quest"]["native_uid"] == 2
+        ):
+            raise RuntimeError(
+                "skill recovery changed the promotion or the original job"
+            )
     if name in ("active_lesson", "paused_lesson"):
         check_saved_lesson(initial, continued, paused=name == "paused_lesson")
     if name == "style_lesson":

@@ -2304,6 +2304,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 "experience": training.experience, "focus": training.focus,
                 "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
             });
+            if !training.recovery.is_empty() {
+                result["training"]["recovery"] = json!(training.recovery);
+            }
         }
         if game.world.senses_enabled() {
             let world = &game.world;

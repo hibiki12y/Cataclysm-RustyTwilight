@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.155.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.156.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2167,6 +2167,21 @@ cargo run --quiet --locked -- --load paused-v155.json --replay '.'
 
 [저장 검사](crt-core/tests/bn_world/native_training.rs)는 기존 연습치와 새 경험치를 별도 검증합니다. `bn_import.lesson`은 변환 시점의 값이고 `mission_lessons`는 현재 진행 상태입니다. **Z**는 기존 활동을 이어가므로 수강료를 다시 청구하지 않습니다. 원본에서 중단한 수업을 새 대화로 다시 신청하는 절차와 비용은 별도로 구분해야 합니다.
 
+## 이전 화술 레벨로 돌아가기
+
+`demo/recover_lesson`의 생존자는 한때 화술 2레벨이었고 지금은 1레벨에 연습치 73입니다. 마지막 한 턴을 남겨 두고 저장한 뒤 수업을 마쳐 보세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/recover_lesson/test.sav --seed 42 --replay '"z' --save recover-v156.json
+cargo run --quiet --locked -- --load recover-v156.json --replay '.'
+```
+
+화술 수업에서 400 경험치를 받아 2레벨로 복귀합니다. 레벨이 오르면 연습치가 0이 되고 `training.recovery`의 화술 항목이 사라집니다. 그 뒤의 수업에는 일반 경험치를 적용합니다.
+
+[기술 성장](crt-core/src/character/training.rs)은 원본의 `highestlevel`이 현재 레벨보다 높을 때만 회복 목표를 가져옵니다. 일반 연습은 집중 및 특성 보정 이후에, 교습은 종료할 때 지급량을 두 배로 계산합니다. 레벨을 직접 올리는 Lua 구매도 도달한 목표를 지웁니다.
+
+[회복 검사](crt-core/src/world/bn_save/nearby/lesson/tests/recovery.rs)에서 승급한 뒤에도 가져온 최고치로 이전 수업 지급량을 검증합니다. 지원하는 레벨 범위는 0부터 10입니다. 시간이 지나면서 기술이 떨어지는 규칙은 아직 적용하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2745,7 +2760,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.155.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.154.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.156.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.155.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

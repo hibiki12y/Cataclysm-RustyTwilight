@@ -168,3 +168,4 @@ fn native_lesson_validates_checkpoint_and_legacy_absence() {
     old["native_lesson"] = Value::Null;
     assert!(serde_json::from_value::<BnSave>(old).is_err());
 }
+mod recovery;
