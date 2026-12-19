@@ -178,8 +178,9 @@ pub enum CampaignRules {
     DavePermissionOffer,
     SpellTraining,
     BookSpellClasses,
-    #[default]
     NativeSpellStudy,
+    #[default]
+    NativeSpellPractice,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -16,6 +16,14 @@ pub struct Training {
     /// Original BN peak for skills that still earn the rust recovery bonus.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub recovery: BTreeMap<String, u8>,
+    /// BN's per-skill switch applies to practice, including spell study.
+    /// A teacher can still grant exercise directly via SkillLevel::train.
+    #[serde(
+        default,
+        deserialize_with = "Training::read_disabled",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub(crate) disabled_training: BTreeSet<String>,
     pub experience: u64,
     pub focus: u16,
     pub morale: i16,
@@ -95,6 +103,7 @@ impl Training {
             skills: profile.skills.clone(),
             practice: BTreeMap::new(),
             recovery: BTreeMap::new(),
+            disabled_training: BTreeSet::new(),
             stats: profile.stats,
             traits: profile.traits.clone(),
             experience: 0,
@@ -114,6 +123,23 @@ impl Training {
 
     pub fn level(&self, id: &str) -> u8 {
         self.skills.get(id).copied().unwrap_or_default()
+    }
+
+    /// Older saves omit the list. Reject duplicates instead of letting a
+    /// set silently merge two entries in a checkpoint.
+    pub(crate) fn read_disabled<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<BTreeSet<String>, D::Error> {
+        let ids = Vec::<String>::deserialize(input)?;
+        if !(1..=4096).contains(&ids.len()) || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            return Err(serde::de::Error::custom("invalid disabled skill list"));
+        }
+        Ok(ids.into_iter().collect())
+    }
+
+    /// The switch is independent of rank, focus and the current activity's cap.
+    pub fn is_training(&self, skill: &str) -> bool {
+        !self.disabled_training.contains(skill)
     }
 
     pub(crate) fn recovery_target(&self, id: &str) -> u8 {
@@ -202,7 +228,13 @@ impl Training {
     /// level-up, without carrying leftover exercise into the next level.
     pub fn gain(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
         let level = self.level(skill);
-        if level >= 10 || level > cap || amount == 0 || skill.is_empty() || skill.len() > 128 {
+        if level >= 10
+            || level > cap
+            || amount == 0
+            || skill.is_empty()
+            || skill.len() > 128
+            || !self.is_training(skill)
+        {
             return 0;
         }
         let scaled = u64::from(amount) * u64::from(self.effective_focus());
@@ -279,7 +311,8 @@ impl Training {
             "invalid skill recovery target"
         );
         ensure!(
-            self.stats == initial.stats
+            self.disabled_training == initial.disabled_training
+                && self.stats == initial.stats
                 && self.traits == initial.traits
                 && (1..=400).contains(&self.focus)
                 && (-200..=400).contains(&self.morale)

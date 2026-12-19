@@ -534,23 +534,26 @@ impl PowersMenu {
                 next.set_bionic(&implant.id, on)?;
                 report.units = u32::from(on);
             }
-            Books => match Self::lessons(&next)
-                .into_iter()
-                .nth(self.index)
-                .context("no lesson")?
-            {
-                BookLesson::Manual { book, spell } => {
-                    let name = spell.to_owned();
-                    let before = next.spell_progress(&name);
-                    report.complete = next.study_spell(book, &name)?;
-                    report.experience =
-                        before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
-                }
-                BookLesson::Resume(_) => {
+            Books => {
+                let (book, name) = match Self::lessons(&next)
+                    .into_iter()
+                    .nth(self.index)
+                    .context("no lesson")?
+                {
+                    BookLesson::Manual { book, spell } => (Some(book), spell.to_owned()),
+                    BookLesson::Resume(study) => (None, study.spell.to_owned()),
+                };
+                // BN already included XP from earlier turns in the saved spell.
+                let before = next.spell_progress(&name);
+                report.complete = if let Some(book) = book {
+                    next.study_spell(book, &name)?
+                } else {
                     command = "0me".into();
-                    report.complete = next.resume_spell_study()?;
-                }
-            },
+                    next.resume_spell_study()?
+                };
+                report.experience =
+                    before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
+            }
             Spells => {
                 let (spell, _) = Self::spells(&next)
                     .nth(self.index)
@@ -968,9 +971,22 @@ impl PowersMenu {
                     Some(BookLesson::Resume(study)) => {
                         menu["resume"] = json!(true);
                         menu["spell"] = json!(study.spell);
-                        menu["required"] = json!(study.required);
-                        menu["remaining_work"] = json!(study.remaining);
-                        menu["moves"] = json!(study.moves);
+                        if let Some(practice) = study.practice {
+                            menu["practice"] = json!(practice);
+                            menu["progress"] = json!(world.spell_progress(study.spell));
+                            menu["skill"] = json!(world
+                                .map()
+                                .catalog()
+                                .spell(study.spell)
+                                .and_then(|s| s.rules.as_ref())
+                                .map(|r| &r.skill));
+                        }
+                        // BN keeps resetting the work counter in this mode.
+                        if !study.practice.is_some_and(|p| p.until_level) {
+                            menu["required"] = json!(study.required);
+                            menu["remaining_work"] = json!(study.remaining);
+                            menu["moves"] = json!(study.moves);
+                        }
                         menu["can_read"] = json!(world.can_read_spellbook());
                     }
                     None => {}

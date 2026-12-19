@@ -635,6 +635,47 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
     classroom(world, student, lesson, paused=paused, private=reapply)
 
 
+def spell_drill(world, *, promotion=False, dark=False, disabled=False, capped=False):
+    """Spell XP is already in the BN book. Skill exercise is still due."""
+    xp, left, counts = 282, 100, [282, 0, 0, 1799, 190]
+    if promotion:
+        xp, left, counts = 4880, 1_000_000, [19, 0, 0, 214]
+    elif capped:
+        xp, left, counts = 173_968, 56, [381, 1, 0, 2168, 319]
+    elif dark:
+        xp, left, counts = 4531, 160_000, [31, 0, 0, 200]
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        turn=86_417 if dark else 43_200,
+        speed=83 if capped else 100,
+        focus_pool=100,
+        magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=xp)]),
+        skills=dict(
+            spellcraft=dict(
+                level=2 if capped else 0,
+                exercise=15 if capped else 0,
+                istraining=not disabled,
+            )
+        ),
+        activity=dict(
+            type="ACT_STUDY_SPELL",
+            actor=None,
+            index=-1,
+            position=-(2**31),
+            targets=[],
+            auto_resume=False,
+            name="magic_missile",
+            moves_total=10_100 if promotion else 180_000,
+            moves_left=left,
+            str_values=["gain_level" if promotion else "", "study"],
+            values=counts,
+        ),
+    )
+    overmap(world)
+    submap(world, terrain=[["t_floor" if dark else "t_grass", 144]])
+
+
 def spell_reading(world, *, lamp=None, implant=False):
     """Restore only the last tick of a non-suspendable spellbook activity."""
     night = bool(lamp or implant)
@@ -1113,6 +1154,11 @@ def main():
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         saved_lesson(dest / "reapply_lesson", reapply=True)
+        spell_drill(dest / "spell_timed")
+        spell_drill(dest / "spell_level", promotion=True)
+        spell_drill(dest / "spell_unlit", dark=True)
+        spell_drill(dest / "spell_capped", capped=True)
+        spell_drill(dest / "spell_disabled", promotion=True, disabled=True)
         spell_reading(dest / "spell_reading")
         spell_reading(dest / "spell_lamp", lamp="atomic_lamp")
         spell_reading(dest / "spell_dark", lamp="atomic_lamp_off")

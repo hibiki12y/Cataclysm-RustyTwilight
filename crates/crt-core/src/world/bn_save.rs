@@ -7,7 +7,7 @@ pub use modifiers::NativeModifier;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::{Boarding, Journal, MAX_AREAS};
-pub use nearby::{NativeLesson, NativeSpellStudy};
+pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy};
 mod progress;
 use super::World;
 use crate::{

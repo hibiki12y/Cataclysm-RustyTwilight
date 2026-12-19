@@ -8,7 +8,7 @@ mod effects;
 mod impact;
 mod progression;
 mod teaching;
-pub(super) use teaching::experience_for_level;
+pub(super) use teaching::{experience_for_level, experience_modifier};
 mod summons;
 mod targeting;
 mod terrain;
@@ -54,7 +54,10 @@ pub struct PendingSpellStudy<'a> {
     pub spell: &'a str,
     pub required: u32,
     pub remaining: u32,
+    /// Zero when the finish condition is a promotion, with no fixed time.
     pub moves: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub practice: Option<crate::NativeSpellPractice>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

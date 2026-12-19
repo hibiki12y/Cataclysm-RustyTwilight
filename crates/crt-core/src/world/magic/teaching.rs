@@ -9,6 +9,13 @@ pub(in crate::world) fn experience_for_level(level: u8) -> u32 {
     threshold(level)
 }
 
+/// Both private tuition and individual practice use BN's float arithmetic
+/// before rounding a fractional XP reward.
+pub(in crate::world) fn experience_modifier(intelligence: u8, difficulty: u8, skill: u8) -> f32 {
+    let int = (f32::from(intelligence) - 8.0) / 8.0;
+    (int + f32::from(difficulty) / 20.0 + f32::from(skill) / 10.0) / 5.0 + 1.0
+}
+
 impl Magic {
     pub(in crate::world) fn apply_taught_spells(
         &mut self,

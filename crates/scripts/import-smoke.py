@@ -33,6 +33,11 @@ CASES = {
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "reapply_lesson": ('"w', '."z."z.', ["--seed", "42"]),
+    "spell_timed": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_level": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_capped": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_unlit": ("0me", ".", ["--magical-nights", "--seed", "42"]),
+    "spell_disabled": ("0me", ".", ["--magical-nights", "--seed", "42"]),
     "spell_reading": ("0me", ".", ["--magical-nights", "--seed", "42"]),
     "spell_lamp": ("0me", ".", ["--magical-nights", "--seed", "42"]),
     "spell_dark": ("0me", ".", ["--magical-nights", "--seed", "42"]),
@@ -417,6 +422,76 @@ def check_saved_lesson(initial, continued, *, paused):
         raise RuntimeError("imported class, original exercise or active job changed")
 
 
+def check_spell_drill(name, initial, continued):
+    """An existing spell pays out exercise once without relearning the class."""
+    spell = "magic_missile"
+    skill = "spellcraft"
+    menu = initial["powers_menu"]
+    source = initial["bn_import"]["spell_study"]
+    course = source["practice"]
+    before = initial["powers"]["magic"]["progress"][spell]["xp"]
+    powers = continued["powers"]
+    magic = powers["magic"]
+    after = magic["progress"][spell]["xp"]
+    levels = name in ("spell_level", "spell_disabled")
+    dark = name == "spell_unlit"
+    capped = name == "spell_capped"
+    disabled = name == "spell_disabled"
+    training = continued["training"]
+    gained = after - before
+    starting = 15 if capped else 0
+    exercise = 0 if capped or disabled else course["earned"] + gained
+    if not (
+        initial["elapsed_moves"] == 0
+        and initial["training"]["experience"] == starting
+        and menu["resume"]
+        and menu["can_read"] == (not dark)
+        and menu["practice"] == course
+        and menu["progress"]["xp"] == before
+        and menu["skill"] == skill
+        and levels == course["until_level"]
+        and 0 <= gained <= 1
+        and powers["report"]["experience"] == gained
+        and powers["report"]["complete"] == (not dark)
+        and set(magic["known"]) == {spell}
+        and not magic.get("classes")
+        and training["experience"] == starting + exercise
+        and training["focus"] == (99 if exercise else 100)
+        and training.get("disabled_training", []) == ([skill] if disabled else [])
+    ):
+        raise RuntimeError(f"{name} changed a prior spell, exercise or class")
+    if levels:
+        if not (
+            before == 4880
+            and after == 4881
+            and course["earned"] == 19
+            and not {"moves", "required", "remaining_work"}.intersection(menu)
+            and 0 < continued["elapsed_moves"] < 1_000_000
+            and training["practice"].get(skill, 0) == exercise
+        ):
+            raise RuntimeError(f"{name} used the work sentinel as a fixed duration")
+    elif not (
+        continued["elapsed_moves"] == 100
+        and (
+            (
+                capped
+                and before == 173_968
+                and course["uncapped_xp"] == before
+                and training["skills"][skill] == 2
+                and training["practice"][skill] == 15
+            )
+            or (dark and before == after == 4531 and training["practice"][skill] == 31)
+            or (
+                name == "spell_timed"
+                and before == 282
+                and training["skills"][skill] == 1
+                and training["practice"][skill] == 0
+            )
+        )
+    ):
+        raise RuntimeError(f"{name} missed the final turn or changed saved XP")
+
+
 def check_spell_reading(name, initial, continued):
     """The whole original work is never charged again, even without a book."""
     menu = initial["powers_menu"]
@@ -627,6 +702,14 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name in (
+        "spell_timed",
+        "spell_level",
+        "spell_unlit",
+        "spell_capped",
+        "spell_disabled",
+    ):
+        check_spell_drill(name, initial, continued)
     if name in ("spell_reading", "spell_lamp", "spell_dark", "spell_implant"):
         check_spell_reading(name, initial, continued)
     if name in ("spell_lesson", "spell_practice", "spell_tuition"):

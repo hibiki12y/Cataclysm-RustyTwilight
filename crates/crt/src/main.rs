@@ -2322,6 +2322,14 @@ fn report(game: &Mission) -> serde_json::Value {
                 "experience": training.experience, "focus": training.focus,
                 "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
             });
+            let disabled = training
+                .skills
+                .keys()
+                .filter(|id| !training.is_training(id))
+                .collect::<Vec<_>>();
+            if !disabled.is_empty() {
+                result["training"]["disabled_training"] = json!(disabled);
+            }
             if !training.recovery.is_empty() {
                 result["training"]["recovery"] = json!(training.recovery);
             }

@@ -255,9 +255,11 @@ impl SpellTraining {
             );
             // BN's magic_train rolls the fraction once, on completion.
             // Keep the stream independent of menu visits and save boundaries.
-            let int = (f32::from(result.intelligence) - 8.0) / 8.0;
-            let modifier =
-                (int + f32::from(course.difficulty) / 20.0 + f32::from(skill) / 10.0) / 5.0 + 1.0;
+            let modifier = crate::world::magic::experience_modifier(
+                result.intelligence,
+                course.difficulty,
+                skill,
+            );
             let amount = modifier * f32::from(course.expert().context("invalid spell expertise")?);
             let mut rolls = Random(
                 self.seed ^ 0x7370_656c_6c78_7000 ^ finished.rotate_left(13) ^ u64::from(giver),

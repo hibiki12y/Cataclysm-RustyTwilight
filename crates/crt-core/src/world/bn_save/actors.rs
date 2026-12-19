@@ -119,6 +119,12 @@ pub(super) struct Actors {
     exercise: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     recovery: BTreeMap<String, u8>,
+    #[serde(
+        default,
+        deserialize_with = "crate::character::Training::read_disabled",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    disabled_training: BTreeSet<String>,
     focus: u16,
 }
 
@@ -137,6 +143,7 @@ impl Actors {
             conditions: BTreeMap::new(),
             exercise: BTreeMap::new(),
             recovery: BTreeMap::new(),
+            disabled_training: BTreeSet::new(),
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -144,6 +151,11 @@ impl Actors {
         }
         ensure!(player.skills.len() <= 4096, "too many BN skills");
         for (id, skill) in &player.skills {
+            if let Some(enabled) = skill.get("istraining") {
+                if !bool::deserialize(enabled).context("invalid BN skill training switch")? {
+                    result.disabled_training.insert(id.clone());
+                }
+            }
             // savegame_json.cpp normalizes a missing or stale peak to the
             // current level. Numeric legacy skills have no extra history.
             if let Some(peak) = skill.get("highestlevel") {
@@ -269,6 +281,9 @@ impl Actors {
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
                 && (1..=400).contains(&self.focus)
+                && self.disabled_training.iter().all(|id| {
+                    !id.trim().is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
+                })
                 && self.recovery.len() <= 4096
                 && self.recovery.iter().all(|(id, &peak)| {
                     !id.trim().is_empty()
@@ -340,7 +355,10 @@ impl Actors {
         training.focus = self.focus;
         training.practice = self.exercise.clone();
         training.recovery.clone_from(&self.recovery);
-        for id in self.recovery.keys() {
+        training
+            .disabled_training
+            .clone_from(&self.disabled_training);
+        for id in self.recovery.keys().chain(&self.disabled_training) {
             training.skills.entry(id.clone()).or_default();
         }
         for (skill, points) in &self.exercise {
@@ -399,6 +417,12 @@ impl BnSave {
 
     pub fn includes_imported_effects(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.effects.is_some())
+    }
+
+    pub fn has_disabled_training(&self) -> bool {
+        self.actors
+            .as_ref()
+            .is_some_and(|a| !a.disabled_training.is_empty())
     }
 
     pub fn has_skill_recovery(&self) -> bool {

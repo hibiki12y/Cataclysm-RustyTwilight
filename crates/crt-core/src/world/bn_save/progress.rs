@@ -64,6 +64,8 @@ pub(super) struct Progress {
     recipes: BTreeSet<String>,
 }
 
+pub(super) const CAPPED_SPELL_XP: &str = "Spell experience limited to the maximum level.";
+
 fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
@@ -92,7 +94,7 @@ fn read_spells(
         };
         let limit = experience_limit(spell);
         if lesson.xp > limit {
-            warnings.insert("Spell experience limited to the maximum level.".into());
+            warnings.insert(CAPPED_SPELL_XP.into());
         }
         spells.insert(lesson.id, lesson.xp.min(limit));
     }

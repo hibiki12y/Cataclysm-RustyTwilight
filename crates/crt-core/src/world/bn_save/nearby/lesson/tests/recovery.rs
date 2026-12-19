@@ -1,3 +1,4 @@
+mod disabled;
 use super::*;
 use crate::{community::NpcAction, Point};
 

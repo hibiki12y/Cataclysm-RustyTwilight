@@ -546,3 +546,10 @@
 - After expanding a mission site, replay all earlier routes that visit
   it, including a later job's destination. Recheck both ends of gates,
   the exact item number and the objectives after reopening.
+- For BN spell practice, keep the saved spell XP separate from the
+  session total. Compare a dark finish, an unrelated wait, a disabled
+  skill and an above-cap timed session. Rebuild the core and the CLI
+  from the same source tree when adding a new import query.
+- Compare exercise before and after loading a BN skill at its limit.
+  The opening experience already includes saved exercise. With a
+  disabled or capped skill, keep that total and the original focus.

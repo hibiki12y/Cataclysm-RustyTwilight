@@ -183,6 +183,7 @@ enum Revision {
     SpellTraining,
     BookSpellClasses,
     NativeSpellStudy,
+    NativeSpellPractice,
 }
 
 impl Revision {
@@ -344,6 +345,7 @@ impl Revision {
             "0.163.0" => Self::SpellTraining,
             "0.164.0" => Self::BookSpellClasses,
             "0.165.0" => Self::NativeSpellStudy,
+            "0.166.0" => Self::NativeSpellPractice,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -864,6 +866,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::SpellTraining => Revision::SpellTraining,
             CampaignRules::BookSpellClasses => Revision::BookSpellClasses,
             CampaignRules::NativeSpellStudy => Revision::NativeSpellStudy,
+            CampaignRules::NativeSpellPractice => Revision::NativeSpellPractice,
         };
         ensure!(
             introduced <= revision,

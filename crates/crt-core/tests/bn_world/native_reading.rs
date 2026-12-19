@@ -21,14 +21,14 @@ fn source(speed: u32, remaining: u32, turn: u32) -> BnSave {
     serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap()
 }
 
-fn configured(save: &BnSave) -> World<'static> {
+pub(super) fn configured(save: &BnSave) -> World<'static> {
     let mut world = start(save);
     world.enable_spellbook_classes().unwrap();
     world.enable_native_spell_study(save).unwrap();
     world
 }
 
-fn reopen(save: &BnSave, world: &World<'_>) -> World<'static> {
+pub(super) fn reopen(save: &BnSave, world: &World<'_>) -> World<'static> {
     let stored = bytes(world);
     let mut resumed = configured(save);
     resumed
@@ -55,6 +55,7 @@ fn native_reading_resolves_exact_and_partial_final_turns_without_a_book() {
                 spell: SUBJECT,
                 required: 360_000,
                 remaining,
+                practice: None,
                 moves: elapsed
             }
         );

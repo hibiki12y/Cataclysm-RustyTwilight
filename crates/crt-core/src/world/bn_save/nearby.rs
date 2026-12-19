@@ -10,7 +10,7 @@ mod study;
 pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
 pub use lesson::NativeLesson;
-pub use study::NativeSpellStudy;
+pub use study::{NativeSpellPractice, NativeSpellStudy};
 mod floors;
 mod travel;
 pub(in crate::world) use travel::MAX_AREAS;
@@ -441,6 +441,9 @@ impl BnSave {
             .take(LIMIT as u64 + 1)
             .read_to_string(&mut text)?;
         let mut save = Self::parse_source(&text, data, true)?;
+        // A surviving practice record can restore the player's excess XP.
+        // Keep the same warning from a clipped resident independent.
+        let clipped = save.warnings.take(super::progress::CAPPED_SPELL_XP);
         let body: Value =
             serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
         ensure!(
@@ -504,8 +507,11 @@ impl BnSave {
             preview.import_bn_save(&save)?;
             save.check_spell_lesson(&preview);
             if reading {
-                save.read_spell_study(current, &preview);
+                save.read_spell_study(&body["player"], &preview);
             }
+        }
+        if let Some(warning) = clipped.filter(|_| !save.retained_practice_xp(&body["player"])) {
+            save.warnings.insert(warning);
         }
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
         save.populate_nearby(&mut preview)?;

@@ -41,13 +41,14 @@ pub use world::{
     EffectSymptoms, EquipmentBlock, Exposure, FoodState, FoodStorage, FoodTemperature, Freshness,
     GridPower, GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit,
     GunModOdds, HitResult, HordeSighting, Infestation, Injuries, InjuryKind, Item, ItemInstance,
-    LiquidStack, Load, Monster, NativeLesson, NativeModifier, NativeSpellStudy, NeedDeath, Needs,
-    Outcome, PartHealth, PendingSpellStudy, Posture, PurificationPreview, RadiationProtection,
-    RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview,
-    SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor,
-    ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome,
-    Visibility, WaterPurification, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent,
-    WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    LiquidStack, Load, Monster, NativeLesson, NativeModifier, NativeSpellPractice,
+    NativeSpellStudy, NeedDeath, Needs, Outcome, PartHealth, PendingSpellStudy, Posture,
+    PurificationPreview, RadiationProtection, RadiationReading, RangedPreview, RangedReport,
+    RangedWeaponState, Scan, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus,
+    StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing, ThermalPart, TrapBlock,
+    TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility, WaterPurification, WeaponAttackUse,
+    WeaponCondition, WeaponWear, WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie,
+    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

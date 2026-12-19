@@ -8,6 +8,19 @@ use crate::{
 };
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
 
+fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
+    world
+        .map()
+        .catalog()
+        .spell(spell)
+        .and_then(|s| s.rules.as_ref())
+        .is_some_and(|rules| {
+            world
+                .training()
+                .is_some_and(|t| !t.is_training(&rules.skill))
+        })
+}
+
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
@@ -45,10 +58,17 @@ impl View {
         use PowersPage::*;
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(study) = game.world.pending_spell_study() {
-            let hint = tr(
-                "0 M E  시간이 흐르기 전 이어 읽기",
-                "0 M E  Resume before time passes",
-            );
+            let hint = if study.practice.is_some() {
+                tr(
+                    "0 M E  시간이 흐르기 전 연습 계속",
+                    "0 M E  Resume practice before time passes",
+                )
+            } else {
+                tr(
+                    "0 M E  시간이 흐르기 전 이어 읽기",
+                    "0 M E  Resume before time passes",
+                )
+            };
             return Some(fit_name(&format!("{hint}  {}", study.spell), width));
         }
         let r = game.campaign.as_ref()?.powers_report?;
@@ -1034,16 +1054,50 @@ impl View {
                     let (id, name) = match lesson {
                         BookLesson::Manual { book, spell } => (book, spell),
                         BookLesson::Resume(study) => {
-                            entries.push(format!("{}  {}", tr("이어 읽기", "Resume"), study.spell));
+                            let action = if study.practice.is_some() {
+                                tr("연습 계속", "Resume practice")
+                            } else {
+                                tr("이어 읽기", "Resume")
+                            };
+                            entries.push(format!("{action}  {}", study.spell));
                             if idx == menu.index {
-                                details.push(format!(
-                                    "{} {}/{}   {} {}s",
-                                    tr("남은 작업", "Work left"),
-                                    study.remaining,
-                                    study.required,
-                                    tr("예상", "Est."),
-                                    seconds(study.moves.into())
-                                ));
+                                if let Some(practice) = study.practice {
+                                    let progress =
+                                        w.spell_progress(study.spell).expect("known spell");
+                                    let next = progress
+                                        .next
+                                        .map_or_else(|| "MAX".to_owned(), |n| n.to_string());
+                                    let skill = if skill_practice_off(w, study.spell) {
+                                        tr("기술 연습 꺼짐", "Skill practice off").to_owned()
+                                    } else {
+                                        format!("{} {}", tr("기술", "Skill"), progress.skill)
+                                    };
+                                    details.push(format!(
+                                        "XP {}/{}  {skill}  {} +{} XP",
+                                        progress.xp,
+                                        next,
+                                        tr("이전", "Prior"),
+                                        practice.earned
+                                    ));
+                                }
+                                if study.practice.is_some_and(|p| p.until_level) {
+                                    details.push(
+                                        tr(
+                                            "다음 주문 레벨까지 연습",
+                                            "Practice until the next spell level",
+                                        )
+                                        .into(),
+                                    );
+                                } else {
+                                    details.push(format!(
+                                        "{} {}/{}   {} {}s",
+                                        tr("남은 작업", "Work left"),
+                                        study.remaining,
+                                        study.required,
+                                        tr("예상", "Est."),
+                                        seconds(study.moves.into())
+                                    ));
+                                }
                                 details.push(
                                     tr(
                                         "다른 행동으로 시간이 흐르면 취소됩니다.",

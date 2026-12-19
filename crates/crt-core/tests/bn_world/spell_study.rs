@@ -61,6 +61,7 @@ fn reading_preserves_native_counters_and_original_cost() {
         let expected = NativeSpellStudy {
             spell: "magic_missile".into(),
             required: 360_000,
+            practice: None,
             remaining,
             turns,
         };
@@ -229,3 +230,6 @@ fn reading_rechecks_the_catalog_when_reopening_a_checkpoint() {
         assert!(world.pending_spell_study().is_none());
     }
 }
+
+#[path = "spell_practice.rs"]
+mod spell_practice;

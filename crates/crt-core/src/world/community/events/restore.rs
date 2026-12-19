@@ -78,6 +78,7 @@ impl State {
                 }
             }
         }
+        replay.check_practice_exercise(data, initial_training, training, &mut awards)?;
         let mut readings = saved.readings(data, initial_training);
         for (index, event) in saved.history.iter().enumerate() {
             readings.before(&mut replay, &mut last, event.at)?;

@@ -1,5 +1,6 @@
 //! BN's ACT_STUDY_SPELL identifies the spell, not an inventory item.
 //! It cannot be paused. Actions taking no time can precede resumption.
+mod practice;
 use super::{EventState, SpellTraining, World};
 use crate::{BnSave, Catalog, NativeSpellStudy, PendingSpellStudy, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -22,6 +23,14 @@ pub(super) struct NativeReading {
     /// Empty until the spell has actually been learned. A cancelled read
     /// expires as soon as time has advanced, regardless of the cause.
     completed: Vec<Pace>,
+    /// A known spell earns XP on each successful tick, including ticks
+    /// before a later interruption. It never grants another class.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    practice: Option<practice::Record>,
 }
 
 impl NativeReading {
@@ -56,14 +65,16 @@ impl SpellTraining {
         now: u64,
         xp: &std::collections::BTreeMap<String, u32>,
     ) -> Result<()> {
-        if let Some(reading) = self
-            .books
-            .as_ref()
-            .and_then(|b| b.native.as_ref())
-            .filter(|r| !r.completed.is_empty())
-        {
+        if let Some(reading) = self.books.as_ref().and_then(|b| b.native.as_ref()) {
             let id = &reading.source.spell;
-            if reading.duration(&reading.completed)? == now {
+            let end = if let Some(record) = &reading.practice {
+                record.elapsed
+            } else if !reading.completed.is_empty() {
+                reading.duration(&reading.completed)?
+            } else {
+                return Ok(());
+            };
+            if end == now {
                 ensure!(
                     xp.get(id) == self.minimum.get(id),
                     "changed initial study XP"
@@ -82,7 +93,11 @@ impl SpellTraining {
         let end = reading.duration(work)?;
         let id = reading.source.spell.clone();
         ensure!(
-            end <= until && reading.completed.is_empty() && !self.minimum.contains_key(&id),
+            reading.source.practice.is_none()
+                && reading.practice.is_none()
+                && end <= until
+                && reading.completed.is_empty()
+                && !self.minimum.contains_key(&id),
             "overlapping or repeated spell study"
         );
         let spell = data.spell(&id).context("unknown imported spell")?;
@@ -107,21 +122,28 @@ impl EventState {
             .as_ref()
             .and_then(|s| s.books.as_ref())
             .and_then(|b| b.native.as_ref())
-            .filter(|r| !r.completed.is_empty())
         else {
             return Ok(None);
         };
-        let end = replay
+        let training = replay
             .spell_training
             .as_mut()
-            .context("missing spell training")?
-            .finish_native_reading(data, &reading.completed, now)?;
+            .context("missing spell training")?;
+        let end = if let Some(record) = &reading.practice {
+            ensure!(reading.completed.is_empty(), "conflicting reading modes");
+            training.replay_practice(data, record, now)?;
+            record.elapsed
+        } else if !reading.completed.is_empty() {
+            training.finish_native_reading(data, &reading.completed, now)?
+        } else {
+            return Ok(None);
+        };
         Ok(Some(end - 1))
     }
 }
 
 impl World<'_> {
-    /// Set up an active first reading after importing the survivor's spells
+    /// Set up an active reading after importing the survivor's spells
     /// and class history. No original world file is needed after this step.
     pub fn enable_native_spell_study(&mut self, save: &BnSave) -> Result<()> {
         let Some(source) = save.spell_study() else {
@@ -132,18 +154,25 @@ impl World<'_> {
             "invalid spell study start"
         );
         source.check(self)?;
-        let books = self
+        let training = self
             .community
             .as_mut()
             .and_then(|c| c.state.events.as_mut())
             .and_then(|e| e.spell_training.as_mut())
-            .and_then(|s| s.books.as_mut())
-            .context("missing spellbook rules")?;
+            .context("missing spell training")?;
+        let books = training.books.as_mut().context("missing spellbook rules")?;
         ensure!(books.native.is_none(), "duplicate imported spell study");
         books.native = Some(NativeReading {
             source: source.clone(),
             completed: Vec::new(),
+            practice: None,
         });
+        // BN continues timed study after reaching the spell's cap. Only
+        // that active session can substantiate XP above the imported cap.
+        if let Some(raw) = source.practice.and_then(|p| p.uncapped_xp) {
+            training.minimum.insert(source.spell.clone(), raw);
+            self.finish_spell_lesson()?;
+        }
         Ok(())
     }
 
@@ -158,10 +187,15 @@ impl World<'_> {
             spell: &source.spell,
             required: source.required,
             remaining: source.remaining,
-            moves: source
-                .remaining
-                .div_ceil(self.speed())
-                .saturating_mul(MOVES_PER_TURN),
+            practice: source.practice,
+            moves: if source.practice.is_some_and(|p| p.until_level) {
+                0
+            } else {
+                source
+                    .remaining
+                    .div_ceil(self.speed())
+                    .saturating_mul(MOVES_PER_TURN)
+            },
         })
     }
 
@@ -172,6 +206,9 @@ impl World<'_> {
         let study = self
             .pending_spell_study()
             .context("no active spell study")?;
+        if study.practice.is_some() {
+            return self.resume_spell_practice();
+        }
         ensure!(
             self.can_study_spell(study.spell),
             "spell no longer available"

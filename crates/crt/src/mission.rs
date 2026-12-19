@@ -241,8 +241,14 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
-                        && (save.spell_study().is_none()
-                            || self.campaign_rules >= CampaignRules::NativeSpellStudy)
+                        && save.spell_study().map_or(true, |study| {
+                            self.campaign_rules
+                                >= if study.practice.is_some() {
+                                    CampaignRules::NativeSpellPractice
+                                } else {
+                                    CampaignRules::NativeSpellStudy
+                                }
+                        })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
                         && save.includes_native_mission_world()
@@ -290,6 +296,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && (save.base_speed().is_none()
                         || self.campaign_rules >= CampaignRules::NativeSpeed)
+                    && (!save.has_disabled_training()
+                        || self.campaign_rules >= CampaignRules::NativeSpellPractice)
                     && (!save.has_skill_recovery()
                         || self.campaign_rules >= CampaignRules::SkillRecovery)
                     && save.includes_actors()
