@@ -268,6 +268,9 @@
 - Place a deployable beside the survivor in test maps. The carried or
   adjacent source item and the deployment square are different locations.
   Confirm a basement destination after crossing the generated staircase.
+- Exercise wiring and trap installation in the same homestead menu. Keep
+  the water extinguishing hint visible in both languages. Test floor
+  hazards with both loose tools and ground radiation in the import helper.
 - Distinguish an imported tool without a charge count from a newly
   spawned tool. Verify that an empty reader rejects the scan and that a
   charged one pays ten units per book just once across a restart.

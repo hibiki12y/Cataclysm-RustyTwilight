@@ -380,7 +380,7 @@ impl<'a> World<'a> {
             "invalid shell position"
         );
         next.restore_environment(s.environment.as_ref())?;
-        next.restore_traps(s.traps.as_ref())?;
+        next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
         ensure!(

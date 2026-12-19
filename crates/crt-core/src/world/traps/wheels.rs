@@ -192,10 +192,15 @@ impl<'a> World<'a> {
         let area = &saved.areas[&hit.zone];
         let key = index(map, hit.position);
         let original = cell.terrain.trap.as_deref().or_else(|| {
-            map.initial_traps()
+            area.installed
                 .iter()
-                .find(|t| t.position == hit.position)
-                .map(|t| t.id)
+                .find_map(|entry| entry.original(map, hit.position))
+                .or_else(|| {
+                    map.initial_traps()
+                        .iter()
+                        .find(|t| t.position == hit.position)
+                        .map(|t| t.id)
+                })
         });
         let matches = |id: &str| {
             let Some(trap) = map.catalog().trap(id) else {

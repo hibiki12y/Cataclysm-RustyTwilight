@@ -226,7 +226,17 @@ impl MissionState {
             };
             ensure!(
                 game.world.settlement_enabled()
-                    && (if report.input == HomesteadInput::Disarm {
+                    && (if report.input == HomesteadInput::Deploy {
+                        if report.completed {
+                            game.world.confirms_deployment(report.target, report.moves)
+                        } else {
+                            game.world.trap_event().is_some_and(|e| {
+                                e.position == report.target
+                                    && e.monster.is_none()
+                                    && e.outcome == crt_core::TrapOutcome::Triggered
+                            })
+                        }
+                    } else if report.input == HomesteadInput::Disarm {
                         use crt_core::TrapOutcome::{Disarmed, Failed, Misfire};
                         game.world.trap_event().is_some_and(|e| {
                             e.position == report.target

@@ -244,6 +244,9 @@ impl Language {
                 if world.traps_enabled() {
                     actions.push(('y', tr("함정 해체", "Disarm trap")));
                 }
+                if world.trap_deployment_enabled() {
+                    actions.push(('o', tr("함정 설치", "Set trap")));
+                }
                 actions
             }
             Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],

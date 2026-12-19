@@ -5,6 +5,35 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// BN place_trap_actor loads a separate cost and reward for each placement mode.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct TrapSetup {
+    pub trap: String,
+    #[serde(default = "setup_moves")]
+    pub moves: u32,
+    #[serde(default)]
+    pub practice: u32,
+}
+
+fn setup_moves() -> u32 {
+    100
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct TrapTool {
+    #[serde(flatten)]
+    pub surface: TrapSetup,
+    pub bury: Option<TrapSetup>,
+    #[serde(default)]
+    pub allow_underwater: bool,
+    #[serde(default)]
+    pub allow_under_player: bool,
+    #[serde(default)]
+    pub needs_solid_neighbor: bool,
+    pub needs_neighbor_terrain: Option<String>,
+    pub outer_layer_trap: Option<String>,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Trap {
     pub id: String,

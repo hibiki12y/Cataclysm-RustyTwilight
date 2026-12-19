@@ -513,3 +513,33 @@ fn a_seam_blast_hits_the_triggering_mount_at_the_instant_of_contact() {
         .unwrap();
     assert_eq!(save(&initial), save(&w));
 }
+
+/// A tool deployed beside a real bicycle must use the ordinary wheel path.
+/// Restore the first shot with the original setup and the second barrel intact.
+#[test]
+fn deployment_shotgun_becomes_a_wheel_hazard_and_survives_reload() {
+    let mut w = plain(32, p(11, 9), &[]);
+    // Seed 8 fires the 70% shot on the first contact.
+    enable(&mut w, 8, true);
+    let data = &source().0;
+    w.enable_trap_deployment(data.recipe_catalog().unwrap())
+        .unwrap();
+    w.spawn_vehicle("bicycle", p(10, 10), East, 0).unwrap();
+    let id = w
+        .give_starting_item(data.item_kind("shotgun_trap").unwrap())
+        .unwrap();
+    let initial = w.clone();
+    let pos = p(12, 10);
+    assert!(w.deploy_trap(p(11, 10), id, false).is_err());
+    assert_eq!(save(&w), save(&initial));
+    assert_eq!(w.deploy_trap(pos, id, false).unwrap(), Some(pos));
+    let mut w = reload(initial.clone(), &w);
+    start(&mut w);
+    assert_eq!(drive(&mut w, 1), 1);
+    let w = reload(initial, &w);
+    let hit = w.wheel_hit().unwrap();
+    assert_eq!(hit.position, pos);
+    assert_eq!(hit.identified.as_deref(), Some("tr_shotgun_2"));
+    assert_eq!(w.known_trap(pos).unwrap().id, "tr_shotgun_2_1");
+    assert!(w.instance(id).is_none());
+}

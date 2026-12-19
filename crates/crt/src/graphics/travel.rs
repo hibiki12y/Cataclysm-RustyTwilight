@@ -106,6 +106,9 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Comm
     }
     if items {
         if world.can_disarm_trap(pos) {
+            if pos == world.player() {
+                return Some(Command::Inspect('|', u64::from('5')));
+            }
             let dir = Direction::ALL
                 .into_iter()
                 .find(|d| world.player().neighbor(*d) == Some(pos))?;
@@ -153,8 +156,8 @@ pub(super) fn inspect(game: &mut Session, key: char, index: u64) -> anyhow::Resu
     game.key(key)?;
     if key == '|' {
         let dir = u8::try_from(index)?;
-        game.key(char::from(dir))?;
         game.key('y')?;
+        game.key(char::from(dir))?;
     } else if key == ',' {
         for ch in index.to_string().chars() {
             game.key(ch)?;

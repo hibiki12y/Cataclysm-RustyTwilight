@@ -593,6 +593,11 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::VehicleHazards {
                     game.world.enable_vehicle_hazards(seed)?;
                 }
+                if self.campaign_rules >= CampaignRules::TrapDeployment {
+                    game.world.enable_trap_deployment(
+                        game.recipes().context("missing trap tool data")?,
+                    )?;
+                }
             }
             return Ok(game);
         }

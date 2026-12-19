@@ -71,7 +71,7 @@ pub(in crate::world) struct Ids {
 }
 
 impl Ids {
-    fn reserve(&mut self, first: u64, count: u16, last: u64) -> Result<()> {
+    pub(in crate::world) fn reserve(&mut self, first: u64, count: u16, last: u64) -> Result<()> {
         ensure!(first > 0 && count > 0, "empty item range");
         let end = first
             .checked_add(u64::from(count) - 1)

@@ -57,7 +57,7 @@ pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackProfile};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
-pub use traps::{Trap, TrapDrop, VehicleTrap, WheelDrop};
+pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
 
@@ -182,6 +182,9 @@ pub struct Definition {
     /// Bound by the opt-in trap rules, outside the legacy terrain checksum.
     #[serde(skip)]
     pub trap: Option<String>,
+    /// ter_t::is_diggable tests digging_results.result_ter.
+    #[serde(skip)]
+    pub diggable: bool,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -576,6 +579,7 @@ struct Source {
     symbol: Option<String>,
     roof: Option<String>,
     trap: Option<String>,
+    digging_results: Option<serde_json::Value>,
     light_emitted: Option<u16>,
     #[serde(flatten)]
     site: settlement::Source,
@@ -938,6 +942,7 @@ struct Fields {
     symbol: Option<String>,
     roof: Option<String>,
     trap: Option<String>,
+    diggable: bool,
     light_emitted: u16,
     site: SiteRules,
     cost: Option<i16>,
@@ -960,6 +965,9 @@ impl Fields {
         };
         self.cost = cost.or(self.cost);
         self.site.apply(&source.site);
+        if let Some(dig) = &source.digging_results {
+            self.diggable = dig["result_ter"].as_str().is_some_and(|id| id != "t_null");
+        }
         if let Some(id) = &source.trap {
             self.trap = (id != "tr_null").then(|| id.clone());
         }
@@ -1017,6 +1025,7 @@ impl Fields {
             flags: self.flags,
             roof: self.roof,
             trap: self.trap,
+            diggable: self.diggable,
             light_emitted: self.light_emitted,
             site: self.site,
             open: self.open,

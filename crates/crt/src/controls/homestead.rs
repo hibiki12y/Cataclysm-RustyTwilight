@@ -29,6 +29,7 @@ pub enum HomesteadInput {
     Fence,
     Descend,
     Disarm,
+    Deploy,
 }
 
 impl HomesteadInput {
@@ -38,6 +39,7 @@ impl HomesteadInput {
             Self::Wire => game.world.has_native_networks(),
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
+            Self::Deploy => game.world.trap_deployment_enabled(),
             _ => true,
         }
     }
@@ -61,6 +63,7 @@ impl HomesteadInput {
             Self::Fence => 'u',
             Self::Descend => 'n',
             Self::Disarm => 'y',
+            Self::Deploy => 'o',
         }
     }
 }
@@ -81,6 +84,8 @@ pub struct HomesteadReport {
 pub struct HomesteadMenu {
     pub input: HomesteadInput,
     pub target: Direction,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub underfoot: bool,
     pub destination: Option<Direction>,
     pub filter: String,
     pub editing: bool,
@@ -96,6 +101,7 @@ impl Default for HomesteadMenu {
         Self {
             input: HomesteadInput::Inspect,
             target: Direction::North,
+            underfoot: false,
             destination: None,
             filter: String::new(),
             editing: false,
@@ -116,7 +122,7 @@ fn neighbor(game: &Mission, direction: Direction) -> Option<Point> {
 
 impl HomesteadMenu {
     pub fn square(&self, game: &Mission) -> Option<Point> {
-        if self.input == HomesteadInput::Wire {
+        if self.input == HomesteadInput::Wire || self.underfoot {
             Some(game.world.player())
         } else {
             neighbor(game, self.target)
@@ -183,12 +189,18 @@ impl HomesteadMenu {
             .collect()
     }
 
+    pub fn deployments<'a>(&self, game: &Mission<'a>) -> Vec<crt_core::TrapChoice<'a>> {
+        self.square(game)
+            .map_or_else(Vec::new, |p| game.world.trap_choices(p))
+    }
+
     fn row_count(&self, game: &Mission) -> usize {
         match self.input {
             HomesteadInput::Build => self.plans(game).len(),
             HomesteadInput::Wire => 6,
             HomesteadInput::Sow => self.seeds(game).len(),
             HomesteadInput::Fill => self.vessels(game).len(),
+            HomesteadInput::Deploy => self.deployments(game).len(),
             _ => 0,
         }
     }
@@ -219,7 +231,10 @@ impl HomesteadMenu {
             || game.phase.finished()
             || game.recipes().is_none()
             || game.training().is_none()
-            || self.square(game).is_none()
+            || neighbor(game, self.target).is_none()
+            || self.underfoot
+                && (!game.world.trap_deployment_enabled()
+                    || !matches!(self.input, HomesteadInput::Deploy | HomesteadInput::Disarm))
             || (self.destination.is_some()
                 && (self.input != HomesteadInput::Move || self.destination_square(game).is_none()))
             || (self.input != HomesteadInput::Build && (self.editing || !self.filter.is_empty()))
@@ -250,6 +265,9 @@ impl HomesteadMenu {
 
     fn command(&self, game: &Mission) -> Result<String> {
         let mut key = format!("|{}{}", step_key(self.target), self.input.key());
+        if self.underfoot {
+            key.push('5');
+        }
         match self.input {
             HomesteadInput::Build => {
                 let plan = *self
@@ -266,9 +284,10 @@ impl HomesteadMenu {
                     + 1;
                 key.push_str(&format!("*{number}"));
             }
-            HomesteadInput::Sow | HomesteadInput::Fill | HomesteadInput::Wire => {
-                key.push_str(&format!("*{}", self.index + 1))
-            }
+            HomesteadInput::Sow
+            | HomesteadInput::Fill
+            | HomesteadInput::Wire
+            | HomesteadInput::Deploy => key.push_str(&format!("*{}", self.index + 1)),
             HomesteadInput::Move => {
                 key.push(step_key(self.destination.context("choose a destination")?))
             }
@@ -295,7 +314,7 @@ impl Mission<'_> {
 
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
         use HomesteadInput::*;
-        let target = menu.square(self).context("invalid work site")?;
+        let mut target = menu.square(self).context("invalid work site")?;
         let destination = menu.destination_square(self);
         let training = self.training().context("missing skills")?;
         // Work can spend materials and time before its last fallible step.
@@ -375,6 +394,19 @@ impl Mission<'_> {
             }
             Fence => next.climb_fence(target)?,
             Disarm => next.disarm_trap(target)? == crt_core::TrapOutcome::Disarmed,
+            Deploy => {
+                let row = *menu
+                    .deployments(self)
+                    .get(menu.index)
+                    .context("no carried trap tool")?;
+                if let Some(center) = next.deploy_trap(target, row.instance, row.buried)? {
+                    target = center;
+                    true
+                } else {
+                    target = next.trap_event().context("missing trap contact")?.position;
+                    false
+                }
+            }
             Descend => {
                 let building = self
                     .campaign
@@ -462,6 +494,11 @@ impl Session<'_> {
                 let plans = menu.plans(game);
                 details["matches"] = json!(plans.len());
                 details["plan"] = json!(plans.get(menu.index).map(|p| &p.id));
+            }
+            HomesteadInput::Deploy => {
+                let rows = menu.deployments(game);
+                details["matches"] = json!(rows.len());
+                details["deployment"] = json!(rows.get(menu.index));
             }
             HomesteadInput::Fill => {
                 let vessels = menu.vessels(game);
@@ -574,6 +611,12 @@ impl Session<'_> {
                 menu.index = n - 1;
                 menu.number = Some(n);
             }
+            '5' if matches!(menu.input, Deploy | Disarm)
+                && self.mission.world.trap_deployment_enabled() =>
+            {
+                menu.select(menu.input);
+                menu.underfoot = true;
+            }
             '1'..='9' => {
                 let direction = direction_for_key(key).context("select a neighboring direction")?;
                 ensure!(
@@ -583,8 +626,8 @@ impl Session<'_> {
                 if menu.input == Move {
                     menu.destination = Some(direction);
                 } else {
-                    if menu.input == Fill {
-                        menu.select(Fill);
+                    if matches!(menu.input, Fill | Deploy | Disarm) {
+                        menu.select(menu.input);
                     }
                     menu.target = direction;
                 }
@@ -617,7 +660,7 @@ impl Session<'_> {
             _ => {
                 let input = [
                     Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
-                    Card, Gate, Fence, Descend, Disarm, Wire,
+                    Card, Gate, Fence, Descend, Disarm, Wire, Deploy,
                 ]
                 .into_iter()
                 .find(|input| input.key() == key && input.available(&self.mission))

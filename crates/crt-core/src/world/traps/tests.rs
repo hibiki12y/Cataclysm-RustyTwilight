@@ -501,3 +501,5 @@ fn full_ground_stack_rolls_back_every_part_of_disarming() {
     assert_eq!(saved(&w), before);
     assert!(w.can_disarm_trap(EAST));
 }
+
+mod deployment;

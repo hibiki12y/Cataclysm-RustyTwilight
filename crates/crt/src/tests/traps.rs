@@ -27,6 +27,20 @@ pub(crate) fn imported(id: &str, seed: u64) -> Session<'static> {
 }
 
 pub(crate) fn imported_hazards(trap: Option<&str>, ground: u32, seed: u64) -> Session<'static> {
+    fixture(trap, ground, seed, "t_floor", &[])
+}
+
+fn with_tools(id: &str, seed: u64, ground: &str, tools: &[&str]) -> Session<'static> {
+    fixture((!id.is_empty()).then_some(id), 0, seed, ground, tools)
+}
+
+fn fixture(
+    trap: Option<&str>,
+    radiation: u32,
+    seed: u64,
+    ground: &str,
+    tools: &[&str],
+) -> Session<'static> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!(
@@ -36,9 +50,16 @@ pub(crate) fn imported_hazards(trap: Option<&str>, ground: u32, seed: u64) -> Se
     ));
     fs::create_dir(&root).unwrap();
     fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
-    let character = json!({"turn":123,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+    let mut character = json!({"turn":123,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+    if !tools.is_empty() {
+        character["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        character["player"]["inv"] = json!(tools
+            .iter()
+            .map(|name| json!({"typeid":name}))
+            .collect::<Vec<_>>());
+    }
     let traps: Vec<_> = trap.into_iter().map(|id| json!([6, 5, id])).collect();
-    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],"traps":traps,"radiation":[0,66,ground,1,0,77]}]);
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[[ground,144]],"traps":traps,"radiation":[0,66,radiation,1,0,77]}]);
     let path = root.join("test.sav");
     fs::write(&path, format!("# version 30\n{character}")).unwrap();
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -187,4 +208,156 @@ fn older_campaign_rules_omit_new_trap_state_and_input() {
         .any(|(key, _)| *key == 'y'));
     assert!(game.key('y').is_err());
     assert_eq!(resumed(&game).mode, Mode::Homestead);
+}
+
+/// Browse two physical tools, cancel, then restore a numbered selection.
+/// Confirmation must spend just the second board and grant practice once.
+#[test]
+fn trap_deployment_menu_cancel_resume_confirm_and_recover() {
+    let mut game = with_tools("", 8, "t_floor", &["board_trap", "board_trap"]);
+    let start = crate::report(&game.mission);
+    game.replay("|6oj").unwrap();
+    assert_eq!(game.homestead_info()["matches"], 2);
+    assert_eq!(game.homestead_info()["deployment"]["moves"], 150);
+    assert_eq!(game.homestead_info()["deployment"]["practice"], 2);
+    assert!(Language::En.actions(&game).1.contains(&('o', "Set trap")));
+    check_screen(
+        &game,
+        &[
+            ("함정 설치", "Set trap"),
+            ("못 박힌 판자", "spiked board"),
+            ("함정 연습 +2", "Practice +2"),
+        ],
+    );
+    game.key('|').unwrap();
+    assert_eq!(crate::report(&game.mission), start);
+    assert_eq!(game.commands(), "");
+    game.replay("|6o*2").unwrap();
+    let selected = game.homestead_info()["deployment"]["instance"]
+        .as_u64()
+        .unwrap();
+    let mut game = resumed(&game);
+    assert_eq!(game.homestead_info()["deployment"]["instance"], selected);
+    game.key('.').unwrap();
+    assert_eq!(game.commands(), "|6o*2.");
+    assert!(game.mission.world.instance(selected).is_none());
+    assert_eq!(game.mission.world.training().unwrap().practice["traps"], 2);
+    let report = *game.mission.homestead_report().unwrap();
+    assert!(report.completed);
+    assert_eq!(report.moves, 150);
+    let mut game = resumed(&game);
+    game.replay("|6o").unwrap();
+    assert_eq!(game.homestead_info()["matches"], 1);
+    assert_eq!(game.homestead_info()["deployment"]["blocked"], "occupied");
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), 150);
+    game.replay("y.").unwrap();
+    let game = resumed(&game);
+    assert_eq!(game.mission.world.trap_event().unwrap().recovered, 1);
+    assert_eq!(
+        game.mission
+            .world
+            .item_id(game.mission.world.item_at(report.target).unwrap()),
+        "board_trap"
+    );
+}
+
+/// A shovel makes burial a separate deterministic row. Changing direction
+/// or selecting the survivor must invalidate an old row before confirmation.
+#[test]
+fn trap_deployment_burial_rows_use_the_selected_site() {
+    let mut game = with_tools("", 42, "t_dirt", &["beartrap", "shovel"]);
+    game.replay("|6oj").unwrap();
+    let selected = game.homestead_info();
+    assert_eq!(selected["matches"], 2);
+    assert_eq!(selected["deployment"]["buried"], true);
+    assert_eq!(selected["deployment"]["trap"], "tr_beartrap_buried");
+    check_screen(
+        &game,
+        &[("매설", "Buried"), ("묻힌 곰덫", "buried bear trap")],
+    );
+    game.key('5').unwrap();
+    assert_eq!(game.homestead.index, 0);
+    assert_eq!(game.homestead_info()["deployment"]["blocked"], "underfoot");
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.replay("6j.").unwrap();
+    let game = resumed(&game);
+    assert_eq!(game.commands(), "|6o*2.");
+    assert_eq!(game.mission.world.elapsed_moves(), 275);
+    let pos = game.mission.homestead_report().unwrap().target;
+    assert_eq!(
+        game.mission.world.known_trap(pos).unwrap().id,
+        "tr_beartrap_buried"
+    );
+}
+
+/// A benign object can be placed and recovered at the survivor's feet.
+/// Preserve both pending self-targets and the canonical command on reload.
+#[test]
+fn trap_deployment_self_target_round_trips() {
+    let mut game = with_tools("", 8, "t_floor", &["rollmat"]);
+    game.replay("|6o5").unwrap();
+    let mut game = resumed(&game);
+    let pos = game.mission.world.player();
+    assert_eq!(game.homestead.square(&game.mission), Some(pos));
+    game.replay(".|6y5").unwrap();
+    check_screen(&game, &[("함정 해체", "Disarm trap"), ("깔개", "roll mat")]);
+    let mut game = resumed(&game);
+    game.key('.').unwrap();
+    assert_eq!(game.commands(), "|6o5*1.|6y5.");
+    let game = resumed(&game);
+    assert_eq!(game.mission.world.elapsed_moves(), 100);
+    assert_eq!(
+        game.mission
+            .world
+            .item_id(game.mission.world.item_at(pos).unwrap()),
+        "rollmat"
+    );
+}
+
+/// A native hidden mine detonates only on confirmation. Restore the resulting
+/// casualty without charging placement time or deleting the survivor's tool.
+#[test]
+fn trap_deployment_hidden_contact_can_end_the_campaign() {
+    let mut game = with_tools("tr_landmine_buried", 40, "t_floor", &["board_trap"]);
+    game.replay("|6o").unwrap();
+    let menu = game.homestead_info();
+    assert!(menu["trap"].is_null() && menu["deployment"]["blocked"].is_null());
+    let id = menu["deployment"]["instance"].as_u64().unwrap();
+    game.key('.').unwrap();
+    let game = resumed(&game);
+    assert_eq!(game.mission.phase, Phase::Dead);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.mission.world.instance(id).is_some());
+    assert!(!game.mission.homestead_report().unwrap().completed);
+    assert_eq!(
+        game.mission.world.trap_event().unwrap().outcome,
+        TrapOutcome::Triggered
+    );
+}
+
+/// A pre-deployment campaign retains disarming but cannot select setup,
+/// even after the new executable saves and restores its pending work menu.
+#[test]
+fn trap_deployment_is_opt_in_for_checkpoint_revisions() {
+    let (data, maps) = checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::VehicleHazards,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay("|6y").unwrap();
+    assert!(game.key('o').is_err());
+    let mut game = resumed(&game);
+    assert!(!game.mission.world.trap_deployment_enabled());
+    assert!(game.key('5').is_err());
+    assert!(game.key('o').is_err());
+    assert_eq!(game.homestead.input, HomesteadInput::Disarm);
 }

@@ -223,6 +223,21 @@ impl World<'_> {
             .filter(|v| v.zone == self.active_zone())
             .flat_map(|v| v.parts.iter().filter_map(move |p| v.position(p.offset)))
     }
+    /// BN map::move_cost_internal gives only unobstructed vehicle aisles a cost of two.
+    pub(super) fn vehicle_aisle(&self, v: &Vehicle, p: Point) -> bool {
+        let data = &self.fleet.as_ref().expect("active vehicle").data;
+        let mut aisle = false;
+        for (_, def) in v
+            .working(data)
+            .filter(|(part, _)| v.position(part.offset) == Some(p))
+        {
+            if def.flags.contains("OBSTACLE") {
+                return false;
+            }
+            aisle |= def.flags.contains("AISLE");
+        }
+        aisle
+    }
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
         self.vehicle_in_zone(self.active_zone(), p)
     }

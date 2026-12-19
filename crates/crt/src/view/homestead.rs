@@ -31,6 +31,7 @@ impl Language {
             Fence => self.text("울타리 넘기", "Climb fence"),
             Descend => self.text("난간 내려가기", "Descend ledge"),
             Disarm => self.text("함정 해체", "Disarm trap"),
+            Deploy => self.text("함정 설치", "Set trap"),
         }
     }
 
@@ -148,7 +149,7 @@ impl View {
             ),
             line(&format!(
                 "{}  {},{}   {}",
-                if menu.input == Wire {
+                if menu.input == Wire || menu.underfoot {
                     '@'
                 } else {
                     arrow(menu.target)
@@ -314,6 +315,120 @@ impl View {
                     "No matching blueprints.",
                 )));
             }
+        } else if menu.input == Deploy {
+            use crt_core::TrapBlock::*;
+            let rows = menu.deployments(game);
+            lines.push(line(tr(
+                "1–9 설치 방향   5 @ 발밑   Y 해체",
+                "1–9 direction   5 @ underfoot   Y disarm",
+            )));
+            if let Some(row) = rows.get(menu.index) {
+                let data = world.map().catalog();
+                let name = data.trap(row.trap).map_or(row.trap, |t| lang.trap_name(t));
+                lines.push(self.paint(
+                    AMBER,
+                    line(&format!(
+                        "J/K {}/{}   #{}  {}",
+                        menu.index + 1,
+                        rows.len(),
+                        row.instance,
+                        row.item
+                    )),
+                ));
+                let variant = if row.buried {
+                    tr("매설", "Buried")
+                } else {
+                    tr("지면", "Surface")
+                };
+                lines.push(line(&format!("{variant}   {name}")));
+                if let Some(center) = row.center {
+                    lines.push(line(&format!(
+                        "{} {},{}   {} {}   {} +{}",
+                        tr("중심", "Center"),
+                        center.x,
+                        center.y,
+                        row.elapsed,
+                        tr("이동력", "moves"),
+                        tr("함정 연습", "Practice"),
+                        row.practice
+                    )));
+                }
+                let (color, message) = match row.blocked {
+                    Some(Unsupported) => (
+                        DANGER,
+                        tr(
+                            "아직 작동을 지원하지 않는 장치입니다.",
+                            "This device's trigger is not supported yet.",
+                        ),
+                    ),
+                    Some(Underfoot) => (
+                        DANGER,
+                        tr(
+                            "이 장치는 발밑에 놓을 수 없습니다.",
+                            "Choose a tile away from your feet.",
+                        ),
+                    ),
+                    Some(Underwater) => (
+                        DANGER,
+                        tr(
+                            "물속에서는 설치할 수 없습니다.",
+                            "Cannot set this device underwater.",
+                        ),
+                    ),
+                    Some(Surface) => (
+                        DANGER,
+                        tr("평평한 지면을 선택하세요.", "Choose a level surface."),
+                    ),
+                    Some(Supports) => (
+                        DANGER,
+                        tr(
+                            "서로 마주 보는 두 지지점이 필요합니다.",
+                            "Needs solid tiles on opposite sides.",
+                        ),
+                    ),
+                    Some(Terrain) => (
+                        DANGER,
+                        tr(
+                            "필요한 지형이 주변에 없습니다.",
+                            "Required terrain is missing nearby.",
+                        ),
+                    ),
+                    Some(Occupied) => (
+                        DANGER,
+                        tr("이미 함정이 있습니다.", "A known trap occupies this site."),
+                    ),
+                    Some(NoRoom) => (
+                        DANGER,
+                        tr(
+                            "장치를 펼칠 공간이 부족합니다.",
+                            "Not enough room for the entire device.",
+                        ),
+                    ),
+                    None => (
+                        MINT,
+                        tr(
+                            "설치하면 선택한 도구 1개를 소모합니다.",
+                            "Setting consumes one selected tool.",
+                        ),
+                    ),
+                };
+                lines.push(self.paint(color, line(message)));
+                if data
+                    .item_definition(row.item)
+                    .and_then(|d| d.trap_tool.as_ref())
+                    .is_some_and(|t| t.bury.is_some())
+                {
+                    lines.push(line(tr(
+                        "매설 선택은 삽질 3 이상과 팔 수 있는 땅 필요",
+                        "Burial needs DIG 3 and diggable ground.",
+                    )));
+                }
+            } else {
+                lines.push(line(tr(
+                    "소지한 설치 도구가 없습니다.",
+                    "No carried trap tools.",
+                )));
+            }
         } else {
             if world.has_native_networks() {
                 lines.push(line(tr(
@@ -322,7 +437,13 @@ impl View {
                 )));
             }
             lines.push(line("7 ↖   8 ↑   9 ↗"));
-            lines.push(line("4 ←    @    6 →"));
+            lines.push(line(
+                if menu.input == Disarm && world.trap_deployment_enabled() {
+                    tr("4 ←   5 @ 발밑   6 →", "4 ←   5 @ here   6 →")
+                } else {
+                    "4 ←    @    6 →"
+                },
+            ));
             lines.push(line("1 ↙   2 ↓   3 ↘"));
             if game.levels_enabled() {
                 lines.push(line(tr(
@@ -331,7 +452,12 @@ impl View {
                 )));
             }
             if world.weather().is_some() {
-                lines.push(line(if world.traps_enabled() {
+                lines.push(line(if world.trap_deployment_enabled() {
+                    tr(
+                        "L 점화  E 물로 끄기  O 함정 설치  Y 해체",
+                        "L light fire E douse with water O set trap Y disarm",
+                    )
+                } else if world.traps_enabled() {
                     tr(
                         "L 점화   E 물로 끄기   Y 함정 해체",
                         "L light fire   E douse with water   Y disarm trap",
@@ -551,7 +677,7 @@ impl View {
                 })),
             }
         }
-        if menu.blocked && menu.input != Build {
+        if menu.blocked && !matches!(menu.input, Build | Deploy) {
             lines.push(self.paint(
                 DANGER,
                 line(tr(

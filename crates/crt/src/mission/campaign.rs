@@ -86,8 +86,9 @@ pub enum CampaignRules {
     NativeInventory,
     MartialTechniques,
     LinkedDevices,
-    #[default]
     RpgProgression,
+    #[default]
+    TrapDeployment,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

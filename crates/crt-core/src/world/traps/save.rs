@@ -1,7 +1,7 @@
 //! Rebuild the immutable placement index on each floor. Only the trap campaign
 //! binds this data and these definitions, leaving earlier map hashes untouched.
 use super::{index, point, Area, Map, State, TrapOutcome, World};
-use crate::{fingerprint::Fingerprint, Catalog};
+use crate::{fingerprint::Fingerprint, world::items::snapshot::Ids, Catalog};
 use anyhow::{ensure, Context, Result};
 
 pub(super) fn rules(data: &Catalog, seed: u64) -> Result<u64> {
@@ -40,6 +40,7 @@ impl Area {
             known: vec![],
             removed: vec![],
             replaced: vec![],
+            installed: vec![],
             placed: map
                 .initial_traps()
                 .iter()
@@ -48,10 +49,11 @@ impl Area {
         }
     }
 
-    fn check(&mut self, map: &Map, wheels: bool) -> Result<()> {
+    fn check(&mut self, map: &Map, wheels: bool, world: &World, ids: &mut Ids) -> Result<()> {
         let expected = Self::new(map);
         ensure!(self.layout == expected.layout, "trap layout changed");
         self.placed = expected.placed;
+        self.restore_installations(map, world, ids)?;
         ensure!(
             (wheels || self.replaced.is_empty())
                 && self.replaced.windows(2).all(|w| w[0].0 < w[1].0),
@@ -109,7 +111,11 @@ impl World<'_> {
         Some(saved)
     }
 
-    pub(in crate::world) fn restore_traps(&mut self, saved: Option<&State>) -> Result<()> {
+    pub(in crate::world) fn restore_traps(
+        &mut self,
+        saved: Option<&State>,
+        ids: &mut Ids,
+    ) -> Result<()> {
         ensure!(
             self.trap_rules_hash() == saved.map(|t| t.rules),
             "trap rules changed"
@@ -132,10 +138,13 @@ impl World<'_> {
                 .eq(self.visited_zones()),
             "invalid trap floors"
         );
+        saved.shovels = self.traps.as_ref().and_then(|s| s.shovels.clone());
         for (id, area) in &mut saved.areas {
             area.check(
                 self.zone_map(id).context("unknown trap floor")?,
                 saved.wheels.is_some(),
+                self,
+                ids,
             )?;
         }
         self.check_wheel_state(&saved)?;

@@ -1,6 +1,8 @@
 //! A trap belongs to a map square. Terrain supplies built-in traps dynamically.
 //! The survivor remembers discoveries on each floor and owns a separate RNG.
+mod deployment;
 mod effects;
+pub use deployment::{TrapBlock, TrapChoice};
 mod save;
 mod wheels;
 pub use wheels::WheelHit;
@@ -45,6 +47,8 @@ struct Area {
     // map key and successor id, including after the second shot is spent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     replaced: Vec<(u32, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    installed: Vec<deployment::Installation>,
     #[serde(skip)]
     placed: BTreeMap<u32, String>,
 }
@@ -99,6 +103,9 @@ pub(super) struct State {
     last: Option<TrapEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wheels: Option<wheels::WheelState>,
+    // Derived once from the same recipe catalog used for this campaign.
+    #[serde(skip)]
+    shovels: Option<std::sync::Arc<std::collections::BTreeSet<crate::Item>>>,
     #[serde(skip)]
     preview: bool,
 }
@@ -152,6 +159,7 @@ impl<'a> World<'a> {
                 .collect(),
             last: None,
             wheels: None,
+            shovels: None,
             preview: false,
         });
         Ok(())
@@ -369,7 +377,8 @@ impl<'a> World<'a> {
         self.hp > 0
             && self.boarded_vehicle().is_none()
             && self.can_see(p)
-            && self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)) == 1
+            && (self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)) == 1
+                || self.trap_deployment_enabled() && p == self.player)
             && self.map.at(p).is_some_and(|c| c.terrain.trap.is_none())
             && self.known_trap(p).is_some_and(removable)
             && self.npc_at(p).is_none()

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.72.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.73.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -192,7 +192,7 @@ cargo run --quiet --locked -- --campaign --replay ',56b,56z+/liver_onion.'
 
 ## 대피소를 고치고 밭 가꾸기
 
-새 캠페인에서 **|**로 거점 화면을 열고 숫자판의 **1–9**로 주변 칸을 고릅니다. 중앙 **5**는 제외합니다.
+새 캠페인에서 **|**로 거점 화면을 열고 숫자판의 **1–9**로 주변 칸을 고릅니다. 설치·해체할 때는 **5**로 발밑을 지정할 수 있습니다.
 **B**로 설계도를 열고 **/**로 검색합니다. **.**으로 검색을 끝낸 뒤 **J/K**로 설계도, **A/D**로 필요 조건을 확인하고 **.**으로 작업합니다.
 **M**은 옮길 방향을 한 번 더 고릅니다. **X**는 지형이나 가구를 강타합니다.
 
@@ -944,6 +944,19 @@ cargo run --quiet --locked --features lua -- --load scout-v072.json --lua-mods r
 
 [직업 검사](crt-core/tests/lua_rpg.rs)는 기본 직업 네 가지와 상위 직업 여덟 가지, 동료의 경험치와 직업 포기 후 `damaged_soul`을 확인합니다. 같은 지역의 살아 있는 동료는 처치 경험치의 절반을 받습니다. 절반 단위도 저장되며 동료가 얻은 물리 단말기는 동료의 소지품으로 남습니다.
 
+## 못판을 설치한 뒤 해체하기
+
+북쪽 진열대에서 못판 두 개를 줍습니다. **| 2 O**로 남쪽 칸의 설치 도구를 열고 **J**로 두 번째 못판을 고릅니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --shelter-item board_trap --replay 'w|2oj' --save board-v073.json
+cargo run --quiet --locked -- --load board-v073.json --replay '.|2y.'
+```
+
+**.** 으로 설치한 뒤 **| 2 Y .** 으로 해체합니다. 350 이동력이 지나고 남쪽 칸에는 회수한 못판이 남습니다. 설치나 해체 메뉴에서 **5**로 발밑을 지정할 수도 있습니다.
+
+[설치 검사](crt/src/tests/traps.rs)는 도구 하나만 소모하는지, 발밑의 깔개와 매설할 곰덫, 미발견 지뢰와 회전 칼날의 범위를 확인합니다. 숨은 함정이 먼저 발동하면 설치하려던 도구는 소모되지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1522,7 +1535,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.72.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.71.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.73.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.72.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

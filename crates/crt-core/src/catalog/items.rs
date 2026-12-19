@@ -97,6 +97,9 @@ pub struct ItemDefinition {
     pub firestarter_moves: Option<u32>,
     #[serde(skip)]
     pub charges_per_use: u32,
+    /// Bound separately so existing item and trap fingerprints remain stable.
+    #[serde(skip)]
+    pub trap_tool: Option<super::TrapTool>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
     #[serde(skip)]
@@ -789,6 +792,21 @@ impl Loaded {
             def.fuel_j = (1000. * energy).round() as u32;
         }
         let action = &record["use_action"];
+        if record.get("use_action").is_some() {
+            def.trap_tool = action
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(action), Vec::as_slice)
+                .iter()
+                .find(|a| a["type"] == "place_trap")
+                .map(|a| -> Result<_> {
+                    let mut tool: super::TrapTool = serde_json::from_value(a.clone())?;
+                    if !a["bury_question"].as_str().is_some_and(|s| !s.is_empty()) {
+                        tool.bury = None;
+                    }
+                    Ok(tool)
+                })
+                .transpose()?;
+        }
         if action["type"] == "learn_spell" {
             def.teaches_spells = action["spells"]
                 .as_array()
