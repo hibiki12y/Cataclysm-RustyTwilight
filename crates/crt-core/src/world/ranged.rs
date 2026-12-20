@@ -2,7 +2,7 @@
 //! All costs here are raw moves. World::apply converts them to elapsed time once.
 
 mod explosion;
-mod flight;
+pub(super) mod flight;
 
 use anyhow::{ensure, Result};
 use serde::Serialize;
@@ -110,7 +110,7 @@ impl Dispersion {
     }
 }
 
-fn angle(from: Point, to: Point) -> f64 {
+pub(super) fn angle(from: Point, to: Point) -> f64 {
     (f64::from(to.y) - f64::from(from.y)).atan2(f64::from(to.x) - f64::from(from.x))
 }
 

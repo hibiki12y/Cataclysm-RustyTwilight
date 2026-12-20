@@ -1,8 +1,10 @@
 //! All menu labels, quantities and timing come from the same state the
 //! keyboard, replay and graphical action buttons will use.
-use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{
+    arrow, fit_name, step_key, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
 use crate::controls::CompanionChoice;
-use crt_core::{AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus};
+use crt_core::{AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse};
 
 impl Language {
     pub(in crate::view) fn livestock_commands(self, s: &Session) -> Vec<(char, &'static str)> {
@@ -27,6 +29,30 @@ impl Language {
         let w = &s.mission.world;
         let tr = |ko, en| self.text(ko, en);
         match s.mobility.companion {
+            Some(CompanionChoice::PourMilk { .. }) => {
+                actions.push(('.', tr("바닥에 붓기", "Pour on ground")));
+                if s.mobility
+                    .companion_cursor(w)
+                    .is_some_and(|(_, len)| len > 1)
+                {
+                    actions.push(('[', tr("양 줄이기", "Less")));
+                    actions.push((']', tr("양 늘리기", "More")));
+                }
+                let allowed = |dir| crate::controls::MobilityMenu::pour_square(w, dir).is_some();
+                if allowed(None) {
+                    actions.push(('5', tr("발밑", "At feet")));
+                }
+                for (dir, label) in self.direction_commands() {
+                    if allowed(Some(dir)) {
+                        actions.push((step_key(dir), label));
+                    }
+                }
+                if w.animal_work().is_some() {
+                    actions.push(('n', tr("작업 취소", "Cancel work")));
+                }
+                actions.push(('_', tr("돌아가기", "Back")));
+                return actions;
+            }
             Some(CompanionChoice::Battery { action }) => {
                 if let Some(a) = action {
                     let label = match a {
@@ -37,6 +63,12 @@ impl Language {
                 }
             }
             _ => {
+                if let Some(stock) = s.mobility.milk_options(w) {
+                    if stock.can_drink {
+                        actions.push(('e', tr("바로 마시기", "Drink now")));
+                    }
+                    actions.push(('g', tr("바닥에 붓기", "Pour on ground")));
+                }
                 if s.husbandry_ready() {
                     actions.push(('.', tr("끝까지 작업", "Finish work")));
                     actions.push(('x', tr("10초 진행", "Work 10 s")));
@@ -61,7 +93,15 @@ impl Language {
 impl Session<'_> {
     fn husbandry_ready(&self) -> bool {
         match self.mobility.companion {
-            Some(CompanionChoice::Milk { vessel }) => vessel.is_some(),
+            Some(CompanionChoice::Milk { vessel }) => {
+                vessel.is_some()
+                    || self.mobility.milk_options(&self.mission.world).is_some()
+                        && self
+                            .mission
+                            .world
+                            .animal_work()
+                            .map_or(true, |job| job.remaining_moves > 0)
+            }
             Some(CompanionChoice::Shear) => {
                 self.mission.world.animal_work().is_some()
                     || self
@@ -84,6 +124,15 @@ impl View {
                 tr(" 동물 작업이 중단됐습니다.", " Animal work interrupted."),
             );
         }
+        if !r.finished && r.remaining_moves == 0 && r.product == AnimalProduct::Milk {
+            return self.paint(
+                AMBER,
+                tr(
+                    " _ 짠 젖을 어떻게 할지 선택하세요.",
+                    " _ Choose what to do with the milk.",
+                ),
+            );
+        }
         if !r.finished {
             return self.paint(
                 AMBER,
@@ -98,6 +147,16 @@ impl View {
         self.paint(
             MINT,
             match r.product {
+                AnimalProduct::Milk if r.milk_use == Some(MilkUse::Drink) => {
+                    tr(" 갓 짠 젖을 마셨습니다.", " Drank one fresh serving.").to_owned()
+                }
+                AnimalProduct::Milk if matches!(r.milk_use, Some(MilkUse::Ground { .. })) => {
+                    format!(
+                        " {} ×{}",
+                        tr("바닥에 부은 양", "Poured on ground"),
+                        r.produced
+                    )
+                }
                 AnimalProduct::Milk => format!(
                     " {} ×{}  → #{}",
                     tr("착유", "Milk"),
@@ -133,6 +192,7 @@ impl View {
         let name = animal.map_or("", |m| self.live_monster(&session.mission, m).2);
         let title = match choice {
             CompanionChoice::Milk { .. } => tr("착유", "MILKING"),
+            CompanionChoice::PourMilk { .. } => tr("바닥에 붓기", "POUR ON GROUND"),
             CompanionChoice::Shear => tr("털 깎기", "SHEARING"),
             CompanionChoice::Battery { .. } => tr("로봇 배터리", "MECH BATTERY"),
         };
@@ -146,6 +206,55 @@ impl View {
                 .map(|item| self.item(&session.mission, item.kind).1)
                 .unwrap_or("?")
         };
+        if let CompanionChoice::PourMilk {
+            direction, charges, ..
+        } = choice
+        {
+            let stock = info.expect("selected dairy animal");
+            let place = direction.map_or_else(
+                || tr("5 발밑", "5 at feet").to_owned(),
+                |dir| format!("{} {}", step_key(dir), arrow(dir)),
+            );
+            lines.push(self.paint(
+                WATER,
+                line(&format!(
+                    "{}   {charges}/{}",
+                    stock.milk.as_deref().unwrap_or(""),
+                    stock.charges
+                )),
+            ));
+            lines.push(line(&format!(
+                "{} {}",
+                tr("동물에 남음", "Left on animal"),
+                stock.charges - charges
+            )));
+            lines.push(line(&format!(
+                "{}   {place}",
+                tr("부을 위치", "Destination")
+            )));
+            lines.push(line(tr("1–9 방향   5 발밑", "1–9 direction   5 at feet")));
+            if len > 1 {
+                lines.push(line(tr(
+                    "[ ] 수량 조절   마지막 다음은 1",
+                    "[ ] amount   wraps to 1 after all",
+                )));
+            }
+            lines.push(self.paint(
+                MINT,
+                line(tr(
+                    ". 작업 완료 후 붓기   100 행동력",
+                    ". finish and pour   100 moves",
+                )),
+            ));
+            if task.is_some() {
+                lines.push(line(tr("N 작업 취소", "N cancel work")));
+            }
+            lines.push(line(tr(
+                "Esc 뒤로   P 저장   Q 종료",
+                "Esc back   P save   Q quit",
+            )));
+            return lines;
+        }
         if let CompanionChoice::Battery { action } = choice {
             let mech = menu.selected_mech(w).expect("selected mech");
             lines.push(line(&mech.battery));
@@ -224,10 +333,27 @@ impl View {
                             line(if stock.charges == 0 {
                                 tr("젖이 없습니다.", "The udder is empty.")
                             } else {
+                                if w.native_companion_actions_enabled() {
+                                    tr("사용 가능한 용기가 없습니다.", "No suitable container.")
+                                } else {
+                                    tr(
+                                        "비어 있거나 같은 액체가 든 밀폐 용기가 필요합니다.",
+                                        "A watertight container with room is required.",
+                                    )
+                                }
+                            }),
+                        ));
+                    }
+                    if let Some(options) = menu.milk_options(w) {
+                        lines.push(self.paint(
+                            WATER,
+                            line(if options.can_drink {
                                 tr(
-                                    "비어 있거나 같은 액체가 든 밀폐 용기가 필요합니다.",
-                                    "A watertight container with room is required.",
+                                    "E 바로 마시기   G 바닥에 붓기",
+                                    "E drink now   G pour on ground",
                                 )
+                            } else {
+                                tr("G 바닥에 붓기", "G pour on ground")
                             }),
                         ));
                     }
@@ -377,6 +503,17 @@ impl View {
                 )
             }),
         ];
+        if let Some(tick) = mech.next_charge {
+            lines.push(self.paint(
+                WATER,
+                line(&format!(
+                    "{}  +{}   {}s",
+                    tr("다음 자가 충전", "Next recharge"),
+                    tick.gain,
+                    tick.in_moves.div_ceil(100)
+                )),
+            ));
+        }
         if let (Some(gun), Some(cost)) = (&mech.weapon, mech.shot_cost) {
             lines.push(line(&format!(
                 "{gun}   {cost} {}",

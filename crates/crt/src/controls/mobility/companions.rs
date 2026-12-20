@@ -1,17 +1,29 @@
 //! Replays record the shortest cursor path. Checkpoints retain the
 //! physical vessel or battery, including an uncommitted selection.
-use super::{step_key, MobilityMenu, Phase, Session};
+use super::{direction_for_key, step_key, MobilityMenu, Phase, Session};
 use crate::controls::Notice;
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{AnimalProduct, MechAction, MechStatus, World};
+use crt_core::{
+    AnimalProduct, Direction, Livestock, MechAction, MechStatus, MilkUse, Point, World,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CompanionChoice {
-    Milk { vessel: Option<u64> },
+    Milk {
+        vessel: Option<u64>,
+    },
+    PourMilk {
+        /// Return to the same highlighted bottle on Escape.
+        vessel: Option<u64>,
+        direction: Option<Direction>,
+        charges: u16,
+    },
     Shear,
-    Battery { action: Option<MechAction> },
+    Battery {
+        action: Option<MechAction>,
+    },
 }
 
 impl CompanionChoice {
@@ -29,7 +41,7 @@ impl CompanionChoice {
 
     fn key(self) -> char {
         match self {
-            Self::Milk { .. } => ',',
+            Self::Milk { .. } | Self::PourMilk { .. } => ',',
             Self::Shear => 'x',
             Self::Battery { .. } => '-',
         }
@@ -90,8 +102,56 @@ impl MobilityMenu {
         }
     }
 
+    /// A vessel committed before work started keeps priority after a reload.
+    pub(crate) fn milk_options(&self, world: &World) -> Option<Livestock> {
+        if !world.native_companion_actions_enabled()
+            || !matches!(
+                self.companion,
+                Some(CompanionChoice::Milk { .. } | CompanionChoice::PourMilk { .. })
+            )
+        {
+            return None;
+        }
+        let dir = match world.animal_work() {
+            Some(job) if job.product == AnimalProduct::Milk && job.vessel.is_none() => {
+                Direction::ALL
+                    .into_iter()
+                    .find(|&d| world.player().neighbor(d) == Some(job.at))?
+            }
+            Some(_) => return None,
+            None => self.direction?,
+        };
+        world.livestock(dir).filter(|s| s.charges > 0)
+    }
+
+    pub(crate) fn pour_square(world: &World, dir: Option<Direction>) -> Option<Point> {
+        let at = match dir {
+            Some(dir) => world.player().neighbor(dir)?,
+            None => world.player(),
+        };
+        world.can_drop_at(at).then_some(at)
+    }
+
     pub(crate) fn companion_cursor(&self, world: &World) -> Option<(usize, usize)> {
         let row = self.companion?;
+        if let CompanionChoice::PourMilk {
+            vessel,
+            direction,
+            charges,
+        } = row
+        {
+            if !self
+                .companion_rows(world, ',')
+                .contains(&CompanionChoice::Milk { vessel })
+            {
+                return None;
+            }
+            let count = self.milk_options(world)?.charges;
+            Self::pour_square(world, direction)?;
+            return (1..=count)
+                .contains(&charges)
+                .then(|| (usize::from(charges % count), usize::from(count)));
+        }
         let choices = self.companion_rows(world, row.key());
         Some((choices.iter().position(|r| *r == row)?, choices.len()))
     }
@@ -105,6 +165,64 @@ impl MobilityMenu {
         self.rope = None;
         self.companion = Some(choice);
         Ok(())
+    }
+
+    /// Navigation never commits work or changes the replay. In particular,
+    /// opening a pour does not reserve the highlighted bottle.
+    fn edit_companion(
+        &mut self,
+        world: &World,
+        key: char,
+        item: CompanionChoice,
+        (index, len): (usize, usize),
+    ) -> Result<bool> {
+        use CompanionChoice::{Milk, PourMilk};
+        if matches!(key, '[' | ']') {
+            let next = (index + if key == ']' { 1 } else { len - 1 }) % len;
+            self.companion = Some(match item {
+                PourMilk {
+                    vessel, direction, ..
+                } => PourMilk {
+                    vessel,
+                    direction,
+                    charges: if next == 0 { len } else { next } as u16,
+                },
+                _ => self.companion_rows(world, item.key())[next],
+            });
+            return Ok(true);
+        }
+        let choice = match (item, key) {
+            (PourMilk { vessel, .. }, '_' | '\u{1b}') => Milk { vessel },
+            (
+                PourMilk {
+                    vessel, charges, ..
+                },
+                '1'..='9',
+            ) => {
+                let direction = direction_for_key(key);
+                Self::pour_square(world, direction).context("cannot pour milk here")?;
+                PourMilk {
+                    vessel,
+                    direction,
+                    charges,
+                }
+            }
+            (Milk { vessel }, 'g') => {
+                let stock = self.milk_options(world).context("no milk to pour")?;
+                let direction = std::iter::once(None)
+                    .chain(Direction::ALL.into_iter().map(Some))
+                    .find(|&d| Self::pour_square(world, d).is_some())
+                    .context("nowhere to pour milk")?;
+                PourMilk {
+                    vessel,
+                    direction,
+                    charges: stock.charges,
+                }
+            }
+            _ => return Ok(false),
+        };
+        self.companion = Some(choice);
+        Ok(true)
     }
 
     pub(super) fn valid_companion(&self, world: &World) -> bool {
@@ -131,21 +249,22 @@ impl Session<'_> {
             .context("missing companion selection")?;
         let world = &self.mission.world;
         let pending = world.animal_work().is_some();
+        let (index, len) = self
+            .mobility
+            .companion_cursor(world)
+            .context("invalid companion selection")?;
+        if self
+            .mobility
+            .edit_companion(world, key, item, (index, len))?
+        {
+            return Ok(());
+        }
         if matches!(key, '_' | '\u{1b}') || key == 'n' && !pending {
             if pending {
                 self.cancel();
             } else {
                 self.mobility.companion = None;
             }
-            return Ok(());
-        }
-        let (index, len) = self
-            .mobility
-            .companion_cursor(world)
-            .context("invalid companion selection")?;
-        if matches!(key, '[' | ']') {
-            let next = (index + if key == ']' { 1 } else { len - 1 }) % len;
-            self.mobility.companion = Some(self.mobility.companion_rows(world, item.key())[next]);
             return Ok(());
         }
         let mut action = String::from("_");
@@ -155,43 +274,89 @@ impl Session<'_> {
             action.push('n');
             Notice::AnimalWorkCancelled
         } else {
-            ensure!(
-                matches!(key, '.' | 'y' | 'x'),
-                "continue or cancel the selected action"
-            );
             if let Some(dir) = self.mobility.direction {
                 action.extend([step_key(dir), item.key()]);
             }
-            MobilityMenu::record_choice(&mut action, index, len);
-            action.push(if key == 'x' { 'x' } else { '.' });
-            match item {
-                CompanionChoice::Battery {
-                    action: Some(change),
+            let destination = match item {
+                CompanionChoice::PourMilk {
+                    direction, charges, ..
                 } => {
-                    ensure!(key != 'x', "confirm the battery with .");
-                    next.change_mech_battery(
-                        self.mobility.direction.context("no selected mech")?,
-                        change,
-                    )?;
-                    Notice::MechBattery(change)
-                }
-                CompanionChoice::Battery { action: None } => bail!("no compatible battery"),
-                CompanionChoice::Milk { vessel: None } => bail!("a milk container is required"),
-                _ => {
-                    let (product, vessel) = match item {
-                        CompanionChoice::Milk { vessel } => (AnimalProduct::Milk, vessel),
-                        _ => (AnimalProduct::Wool, None),
-                    };
-                    if let Some(dir) = self.mobility.direction {
-                        next.start_animal_work(dir, product, vessel)?;
-                    } else if let Some(id) = vessel {
-                        next.select_milk_vessel(id)?;
+                    ensure!(matches!(key, '.' | 'y'), "confirm the pour with .");
+                    action.push('g');
+                    if let Some(dir) = direction {
+                        action.push(step_key(dir));
                     }
-                    Notice::AnimalWork(next.continue_animal_work(if key == 'x' {
-                        10
-                    } else {
-                        u32::MAX
-                    })?)
+                    MobilityMenu::record_choice(&mut action, index, len);
+                    action.push('.');
+                    let at = MobilityMenu::pour_square(world, direction)
+                        .context("invalid pour square")?;
+                    Some(MilkUse::Ground { at, charges })
+                }
+                CompanionChoice::Milk { .. } if key == 'e' => {
+                    ensure!(
+                        self.mobility
+                            .milk_options(world)
+                            .is_some_and(|s| s.can_drink),
+                        "cannot drink this liquid"
+                    );
+                    action.push('e');
+                    Some(MilkUse::Drink)
+                }
+                _ => None,
+            };
+            if let Some(dest) = destination {
+                if let Some(dir) = self.mobility.direction {
+                    next.start_animal_work(dir, AnimalProduct::Milk, None)?;
+                }
+                Notice::AnimalWork(next.finish_milking(dest)?)
+            } else {
+                ensure!(
+                    matches!(key, '.' | 'y' | 'x'),
+                    "continue or cancel the selected action"
+                );
+                MobilityMenu::record_choice(&mut action, index, len);
+                action.push(if key == 'x' { 'x' } else { '.' });
+                match item {
+                    CompanionChoice::Battery {
+                        action: Some(change),
+                    } => {
+                        ensure!(key != 'x', "confirm the battery with .");
+                        next.change_mech_battery(
+                            self.mobility.direction.context("no selected mech")?,
+                            change,
+                        )?;
+                        Notice::MechBattery(change)
+                    }
+                    CompanionChoice::Battery { action: None } => bail!("no compatible battery"),
+                    CompanionChoice::Milk { vessel: None }
+                        if !world.native_companion_actions_enabled() =>
+                    {
+                        bail!("a milk container is required")
+                    }
+                    CompanionChoice::PourMilk { .. } => unreachable!(),
+                    _ => {
+                        let (product, vessel) = match item {
+                            CompanionChoice::Milk { vessel } => (AnimalProduct::Milk, vessel),
+                            _ => (AnimalProduct::Wool, None),
+                        };
+                        if let Some(dir) = self.mobility.direction {
+                            next.start_animal_work(dir, product, vessel)?;
+                        } else if let Some(id) = vessel {
+                            next.select_milk_vessel(id)?;
+                        } else if product == AnimalProduct::Milk {
+                            ensure!(
+                                world
+                                    .animal_work()
+                                    .is_some_and(|job| job.remaining_moves > 0),
+                                "choose a milk destination"
+                            );
+                        }
+                        Notice::AnimalWork(next.continue_animal_work(if key == 'x' {
+                            10
+                        } else {
+                            u32::MAX
+                        })?)
+                    }
                 }
             }
         };

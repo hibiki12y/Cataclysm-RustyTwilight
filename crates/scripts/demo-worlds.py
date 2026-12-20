@@ -2150,7 +2150,22 @@ def companions(dest):
     """Independent pens, cockpits and mount-targeted attacks for reproducible saves."""
     origin = (2405, 2405, 0)
     east = (2406, 2405, 0)
-    for name in ("milk", "shear", "mech", "mech_burst", "horse_melee", "horse_acid"):
+    for name in (
+        "milk",
+        "milk_drink",
+        "milk_pour",
+        "milk_spill",
+        "shear",
+        "mech",
+        "mech_burst",
+        "mech_charge",
+        "mech_wall",
+        "mech_collision",
+        "horse_melee",
+        "horse_acid",
+        "horse_sap",
+        "horse_bile",
+    ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
         pet = dict(
@@ -2161,13 +2176,15 @@ def companions(dest):
             effects={"pet": effect("pet", 1)},
         )
         actors = [pet]
-        if name in ("milk", "shear"):
+        if name.startswith("milk") or name == "shear":
             pet.update(unique_name="Juniper", ammo={"milk_raw": 5}, udder_timer=43200)
             actor["inv"] = [
                 item("bottle_plastic"),
                 item("bottle_plastic"),
                 item("elec_shears", id=27, charges=75),
             ]
+            if name.startswith("milk_"):
+                actor["inv"] = []
             if name == "shear":
                 pet["effects"]["tied"] = effect("tied", 1)
                 actor["activity"] = dict(
@@ -2178,6 +2195,33 @@ def companions(dest):
                     targets=[27],
                     str_values=["temp_tie"],
                 )
+        elif name in ("mech_charge", "mech_wall", "mech_collision"):
+            charge = name == "mech_charge"
+            cell = item(
+                "huge_atomic_battery_cell",
+                item("battery", charges=99701 if charge else 70005),
+                item_vars={"last_relic_process": "43200"},
+            )
+            pet.update(
+                typeid="mon_mech_lifter",
+                hp=400,
+                battery_item=cell,
+                pos_abs=origin,
+                mounted_player_id=1,
+            )
+            pet["effects"]["ridden"] = effect("ridden", 1)
+            actor.update(mounted_creature=0, effects={"riding": effect("riding", 1)})
+            if not charge:
+                for dx in range(1, 3 if name == "mech_collision" else 2):
+                    actors.append(
+                        dict(
+                            typeid="mon_zombie_hulk",
+                            hp=480,
+                            pos_abs=(origin[0] + dx, origin[1], 0),
+                            speed=1,
+                            moves=0,
+                        )
+                    )
         elif name.startswith("mech"):
             burst = name == "mech_burst"
             pet.update(
@@ -2205,11 +2249,36 @@ def companions(dest):
                 effects={"riding": effect("riding", 1)},
                 skills={"survival": 4},
             )
-            # A mounted wait lasts 34 moves. At speed 3 each slug earns
-            # the last point of its attack on a different wait. This lets
-            # us save between a rider hit and a hit on the horse.
+            # A mounted wait lasts 34 moves. At speed 3 each attacker
+            # earns the final move for its shot on the intended wait.
             distance = 3 if acid else 1
-            for turn, (dx, dy) in enumerate(((distance, 0), (0, distance)), 1):
+            offsets = [(distance, 0), (0, distance)]
+            if name in ("horse_sap", "horse_bile"):
+                sap = name == "horse_sap"
+                attack = "SPIT_SAP" if sap else "BOOMER"
+                actors.append(
+                    dict(
+                        typeid="mon_zombie_hulk",
+                        pos_abs=(2407, 2405, 0),
+                        hp=480,
+                        speed=1,
+                    )
+                )
+                actors.append(
+                    dict(
+                        typeid="mon_biollante" if sap else "mon_boomer",
+                        hp=120 if sap else 40,
+                        pos_abs=(2408, 2405, 0),
+                        anger=30,
+                        morale=50,
+                        aggro_character=False,
+                        speed=3,
+                        moves=149 if sap else 249,
+                        special_attacks={attack: {"cooldown": 0, "enabled": True}},
+                    )
+                )
+                offsets = []
+            for turn, (dx, dy) in enumerate(offsets, 1):
                 actors.append(
                     dict(
                         typeid="mon_slug_giant",
@@ -2223,9 +2292,19 @@ def companions(dest):
                         special_attacks={"ACID": {"cooldown": 0, "enabled": acid}},
                     )
                 )
-        character(world / "test.sav", origin, actors, turn=43200, **actor)
+        character(
+            world / "test.sav",
+            origin,
+            actors,
+            turn=43919 if name == "mech_charge" else 43200,
+            **actor,
+        )
         # A roofed floor leaves a slug with only one square of night vision.
-        submap(world, terrain=[["t_grass" if name == "horse_acid" else "t_floor", 144]])
+        grass = name in ("horse_acid", "horse_sap", "horse_bile")
+        terrain = [["t_grass" if grass else "t_floor", 144]]
+        if name == "mech_wall":
+            terrain = [["t_floor", 67], "t_wall_bulkhead", ["t_floor", 76]]
+        submap(world, terrain=terrain)
 
 
 def mounted_combat(dest):

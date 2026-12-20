@@ -25,6 +25,38 @@ pub struct BatteryStats {
     pub rechargeable: bool,
 }
 
+/// A time-only relic entry has no sunlight, fuel or carrier requirement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct TimedCharge {
+    pub interval: u64,
+    pub rate: u32,
+}
+
+impl TimedCharge {
+    fn read(relic: &Value) -> Result<Option<Self>> {
+        let Some(scheme) = relic.get("recharge_scheme") else {
+            return Ok(None);
+        };
+        let [entry] = scheme
+            .as_array()
+            .context("invalid recharge scheme")?
+            .as_slice()
+        else {
+            return Ok(None);
+        };
+        if entry["type"] != "time" || entry.get("req").is_some_and(|v| v != "none") {
+            return Ok(None);
+        }
+        let interval = food::duration(&entry["interval"])
+            .filter(|n| *n > 0)
+            .context("invalid mech battery recharge interval")? as u64;
+        Ok(Some(Self {
+            interval,
+            rate: positive(entry, "rate")?,
+        }))
+    }
+}
+
 /// Internal capacity and the properties used when carrying liquid.
 /// Flexible containers grow with their contents, rigid ones keep their outer volume.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -120,6 +152,9 @@ pub struct ItemDefinition {
     /// Stored power is independent of the number of physical cells.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<BatteryStats>,
+    /// Bound in the native companion rules, outside older item fingerprints.
+    #[serde(skip)]
+    pub(crate) self_charge: Option<TimedCharge>,
     /// Present only for the concrete weapons supported by this catalog.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub durability: Option<DurabilityStats>,
@@ -246,6 +281,8 @@ pub(super) struct ItemCatalog {
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
     definitions: BTreeMap<Item, ItemDefinition>,
+    /// Sparse index for the fast path between global charging ticks.
+    timed_cells: Vec<(Item, u64)>,
     #[cfg(feature = "lua")]
     callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -410,6 +447,10 @@ impl Catalog {
         }
     }
 
+    pub(crate) fn timed_cells(&self) -> &[(Item, u64)] {
+        &self.items.timed_cells
+    }
+
     pub fn item_definition(&self, id: &str) -> Option<&ItemDefinition> {
         self.definition_for_item(self.item_kind(id)?)
     }
@@ -439,6 +480,7 @@ struct Loaded {
     rigid: Option<bool>,
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
+    relic: Value,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
     min_damage: Option<i32>,
@@ -909,6 +951,12 @@ impl ItemCatalog {
                     self.battery_capacity =
                         Some(u16::try_from(capacity).context("invalid mission battery capacity")?);
                 }
+                if def.flags.contains("MECH_BAT") {
+                    def.self_charge = TimedCharge::read(&loaded.relic)?;
+                    if let Some(rule) = def.self_charge {
+                        self.timed_cells.push((item, rule.interval));
+                    }
+                }
                 def.battery = Some(BatteryStats {
                     capacity,
                     initial: initial as u32,
@@ -1225,6 +1273,9 @@ impl Loaded {
             }
         }
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
+            if let Some(relic) = record.get("relic_data") {
+                self.relic = relic.clone();
+            }
             if let Some(ammo) = record.get("ammo_type") {
                 self.battery_ammo = Some(
                     string_set(ammo)

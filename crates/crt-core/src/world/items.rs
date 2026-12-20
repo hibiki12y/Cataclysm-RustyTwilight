@@ -27,7 +27,7 @@ mod zones;
 
 pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
-pub use batteries::BatteryState;
+pub use batteries::{BatteryState, CellRecharge};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
@@ -112,6 +112,8 @@ pub(super) struct Batch {
     pub(super) contents: Option<LiquidStack>,
     /// Batteries and tools with explicit charge levels keep them across drops.
     stored_charges: Option<u32>,
+    /// The relic clock travels with the physical cell, including through cargo.
+    relic_turn: Option<u64>,
     gas_mask: Option<GasMask>,
     /// Food clock in moves. Negative timestamps preserve accumulated BN rot
     /// from before the import. A factory seal pauses this clock at turn zero.
@@ -562,6 +564,7 @@ impl World<'_> {
             count,
             contents: None,
             gas_mask: None,
+            relic_turn: None,
             stored_charges: self
                 .item_definition(item)
                 .and_then(|def| def.battery)
@@ -944,6 +947,7 @@ impl World<'_> {
                     count,
                     contents: None,
                     stored_charges: None,
+                    relic_turn: None,
                     gas_mask: None,
                     born_at: 0,
                     rot_delta: 0,

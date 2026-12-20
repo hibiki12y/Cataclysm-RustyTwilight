@@ -63,10 +63,10 @@ impl Conditions {
                         ensure!(value.is_boolean(), "invalid BN electricity flag");
                     }
                 }
-                // Ordinary BN maps can contain sparks without a spell pack.
+                // Ordinary BN maps can contain acid and sparks without a spell pack.
                 // Animals check the live field before taking a forced step.
                 let Some(kind) = kind.filter(|k| {
-                    *k == crate::FieldKind::Electricity
+                    matches!(k, crate::FieldKind::Electricity | crate::FieldKind::Acid)
                         || !k.requires_arcana() && *k != crate::FieldKind::Water
                 }) else {
                     inv.warnings

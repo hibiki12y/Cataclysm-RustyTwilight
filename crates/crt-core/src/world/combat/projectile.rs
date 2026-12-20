@@ -1,0 +1,430 @@
+//! A ranged monster aims once. The intended defender keeps that error
+//! even when a wild shot crosses the original square on its way elsewhere.
+use super::{AttackPath, AttackReport, AttackSource, Combatant, HitResult, Random};
+use crate::{
+    world::ranged::{
+        angle,
+        flight::{normal_dispersion, partial_dodge},
+    },
+    BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
+    MOVES_PER_TURN,
+};
+use SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
+
+struct Shot {
+    kind: SpecialAttack,
+    origin: Point,
+    aim: Point,
+    range: u16,
+    damage: u16,
+    delta: f64,
+    error: f64,
+    size: f64,
+    mount: Option<usize>,
+}
+
+impl Shot {
+    fn miss(&self) -> f64 {
+        (self.error / self.size).min(1.0)
+    }
+
+    fn squares(&self, w: &World<'_>, rng: &mut Random) -> Vec<Point> {
+        let distance = w.distance_to(self.origin, self.aim);
+        let extend = !matches!(self.kind, Acid | Boomer);
+        let mut path = Vec::new();
+        if self.error < 1.0 {
+            path.extend(self.origin.line_to(self.aim));
+            if extend {
+                // Continue along the same line. Computing a new endpoint
+                // from a circular radius can turn a square-distance shot
+                // back toward the shooter or bend it at the map edge.
+                let dx = self.aim.x as i32 - self.origin.x as i32;
+                let dy = self.aim.y as i32 - self.origin.y as i32;
+                let mut repetition = 1;
+                'ray: while path.len() < usize::from(self.range) {
+                    for p in self.origin.line_to(self.aim) {
+                        let x = i32::from(p.x) + dx * repetition;
+                        let y = i32::from(p.y) + dy * repetition;
+                        if !(0..i32::from(w.map.width())).contains(&x)
+                            || !(0..i32::from(w.map.height())).contains(&y)
+                        {
+                            break 'ray;
+                        }
+                        let q = Point {
+                            x: x as u16,
+                            y: y as u16,
+                        };
+                        if w.distance_to(self.origin, q) > self.range {
+                            break 'ray;
+                        }
+                        path.push(q);
+                    }
+                    repetition += 1;
+                }
+            }
+            return path;
+        }
+        let sign = if rng.below(2) == 0 { 1.0 } else { -1.0 };
+        let heading =
+            angle(self.origin, self.aim) + sign * self.delta.min(std::f64::consts::FRAC_PI_6);
+        let offset = distance.min(self.error.sqrt() as u16);
+        let max = if extend {
+            self.range
+        } else {
+            distance + offset
+        };
+        let min = distance.saturating_sub(offset);
+        let length = (min + rng.below(u64::from(max.saturating_sub(min)) + 1) as u16).max(1);
+        // Trace in local coordinates first. Clamping the endpoint would
+        // change which creatures a shot crosses before leaving the map.
+        let start = Point {
+            x: length,
+            y: length,
+        };
+        let mut coordinate =
+            |scale: f64| (f64::from(length) * (1.0 + scale) + rng.uniform()).floor() as u16;
+        let end = Point {
+            x: coordinate(heading.cos()),
+            y: coordinate(heading.sin()),
+        };
+        if end == start {
+            return self.origin.line_to(self.aim).take(1).collect();
+        }
+        for p in start.line_to(end) {
+            let Some(x) = self.origin.x.checked_add_signed(p.x as i16 - length as i16) else {
+                break;
+            };
+            let Some(y) = self.origin.y.checked_add_signed(p.y as i16 - length as i16) else {
+                break;
+            };
+            let q = Point { x, y };
+            if w.map.at(q).is_none() || w.distance_to(self.origin, q) > self.range {
+                break;
+            }
+            path.push(q);
+        }
+        path
+    }
+}
+
+/// Creature::deal_projectile_attack uses a wide hit-location variance
+/// for non-character shooters. Accuracy also limits grazing damage.
+fn hit_location(error: f64, rng: &mut Random) -> BodyPart {
+    let hit = (error + rng.uniform() * 1.8 - 0.9).abs();
+    if hit <= 0.1 {
+        return BodyPart::Head;
+    }
+    if hit <= 0.2
+        || (if hit <= 0.5 {
+            rng.below(5) != 0
+        } else if hit <= 0.8 {
+            rng.below(2) == 0
+        } else {
+            rng.below(5) == 0
+        })
+    {
+        return BodyPart::Torso;
+    }
+    [
+        BodyPart::LegL,
+        BodyPart::LegR,
+        BodyPart::ArmL,
+        BodyPart::ArmR,
+    ][rng.below(4) as usize]
+}
+
+fn severity(error: f64) -> f64 {
+    if error > 0.8 {
+        (4.0 * (1.0 - error)).max(0.01)
+    } else if error > 0.5 {
+        1.6 - error
+    } else if error > 0.2 {
+        1.766 - error * 4.0 / 3.0
+    } else {
+        1.5
+    }
+}
+
+impl World<'_> {
+    pub(in crate::world) fn traces_monster_projectile(&self, kind: SpecialAttack) -> bool {
+        self.native_companion_actions_enabled()
+            && (kind.companion_projectile() || self.is_riding() && matches!(kind, Acid | Boomer))
+    }
+
+    fn aim_projectile(&mut self, index: usize, kind: SpecialAttack, now: u64) -> Shot {
+        let origin = self.zombies[index].position;
+        let aim = self.player;
+        let mount = self
+            .ridden_index()
+            .filter(|_| self.targets_mount(index, now));
+        let size = mount.map_or_else(
+            || match self.rider_size().0 {
+                30 => 0.10,
+                15 => 0.25,
+                -10 => 0.75,
+                -20 => 1.0,
+                _ => 0.5,
+            },
+            |i| self.target_size(i, false),
+        );
+        let distance = f64::from(self.distance_to(origin, aim));
+        let rng = &mut self.combat_state().rolls;
+        let (range, damage, dispersion) = match kind {
+            Acid => (10, 5, 5400.0),
+            AcidAccurate => (10, 3 + rng.below(3) as u16, 8000.0 * distance),
+            SpitSap => (12, 5 + rng.below(6) as u16, 150.0),
+            Boomer => (3, 0, 0.0),
+            _ => unreachable!(),
+        };
+        let delta = if kind == Boomer {
+            0.0
+        } else {
+            (normal_dispersion(dispersion, rng) / 60.0).to_radians()
+        };
+        let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
+        Shot {
+            kind,
+            origin,
+            aim,
+            range,
+            damage,
+            delta,
+            error,
+            size,
+            mount,
+        }
+    }
+
+    fn projectile_dodge(&mut self, defender: Option<usize>, now: u64) -> f32 {
+        if let Some(i) = defender {
+            let m = &self.zombies[i];
+            if m.disabled_until() > now {
+                return 0.0;
+            }
+            return m
+                .definition
+                .map_or(0.0, |d| m.trained_dodge(d.combat.dodge));
+        }
+        let buffs = self.martial_bonuses(self.weapon(), now);
+        self.survivor_avoidance(now, &buffs)
+    }
+
+    /// A boomer sprays the entire line. It neither diverts to a rider nor
+    /// stops at an intervening monster like a single glob of acid or sap.
+    pub(in crate::world) fn monster_projectile(
+        &mut self,
+        index: usize,
+        kind: SpecialAttack,
+        now: u64,
+    ) {
+        let shot = self.aim_projectile(index, kind, now);
+        if kind == Acid {
+            self.noise(shot.origin, 60, now);
+        }
+        let mut rolls = self.combat_state().rolls;
+        let steps = shot.squares(self, &mut rolls);
+        self.combat_state().rolls = rolls;
+        let mut path = AttackPath {
+            origin: shot.origin,
+            aim: Some(shot.aim),
+            path: Vec::new(),
+            landing: shot.origin,
+        };
+        let actor = self.zombies[index].kind;
+        let mut report = AttackReport::incoming(
+            actor,
+            (shot.size * 1000.) as i32,
+            (shot.error * 1000.) as i32,
+        );
+        report.source = AttackSource::Projectile;
+        report.result = HitResult::Miss;
+        if let Some(i) = shot.mount {
+            let id = self.zombies[i].kind.id().to_owned();
+            report.aimed_mount = Some(id.clone());
+            report.defender = Combatant::Monster(id);
+        }
+        let mut contact = None;
+        for p in steps {
+            path.path.push(p);
+            let solid = self.map.standing_cost(p).is_none() || self.vehicle_obstacle(p);
+            if kind == Boomer && self.environment.is_some() {
+                self.place_spell_field(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
+            }
+            if solid || self.npc_at(p).is_some() {
+                break;
+            }
+            path.landing = p;
+            if kind == Boomer && p != shot.aim {
+                continue;
+            }
+            let (mut defender, size, miss) = if p == shot.aim {
+                (shot.mount, shot.size, shot.miss())
+            } else if let Some(i) = self.zombies.iter().position(|m| m.position == p) {
+                let size = self.target_size(i, false);
+                let random = self.combat_state().rolls.uniform();
+                let miss = ((0.1 + random * (1.4 - shot.miss())) / size).max(0.4);
+                (Some(i), size, miss)
+            } else {
+                continue;
+            };
+            if miss >= 1.0 {
+                continue;
+            }
+            if p == shot.aim
+                && shot.mount.is_some()
+                && kind != Boomer
+                && self
+                    .rider_hit_denominator()
+                    .is_some_and(|n| self.combat_state().rolls.below(n) == 0)
+            {
+                defender = None;
+            }
+            let dodge = self.projectile_dodge(defender, now);
+            let rng = &mut self.combat_state().rolls;
+            let total = if kind == Boomer {
+                if rng.below(11) > dodge as u64 || rng.below((dodge as u64).max(1)) == 0 {
+                    0.0
+                } else {
+                    1.0
+                }
+            } else {
+                miss + partial_dodge(dodge, 10, rng)
+            };
+            if total >= 1.0 && p != shot.aim {
+                continue;
+            }
+            report.defender = defender.map_or(Combatant::Player, |i| {
+                Combatant::Monster(self.zombies[i].kind.id().to_owned())
+            });
+            report.attack_roll = (1000. * size) as i32;
+            report.dodge_roll = (1000. * total * size) as i32;
+            if total >= 1.0 {
+                report.result = HitResult::Dodge;
+                continue;
+            }
+            report.result = HitResult::Hit;
+            contact = Some((defender, total));
+            break;
+        }
+        let landing = path.landing;
+        report.trajectory = Some(path);
+        if let Some((defender, error)) = contact {
+            self.projectile_contact(&shot, report, defender, error, now);
+        } else {
+            self.combat_state().record(report);
+        }
+        if kind == Acid && self.hazard_fields_enabled() {
+            self.acid_splash(landing);
+        }
+    }
+
+    fn projectile_contact(
+        &mut self,
+        shot: &Shot,
+        report: AttackReport,
+        defender: Option<usize>,
+        error: f64,
+        now: u64,
+    ) {
+        if shot.kind == Boomer {
+            if defender.is_none() && self.combat_effects_enabled() {
+                self.inflict(CombatCondition::Blinded, now, 12);
+            }
+            self.combat_state().record(report);
+            return;
+        }
+        let part = hit_location(error, &mut self.combat_state().rolls);
+        let mut scale = if shot.kind == AcidAccurate {
+            1.0
+        } else {
+            severity(error)
+        };
+        if !matches!(part, BodyPart::Head | BodyPart::Torso) {
+            scale = scale.min(1.25);
+        }
+        // Grazes lose momentum before armor. For a solid hit the
+        // accuracy bonus only multiplies damage that passed protection.
+        let amount = if error > 0.8 {
+            let reduced = (f64::from(shot.damage) * scale).round() as u16;
+            scale = 1.0;
+            reduced
+        } else {
+            shot.damage
+        };
+        let units = vec![DamageUnit {
+            kind: DamageType::Acid,
+            amount,
+            penetration: 0,
+        }];
+        if let Some(i) = defender {
+            let slot = self.zombies[i].spawn_index;
+            let hp = self.zombies[i].hp;
+            self.resolve_creature_damage(i, report, units, scale);
+            if shot.kind == SpitSap {
+                if let Some(m) = self
+                    .zombies
+                    .get_mut(i)
+                    .filter(|m| m.spawn_index == slot && m.hp < hp)
+                {
+                    let duration = u64::from(hp - m.hp) * u64::from(MOVES_PER_TURN);
+                    m.timers.sap_until = m
+                        .sap_until()
+                        .max(now)
+                        .saturating_add(duration)
+                        .min(now.saturating_add(1800 * u64::from(MOVES_PER_TURN)));
+                }
+            }
+            return;
+        }
+        let buffs = self.martial_bonuses(self.weapon(), now);
+        let guard = self.incoming_guard(now, part, &units, &buffs, true);
+        let part = guard.target(part);
+        let previous = self.damage_taken;
+        self.resolve_impact(report, part, (units, scale), false, None, guard);
+        let dealt = self.damage_taken.saturating_sub(previous);
+        if shot.kind == SpitSap {
+            let protection = self
+                .worn_armor_ids()
+                .filter_map(|id| {
+                    let item = self.instance(id)?.kind;
+                    self.armor_stats(item)?.covers(part).then_some(())?;
+                    Some(
+                        self.armor_profile(item)?
+                            .environmental_protection(self.armor_damage(id).unwrap_or(0)),
+                    )
+                })
+                .fold(0u16, u16::saturating_add);
+            if dealt > protection {
+                self.inflict(CombatCondition::Sapped, now, dealt - protection);
+            }
+        } else if shot.kind == AcidAccurate && part == BodyPart::Head {
+            let eyes = self.environmental_protection().map_or(0, |p| p.eyes);
+            let duration = if dealt > eyes {
+                3 + self.combat_state().rolls.below(8)
+            } else {
+                1 + self.combat_state().rolls.below(3)
+            };
+            self.inflict(CombatCondition::Blinded, now, duration as u16);
+        }
+    }
+
+    fn acid_splash(&mut self, center: Point) {
+        let mut fields = vec![];
+        let mut rng = self.combat_state().rolls;
+        for p in crate::world::senses::square(&self.map, center, 3) {
+            if self.map.standing_cost(p).is_none()
+                || !p
+                    .line_to(center)
+                    .all(|q| self.map.standing_cost(q).is_some() && !self.vehicle_obstacle(q))
+            {
+                continue;
+            }
+            let mut one_in = |n: u16| n < 2 || rng.below(u64::from(n)) == 0;
+            if one_in(p.y.abs_diff(center.y)) && one_in(p.x.abs_diff(center.x)) {
+                fields.push((p, 2));
+            }
+        }
+        self.combat_state().rolls = rng;
+        self.place_spell_field(FieldKind::Acid, fields);
+    }
+}

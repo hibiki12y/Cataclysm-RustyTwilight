@@ -3,6 +3,21 @@ use super::{Language, Mode, Session};
 use crt_core::overmap::Vertical;
 
 impl Language {
+    pub(super) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
+        use crt_core::Direction::*;
+        let tr = |ko, en| self.text(ko, en);
+        [
+            (NorthWest, tr("북서쪽", "Northwest")),
+            (North, tr("북쪽", "North")),
+            (NorthEast, tr("북동쪽", "Northeast")),
+            (West, tr("서쪽", "West")),
+            (East, tr("동쪽", "East")),
+            (SouthWest, tr("남서쪽", "Southwest")),
+            (South, tr("남쪽", "South")),
+            (SouthEast, tr("남동쪽", "Southeast")),
+        ]
+    }
+
     pub(super) fn field_action(self, mission: &crate::mission::Mission<'_>) -> &'static str {
         match mission.cat_action() {
             Some((_, _, true)) => self.text("고양이 방생", "Release cat"),
@@ -190,16 +205,10 @@ impl Language {
             }
         }
         let directions = || {
-            vec![
-                ('7', tr("북서쪽", "Northwest")),
-                ('8', tr("북쪽", "North")),
-                ('9', tr("북동쪽", "Northeast")),
-                ('4', tr("서쪽", "West")),
-                ('6', tr("동쪽", "East")),
-                ('1', tr("남서쪽", "Southwest")),
-                ('2', tr("남쪽", "South")),
-                ('3', tr("남동쪽", "Southeast")),
-            ]
+            self.direction_commands()
+                .into_iter()
+                .map(|(dir, label)| (crate::controls::step_key(dir), label))
+                .collect::<Vec<_>>()
         };
         let digits = || {
             ('0'..='9')

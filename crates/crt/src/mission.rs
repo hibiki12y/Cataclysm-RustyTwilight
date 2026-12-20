@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_companion_actions()
+                            == (self.campaign_rules >= CampaignRules::NativeCompanionActions)
                         && save.includes_native_companions()
                             == (self.campaign_rules >= CampaignRules::NativeCompanions)
                         && save.includes_native_pet_push()
@@ -943,6 +945,9 @@ impl Start<'_> {
                     }
                     if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeCompanions {
                         game.world.enable_native_companions()?;
+                        if self.campaign_rules >= CampaignRules::NativeCompanionActions {
+                            game.world.enable_native_companion_actions()?;
+                        }
                     }
                 }
             }

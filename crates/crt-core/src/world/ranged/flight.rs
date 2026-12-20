@@ -17,11 +17,14 @@ impl Dispersion {
             .filter(|&n| n > 0.0)
             .map(|n| n * rolls.uniform())
             .sum();
-        let normal =
-            (self.weapon / 2.0 + rolls.normal_offset(self.weapon / 4.0)).clamp(0.0, self.weapon);
+        let normal = normal_dispersion(self.weapon, rolls);
         let signed = if rolls.below(2) == 0 { 1.0 } else { -1.0 };
         ((normal + linear) * self.multiplier / 60.0).to_radians() * signed
     }
+}
+
+pub(in crate::world) fn normal_dispersion(max: f64, rolls: &mut Random) -> f64 {
+    (max / 2.0 + rolls.normal_offset(max / 4.0)).clamp(0.0, max)
 }
 
 struct Flight {
@@ -41,7 +44,7 @@ struct Contact {
 
 /// Creature::deal_projectile_attack adds a partial dodge to the normalized
 /// miss distance. Fast projectiles ignore adjustments below one percent.
-fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random) -> f64 {
+pub(in crate::world) fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random) -> f64 {
     if dodge == 0. {
         return 0.0;
     }
@@ -81,7 +84,7 @@ impl World<'_> {
         self.player.line_to(target).find(|&p| self.obstacle(p))
     }
 
-    fn target_size(&self, index: usize, wide: bool) -> f64 {
+    pub(in crate::world) fn target_size(&self, index: usize, wide: bool) -> f64 {
         let Some(def) = self.monster_definition(self.zombies[index].kind) else {
             return 0.5;
         };
@@ -191,6 +194,7 @@ impl World<'_> {
         let profile = defenses.as_deref();
         let mut report = AttackReport {
             technique: None,
+            trajectory: None,
             aimed_mount: None,
             weapon_attack: None,
             spell: None,

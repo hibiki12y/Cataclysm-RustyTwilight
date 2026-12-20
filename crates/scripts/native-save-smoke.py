@@ -120,6 +120,10 @@ STAGES = {
         "milking",
         "milk_later",
         "milked",
+        "drank",
+        "poured",
+        "poured_some",
+        "cancelled_milk",
         "refill_limit",
         "refilled",
         "shearing",
@@ -144,6 +148,15 @@ STAGES = {
         "protected",
         "lifter",
         "exposed",
+        "charge_before",
+        "charge_tick",
+        "charge_full",
+        "charge_idle",
+        "wall_ready",
+        "wall_impact",
+        "collision_ready",
+        "collision_impact",
+        "intercepted",
     ),
     "mount_fear": (
         "far",
@@ -2368,6 +2381,16 @@ def wool_state(report):
     )
 
 
+def loose_milk(report):
+    x, y = report["player"]
+    portions = [i for i in report["item_instances"] if i["id"] == "milk_raw"]
+    check(
+        all(i["position"] == [x, y + 1] and not i["contents"] for i in portions),
+        "milk moved away from the chosen ground square or acquired a bottle",
+    )
+    return sum(i.get("pack_charges", i["count"]) for i in portions)
+
+
 def native_husbandry(stage, report, source):
     (sheep,) = source["active_monsters"]
     work = source["player"]["activity"]
@@ -2388,6 +2411,10 @@ def native_husbandry(stage, report, source):
         )
     tied = stage in {"manual", "kept"} or active
     poured = stage in {"milked", "refill_limit", "refilled"}
+    check(
+        loose_milk(report) == {"poured": 5, "poured_some": 2}.get(stage, 0),
+        f"{stage} milk spilled or duplicated",
+    )
     shorn = stage in {"shorn", "kept"}
     check(
         dairy_state(report)
@@ -2412,6 +2439,11 @@ def continue_husbandry(play, initial, folder):
         ("ready", "milked", "_6,."),
         ("milking", "milked", "_."),
         ("milk_later", "milked", "_."),
+        ("milking", "drank", "_e"),
+        ("ready", "drank", "_6,e"),
+        ("ready", "poured", "_6,g2."),
+        ("milk_later", "poured_some", "_g2]]."),
+        ("milking", "cancelled_milk", "_n"),
         ("ready", "shorn", "_6x."),
         ("shearing", "shorn", "_."),
         ("shear_later", "shorn", "_."),
@@ -2421,6 +2453,7 @@ def continue_husbandry(play, initial, folder):
         expected = initial[reference]
         check(
             dairy_state(done) == dairy_state(expected)
+            and loose_milk(done) == loose_milk(expected)
             and wool_state(done) == wool_state(expected)
             and "animal_work" not in done["movement"],
             f"{begin} did not finish like {reference}",
@@ -2507,6 +2540,38 @@ def native_mechs(stage, report, source):
         all(p["hp"] == rider["body"][name]["hp_cur"] for name, p in parts.items()),
         f"{stage} pilot injuries",
     )
+    if stage.startswith("charge_"):
+        expected = {
+            "charge_before": {"gain": 200, "in_moves": 100},
+            "charge_tick": {"gain": 99, "in_moves": 72000},
+        }.get(stage)
+        check(status.get("next_charge") == expected, f"{stage} charge boundary")
+    if stage.startswith(("wall_", "collision_")) or stage == "intercepted":
+        x, y = report["player"]
+        hulks = sorted(
+            (m for m in report["monsters"] if m["id"] == "mon_zombie_hulk"),
+            key=lambda m: m["position"],
+        )
+        original = sorted(
+            (m for m in source["active_monsters"] if m["typeid"] == "mon_zombie_hulk"),
+            key=lambda m: m["pos_abs"],
+        )
+        check(
+            len(hulks) == len(original) == (2 if stage.startswith("collision_") else 1)
+            and all(
+                live["position"] == [x + i, y]
+                and live["hp"] == saved["hp"]
+                and live.get("sap_moves", 0) == 100 * pet_duration(saved, "sap")
+                for i, (live, saved) in enumerate(zip(hulks, original), 1)
+            ),
+            f"{stage} actual impact target, landing, sap or health",
+        )
+        if stage == "intercepted":
+            check(
+                frame["hp"] + hulks[0]["hp"] == 320 + 480 - 16
+                and 0 < hulks[0]["sap_moves"] < 1600,
+                "a glob missed both bodies or hit the rider through a closed cockpit",
+            )
     if stage in ("protected", "exposed"):
         loss = sum(p["max_hp"] - p["hp"] for p in parts.values())
         check(
@@ -2531,6 +2596,7 @@ def continue_mechs(play, initial, folder):
         ("exited", "_6-.", "removed"),
         ("contact", "l", "strike"),
         ("automatic", "*6.", "burst"),
+        ("charge_before", ".", "charge_tick"),
     ):
         after = play("action", ["--load", begin], key)
         target = initial[end]

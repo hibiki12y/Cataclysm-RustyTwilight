@@ -32,6 +32,8 @@ fn distance(a: Point, b: Point) -> u16 {
 pub(super) struct Timers {
     ready: BTreeMap<SpecialAttack, u64>,
     holding_until: u64,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) sap_until: u64,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lua: Option<Box<crate::mods::AiState>>,
@@ -136,9 +138,18 @@ impl Timers {
         self.ready.insert(kind, u64::from(seconds) * SECOND);
     }
     /// monster::poly starts every attack of the replacement type on cooldown.
-    pub(super) fn reset_attacks(&mut self, def: &MonsterDefinition, at: u64, effects: bool) {
+    pub(super) fn reset_attacks(
+        &mut self,
+        def: &MonsterDefinition,
+        at: u64,
+        effects: bool,
+        projectiles: bool,
+    ) {
         self.ready.clear();
-        for (&attack, timing) in def.tactics.available(true, effects) {
+        for (&attack, timing) in def
+            .tactics
+            .available_with_projectiles(true, effects, projectiles)
+        {
             self.ready.insert(
                 attack,
                 at.saturating_add(u64::from(timing.cooldown) * SECOND),
@@ -174,6 +185,7 @@ impl Timers {
             && !self.docile
             && self.holding_until <= now
             && self.stunned_until <= now
+            && self.sap_until <= now
             && self.down_until <= now
             && self.ready.values().all(|deadline| *deadline <= now)
     }
@@ -281,6 +293,20 @@ fn allies(a: &MonsterDefinition, b: &MonsterDefinition) -> bool {
 }
 
 impl Monster<'_> {
+    pub fn sap_until(&self) -> u64 {
+        self.timers.sap_until
+    }
+
+    pub(in crate::world) fn active_speed(&self, data: &crate::Catalog, now: u64) -> u16 {
+        let speed = self.spell_speed(data);
+        let speed = if self.sap_until() > now && speed > 0 {
+            speed.saturating_sub(25).max(1)
+        } else {
+            speed
+        };
+        self.web_speed(speed)
+    }
+
     pub fn special_disabled(&self, attack: SpecialAttack) -> bool {
         self.native
             .as_ref()
@@ -448,7 +474,11 @@ impl<'a> World<'a> {
         let def = self.monster_definition(actor.kind)?;
         let advanced = self.advanced_tactics_enabled();
         def.tactics
-            .available(advanced, self.combat_effects_enabled())
+            .available_with_projectiles(
+                advanced,
+                self.combat_effects_enabled(),
+                self.native_companion_actions_enabled(),
+            )
             .find_map(|(&kind, timing)| {
                 if actor.special_disabled(kind)
                     || actor
@@ -457,6 +487,13 @@ impl<'a> World<'a> {
                 {
                     return None;
                 }
+                // Pursuit counts grid steps, while projectile range follows
+                // the active distance option, including on diagonals.
+                let distance = if self.traces_monster_projectile(kind) {
+                    self.distance_to(actor.position, self.player)
+                } else {
+                    distance
+                };
                 if let Some(profile) = def.tactics.profiles.get(&kind) {
                     return self
                         .can_use_profile(index, kind, distance, now, def, profile)
@@ -504,6 +541,10 @@ impl<'a> World<'a> {
         state.last = Some(kind);
         if state.advanced.is_some() {
             state.last_attacker = Some(def.id.clone());
+        }
+        if self.traces_monster_projectile(kind) {
+            self.monster_projectile(index, kind, now);
+            return;
         }
         if let Some(profile) = def.tactics.profiles.get(&kind) {
             self.use_profile(index, kind, now, def, profile);
@@ -644,6 +685,8 @@ impl<'a> World<'a> {
                 match (t.last, t.last_attacker.as_deref()) {
                     (Some(kind), Some(id)) =>
                         t.advanced.is_some()
+                            && (!kind.companion_projectile()
+                                || self.native_companion_actions_enabled())
                             && self
                                 .map
                                 .catalog()

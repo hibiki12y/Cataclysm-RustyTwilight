@@ -127,9 +127,21 @@ impl World<'_> {
 
     pub(in crate::world) fn resolve_incoming(
         &mut self,
-        mut report: AttackReport,
+        report: AttackReport,
         part: BodyPart,
         units: Vec<DamageUnit>,
+        bleed_flag: bool,
+        armor_percent: Option<u16>,
+        guard: crate::world::martial::Guard,
+    ) {
+        self.resolve_impact(report, part, (units, 1.0), bleed_flag, armor_percent, guard);
+    }
+
+    pub(super) fn resolve_impact(
+        &mut self,
+        mut report: AttackReport,
+        part: BodyPart,
+        (units, scale): (Vec<DamageUnit>, f64),
         bleed_flag: bool,
         armor_percent: Option<u16>,
         mut guard: crate::world::martial::Guard,
@@ -166,14 +178,9 @@ impl World<'_> {
             self.shell_protect(part, &mut unit, percent);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
             unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
-            let prevented = raw - unit.amount;
-            blocked = blocked.saturating_add(prevented);
-            report.damage.push(DamageReport {
-                kind: unit.kind,
-                raw,
-                blocked: prevented,
-                dealt: unit.amount,
-            });
+            let damage = DamageReport::mitigated(unit.kind, raw, unit.amount, scale);
+            blocked = blocked.saturating_add(damage.blocked);
+            report.damage.push(damage);
         }
         report.block = guard.report();
         self.last_hit = Some((part, blocked));

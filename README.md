@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.198.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.199.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1916,12 +1916,16 @@ Dogs avoid fire and electrical sparks even when pushed. Sparks in a BN save work
 ## When an enemy aims at your horse
 
 In `horse_melee` and `horse_acid`, two giant slugs target your horse. Wait with **.** and press **?** to compare **Aimed at** with the defender to the right of the arrow.
-The first attack reaches the rider. On the second wait the horse takes 1 damage in melee or 5 from acid. A direct attack on the rider stays with the rider.
+In `horse_melee` the first blow reaches you and the second costs the horse 1 HP.
+In `horse_acid`, compare the shot path, target size and shot error. A missed glob can still leave a pool of acid.
+In `horse_sap` a biollante spits through a crowded lane. Sap slows the creature it hits. A boomer in `horse_bile` sprays along the whole line.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v198.json
-cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
+cargo run --quiet --locked -- --load horse-v199.json --replay '.?'
 cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_sap/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_bile/test.sav --seed 42 --replay '.?'
 ```
 
 ## Milk and shear a sheep
@@ -1931,14 +1935,25 @@ Work for ten seconds with **X** or finish with **.**. Press **_** to return to a
 This example puts two portions of raw milk in the second bottle and leaves three with the sheep.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v198.json
-cargo run --quiet --locked -- --load milk-v198.json --replay '_.'
+cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v199.json
+cargo run --quiet --locked -- --load milk-v199.json --replay '_.'
 cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --replay '_x_.'
 ```
 
 To start shearing, select the sheep and press **X** and **.**. The last command resumes a job started in BN.
 The electric shears go from 75 to 50 charges and 22 wool staples land at your feet. Wait a season for regrowth. You cannot start shearing in winter.
 A temporary tie comes off when work ends. A rope you attached yourself stays in place.
+
+To milk without a bottle, open **_**, **6**, **,**. Press **E** to drink one serving or **G** to pour.
+Choose a square with **1–9** (**5** for your feet). The initial amount is the whole yield. Press **]** twice to select two servings, then **.** to confirm.
+You can save at the amount prompt. **Esc** returns to the bottle list. Cancelling work with **N** leaves the milk with the sheep.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
+cargo run --quiet --locked -- --import-bn-world demo/milk_pour/test.sav --seed 42 --replay '_6,g2]]' --save pour-v199.json
+cargo run --quiet --locked -- --load pour-v199.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 42 --replay '_6,._g5.'
+```
 
 ## Pilot a mech
 
@@ -1947,13 +1962,22 @@ Free your hands before boarding a mech with an integrated gun. Press **M** on th
 Walking costs two charges per step, crouching one and running three. Press **_**, choose an exit direction and press **D** to dismount. A removed pack lands at your feet.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v198.json
-cargo run --quiet --locked -- --load pilot-v198.json --replay '_4d_6-.'
+cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v199.json
+cargo run --quiet --locked -- --load pilot-v199.json --replay '_4d_6-.'
 cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 42 --replay '_6-._6m*m6.'
 ```
 
 The last command aims with **\***, selects automatic fire with **M** and fires east. Each beam costs 50 charges, so the combat mech fires twice from a pack with 149 charges and leaves 49.
 Recon and combat cockpits protect you from hits aimed at the frame. In the open lifting mech, a hit can divert to you.
+
+Press **_** to check the next charge. The atomic pack gains 200 every 12 minutes up to 100,000. In `mech_charge` one wait raises it from 99,701 to 99,901. Only 99 more will fit.
+A hydraulic strike costs five charges. Press **?** to check the landing and damage after the target hits a bulkhead or another creature.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+```
 
 ## Continue a trip from a BN world
 
@@ -2826,7 +2850,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.198.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.199.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

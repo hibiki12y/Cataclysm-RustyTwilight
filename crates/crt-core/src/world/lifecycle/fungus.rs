@@ -64,19 +64,28 @@ fn reaction<'a>(data: &'a Catalog, id: &str) -> Reaction<'a> {
 }
 
 impl<'a> Monster<'a> {
-    fn fungal_form(&mut self, def: &'a MonsterDefinition, turn: Conversion, effects: bool) {
+    fn fungal_form(
+        &mut self,
+        def: &'a MonsterDefinition,
+        turn: Conversion,
+        effects: bool,
+        projectiles: bool,
+    ) {
         // monster::poly truncates the ratio after multiplying by the new
         // maximum. An injured creature can die when the result is zero.
         let fraction = f64::from(self.hp) / f64::from(self.max_hp());
         let web = self.timers.webbed;
         let stunned = self.timers.stunned_until;
         let down = self.timers.down_until;
+        let sap = self.timers.sap_until;
         self.transform(def);
         self.hp = (fraction * f64::from(self.max_hp())) as u16;
         self.timers.webbed = web;
         self.timers.stunned_until = stunned;
         self.timers.down_until = down;
-        self.timers.reset_attacks(def, turn.at, effects);
+        self.timers.sap_until = sap;
+        self.timers
+            .reset_attacks(def, turn.at, effects, projectiles);
         if !turn.loyal {
             self.mission_pet = None;
             self.timers.nickname = None;
@@ -103,7 +112,7 @@ impl<'a> Monster<'a> {
         let revives = data
             .monster_definition(self.kind.id())
             .is_some_and(|m| m.flags.contains("REVIVES"));
-        self.fungal_form(def, turn, false);
+        self.fungal_form(def, turn, false, false);
         Ok(revives)
     }
 }
@@ -225,6 +234,7 @@ impl World<'_> {
             return false;
         }
         let effects = self.combat_effects_enabled();
+        let projectiles = self.native_companion_actions_enabled();
         let actor = &mut self.zombies[index];
         let mut turn = Conversion {
             at,
@@ -247,7 +257,7 @@ impl World<'_> {
             history.fungus = Some(turn);
         }
         actor.position = position;
-        actor.fungal_form(def, turn, effects);
+        actor.fungal_form(def, turn, effects, projectiles);
         if actor.hp == 0 && !self.kill_monster(index) {
             self.zombies[index].hp = 1;
         }

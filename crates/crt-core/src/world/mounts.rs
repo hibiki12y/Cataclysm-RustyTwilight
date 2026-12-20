@@ -6,7 +6,7 @@ mod care;
 mod companions;
 mod husbandry;
 mod mechs;
-pub use husbandry::{AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MilkVessel};
+pub use husbandry::{AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MilkUse, MilkVessel};
 pub(super) use husbandry::{Udder, Work};
 pub(super) use mechs::MechChange;
 pub use mechs::{MechAction, MechStatus};
@@ -70,6 +70,12 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     companions: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    companion_actions: Option<u64>,
     /// Whether the survivor was riding at the last Character::reset_stats.
     #[serde(
         default,
@@ -149,10 +155,6 @@ impl Monster<'_> {
     pub fn saddled(&self) -> bool {
         self.pet().is_some_and(|pet| pet.saddled)
     }
-
-    fn riding_speed(&self, data: &Catalog) -> u16 {
-        self.web_speed(self.spell_speed(data))
-    }
 }
 
 impl<'a> World<'a> {
@@ -204,6 +206,7 @@ impl<'a> World<'a> {
             stairs: None,
             mounted_combat: false,
             companions: None,
+            companion_actions: None,
             rider_dodge: None,
             initial_rider_dodge: false,
             slot,
@@ -287,7 +290,10 @@ impl<'a> World<'a> {
     }
 
     pub fn riding_speed(&self) -> Option<u16> {
-        Some(self.ridden_animal()?.riding_speed(self.map.catalog()))
+        Some(
+            self.ridden_animal()?
+                .active_speed(self.map.catalog(), self.elapsed_moves),
+        )
     }
 
     pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
@@ -321,6 +327,7 @@ impl<'a> World<'a> {
                 state.stairs,
                 state.mounted_combat,
                 state.companions,
+                state.companion_actions,
             )
         };
         ensure!(
@@ -366,7 +373,7 @@ impl<'a> World<'a> {
 
     // Character::height scales integral centimeters by creature_size before
     // Character::bodyweight applies BN's fixed BMI of 25.
-    fn rider_size(&self) -> (i16, u64) {
+    pub(super) fn rider_size(&self) -> (i16, u64) {
         let height = u64::from(self.mounts.expect("mount rules").height);
         match self
             .mutations()
@@ -453,7 +460,7 @@ impl<'a> World<'a> {
         let def = m.definition.expect("mountable animal");
         self.mount_powered()
             && m.disabled_until() <= self.elapsed_moves
-            && m.riding_speed(self.map.catalog()) > 0
+            && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0
             && def.allows_water_depth(cell)
             && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
             && (def.flags.contains("MOUNTABLE_OBSTACLES")
@@ -502,7 +509,7 @@ impl<'a> World<'a> {
             ensure!(
                 self.valid_mech_rider(m)
                     && m.disabled_until() <= self.elapsed_moves
-                    && m.riding_speed(self.map.catalog()) > 0,
+                    && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
                 "mech needs a battery and free hands for its built-in weapon"
             );
             return Ok(i);
@@ -522,7 +529,8 @@ impl<'a> World<'a> {
             "animal overloaded"
         );
         ensure!(
-            m.disabled_until() <= self.elapsed_moves && m.riding_speed(self.map.catalog()) > 0,
+            m.disabled_until() <= self.elapsed_moves
+                && m.active_speed(self.map.catalog(), self.elapsed_moves) > 0,
             "animal unable to move"
         );
         Ok(i)

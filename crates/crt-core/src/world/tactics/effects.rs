@@ -19,6 +19,7 @@ pub enum CombatCondition {
     Weakened,
     Unsteady,
     Blinded,
+    Sapped,
 }
 use CombatCondition::*;
 mod gas;
@@ -37,7 +38,7 @@ impl Affliction {
 
 impl CombatCondition {
     pub(in crate::world) fn max_seconds(self, data: &Catalog, mount_fear: bool) -> u16 {
-        if self == BadlyPoisoned {
+        if matches!(self, BadlyPoisoned | Sapped) {
             return 1800;
         }
         let kind = self;
@@ -82,6 +83,10 @@ impl CombatEffects {
             "invalid gas exposure"
         );
         for (&kind, &until) in &self.conditions {
+            ensure!(
+                kind != Sapped || world.native_companion_actions_enabled(),
+                "sap requires native projectile rules"
+            );
             let inhaled = kind == BadlyPoisoned || (kind == Poisoned && self.inhaled_poison);
             let limit = if inhaled {
                 data.gas_duration(kind)
@@ -173,6 +178,9 @@ impl World<'_> {
         }
         self.mobility.as_mut().expect("mobile survivor").posture = crate::Posture::Standing;
     }
+    pub(in crate::world) fn coated_in_sap(&self) -> bool {
+        self.afflicted(Sapped, self.elapsed_moves)
+    }
     pub(in crate::world) fn bile_blinded(&self) -> bool {
         self.afflicted(Blinded, self.elapsed_moves)
     }
@@ -190,6 +198,7 @@ impl World<'_> {
             ),
             (Weakened, 15),
             (Unsteady, 25),
+            (Sapped, 25),
         ]
         .into_iter()
         .filter_map(|(kind, n)| self.afflicted(kind, self.elapsed_moves).then_some(n))
@@ -299,7 +308,15 @@ impl World<'_> {
             .and_then(|t| t.effects.as_mut())
             .expect("combat effects");
         let until = state.conditions.entry(kind).or_default();
-        *until = (*until).max(now.saturating_add(u64::from(seconds) * SECOND));
+        let duration = u64::from(seconds) * SECOND;
+        *until = if kind == Sapped {
+            (*until)
+                .max(now)
+                .saturating_add(duration)
+                .min(now.saturating_add(1800 * SECOND))
+        } else {
+            (*until).max(now.saturating_add(duration))
+        };
         if matches!(kind, Downed | Blinded) {
             self.running = false;
             self.reset_aim();
@@ -387,10 +404,11 @@ impl World<'_> {
             || (profile.requires_grab && (range != 1 || actor.timers.holding_until <= now))
             || self.boarded_vehicle().is_some()
             || !self.sees_survivor(actor, now)
-            || !actor
-                .position
-                .line_to(self.player)
-                .all(|p| self.clear_attack_square(p))
+            || (!self.traces_monster_projectile(kind)
+                && !actor
+                    .position
+                    .line_to(self.player)
+                    .all(|p| self.clear_attack_square(p)))
         {
             return false;
         }

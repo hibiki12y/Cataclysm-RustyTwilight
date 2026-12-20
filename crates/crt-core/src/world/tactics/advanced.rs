@@ -117,6 +117,15 @@ impl World<'_> {
         match kind {
             SpecialAttack::ShriekAlert => range <= 15,
             SpecialAttack::Howl | SpecialAttack::Rattle => range <= 4,
+            SpecialAttack::SpitSap => range <= 12,
+            SpecialAttack::AcidAccurate => (2..=10).contains(&range),
+            SpecialAttack::Acid if self.traces_monster_projectile(kind) => {
+                range <= 10
+                    && actor.position.line_to(self.player).all(|p| {
+                        p == self.player
+                            || self.map.standing_cost(p).is_some() && !self.vehicle_obstacle(p)
+                    })
+            }
             SpecialAttack::Acid => {
                 range <= 10
                     && actor.position.line_to(self.player).all(|p| {

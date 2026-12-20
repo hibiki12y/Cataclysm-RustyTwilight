@@ -3,8 +3,10 @@
 #    include "activity_handlers.h"
 #    include "avatar.h"
 #    include "avatar_action.h"
+#    include "ballistics.h"
 #    include "cached_options.h"
 #    include "cursesdef.h"
+#    include "dispersion.h"
 #    include "effect.h"
 #    include "flag.h"
 #    include "game.h"
@@ -26,6 +28,7 @@
 #    include "player_activity.h"
 #    include "projectile.h"
 #    include "ranged.h"
+#    include "relic.h"
 #    include "type_id.h"
 
 #    include <SDL3/SDL_events.h>
@@ -1349,6 +1352,63 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husba
         REQUIRE(sheep->ammo.at(milk) == 7);
         capture("refilled");
     }
+    // Finish through the real liquid picker. Measure only the transfer,
+    // independent of the 12,000 moves spent on ACT_MILK itself.
+    SECTION("unbottled milk") {
+        pet_choice(*sheep, {"m"});
+        REQUIRE(sheep->has_effect(tied));
+        const auto finish = [&](int cost) {
+            const auto restore = restore_on_out_of_scope<bool>(test_mode);
+            test_mode = false;
+            who.set_moves(100);
+            activity_handlers::milk_finish(&*who.activity, &who);
+            REQUIRE(who.get_moves() == 100 - cost);
+            REQUIRE(who.activity->is_null());
+            REQUIRE_FALSE(sheep->has_effect(tied));
+            REQUIRE(bottle.contents.empty());
+        };
+        const auto ground = [&]() {
+            const auto stack = get_map().i_at(who.bub_pos() + point_south);
+            REQUIRE(stack.size() == 1);
+            const auto* const portion = *stack.begin();
+            REQUIRE(portion->typeId() == milk);
+            return portion->charges;
+        };
+        SECTION("drink a serving") {
+            const auto roll = rng_scope{42};
+            queue_responses({"e"});
+            finish(250);
+            REQUIRE(sheep->ammo.at(milk) == 4);
+            capture("drank");
+        }
+        SECTION("empty the udder") {
+            queue_responses({"g", "j"});
+            finish(100);
+            REQUIRE(ground() == 5);
+            REQUIRE(sheep->ammo.at(milk) == 0);
+            capture("poured");
+        }
+        SECTION("pour two") {
+            queue_responses({"G"});
+            // The amount prompt starts with the whole yield selected.
+            auto erase = SDL_Event{};
+            erase.key.type = SDL_EVENT_KEY_DOWN;
+            erase.key.key = SDLK_BACKSPACE;
+            erase.key.down = true;
+            REQUIRE(SDL_PushEvent(&erase));
+            queue_responses({"2", "\n", "j"});
+            finish(100);
+            REQUIRE(ground() == 2);
+            REQUIRE(sheep->ammo.at(milk) == 3);
+            capture("poured_some");
+        }
+        SECTION("cancel the liquid prompt") {
+            queue_responses({"\x1b"});
+            finish(0);
+            REQUIRE(sheep->ammo.at(milk) == 5);
+            capture("cancelled_milk");
+        }
+    }
     SECTION("wool") {
         pet_choice(*sheep, {"S"});
         REQUIRE(who.activity->id() == activity_id("ACT_SHEAR"));
@@ -1503,6 +1563,114 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") 
         REQUIRE(mech.get_hp() == armor - 32);
         REQUIRE(cell.ammo_remaining() == 89999);
         capture("protected");
+    }
+    // Use the installed item processor at both sides of the absolute
+    // twelve-minute boundary. A full battery keeps its last charge time.
+    SECTION("atomic battery clock") {
+        auto& mech = add("mon_mech_lifter");
+        auto& cell = battery(99701);
+        const auto noon = calendar::turn;
+        set_time(noon + 12_minutes - 1_turns);
+        relic_funcs::process_recharge(cell, &who);
+        REQUIRE(cell.get_var("relic_was_in_inventory", false));
+        pet_choice(mech, {"x", "2"});
+        REQUIRE(mech.get_battery_item() == &cell);
+        mech.process_items();
+        REQUIRE(cell.ammo_remaining() == 99701);
+        capture("charge_before");
+        set_time(noon + 12_minutes);
+        mech.process_items();
+        REQUIRE(cell.ammo_remaining() == 99901);
+        REQUIRE(cell.get_var("last_relic_process", 0) == to_turn<int>(calendar::turn));
+        capture("charge_tick");
+        set_time(noon + 24_minutes);
+        mech.process_items();
+        REQUIRE(cell.ammo_remaining() == 100000);
+        const auto full = to_turn<int>(calendar::turn);
+        capture("charge_full");
+        set_time(noon + 36_minutes);
+        mech.process_items();
+        REQUIRE(cell.ammo_remaining() == 100000);
+        REQUIRE(cell.get_var("last_relic_process", 0) == full);
+        capture("charge_idle");
+    }
+    // Use the lifter's actual launch velocity. A solid bulkhead and a
+    // surviving second creature both stop the target on the near square.
+    SECTION("hydraulic impact") {
+        auto& mech = add("mon_mech_lifter");
+        battery(70005);
+        pet_choice(mech, {"x", "2"});
+        who.mount_creature(mech);
+        const auto first = who.bub_pos() + point_east;
+        const auto contact = first + point_east;
+        auto* const target = g->place_critter_at(mtype_id("mon_zombie_hulk"), first);
+        REQUIRE(target != nullptr);
+        const auto speed = 3 * mech.type->melee_dice * mech.type->melee_sides;
+        REQUIRE(speed == 96);
+        const auto health = target->get_hp();
+        const auto roll = rng_scope{42};
+        SECTION("wall") {
+            here.ter_set(contact, ter_id("t_wall_bulkhead"));
+            capture("wall_ready");
+            g->fling_creature(target, 0_degrees, speed);
+            REQUIRE(target->bub_pos() == first);
+            REQUIRE(here.impassable(contact));
+            const auto loss = health - target->get_hp();
+            REQUIRE(loss >= 116);
+            REQUIRE(loss <= 248);
+            capture("wall_impact");
+        }
+        SECTION("two bodies") {
+            auto* const other = g->place_critter_at(mtype_id("mon_zombie_hulk"), contact);
+            REQUIRE(other != nullptr);
+            REQUIRE(other->get_hp() == health);
+            capture("collision_ready");
+            g->fling_creature(target, 0_degrees, speed);
+            REQUIRE(target->bub_pos() == first);
+            REQUIRE(other->bub_pos() == contact);
+            REQUIRE(target->get_hp() == other->get_hp());
+            const auto loss = health - target->get_hp();
+            REQUIRE(loss >= 188);
+            REQUIRE(loss <= 380);
+            capture("collision_impact");
+        }
+    }
+    // Trace complete shots with a large bystander between the biollante
+    // and a closed cockpit. Every glob must end on exactly one defender.
+    SECTION("sap line of fire") {
+        auto& mech = add("mon_mech_recon");
+        battery(70005);
+        pet_choice(mech, {"x", "2"});
+        who.mount_creature(mech);
+        const auto first = who.bub_pos() + point_east;
+        auto* const middle = g->place_critter_at(mtype_id("mon_zombie_hulk"), first);
+        auto* const spitter = g->place_critter_at(mtype_id("mon_biollante"), first + point_east);
+        REQUIRE(middle != nullptr);
+        REQUIRE(spitter != nullptr);
+        const auto roll = rng_scope{42};
+        const auto suppress = scoped_projectile_animation_suppression{};
+        auto glob = projectile{};
+        glob.speed = 1000;
+        glob.range = 12;
+        glob.impact = damage_instance(DT_TRUE, 1);
+        glob.add_effect(ammo_effect_str_id("NO_DAMAGE_SCALING"));
+        glob.add_effect(ammo_effect_str_id("APPLY_SAP"));
+        const auto health = who.get_hp();
+        const auto armor = mech.get_hp();
+        const auto body = middle->get_hp();
+        for (auto i = 0; i < 16; ++i) {
+            const auto shot = projectile_attack(
+                glob, spitter->bub_pos(), who.bub_pos(), dispersion_sources{}, spitter);
+            REQUIRE(shot.hit_critter != nullptr);
+            REQUIRE((shot.hit_critter == middle || shot.hit_critter == &mech));
+            REQUIRE(shot.end_point == shot.hit_critter->bub_pos());
+        }
+        REQUIRE(who.get_hp() == health);
+        REQUIRE(mech.get_hp() < armor);
+        REQUIRE(middle->get_hp() < body);
+        REQUIRE(armor - mech.get_hp() + body - middle->get_hp() == 16);
+        REQUIRE(middle->has_effect(efftype_id("sap")));
+        capture("intercepted");
     }
     SECTION("open cockpit") {
         auto& mech = add("mon_mech_lifter");

@@ -26,6 +26,8 @@ pub struct MechStatus {
     pub cell: Option<u64>,
     pub charges: Option<u32>,
     pub capacity: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_charge: Option<crate::CellRecharge>,
     pub defensive: bool,
     pub strength_bonus: u16,
     pub weapon: Option<String>,
@@ -184,6 +186,7 @@ impl<'a> World<'a> {
             capacity,
             cell,
             charges: cell.and_then(|id| self.cargo_charge(id)),
+            next_charge: cell.and_then(|id| self.next_mech_charge(id)),
             defensive: m.has_monster_flag("MECH_DEFENSIVE"),
             strength_bonus: def.mech_str_bonus,
             weapon: def.mech_weapon.clone(),

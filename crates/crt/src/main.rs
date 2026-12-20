@@ -89,6 +89,8 @@ const HELP: &str =
                    The attempt costs 30 moves even if the destination is blocked.
                    Select livestock with _ and a direction. Use , to milk or X to shear,
                    [ ] to select a container, X for 10 seconds or . to finish.
+                   Milk without a bottle with E to drink or G to pour on the ground.
+                   Use 1-9 for the square (5 at your feet), [ ] for the amount, then .
                    Press _ to resume animal work, then N to cancel or . to finish.
                    For a friendly mech, use - and . to change its battery, M to pilot,
                    * to aim, and _ with an exit direction and D to dismount.
@@ -3098,15 +3100,19 @@ fn report(game: &Mission) -> serde_json::Value {
                     if blind > 0 {
                         actor["blind_moves"] = blind.into();
                     }
+                    if m.sap_until() > world.elapsed_moves() {
+                        actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();
+                    }
                     if m.webbed() > 0 {
                         actor["webbed"] = m.webbed().into();
                     }
                     if let Some(def) = world.monster_definition(m.kind) {
                         let cooldowns = def
                             .tactics
-                            .available(
+                            .available_with_projectiles(
                                 world.advanced_tactics_enabled(),
                                 world.combat_effects_enabled(),
+                                world.native_companion_actions_enabled(),
                             )
                             .map(|(&attack, _)| {
                                 let left = m

@@ -38,6 +38,8 @@ pub enum FieldKind {
     // Append to keep the previous field roll streams stable.
     #[serde(rename = "fd_fungicidal_gas")]
     FungicidalGas,
+    #[serde(rename = "fd_bile")]
+    Bile,
 }
 
 impl FieldKind {
@@ -93,6 +95,7 @@ impl FieldRules {
             ColdAir => (5, 6000, 100, 0, [false; 3]),
             Water => (30, 0, 0, 0, [false; 3]),
             FungicidalGas => (30, 60, 100, 15, [false, false, true]),
+            Bile => (1440, 0, 0, 0, [false; 3]),
         };
         Self {
             half_life: if kind == Electricity { 2 } else { minutes * 60 },
@@ -101,6 +104,7 @@ impl FieldRules {
                 Acid => 120,
                 NuclearGas => 1800,
                 FungicidalGas => 3000,
+                Bile => 1500,
                 ColdAir => 60,
                 _ => 0,
             },
@@ -251,6 +255,7 @@ fn legacy_fields<S: serde::Serializer>(
                     | FieldKind::FungalHaze
                     | FieldKind::Water
                     | FieldKind::FungicidalGas
+                    | FieldKind::Bile
             ) && !key.requires_arcana()
         })
         .collect::<BTreeMap<_, _>>()
@@ -278,6 +283,7 @@ impl Default for Climate {
                 ColdAir,
                 Water,
                 FungicidalGas,
+                Bile,
             ]
             .into_iter()
             .map(|k| (k, FieldRules::defaults(k)))
@@ -336,7 +342,9 @@ impl Catalog {
         let mut hash = Fingerprint::new();
         for (kind, rules) in &self.climate.fields {
             // Fungicidal gas has its own opt-in lifecycle fingerprint.
-            if *kind == FieldKind::FungicidalGas || *kind == FieldKind::Water && !include_water {
+            if matches!(kind, FieldKind::Bile | FieldKind::FungicidalGas)
+                || *kind == FieldKind::Water && !include_water
+            {
                 continue;
             }
             hash.record(&(

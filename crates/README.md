@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.198.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.199.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2376,12 +2376,16 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 ## 말이 공격받을 때
 
 `horse_melee`와 `horse_acid`에서 거대 민달팽이 두 마리가 말을 겨냥합니다. **.** 으로 기다린 뒤 **?** 로 전투 기록을 열어 조준 대상과 화살표 오른쪽의 실제 방어자를 비교하세요.
-첫 공격은 기수에게 전이됩니다. 한 번 더 기다리면 말이 근접 공격으로 피해 1을, 산성액으로는 피해 5를 받습니다. 처음부터 기수를 겨냥한 공격에는 전이 판정이 없습니다.
+`horse_melee`에서 첫 공격은 기수가 맞고 두 번째 공격에는 말의 체력이 1 줄어듭니다.
+`horse_acid`에서는 투사체 경로와 표적 크기, 탄도 오차를 확인하세요. 빗나간 산성액도 떨어진 곳에 웅덩이를 만듭니다.
+`horse_sap`에서는 비올란테가 뱉은 수액을 맞은 생물이 느려집니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v198.json
-cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
+cargo run --quiet --locked -- --load horse-v199.json --replay '.?'
 cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_sap/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_bile/test.sav --seed 42 --replay '.?'
 ```
 
 ## 착유와 털 깎기
@@ -2390,13 +2394,24 @@ cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 
 작업 도중에는 **_**로 돌아와 **N**으로 취소하거나 계속하세요. 아래 예제에서는 두 번째 병에 생우유 2회분을 받고 양에게 3회분이 남습니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v198.json
-cargo run --quiet --locked -- --load milk-v198.json --replay '_.'
+cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v199.json
+cargo run --quiet --locked -- --load milk-v199.json --replay '_.'
 cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --replay '_x_.'
 ```
 
 새로 털을 깎으려면 양을 선택한 뒤 **X**와 **.** 을 누르세요. 마지막 예제는 BN에서 하던 털 깎기를 이어 갑니다. 전동 가위의 전력이 75에서 50으로 줄고 발밑에 양털 22개가 놓입니다.
 겨울에는 새로 털을 깎을 수 없고 깎은 뒤에는 한 계절을 기다려야 합니다. 작업 때문에 임시로 묶은 줄만 풀립니다.
+
+용기가 없어도 **_**, **6**, **,** 로 착유를 열 수 있습니다. **E**로 한 번 마시거나 **G**로 바닥에 부으세요.
+**1–9**로 위치를 고릅니다. **5**는 발밑입니다. 처음에는 전량이 선택됩니다. **]** 를 두 번 누르면 2회분이 됩니다. **.** 으로 확정하세요.
+수량을 고르다가 저장할 수 있습니다. **Esc**로 용기 목록에 돌아가거나 **N**으로 진행 중인 작업을 취소할 수 있습니다. 취소하면 젖은 양에게 남습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
+cargo run --quiet --locked -- --import-bn-world demo/milk_pour/test.sav --seed 42 --replay '_6,g2]]' --save pour-v199.json
+cargo run --quiet --locked -- --load pour-v199.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 42 --replay '_6,._g5.'
+```
 
 ## 탑승형 로봇 조종
 
@@ -2404,19 +2419,32 @@ cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --
 걷기는 전력 2, 웅크려 이동하면 1, 달리면 3을 씁니다. **_**와 내릴 방향을 누르고 **D**로 하차하세요. 분리한 배터리는 생존자의 발밑에 놓입니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v198.json
-cargo run --quiet --locked -- --load pilot-v198.json --replay '_4d_6-.'
+cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v199.json
+cargo run --quiet --locked -- --load pilot-v199.json --replay '_4d_6-.'
 cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 42 --replay '_6-._6m*m6.'
 ```
 
 마지막 예제는 **\*** 로 조준하고 **M**으로 자동 사격을 고른 뒤 동쪽으로 발사합니다. 전투형의 레이저는 한 발에 전력 50을 써서 149로 두 발을 쏘고 49가 남습니다.
 정찰형과 전투형은 기체를 조준한 공격에서 조종사를 보호합니다. 운반형은 조종석이 열려 있어 조종사도 맞을 수 있습니다.
 
-[기승 중 피격](crt-core/src/world/combat/mounted.rs)은 같은 칸의 기수를 우선합니다. 생존자를 무시하고 탑승한 동물에 적대적인 몬스터가 직접 공격하면 근접 공격은 동물의 회피 뒤, 투사체는 빗나감 판정 뒤 각 대상의 회피 전에 기수에게 전이될 수 있습니다. 확률은 `1 / max(2, 동물 크기 단계 − 기수 크기 단계)`입니다. 전투 기록의 `aimed_mount`에 원래 대상을 남깁니다. CRT의 몬스터 투사체는 현재 산성액과 부머 공격에 쓰는 명중·회피 판정을 따릅니다.
+**_**로 다음 충전 시각과 충전량을 확인하세요. 원자 전지는 12분마다 200씩, 최대 100,000까지 충전됩니다. `mech_charge`에서 한 턴 기다리면 99,701에서 99,901이 되고 다음에는 99만 충전됩니다.
+운반형의 유압 공격에는 전력 5가 듭니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
 
-[가축 작업](crt-core/src/world/mounts/husbandry.rs)은 BN의 절대 좌표로 동물을 찾고 `ACT_SHEAR.targets[0]`의 참조를 실제 도구에 연결합니다. 착유는 남은 양을 2로 나눈 정수만큼의 분이 걸립니다. 젖은 마지막 보충 시각에서 하루를 넘긴 뒤 다시 차고, 잘 먹은 동물의 생산량은 기본량의 130%를 올림합니다. 털 깎기는 30분을 가위 품질로 나눈 정수만큼 걸립니다. 조명과 생존 기술이 진행 속도에 영향을 줍니다. BN의 조수 보너스와 액체를 곧바로 마시거나 땅에 붓는 메뉴는 지원하지 않습니다.
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+```
 
-[탑승형 로봇](crt-core/src/world/mounts/mechs.rs)은 이미 우호적인 기체를 대상으로 합니다. 장착된 전지의 실물 번호와 잔량, 내장 무기의 사격 모드를 저장합니다. 내장 무기는 따로 꺼내거나 재장전할 수 없습니다. 일반 근접 공격에는 전력 2, 운반형의 유압 공격에는 5가 듭니다. 투척은 기체의 힘으로 사거리와 피해를 정하고 지구력 대신 전력 3을 씁니다. 유압 공격은 막힌 칸 앞에서 멈추며 BN의 벽 파괴와 중간 충돌은 계산하지 않습니다. 비활성 기체 해킹과 전지의 시간당 자가 충전은 이 기능에 포함되지 않습니다. v0.197.0까지의 저장은 당시의 명령과 전투 규칙을 유지합니다.
+[기승 중 피격](crt-core/src/world/combat/mounted.rs)은 같은 칸의 기수를 우선합니다. 생존자를 무시하고 탑승한 동물에 적대적인 몬스터가 직접 공격하면 근접 공격은 동물의 회피 뒤, 투사체는 빗나감 판정 뒤 각 대상의 회피 전에 기수에게 전이될 수 있습니다. 확률은 `1 / max(2, 동물 크기 단계 − 기수 크기 단계)`입니다. 전투 기록의 `aimed_mount`에 원래 대상을 남깁니다. [투사체 경로](crt-core/src/world/combat/projectile.rs)는 조준 시 오차를 한 번 정하고 실제 사선을 따라갑니다. 원래 표적을 지나칠 때 다시 명중 판정을 하지 않습니다. 중간 생물이 맞으면 그 생물에서 멈춥니다. 부머는 사선 전체에 담즙을 남깁니다.
+
+전투 기록의 `trajectory`는 시작 위치, 조준 위치, 시도한 칸과 도착 위치를 구분합니다. `SPIT_SAP`은 고정된 비올란테도 발사할 수 있습니다. 피해에 따라 수액이 묻고 속도가 25 감소합니다. 생존자의 민첩은 3 감소합니다. `ACID_ACCURATE`는 공격 정의가 있는 데이터에서만 사용합니다. 기본 데이터에서는 이 공격을 쓰는 몬스터가 없습니다. BN과 난수열이 다르며 회전 차량 모서리의 경로 보정과 사선상의 NPC 피해는 재현하지 않습니다.
+
+[가축 작업](crt-core/src/world/mounts/husbandry.rs)은 BN의 절대 좌표로 동물을 찾고 `ACT_SHEAR.targets[0]`의 참조를 실제 도구에 연결합니다. 착유는 남은 양을 2로 나눈 정수만큼의 분이 걸립니다. 젖은 마지막 보충 시각에서 하루를 넘긴 뒤 다시 차고, 잘 먹은 동물의 생산량은 기본량의 130%를 올림합니다. 털 깎기는 30분을 가위 품질로 나눈 정수만큼 걸립니다. 조명과 생존 기술이 진행 속도에 영향을 줍니다. 마시는 데 250행동점, 용기에 담거나 땅에 붓는 데 100행동점이 듭니다. 병을 지정해 시작한 작업은 재개 후에도 그 병을 사용합니다. BN의 조수 보너스는 적용하지 않습니다.
+
+[탑승형 로봇](crt-core/src/world/mounts/mechs.rs)은 이미 우호적인 기체를 대상으로 합니다. 장착된 전지의 실물 번호와 잔량, 내장 무기의 사격 모드를 저장합니다. 내장 무기는 따로 꺼내거나 재장전할 수 없습니다. 일반 근접 공격에는 전력 2, 운반형의 유압 공격에는 5가 듭니다. 투척은 기체의 힘으로 사거리와 피해를 정하고 지구력 대신 전력 3을 씁니다. [유압 공격](crt-core/src/world/combat/fling.rs)은 밀려난 생물의 무게와 크기를 사용해 장애물을 부숩니다. 살아남은 생물 앞에서 멈추고 충돌로 잃은 속도를 빼고 착지 피해를 계산합니다. CRT에서 이동할 수 있는 같은 층의 칸만 처리합니다.
+
+[전지 충전](crt-core/src/world/items/batteries.rs)은 BN의 절대 시각과 `last_relic_process`를 사용합니다. 처리된 적이 없는 전지의 첫 충전량은 소지 이력에 따라 달라집니다. 기체와 배터리가 다른 층에 있어도 각 전지는 한 번씩만 처리합니다. 비활성 로봇 해킹은 지원하지 않습니다. v0.198.0까지의 저장은 당시의 명령, 전투와 전지 규칙을 유지합니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3496,7 +3524,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.198.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.197.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.199.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.198.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

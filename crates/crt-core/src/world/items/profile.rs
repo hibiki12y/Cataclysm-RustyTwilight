@@ -266,6 +266,16 @@ impl Outfit {
                 .with_context(|| format!("unknown starting item {id}"))
         };
         let kind = resolve(&gear.id)?;
+        if gear.relic_turn.is_some() {
+            ensure!(
+                gear.count == 1
+                    && gear.container.is_none()
+                    && data
+                        .definition_for_item(kind)
+                        .is_some_and(|d| d.self_charge.is_some()),
+                "invalid starting battery clock"
+            );
+        }
         if let Some(poison) = gear.water_poison {
             ensure!(
                 gear.valid_water_poison(poison),
@@ -547,6 +557,9 @@ impl Outfit {
                     world.items.ammo.loads.insert(holder, Load { ammo, rounds });
                 }
             } else if let Some(cell) = def.battery {
+                if let Some(turn) = gear.relic_turn {
+                    world.items.isolate(id).relic_turn = Some(turn);
+                }
                 if let Some(level) = gear.charges {
                     world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
                 }

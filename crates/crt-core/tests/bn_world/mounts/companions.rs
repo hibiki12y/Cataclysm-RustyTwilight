@@ -3,6 +3,9 @@
 use super::*;
 use crt_core::{AnimalProduct, AttackSource, Combatant, HitResult, MechAction};
 
+#[path = "companions/actions.rs"]
+mod actions;
+
 const CELL: &str = "huge_atomic_battery_cell";
 
 fn game(s: &BnSave) -> World<'static> {

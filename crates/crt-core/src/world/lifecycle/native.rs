@@ -23,6 +23,7 @@ impl<'a> Monster<'a> {
         at: u64,
         origin: [i32; 3],
         effects: bool,
+        projectiles: bool,
     ) -> bool {
         let Some(native) = self.native.as_ref() else {
             return false;
@@ -51,10 +52,11 @@ impl<'a> Monster<'a> {
             self.hp = (fraction * f64::from(self.max_hp())) as u16;
             self.timers.stunned_until = timers.stunned_until;
             self.timers.down_until = timers.down_until;
+            self.timers.sap_until = timers.sap_until;
             self.timers.webbed = timers.webbed;
             self.timers.docile =
                 timers.docile && (self.responds_to_whistle() || self.accepts_pet_orders());
-            self.timers.reset_attacks(form, at, effects);
+            self.timers.reset_attacks(form, at, effects, projectiles);
             if self.hp == 0 {
                 break;
             }
@@ -69,6 +71,7 @@ impl World<'_> {
     /// regenerated source. Only later checks belong in a slot's history.
     pub(super) fn advance_native(&mut self, clock: NativeEvolution, at: u64, reenter: bool) {
         let effects = self.combat_effects_enabled();
+        let projectiles = self.native_companion_actions_enabled();
         let id = self.active_zone().to_owned();
         let mut lost = Vec::new();
         let population = self
@@ -109,6 +112,7 @@ impl World<'_> {
                 at,
                 identity(home, original),
                 effects,
+                projectiles,
             ) {
                 continue;
             }
@@ -183,7 +187,7 @@ impl Fate {
                 "invalid initial BN evolution"
             );
             ensure!(
-                actor.age_native(data, clock, when, key, false),
+                actor.age_native(data, clock, when, key, false, false),
                 "invalid native evolution time"
             );
         }

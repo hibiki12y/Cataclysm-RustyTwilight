@@ -156,6 +156,14 @@ CASES = {
     "mount_horse_block": ("m", "m", ["--seed", "42"]),
     "mount_dog_block": ("m", "m", ["--seed", "42"]),
     "milk": ("_6,]x_", ".", ["--seed", "42"]),
+    "milk_drink": ("_6,x_", "e", ["--seed", "42"]),
+    "milk_pour": ("_6,g2]]", ".", ["--seed", "42"]),
+    "milk_spill": ("_6,._g", "5.", ["--seed", "42"]),
+    "mech_charge": ("_", "_._", ["--seed", "42"]),
+    "mech_wall": ("", "l?", ["--seed", "42"]),
+    "mech_collision": ("", "l?", ["--seed", "42"]),
+    "horse_sap": ("", ".?", ["--seed", "42"]),
+    "horse_bile": ("", ".?", ["--seed", "42"]),
     "shear": ("_x_", ".", ["--seed", "42"]),
     "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
     "mech_burst": ("_6-._6m*m6", ".", ["--seed", "42"]),
@@ -555,6 +563,126 @@ def check_mounted_floors(name, initial, continued):
             raise RuntimeError(f"{name} treated the mount as a pet left behind")
 
 
+def check_milk_use(name, initial, continued):
+    before, after = initial["monsters"][0], continued["monsters"][0]
+    x, y = continued["player"]
+    spilled, left, dy = {
+        "milk_drink": (0, 4, 0),
+        "milk_pour": (2, 3, 1),
+        "milk_spill": (5, 0, 0),
+    }[name]
+    loose = [i for i in continued["item_instances"] if i["id"] == "milk_raw"]
+    if not (
+        before["livestock"]["charges"] == 5
+        and before["leash"]["tied"] == (name != "milk_pour")
+        and after["livestock"]["charges"] == left
+        and "animal_work" not in continued["movement"]
+        and not after["leash"]["tied"]
+        and all(i["id"] != "bottle_plastic" for i in continued["item_instances"])
+        and all(i["position"] == [x, y + dy] and not i["contents"] for i in loose)
+        and sum(i["pack_charges"] for i in loose) == spilled
+        and continued["elapsed_moves"] == 12000 + (250 if name == "milk_drink" else 100)
+    ):
+        raise RuntimeError(f"{name} lost the milk destination, transfer cost or tether")
+
+
+def check_hydraulics(name, initial, continued):
+    x, y = continued["player"]
+    hits = continued["combat_report"]["attacks"]
+    first = hits[0]
+    trail = first.get("trajectory")
+    collision = name == "mech_collision"
+    creatures = continued["monsters"][1:]
+    if not (
+        trail
+        and first["attacker"] == {"monster": "mon_mech_lifter"}
+        and first["defender"] == {"monster": "mon_zombie_hulk"}
+        and trail["aim"] is None
+        and trail["origin"] == trail["landing"] == {"x": x + 1, "y": y}
+        and trail["path"] == [{"x": x + 2, "y": y}]
+        and len(hits) == len(creatures) == (2 if collision else 1)
+        and all(
+            m["position"] == [x + i, y]
+            and 480 - m["hp"] == sum(d["dealt"] for d in attack["damage"])
+            for i, (m, attack) in enumerate(zip(creatures, hits), 1)
+        )
+        and (not collision or hits[0]["damage"] == hits[1]["damage"])
+        and initial["movement"]["mech"]["charges"]
+        - continued["movement"]["mech"]["charges"]
+        == 5
+    ):
+        raise RuntimeError(f"{name} changed the impact, landing or hydraulic cost")
+
+
+def check_monster_shots(name, initial, continued):
+    x, y = continued["player"]
+    aim = {"x": x, "y": y}
+    horse = {"monster": "mon_horse"}
+    hulk = {"monster": "mon_zombie_hulk"}
+    states = [initial, continued] if name == "horse_acid" else [continued]
+    losses = 0
+    animal_hp = 90
+    for i, report in enumerate(states):
+        (hit,) = report["combat_report"]["attacks"]
+        trail = hit["trajectory"]
+        expected = {"x": x, "y": y + 3} if i else {"x": x + 3, "y": y}
+        if not (
+            hit["source"] == "projectile"
+            and hit["aimed_mount"] == "mon_horse"
+            and trail["origin"] == expected
+            and trail["aim"] == aim
+            and trail["path"][-1] == trail["landing"]
+            and all(
+                max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) == 1
+                for a, b in zip([expected, *trail["path"]], trail["path"])
+            )
+        ):
+            raise RuntimeError(f"{name} has an invalid shot path")
+        loss = sum(d["dealt"] for d in hit["damage"])
+        if name == "horse_bile":
+            if not (
+                hit["defender"] == horse
+                and not loss
+                and report["fields"]["fd_bile"] == 1
+                and len(trail["path"]) == 3
+                and trail["landing"] == aim
+            ):
+                raise RuntimeError("bile did not spray past the intervening creature")
+        elif name == "horse_sap":
+            middle = report["monsters"][1]
+            if not (
+                hit["attacker"] == {"monster": "mon_biollante"}
+                and hit["defender"] == hulk
+                and hit["result"] == "hit"
+                and len(trail["path"]) == 1
+                and 480 - middle["hp"] == loss > 0
+                and middle["sap_moves"] == 100 * loss
+                and report["monsters"][2]["special_cooldowns"]["spit_sap"] == 400
+            ):
+                raise RuntimeError(
+                    "a spitter missed an interception, coating or cooldown"
+                )
+        elif hit["result"] == "hit":
+            if not (
+                trail["landing"] == aim
+                and hit["defender"] in ("player", horse)
+                and hit["dodge_roll"] < hit["attack_roll"]
+            ):
+                raise RuntimeError("acid hit at an impossible position or error")
+            if hit["defender"] == "player":
+                losses += loss
+            else:
+                animal_hp -= loss
+        elif hit["damage"] or hit["dodge_roll"] < hit["attack_roll"]:
+            raise RuntimeError("missed glob did damage or rerolled its target")
+        if not (
+            report["monsters"][0]["hp"] == animal_hp
+            and sum(p["max_hp"] - p["hp"] for p in report["injuries"]["parts"].values())
+            == losses
+        ):
+            raise RuntimeError(f"{name} damaged the wrong defender")
+
+
 def check_companions(name, initial, continued):
     """Check both the committed activity and the cursor saved just before it finishes."""
     actor = continued["monsters"][0]
@@ -616,16 +744,9 @@ def check_companions(name, initial, continued):
         ):
             raise RuntimeError("saved AUTO burst used the wrong number of shots")
     else:
-        acid = name == "horse_acid"
-
-        def losses(report):
-            return sum(
-                p["max_hp"] - p["hp"] for p in report["injuries"]["parts"].values()
-            )
-
-        for report, target, rider, mount in (
-            (initial, "player", 5 if acid else 0, 0),
-            (continued, {"monster": "mon_horse"}, 0, 5 if acid else 1),
+        for report, target, mount in (
+            (initial, "player", 0),
+            (continued, {"monster": "mon_horse"}, 1),
         ):
             (hit,) = report["combat_report"]["attacks"]
             if not (
@@ -633,9 +754,11 @@ def check_companions(name, initial, continued):
                 and hit["aimed_mount"] == "mon_horse"
                 and hit["defender"] == target
                 and hit["result"] == "hit"
-                and (hit.get("source", "melee") == "projectile") == acid
-                and sum(d["dealt"] for d in hit["damage"]) == rider + mount
-                and losses(report) == (5 if acid else 0)
+                and hit.get("source", "melee") == "melee"
+                and sum(d["dealt"] for d in hit["damage"]) == mount
+                and all(
+                    p["max_hp"] == p["hp"] for p in report["injuries"]["parts"].values()
+                )
                 and report["monsters"][0]["hp"] == 90 - mount
             ):
                 raise RuntimeError(f"{name} changed the target or damage at {target}")
@@ -2371,8 +2494,25 @@ def check_world(binary, data, directory, source):
         check_stair_push(name, initial, continued)
     if name in {"mount_stairs", "mount_ladder", "mount_horse_block", "mount_dog_block"}:
         check_mounted_floors(name, initial, continued)
-    if name in {"milk", "shear", "mech", "mech_burst", "horse_melee", "horse_acid"}:
+    if name in {"milk", "shear", "mech", "mech_burst", "horse_melee"}:
         check_companions(name, initial, continued)
+    if name in {"milk_drink", "milk_pour", "milk_spill"}:
+        check_milk_use(name, initial, continued)
+    if name in {"horse_acid", "horse_sap", "horse_bile"}:
+        check_monster_shots(name, initial, continued)
+    if name in {"mech_wall", "mech_collision"}:
+        check_hydraulics(name, initial, continued)
+    if name == "mech_charge":
+        old = initial["movement"]["mech"]
+        new = continued["movement"]["mech"]
+        if not (
+            old["charges"] == 99701
+            and new["charges"] == 99901
+            and new["cell"] == old["cell"]
+            and old["next_charge"] == {"in_moves": 100, "gain": 200}
+            and new["next_charge"] == {"in_moves": 72000, "gain": 99}
+        ):
+            raise RuntimeError("mech cell ignored the absolute tick or capacity")
     if name in {"mount_strike", "mount_guard", "foot_guard"}:
         check_mounted_combat(name, initial, continued)
     if name in {"mount_refusal", "mount_trained", "mount_spooked"}:

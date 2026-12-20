@@ -114,6 +114,8 @@ pub struct BnSave {
     native_pet_push: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_companions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_companion_actions: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -301,6 +303,30 @@ fn mask_state(
         active,
         absorbed: absorbed as u8,
     }))
+}
+
+/// BN stores item variables as strings, including boolean flags. A cell
+/// that has never been carried catches up from world turn zero instead.
+fn relic_turn(row: &Value, now: u32) -> Result<Option<u64>> {
+    let vars = &row["item_vars"];
+    ensure!(
+        vars.is_null() || vars.is_object(),
+        "invalid BN battery variables"
+    );
+    let last = match vars.get("last_relic_process") {
+        None => 0,
+        Some(Value::String(n)) => n.parse::<u32>().context("invalid BN battery clock")?,
+        Some(n) => u32::deserialize(n)?,
+    };
+    ensure!(last <= now, "future BN battery clock");
+    let carried = match vars.get("relic_was_in_inventory") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(v) if v == "1" || v == "true" || v == 1 => true,
+        Some(v) if v == "0" || v == "false" || v == 0 => false,
+        _ => anyhow::bail!("invalid BN battery inventory flag"),
+    };
+    Ok((last != 0 || carried).then_some(u64::from(last)))
 }
 
 impl Inventory<'_> {
@@ -521,6 +547,9 @@ impl Inventory<'_> {
             }
             let charges = gear.charges.unwrap_or(0);
             ensure!(charges <= cell.capacity, "battery over capacity");
+            if self.native_world && def.self_charge.is_some() {
+                gear.relic_turn = relic_turn(row, self.turn)?;
+            }
             gear.charges = Some(charges);
             return Ok(gear);
         }
@@ -1009,6 +1038,7 @@ impl BnSave {
             native_mounted_combat: false,
             native_pet_push: false,
             native_companions: false,
+            native_companion_actions: false,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1061,9 +1091,13 @@ impl BnSave {
         save.native_mounted_combat = native_world;
         save.native_pet_push = native_world;
         save.native_companions = native_world;
+        save.native_companion_actions = native_world;
         Ok(save)
     }
 
+    pub fn includes_native_companion_actions(&self) -> bool {
+        self.native_companion_actions
+    }
     pub fn includes_native_companions(&self) -> bool {
         self.native_companions
     }
@@ -1141,14 +1175,21 @@ impl BnSave {
             items: &[StartingItem],
             remaining: &mut usize,
             depth: u8,
-            native: bool,
-            inventory: bool,
+            save: &BnSave,
         ) -> Result<()> {
+            let native = save.includes_actors();
+            let inventory = save.native_inventory;
             for item in items {
                 *remaining = remaining.checked_sub(1).context("too many BN items")?;
                 ensure!(
                     depth < 24
                         && item.count == 1
+                        && item
+                            .relic_turn
+                            .map_or(true, |last| save.native_companion_actions
+                                && item.container.is_none()
+                                && item.charges.is_some()
+                                && last <= u64::from(save.turn))
                         && item.mission_uid.map_or(true, |uid| native && uid > 0)
                         && item.gas_mask.map_or(true, |mask| inventory
                             && item.container.is_none()
@@ -1190,8 +1231,8 @@ impl BnSave {
                             && item.container.is_some())),
                     "invalid imported BN equipment"
                 );
-                gear(&item.gun_mods, remaining, depth + 1, native, inventory)?;
-                gear(&item.contents, remaining, depth + 1, native, inventory)?;
+                gear(&item.gun_mods, remaining, depth + 1, save)?;
+                gear(&item.contents, remaining, depth + 1, save)?;
             }
             Ok(())
         }
@@ -1277,40 +1318,16 @@ impl BnSave {
                 }
             }
             for stack in area.carried_stacks() {
-                gear(
-                    stack,
-                    &mut remaining,
-                    0,
-                    self.includes_actors(),
-                    self.native_inventory,
-                )?;
+                gear(stack, &mut remaining, 0, self)?;
             }
             for vehicle in &area.fleet {
                 for spool in vehicle.cable_items() {
-                    gear(
-                        std::slice::from_ref(spool),
-                        &mut remaining,
-                        0,
-                        self.includes_actors(),
-                        self.native_inventory,
-                    )?;
+                    gear(std::slice::from_ref(spool), &mut remaining, 0, self)?;
                 }
-                gear(
-                    &vehicle.cargo,
-                    &mut remaining,
-                    0,
-                    self.includes_actors(),
-                    self.native_inventory,
-                )?;
+                gear(&vehicle.cargo, &mut remaining, 0, self)?;
             }
             for (_, items) in &area.ground {
-                gear(
-                    items,
-                    &mut remaining,
-                    0,
-                    self.includes_actors(),
-                    self.native_inventory,
-                )?;
+                gear(items, &mut remaining, 0, self)?;
             }
         }
         if let Some(progress) = &self.progress {
@@ -1352,6 +1369,14 @@ impl BnSave {
                 self.native_monster_records().all(|m| m.move_debt == 0)
             },
             "invalid BN pet push revision"
+        );
+        ensure!(
+            (!self.native_companion_actions || self.native_companions)
+                && (self.native_companion_actions || !self.has_sap())
+                && self
+                    .native_monster_records()
+                    .all(|m| m.valid_projectiles(self.native_companion_actions)),
+            "invalid BN companion action revision"
         );
         ensure!(
             !self.native_companions || self.native_pet_push,
@@ -1419,21 +1444,9 @@ impl BnSave {
             "invalid BN pet feeding revision or bond"
         );
         for entry in self.caged_animals.iter().flatten() {
-            gear(
-                &entry.cat.state.items,
-                &mut profile_budget,
-                0,
-                self.includes_actors(),
-                self.native_inventory,
-            )?;
+            gear(&entry.cat.state.items, &mut profile_budget, 0, self)?;
         }
-        gear(
-            &p.items,
-            &mut profile_budget,
-            0,
-            self.includes_actors(),
-            self.native_inventory,
-        )
+        gear(&p.items, &mut profile_budget, 0, self)
     }
     pub fn has_bottled_poison(&self) -> bool {
         let tainted =

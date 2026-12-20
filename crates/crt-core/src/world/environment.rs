@@ -331,6 +331,7 @@ impl World<'_> {
             e.hazards.is_some(),
             self.trap_scripts_enabled(),
             self.fungal_monsters_enabled(),
+            self.native_companion_actions_enabled(),
         )?;
         for (id, fields) in &saved.parked {
             fields.validate(
@@ -339,6 +340,7 @@ impl World<'_> {
                 e.hazards.is_some(),
                 self.trap_scripts_enabled(),
                 self.fungal_monsters_enabled(),
+                self.native_companion_actions_enabled(),
             )?;
         }
         self.environment = Some(Environment {

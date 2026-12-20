@@ -192,3 +192,192 @@ fn old_pet_push_campaign_does_not_gain_new_animal_actions() {
         );
     });
 }
+
+fn loose_milk(name: &str, tied: bool) -> Session<'static> {
+    pen_with(name, Start::default(), |raw| {
+        raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+        let m = &mut raw["active_monsters"][0];
+        m["typeid"] = json!("mon_sheep");
+        m["ammo"] = json!({"milk_raw":5});
+        if tied {
+            m["effects"]["tied"] = json!({"12":{"eff_type":"tied","bp":"num_bp","duration":1,"permanent":true,"intensity":1}});
+            m["tied_item"] = json!({"typeid":"rope_6"});
+        }
+        raw["player"]["inv"] = json!([]);
+    })
+}
+
+/// Save at a non-default direction and quantity. Returning from this
+/// prompt restores the highlighted bottle, choosing a pour leaves it empty.
+#[test]
+fn milk_destination_reloads_and_replays_the_shortest_quantity_path() {
+    use crt_core::Direction::{East, South};
+    let mut s = sheep("milk-destination", Start::default());
+    let initial = s.mission.clone();
+    s.replay("_6,]g2]]").unwrap();
+    shows(
+        &s,
+        &[
+            ("바닥에 붓기", "POUR ON GROUND"),
+            ("동물에 남음 3", "Left on animal 3"),
+            ("부을 위치   2", "Destination   2"),
+            ("수량 조절", "amount"),
+        ],
+    );
+    let mut s = reload(&s);
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::PourMilk {
+            vessel: Some(3),
+            direction: Some(South),
+            charges: 2,
+        })
+    );
+    for (vessel, charges) in [(Some(3), 0), (Some(3), 6), (Some(4), 2), (None, 2)] {
+        let mut invalid = s.mobility.clone();
+        invalid.companion = Some(CompanionChoice::PourMilk {
+            vessel,
+            direction: Some(South),
+            charges,
+        });
+        assert!(!invalid.valid(&s.mission, s.mode));
+    }
+    assert!(s.commands().is_empty());
+    s.key('_').unwrap();
+    shows(&s, &[("용기 #3", "Container #3")]);
+    s.replay("g2[[[.").unwrap();
+    assert_eq!(s.commands(), "_6,g2]].");
+    shows(&s, &[("바닥에 부은 양 ×2", "Poured on ground ×2")]);
+    let w = &s.mission.world;
+    assert!(w.contents(2).is_none() && w.contents(3).is_none());
+    assert_eq!(w.livestock(East).unwrap().charges, 3);
+    let at = w.player().neighbor(South).unwrap();
+    let poured: u16 = w
+        .instances()
+        .filter(|it| it.position == Some(at) && w.item_id(it.kind) == "milk_raw")
+        .map(|it| w.pack_charges(it.id).unwrap())
+        .sum();
+    assert_eq!(poured, 2);
+    replay_from(initial, &reload(&s));
+}
+
+/// No container is needed to begin working. Cancel after reaching the
+/// liquid prompt, then resume a second job and drink just one fresh portion.
+#[test]
+fn unbottled_work_keeps_real_tethers_during_cancel_drink_and_pour() {
+    use crt_core::Direction::East;
+    for tether in [false, true] {
+        let mut s = loose_milk(if tether { "milk-tied" } else { "milk-loose" }, tether);
+        let initial = s.mission.clone();
+        s.replay("_6,").unwrap();
+        shows(
+            &s,
+            &[
+                ("E 바로 마시기", "E drink now"),
+                ("G 바닥에 붓기", "G pour on ground"),
+            ],
+        );
+        screens(&s, |lang, _| {
+            let (context, actions) = lang.actions(&s);
+            assert!(
+                context
+                    && ['e', 'g', '.', 'x']
+                        .iter()
+                        .all(|k| actions.iter().any(|a| a.0 == *k))
+            );
+        });
+        s.replay("x_.").unwrap();
+        assert_eq!(s.mission.world.animal_work().unwrap().remaining_moves, 0);
+        shows(&s, &[("짠 젖을 어떻게", "Choose what to do")]);
+        let mut s = reload(&s);
+        s.replay("_g5]n").unwrap();
+        assert_eq!(s.commands(), "_6,x_._n");
+        let w = &s.mission.world;
+        assert_eq!(w.pet_leash(&w.monsters()[0]).unwrap().tied, tether);
+        assert_eq!(w.livestock(East).unwrap().charges, 5);
+        s.replay("_6,x_").unwrap();
+        let mut s = reload(&s);
+        s.key('e').unwrap();
+        shows(
+            &s,
+            &[("갓 짠 젖을 마셨습니다.", "Drank one fresh serving.")],
+        );
+        assert_eq!(s.mission.world.livestock(East).unwrap().charges, 4);
+        s.replay("_6,g.").unwrap();
+        shows(&s, &[("바닥에 부은 양 ×4", "Poured on ground ×4")]);
+        let w = &s.mission.world;
+        assert_eq!(w.livestock(East).unwrap().charges, 0);
+        assert_eq!(w.pet_leash(&w.monsters()[0]).unwrap().tied, tether);
+        assert!(!w
+            .instances()
+            .any(|it| w.item_id(it.kind) == "bottle_plastic"));
+        replay_from(initial, &reload(&s));
+    }
+}
+
+/// A selected bottle and a v0.198.0 campaign both disallow changing the
+/// destination, even if the new command is injected through a checkpoint.
+#[test]
+fn committed_bottles_and_legacy_work_refuse_new_destinations() {
+    for rules in [
+        CampaignRules::NativeCompanions,
+        CampaignRules::NativeCompanionActions,
+    ] {
+        let mut s = sheep(
+            if rules == CampaignRules::NativeCompanions {
+                "legacy-milk"
+            } else {
+                "chosen-milk"
+            },
+            Start {
+                campaign_rules: rules,
+                ..Start::default()
+            },
+        );
+        s.replay("_6,").unwrap();
+        if rules == CampaignRules::NativeCompanionActions {
+            s.replay("x_").unwrap();
+        }
+        let mut s = reload(&s);
+        for key in ['e', 'g'] {
+            assert!(s.key(key).is_err());
+        }
+        let mut bad = s.mobility.clone();
+        bad.companion = Some(CompanionChoice::PourMilk {
+            vessel: Some(2),
+            direction: None,
+            charges: 5,
+        });
+        assert!(!bad.valid(&s.mission, s.mode));
+        s.key('.').unwrap();
+        assert_eq!(reload(&s).mission.world.contents(2).unwrap().charges, 2);
+    }
+}
+
+/// An imminent automatic charge should show the amount that fits, then
+/// disappear on a full pack, including when inspected after a checkpoint.
+#[test]
+fn cockpit_previews_the_next_real_gain_at_the_global_boundary() {
+    let mut s = pen_with("cell-timer", Start::default(), |raw| {
+        raw["turn"] = json!(43919);
+        raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+        let m = &mut raw["active_monsters"][0];
+        m["typeid"] = json!("mon_mech_lifter");
+        m["battery_item"] = json!({"typeid":"huge_atomic_battery_cell","charges":99961,
+            "item_vars":{"last_relic_process":"43200"}});
+    });
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(
+        &s,
+        &[("다음 자가 충전  +39   1s", "Next recharge  +39   1s")],
+    );
+    let mut s = reload(&s);
+    s.replay("_._6").unwrap();
+    shows(&s, &[("100000/100000", "100000/100000")]);
+    screens(&s, |lang, screen| {
+        assert!(!screen.contains(lang.text("다음 자가 충전", "Next recharge")))
+    });
+    s.key('_').unwrap();
+    replay_from(initial, &reload(&s));
+}

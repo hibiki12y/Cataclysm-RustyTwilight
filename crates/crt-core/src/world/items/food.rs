@@ -219,10 +219,20 @@ impl World<'_> {
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
-        let medicine = self.medicine(food.kind);
+        self.serving_preview(food.kind, food.stats, food.freshness, needs)
+    }
+
+    fn serving_preview(
+        &self,
+        kind: Item,
+        stats: FoodStats,
+        freshness: Freshness,
+        needs: &crate::Needs,
+    ) -> Outcome {
+        let medicine = self.medicine(kind);
         if self.oxygen().is_some()
-            && (self.antifungal(food.kind)
-                || self.fungicide(food.kind)
+            && (self.antifungal(kind)
+                || self.fungicide(kind)
                 || medicine == Some(Medicine::Antiparasitic)
                 || (medicine.is_some() && !self.has_mutation("WATERSLEEP")))
         {
@@ -230,23 +240,23 @@ impl World<'_> {
         }
         if !self.accepts_mutagen()
             && self
-                .item_definition(food.kind)
+                .item_definition(kind)
                 .is_some_and(|def| def.mutagen.is_some())
         {
             return Outcome::Blocked;
         }
-        if food.freshness == Freshness::Rotten {
+        if freshness == Freshness::Rotten {
             return Outcome::Spoiled;
         }
         if needs.bloated_seconds > 0
-            && (food.stats.kcal > 0 || food.stats.quench > 0)
+            && (stats.kcal > 0 || stats.quench > 0)
             && !self
-                .item_definition(food.kind)
+                .item_definition(kind)
                 .is_some_and(|d| d.flags.contains("NO_BLOAT"))
         {
             return Outcome::TooFull;
         }
-        Outcome::Consumed(food.kind)
+        Outcome::Consumed(kind)
     }
 
     /// Immediate, deterministic effects of one serving. The action then rolls
@@ -341,16 +351,33 @@ impl World<'_> {
             return Err(result);
         };
         let food = self.food(id).expect("checked serving");
+        let poison = self.contents(id).map_or(0, |s| s.poison);
+        self.remove_portion(id, food);
+        self.ingest_serving(kind, food.stats, poison);
+        Ok(kind)
+    }
+
+    /// Unbottled milk is a new serving with no inventory id. Apply the
+    /// same fullness, illness and nutrition rules as a bottled drink.
+    pub(in crate::world) fn fresh_drink(&self, kind: Item) -> Option<FoodStats> {
+        let stats = *self.map.catalog().food_stats(kind)?;
+        (self.hp > 0
+            && stats.drink
+            && self.item_definition(kind)?.liquid
+            && self.serving_preview(kind, stats, Freshness::Fresh, self.needs()?)
+                == Outcome::Consumed(kind))
+        .then_some(stats)
+    }
+
+    pub(in crate::world) fn ingest_serving(&mut self, kind: Item, stats: FoodStats, poison: u8) {
         let no_bloat = self
             .item_definition(kind)
             .expect("edible item")
             .flags
             .contains("NO_BLOAT");
-        let poison = self.contents(id).map_or(0, |s| s.poison);
-        self.remove_portion(id, food);
         if self.fungicide(kind) {
             let mut needs = self.needs().expect("survival").clone();
-            self.absorb_fungicide(&mut needs, food.stats);
+            self.absorb_fungicide(&mut needs, stats);
             self.needs = Some(needs);
             match self.fungicide_taste(kind) {
                 Some(TasteCost::Power(cost)) => self.change_implant_power(-(cost as i64)),
@@ -362,11 +389,11 @@ impl World<'_> {
                 None => {}
             }
             self.apply_fungicide();
-            return Ok(kind);
+            return;
         }
         if self.antifungal(kind) {
             self.cure_fungus();
-            return Ok(kind);
+            return;
         }
         if let Some(medicine) = self.medicine(kind) {
             let treated = self
@@ -382,7 +409,7 @@ impl World<'_> {
             }
         }
         self.needs.as_mut().expect("needs enabled").ingest(
-            food.stats,
+            stats,
             no_bloat,
             self.map.catalog().needs_rates(),
         );
@@ -390,7 +417,6 @@ impl World<'_> {
             self.consume_water_poison(poison);
         }
         self.consume_mutagen(kind);
-        Ok(kind)
     }
 
     /// Cattle fodder is INEDIBLE for humans. Edible pet food can instead

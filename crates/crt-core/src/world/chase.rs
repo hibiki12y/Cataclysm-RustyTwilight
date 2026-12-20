@@ -86,7 +86,7 @@ impl World<'_> {
                     continue;
                 }
                 let actor = &self.zombies[index];
-                let mut speed = actor.web_speed(actor.spell_speed(self.map.catalog()));
+                let mut speed = actor.active_speed(self.map.catalog(), start);
                 let web = self.field_at(actor.position, crate::FieldKind::Web);
                 if !self.web_fields_enabled()
                     && web > 0
@@ -226,11 +226,29 @@ impl World<'_> {
                 .ready_special(index, now, range(self.zombies[index].position, self.player))
                 .filter(|(kind, _)| {
                     !aim_mount
+                        || kind.companion_projectile()
                         || matches!(
                             kind,
                             crate::SpecialAttack::Acid | crate::SpecialAttack::Boomer
                         )
                 });
+            // A rooted biollante cannot take a step but can spit sap.
+            // Pay for the shot before applying the stationary movement gate.
+            if let Some((kind, cost)) = special.filter(|(kind, _)| {
+                self.traces_monster_projectile(*kind)
+                    && (aim_mount
+                        || self.zombies[index].attitude(self.player) == MonsterAttitude::Attack)
+                    && self.zombies[index].has_monster_flag("IMMOBILE")
+            }) {
+                if !self.zombies[index].spend(cost) {
+                    return;
+                }
+                self.use_special(index, kind, now);
+                if self.hp == 0 {
+                    return;
+                }
+                continue;
+            }
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);

@@ -42,20 +42,23 @@ fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'stati
     let (data, maps) = populated_catalog();
     // Older BN worlds predate the corresponding equipment markers.
     let save = if save.has_world()
-        && start.campaign_rules < crate::mission::CampaignRules::NativeCompanions
+        && start.campaign_rules < crate::mission::CampaignRules::NativeCompanionActions
     {
         let mut source = serde_json::to_value(save).unwrap();
         let fields = source.as_object_mut().unwrap();
-        fields.remove("native_companions").unwrap();
-        if let Some(actors) = fields
-            .get_mut("nearby")
-            .and_then(|area| area.pointer_mut("/actors/states"))
-            .and_then(|rows| rows.as_array_mut())
-        {
-            for actor in actors {
-                let data = actor.as_object_mut().unwrap();
-                for key in ["dairy", "sheared", "mount_anger"] {
-                    data.remove(key);
+        fields.remove("native_companion_actions").unwrap();
+        if start.campaign_rules < crate::mission::CampaignRules::NativeCompanions {
+            fields.remove("native_companions").unwrap();
+            if let Some(actors) = fields
+                .get_mut("nearby")
+                .and_then(|area| area.pointer_mut("/actors/states"))
+                .and_then(|rows| rows.as_array_mut())
+            {
+                for actor in actors {
+                    let data = actor.as_object_mut().unwrap();
+                    for key in ["dairy", "sheared", "mount_anger"] {
+                        data.remove(key);
+                    }
                 }
             }
         }

@@ -278,10 +278,24 @@ impl View {
                         self.actor(game, &aimed)
                     )));
                 }
+                if let Some(trail) = &attack.trajectory {
+                    let from = trail.origin;
+                    let end = trail.landing;
+                    let label = if trail.aim.is_some() {
+                        tr("투사체 경로", "Shot path")
+                    } else {
+                        tr("밀려난 위치", "Fling landing")
+                    };
+                    lines.push(line(&format!(
+                        "{label}  ({},{}) → ({},{})",
+                        from.x, from.y, end.x, end.y
+                    )));
+                }
                 let rolls = match (attack.source, attack.spell.as_deref()) {
                     (_, Some(id)) => format!("{} {id}", tr("주문", "Spell")),
                     (AttackSource::Projectile, None)
-                        if matches!(attack.attacker, Combatant::Monster(_)) =>
+                        if attack.trajectory.is_none()
+                            && matches!(attack.attacker, Combatant::Monster(_)) =>
                     {
                         format!(
                             "{} {}    {} {}",

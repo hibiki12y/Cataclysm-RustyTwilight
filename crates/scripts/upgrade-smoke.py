@@ -763,6 +763,12 @@ def examples(minor):
         for name in ("horse_melee", "horse_acid"):
             yield name, ["--import-bn-world", f"demo/{name}/test.sav"], "_", "_."
     if minor >= 198:
+        # The original companion revision must keep its clock and attack
+        # behavior after a save upgrade, even at a new charging boundary.
+        yield "old_cell", ["--import-bn-world", "demo/mech_charge/test.sav"], "_", "_._"
+        yield "old_spray", ["--import-bn-world", "demo/horse_bile/test.sav"], "", ".?"
+        yield "old_fling", ["--import-bn-world", "demo/mech_wall/test.sav"], "", "l?"
+        yield "old_shot", ["--import-bn-world", "demo/horse_acid/test.sav"], ".?", "?.?"
         yield "milking", ["--import-bn-world", "demo/milk/test.sav"], "_6,]x_", "."
         yield "shearing", ["--import-bn-world", "demo/shear/test.sav"], "_x_", "."
         yield "mech", ["--import-bn-world", "demo/mech/test.sav"], "_6-._6ml", "_4d_6-."

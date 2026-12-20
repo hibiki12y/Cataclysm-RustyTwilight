@@ -278,6 +278,7 @@ impl Actors {
                         "venom_weaken" => Some(Weakened),
                         "bouldering" => Some(Unsteady),
                         "boomered" => Some(Blinded),
+                        "sap" if mount_fear => Some(Sapped),
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
@@ -472,6 +473,12 @@ impl BnSave {
         self.actors
             .as_ref()
             .is_some_and(|a| a.fungicide_morale.is_some())
+    }
+
+    pub(super) fn has_sap(&self) -> bool {
+        self.actors
+            .as_ref()
+            .is_some_and(|a| a.conditions.contains_key(&CombatCondition::Sapped))
     }
 
     pub fn has_bad_poison(&self) -> bool {

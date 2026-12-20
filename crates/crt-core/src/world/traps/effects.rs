@@ -40,6 +40,7 @@ fn report(defender: Combatant) -> AttackReport {
     AttackReport {
         source: AttackSource::Trap,
         technique: None,
+        trajectory: None,
         aimed_mount: None,
         weapon_attack: None,
         spell: None,

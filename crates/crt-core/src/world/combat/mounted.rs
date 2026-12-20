@@ -90,29 +90,38 @@ impl World<'_> {
 
     /// Apply the same armor profile to a pet being hit or a monster hit
     /// by a piloted machine. Armor and HP are accounted for exactly once.
-    fn monster_hit_units(&self, index: usize, report: &mut AttackReport, units: Vec<DamageUnit>) {
+    pub(super) fn monster_hit_units(
+        &self,
+        index: usize,
+        report: &mut AttackReport,
+        units: Vec<DamageUnit>,
+        scale: f64,
+    ) {
         let profile = self.monster_defenses(&self.zombies[index]);
         for mut u in units {
             let raw = u.amount;
             if let Some(stats) = &profile {
                 stats.mitigate(&mut u);
             }
-            report.damage.push(DamageReport {
-                kind: u.kind,
-                raw,
-                blocked: raw.saturating_sub(u.amount),
-                dealt: u.amount,
-            });
+            report
+                .damage
+                .push(DamageReport::mitigated(u.kind, raw, u.amount, scale));
         }
     }
 
-    pub(super) fn resolve_mount_damage(
+    pub(super) fn resolve_mount_damage(&mut self, report: AttackReport, units: Vec<DamageUnit>) {
+        let index = self.ridden_index().expect("mount hit");
+        self.resolve_creature_damage(index, report, units, 1.0);
+    }
+
+    pub(super) fn resolve_creature_damage(
         &mut self,
+        index: usize,
         mut report: AttackReport,
         units: Vec<DamageUnit>,
+        scale: f64,
     ) {
-        let index = self.ridden_index().expect("mount hit");
-        self.monster_hit_units(index, &mut report, units);
+        self.monster_hit_units(index, &mut report, units, scale);
         let hp = self.zombies[index].hp;
         let lost = report.cap_damage(hp);
         if lost < hp {
@@ -175,6 +184,14 @@ impl World<'_> {
             attack,
             dodge,
         );
+        if smash
+            && self.native_companion_actions_enabled()
+            && !stationary
+            && report.result == HitResult::Hit
+        {
+            let velocity = u32::from(stats.melee_dice) * u32::from(stats.melee_dice_sides) * 3;
+            return self.hydraulic_strike(index, velocity, report, rolls);
+        }
         let before = self.combat;
         let bash = if smash {
             0
@@ -189,7 +206,7 @@ impl World<'_> {
         } else {
             if smash {
                 // mattack::smash_specific flings the target at three times
-                // maximum bash. CRT stops at the first blocked square.
+                // maximum bash. Legacy campaigns stop at the first blocked square.
                 let velocity = u32::from(stats.melee_dice) * u32::from(stats.melee_dice_sides) * 3;
                 let scale = if self.zombies[index].has_monster_flag("FLIES") {
                     0
@@ -219,7 +236,7 @@ impl World<'_> {
                 if disarmed {
                     units.retain(|u| u.kind == DamageType::Bash);
                 }
-                self.monster_hit_units(index, &mut report, units);
+                self.monster_hit_units(index, &mut report, units, 1.0);
             }
             self.damage_monster(index, &mut report)
         };

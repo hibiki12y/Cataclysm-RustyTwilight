@@ -181,8 +181,10 @@ impl World<'_> {
                 ensure!(
                     self.native_companions_enabled()
                         && u64::from(f.mount_losses) <= u64::from(f.revivals) + u64::from(f.dead)
-                        && def.is_some_and(|d| d.animal_mount() || d.rideable_mech()),
-                    "invalid mount death history"
+                        && def.is_some_and(|d| self.native_companion_actions_enabled()
+                            || d.animal_mount()
+                            || d.rideable_mech()),
+                    "invalid creature death history"
                 );
             }
             if f.revivals > 0 {

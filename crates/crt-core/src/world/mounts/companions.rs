@@ -77,6 +77,80 @@ impl World<'_> {
         self.mounts.is_some_and(|s| s.companions.is_some())
     }
 
+    /// Keep the original v0.198.0 attack stream, work menu and battery
+    /// behavior for old missions, even after saving them in a newer format.
+    pub fn enable_native_companion_actions(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.native_companions_enabled()
+                && !self.native_companion_actions_enabled(),
+            "companion actions require a new native campaign with companions"
+        );
+        let mut hash = Fingerprint::new();
+        let data = self.map.catalog();
+        hash.record(&self.companion_calendar())?;
+        let bile = &data.climate.fields[&crate::FieldKind::Bile];
+        hash.record(&(bile, bile.underwater_age))?;
+        for d in data.monster_definitions() {
+            hash.record(&(
+                &d.id,
+                &d.tactics.projectiles,
+                d.weight_mg,
+                d.hp,
+                d.combat.size_penalty,
+                d.combat.resistance(crate::DamageType::Bash),
+                d.combat.resistance(crate::DamageType::Cut),
+                d.flags.contains("FLIES"),
+                d.flags.contains("HARDTOSHOOT"),
+            ))?;
+            if let Some((id, _)) = d.milk_source() {
+                hash.record(&(
+                    data.item_definition(id),
+                    data.item_kind(id).and_then(|kind| data.food_stats(kind)),
+                ))?;
+            }
+        }
+        for def in data.item_ids().filter_map(|id| data.item_definition(id)) {
+            if def.flags.contains("MECH_BAT") {
+                hash.record(&(&def.id, def.self_charge))?;
+            }
+        }
+        self.mounts.as_mut().expect("mount rules").companion_actions = Some(hash.finish());
+        Ok(())
+    }
+
+    pub fn native_companion_actions_enabled(&self) -> bool {
+        self.mounts.is_some_and(|s| s.companion_actions.is_some())
+    }
+
+    pub(in crate::world) fn validate_companion_clocks(&self) -> Result<()> {
+        let enabled = self.native_companion_actions_enabled();
+        let until = self
+            .elapsed_moves
+            .saturating_add(1800 * u64::from(crate::MOVES_PER_TURN));
+        for m in self
+            .zombies
+            .iter()
+            .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+        {
+            ensure!(
+                if enabled {
+                    m.sap_until() <= until
+                } else {
+                    m.sap_until() == 0
+                        && [
+                            crate::SpecialAttack::SpitSap,
+                            crate::SpecialAttack::AcidAccurate,
+                        ]
+                        .into_iter()
+                        .all(|k| m.special_ready_at(k).is_none() && !m.special_disabled(k))
+                },
+                "invalid companion attack clock"
+            );
+        }
+        Ok(())
+    }
+
     /// Use creature-size ordinals, not the unequally spaced melee penalties.
     /// None means there is no roll, including for a defensive cockpit.
     pub fn rider_hit_denominator(&self) -> Option<u64> {

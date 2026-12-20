@@ -98,6 +98,9 @@ impl Combat {
                 }
             }
             for attack in &log.attacks {
+                if let Some(path) = &attack.trajectory {
+                    validate_path(world, attack, path)?;
+                }
                 if let Some(id) = &attack.aimed_mount {
                     let target = data
                         .monster_definition(id)
@@ -117,7 +120,13 @@ impl Combat {
                                         && (attack.source == crate::AttackSource::Projectile
                                             || attack.result == crate::HitResult::Hit),
                                 Combatant::Monster(actual) =>
-                                    actual == id && attack.part.is_none() && attack.block.is_none(),
+                                    (actual == id
+                                        || attack.trajectory.as_ref().is_some_and(|p| p
+                                            .aim
+                                            .is_some_and(|aim| aim != p.landing)
+                                            && attack.result == crate::HitResult::Hit))
+                                        && attack.part.is_none()
+                                        && attack.block.is_none(),
                             },
                         "invalid mounted hit record"
                     );
@@ -192,6 +201,104 @@ impl Combat {
             report,
         })
     }
+}
+
+/// A blocked shot or collision includes the obstacle as its final
+/// attempted square. The defender cannot land behind it or jump a tile.
+fn validate_path(
+    world: &World<'_>,
+    attack: &AttackReport,
+    trail: &crate::AttackPath,
+) -> Result<()> {
+    use crate::{AttackSource, HitResult};
+    let Combatant::Monster(id) = &attack.attacker else {
+        anyhow::bail!("missing trajectory source")
+    };
+    let def = world
+        .map
+        .catalog()
+        .monster_definition(id)
+        .context("unknown trajectory source")?;
+    ensure!(
+        world.native_companion_actions_enabled()
+            && attack.spell.is_none()
+            && !attack.retaliation
+            && attack.weapon_attack.is_none()
+            && attack.technique.is_none()
+            && world.map.at(trail.origin).is_some(),
+        "invalid attack trajectory"
+    );
+    let mut previous = trail.origin;
+    let mut before = previous;
+    for &p in &trail.path {
+        ensure!(
+            world.map.at(p).is_some()
+                && previous.x.abs_diff(p.x).max(previous.y.abs_diff(p.y)) == 1,
+            "invalid attack path step"
+        );
+        before = previous;
+        previous = p;
+    }
+    ensure!(
+        trail.landing == previous || trail.landing == before,
+        "invalid landing position"
+    );
+    if let Some(aim) = trail.aim {
+        use crate::SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
+        let range = [(SpitSap, 12), (Acid, 10), (AcidAccurate, 10), (Boomer, 3)]
+            .into_iter()
+            .find_map(|(kind, range)| def.tactics.timing(kind, true, true).map(|_| range))
+            .context("attacker has no projectile")?;
+        let origin = trail.origin;
+        let edge = origin.x == 0
+            || origin.y == 0
+            || origin.x + 1 == world.map.width()
+            || origin.y + 1 == world.map.height();
+        ensure!(
+            attack.source == AttackSource::Projectile
+                && world.map.at(aim).is_some()
+                && aim != origin
+                && world.distance_to(origin, aim) <= range
+                && (1..=1000).contains(&attack.attack_roll)
+                && attack.dodge_roll >= 0
+                && (!trail.path.is_empty() || edge && attack.result == HitResult::Miss)
+                && trail.path.iter().enumerate().all(|(i, &p)| usize::from(
+                    origin.x.abs_diff(p.x).max(origin.y.abs_diff(p.y))
+                ) == i + 1
+                    && world.distance_to(origin, p) <= range)
+                && match attack.result {
+                    HitResult::Hit =>
+                        previous == trail.landing
+                            && (attack.defender != Combatant::Player || trail.landing == aim),
+                    HitResult::Miss => attack.damage.is_empty(),
+                    HitResult::Dodge => attack.damage.is_empty() && trail.path.contains(&aim),
+                    HitResult::Critical => false,
+                },
+            "invalid projectile path"
+        );
+    } else {
+        let range = usize::from(def.melee_dice) * usize::from(def.melee_dice_sides) * 3 / 10;
+        ensure!(
+            attack.source == AttackSource::Melee
+                && def.rideable_mech()
+                && def
+                    .tactics
+                    .timing(crate::SpecialAttack::Smash, true, true)
+                    .is_some()
+                && attack.result == HitResult::Hit
+                && matches!(attack.defender, Combatant::Monster(_))
+                && attack.aimed_mount.is_none()
+                && trail.path.len() <= range
+                && crate::Direction::ALL
+                    .into_iter()
+                    .any(|dir| std::iter::once(&trail.origin)
+                        .chain(&trail.path)
+                        .zip(&trail.path)
+                        .all(|(&p, &q)| p.neighbor(dir) == Some(q))),
+            "invalid hydraulic path"
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) -> Result<()> {

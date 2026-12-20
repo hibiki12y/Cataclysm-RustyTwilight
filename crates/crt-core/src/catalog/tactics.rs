@@ -45,6 +45,8 @@ pub enum SpecialAttack {
     Stagger,
     Dropkick,
     Execute,
+    SpitSap,
+    AcidAccurate,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -97,6 +99,8 @@ impl SpecialAttack {
             "HOWL" => Some(Howl),
             "RATTLE" => Some(Rattle),
             "ACID" => Some(Acid),
+            "ACID_ACCURATE" => Some(AcidAccurate),
+            "SPIT_SAP" => Some(SpitSap),
             "ACID_BARF" => Some(AcidBarf),
             "SMASH" | "smash" => Some(Smash),
             _ => None,
@@ -110,6 +114,10 @@ pub struct Tactics {
     // original four attacks, including their ordering and serialization.
     #[serde(skip)]
     pub advanced: BTreeMap<SpecialAttack, AttackTiming>,
+    /// These attacks have a separate revision and fingerprint. Adding one
+    /// must not alter the old advanced-tactics hash or its replay order.
+    #[serde(skip)]
+    pub(crate) projectiles: BTreeMap<SpecialAttack, AttackTiming>,
     #[serde(skip)]
     pending: BTreeMap<SpecialAttack, Value>,
     #[serde(skip)]
@@ -126,6 +134,10 @@ pub struct Tactics {
 }
 
 impl SpecialAttack {
+    pub(crate) fn companion_projectile(self) -> bool {
+        matches!(self, Self::SpitSap | Self::AcidAccurate)
+    }
+
     pub(crate) fn advanced(self) -> bool {
         !matches!(self, Self::Grab | Self::Bite | Self::Scratch | Self::Shriek)
     }
@@ -150,13 +162,25 @@ impl Tactics {
             .chain(self.enabled(advanced))
     }
 
+    pub fn available_with_projectiles(
+        &self,
+        advanced: bool,
+        effects: bool,
+        projectiles: bool,
+    ) -> impl Iterator<Item = (&SpecialAttack, &AttackTiming)> {
+        self.projectiles
+            .iter()
+            .filter(move |_| advanced && effects && projectiles)
+            .chain(self.available(advanced, effects))
+    }
+
     pub(crate) fn timing(
         &self,
         kind: SpecialAttack,
         advanced: bool,
         effects: bool,
     ) -> Option<&AttackTiming> {
-        self.available(advanced, effects)
+        self.available_with_projectiles(advanced, effects, true)
             .find(|(key, _)| **key == kind)
             .map(|(_, v)| v)
     }
@@ -179,6 +203,7 @@ impl Tactics {
             for kind in rows.iter().filter_map(attack) {
                 self.attacks.remove(&kind);
                 self.advanced.remove(&kind);
+                self.projectiles.remove(&kind);
                 self.pending.remove(&kind);
             }
         }
@@ -186,6 +211,7 @@ impl Tactics {
         if vals.is_some() {
             self.attacks.clear();
             self.advanced.clear();
+            self.projectiles.clear();
             self.pending.clear();
         }
         for value in vals.into_iter().flatten().chain(
@@ -206,6 +232,8 @@ impl Tactics {
                 SpecialAttack::Howl => (10, 200),
                 SpecialAttack::Rattle => (6, 20),
                 SpecialAttack::Acid => (20, 300),
+                SpecialAttack::AcidAccurate => (10, 50),
+                SpecialAttack::SpitSap => (10, 150),
                 SpecialAttack::AcidBarf => (10, 80),
                 SpecialAttack::Smash => {
                     self.smash_requires_grab = value["requires_grab"].as_bool().unwrap_or(false);
@@ -231,7 +259,9 @@ impl Tactics {
             } else {
                 cooldown
             };
-            let attacks = if kind.advanced() {
+            let attacks = if kind.companion_projectile() {
+                &mut self.projectiles
+            } else if kind.advanced() {
                 &mut self.advanced
             } else {
                 &mut self.attacks

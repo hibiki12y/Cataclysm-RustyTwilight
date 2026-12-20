@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.198.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.199.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1911,12 +1911,16 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 ## 말이 공격받을 때
 
 `horse_melee`와 `horse_acid`에서 거대 민달팽이 두 마리가 말을 겨냥합니다. **.** 으로 기다린 뒤 **?** 로 전투 기록을 열어 조준 대상과 화살표 오른쪽의 실제 방어자를 비교하세요.
-첫 공격은 기수에게 전이됩니다. 한 번 더 기다리면 말이 근접 공격으로 피해 1을, 산성액으로는 피해 5를 받습니다. 처음부터 기수를 겨냥한 공격에는 전이 판정이 없습니다.
+`horse_melee`에서 첫 공격은 기수가 맞고 두 번째 공격에는 말의 체력이 1 줄어듭니다.
+`horse_acid`에서는 투사체 경로와 표적 크기, 탄도 오차를 확인하세요. 빗나간 산성액도 떨어진 곳에 웅덩이를 만듭니다.
+`horse_sap`에서는 비올란테가 뱉은 수액을 맞은 생물이 느려집니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v198.json
-cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
+cargo run --quiet --locked -- --load horse-v199.json --replay '.?'
 cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_sap/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_bile/test.sav --seed 42 --replay '.?'
 ```
 
 ## 착유와 털 깎기
@@ -1925,13 +1929,24 @@ cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 
 작업 도중에는 **_**로 돌아와 **N**으로 취소하거나 계속하세요. 아래 예제에서는 두 번째 병에 생우유 2회분을 받고 양에게 3회분이 남습니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v198.json
-cargo run --quiet --locked -- --load milk-v198.json --replay '_.'
+cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v199.json
+cargo run --quiet --locked -- --load milk-v199.json --replay '_.'
 cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --replay '_x_.'
 ```
 
 새로 털을 깎으려면 양을 선택한 뒤 **X**와 **.** 을 누르세요. 마지막 예제는 BN에서 하던 털 깎기를 이어 갑니다. 전동 가위의 전력이 75에서 50으로 줄고 발밑에 양털 22개가 놓입니다.
 겨울에는 새로 털을 깎을 수 없고 깎은 뒤에는 한 계절을 기다려야 합니다. 작업 때문에 임시로 묶은 줄만 풀립니다.
+
+용기가 없어도 **_**, **6**, **,** 로 착유를 열 수 있습니다. **E**로 한 번 마시거나 **G**로 바닥에 부으세요.
+**1–9**로 위치를 고릅니다. **5**는 발밑입니다. 처음에는 전량이 선택됩니다. **]** 를 두 번 누르면 2회분이 됩니다. **.** 으로 확정하세요.
+수량을 고르다가 저장할 수 있습니다. **Esc**로 용기 목록에 돌아가거나 **N**으로 진행 중인 작업을 취소할 수 있습니다. 취소하면 젖은 양에게 남습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
+cargo run --quiet --locked -- --import-bn-world demo/milk_pour/test.sav --seed 42 --replay '_6,g2]]' --save pour-v199.json
+cargo run --quiet --locked -- --load pour-v199.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 42 --replay '_6,._g5.'
+```
 
 ## 탑승형 로봇 조종
 
@@ -1939,13 +1954,22 @@ cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --
 걷기는 전력 2, 웅크려 이동하면 1, 달리면 3을 씁니다. **_**와 내릴 방향을 누르고 **D**로 하차하세요. 분리한 배터리는 생존자의 발밑에 놓입니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v198.json
-cargo run --quiet --locked -- --load pilot-v198.json --replay '_4d_6-.'
+cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v199.json
+cargo run --quiet --locked -- --load pilot-v199.json --replay '_4d_6-.'
 cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 42 --replay '_6-._6m*m6.'
 ```
 
 마지막 예제는 **\*** 로 조준하고 **M**으로 자동 사격을 고른 뒤 동쪽으로 발사합니다. 전투형의 레이저는 한 발에 전력 50을 써서 149로 두 발을 쏘고 49가 남습니다.
 정찰형과 전투형은 기체를 조준한 공격에서 조종사를 보호합니다. 운반형은 조종석이 열려 있어 조종사도 맞을 수 있습니다.
+
+**_**로 다음 충전 시각과 충전량을 확인하세요. 원자 전지는 12분마다 200씩, 최대 100,000까지 충전됩니다. `mech_charge`에서 한 턴 기다리면 99,701에서 99,901이 되고 다음에는 99만 충전됩니다.
+운반형의 유압 공격에는 전력 5가 듭니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+```
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -2803,7 +2827,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.198.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.199.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

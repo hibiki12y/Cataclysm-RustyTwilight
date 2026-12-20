@@ -851,6 +851,28 @@ impl<'a> World<'a> {
         }
     }
 
+    pub(super) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+        let survivor = self.spell_survivor().expect("combat survivor");
+        // A mounted survivor takes the ordinary dodge roll. Apply the
+        // rider penalty before low stamina and repeated dodge reductions.
+        let agility = (f32::from(survivor.dexterity) / 4.0
+            + buffs.dodge
+            + f32::from(self.skill("dodge"))
+            + self.mutation_effects().dodge_modifier
+            - self.mounted_dodge_penalty() as f32
+            - self.combat_accuracy_penalty(now))
+        .max(0.)
+            * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
+        let state = self.combat_state();
+        let turn = now / u64::from(MOVES_PER_TURN);
+        if state.dodge_turn != turn {
+            state.dodge_turn = turn;
+            state.dodges = 0;
+        }
+        let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
+        (agility - 2.0 * spent as f32).max(0.0)
+    }
+
     pub(in crate::world) fn monster_strike(
         &mut self,
         index: usize,
@@ -873,27 +895,9 @@ impl<'a> World<'a> {
             f32::from,
         );
         let aimed_mount = (special.is_none() || projectile) && self.targets_mount(index, now);
-        let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
-        // A mounted survivor takes the ordinary dodge roll. Apply the
-        // rider penalty before low stamina and repeated dodge reductions.
-        let agility = (f32::from(survivor.dexterity) / 4.0
-            + buffs.dodge
-            + f32::from(self.skill("dodge"))
-            + self.mutation_effects().dodge_modifier
-            - self.mounted_dodge_penalty() as f32
-            - self.combat_accuracy_penalty(now))
-        .max(0.)
-            * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
-        let state = self.combat_state();
-        let turn = now / u64::from(MOVES_PER_TURN);
-        if state.dodge_turn != turn {
-            state.dodge_turn = turn;
-            state.dodges = 0;
-        }
-        let attack = hit_roll(&mut state.rolls, accuracy) as i32;
-        let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
-        let dodge = ((agility - 2.0 * spent as f32).max(0.0) * 5.0) as i32;
+        let dodge = (self.survivor_avoidance(now, &buffs) * 5.0) as i32;
+        let attack = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
         let mut report = AttackReport::incoming(kind, attack, dodge);
         if projectile {
             report.source = super::AttackSource::Projectile;

@@ -731,3 +731,15 @@
 - A native world's first combat roll can stay fixed across CLI seeds.
   Schedule two attackers one wait apart and save between them to exercise
   both defenders through ordinary play.
+- For timed relics, distinguish an unprocessed item from one that has
+  already been carried. Check a floor item and an installed pack one move
+  before the same global tick, then check that a full pack keeps its clock.
+- An immobile monster can fire. Check range on a diagonal using the world's
+  distance option and shoot through a creature with a lower spawn slot.
+  A miss passing through the aimed square must never reroll against it.
+- When testing flings, use a bulkhead for a hard stop. A heavy creature
+  can break reinforced glass. Check the last occupied tile separately from
+  the last attempted tile and compare the damage to both bodies.
+- A test module loaded with an explicit path resolves its own modules
+  relative to the containing directory. Give a nested test file its path
+  from that directory so rustfmt and rustc load the same file.

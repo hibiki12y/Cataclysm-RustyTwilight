@@ -44,6 +44,14 @@ pub struct StartingItem {
         deserialize_with = "crate::present"
     )]
     pub gas_mask: Option<crate::GasMask>,
+    /// Last BN relic processing turn. Zero marks a carried cell that
+    /// has not yet seen its first recharge boundary.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub relic_turn: Option<u64>,
     pub charges: Option<u32>,
     pub ammo: Option<String>,
     /// An existing detachable magazine. Do not substitute another compatible size.

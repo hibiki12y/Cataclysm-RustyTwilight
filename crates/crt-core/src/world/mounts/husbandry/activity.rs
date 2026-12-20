@@ -1,5 +1,5 @@
 use super::{
-    AnimalProduct, AnimalWork, AnimalWorkReport, Direction, MilkVessel, Work, World, DAY,
+    AnimalProduct, AnimalWork, AnimalWorkReport, Direction, MilkUse, MilkVessel, Work, World, DAY,
     MOVES_PER_TURN, SECOND, WOOL,
 };
 use crate::character::StartingItem;
@@ -153,16 +153,36 @@ impl World<'_> {
             "no animal work to advance"
         );
         let mut next = self.clone();
-        let report = next.work_with_animal(turns)?;
+        let report = next.work_with_animal(turns, None)?;
         *self = next;
         Ok(report)
     }
 
-    fn work_with_animal(&mut self, mut turns: u32) -> Result<AnimalWorkReport> {
+    /// Finish a pending or just-started milking without a container.
+    /// A stale choice cannot spend time or take a second serving.
+    pub fn finish_milking(&mut self, destination: MilkUse) -> Result<AnimalWorkReport> {
+        ensure!(
+            self.native_companion_actions_enabled()
+                && self
+                    .animal_work
+                    .is_some_and(|j| j.product == AnimalProduct::Milk && j.vessel.is_none()),
+            "no unassigned milk"
+        );
+        let mut next = self.clone();
+        let report = next.work_with_animal(u32::MAX, Some(destination))?;
+        *self = next;
+        Ok(report)
+    }
+
+    fn work_with_animal(
+        &mut self,
+        mut turns: u32,
+        destination: Option<MilkUse>,
+    ) -> Result<AnimalWorkReport> {
         let mut job = self.animal_work.take().context("missing animal activity")?;
         job.partner(self)?;
         let start = self.elapsed_moves;
-        let calendar = self.farm_calendar();
+        let calendar = self.companion_calendar();
         let mut interrupted = false;
         while job.remaining > 0 && turns > 0 {
             let rate = self.husbandry_rate(job.product);
@@ -191,34 +211,63 @@ impl World<'_> {
             interrupted,
             produced: 0,
             tool_charges: 0,
+            milk_use: None,
             vessel: job.vessel,
         };
         if interrupted {
             self.release_work_tie(job);
-        } else if job.remaining > 0 || job.product == AnimalProduct::Milk && job.vessel.is_none() {
+        } else if job.remaining > 0
+            || job.product == AnimalProduct::Milk && job.vessel.is_none() && destination.is_none()
+        {
             self.animal_work = Some(job);
         } else {
             let i = job.partner(self)?;
+            let mut transfer = None;
             match job.product {
                 AnimalProduct::Milk => {
                     let (id, mut state) = self.zombies[i]
                         .udder(calendar, self.elapsed_moves)
                         .context("no milk source")?;
                     let milk = self.map.catalog().item_kind(id).context("unknown milk")?;
-                    let vessel = job.vessel.context("choose a milk vessel")?;
-                    let room = self
-                        .milk_vessels(milk)
-                        .into_iter()
-                        .find(|v| v.id == vessel)
-                        .context("vessel no longer available")?
-                        .room;
-                    result.produced = room.min(state.charges);
-                    ensure!(result.produced > 0, "no more milk");
+                    ensure!(state.charges > 0, "no more milk");
                     let load = self.load();
-                    self.add_liquid(vessel, milk, result.produced)?;
-                    self.validate_liquid_load(load)?;
+                    let (outcome, cost) = match destination {
+                        Some(MilkUse::Drink) => {
+                            let stats =
+                                self.fresh_drink(milk).context("cannot drink this liquid")?;
+                            self.ingest_serving(milk, stats, 0);
+                            result.produced = 1;
+                            (crate::Outcome::Consumed(milk), 250)
+                        }
+                        Some(MilkUse::Ground { at, charges }) => {
+                            ensure!(
+                                (1..=state.charges).contains(&charges),
+                                "invalid amount of milk"
+                            );
+                            self.spill_liquid(at, milk, charges)?;
+                            result.produced = charges;
+                            (crate::Outcome::Poured(milk), 100)
+                        }
+                        None => {
+                            let vessel = job.vessel.context("choose a milk vessel")?;
+                            let room = self
+                                .milk_vessels(milk)
+                                .into_iter()
+                                .find(|v| v.id == vessel)
+                                .context("vessel no longer available")?
+                                .room;
+                            result.produced = room.min(state.charges);
+                            self.add_liquid(vessel, milk, result.produced)?;
+                            self.validate_liquid_load(load)?;
+                            (crate::Outcome::Poured(milk), 100)
+                        }
+                    };
+                    result.milk_use = destination;
                     state.charges -= result.produced;
                     self.zombies[i].timers.udder = Some(state);
+                    if self.native_companion_actions_enabled() {
+                        transfer = Some((outcome, cost, load));
+                    }
                 }
                 AnimalProduct::Wool => {
                     let tool = job.tool.context("missing shearing tool")?;
@@ -243,6 +292,10 @@ impl World<'_> {
                 }
             }
             self.release_work_tie(job);
+            if let Some((outcome, cost, load)) = transfer {
+                self.advance_clock(outcome, cost, self.elapsed_cost(cost), load);
+                result.elapsed_moves = self.elapsed_moves - start;
+            }
             result.finished = true;
         }
         Ok(result)

@@ -217,6 +217,7 @@ impl<'a> World<'a> {
     /// Capture current state without drawing randomness or taking a turn.
     pub fn snapshot(&self) -> Result<WorldSnapshot> {
         self.validate_mount()?;
+        self.validate_companion_clocks()?;
         ensure!(
             self.water_sources_enabled()
                 || !self.items.native_inventory
@@ -557,6 +558,7 @@ impl<'a> World<'a> {
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.validate_mount()?;
+        next.validate_companion_clocks()?;
         ensure!(
             !next.mutation_powered("SHELL2")
                 || (!next.swimming() && next.boarded_vehicle().is_none()),

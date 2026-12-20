@@ -529,8 +529,28 @@ def companion_actions(press, tr, save, before, *, name):
     if name.startswith("horse_"):
         press(".")
         save()
+        if name in ("horse_melee", "horse_acid"):
+            press(".")
+        if name == "horse_melee":
+            press("?", tr("조준 대상", "Aimed at"), tr("회피 판정", "Dodge roll"))
+        else:
+            press(
+                "?",
+                tr("조준 대상", "Aimed at"),
+                tr("투사체 경로", "Shot path"),
+                tr("탄도 오차", "Shot error"),
+            )
+        return
+    if name in ("mech_wall", "mech_collision"):
+        press("l")
+        press("?", tr("밀려난 위치", "Fling landing"))
+        return
+    if name == "mech_charge":
+        press("_", "99701/100000", tr("다음 자가 충전", "Next recharge"), "+200   1s")
+        save()
+        press("_")
         press(".")
-        press("?", tr("조준 대상", "Aimed at"), tr("회피 판정", "Dodge roll"))
+        press("_", "99901/100000", "+99   720s")
         return
     press("_")
     if name == "shear":
@@ -539,6 +559,32 @@ def companion_actions(press, tr, save, before, *, name):
         press(".", tr("양털 ×22", "Wool ×22"))
         return
     press("6")
+    if name.startswith("milk_"):
+        press(
+            ",",
+            tr("E 바로 마시기", "E drink now"),
+            tr("G 바닥에 붓기", "G pour on ground"),
+        )
+        if name == "milk_drink":
+            press("x")
+            save()
+            press("_", tr("N 작업 취소", "N cancel work"))
+            press("e", tr("갓 짠 젖을 마셨습니다.", "Drank one fresh serving."))
+        else:
+            if name == "milk_spill":
+                press(".", tr("짠 젖을 어떻게", "Choose what to do"))
+                press("_")
+            press("g", tr("바닥에 붓기", "POUR ON GROUND"), tr("5 발밑", "5 at feet"))
+            if name == "milk_pour":
+                press("2", tr("부을 위치   2", "Destination   2"))
+                press("]", "1/5")
+                press("]", "2/5", tr("동물에 남음 3", "Left on animal 3"))
+            else:
+                press("5", "5/5")
+            save()
+            n = 2 if name == "milk_pour" else 5
+            press(".", tr("바닥에 부은 양", "Poured on ground") + f" ×{n}")
+        return
     if name == "milk":
         press(",", tr("착유", "MILKING"), tr("용기 #2", "Container #2"))
         press("]", tr("용기 #3", "Container #3"))
@@ -1709,7 +1755,15 @@ def check(binary, data, directory):
     demo["companions"](rides)
     for name, keys in [
         ("milk", "_6,]x_."),
+        ("milk_drink", "_6,x_e"),
+        ("milk_pour", "_6,g2]]."),
+        ("milk_spill", "_6,._g5."),
         ("shear", "_x_."),
+        ("mech_charge", "__._"),
+        ("mech_wall", "l?"),
+        ("mech_collision", "l?"),
+        ("horse_sap", ".?"),
+        ("horse_bile", ".?"),
         ("mech", "_6-._6ml_4d_6-."),
         ("mech_burst", "_6-._6m*m6."),
         ("horse_melee", "..?"),

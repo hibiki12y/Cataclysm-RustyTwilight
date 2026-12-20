@@ -147,7 +147,8 @@ impl World<'_> {
         }
         s.dexterity =
             (i32::from(s.dexterity) + self.implant_stat("DEX") + self.native_bonus(|e| e.dexterity)
-                - i32::from(self.fungal_infection().is_some()))
+                - i32::from(self.fungal_infection().is_some())
+                - 3 * i32::from(self.coated_in_sap()))
             .clamp(1, 20) as u8;
         if !self.spell_effects().is_empty() {
             s.strength =

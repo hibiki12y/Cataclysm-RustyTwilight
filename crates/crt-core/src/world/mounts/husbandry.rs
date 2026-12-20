@@ -81,6 +81,8 @@ pub struct Livestock {
     pub milk: Option<String>,
     pub charges: u16,
     pub milk_moves: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_drink: bool,
     pub vessels: Vec<MilkVessel>,
     pub shearable: bool,
     pub winter: bool,
@@ -111,7 +113,18 @@ pub struct AnimalWorkReport {
     pub interrupted: bool,
     pub produced: u16,
     pub tool_charges: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milk_use: Option<MilkUse>,
     pub vessel: Option<u64>,
+}
+
+/// One destination per ACT_MILK completion. A partial transfer leaves
+/// the rest on the animal. A bottle keeps its original physical id.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MilkUse {
+    Drink,
+    Ground { at: Point, charges: u16 },
 }
 
 impl Monster<'_> {
@@ -155,7 +168,7 @@ impl Monster<'_> {
 }
 
 impl World<'_> {
-    fn farm_calendar(&self) -> Calendar {
+    pub(in crate::world) fn companion_calendar(&self) -> Calendar {
         self.senses
             .as_ref()
             .map(|s| s.calendar)
@@ -201,7 +214,7 @@ impl World<'_> {
         if !self.native_companions_enabled() || !actor.leash_pet() {
             return None;
         }
-        let calendar = self.farm_calendar();
+        let calendar = self.companion_calendar();
         let milk = actor.udder(calendar, self.elapsed_moves);
         let shearable = actor.has_monster_flag("SHEARABLE");
         if milk.is_none() && !shearable {
@@ -232,6 +245,12 @@ impl World<'_> {
             milk: milk.map(|(id, _)| id.to_owned()),
             charges,
             milk_moves: milk_moves(charges),
+            can_drink: self.native_companion_actions_enabled()
+                && charges > 0
+                && milk
+                    .and_then(|(id, _)| self.map.catalog().item_kind(id))
+                    .and_then(|kind| self.fresh_drink(kind))
+                    .is_some(),
             vessels: milk
                 .and_then(|(id, _)| self.map.catalog().item_kind(id))
                 .filter(|_| charges > 0)
@@ -273,7 +292,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn validate_livestock(&self) -> Result<()> {
-        let calendar = self.farm_calendar();
+        let calendar = self.companion_calendar();
         let now = calendar.seconds(self.elapsed_moves);
         let enabled = self.native_companions_enabled();
         let parked = self.zones.parked.values().flat_map(|z| &z.monsters);

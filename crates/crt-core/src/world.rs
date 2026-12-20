@@ -48,8 +48,8 @@ pub use bn_save::{
 };
 pub use carry::Load;
 pub use combat::{
-    ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
-    HitResult, WeaponAttackUse,
+    ArmorDamage, AttackPath, AttackReport, AttackSource, CombatReport, Combatant, DamageReport,
+    EquipmentBlock, HitResult, WeaponAttackUse,
 };
 pub use disease::Disease;
 pub use dogs::{
@@ -64,9 +64,10 @@ pub use environment::{
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, FungicideTaste, GasMask,
-    GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit, GunModOdds, Item,
-    ItemInstance, LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
+    BatteryState, CellRecharge, FoodState, FoodStorage, FoodTemperature, Freshness, FungicideTaste,
+    GasMask, GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit,
+    GunModOdds, Item, ItemInstance, LiquidStack, RangedWeaponState, WaterPurification,
+    WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{
@@ -77,7 +78,7 @@ pub use martial::ActiveBuff;
 pub use mobility::Posture;
 pub use mounts::{
     AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MechAction, MechStatus,
-    MilkVessel, MountFall, MountStairBlock,
+    MilkUse, MilkVessel, MountFall, MountStairBlock,
 };
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
@@ -1039,6 +1040,7 @@ impl<'a> World<'a> {
         self.action_stimulus(result);
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
+        self.advance_mech_cells(start);
         self.advance_food_temperature(start);
         self.advance_corpse_decay(start);
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
@@ -1189,7 +1191,7 @@ impl<'a> World<'a> {
         self.remove_slain_monster(index, true)
     }
 
-    /// Other creatures can kill the mount. Drop its gear and resolve the
+    /// Other creatures can kill a mount or a bystander. Drop its gear and resolve the
     /// death without crediting a player attack or a personal kill quest.
     fn remove_slain_monster(&mut self, index: usize, player_kill: bool) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)

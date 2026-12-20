@@ -21,6 +21,35 @@ struct Pour {
 }
 
 impl World<'_> {
+    /// Ground liquid has no implicit packaging. Split at the catalog's
+    /// pack size so each loose portion count can round-trip independently.
+    pub(in crate::world) fn spill_liquid(
+        &mut self,
+        at: crate::Point,
+        kind: Item,
+        amount: u16,
+    ) -> Result<()> {
+        let size = self
+            .item_definition(kind)
+            .filter(|d| d.liquid && d.count_by_charges)
+            .map(|d| d.default_charges)
+            .filter(|&n| n > 0)
+            .context("invalid liquid")?;
+        ensure!(
+            amount > 0 && self.can_drop_at(at),
+            "cannot pour liquid here"
+        );
+        let packs = amount.div_ceil(size);
+        let first = self.insert_items(kind, packs, Some(at))?;
+        let remainder = amount % size;
+        if remainder > 0 {
+            let last = first + u64::from(packs - 1);
+            self.items.isolate(last);
+            self.items.portions.insert(last, remainder);
+        }
+        Ok(())
+    }
+
     pub(in crate::world) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
         self.open_vessel(id);
         let batch = self.items.isolate(id);

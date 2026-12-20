@@ -31,6 +31,7 @@ fn blast_report(defender: Combatant) -> AttackReport {
         attacker: Combatant::Player,
         defender,
         technique: None,
+        trajectory: None,
         aimed_mount: None,
         weapon_attack: None,
         spell: None,

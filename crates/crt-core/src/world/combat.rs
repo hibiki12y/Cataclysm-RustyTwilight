@@ -1,7 +1,9 @@
 //! Optional typed melee simulation. Legacy missions keep the original combat stream.
 
 mod armor;
+mod fling;
 mod mounted;
+mod projectile;
 mod strikes;
 
 use anyhow::{ensure, Result};
@@ -44,6 +46,22 @@ pub struct DamageReport {
     pub dealt: u16,
 }
 
+impl DamageReport {
+    /// Solid projectile hits scale damage after protection. Scale both
+    /// endpoints before subtracting so rounding never creates another hit.
+    fn mitigated(kind: DamageType, raw: u16, remaining: u16, scale: f64) -> Self {
+        let scaled = |n| (f64::from(n) * scale).round() as u16;
+        let raw = scaled(raw);
+        let dealt = scaled(remaining);
+        Self {
+            kind,
+            raw,
+            blocked: raw - dealt,
+            dealt,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AttackSource {
@@ -82,7 +100,24 @@ pub struct EquipmentBlock {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AttackPath {
+    pub origin: crate::Point,
+    /// The aimed square of a shot. A fling starts at the struck creature.
+    pub aim: Option<crate::Point>,
+    /// Attempted squares, including the last obstacle if the path was blocked.
+    pub path: Vec<crate::Point>,
+    pub landing: crate::Point,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttackReport {
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trajectory: Option<AttackPath>,
     /// A damaging spell, either cast by the survivor or triggered by a trap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell: Option<String>,
@@ -141,6 +176,7 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            trajectory: None,
             aimed_mount: None,
             spell: None,
             technique: None,

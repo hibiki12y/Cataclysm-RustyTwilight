@@ -214,6 +214,8 @@ pub(in crate::world) struct NativeMonster {
     bleed_seconds: u32,
     stunned: u8,
     downed: u8,
+    #[serde(default, skip_serializing_if = "untrained")]
+    sap: u16,
     cooldowns: BTreeMap<SpecialAttack, u32>,
     pub(in crate::world) disabled: BTreeSet<SpecialAttack>,
     no_extra_death_drops: bool,
@@ -400,6 +402,7 @@ impl RawMonster {
             bleed_seconds: 0,
             stunned: 0,
             downed: 0,
+            sap: 0,
             cooldowns: BTreeMap::new(),
             disabled: BTreeSet::new(),
             no_extra_death_drops: self.no_extra_death_drops,
@@ -514,6 +517,13 @@ impl RawMonster {
                     state.bleeding = intensity;
                     state.bleed_seconds = seconds;
                 }
+                "sap" if !permanent => {
+                    ensure!(
+                        bp == "num_bp" && (1..=1800).contains(&seconds),
+                        "invalid BN sap duration"
+                    );
+                    state.sap = seconds as u16;
+                }
                 "downed" | "stunned" if !permanent => {
                     if seconds > 255 {
                         inventory.warnings.insert(
@@ -609,6 +619,19 @@ impl RawMonster {
 impl NativeMonster {
     /// Equipment follows loose items in monster::die order. Check each
     /// boundary before using saved indices, including on inactive floors.
+    pub(super) fn valid_projectiles(&self, enabled: bool) -> bool {
+        if enabled {
+            self.sap <= 1800
+        } else {
+            self.sap == 0
+                && !self
+                    .disabled
+                    .iter()
+                    .chain(self.cooldowns.keys())
+                    .any(|kind| kind.companion_projectile())
+        }
+    }
+
     pub(super) fn valid_bag_layout(&self, enabled: bool) -> bool {
         if !enabled {
             return self.inventory_count == 0
@@ -806,7 +829,7 @@ impl NativeMonster {
         self.transform();
         self.cooldowns = def
             .tactics
-            .available(true, true)
+            .available_with_projectiles(true, true, true)
             .filter_map(|(kind, timing)| (timing.cooldown > 0).then_some((*kind, timing.cooldown)))
             .collect();
     }
@@ -918,6 +941,7 @@ impl NativeMonster {
         }
         actor.timers.stunned_until = u64::from(self.stunned) * u64::from(MOVES_PER_TURN);
         actor.timers.down_until = u64::from(self.downed) * u64::from(MOVES_PER_TURN);
+        actor.timers.sap_until = u64::from(self.sap) * u64::from(MOVES_PER_TURN);
         if let Some(speed) = self.speed {
             actor.stats.speed = speed;
         }

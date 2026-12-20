@@ -51,6 +51,12 @@ struct Object {
     charges: Option<u32>,
     #[serde(
         default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    relic_turn: Option<u64>,
+    #[serde(
+        default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::present"
     )]
@@ -333,6 +339,7 @@ impl World<'_> {
             count: batch.count,
             position: batch.position,
             charges: batch.stored_charges,
+            relic_turn: batch.relic_turn,
             gas_mask: batch.gas_mask.filter(|_| self.fungal_infections_enabled()),
             damage: batch.damage,
             provenance: self.items.provenance.get(&id).cloned(),
@@ -435,6 +442,7 @@ impl World<'_> {
             count: obj.count,
             contents: None,
             stored_charges: obj.charges,
+            relic_turn: obj.relic_turn,
             gas_mask: obj.gas_mask,
             damage: obj.damage,
         };
@@ -450,6 +458,14 @@ impl World<'_> {
                 if batch.units() == 1
                     && def.is_some_and(|d| d.tool_capacity > 0 && level <= d.tool_capacity) => {}
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
+        }
+        if let Some(turn) = obj.relic_turn {
+            ensure!(
+                self.native_companion_actions_enabled()
+                    && def.is_some_and(|d| d.self_charge.is_some())
+                    && turn <= self.companion_calendar().seconds(self.elapsed_moves),
+                "invalid saved battery clock"
+            );
         }
         if let Some(mask) = obj.gas_mask {
             ensure!(

@@ -13,7 +13,100 @@ pub struct BatteryState {
     pub rechargeable: bool,
 }
 
+/// The next actual gain, including catch-up and capacity clipping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct CellRecharge {
+    pub in_moves: u64,
+    pub gain: u32,
+}
+
+impl Batch {
+    /// Aggregate consecutive BN processing ticks, stopping at the first
+    /// full charge. A full cell does not advance last_relic_process.
+    fn recharge(&mut self, data: &crate::Catalog, from: u64, now: u64, carried: bool) {
+        let Some(level) = &mut self.stored_charges else {
+            return;
+        };
+        let Some(def) = data.definition_for_item(self.kind) else {
+            return;
+        };
+        let (Some(rule), Some(cell)) = (def.self_charge, def.battery) else {
+            return;
+        };
+        if *level >= cell.capacity {
+            return;
+        }
+        if carried && self.relic_turn.is_none() {
+            self.relic_turn = Some(0);
+        }
+        let ticks = now / rule.interval - from / rule.interval;
+        if ticks == 0 {
+            return;
+        }
+        let first = (from / rule.interval + 1) * rule.interval;
+        let catch_up = match self.relic_turn {
+            Some(0) => 1,
+            last => (first.saturating_sub(last.unwrap_or(0)) / rule.interval).max(1),
+        };
+        let missing = cell.capacity - *level;
+        let needed = u64::from(missing.div_ceil(rule.rate));
+        let extra = (ticks - 1).min(needed.saturating_sub(catch_up));
+        let added = (catch_up + extra).min(needed) * u64::from(rule.rate);
+        *level += added.min(u64::from(missing)) as u32;
+        self.relic_turn = Some(first + extra * rule.interval);
+    }
+}
+
 impl World<'_> {
+    /// Installed packs share the cargo registry across all floors. Only
+    /// loose ground items belong to parked maps. Visit each physical id once.
+    pub(in crate::world) fn advance_mech_cells(&mut self, start: u64) {
+        if !self.native_companion_actions_enabled() {
+            return;
+        }
+        let calendar = self.companion_calendar();
+        let from = calendar.seconds(start);
+        let now = calendar.seconds(self.elapsed_moves);
+        if now == from {
+            return;
+        }
+        let data = self.map.catalog();
+        let cells = data.timed_cells();
+        let due = cells
+            .iter()
+            .any(|&(_, interval)| now / interval != from / interval);
+        // BN remembers that the carrier processed this item even between
+        // ticks. Do not walk the entire map when no such item is carried.
+        if !due && !cells.iter().any(|&(kind, _)| self.count(kind) > 0) {
+            return;
+        }
+        for batch in self.items.batches.values_mut() {
+            if due || batch.position.is_none() {
+                batch.recharge(data, from, now, batch.position.is_none());
+            }
+        }
+        if !due {
+            return;
+        }
+        for batch in self.items.cargo.values_mut() {
+            batch.recharge(data, from, now, false);
+        }
+        for floor in self.zones.parked.values_mut() {
+            // Avoid copying a whole parked floor on unrelated actions.
+            if floor.ground.batches.values().any(|b| {
+                b.stored_charges.is_some()
+                    && data
+                        .definition_for_item(b.kind)
+                        .and_then(|def| def.self_charge)
+                        .is_some_and(|r| now / r.interval != from / r.interval)
+            }) {
+                for batch in std::sync::Arc::make_mut(floor).ground.batches.values_mut() {
+                    batch.recharge(data, from, now, false);
+                }
+            }
+        }
+    }
+
     /// A working BN charging station can hold several different batteries.
     /// Fill them in physical id order and bill only the energy accepted.
     /// Split only the affected prefixes, retaining all ids across floors.
@@ -100,6 +193,34 @@ impl World<'_> {
             batches.extend(updates);
         }
         budget - left
+    }
+
+    /// Preview without advancing the physical cell's processing clock.
+    pub fn next_mech_charge(&self, id: u64) -> Option<CellRecharge> {
+        if !self.native_companion_actions_enabled() {
+            return None;
+        }
+        let (mut batch, carried) = if let Some(&cell) = self.items.cargo.get(&id) {
+            (cell, false)
+        } else {
+            let (_, cell) = self.items.batch(id)?;
+            (cell, cell.position.is_none())
+        };
+        let level = batch.stored_charges?;
+        let rule = self.item_definition(batch.kind)?.self_charge?;
+        let calendar = self.companion_calendar();
+        let next = calendar.next_tick(self.elapsed_moves, rule.interval)?;
+        batch.recharge(
+            self.map.catalog(),
+            calendar.seconds(self.elapsed_moves),
+            calendar.seconds(next),
+            carried,
+        );
+        let gain = batch.stored_charges? - level;
+        (gain > 0).then_some(CellRecharge {
+            in_moves: next - self.elapsed_moves,
+            gain,
+        })
     }
 
     /// Install the scenario's charging station on a map square.

@@ -76,6 +76,7 @@ impl Language {
                     Weakened => self.text("쇠약", "Weakened"),
                     Unsteady => self.text("휘청임", "Unsteady"),
                     Blinded => self.text("담즙 실명", "Bile blindness"),
+                    Sapped => self.text("수액에 덮임", "Sap-coated"),
                 };
                 format!("{name} {}s", seconds(remaining))
             })
@@ -144,6 +145,8 @@ impl Language {
             SpecialAttack::Howl => self.text("울부짖기", "Howl"),
             SpecialAttack::Rattle => self.text("방울 소리", "Rattle"),
             SpecialAttack::Acid => self.text("산성 침", "Acid spit"),
+            SpecialAttack::AcidAccurate => self.text("산성액 조준 사격", "Aimed acid"),
+            SpecialAttack::SpitSap => self.text("수액 발사", "Spit sap"),
             SpecialAttack::AcidBarf => self.text("산성 구토", "Acid barf"),
             SpecialAttack::Smash => self.text("후려치기", "Smash"),
         }
@@ -396,6 +399,7 @@ impl View {
                             for (name, until) in [
                                 (tr("기절", "Stunned"), m.stunned_until()),
                                 (tr("넘어짐", "Down"), m.down_until()),
+                                (tr("수액에 덮임", "Sap-coated"), m.sap_until()),
                             ] {
                                 if until > world.elapsed_moves() {
                                     details.push(format!(
@@ -409,9 +413,10 @@ impl View {
                             }
                         }
                         if let Some(def) = world.monster_definition(m.kind) {
-                            for (&attack, _) in def.tactics.available(
+                            for (&attack, _) in def.tactics.available_with_projectiles(
                                 world.advanced_tactics_enabled(),
                                 world.combat_effects_enabled(),
+                                world.native_companion_actions_enabled(),
                             ) {
                                 if m.special_disabled(attack) {
                                     details.push(format!(
