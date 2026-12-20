@@ -727,6 +727,7 @@ impl Language {
                 }
                 tabs
             }
+            Mode::Mobility if game.mobility.feed.is_some() => self.feed_commands(game),
             Mode::Mobility if game.mobility.armor.is_some() => self.armor_commands(game),
             Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),
             Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
@@ -742,7 +743,9 @@ impl Language {
                     ('b', tr("당기기", "Pull")),
                 ];
                 let pet = game.mobility.leash_choices(world);
-                let show_mount = (pet.is_none() && game.mobility.pet_target(world).is_none())
+                let show_mount = (pet.is_none()
+                    && game.mobility.pet_target(world).is_none()
+                    && game.mobility.food_target(world).is_none())
                     || game
                         .mobility
                         .direction

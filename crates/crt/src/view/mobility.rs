@@ -2,6 +2,7 @@
 
 mod armor;
 mod bags;
+mod feed;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
@@ -12,8 +13,11 @@ impl Language {
     pub(super) fn pet_commands(self, session: &Session) -> Vec<(char, &'static str)> {
         let world = &session.mission.world;
         let menu = &session.mobility;
+        let meal = menu
+            .feed_choices(world)
+            .map(|_| ('w', self.text("먹이 선택", "Choose food")));
         let Some(pet) = menu.pet_target(world) else {
-            return Vec::new();
+            return meal.into_iter().collect();
         };
         let mut actions = vec![('n', self.text("이름 바꾸기", "Rename"))];
         if menu.direction.is_some_and(|dir| world.can_order_pet(dir)) {
@@ -32,6 +36,7 @@ impl Language {
         if world.native_pet_armor_enabled() && world.pet_armor(pet).is_some() {
             actions.push(('i', self.text("방어구", "Armor")));
         }
+        actions.extend(meal);
         actions
     }
 
@@ -86,13 +91,16 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.feed.is_some() {
+            return self.feed_panel(session, width);
+        }
         if menu.armor.is_some() {
             return self.armor_panel(session, width);
         }
         if menu.bag.is_some() {
             return self.bag_panel(session, width);
         }
-        let target = menu.pet_target(world);
+        let target = menu.pet_target(world).or_else(|| menu.food_target(world));
         if let (Some(pet), Some(name)) = (target, &menu.pet_name) {
             let old = self.live_monster(&session.mission, pet).2;
             let used = name
@@ -362,14 +370,15 @@ impl View {
             }
             lines.push(self.paint(AMBER, line(&hints.join("   "))));
         }
-        if target.is_some() {
-            let commands = self
-                .language
-                .pet_commands(session)
+        let commands = self.language.pet_commands(session);
+        if !commands.is_empty() {
+            let commands = commands
                 .into_iter()
                 .map(|(key, label)| format!("{} {label}", key.to_ascii_uppercase()))
                 .collect::<Vec<_>>();
-            lines.push(self.paint(AMBER, line(&commands.join("   "))));
+            for row in commands.chunks(4) {
+                lines.push(self.paint(AMBER, line(&row.join("   "))));
+            }
         }
         if mounted.is_none() {
             lines.push(self.paint(

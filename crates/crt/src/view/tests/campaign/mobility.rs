@@ -3,6 +3,7 @@
 
 mod armor;
 mod bags;
+mod feed;
 mod leash;
 mod orders;
 mod storage;

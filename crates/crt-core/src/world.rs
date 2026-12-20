@@ -52,7 +52,7 @@ pub use combat::{
 pub use disease::Disease;
 pub use dogs::{
     LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
-    PetBagState,
+    PetBagState, PetBond, PetFeeding, PetFeedingOutcome,
 };
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
@@ -341,6 +341,8 @@ pub struct World<'a> {
     base_speed: Option<u16>,
     imported_effects: Option<bn_save::effects::SurvivorEffects>,
     native_modifiers: Option<std::sync::Arc<bn_save::modifiers::Schedule>>,
+    /// Only an identified survivor can become an animal's bonded character.
+    native_avatar_id: Option<i32>,
     training: Option<crate::character::Training>,
     needs: Option<Needs>,
     senses: Option<senses::Senses>,
@@ -357,6 +359,7 @@ pub struct World<'a> {
     pet_storage: bool,
     pet_stairs: bool,
     pet_armor: Option<u64>,
+    pet_feeding: Option<dogs::FeedingRules>,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -425,6 +428,7 @@ impl<'a> World<'a> {
             base_speed: None,
             imported_effects: None,
             native_modifiers: None,
+            native_avatar_id: None,
             training: None,
             needs: None,
             senses: None,
@@ -441,6 +445,7 @@ impl<'a> World<'a> {
             pet_storage: false,
             pet_stairs: false,
             pet_armor: None,
+            pet_feeding: None,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,

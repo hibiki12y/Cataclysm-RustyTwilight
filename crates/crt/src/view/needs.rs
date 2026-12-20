@@ -42,7 +42,7 @@ impl Language {
         }
     }
 
-    fn freshness(self, food: FoodState) -> String {
+    pub(super) fn freshness(self, food: FoodState) -> String {
         let state = match food.freshness {
             Freshness::Stable => return self.text("장기 보관", "Shelf stable").into(),
             Freshness::Fresh => self.text("신선", "Fresh"),

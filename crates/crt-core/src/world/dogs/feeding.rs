@@ -1,0 +1,327 @@
+//! iuse::petfood spends a turn after choosing a square. The chosen
+//! serving only disappears when it is eaten, including by a dog thing.
+use super::{Monster, World, MOVES_PER_TURN};
+use crate::{
+    fingerprint::Fingerprint, random::Random, BodyPart, DamageType, DamageUnit, Direction,
+    InjuryKind, ItemDefinition, ItemInstance, Outcome, Side,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+const BOND_DURATION: u64 = 8 * 3600 * SECOND;
+const MAX_BOND: u8 = 10;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct FeedingRules {
+    pub(in crate::world) rules: u64,
+    rolls: Random,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct BondChange {
+    level: u8,
+    until: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct PetBond {
+    pub bond_level: u8,
+    pub bonding_seconds: u64,
+    pub bonded_character_id: Option<i32>,
+}
+
+/// A dog thing can steal a serving without becoming a pet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetFeedingOutcome {
+    Fed,
+    Tamed,
+    Stolen,
+    Declined,
+    Refused,
+}
+
+/// All carried portions stay selectable, including ones the animal refuses.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PetFeeding {
+    pub tame: bool,
+    pub well_fed_seconds: u64,
+    pub food_ids: Vec<u64>,
+    pub accepted_ids: Vec<u64>,
+    pub can_feed: bool,
+    pub bond_level: u8,
+    pub bonding_seconds: u64,
+    pub bonded_character_id: Option<i32>,
+}
+
+fn pet_food(d: &ItemDefinition) -> bool {
+    d.kind == "COMESTIBLE" && d.use_actions.contains("PETFOOD")
+}
+
+impl Monster<'_> {
+    pub(in crate::world) fn can_accept_pet_food(&self) -> bool {
+        self.summon.is_none() && self.definition.is_some_and(|d| !d.petfood.food.is_empty())
+    }
+
+    fn initial_bond(&self) -> BondChange {
+        let native = self.native.as_ref();
+        BondChange {
+            level: native.map_or(0, |n| n.pet_bond_level),
+            until: u64::from(native.and_then(|n| n.pet_bonding).unwrap_or(0)) * SECOND,
+        }
+    }
+
+    fn bond(&self) -> BondChange {
+        self.timers.pet_bond.unwrap_or_else(|| self.initial_bond())
+    }
+}
+
+impl World<'_> {
+    pub fn enable_native_pet_feeding(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.native_pet_armor_enabled()
+                && self.pet_feeding.is_none(),
+            "pet feeding requires a new native campaign with pet armor"
+        );
+        let data = self.map.catalog();
+        let mut hash = Fingerprint::new();
+        hash.record(&self.native_avatar_id)?;
+        for def in data
+            .monster_definitions()
+            .filter(|d| !d.petfood.food.is_empty())
+        {
+            hash.record(&(&def.id, &def.petfood))?;
+        }
+        for def in data
+            .item_ids()
+            .filter_map(|id| data.item_definition(id))
+            .filter(|d| pet_food(d))
+        {
+            hash.record(&(&def.id, &def.petfood, def.default_charges))?;
+        }
+        self.pet_feeding = Some(FeedingRules {
+            rules: hash.finish(),
+            rolls: Random(self.combat.0 ^ 0x7065_745f_626f_6e64),
+        });
+        Ok(())
+    }
+
+    pub fn native_pet_feeding_enabled(&self) -> bool {
+        self.pet_feeding.is_some()
+    }
+
+    // A native level-ten companion retains its owner. Only reaching the
+    // maximum during this campaign assigns the current character's id.
+    fn bond_state(&self, m: &Monster<'_>) -> PetBond {
+        let bond = m.bond();
+        let owner = if m.timers.pet_bond.is_some() && bond.level == MAX_BOND {
+            self.native_avatar_id
+        } else {
+            m.native.as_ref().and_then(|n| n.bonded_character_id)
+        };
+        PetBond {
+            bond_level: bond.level,
+            bonding_seconds: bond
+                .until
+                .saturating_sub(self.elapsed_moves)
+                .div_ceil(SECOND),
+            bonded_character_id: owner,
+        }
+    }
+
+    pub fn pet_bond(&self, m: &Monster<'_>) -> Option<PetBond> {
+        if !self.native_pet_feeding_enabled() || !self.can_see(m.position) {
+            return None;
+        }
+        let state = self.bond_state(m);
+        (m.leash_pet() || state.bond_level != 0 || state.bonding_seconds != 0).then_some(state)
+    }
+
+    /// A repeated interaction while the effect lasts has a one-in-three
+    /// chance to add a level. BN extends the old deadline on success.
+    pub(super) fn on_pet_bonding(&mut self, index: usize) {
+        let Some(rules) = self.pet_feeding.as_mut() else {
+            return;
+        };
+        let m = &mut self.zombies[index];
+        let bond = m.bond();
+        if bond.until > self.elapsed_moves && rules.rolls.below(3) != 0 || bond.level >= MAX_BOND {
+            return;
+        }
+        m.timers.pet_bond = Some(BondChange {
+            level: bond.level + 1,
+            until: bond
+                .until
+                .max(self.elapsed_moves)
+                .saturating_add(BOND_DURATION),
+        });
+    }
+
+    pub(in crate::world) fn validate_pet_bond(&self, m: &Monster<'_>) -> Result<()> {
+        let Some(bond) = m.timers.pet_bond else {
+            return Ok(());
+        };
+        let old = m.initial_bond();
+        let gained = u64::from(bond.level.saturating_sub(old.level));
+        let duration = gained * BOND_DURATION;
+        ensure!(
+            self.native_pet_feeding_enabled()
+                && m.summon.is_none()
+                && (m.leash_pet()
+                    || self.fungal_monsters_enabled()
+                        && m.definition.is_some_and(|d| d.species.contains("FUNGUS")))
+                && self.elapsed_moves > 0
+                && gained > 0
+                && bond.level <= MAX_BOND
+                && (old.until.saturating_add(duration)
+                    ..=old.until.max(self.elapsed_moves).saturating_add(duration))
+                    .contains(&bond.until),
+            "invalid pet bond"
+        );
+        Ok(())
+    }
+
+    fn offered_food(&self, it: ItemInstance) -> Option<&ItemDefinition> {
+        if it.position.is_some() || it.equipped || self.conjuration(it.id).is_some() {
+            return None;
+        }
+        let kind = self.contents(it.id).map_or(it.kind, |c| c.kind);
+        self.item_definition(kind).filter(|d| pet_food(d))
+    }
+
+    fn permits_feeding(&self, m: &Monster<'_>) -> bool {
+        let Some(def) = m.definition else {
+            return false;
+        };
+        let diet = &def.petfood;
+        // iuse::petfood replaces the verdict on each successive trait set.
+        let trust = diet
+            .tamer_traits
+            .last()
+            .map_or(true, |set| set.iter().any(|id| self.has_mutation(id)));
+        m.can_accept_pet_food()
+            && !self.has_mutation("PROF_FERAL")
+            && trust
+            && i32::from(self.skill(diet.tame_skill.as_deref().unwrap_or("survival")))
+                >= diet.tame_min_skill
+    }
+
+    fn accepts_food(&self, m: &Monster<'_>, food: &ItemDefinition) -> bool {
+        m.definition
+            .is_some_and(|d| !d.petfood.food.is_disjoint(&food.petfood))
+            && self.permits_feeding(m)
+    }
+
+    pub fn pet_feeding(&self, dir: Direction) -> Option<PetFeeding> {
+        self.pet_feeding?;
+        let m = &self.zombies[self.adjacent_companion(dir)?];
+        let mut food_ids = Vec::new();
+        let mut accepted_ids = Vec::new();
+        for it in self.instances() {
+            if let Some(food) = self.offered_food(it) {
+                food_ids.push(it.id);
+                if self.accepts_food(m, food) {
+                    accepted_ids.push(it.id);
+                }
+            }
+        }
+        let bond = self.bond_state(m);
+        Some(PetFeeding {
+            tame: m.leash_pet(),
+            well_fed_seconds: m
+                .well_fed_until()
+                .saturating_sub(self.elapsed_moves)
+                .div_ceil(SECOND),
+            food_ids,
+            can_feed: !accepted_ids.is_empty(),
+            accepted_ids,
+            bond_level: bond.bond_level,
+            bonding_seconds: bond.bonding_seconds,
+            bonded_character_id: bond.bonded_character_id,
+        })
+    }
+
+    /// A dog thing bites the right hand before asking about a second
+    /// serving. Gloves cover the hit and the right arm owns the HP pool.
+    fn dog_thing_bite(&mut self) -> bool {
+        let rolls = &mut self.pet_feeding.as_mut().expect("enabled").rolls;
+        let raw = 1 + rolls.below(10) as u16;
+        let steals = rolls.below(5) == 0;
+        let part = BodyPart::ArmR;
+        let mut unit = DamageUnit {
+            kind: DamageType::Cut,
+            amount: raw,
+            penetration: 0,
+        };
+        if self.combat_enabled() {
+            self.protect(part, &mut unit, Some(Side::Right), 100);
+            self.implant_protect(part, &mut unit, 100);
+            self.shell_protect(part, &mut unit, 100);
+            unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+            unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
+        }
+        self.blocked_damage = raw - unit.amount;
+        self.last_hit = Some((part, self.blocked_damage));
+        self.receive_damage(part, unit.amount, InjuryKind::Cut);
+        steals
+    }
+
+    /// Selecting a missing portion fails without spending a turn. Refusing
+    /// an extra meal or offering an unsuitable food still takes one second.
+    pub fn feed_pet(&mut self, dir: Direction, id: u64, confirm: bool) -> Result<u32> {
+        self.offer_pet_food(dir, id, confirm)
+            .map(|_| MOVES_PER_TURN)
+    }
+
+    /// Resolve the offer before advancing the clock. The animal may move,
+    /// be killed or change species during that same turn.
+    pub fn offer_pet_food(
+        &mut self,
+        dir: Direction,
+        id: u64,
+        confirm: bool,
+    ) -> Result<PetFeedingOutcome> {
+        use PetFeedingOutcome::*;
+        ensure!(
+            self.native_pet_feeding_enabled() && self.hp > 0 && !self.is_riding(),
+            "pet feeding unavailable"
+        );
+        let food = self
+            .instance(id)
+            .and_then(|it| self.offered_food(it))
+            .context("no carried pet food")?;
+        let target = self
+            .adjacent_companion(dir)
+            .filter(|&i| self.accepts_food(&self.zombies[i], food));
+        let load = self.load();
+        let elapsed = self.elapsed_cost(MOVES_PER_TURN);
+        self.clear_action_feedback();
+        self.reset_aim();
+        let outcome = if let Some(i) = target {
+            let tame = self.zombies[i].leash_pet();
+            if self.zombies[i].kind.id() == "mon_dog_thing" && self.dog_thing_bite() {
+                self.consume_pet_food(id);
+                Stolen
+            } else if tame && !confirm && self.zombies[i].well_fed_until() > self.elapsed_moves {
+                Declined
+            } else {
+                self.zombies[i].accept_food(self.elapsed_moves);
+                self.consume_pet_food(id);
+                self.on_pet_bonding(i);
+                if tame {
+                    Fed
+                } else {
+                    Tamed
+                }
+            }
+        } else {
+            Refused
+        };
+        self.advance_clock(Outcome::Waited, MOVES_PER_TURN, elapsed, load);
+        Ok(outcome)
+    }
+}

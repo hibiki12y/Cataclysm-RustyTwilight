@@ -962,6 +962,11 @@ fn collect_items(item: &crate::character::StartingItem, found: &mut BTreeSet<Str
 }
 
 impl BnSave {
+    pub(in crate::world::bn_save) fn avatar_id(&self) -> Option<i32> {
+        let id = self.missions.as_ref()?.avatar.id;
+        (id > 0).then_some(id)
+    }
+
     pub(in crate::world) fn companion_status(&self, template: &str) -> Option<(bool, bool)> {
         let id = template.strip_prefix("bn_resident_")?.parse::<i32>().ok()?;
         let c = self.missions.as_ref()?.contacts.get(&id)?;

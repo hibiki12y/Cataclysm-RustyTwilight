@@ -344,6 +344,7 @@ impl Area {
                 }
             }
             world.validate_pet_orders(&restored)?;
+            world.validate_pet_bond(&restored)?;
             monsters.push(restored);
             previous = Some(actor.slot);
         }

@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_meal": ("_6w[", "._6w", ["--seed", "42"]),
+    "pet_fed": ("_6w].", "._6w", ["--seed", "42"]),
+    "pet_diet": ("_6w", "._6w", ["--seed", "42"]),
     "pet_armor": ("_6i]", "._6i.", ["--seed", "42"]),
     "pet_armored": ("_6i", "._6i.", ["--seed", "42"]),
     "pet_burdened": ("_6i", "i_", ["--seed", "42"]),
@@ -1306,6 +1309,28 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_meal", "pet_fed", "pet_diet"}:
+        selected = {"pet_meal": 4, "pet_fed": 3, "pet_diet": 2}[name]
+        menu = initial["mobility"]
+        feeding = menu["feeding"]
+        result = continued["mobility"]["feeding"]
+        refused = name == "pet_diet"
+        retained = {"pet_meal": [2, 3], "pet_fed": [2, 4], "pet_diet": [2]}[name]
+        if not (
+            menu["feed"] == {"food": selected, "confirm": name == "pet_fed"}
+            and feeding["food_ids"] == ([2] if refused else [2, 3, 4])
+            and feeding["accepted_ids"] == ([] if refused else [3, 4])
+            and feeding["well_fed_seconds"] == (1800 if name == "pet_fed" else 0)
+            and result["food_ids"] == retained
+            and result["well_fed_seconds"] == (0 if refused else 86399)
+            and continued["inventory"]["catfood"] == 1
+            and initial["elapsed_moves"] == 0
+            and continued["elapsed_moves"] == 100
+            and continued["monsters"][0]["leash"]["tied"]
+        ):
+            raise RuntimeError(
+                "the offer changed the wrong meal, tether or feeding deadline"
+            )
     if name in {"pet_armor", "pet_armored", "pet_burdened"}:
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]

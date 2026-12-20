@@ -60,7 +60,13 @@ impl Monster<'_> {
         native.items.get(native.tack_index?)
     }
 
-    fn well_fed_until(&self) -> u64 {
+    pub(in crate::world) fn accept_food(&mut self, now: u64) {
+        self.timers.care.get_or_insert_with(Care::default).fed_until = now.saturating_add(DAY);
+        self.last_seen = None;
+        self.timers.release_grip();
+    }
+
+    pub(in crate::world) fn well_fed_until(&self) -> u64 {
         let native = self
             .native
             .as_ref()
@@ -177,13 +183,12 @@ impl World<'_> {
             .context("not a riding animal")?;
         let id = info.food_id.context("no matching pet food")?;
         ensure!(info.can_feed, "animal will not accept food");
+        if self.native_pet_feeding_enabled() {
+            return self.feed_pet(dir, id, false).map(|_| ());
+        }
         let load = self.load();
         let speed = self.speed_with_load(load);
-        let m = &mut self.zombies[index];
-        m.timers.care.get_or_insert_with(Care::default).fed_until =
-            self.elapsed_moves.saturating_add(DAY);
-        m.last_seen = None;
-        m.timers.release_grip();
+        self.zombies[index].accept_food(self.elapsed_moves);
         self.consume_pet_food(id);
         self.clear_action_feedback();
         self.reset_aim();
@@ -244,16 +249,21 @@ impl World<'_> {
         {
             let Some(care) = m.timers.care else { continue };
             ensure!(
-                self.animal_care_enabled()
-                    && care != Care::default()
+                care != Care::default()
                     && m.summon.is_none()
-                    && (m.is_animal_mount()
-                        || care.fed_until == 0
-                            && self.fungal_monsters_enabled()
-                            && m.definition
-                                .is_some_and(|d| d.species.contains("FUNGUS") && d.animal_mount()))
+                    && (self.animal_care_enabled()
+                        && (m.is_animal_mount()
+                            || care.fed_until == 0
+                                && self.fungal_monsters_enabled()
+                                && m.definition.is_some_and(
+                                    |d| d.species.contains("FUNGUS") && d.animal_mount()
+                                ))
+                        || self.native_pet_feeding_enabled()
+                            && care.tack.is_none()
+                            && !care.tack_removed)
                     && (care.fed_until == 0
-                        || (m.can_tame()
+                        || ((m.can_tame()
+                            || self.native_pet_feeding_enabled() && m.can_accept_pet_food())
                             && (DAY..self.elapsed_moves.saturating_add(DAY))
                                 .contains(&care.fed_until)))
                     && (!care.tack_removed || m.native_tack().is_some()),

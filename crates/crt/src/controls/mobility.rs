@@ -3,6 +3,7 @@
 
 mod armor;
 mod bags;
+mod feed;
 mod leash;
 mod orders;
 
@@ -27,13 +28,15 @@ pub struct MobilityMenu {
     pub bag: Option<bags::PetBagMenu>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub armor: Option<armor::PetArmorMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feed: Option<feed::PetFeedMenu>,
     #[serde(skip)]
     pub blocked: bool,
 }
 
 impl MobilityMenu {
     pub(crate) fn submenu(&self) -> bool {
-        self.pet_name.is_some() || self.bag.is_some() || self.armor.is_some()
+        self.pet_name.is_some() || self.bag.is_some() || self.armor.is_some() || self.feed.is_some()
     }
 
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
@@ -44,6 +47,7 @@ impl MobilityMenu {
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
             && self.valid_edit(&game.world)
+            && (self.feed.is_none() || self.feed_choices(&game.world).is_some())
             && (self.armor.is_none() || self.armor_choices(&game.world).is_some())
             && (self.bag.is_none() || self.bag_choices(&game.world).is_some())
             && (self.rope.is_none()
@@ -99,6 +103,14 @@ impl Session<'_> {
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());
         }
+        let key = if self.mobility.feed.is_some() || key == 'w' && !self.mobility.submenu() {
+            let Some(action) = self.mobility.feed_key(&self.mission.world, key)? else {
+                return Ok(());
+            };
+            action
+        } else {
+            key
+        };
         if key != '.'
             && (self.mobility.armor.is_some() || key == 'i' && self.mobility.bag.is_none())
         {
@@ -106,6 +118,9 @@ impl Session<'_> {
         }
         if key != '.' && (key == 'a' || self.mobility.bag.is_some()) {
             return self.mobility.bag_key(&self.mission.world, key);
+        }
+        if key == 't' && self.mobility.confirm_mount_food(&self.mission.world) {
+            return Ok(());
         }
         if key == '_' {
             self.cancel();
@@ -131,7 +146,7 @@ impl Session<'_> {
         if matches!(key, '[' | ']') {
             return self.mobility.cycle_rope(world, key == ']');
         }
-        if key == 'n' {
+        if key == 'n' && self.mobility.feed.is_none() {
             if self.mobility.pet_target(world).is_none() {
                 self.mobility.blocked = true;
                 bail!("select a friendly creature first");
@@ -148,13 +163,17 @@ impl Session<'_> {
             'c' => world.set_posture(Posture::Crouching),
             'l' => world.set_posture(Posture::Prone),
             's' => world.surface(),
-            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' | 'o' | '.' => {
+            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' | 'o' | 'n' | '.' => {
                 let Some(dir) = self.mobility.direction else {
                     self.mobility.blocked = true;
                     bail!("select a direction first");
                 };
                 action.push(step_key(dir));
                 match key {
+                    '.' | 'n' if self.mobility.feed.is_some() => self
+                        .mobility
+                        .use_food(world, &mut action, key == '.')
+                        .map(|outcome| feedback = Some(super::Notice::PetMeal(outcome))),
                     '.' if self.mobility.armor.is_some() => self
                         .mobility
                         .use_armor(world, &mut action)

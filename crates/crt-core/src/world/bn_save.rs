@@ -91,6 +91,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_armor: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_feeding: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -947,6 +949,7 @@ impl BnSave {
             native_pet_leashes: false,
             native_pet_bags: false,
             native_pet_armor: false,
+            native_pet_feeding: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -987,7 +990,12 @@ impl BnSave {
         save.native_pet_leashes = native_world;
         save.native_pet_bags = native_world;
         save.native_pet_armor = native_world;
+        save.native_pet_feeding = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_feeding(&self) -> bool {
+        self.native_pet_feeding
     }
 
     pub fn includes_native_pet_armor(&self) -> bool {
@@ -1236,6 +1244,13 @@ impl BnSave {
             },
             "invalid BN pet armor revision or equipment slot"
         );
+        ensure!(
+            (!self.native_pet_feeding || self.native_pet_armor)
+                && self
+                    .native_monster_records()
+                    .all(|s| s.valid_bond(self.native_pet_feeding)),
+            "invalid BN pet feeding revision or bond"
+        );
         for entry in self.caged_animals.iter().flatten() {
             gear(
                 &entry.cat.state.items,
@@ -1348,6 +1363,9 @@ impl World<'_> {
         save.validate()?;
         let mut next = self.clone();
         next.base_speed = save.base_speed;
+        if save.includes_native_pet_feeding() {
+            next.native_avatar_id = save.avatar_id();
+        }
         next.items.native_inventory = save.native_inventory;
         for state in save.native_monster_records() {
             state.validate_rope(next.map.catalog())?;

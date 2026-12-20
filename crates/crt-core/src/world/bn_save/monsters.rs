@@ -18,6 +18,9 @@ struct RawAttack {
 #[serde(default)]
 pub(super) struct RawMonster {
     pub(super) unique_name: String,
+    pet_bond_level: u8,
+    #[serde(deserialize_with = "crate::present")]
+    bonded_character_id: Option<i32>,
     #[serde(deserialize_with = "crate::present")]
     upgrades: Option<bool>,
     #[serde(deserialize_with = "crate::present")]
@@ -142,6 +145,21 @@ pub(in crate::world) struct NativeMonster {
     /// occupies the slot but cannot supply protection or drop any gear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) has_armor: bool,
+    #[serde(default, skip_serializing_if = "no_bond")]
+    pub(in crate::world) pet_bond_level: u8,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) bonded_character_id: Option<i32>,
+    /// Remaining seconds, including any accumulated eight-hour increases.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) pet_bonding: Option<u32>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -166,6 +184,10 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     unweighed_attachments: Option<u8>,
+}
+
+fn no_bond(level: &u8) -> bool {
+    *level == 0
 }
 
 fn empty_inventory(count: &usize) -> bool {
@@ -241,6 +263,9 @@ impl RawMonster {
             storage_index,
             has_bag: false,
             has_armor: false,
+            pet_bond_level: self.pet_bond_level,
+            bonded_character_id: self.bonded_character_id.filter(|&id| id != -1),
+            pet_bonding: None,
             unweighed_attachments: (attachments != 0).then_some(attachments),
             tied_index: slot(&self.tied_item),
             tied: false,
@@ -351,6 +376,16 @@ impl RawMonster {
                         ridden = true;
                     }
                 }
+                "pet_bonding" => {
+                    ensure!(
+                        bp == "num_bp"
+                            && intensity == 1
+                            && !permanent
+                            && state.pet_bonding.is_none(),
+                        "invalid BN pet bonding effect"
+                    );
+                    state.pet_bonding = Some(seconds);
+                }
                 "well_fed" if !permanent => {
                     ensure!(
                         bp == "num_bp"
@@ -453,6 +488,7 @@ impl RawMonster {
         state.validate_rope(inventory.data)?;
         state.validate_bag(inventory.data)?;
         state.validate_armor(inventory.data)?;
+        ensure!(state.valid_bond(true), "invalid BN pet bond");
         Ok(state)
     }
 }
@@ -481,6 +517,23 @@ impl NativeMonster {
             next += 1;
         }
         next == self.carried_items().len() && (self.storage_index.is_none() || self.has_bag)
+    }
+
+    /// BN keeps the bond when the creature changes species. An owner
+    /// is assigned only at the maximum level and need not be the avatar.
+    pub(super) fn valid_bond(&self, enabled: bool) -> bool {
+        if !enabled {
+            return self.pet_bond_level == 0
+                && self.bonded_character_id.is_none()
+                && self.pet_bonding.is_none();
+        }
+        self.pet_bond_level <= 10
+            && self
+                .bonded_character_id
+                .map_or(true, |id| id > 0 && self.pet_bond_level == 10)
+            && self
+                .pet_bonding
+                .map_or(true, |s| (1..=i32::MAX as u32).contains(&s))
     }
 
     pub(super) fn validate_armor(&self, data: &Catalog) -> Result<()> {

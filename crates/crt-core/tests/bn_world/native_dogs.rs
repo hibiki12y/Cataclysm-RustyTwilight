@@ -318,5 +318,11 @@ mod stairs;
 #[path = "native_dogs/armor.rs"]
 mod armor;
 
+#[path = "native_dogs/feeding.rs"]
+mod feeding;
+
 #[path = "native_dogs/armor_loader.rs"]
 mod armor_loader;
+
+#[path = "native_dogs/bond_loader.rs"]
+mod bond_loader;

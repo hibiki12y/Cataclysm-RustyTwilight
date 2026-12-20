@@ -1111,6 +1111,30 @@ def pet_armor(dest):
         submap(world)
 
 
+def pet_meals(dest):
+    """Carry two separate dog meals and a portion that only a cat will eat."""
+    for name in ["pet_meal", "pet_fed", "pet_diet"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
+        )
+        dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        if name == "pet_fed":
+            dog["effects"]["well_fed"] = effect("well_fed", 1800)
+        carried = [item("catfood")]
+        if name != "pet_diet":
+            carried.extend([item("dogfood"), item("dogfood")])
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("backpack")],
+            inv=carried,
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1935,6 +1959,7 @@ def main():
         pet_storage(dest)
         led_stairs(dest)
         pet_armor(dest)
+        pet_meals(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")
