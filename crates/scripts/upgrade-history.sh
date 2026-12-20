@@ -16,12 +16,25 @@ minor=${BASH_REMATCH[1]}
 # The most recent commit may only change tests or data. On a pull
 # request use the contributor's history, even for a synthetic merge.
 commits=$(git log --format=%H --first-parent --diff-filter=AM "$tip" -- Cargo.toml)
+# A release includes the fixes committed after its version bump. Build the
+# last commit before the bump to the current version, not the bump itself.
+bump=
 for commit in $commits; do
     manifest=$(git show "$commit:Cargo.toml")
     previous=$(sed -nE 's/^version = "0\.([0-9]+)\.0"$/\1/p' <<<"$manifest")
     [[ $previous =~ ^[0-9]+$ ]] || continue
     if ((previous < 81)); then break; fi
-    if ((previous >= minor)); then continue; fi
+    if ((previous >= minor)); then
+        bump=$commit
+        continue
+    fi
+    # Without a bump in the history, the tip itself is the previous release.
+    commit=$(git rev-parse --verify "${bump:-$tip}${bump:+^1}^{commit}")
+    previous=$(git show "$commit:Cargo.toml" | sed -nE 's/^version = "0\.([0-9]+)\.0"$/\1/p')
+    [[ $previous =~ ^[0-9]+$ ]] && ((previous >= 81 && previous < minor)) || {
+        echo "Unexpected CRT version before the bump to 0.$minor.0" >&2
+        exit 1
+    }
 
     echo "Comparing $version with 0.$previous.0 ($commit)"
     tree=$(mktemp -d)

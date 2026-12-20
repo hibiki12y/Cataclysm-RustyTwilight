@@ -675,7 +675,9 @@
   containing later documentation commits. Check which client was built
   and that at least one scenario ran. A syntax check cannot verify that
   Git accepts the history filters or that the archive includes the names
-  table embedded by the older client.
+  table embedded by the older client. A release ends at the commit before
+  the next version bump, not at its own bump, so later fixes are included.
+  Make the old client reload its own save before blaming the new one.
 - Check the full five seconds of a fall on native import and restore.
   With mount fear disabled, use a small catalog whose longest knockdown
   lasts three seconds. Reject an extra move without modifying the world.

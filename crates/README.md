@@ -3830,7 +3830,7 @@ just crt-check-saves
 python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
 ```
 
-[이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
+[이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 현재 버전으로 올리기 직전의 커밋을 빌드하므로 이전 릴리스에 나중에 들어간 수정도 포함됩니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
 
 [BN 빌드 작업](../.github/workflows/matrix.yml)은 원본 저장과 C++ 기준값을 대조합니다. [Rust 작업](../.github/workflows/rust.yml)은 저장 승격, 생성한 예제 월드, 터미널과 SDL 창에서의 재개, 의뢰 지형과 확장 검사를 실행합니다.
 
