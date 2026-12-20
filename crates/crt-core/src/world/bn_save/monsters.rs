@@ -47,6 +47,8 @@ pub(super) struct RawMonster {
     armor_item: Option<Value>,
     storage_item: Option<Value>,
     battery_item: Option<Value>,
+    ammo: Value,
+    udder_timer: i64,
 }
 
 /// The saved deadline is a day on BN's evolution or growth clock.
@@ -86,6 +88,34 @@ pub(in crate::world) struct NativeMonster {
     #[serde(default, skip_serializing_if = "no_debt")]
     pub(in crate::world) move_debt: u64,
     pub(in crate::world) mood: Mood,
+    /// Anger towards a mount's faction can differ from anger towards the rider.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::world) mount_anger: BTreeMap<String, i32>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) dairy: Option<super::super::mounts::Udder>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) sheared: Option<u32>,
+    /// battery_item is the final attachment, even when tied_item is absent.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) battery_index: Option<usize>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) mech_mode: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) archived: bool,
     #[serde(
@@ -299,6 +329,41 @@ impl RawMonster {
             pet_bonding: None,
             unweighed_attachments: (attachments != 0).then_some(attachments),
             tied_index: slot(&self.tied_item),
+            mech_mode: None,
+            battery_index: if def.rideable_mech() {
+                slot(&self.battery_item)
+            } else {
+                None
+            },
+            dairy: def
+                .milk_source()
+                .map(|(id, capacity)| {
+                    let value = self
+                        .ammo
+                        .get(id)
+                        .or_else(|| (id == "milk_raw").then(|| self.ammo.get("milk")).flatten())
+                        .or_else(|| self.ammo.is_number().then_some(&self.ammo));
+                    let charges = match value {
+                        Some(n) => u16::deserialize(n).context("invalid BN milk charges")?,
+                        None if self.ammo.is_null()
+                            || self.ammo.as_object().is_some_and(|a| a.is_empty()) =>
+                        {
+                            capacity
+                        }
+                        None => anyhow::bail!("missing BN milk type"),
+                    };
+                    let state = super::super::mounts::Udder {
+                        charges,
+                        last: self.udder_timer,
+                    };
+                    ensure!(
+                        state.valid(capacity, u64::from(inventory.turn)),
+                        "invalid BN udder timer or amount"
+                    );
+                    Ok::<_, anyhow::Error>(state)
+                })
+                .transpose()?,
+            sheared: None,
             tied: false,
             leashed: false,
             led_by_leash: false,
@@ -322,6 +387,11 @@ impl RawMonster {
                 player_anger: self.faction_anger.get("player").copied().unwrap_or(0),
                 friendly: friendly < 0,
             },
+            mount_anger: self
+                .faction_anger
+                .into_iter()
+                .filter(|(id, _)| id != "player")
+                .collect(),
             pet: None,
             tack_index,
             well_fed: None,
@@ -418,6 +488,17 @@ impl RawMonster {
                     );
                     state.pet_bonding = Some(seconds);
                 }
+                "sheared" if !permanent => {
+                    ensure!(
+                        bp == "num_bp"
+                            && intensity == 1
+                            && state.sheared.is_none()
+                            && def.flags.contains("SHEARABLE")
+                            && (1..=127 * 86400).contains(&seconds),
+                        "invalid BN shearing cooldown"
+                    );
+                    state.sheared = Some(seconds);
+                }
                 "well_fed" if !permanent => {
                     ensure!(
                         bp == "num_bp"
@@ -466,7 +547,7 @@ impl RawMonster {
         // monster::set_armor_item also restores a missing effect.
         state.has_armor |= armor_index.is_some();
         state.evolution = Some(evolution);
-        if friendly == -1 && def.animal_mount() && (!ridden || rider) {
+        if friendly == -1 && (def.animal_mount() || def.rideable_mech()) && (!ridden || rider) {
             state.pet = Some(super::super::mounts::Pet { saddled, rider });
         }
         ensure!(
@@ -633,6 +714,59 @@ impl NativeMonster {
         })
     }
 
+    pub(super) fn validate_companion_gear(
+        &self,
+        def: &crate::MonsterDefinition,
+        data: &Catalog,
+    ) -> Result<()> {
+        if let Some(mode) = &self.mech_mode {
+            ensure!(
+                self.pet.is_some_and(|p| p.rider)
+                    && mode != "DEFAULT"
+                    && def
+                        .mech_weapon
+                        .as_deref()
+                        .and_then(|id| data.mech_gun(id))
+                        .is_some_and(|(_, gun)| gun.modes.contains_key(mode)),
+                "invalid BN integrated gun mode"
+            );
+        }
+        if let Some(i) = self.battery_index {
+            let cell = self.items.get(i).context("missing BN mech battery")?;
+            ensure!(
+                def.rideable_mech()
+                    && i + 1 == self.items.len()
+                    && self.unweighed_attachments.is_some()
+                    && self.tied_index != Some(i)
+                    && i >= self.inventory_count
+                    && cell.count == 1
+                    && cell.container.is_none()
+                    && cell.contents.is_empty()
+                    && cell.ammo.is_none()
+                    && cell.magazine.is_none()
+                    && cell.gun_mods.is_empty()
+                    && data
+                        .item_definition(&cell.id)
+                        .is_some_and(|d| d.flags.contains("MECH_BAT")
+                            && d.battery
+                                .zip(cell.charges)
+                                .is_some_and(|(stats, c)| c <= stats.capacity)),
+                "invalid BN mech battery"
+            );
+        }
+        ensure!(
+            self.dairy.map_or(true, |u| def
+                .milk_source()
+                .is_some_and(|(_, n)| u.valid(n, u64::from(u32::MAX))))
+                && self
+                    .sheared
+                    .map_or(true, |s| def.flags.contains("SHEARABLE")
+                        && (1..=127 * 86400).contains(&s)),
+            "invalid BN animal yield"
+        );
+        Ok(())
+    }
+
     pub(super) fn validate_rope(&self, data: &Catalog) -> Result<()> {
         ensure!(
             self.valid_rope_slot()
@@ -735,10 +869,16 @@ impl NativeMonster {
             "invalid BN pet training level"
         );
         ensure!(
-            self.pet.is_none() || def.animal_mount(),
+            self.pet.is_none()
+                || def.animal_mount()
+                || def.rideable_mech()
+                    && self
+                        .pet
+                        .is_some_and(|p| !p.saddled && (!p.rider || self.battery_index.is_some())),
             "invalid BN animal mount"
         );
         self.validate_rope(data)?;
+        self.validate_companion_gear(def, data)?;
         if let Some(index) = self.tack_index {
             let item = self.items.get(index).context("missing BN tack item")?;
             ensure!(

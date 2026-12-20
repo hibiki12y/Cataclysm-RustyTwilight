@@ -110,6 +110,26 @@ pub(super) struct Timers {
     /// Unpaid movement after a direct pet push, in hundredths of a move.
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) pet_push_debt: u64,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) udder: Option<super::mounts::Udder>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) sheared_until: Option<u64>,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub(super) work_tie: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) mech: Option<super::mounts::MechChange>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {

@@ -164,6 +164,15 @@ pub struct MonsterDefinition {
     pub(crate) mount_ratio_millionths: u32,
     #[serde(skip)]
     pub(crate) petfood: PetFood,
+    /// Only new native companion campaigns fingerprint these BN fields.
+    #[serde(skip)]
+    pub(crate) starting_ammo: BTreeMap<String, u32>,
+    #[serde(skip)]
+    pub(crate) mech_battery: Option<String>,
+    #[serde(skip)]
+    pub(crate) mech_weapon: Option<String>,
+    #[serde(skip)]
+    pub(crate) mech_str_bonus: u16,
     #[serde(skip)]
     pub(crate) pet_training: Option<PetTraining>,
     /// PLAYER_CLOSE is BN's serialized name for the HOSTILE_CLOSE trigger.
@@ -229,6 +238,10 @@ impl MonsterDefinition {
             volume_ml: 0,
             mount_ratio_millionths: 300_000,
             petfood: PetFood::default(),
+            starting_ammo: BTreeMap::new(),
+            mech_battery: None,
+            mech_weapon: None,
+            mech_str_bonus: 0,
             pet_training: None,
             fear_triggers: BTreeSet::new(),
             tactics: super::Tactics::default(),
@@ -307,6 +320,25 @@ impl MonsterDefinition {
         }
         number(record, "diff", &mut self.difficulty_base)?;
         self.petfood.apply(record)?;
+        if let Some(ammo) = record.get("starting_ammo") {
+            self.starting_ammo =
+                serde_json::from_value(ammo.clone()).context("invalid starting_ammo")?;
+        }
+        for (key, field) in [
+            ("mech_battery", &mut self.mech_battery),
+            ("mech_weapon", &mut self.mech_weapon),
+        ] {
+            if let Some(value) = record.get(key) {
+                *field = value
+                    .as_str()
+                    .with_context(|| format!("invalid {key}"))?
+                    .split_whitespace()
+                    .next()
+                    .filter(|s| *s != "null")
+                    .map(str::to_owned);
+            }
+        }
+        number(record, "mech_str_bonus", &mut self.mech_str_bonus)?;
         // BN inherits an omitted profile but a new object starts from mtype defaults.
         if let Some(profile) = record.get("pet_training") {
             self.pet_training = Some(PetTraining::read(profile)?);

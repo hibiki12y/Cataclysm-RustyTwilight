@@ -7,7 +7,7 @@ use crate::{
     MOVES_PER_TURN,
 };
 
-fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
+pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
@@ -872,6 +872,7 @@ impl<'a> World<'a> {
             || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
             f32::from,
         );
+        let aimed_mount = (special.is_none() || projectile) && self.targets_mount(index, now);
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
         // A mounted survivor takes the ordinary dodge roll. Apply the
@@ -897,13 +898,18 @@ impl<'a> World<'a> {
         if projectile {
             report.source = super::AttackSource::Projectile;
         }
-        if attack <= dodge {
+        if aimed_mount {
+            self.direct_mount_attack(&mut report, now);
+        }
+        let hits_mount = matches!(report.defender, Combatant::Monster(_));
+        if !hits_mount && (!aimed_mount || projectile) && attack <= dodge {
+            let state = self.combat_state();
             state.dodges = state.dodges.saturating_add(1);
         }
         // BN rolls monster damage even when the attack misses.
         let bash = self.roll_melee_dice(stats);
         if report.result != HitResult::Hit {
-            let dodged = report.result == HitResult::Dodge;
+            let dodged = !hits_mount && report.result == HitResult::Dodge;
             self.combat_state().record(report);
             if dodged {
                 self.trigger_buffs(BuffEvent::Dodge, now, now);
@@ -913,22 +919,24 @@ impl<'a> World<'a> {
             }
             return false;
         }
-        let part = if let Some(p) = profile.filter(|p| !p.parts.is_empty()) {
-            let total = p.parts.iter().map(|(_, n)| u64::from(*n)).sum();
-            let mut pick = self.combat_state().rolls.below(total);
-            p.parts
-                .iter()
-                .find_map(|&(part, weight)| {
-                    if pick < u64::from(weight) {
-                        return Some(part);
-                    }
-                    pick -= u64::from(weight);
-                    None
-                })
-                .expect("positive part weights")
-        } else {
-            self.roll_hit_part()
-        };
+        let part = (!hits_mount).then(|| {
+            if let Some(p) = profile.filter(|p| !p.parts.is_empty()) {
+                let total = p.parts.iter().map(|(_, n)| u64::from(*n)).sum();
+                let mut pick = self.combat_state().rolls.below(total);
+                p.parts
+                    .iter()
+                    .find_map(|&(part, weight)| {
+                        if pick < u64::from(weight) {
+                            return Some(part);
+                        }
+                        pick -= u64::from(weight);
+                        None
+                    })
+                    .expect("positive part weights")
+            } else {
+                self.roll_hit_part()
+            }
+        });
         let units = if let Some(p) = profile.filter(|p| !p.damage.is_empty()) {
             let [lo, hi] = p.scale;
             let percent = lo + self.combat_state().rolls.below(1 + u64::from(hi - lo)) as u16;
@@ -988,6 +996,10 @@ impl<'a> World<'a> {
                 }
                 _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
             }
+        };
+        let Some(part) = part else {
+            self.resolve_mount_damage(report, units);
+            return false;
         };
         // BN's block_hit grants ongethit before checking the guard budget.
         // A new bonus can therefore protect against the triggering blow.

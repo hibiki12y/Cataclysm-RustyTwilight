@@ -3,6 +3,13 @@
 //! square. Surface gates and permitted native stairs can transfer both
 //! actors together. Other transfers still require dismounting first.
 mod care;
+mod companions;
+mod husbandry;
+mod mechs;
+pub use husbandry::{AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MilkVessel};
+pub(super) use husbandry::{Udder, Work};
+pub(super) use mechs::MechChange;
+pub use mechs::{MechAction, MechStatus};
 mod fear;
 
 pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;
@@ -57,6 +64,12 @@ pub(super) struct Mounts {
     stairs: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mounted_combat: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    companions: Option<u64>,
     /// Whether the survivor was riding at the last Character::reset_stats.
     #[serde(
         default,
@@ -175,7 +188,12 @@ impl<'a> World<'a> {
         let slot = self
             .zombies
             .iter()
-            .find(|m| m.pet().is_some_and(|p| p.rider))
+            .find(|m| {
+                m.native
+                    .as_ref()
+                    .and_then(|n| n.pet)
+                    .is_some_and(|p| p.rider)
+            })
             .map(|m| m.spawn_index);
         self.mounts = Some(Mounts {
             rules: hash.finish(),
@@ -185,6 +203,7 @@ impl<'a> World<'a> {
             fear: None,
             stairs: None,
             mounted_combat: false,
+            companions: None,
             rider_dodge: None,
             initial_rider_dodge: false,
             slot,
@@ -274,7 +293,10 @@ impl<'a> World<'a> {
     pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
         self.mounts?;
         self.zombies.iter().find(|m| {
-            m.position == p && (m.pet().is_some() || (self.animal_care_enabled() && m.can_tame()))
+            m.position == p
+                && (m.pet().is_some()
+                    || self.native_companions_enabled() && m.is_mech()
+                    || (self.animal_care_enabled() && m.can_tame()))
         })
     }
 
@@ -298,6 +320,7 @@ impl<'a> World<'a> {
                 state.fear.map(|f| f.rules),
                 state.stairs,
                 state.mounted_combat,
+                state.companions,
             )
         };
         ensure!(
@@ -326,12 +349,12 @@ impl<'a> World<'a> {
             ensure!(
                 m.spawn_index == slot
                     && m.position == self.player
-                    && m.pet().is_some()
+                    && (m.pet().is_some() || self.valid_mech_rider(m))
                     && (!self.pet_leashes || !m.leash_state().tied)
                     && m.credit == 0
                     && m.last_seen.is_none()
-                    && !self.running
-                    && self.posture() == Posture::Standing
+                    && ((!self.running && self.posture() == Posture::Standing)
+                        || self.piloting_mech() && self.posture() != Posture::Prone)
                     && !self.swimming()
                     && self.boarded_vehicle().is_none()
                     && !self.mutation_powered("SHELL2"),
@@ -428,7 +451,8 @@ impl<'a> World<'a> {
             return false;
         };
         let def = m.definition.expect("mountable animal");
-        m.disabled_until() <= self.elapsed_moves
+        self.mount_powered()
+            && m.disabled_until() <= self.elapsed_moves
             && m.riding_speed(self.map.catalog()) > 0
             && def.allows_water_depth(cell)
             && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
@@ -474,6 +498,15 @@ impl<'a> World<'a> {
         ensure!(!self.knocked_down(), "stand before mounting");
         let i = self.adjacent_animal(dir)?;
         let m = &self.zombies[i];
+        if m.is_mech() && self.native_companions_enabled() {
+            ensure!(
+                self.valid_mech_rider(m)
+                    && m.disabled_until() <= self.elapsed_moves
+                    && m.riding_speed(self.map.catalog()) > 0,
+                "mech needs a battery and free hands for its built-in weapon"
+            );
+            return Ok(i);
+        }
         let pet = m.pet().context("not a tame riding animal")?;
         let def = m.definition.expect("mountable animal");
         ensure!(
@@ -528,6 +561,7 @@ impl<'a> World<'a> {
             "no safe dismount here"
         );
         self.wait_after_dismount(self.elapsed_moves);
+        self.clear_mech_mode();
         self.release_mount();
         self.change_riding(p);
         Ok(())

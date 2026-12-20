@@ -60,14 +60,16 @@ pub(super) fn project(mut row: Value) -> Value {
     row
 }
 
-fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
-    // Changes only apply to this row. Its descendants inherit the result.
+/// Resolve one layer of quality edits for tools and recipe requirements.
+pub(crate) fn quality_edits(
+    child: &Value,
+    inherited: Vec<(String, i16)>,
+) -> Result<Vec<(String, i16)>> {
     let mut list: Vec<(String, i16)> = child
         .get("qualities")
-        .or_else(|| parent.get("qualities"))
         .map(|v| serde_json::from_value(v.clone()))
         .transpose()?
-        .unwrap_or_default();
+        .unwrap_or(inherited);
     for key in ["delete", "extend"] {
         if let Some(edit) = child.get(key).and_then(|v| v.get("qualities")) {
             let edits: Vec<(String, i16)> = serde_json::from_value(edit.clone())?;
@@ -78,6 +80,17 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
             }
         }
     }
+    Ok(list)
+}
+
+fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
+    // Changes only apply to this row. Its descendants inherit the result.
+    let inherited = parent
+        .get("qualities")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()?
+        .unwrap_or_default();
+    let list = quality_edits(child, inherited)?;
     if !list.is_empty() || parent.get("qualities").is_some() {
         child["qualities"] = serde_json::to_value(list)?;
     }

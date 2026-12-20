@@ -163,6 +163,8 @@ impl<'a> World<'a> {
         next.mounts.as_mut().expect("mounted travel").slot = Some(slot);
         ensure!(next.can_ride_to(arrival), "unsafe landing for the animal");
         next.validate_mount()?;
+        let vertical = u32::from(self.map.elevation() != next.map.elevation());
+        next.spend_mech_power(next.mech_step_cost() + vertical);
         next.enter_monster_web(place);
         *self = next;
         Ok(cost)

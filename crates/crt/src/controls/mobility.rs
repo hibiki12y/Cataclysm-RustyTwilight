@@ -2,6 +2,8 @@
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
 mod armor;
+mod companions;
+pub use companions::CompanionChoice;
 mod bags;
 mod feed;
 mod leash;
@@ -39,13 +41,19 @@ pub struct MobilityMenu {
     pub train: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stash_activity: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub companion: Option<CompanionChoice>,
     #[serde(skip)]
     pub blocked: bool,
 }
 
 impl MobilityMenu {
     fn choosing_item_or_name(&self) -> bool {
-        self.pet_name.is_some() || self.bag.is_some() || self.armor.is_some() || self.feed.is_some()
+        self.companion.is_some()
+            || self.pet_name.is_some()
+            || self.bag.is_some()
+            || self.armor.is_some()
+            || self.feed.is_some()
     }
 
     pub(crate) fn submenu(&self) -> bool {
@@ -81,6 +89,7 @@ impl MobilityMenu {
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
             && self.stash_activity == game.world.pet_stash_activity().is_some()
+            && self.valid_companion(&game.world)
             && (!self.stash_activity
                 || *self
                     == Self {
@@ -140,6 +149,7 @@ impl Session<'_> {
         self.cancel();
         self.mode = Mode::Mobility;
         self.mobility.stash_activity = self.mission.world.pet_stash_activity().is_some();
+        self.mobility.companion = CompanionChoice::pending(&self.mission.world);
         Ok(())
     }
 
@@ -147,6 +157,15 @@ impl Session<'_> {
         self.mobility.blocked = false;
         if self.mobility.stash_activity {
             return self.stash_activity_key(key);
+        }
+        if self.mobility.companion.is_some() {
+            return self.companion_key(key);
+        }
+        if !self.mobility.submenu()
+            && matches!(key, ',' | 'x' | '-')
+            && self.mission.world.native_companions_enabled()
+        {
+            return self.mobility.open_companion(&self.mission.world, key);
         }
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());

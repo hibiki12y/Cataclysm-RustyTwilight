@@ -24,7 +24,7 @@ fn copy(s: &BnSave, w: &World) -> World<'static> {
     other
 }
 
-fn column(kind: &str, top: &str, bottom: &str) -> Files {
+pub(super) fn column(kind: &str, top: &str, bottom: &str) -> Files {
     let files = native_column();
     fs::remove_file(files.0.join("master.gsav")).unwrap();
     fs::remove_file(files.0.join("o.-1.-1")).unwrap();

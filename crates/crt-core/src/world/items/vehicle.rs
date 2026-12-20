@@ -11,6 +11,20 @@ impl World<'_> {
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }
+    pub(in crate::world) fn cargo_charge(&self, id: u64) -> Option<u32> {
+        self.items.cargo.get(&id)?.stored_charges
+    }
+
+    pub(in crate::world) fn drain_cargo_cell(&mut self, id: u64, amount: u32) {
+        let n = self
+            .items
+            .cargo
+            .get_mut(&id)
+            .and_then(|b| b.stored_charges.as_mut())
+            .expect("installed battery");
+        *n = n.saturating_sub(amount);
+    }
+
     pub(in crate::world) fn cargo_size(&self, id: u64) -> Option<u64> {
         Some(self.cargo_dimensions(id)?.1)
     }

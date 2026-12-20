@@ -135,7 +135,7 @@ impl World<'_> {
     }
 
     pub fn can_run(&self) -> bool {
-        !self.is_riding()
+        (!self.is_riding() || self.piloting_mech())
             && !self.knocked_down()
             && self.webbed() == 0
             && !self.mutation_powered("SHELL2")
@@ -149,7 +149,10 @@ impl World<'_> {
     }
 
     pub(super) fn toggle_run(&mut self) -> Outcome {
-        if self.boarded_vehicle().is_some() || self.webbed() > 0 || self.is_riding() {
+        if self.boarded_vehicle().is_some()
+            || self.webbed() > 0
+            || self.is_riding() && !self.piloting_mech()
+        {
             return Outcome::Blocked;
         }
         if self.running {
@@ -301,6 +304,12 @@ impl World<'_> {
             find(&[])
         }?;
         if self.is_riding() {
+            if let Some(charge) = self.mech_charge() {
+                let steps = charge.div_ceil(self.mech_step_cost());
+                if route.steps.len() > steps as usize {
+                    return None;
+                }
+            }
             let mut p = self.player;
             for dir in &route.steps {
                 let from = p;

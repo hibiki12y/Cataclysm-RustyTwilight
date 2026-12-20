@@ -191,6 +191,7 @@ impl World<'_> {
         let profile = defenses.as_deref();
         let mut report = AttackReport {
             technique: None,
+            aimed_mount: None,
             weapon_attack: None,
             spell: None,
             block: None,
@@ -237,15 +238,33 @@ impl World<'_> {
     pub(super) fn fire(&mut self, target: Point) -> Result<(Outcome, u32), Outcome> {
         let mut shot = self.shot(target)?;
         let mut event = crate::GunEvent {
-            weapon: self.weapon_instance().expect("previewed gun"),
+            weapon: self.firing_weapon_id().expect("previewed gun"),
             ..Default::default()
         };
         let mut hits = 0;
         // A burst keeps its original square. Each round traces the changed
         // map again, so killing a bystander can open a path to the target.
         for _ in 0..shot.preview.shots {
-            if self.hp == 0 || self.weapon_instance() != Some(event.weapon) {
+            if self.hp == 0 || self.firing_weapon_id() != Some(event.weapon) {
                 break;
+            }
+            if event.weapon == 0 {
+                let (cost, _) = self.mech_gun().expect("integrated gun");
+                if self.mech_charge().unwrap_or(0) < cost {
+                    break;
+                }
+                self.spend_mech_power(cost);
+                let state = self.ranged_state();
+                state.aim = Some(target);
+                let previous = if event.fired == 0 {
+                    shot.start_recoil
+                } else {
+                    state.recoil
+                };
+                state.recoil = ((previous + f64::from(shot.stats.recoil)) / 2.0).min(MAX_RECOIL);
+                hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
+                event.fired += 1;
+                continue;
             }
             let wear = event.damage;
             let previous = event.attachment;
@@ -271,6 +290,9 @@ impl World<'_> {
                     (shot.start_recoil + f64::from(shot.stats.recoil)).min(MAX_RECOIL)
                 };
             }
+            if self.piloting_mech() {
+                self.ranged_state().recoil /= 2.0;
+            }
             hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
             event.fired += 1;
         }
@@ -295,6 +317,7 @@ impl World<'_> {
         // BN queries gun_recoil after consuming the last round. An empty
         // chamber contributes zero. A blast that broke aim takes precedence.
         if self.burst_fire_enabled()
+            && !self.piloting_mech()
             && !shot.reload_and_shoot
             && self.aim_target() == Some(target)
             && self.wielded_ranged().is_some_and(|g| g.rounds == 0)
@@ -372,17 +395,19 @@ impl World<'_> {
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
         let stamina = u32::try_from(weight / 16_000 + u64::from(arms) * 2 + 50).unwrap_or(u32::MAX);
         let survivor = self.survivor.expect("ranged survivor");
-        let damage =
-            self.map
-                .catalog()
-                .throw_damage_with_weight(item.kind, survivor.strength, weight);
+        let assist = self.throw_assist();
+        let strength = assist.unwrap_or(survivor.strength);
+        let damage = self
+            .map
+            .catalog()
+            .throw_damage_with_weight(item.kind, strength, weight);
         let dispersion = Dispersion {
             weapon: f64::from(preview.dispersion),
             linear: [0.0; 5],
             multiplier: 1.0,
         };
         let mut rolls = self.ranged_state().rolls;
-        let speed = survivor.strength.ilog2() as u16;
+        let speed = strength.ilog2() as u16;
         let flight = self.flight(
             target,
             dispersion.roll(&mut rolls),
@@ -395,8 +420,12 @@ impl World<'_> {
             return Err(Outcome::CannotThrow);
         }
         self.ranged_state().rolls = rolls;
-        self.survivor.as_mut().expect("ranged survivor").stamina =
-            survivor.stamina.saturating_sub(stamina);
+        if assist.is_some() {
+            self.spend_mech_power(3);
+        } else {
+            self.survivor.as_mut().expect("ranged survivor").stamina =
+                survivor.stamina.saturating_sub(stamina);
+        }
         for contact in &flight.contacts {
             self.projectile_hit(contact, &damage, None);
         }

@@ -232,13 +232,23 @@ impl World<'_> {
         let volume = self
             .weapon_instance()
             .and_then(|id| self.instance(id))
-            .map_or(0, |it| self.dimensions(it).1);
+            .map_or_else(
+                || {
+                    if self.mech_weapon().is_some() {
+                        def.volume_for(1)
+                    } else {
+                        0
+                    }
+                },
+                |it| self.dimensions(it).1,
+            );
         let penalty = 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
         let mut limit = f64::from(gun.sight_dispersion) + penalty;
         let iron = f64::from(
             self.map
                 .catalog()
                 .gun_stats(weapon)
+                .or_else(|| self.mech_gun().map(|(_, gun)| gun))
                 .expect("gun")
                 .sight_dispersion,
         ) + penalty;
@@ -287,8 +297,8 @@ impl World<'_> {
         }
         let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let weapon_id = self.weapon_instance().ok_or(Outcome::NoGun)?;
-        let gun = &*self.fitted_gun_stats(weapon_id).ok_or(Outcome::NoGun)?;
+        let weapon_id = self.firing_weapon_id().ok_or(Outcome::NoGun)?;
+        let gun = &*self.firing_gun(weapon_id).ok_or(Outcome::NoGun)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let required = if gun.str_draw {
             gun.min_strength.div_ceil(2)
@@ -305,7 +315,8 @@ impl World<'_> {
         {
             return Err(Outcome::HandsBusy);
         }
-        if !gun.integral() && !gun.reload_and_shoot && current.magazine.is_none() {
+        if weapon_id != 0 && !gun.integral() && !gun.reload_and_shoot && current.magazine.is_none()
+        {
             return Err(Outcome::NoMagazine);
         }
         let ammo = current.ammo.ok_or(Outcome::NoAmmo)?;
@@ -329,9 +340,13 @@ impl World<'_> {
         } else {
             (0, 0)
         };
-        let stats = catalog
-            .configured_shot(gun, ammo, profile.strength)
-            .ok_or(Outcome::NoAmmo)?;
+        let stats = if weapon_id == 0 {
+            gun.powered_shot()
+        } else {
+            catalog
+                .configured_shot(gun, ammo, profile.strength)
+                .ok_or(Outcome::NoAmmo)?
+        };
         let distance = self.check_target(target, stats.range)?;
         let mode = self.fire_mode(weapon_id);
         let requested = mode.and_then(|id| gun.modes.get(id)).copied().unwrap_or(1);
@@ -448,7 +463,7 @@ impl World<'_> {
         }
         let (weight, volume) = self.thrown_dimensions(self.instance(id)?);
         Some(ItemDefinition::throw_range_for(
-            self.survivor?.strength,
+            self.throw_assist().unwrap_or(self.survivor?.strength),
             weight,
             volume,
         ))
@@ -464,7 +479,11 @@ impl World<'_> {
         let item = self.instance(id).ok_or(Outcome::CannotThrow)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let (weight, volume) = self.thrown_dimensions(item);
-        let range = ItemDefinition::throw_range_for(profile.strength, weight, volume);
+        let range = ItemDefinition::throw_range_for(
+            self.throw_assist().unwrap_or(profile.strength),
+            weight,
+            volume,
+        );
         if range == 0 {
             return Err(Outcome::TooHeavy);
         }

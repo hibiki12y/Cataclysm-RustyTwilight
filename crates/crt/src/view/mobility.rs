@@ -2,6 +2,7 @@
 
 mod armor;
 mod bags;
+mod companions;
 mod feed;
 mod play;
 mod stash;
@@ -80,6 +81,9 @@ impl Language {
 impl View {
     pub(super) fn movement_status(&self, world: &World) -> Option<String> {
         let tr = |ko, en| self.language.text(ko, en);
+        if let Some(charge) = world.mech_charge() {
+            return Some(format!("{} {charge}", tr("로봇 전력", "Mech power")));
+        }
         if let Some(mount) = world.ridden_animal() {
             let label =
                 if world.native_mount_fear_enabled() && mount.has_monster_flag("COMBAT_MOUNT") {
@@ -109,6 +113,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.companion.is_some() {
+            return self.companion_panel(session, width);
+        }
         if menu.stash_activity {
             return self.stash_activity_panel(session, width);
         }
@@ -180,6 +187,9 @@ impl View {
             let p = world.player().neighbor(dir)?;
             world.animal_at(p).filter(|_| world.can_see(p))
         });
+        if let Some(mech) = mounted.or(selected).and_then(|m| world.mech_status(m)) {
+            return self.mech_panel(session, width, &mech, &tile);
+        }
         let mut lines = vec![self.paint(
             RUST,
             line(&format!(
@@ -456,7 +466,8 @@ impl View {
             }
             lines.push(self.paint(AMBER, line(&hints.join("   "))));
         }
-        let commands = self.language.pet_commands(session);
+        let mut commands = self.language.livestock_commands(session);
+        commands.extend(self.language.pet_commands(session));
         if !commands.is_empty() {
             let commands = commands
                 .into_iter()

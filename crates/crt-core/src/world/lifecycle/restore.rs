@@ -4,30 +4,38 @@
 use super::{ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL};
 use std::collections::BTreeSet;
 
+/// Net changes in the population alone do not equal the survivor's kill count.
+#[derive(Default)]
+pub(in crate::world) struct DeathCounts {
+    pub(in crate::world) revivals: u64,
+    pub(in crate::world) mount_losses: u64,
+}
+
 impl World<'_> {
     pub(in crate::world) fn restore_lifecycle<'b>(
         &mut self,
         saved: Option<&Lifecycle>,
         zones: impl Iterator<Item = &'b str>,
-    ) -> Result<u64> {
+    ) -> Result<DeathCounts> {
         ensure!(
             self.lifecycle.as_ref().map(Lifecycle::rules) == saved.map(Lifecycle::rules)
                 && self.lifecycle.as_ref().and_then(|s| s.native_evolution)
                     == saved.and_then(|s| s.native_evolution),
             "monster lifecycle rules changed"
         );
-        let Some(saved) = saved else { return Ok(0) };
+        let Some(saved) = saved else {
+            return Ok(DeathCounts::default());
+        };
         ensure!(
             saved.zones.keys().map(String::as_str).eq(zones),
             "invalid lifecycle zones"
         );
         let seed = self.lifecycle.as_ref().expect("enabled").seed;
-        let revivals = saved
-            .zones
-            .values()
-            .flat_map(|z| z.changed.values())
-            .map(|f| u64::from(f.revivals))
-            .sum();
+        let mut counts = DeathCounts::default();
+        for fate in saved.zones.values().flat_map(|z| z.changed.values()) {
+            counts.revivals += u64::from(fate.revivals);
+            counts.mount_losses += u64::from(fate.mount_losses);
+        }
         let hordes = saved.restored_hordes(
             self.lifecycle.as_ref().expect("enabled"),
             self.elapsed_moves,
@@ -37,7 +45,7 @@ impl World<'_> {
             hordes,
             ..saved.clone()
         });
-        Ok(revivals)
+        Ok(counts)
     }
 
     pub(in crate::world) fn restore_population(
@@ -169,6 +177,14 @@ impl World<'_> {
             }
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
+            if f.mount_losses > 0 {
+                ensure!(
+                    self.native_companions_enabled()
+                        && u64::from(f.mount_losses) <= u64::from(f.revivals) + u64::from(f.dead)
+                        && def.is_some_and(|d| d.animal_mount() || d.rideable_mech()),
+                    "invalid mount death history"
+                );
+            }
             if f.revivals > 0 {
                 ensure!(
                     (revives || f.evolved || could_revive)

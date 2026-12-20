@@ -334,6 +334,25 @@ impl Nearby {
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
+            if rider == Some(index) {
+                if let Some(gun) = inventory
+                    .data
+                    .monster_definition(&m.typeid)
+                    .and_then(|d| d.mech_weapon.as_deref())
+                {
+                    let weapon = &player["weapon"];
+                    ensure!(
+                        weapon.is_null() || weapon["typeid"] == "null" || weapon["typeid"] == gun,
+                        "mismatched BN mech weapon"
+                    );
+                    state.mech_mode = weapon
+                        .get("mode")
+                        .or_else(|| weapon["item_vars"].get("item::mode"))
+                        .and_then(Value::as_str)
+                        .filter(|mode| *mode != "DEFAULT")
+                        .map(str::to_owned);
+                }
+            }
             state.archived = index >= active;
             if let Some(uid) = m.mission_id.filter(|&uid| uid != -1) {
                 ensure!(uid > 0, "invalid BN monster mission");

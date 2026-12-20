@@ -76,6 +76,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pet_stash_activity: Option<super::dogs::StashRules>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    animal_work: Option<super::mounts::Work>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_stairs: bool,
     #[serde(
@@ -250,6 +256,7 @@ impl<'a> World<'a> {
             pet_storage: self.pet_storage,
             pet_stash: self.pet_stash,
             pet_stash_activity: self.saved_pet_stash(),
+            animal_work: self.animal_work,
             pet_stairs: self.pet_stairs,
             pet_armor: self.pet_armor,
             pet_feeding: self.pet_feeding,
@@ -414,7 +421,7 @@ impl<'a> World<'a> {
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
         next.restore_arts(s.arts.as_ref(), s.community.as_ref())?;
         next.restore_tactics(s.tactics.as_ref())?;
-        let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
+        let deaths = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
         next.restore_settlement(s.settlement.as_ref(), s.visited_zones())?;
         next.restore_rescues(s.community.as_ref())?;
         let mut ids = Ids::default();
@@ -520,8 +527,8 @@ impl<'a> World<'a> {
         ensure!(
             generated
                 .checked_sub(alive)
-                .and_then(|n| (n as u64).checked_add(revivals))
-                == Some(u64::from(s.kills)),
+                .and_then(|n| (n as u64).checked_add(deaths.revivals))
+                == Some(u64::from(s.kills) + deaths.mount_losses),
             "invalid kill count"
         );
         next.kills = s.kills;
@@ -561,6 +568,7 @@ impl<'a> World<'a> {
         next.validate_pursuits()?;
         next.validate_work_site()?;
         next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
+        next.restore_animal_work(self, s.animal_work)?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"

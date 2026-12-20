@@ -221,12 +221,24 @@ impl World<'_> {
             let clue = self
                 .perceived_target(&self.zombies[index], now)
                 .or_else(|| self.pack_target(index, now));
-            let special =
-                self.ready_special(index, now, range(self.zombies[index].position, self.player));
+            let aim_mount = self.targets_mount(index, now);
+            let special = self
+                .ready_special(index, now, range(self.zombies[index].position, self.player))
+                .filter(|(kind, _)| {
+                    !aim_mount
+                        || matches!(
+                            kind,
+                            crate::SpecialAttack::Acid | crate::SpecialAttack::Boomer
+                        )
+                });
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
-            let attitude = zombie.attitude(self.player);
+            let attitude = if aim_mount {
+                MonsterAttitude::Attack
+            } else {
+                zombie.attitude(self.player)
+            };
             // A rattlesnake can warn a nearby survivor without becoming hostile.
             if let Some((kind @ crate::SpecialAttack::Rattle, cost)) = special {
                 if attitude != MonsterAttitude::Friend || distance == 1 {

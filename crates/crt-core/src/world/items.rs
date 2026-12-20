@@ -832,7 +832,10 @@ impl World<'_> {
                 return Outcome::TooHeavy;
             }
             if !load.can_store(weight, volume, self.dangerous_pickups) {
-                let slot = if self.weapon().is_none() && self.weapon_stats(kind).is_some() {
+                let slot = if self.weapon().is_none()
+                    && self.mech_weapon().is_none()
+                    && self.weapon_stats(kind).is_some()
+                {
                     Outcome::Wielded(kind)
                 } else if self
                     .armor_stats(kind)
@@ -1021,7 +1024,7 @@ impl World<'_> {
         }
         let next = (!item.equipped).then_some(id);
         if self.weapon_stats(kind).is_some() {
-            if self.implant_weapon().is_some() {
+            if self.implant_weapon().is_some() || self.mech_weapon().is_some() {
                 return Outcome::HandsBusy;
             }
             if self.limited_inventory() && !self.fits_equipment(next, &self.items.worn, None) {
@@ -1209,11 +1212,17 @@ impl World<'_> {
 
     /// Damage per strike before limiting the hit to the target's remaining HP.
     pub fn attack_damage(&self) -> u16 {
+        if let Some(damage) = self.mech_melee_damage() {
+            return damage;
+        }
         self.attack_damage_for(self.weapon())
     }
 
     /// Maximum number of squares along a straight melee attack.
     pub fn reach(&self) -> u8 {
+        if self.piloting_mech() {
+            return 1;
+        }
         self.equipped_weapon_stats().map_or(1, |stats| stats.reach)
     }
 

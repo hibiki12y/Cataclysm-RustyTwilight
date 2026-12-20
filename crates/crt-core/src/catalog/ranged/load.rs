@@ -92,6 +92,8 @@ impl Rules {
 pub(in crate::catalog) struct Items {
     pub(super) mods: BTreeMap<Item, super::GunModStats>,
     pub(super) guns: BTreeMap<Item, GunStats>,
+    /// Kept separate so a portable weapon never gains an implicit power source.
+    pub(super) powered: BTreeMap<Item, (u32, GunStats)>,
     pub(super) ammo: BTreeMap<Item, AmmoStats>,
     pub(super) magazines: BTreeMap<Item, MagazineStats>,
     pub(super) explosions: BTreeMap<Item, ExplosionStats>,
@@ -265,8 +267,17 @@ impl Items {
             self.mods.insert(item, *part);
         }
         match def.kind.as_str() {
-            "GUN" if data.get("ammo").is_some() && number(data, "ups_charges", 0_u32)? == 0 => {
-                let ammo_types = string_set(&data["ammo"]).context("invalid ammo")?;
+            "GUN" => {
+                let power = number(data, "ups_charges", 0_u32)?;
+                let integrated = power > 0 && def.flags.contains("NO_UNWIELD");
+                if !integrated && (power > 0 || data.get("ammo").is_none()) {
+                    return Ok(());
+                }
+                let ammo_types = if integrated {
+                    BTreeSet::new()
+                } else {
+                    string_set(&data["ammo"]).context("invalid ammo")?
+                };
                 let magazines: BTreeMap<_, _> = data
                     .get("magazines")
                     .map(Vec::<(String, BTreeSet<String>)>::deserialize)
@@ -278,7 +289,9 @@ impl Items {
                 let clip_size = number(data, "clip_size", 0)?;
                 let ammo_to_fire = number(data, "ammo_to_fire", 1)?;
                 ensure!(ammo_to_fire > 0, "expected positive ammo_to_fire");
-                if ammo_types.is_empty() || (clip_size == 0 && magazines.is_empty()) {
+                if !integrated
+                    && (ammo_types.is_empty() || (clip_size == 0 && magazines.is_empty()))
+                {
                     return Ok(());
                 }
                 let skill = data
@@ -300,69 +313,65 @@ impl Items {
                         (_, false) => 15,
                     };
                 }
-                self.guns.insert(
-                    item,
-                    GunStats {
-                        // The first magazine in the original JSON is the
-                        // default. The compatibility set is sorted by id.
-                        default_magazine: data["magazines"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .find(|entry| {
-                                entry[0].as_str() == ammo_types.first().map(String::as_str)
-                            })
-                            .and_then(|entry| entry[1][0].as_str())
-                            .map(str::to_owned),
-                        default_ammo: ammo_types
-                            .first()
-                            .and_then(|ty| rules.default_ammo.get(ty))
-                            .cloned(),
-                        skill: skill.to_owned(),
-                        mounts: *slot.mounts.unwrap_or_default(),
-                        ammo_types,
-                        magazines,
-                        clip_size,
-                        ammo_to_fire,
-                        reload_time: number(data, "reload", 100)?,
-                        reload_one: def.flags.contains("RELOAD_ONE"),
-                        reload_and_shoot: def.flags.contains("RELOAD_AND_SHOOT"),
-                        magazine_well_ml: number(data, "magazine_well", 0)?,
-                        min_strength: number(data, "min_strength", 0)?,
-                        str_draw: def.flags.contains("STR_DRAW"),
-                        str_reload: def.flags.contains("STR_RELOAD"),
-                        sight_dispersion: if def.flags.contains("DISABLE_SIGHTS") {
-                            90
-                        } else {
-                            number(data, "sight_dispersion", 30)?
-                        },
-                        fire_time: rules.fire_time(skill),
-                        attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
-                        modes: super::modes::base(data)?,
-                        handling,
-                        legacy_durability: number(data, "durability", 0)?,
-                        reliability: super::GunReliability {
-                            durability: u8::try_from(slot.firing_durability)?,
-                            underwater: def.flags.contains("UNDERWATER_GUN"),
-                            blackpowder_tolerance: number(data, "blackpowder_tolerance", 8)?,
-                            min_cycle_recoil: i32::try_from(number(
-                                data,
-                                "min_cycle_recoil",
-                                0_u32,
-                            )?)?,
-                            chamber_spent: slot.faults.contains("fault_gun_chamber_spent"),
-                            never_jams: def.flags.contains("NEVER_JAMS"),
-                            primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
-                            non_fouling: def.flags.contains("NON_FOULING"),
-                            waterproof: def.flags.contains("WATERPROOF_GUN"),
-                            effects: super::FiringEffects::from_tags(&slot.effects),
-                        },
-                        wear_dispersion: rules.wear_dispersion.unwrap_or(30),
-                        wear_level: 0,
-                        divider: rules.divider.unwrap_or(18.0),
-                        projectile: *slot.projectile.context("missing gun data")?,
+                let gun = GunStats {
+                    // The first magazine in the original JSON is the
+                    // default. The compatibility set is sorted by id.
+                    default_magazine: data["magazines"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|entry| entry[0].as_str() == ammo_types.first().map(String::as_str))
+                        .and_then(|entry| entry[1][0].as_str())
+                        .map(str::to_owned),
+                    default_ammo: ammo_types
+                        .first()
+                        .and_then(|ty| rules.default_ammo.get(ty))
+                        .cloned(),
+                    skill: skill.to_owned(),
+                    mounts: *slot.mounts.unwrap_or_default(),
+                    ammo_types,
+                    magazines,
+                    clip_size,
+                    ammo_to_fire,
+                    reload_time: number(data, "reload", 100)?,
+                    reload_one: def.flags.contains("RELOAD_ONE"),
+                    reload_and_shoot: def.flags.contains("RELOAD_AND_SHOOT"),
+                    magazine_well_ml: number(data, "magazine_well", 0)?,
+                    min_strength: number(data, "min_strength", 0)?,
+                    str_draw: def.flags.contains("STR_DRAW"),
+                    str_reload: def.flags.contains("STR_RELOAD"),
+                    sight_dispersion: if def.flags.contains("DISABLE_SIGHTS") {
+                        90
+                    } else {
+                        number(data, "sight_dispersion", 30)?
                     },
-                );
+                    fire_time: rules.fire_time(skill),
+                    attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
+                    modes: super::modes::base(data)?,
+                    handling,
+                    legacy_durability: number(data, "durability", 0)?,
+                    reliability: super::GunReliability {
+                        durability: u8::try_from(slot.firing_durability)?,
+                        underwater: def.flags.contains("UNDERWATER_GUN"),
+                        blackpowder_tolerance: number(data, "blackpowder_tolerance", 8)?,
+                        min_cycle_recoil: i32::try_from(number(data, "min_cycle_recoil", 0_u32)?)?,
+                        chamber_spent: slot.faults.contains("fault_gun_chamber_spent"),
+                        never_jams: def.flags.contains("NEVER_JAMS"),
+                        primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
+                        non_fouling: def.flags.contains("NON_FOULING"),
+                        waterproof: def.flags.contains("WATERPROOF_GUN"),
+                        effects: super::FiringEffects::from_tags(&slot.effects),
+                    },
+                    wear_dispersion: rules.wear_dispersion.unwrap_or(30),
+                    wear_level: 0,
+                    divider: rules.divider.unwrap_or(18.0),
+                    projectile: *slot.projectile.context("missing gun data")?,
+                };
+                if integrated {
+                    self.powered.insert(item, (power, gun));
+                } else {
+                    self.guns.insert(item, gun);
+                }
             }
             "AMMO" if data.get("ammo_type").is_some() => {
                 let ammo_type = data["ammo_type"].as_str().context("invalid ammo_type")?;

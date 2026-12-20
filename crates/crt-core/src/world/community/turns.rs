@@ -47,9 +47,22 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let id = self.npc_at(target).expect("hostile NPC").id;
-        let damage = self
-            .attack_damage()
-            .min(self.npc(id).expect("hostile NPC").hp);
+        let raw = if self.piloting_mech() {
+            self.spend_mech_power(2);
+            let mech = self.ridden_animal().expect("pilot");
+            let stats = mech.melee_stats();
+            let fixed = mech
+                .definition
+                .expect("mech")
+                .combat
+                .melee_damage
+                .iter()
+                .fold(0u16, |sum, u| sum.saturating_add(u.amount));
+            fixed.saturating_add(self.roll_melee_dice(stats))
+        } else {
+            self.attack_damage()
+        };
+        let damage = raw.min(self.npc(id).expect("hostile NPC").hp);
         self.damage_dealt = damage;
         self.hurt_npc(id, damage);
         if self.npc(id).expect("hostile NPC").alive() {

@@ -87,7 +87,10 @@ impl World<'_> {
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
-        ensure!(!self.is_riding(), "dismount first");
+        ensure!(
+            !self.is_riding() || self.piloting_mech() && posture != Posture::Prone,
+            "dismount first"
+        );
         if self.knocked_down() && posture != Posture::Prone {
             self.clear_action_feedback();
             let load = self.load();

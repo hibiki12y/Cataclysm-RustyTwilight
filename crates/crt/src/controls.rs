@@ -10,7 +10,7 @@ pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
 mod levels;
 mod mobility;
-pub use mobility::MobilityMenu;
+pub use mobility::{CompanionChoice, MobilityMenu};
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
@@ -85,6 +85,9 @@ pub enum Notice {
     PetStash { stored: usize, skipped: usize },
     PetStashProgress(crt_core::PetStashReport),
     PetStashCancelled,
+    AnimalWork(crt_core::AnimalWorkReport),
+    AnimalWorkCancelled,
+    MechBattery(crt_core::MechAction),
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),
@@ -579,6 +582,12 @@ impl<'a> Session<'a> {
             self.commands.push(key);
             self.commit_commands();
             return Ok(());
+        }
+        if self.mode == Mode::Move && self.mission.world.animal_work().is_some() {
+            ensure!(
+                matches!(key, '_' | 'm' | 'r'),
+                "continue or cancel animal work with _"
+            );
         }
         if self.mode == Mode::Move && self.mission.world.pet_stash_activity().is_some() {
             ensure!(

@@ -97,6 +97,8 @@ pub struct ItemDefinition {
     pub firestarter_moves: Option<u32>,
     #[serde(skip)]
     pub charges_per_use: u32,
+    #[serde(skip)]
+    pub(crate) shear_quality: u16,
     /// Bound separately so existing item and trap fingerprints remain stable.
     #[serde(skip)]
     pub trap_tool: Option<super::TrapTool>,
@@ -1089,6 +1091,22 @@ impl Loaded {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
         tags(record, "petfood", &mut def.petfood)?;
+        if [record, &record["extend"], &record["delete"]]
+            .iter()
+            .any(|r| r.get("qualities").is_some())
+        {
+            let inherited = if def.shear_quality > 0 {
+                vec![("SHEAR".into(), def.shear_quality as i16)]
+            } else {
+                Vec::new()
+            };
+            def.shear_quality = crate::crafting::quality_edits(record, inherited)?
+                .into_iter()
+                .filter(|(q, _)| q == "SHEAR")
+                .map(|(_, n)| n.max(0) as u16)
+                .max()
+                .unwrap_or_default();
+        }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
         if let Some(actions) = record.get("use_action") {

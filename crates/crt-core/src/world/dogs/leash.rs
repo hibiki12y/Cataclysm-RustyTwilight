@@ -35,7 +35,7 @@ fn rope(def: &ItemDefinition) -> bool {
 
 impl Monster<'_> {
     /// A rescue dog's permanent friendship alone does not unlock the pet menu.
-    pub(super) fn leash_pet(&self) -> bool {
+    pub(in crate::world) fn leash_pet(&self) -> bool {
         self.summon.is_none()
             && self
                 .definition
@@ -62,8 +62,17 @@ impl Monster<'_> {
             })
     }
 
+    pub(in crate::world) fn permanently_tied(&self) -> bool {
+        self.timers
+            .leash
+            .unwrap_or_else(|| self.initial_leash())
+            .tied
+    }
+
     pub(in crate::world) fn leash_state(&self) -> LeashState {
-        self.timers.leash.unwrap_or_else(|| self.initial_leash())
+        let mut state = self.timers.leash.unwrap_or_else(|| self.initial_leash());
+        state.tied |= self.timers.work_tie;
+        state
     }
 
     pub(super) fn release_distant_lead(&mut self, distance: u16) {
@@ -108,7 +117,7 @@ impl World<'_> {
         (self.pet_leashes && m.leash_pet() && self.can_see(m.position)).then(|| m.leash_state())
     }
 
-    pub(super) fn adjacent_companion(&self, dir: Direction) -> Option<usize> {
+    pub(in crate::world) fn adjacent_companion(&self, dir: Direction) -> Option<usize> {
         if !self.pet_leashes || self.hp == 0 || self.is_riding() {
             return None;
         }
@@ -121,6 +130,9 @@ impl World<'_> {
     fn leash_target(&self, dir: Direction) -> Option<(usize, LeashState)> {
         let index = self.adjacent_companion(dir)?;
         let pet = &self.zombies[index];
+        if self.animal_work.is_some() {
+            return None;
+        }
         pet.leash_pet().then(|| (index, pet.leash_state()))
     }
 

@@ -305,6 +305,9 @@ impl World<'_> {
     }
 
     pub fn wielded_ranged(&self) -> Option<RangedWeaponState> {
+        if self.ranged_enabled() && self.mech_weapon().is_some() {
+            return self.mech_ranged();
+        }
         self.ranged_weapon(self.weapon_instance()?)
     }
 
@@ -665,6 +668,7 @@ impl World<'_> {
     pub fn can_throw(&self, id: u64) -> bool {
         self.ranged_enabled()
             && self.hp > 0
+            && self.mount_powered()
             && self.instance(id).is_some_and(|it| {
                 it.position.is_none()
                     && (!it.equipped || self.weapon_instance() == Some(id))

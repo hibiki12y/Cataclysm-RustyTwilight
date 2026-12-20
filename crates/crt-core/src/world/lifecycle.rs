@@ -61,8 +61,15 @@ struct Fate {
     )]
     fungus: Option<Conversion>,
     revivals: u32,
+    /// Deaths from a direct attack by another creature carry no player credit.
+    #[serde(default, skip_serializing_if = "crate::world::lifecycle::no_losses")]
+    mount_losses: u32,
     dead: bool,
     remains: Option<Corpse>,
+}
+
+fn no_losses(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -362,7 +369,7 @@ impl World<'_> {
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
-    pub(super) fn leave_corpse(&mut self, index: usize) {
+    pub(super) fn leave_corpse(&mut self, index: usize, player_kill: bool) {
         let Some(s) = &mut self.lifecycle else {
             return;
         };
@@ -379,6 +386,7 @@ impl World<'_> {
             .entry(slot)
             .or_default();
         life.dead = true;
+        life.mount_losses += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
         if def.is_some_and(|d| d.flags.contains("NO_CORPSE")) {
             return;

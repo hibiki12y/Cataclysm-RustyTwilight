@@ -75,7 +75,10 @@ pub use magic::{
 };
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
-pub use mounts::{AnimalCare, MountFall, MountStairBlock};
+pub use mounts::{
+    AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MechAction, MechStatus,
+    MilkVessel, MountFall, MountStairBlock,
+};
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;
@@ -365,6 +368,7 @@ pub struct World<'a> {
     pet_stash: bool,
     native_stash: Option<std::sync::Arc<dogs::StashSource>>,
     pet_stash_activity: Option<dogs::StashRules>,
+    animal_work: Option<mounts::Work>,
     pet_stairs: bool,
     pet_armor: Option<u64>,
     pet_feeding: Option<dogs::FeedingRules>,
@@ -459,6 +463,7 @@ impl<'a> World<'a> {
             pet_stash: false,
             native_stash: None,
             pet_stash_activity: None,
+            animal_work: None,
             pet_stairs: false,
             pet_armor: None,
             pet_feeding: None,
@@ -901,6 +906,9 @@ impl<'a> World<'a> {
                     return Outcome::Blocked;
                 }
                 if npc.is_some_and(|n| n.hostile) {
+                    if !self.mount_powered() {
+                        return Outcome::Blocked;
+                    }
                     cost = self.attack_cost();
                     self.strike_npc(target)
                 } else if npc.is_some() && self.swimming() {
@@ -940,6 +948,7 @@ impl<'a> World<'a> {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
+                            self.spend_mech_power(self.mech_step_cost());
                             self.arrive(target);
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
@@ -976,7 +985,7 @@ impl<'a> World<'a> {
         ) {
             self.reset_aim();
         }
-        if result == Outcome::Missed && !self.martial_selection_enabled() {
+        if result == Outcome::Missed && !self.martial_selection_enabled() && !self.piloting_mech() {
             cost = cost.saturating_add(self.stumble_cost());
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);
@@ -1018,6 +1027,7 @@ impl<'a> World<'a> {
         // temporarily takes its cursor out while the world clock advances.
         if elapsed > 0 {
             self.interrupt_pet_stash();
+            self.interrupt_animal_work();
         }
         if result == Outcome::Moved && self.boarded_vehicle().is_none() {
             self.trigger_buffs(
@@ -1135,6 +1145,9 @@ impl<'a> World<'a> {
     }
 
     fn strike(&mut self, index: usize, cost: &mut u32, reach: bool) -> Outcome {
+        if self.piloting_mech() {
+            return self.mech_strike(index);
+        }
         if self.combat_enabled() {
             return self.combat_strike(index, cost, reach);
         }
@@ -1173,6 +1186,12 @@ impl<'a> World<'a> {
     }
 
     fn kill_monster(&mut self, index: usize) -> bool {
+        self.remove_slain_monster(index, true)
+    }
+
+    /// Other creatures can kill the mount. Drop its gear and resolve the
+    /// death without crediting a player attack or a personal kill quest.
+    fn remove_slain_monster(&mut self, index: usize, player_kill: bool) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
@@ -1215,18 +1234,24 @@ impl<'a> World<'a> {
             let zone = self.active_zone().to_owned();
             self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
         }
-        self.leave_corpse(index);
+        self.leave_corpse(index, player_kill);
         let slain = self.zombies.remove(index);
         if self.ridden_slot() == Some(slain.spawn_index) {
             self.release_mount();
+            if self.native_companions_enabled() {
+                self.reset_aim();
+                self.running = false;
+            }
         }
         if let Some((uid, origin)) = slain.native.as_ref().and_then(|m| m.mission) {
             self.record_native_kill(uid, origin);
         }
         self.record_horde_kill(&slain);
         self.record_field_kill(slain.spawn_index);
-        self.record_quest_kill(slain.kind);
-        self.kills += 1;
+        if player_kill {
+            self.record_quest_kill(slain.kind);
+            self.kills += 1;
+        }
         true
     }
 }

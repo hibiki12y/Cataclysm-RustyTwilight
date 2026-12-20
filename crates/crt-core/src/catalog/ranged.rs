@@ -136,6 +136,35 @@ impl GunStats {
         self.ammo_types.contains(&ammo.ammo_type)
     }
 
+    /// An integrated laser supplies its own projectile without a cartridge.
+    pub(crate) fn powered_shot(&self) -> ShotStats {
+        let p = &self.projectile;
+        let impacts = damage::combine(&p.damage, &[], 1.0);
+        let handling = f64::from(self.handling) / 10.0;
+        let factor = if handling > 1.0 {
+            1.0 / handling
+        } else {
+            2.0 - handling
+        };
+        ShotStats {
+            damage: impacts
+                .iter()
+                .map(Impact::unit)
+                .filter(|u| u.amount > 0)
+                .collect(),
+            impacts,
+            range: p.range.clamp(1, 60) as u16,
+            dispersion: self.gun_dispersion(None),
+            recoil: (f64::from(p.recoil) * factor) as u32,
+            speed: p.speed.saturating_add(1000).clamp(1, i32::from(u16::MAX)) as u16,
+            fire_time: self.fire_time,
+            sight_dispersion: self.sight_dispersion,
+            pellets: 1,
+            half_angle: 0,
+            explosion: None,
+        }
+    }
+
     pub fn accepts_magazine(&self, id: &str) -> bool {
         !self.integral() && self.magazines.values().any(|mags| mags.contains(id))
     }
@@ -276,6 +305,11 @@ impl ShotStats {
 }
 
 impl Catalog {
+    pub(crate) fn mech_gun(&self, id: &str) -> Option<(u32, &GunStats)> {
+        let (cost, gun) = self.items.ranged.powered.get(&self.item_kind(id)?)?;
+        Some((*cost, gun))
+    }
+
     pub fn gun_stats(&self, item: Item) -> Option<&GunStats> {
         self.items.ranged.guns.get(&item)
     }

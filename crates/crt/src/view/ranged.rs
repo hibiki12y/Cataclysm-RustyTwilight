@@ -207,6 +207,20 @@ impl View {
     /// pack instead draws its next arrow directly from inventory.
     fn ammo_text(&self, world: &World, gun: &RangedWeaponState, compact: bool) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        if world.mech_weapon() == Some(world.item_id(gun.weapon)) {
+            let charge = world.mech_charge().unwrap_or(0);
+            return if compact {
+                format!("⚡{charge}")
+            } else {
+                format!(
+                    "{} {charge}   {} {}   {}",
+                    tr("전력", "Power"),
+                    tr("발사 가능", "Shots"),
+                    gun.rounds,
+                    world.mech_fire_mode()
+                )
+            };
+        }
         if gun.capacity == 0 {
             return tr("탄창 없음", "No mag").into();
         }

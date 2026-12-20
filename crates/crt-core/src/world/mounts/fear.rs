@@ -243,7 +243,7 @@ impl World<'_> {
         if let Some(until) = m.timers.mount_wait {
             ensure!(
                 self.native_mount_fear_enabled()
-                    && m.is_animal_mount()
+                    && (m.is_animal_mount() || self.native_companions_enabled() && m.is_mech())
                     && self.elapsed_moves > 0
                     && (until == 0 && m.original_wait() != 0
                         || until >= 5 * SECOND

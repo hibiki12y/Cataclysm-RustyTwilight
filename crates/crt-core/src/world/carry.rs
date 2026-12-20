@@ -189,6 +189,16 @@ impl World<'_> {
                 .storage_ml
                 .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
         }
+        if self.piloting_mech() {
+            if let Some(bonus) = self
+                .ridden_animal()
+                .and_then(|m| m.definition)
+                .map(|d| d.mech_str_bonus)
+                .filter(|&n| n != 0)
+            {
+                load.capacity_mg = (u64::from(bonus) + 10) * 4_000_000;
+            }
+        }
         #[cfg(feature = "lua")]
         for modifier in self
             .selected_rpg_mutations()

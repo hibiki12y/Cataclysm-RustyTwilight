@@ -1,6 +1,7 @@
 //! Optional typed melee simulation. Legacy missions keep the original combat stream.
 
 mod armor;
+mod mounted;
 mod strikes;
 
 use anyhow::{ensure, Result};
@@ -94,12 +95,19 @@ pub struct AttackReport {
     pub weapon_attack: Option<WeaponAttackUse>,
     #[serde(default, skip_serializing_if = "AttackSource::is_melee")]
     pub source: AttackSource,
+    /// Original target when an attack was aimed at a ridden creature.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub aimed_mount: Option<String>,
     pub attacker: Combatant,
     pub defender: Combatant,
     pub result: HitResult,
     pub part: Option<BodyPart>,
-    /// Melee includes target size and immobility. A projectile compares target
-    /// size with the actual shot error in thousandths of a map square.
+    /// Melee and monster attacks compare accuracy and dodge rolls. A fired
+    /// or thrown item uses target size and shot error in thousandths of a square.
     pub attack_roll: i32,
     pub dodge_roll: i32,
     pub retaliation: bool,
@@ -133,6 +141,7 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            aimed_mount: None,
             spell: None,
             technique: None,
             weapon_attack: None,

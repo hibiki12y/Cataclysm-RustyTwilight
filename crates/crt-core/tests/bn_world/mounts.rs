@@ -590,3 +590,6 @@ mod combat;
 
 #[path = "mounts/push.rs"]
 mod push;
+
+#[path = "mounts/companions.rs"]
+mod companions;

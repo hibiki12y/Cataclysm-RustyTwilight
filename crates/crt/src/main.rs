@@ -87,6 +87,11 @@ const HELP: &str =
                    V to vault, F to push furniture or B to pull it toward you.
                    In a BN world, use > to push a friendly creature one tile away.
                    The attempt costs 30 moves even if the destination is blocked.
+                   Select livestock with _ and a direction. Use , to milk or X to shear,
+                   [ ] to select a container, X for 10 seconds or . to finish.
+                   Press _ to resume animal work, then N to cancel or . to finish.
+                   For a friendly mech, use - and . to change its battery, M to pilot,
+                   * to aim, and _ with an exit direction and D to dismount.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1887,6 +1892,14 @@ fn main() -> Result<()> {
                             .direction
                             .filter(|_| world.native_pet_orders_enabled())
                         {
+                            if let Some(stock) = world.livestock(dir) {
+                                state["mobility"]["livestock"] = serde_json::to_value(stock)?;
+                            }
+                            if let Some(mech) = session.mobility.selected_mech(world) {
+                                state["mobility"]["mech"] = serde_json::to_value(mech)?;
+                                state["mobility"]["battery_actions"] =
+                                    serde_json::to_value(world.mech_actions(dir))?;
+                            }
                             if world.native_pet_push_enabled() {
                                 state["mobility"]["can_push"] =
                                     session.mobility.can_push(world).into();
@@ -2063,6 +2076,12 @@ fn gun_report(
         "magazine_instance":gun.magazine_id, "ammo":gun.ammo.map(|i|world.item_id(i)),
         "rounds":gun.rounds, "capacity":gun.capacity,"range":gun.range,
     });
+    if id == 0 {
+        value["integrated"] = true.into();
+        value["mode"] = world.mech_fire_mode().into();
+        value["battery_charges"] = world.mech_charge().into();
+        return value;
+    }
     if world.gun_mods_enabled() {
         value["gun_mods"] = world.gun_mods(id).map(|(part, kind)| {
             let mut row = serde_json::json!({
@@ -2849,6 +2868,20 @@ fn report(game: &Mission) -> serde_json::Value {
                     });
                 }
             }
+            if let Some(activity) = game.world.animal_work() {
+                result["movement"]["animal_work"] = json!(activity);
+            }
+            if let Some(mount) = game
+                .world
+                .ridden_animal()
+                .filter(|_| game.world.native_companions_enabled())
+            {
+                result["movement"]["rider_hit_denominator"] =
+                    json!(game.world.rider_hit_denominator());
+                if let Some(mech) = game.world.mech_status(mount) {
+                    result["movement"]["mech"] = json!(mech);
+                }
+            }
             if let Some(activity) = game.world.pet_stash_activity() {
                 result["movement"]["pet_stash_activity"] = json!(activity);
             }
@@ -2920,7 +2953,7 @@ fn report(game: &Mission) -> serde_json::Value {
             result["reload_cost"] = json!(world.reload_cost().map(|cost| world.elapsed_cost(cost)));
             result["equipment"]["ranged"] = world
                 .wielded_ranged()
-                .map(|gun| gun_report(world, world.weapon_instance().expect("wielded gun"), gun))
+                .map(|gun| gun_report(world, world.firing_weapon_id().expect("wielded gun"), gun))
                 .unwrap_or_default();
         }
         if world.combat_enabled() {
@@ -3016,6 +3049,13 @@ fn report(game: &Mission) -> serde_json::Value {
                     && world.can_see(m.position)
                 {
                     actor["move_debt_hundredths"] = m.move_debt_hundredths().into();
+                }
+                if let Some(mech) = world.mech_status(m) {
+                    actor["mech"] = json!(mech);
+                    actor["ridden"] = (m.position == world.player()).into();
+                }
+                if let Some(stock) = world.visible_livestock(m) {
+                    actor["livestock"] = json!(stock);
                 }
                 if let Some(bond) = world.pet_bond(m) {
                     actor["pet_bond"] = json!(bond);

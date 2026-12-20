@@ -6,10 +6,12 @@ mod boarding;
 mod consoles;
 mod daylight;
 mod fixtures;
+mod husbandry;
 mod journal;
 mod lesson;
 mod pet_play;
 mod pet_stash;
+pub(in crate::world::bn_save) use husbandry::NativeWork;
 mod rider;
 pub(in crate::world::bn_save) use pet_stash::NativeStash;
 mod study;
@@ -539,6 +541,7 @@ impl BnSave {
         save.warnings = warnings;
         save.read_lesson(&body["player"]);
         save.read_native_play(&body, data);
+        save.read_animal_work(&body["player"], data);
         save.read_rider_change(&body, data);
         if let Some(lesson) = save.native_lesson() {
             if !data

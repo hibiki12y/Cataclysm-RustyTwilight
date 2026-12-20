@@ -1,6 +1,7 @@
 //! BN recipes, reusable requirements, and the capabilities of real tools.
 //! These records are loaded only for sessions that use crafting.
 mod capabilities;
+pub(crate) use capabilities::quality_edits;
 mod maintenance;
 pub use maintenance::{GunMaintenance, GunService};
 mod recipe;

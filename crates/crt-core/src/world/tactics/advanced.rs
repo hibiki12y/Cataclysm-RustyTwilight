@@ -123,7 +123,12 @@ impl World<'_> {
                         self.map.standing_cost(p).is_some()
                             && self.npc_at(p).is_none()
                             && self.vehicle_at(p).is_none()
-                            && !self.zombies.iter().any(|m| m.position == p)
+                            && !self.zombies.iter().any(|m| {
+                                m.position == p
+                                    && !(self.native_companions_enabled()
+                                        && p == self.player
+                                        && self.ridden_slot() == Some(m.spawn_index))
+                            })
                     })
             }
             SpecialAttack::AcidBarf => range == 1,

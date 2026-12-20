@@ -98,6 +98,30 @@ impl Combat {
                 }
             }
             for attack in &log.attacks {
+                if let Some(id) = &attack.aimed_mount {
+                    let target = data
+                        .monster_definition(id)
+                        .context("unknown mount target")?;
+                    ensure!(
+                        world.native_companions_enabled()
+                            && (target.animal_mount() || target.flags.contains("RIDEABLE_MECH"))
+                            && matches!(attack.attacker, Combatant::Monster(_))
+                            && matches!(
+                                attack.source,
+                                crate::AttackSource::Melee | crate::AttackSource::Projectile
+                            )
+                            && attack.spell.is_none()
+                            && match &attack.defender {
+                                Combatant::Player =>
+                                    !target.flags.contains("MECH_DEFENSIVE")
+                                        && (attack.source == crate::AttackSource::Projectile
+                                            || attack.result == crate::HitResult::Hit),
+                                Combatant::Monster(actual) =>
+                                    actual == id && attack.part.is_none() && attack.block.is_none(),
+                            },
+                        "invalid mounted hit record"
+                    );
+                }
                 if let Some(id) = &attack.spell {
                     world.validate_spell_hit(attack, id)?;
                 } else {
@@ -254,15 +278,18 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
     if let Some(report) = &state.report {
         let ammo = resolve(data, &report.projectile)?;
         if let Some(burst) = &report.burst {
-            let gun = w
-                .fitted_gun_stats(burst.weapon)
-                .context("missing burst weapon")?;
-            let load = w
-                .ranged_weapon(burst.weapon)
-                .context("invalid burst load")?;
-            let shot = data
-                .configured_shot(&gun, ammo, 8)
-                .context("invalid burst ammo")?;
+            let gun = w.firing_gun(burst.weapon).context("missing burst weapon")?;
+            let load = w.wielded_ranged().context("invalid burst load")?;
+            let shot = if burst.weapon == 0 {
+                ensure!(
+                    load.weapon == ammo && w.mech_weapon() == Some(report.projectile.as_str()),
+                    "invalid laser projectile"
+                );
+                gun.powered_shot()
+            } else {
+                data.configured_shot(&gun, ammo, 8)
+                    .context("invalid burst ammo")?
+            };
             // A dry magazine, lethal blast or firing fault can end a burst.
             // The mode can change for free after firing, so check the mode
             // stored in this report independently of the current selection.
@@ -278,7 +305,7 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
             };
             ensure!(
                 w.burst_fire_enabled()
-                    && w.weapon_instance() == Some(burst.weapon)
+                    && w.firing_weapon_id() == Some(burst.weapon)
                     && report.thrown.is_none()
                     && report.pellets == shot.pellets
                     && burst.penalty <= shot.recoil.saturating_mul(3)

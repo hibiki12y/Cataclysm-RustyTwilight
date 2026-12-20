@@ -71,6 +71,26 @@ impl BnSave {
         Ok(())
     }
 
+    /// Native safe references address physical copies, in BN equip order.
+    pub(super) fn physical_slots(&self, p: &Value) -> Result<HashMap<u64, usize>> {
+        let worn = p["worn"].as_array().map_or(&[][..], Vec::as_slice);
+        let inv = p["inv"].as_array().map_or(&[][..], Vec::as_slice);
+        // Active bionic weapons have no corresponding physical gear slot.
+        let has_weapon = self.profile.items.len() > worn.len() + inv.len();
+        let weapon = has_weapon.then_some(&p["weapon"]);
+        let mut slots = HashMap::new();
+        for (index, raw) in worn.iter().chain(weapon).chain(inv).enumerate() {
+            if let Some(id) = raw.get("id") {
+                let id = u64::deserialize(id)?;
+                ensure!(
+                    id != 0 && slots.insert(id, index).is_none(),
+                    "ambiguous BN item id"
+                );
+            }
+        }
+        Ok(slots)
+    }
+
     fn decode_stash(&self, p: &Value, data: &Catalog) -> Result<NativeStash> {
         let job = &p["activity"];
         let selected = &job["actor"]["actor_data"];
@@ -103,21 +123,7 @@ impl BnSave {
             .as_ref()
             .and_then(|a| a.local([x.checked_add(dx)?, y.checked_add(dy)?, z]))
             .context("distant BN stash partner")?;
-        let worn = p["worn"].as_array().map_or(&[][..], Vec::as_slice);
-        let inv = p["inv"].as_array().map_or(&[][..], Vec::as_slice);
-        // Active bionic weapons have no corresponding physical gear slot.
-        let has_weapon = self.profile.items.len() > worn.len() + inv.len();
-        let weapon = has_weapon.then_some(&p["weapon"]);
-        let mut slots = HashMap::new();
-        for (index, raw) in worn.iter().chain(weapon).chain(inv).enumerate() {
-            if let Some(id) = raw.get("id") {
-                let id = u64::deserialize(id)?;
-                ensure!(
-                    id != 0 && slots.insert(id, index).is_none(),
-                    "ambiguous BN item id"
-                );
-            }
-        }
+        let mut slots = self.physical_slots(p)?;
         let mut items = Vec::new();
         let rows = selected["items"]
             .as_array()

@@ -260,11 +260,13 @@ impl Client {
             (Mode::Homestead, Keycode::DOWN) => '2',
             (Mode::Homestead, Keycode::LEFT) => '4',
             (Mode::Homestead, Keycode::RIGHT) => '6',
-            (Mode::Mobility, Keycode::UP | Keycode::LEFT) if session.mobility.stash.is_some() => {
+            (Mode::Mobility, Keycode::UP | Keycode::LEFT)
+                if session.mobility.stash.is_some() || session.mobility.companion.is_some() =>
+            {
                 '['
             }
             (Mode::Mobility, Keycode::DOWN | Keycode::RIGHT)
-                if session.mobility.stash.is_some() =>
+                if session.mobility.stash.is_some() || session.mobility.companion.is_some() =>
             {
                 ']'
             }
@@ -526,7 +528,9 @@ impl Client {
         if self.settings || self.slots.selected.is_some() || !draw::map_mode(game) {
             return None;
         }
-        if game.mission.world.pet_stash_activity().is_some() {
+        if game.mission.world.pet_stash_activity().is_some()
+            || game.mission.world.animal_work().is_some()
+        {
             return None;
         }
         let pos = display.map_tile(game, point)?;
@@ -643,6 +647,7 @@ impl Client {
                 if !session.mission.phase.finished()
                     && session.mission.world.boarded_vehicle().is_none()
                     && session.mission.world.pet_stash_activity().is_none()
+                    && session.mission.world.animal_work().is_none()
                 {
                     if !map_rect().contains_point((x, y))
                         || display

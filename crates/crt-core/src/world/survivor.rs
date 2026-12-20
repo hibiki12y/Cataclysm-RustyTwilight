@@ -186,10 +186,16 @@ impl World<'_> {
     }
 
     pub fn attack_cost(&self) -> u32 {
+        if self.piloting_mech() {
+            return u32::from(self.ridden_animal().expect("pilot").stats.attack_cost);
+        }
         self.attack_cost_for(self.weapon())
     }
 
     pub fn stamina_cost(&self) -> u32 {
+        if self.piloting_mech() {
+            return 0;
+        }
         self.stamina_cost_for(self.martial_weapon(self.weapon()))
     }
 

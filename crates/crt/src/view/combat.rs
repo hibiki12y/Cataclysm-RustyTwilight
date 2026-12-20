@@ -270,10 +270,28 @@ impl View {
                     HitResult::Hit => PALE,
                 };
                 lines.push(self.paint(tint, format!("  {left} → {right}{}", suffix.trim_end())));
+                if let Some(id) = &attack.aimed_mount {
+                    let aimed = Combatant::Monster(id.clone());
+                    lines.push(line(&format!(
+                        "{}  {}",
+                        tr("조준 대상", "Aimed at"),
+                        self.actor(game, &aimed)
+                    )));
+                }
                 let rolls = match (attack.source, attack.spell.as_deref()) {
                     (_, Some(id)) => format!("{} {id}", tr("주문", "Spell")),
-                    // Both projectile values are recorded in thousandths
-                    // of a square. They are not opposed melee rolls.
+                    (AttackSource::Projectile, None)
+                        if matches!(attack.attacker, Combatant::Monster(_)) =>
+                    {
+                        format!(
+                            "{} {}    {} {}",
+                            tr("원거리 명중 판정", "Ranged roll"),
+                            attack.attack_roll,
+                            tr("회피 판정", "Dodge roll"),
+                            attack.dodge_roll,
+                        )
+                    }
+                    // Gun and thrown projectile values are in thousandths of a square.
                     (AttackSource::Projectile, None) => format!(
                         "{} {:.3}    {} {:.3}",
                         tr("표적 크기", "Target size"),

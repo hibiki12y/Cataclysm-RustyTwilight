@@ -37,6 +37,7 @@ impl World<'_> {
         self.validate_pet_leashes(&mut cargo)?;
         self.validate_pet_bags(&mut cargo)?;
         self.validate_pet_armor(&mut cargo)?;
+        self.validate_mechs(&mut cargo)?;
         #[cfg(feature = "lua")]
         for id in self.npcs().filter_map(|n| n.rpg?.interface) {
             ensure!(

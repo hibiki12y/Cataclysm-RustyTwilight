@@ -28,6 +28,18 @@ impl Language {
             actions.push(('0', tr("취소", "Cancel")));
             return (true, actions);
         }
+        if game.mobility.companion.is_some() {
+            return (true, self.companion_commands(game));
+        }
+        if game.mode == Mode::Move && world.animal_work().is_some() {
+            return (
+                true,
+                vec![
+                    ('_', tr("동물 작업 계속", "Animal work")),
+                    ('m', tr("지도", "Map")),
+                ],
+            );
+        }
         if game.mobility.stash_activity {
             return (
                 true,
@@ -776,6 +788,15 @@ impl Language {
             Mode::Mobility if game.mobility.armor.is_some() => self.armor_commands(game),
             Mode::Mobility if game.mobility.stash.is_some() => self.stash_commands(game),
             Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),
+            Mode::Mobility if world.piloting_mech() => vec![
+                ('d', tr("로봇에서 내리기", "Dismount mech")),
+                ('u', tr("일어서기", "Stand")),
+                ('c', tr("웅크리기", "Crouch")),
+            ],
+            Mode::Mobility if game.mobility.selected_mech(world).is_some() => vec![
+                ('-', tr("배터리", "Battery")),
+                ('m', tr("로봇 탑승", "Pilot mech")),
+            ],
             Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
             Mode::Mobility => {
                 let mut choices = vec![
@@ -812,6 +833,7 @@ impl Language {
                         choices.push((']', tr("다음 줄", "Next rope")));
                     }
                 }
+                choices.extend(self.livestock_commands(game));
                 choices.extend(self.pet_commands(game));
                 if show_mount && world.animal_care_enabled() {
                     choices.push(('t', tr("먹이 주기", "Feed")));

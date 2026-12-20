@@ -857,6 +857,18 @@ impl View {
             }
         }
         if session.mode == Mode::Move && !game.phase.finished() {
+            if let Some(task) = game.world.animal_work() {
+                let name = match task.product {
+                    crt_core::AnimalProduct::Milk => tr("착유", "Milking"),
+                    crt_core::AnimalProduct::Wool => tr("털 깎기", "Shearing"),
+                };
+                return format!(
+                    "_ {name}   {} {}   {}",
+                    task.remaining_moves,
+                    tr("행동력 남음", "moves left"),
+                    tr("계속·취소", "resume/cancel")
+                );
+            }
             if let Some(task) = game.world.pet_stash_activity() {
                 return format!(
                     "_ {}   {} {}",
@@ -1486,6 +1498,23 @@ impl View {
                             " 필터를 준비했습니다. 마스크를 착용하세요.",
                             " Filter ready. Wear the mask for protection.",
                         )
+                    },
+                ),
+                Some(Notice::AnimalWork(report)) => self.animal_work_feedback(report),
+                Some(Notice::AnimalWorkCancelled) => self.paint(
+                    AMBER,
+                    tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
+                ),
+                Some(Notice::MechBattery(change)) => self.paint(
+                    MINT,
+                    match change {
+                        crt_core::MechAction::Insert(_) => {
+                            tr(" 로봇에 배터리를 장착했습니다.", " Mech battery installed.")
+                        }
+                        crt_core::MechAction::Remove => tr(
+                            " 배터리를 발밑에 놓았습니다.",
+                            " Battery placed at your feet.",
+                        ),
                     },
                 ),
                 Some(Notice::PetPlay(report)) => self.play_feedback(report),

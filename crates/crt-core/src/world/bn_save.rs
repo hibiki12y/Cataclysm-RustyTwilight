@@ -112,12 +112,20 @@ pub struct BnSave {
     native_mounted_combat: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_push: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_companions: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
     pet_stash_activity: Option<nearby::NativeStash>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    animal_work: Option<nearby::NativeWork>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -787,6 +795,14 @@ impl BnSave {
         ensure!(root.is_object(), "BN save body must be a JSON object");
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
+        // BN spawns this gun only while mounted. Reconstruct it from
+        // the mech, never as a second, detachable inventory item.
+        let mech_weapon = root["player"]["mounted_creature"]
+            .as_u64()
+            .and_then(|id| root["active_monsters"].get(usize::try_from(id).ok()?))
+            .and_then(|m| data.monster_definition(m["typeid"].as_str()?))
+            .filter(|d| d.rideable_mech())
+            .and_then(|d| d.mech_weapon.as_deref());
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -908,7 +924,10 @@ impl BnSave {
             }
             items.push(item);
         }
-        if let Some(weapon) = player.weapon.filter(|w| w["typeid"] != "null") {
+        if let Some(weapon) = player
+            .weapon
+            .filter(|w| w["typeid"] != "null" && !mech_weapon.is_some_and(|id| w["typeid"] == id))
+        {
             items.push(inventory.profile_item(
                 &weapon,
                 Some("auto_wield"),
@@ -989,7 +1008,9 @@ impl BnSave {
             native_pet_stash_activity: false,
             native_mounted_combat: false,
             native_pet_push: false,
+            native_companions: false,
             pet_stash_activity: None,
+            animal_work: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1039,7 +1060,12 @@ impl BnSave {
         save.native_pet_stash_activity = native_world;
         save.native_mounted_combat = native_world;
         save.native_pet_push = native_world;
+        save.native_companions = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_companions(&self) -> bool {
+        self.native_companions
     }
 
     pub fn includes_native_pet_push(&self) -> bool {
@@ -1327,6 +1353,30 @@ impl BnSave {
             },
             "invalid BN pet push revision"
         );
+        ensure!(
+            !self.native_companions || self.native_pet_push,
+            "invalid BN companion revision"
+        );
+        ensure!(
+            self.native_monster_records().all(|m| {
+                if self.native_companions {
+                    m.mount_anger.len() <= 4096
+                        && !m.mount_anger.contains_key("player")
+                        && m.dairy
+                            .map_or(true, |u| (-1..=i64::from(self.turn)).contains(&u.last))
+                } else {
+                    m.dairy.is_none()
+                        && m.sheared.is_none()
+                        && m.battery_index.is_none()
+                        && m.mech_mode.is_none()
+                        && m.mount_anger.is_empty()
+                }
+            }),
+            "invalid BN companion state"
+        );
+        if let Some(activity) = &self.animal_work {
+            self.validate_native_work(activity)?;
+        }
         if let Some(activity) = &self.pet_stash_activity {
             self.validate_native_stash(activity)?;
         }
@@ -1493,10 +1543,15 @@ impl World<'_> {
             }
         }
         next.prepare_profile_cages(save)?;
-        let equipment = if let Some(stash) = &save.pet_stash_activity {
+        let equipment = if save.pet_stash_activity.is_some() || save.animal_work.is_some() {
             let mut ids = Vec::with_capacity(save.profile.items.len());
             let equipment = next.equip_indexed_profile(&save.profile, |id| ids.push(id))?;
-            next.bind_native_stash(stash, &ids)?;
+            if let Some(stash) = &save.pet_stash_activity {
+                next.bind_native_stash(stash, &ids)?;
+            }
+            if let Some(job) = &save.animal_work {
+                next.bind_native_work(job, &ids)?;
+            }
             equipment
         } else {
             next.equip_profile(&save.profile)?
