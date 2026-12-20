@@ -21,7 +21,8 @@ struct Outfit {
     origin: Point,
     candidates: Vec<Candidate>,
     issued: StartingEquipment,
-    /// A BN basin such as a bathtub keeps loose liquid without a vessel.
+    /// A BN basin such as a bathtub, a toilet or a gas pump keeps loose
+    /// liquid without a vessel.
     basins: bool,
 }
 

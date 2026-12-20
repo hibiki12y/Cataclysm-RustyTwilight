@@ -720,6 +720,8 @@
   Also import the BN save written after the pour. The ground importer
   packs a containerless liquid in its default vessel unless the square
   is a basin in a new revision, so check `contents` on the imported item.
+  Every `LIQUIDCONT` id is a basin, including toilets, tanks and gas pumps.
+  List the matching ids before naming only one of them in tests or docs.
 - Native spawn slots are local to each floor. Load two mechs in slot
   zero on different floors, cross a stair and check their distinct
   physical batteries and full charge counts after a reload.

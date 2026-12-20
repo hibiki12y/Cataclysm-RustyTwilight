@@ -216,6 +216,38 @@ fn imported_bathtub_milk_stays_loose_only_in_the_new_revision() {
     assert_eq!(legacy, [(basin, 5), (floor, 2)]);
 }
 
+/// Every `LIQUIDCONT` square is a basin, not only a tub. Toilet water and
+/// a large gas pump reserve must import loose without failing the world.
+#[test]
+fn toilet_water_and_pump_fuel_import_loose() {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav")).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_floor",77],"t_gas_pump",["t_floor",66]],
+        "furniture":[[4,5,"f_toilet"]],
+        "items":[4,5,[{"typeid":"water","charges":24}],
+            5,6,[{"typeid":"gasoline","charges":30000}]]}]));
+    files.write("test.sav", dairy(0, false));
+    let s = files.load().unwrap();
+    let w = restore(&s, &current(&s));
+    let loose = |id: &str, at| {
+        ids(&w, id)
+            .into_iter()
+            .filter(|&i| w.instance(i).unwrap().position == Some(at))
+            .map(|i| {
+                assert!(w.contents(i).is_none());
+                u32::from(w.pack_charges(i).unwrap())
+            })
+            .sum::<u32>()
+    };
+    assert_eq!(loose("water", w.player().neighbor(West).unwrap()), 24);
+    assert_eq!(
+        loose("gasoline", w.player().neighbor(South).unwrap()),
+        30000
+    );
+}
+
 /// A tub can also hold a liquid that BN tagged for a mission. Only plain
 /// charges stay loose, so the tagged milk must still import in its default
 /// jug instead of failing the whole world.

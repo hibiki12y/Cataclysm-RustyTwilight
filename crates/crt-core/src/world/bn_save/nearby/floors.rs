@@ -42,7 +42,8 @@ impl Nearby {
             world.prepare_gun_wear()?;
         }
         world.items.analysis_files = save.includes_native_followups().then(Default::default);
-        // Since v0.199.0 a bathtub keeps its loose liquid, as in BN.
+        // Since v0.199.0 every LIQUIDCONT square, such as a bathtub, a toilet
+        // or a gas pump, keeps its loose liquid as in BN.
         let basins = save.includes_native_companion_actions();
         for (pos, items) in &self.ground {
             world.place_bn_ground(*pos, items, basins)?;
