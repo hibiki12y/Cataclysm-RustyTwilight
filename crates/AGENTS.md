@@ -802,3 +802,7 @@
   test of a refused pickup must enable it and resume with the same rule.
 - The movement panel prints four commands per 52-column row and cuts the
   last one. Keep a command label short and check it at 56×21 in Korean.
+- Prove each refusal test fails without its guard. Mounting moves the
+  survivor onto the horse, so query the target relative to the saddle.
+  Pin a rejected restore to its error text, since an earlier rule check
+  can refuse the snapshot first. Give each refusal an accepted control.

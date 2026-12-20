@@ -427,18 +427,12 @@ impl View {
                     lines.push(line(tr(ko, en)));
                 }
             }
-            if !off.ammo.is_empty() {
-                let ammo: Vec<_> = off
-                    .ammo
+            // One row per id, so a narrow panel never cuts a dropped item.
+            lines.extend(
+                off.ammo
                     .iter()
-                    .map(|(id, n)| format!("{} ×{n}", named(id)))
-                    .collect();
-                lines.push(line(&format!(
-                    "{}   {}",
-                    tr("탄약", "Ammo"),
-                    ammo.join(", ")
-                )));
-            }
+                    .map(|(id, n)| line(&format!("{}   {} ×{n}", tr("탄약", "Ammo"), named(id)))),
+            );
             lines.push(line(tr(
                 "CRT에서는 다시 배치할 수 없습니다.",
                 "CRT cannot deploy it again.",

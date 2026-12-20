@@ -36,6 +36,7 @@ mod animals;
 mod city;
 mod horde;
 mod packs;
+mod robots;
 mod tracker;
 
 fn fixture(

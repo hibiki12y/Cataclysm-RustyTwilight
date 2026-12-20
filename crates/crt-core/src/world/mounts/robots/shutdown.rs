@@ -285,8 +285,9 @@ impl World<'_> {
             next.drop_stored_items(&zone, next.player, std::iter::once(cell));
             handled.insert(cell);
         }
-        // Gear CRT stored without a BN step, such as bag contents left after
-        // has_bag was lost, must still leave the creature's cargo.
+        // Defensive: no robot that can be deactivated holds gear outside the
+        // BN steps, since only a PAY_BOT lapse clears has_bag. Anything that
+        // appears there later must still leave the creature's cargo.
         let rest: Vec<_> = m
             .stored_pet_items()
             .filter(|id| !handled.contains(id))

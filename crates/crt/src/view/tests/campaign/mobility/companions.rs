@@ -685,15 +685,19 @@ fn a_pet_mech_lists_deactivation_after_its_battery() {
 }
 
 /// A pet robot with every kind of gear lists each destination in BN's
-/// order, and the longest panel still fits both terminal sizes.
+/// order, and the longest panel still fits both terminal sizes. Only a
+/// PET_MOUNTABLE robot such as the hauler can wear tack, so this hauler
+/// carries a bag with contents, armor, a leash and a saddle.
 #[test]
 fn a_fully_equipped_pet_robot_lists_every_destination() {
     let effect = |id: &str| json!({"12":{"bp":"num_bp","eff_type":id,"duration":1,"intensity":1}});
     let mut s = pen_with("gear-off", Start::default(), |raw| {
-        raw["active_monsters"] = json!([{"typeid":"mon_hazmatbot","pos_abs":[3,2,0],"hp":5,
-            "friendly":-1,"effects":{"pet":effect("pet"),"leashed":effect("leashed")},
+        raw["active_monsters"] = json!([{"typeid":"mon_haulerbot","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"effects":{"pet":effect("pet"),"leashed":effect("leashed"),
+                "monster_saddled":effect("monster_saddled")},
             "storage_item":{"typeid":"backpack"},"inv":[{"typeid":"rock"}],
-            "armor_item":{"typeid":"jacket_leather"},"tied_item":{"typeid":"rope_6"}}]);
+            "armor_item":{"typeid":"jacket_leather"},"tied_item":{"typeid":"rope_6"},
+            "tack_item":{"typeid":"horse_tack"}}]);
     });
     s.replay("_6-").unwrap();
     shows(
@@ -703,10 +707,45 @@ fn a_fully_equipped_pet_robot_lists_every_destination() {
             ("가방 → 발밑", "Bag → your feet"),
             ("갑옷 → 로봇 자리", "Armor → its square"),
             ("목줄 → 소지품", "Leash → inventory"),
+            ("마구 → 소지품", "Tack → inventory"),
             ("700 행동력", "700 moves"),
         ],
     );
     s.key('.').unwrap();
     assert_eq!(s.commands(), "_6-.");
-    assert!(s.mission.world.monsters().is_empty());
+    let w = &s.mission.world;
+    assert!(w.monsters().is_empty());
+    let tack = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "horse_tack")
+        .unwrap();
+    assert_eq!(tack.position, None);
+}
+
+/// A military dispatch drops five kinds of hack drones. Each one gets its
+/// own row, so the 52-column panel at 56×21 cuts none of them, and the
+/// commit row with the cost still shows below the list in both languages.
+#[test]
+fn every_dropped_ammo_kind_has_its_own_row() {
+    let mut s = pen_with("dispatch-off", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_dispatch_military","pos_abs":[3,2,0],
+            "hp":5,"friendly":-1,"ammo":{"bot_c4_hack":10,"bot_flashbang_hack":10,
+            "bot_gasbomb_hack":10,"bot_grenade_hack":20,"bot_mininuke_hack":1}}]);
+    });
+    s.replay("_6-").unwrap();
+    shows(
+        &s,
+        &[
+            ("inactive military dispatch", "inactive military dispatch"),
+            ("inactive C-4 hack ×10", "inactive C-4 hack ×10"),
+            ("inactive flashbang hack ×10", "inactive flashbang hack ×10"),
+            ("inactive tear gas hack ×10", "inactive tear gas hack ×10"),
+            ("inactive grenade hack ×20", "inactive grenade hack ×20"),
+            ("inactive mininuke hack ×1", "inactive mininuke hack ×1"),
+            (
+                ". / Enter 끄기   100 행동력",
+                ". / Enter deactivate   100 moves",
+            ),
+        ],
+    );
 }

@@ -3,7 +3,7 @@
 use super::*;
 use crt_core::{
     BotPayment,
-    Direction::{North, West},
+    Direction::{North, NorthWest, West},
     MonsterAttitude, PetBagAction, Point, RobotCard, RobotShutdown,
 };
 
@@ -827,18 +827,21 @@ fn visit(value: &mut Value, key: &str, f: &mut impl FnMut(&mut serde_json::Map<S
 
 /// BN's deactivate_pet detaches each piece in order: the bag contents
 /// and the bag to the survivor's square, the armor to the robot's square,
-/// the leash into the inventory, then the revert item on the robot's
-/// square. Each bag step and the armor cost 200 moves on top of 100.
-/// The robot leaves no corpse and no kill, and the world still resumes.
+/// the leash and the tack into the inventory, then the revert item on the
+/// robot's square. A PET_MOUNTABLE hauler can carry all of them. Each bag
+/// step and the armor cost 200 moves on top of 100. The robot leaves no
+/// corpse and no kill, and the world still resumes.
 #[test]
 fn deactivation_returns_each_piece_to_its_bn_square() {
-    let mut raw = pen("mon_hazmatbot", json!([]));
+    let mut raw = pen("mon_haulerbot", json!([]));
     let m = &mut raw["active_monsters"][0];
     m["storage_item"] = json!({"typeid":"backpack"});
     m["inv"] = json!([{"typeid":"hammer"},{"typeid":"rock"}]);
     m["armor_item"] = json!({"typeid":"jacket_leather"});
     m["tied_item"] = json!({"typeid":"rope_6"});
+    m["tack_item"] = json!({"typeid":"horse_tack"});
     m["effects"]["leashed"] = effect("leashed", 1);
+    m["effects"]["monster_saddled"] = effect("monster_saddled", 1);
     let s = native(raw).unwrap();
     let mut w = current(&s);
     w.rename_pet(East, "Bolt").unwrap();
@@ -849,13 +852,13 @@ fn deactivation_returns_each_piece_to_its_bn_square() {
     assert_eq!(
         preview,
         RobotShutdown {
-            item: "bot_hazmatbot".into(),
+            item: "bot_haulerbot".into(),
             gear: true,
             bag_contents: true,
             bag: true,
             armor: true,
             leash: true,
-            tack: false,
+            tack: true,
             battery: false,
             ammo: Default::default(),
             moves: 700,
@@ -873,12 +876,14 @@ fn deactivation_returns_each_piece_to_its_bn_square() {
     for kind in ["hammer", "rock", "backpack"] {
         assert_eq!(on(&w, player, kind).len(), 1, "{kind}");
     }
-    for kind in ["jacket_leather", "bot_hazmatbot"] {
+    for kind in ["jacket_leather", "bot_haulerbot"] {
         assert_eq!(on(&w, robot, kind).len(), 1, "{kind}");
     }
-    let rope = ids(&w, "rope_6");
-    assert_eq!(rope.len(), 1);
-    assert_eq!(w.instance(rope[0]).unwrap().position, None);
+    for kind in ["rope_6", "horse_tack"] {
+        let carried = ids(&w, kind);
+        assert_eq!(carried.len(), 1, "{kind}");
+        assert_eq!(w.instance(carried[0]).unwrap().position, None, "{kind}");
+    }
     let mut w = restore(&s, &w);
     w.advance_time(100).unwrap();
     assert!(w.monsters().is_empty());
@@ -1025,47 +1030,68 @@ fn a_leash_without_room_lands_at_the_survivors_feet() {
 }
 
 /// BN offers no deactivation for a hostile robot, a grocery bot, a mech or
-/// utility robot before its card, an animal, or while riding. A v0.199.0
-/// campaign has no deactivation. Each refusal leaves the world unchanged.
+/// utility robot before its card, or an animal. CRT also refuses a robot
+/// that a BN mission tracks, because the mission must still find it. A
+/// v0.199.0 campaign has no deactivation. Each refusal leaves the world
+/// unchanged, and the same turret without the mission tag is accepted.
 #[test]
 fn deactivation_refusals_change_nothing() {
-    let mut cases = vec![
+    let mut tracked = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    tracked["active_monsters"][0]["mission_id"] = json!(7);
+    let cases = [
         native(idle("mon_turret_light", json!([]))).unwrap(),
         native(paid(1, Some(60), None)).unwrap(),
         native(deployed("mon_hazmatbot", json!(null))).unwrap(),
         native(deployed("mon_mech_lifter", json!(null))).unwrap(),
         native(pen("mon_dog", json!([]))).unwrap(),
+        native(tracked).unwrap(),
     ];
-    let mut raw = rider();
-    raw["active_monsters"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"typeid":"mon_turret_light","friendly":-1,"hp":30,"pos_abs":[-7,-8,0]}));
-    cases.push(native(raw).unwrap());
     for (i, s) in cases.iter().enumerate() {
         let mut w = current(s);
-        if i == 5 {
-            w.mount_animal(East).unwrap();
-            assert_eq!(w.robot_shutdown(North), None);
-            assert!(w.deactivate_robot(North).is_err());
-            w.dismount_animal(West).unwrap();
-            assert!(w.robot_shutdown(North).is_some());
-            continue;
-        }
         let original = state(&w);
         assert_eq!(w.robot_shutdown(East), None, "{i}");
         assert!(w.deactivate_robot(East).is_err(), "{i}");
-        assert_eq!(state(&w), original);
+        assert_eq!(state(&w), original, "{i}");
     }
     let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+    assert!(current(&s).deactivate_robot(East).is_ok());
     let mut w = previous(&s);
     assert_eq!(w.robot_shutdown(East), None);
     assert!(w.deactivate_robot(East).is_err());
 }
 
+/// BN's examine refuses every creature while mounted. Mount the horse
+/// east of the survivor: the friendly turret then sits northwest of the
+/// saddle, and both the preview and the command there must be refused
+/// without changes. After dismounting west the same turret is north of
+/// the survivor and can be deactivated.
+#[test]
+fn a_rider_cannot_deactivate_an_adjacent_turret() {
+    let mut raw = rider();
+    raw["active_monsters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":"mon_turret_light","friendly":-1,"hp":30,"pos_abs":[-7,-8,0]}));
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.mount_animal(East).unwrap();
+    let turret = w.monsters()[1].position;
+    assert_eq!(w.player().neighbor(NorthWest), Some(turret));
+    let original = state(&w);
+    assert_eq!(w.robot_shutdown(NorthWest), None);
+    assert!(w.deactivate_robot(NorthWest).is_err());
+    assert_eq!(state(&w), original);
+    w.dismount_animal(West).unwrap();
+    assert_eq!(w.player().neighbor(North), Some(turret));
+    assert!(w.robot_shutdown(North).is_some());
+    w.deactivate_robot(North).unwrap();
+    restore(&s, &w);
+}
+
 /// The robot ammo map is a v0.200.0 import field and the only new field
-/// in this fixture. An older world cannot hold it, an INTERIOR_AMMO robot
-/// never records it, and an older campaign cannot restore a deactivation.
+/// in this fixture. An older world cannot hold it, and an INTERIOR_AMMO
+/// robot never records it. A deactivated snapshot whose mount rules are
+/// rewritten to the v0.199.0 values still fails, on the lifecycle mark.
 #[test]
 fn old_revisions_reject_robot_ammo_and_deactivation() {
     for (kind, ammo, field) in [
@@ -1086,11 +1112,31 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
     }
     let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
     let mut w = current(&s);
+    let mut rules = state(&w);
+    let original = state(&previous(&s));
     w.deactivate_robot(East).unwrap();
-    let snapshot = serde_json::from_value(state(&w)).unwrap();
-    assert!(previous(&s)
-        .restore_snapshot(&snapshot, |_| unreachable!())
-        .is_err());
+    let mut snapshot = state(&w);
+    for value in [&mut rules, &mut snapshot] {
+        visit(value, "robot_controls", &mut |m| {
+            m.remove("robot_controls");
+        });
+    }
+    // Without the mark the rewritten rules match an older campaign.
+    let mut old = previous(&s);
+    old.restore_snapshot(&serde_json::from_value(rules).unwrap(), |_| unreachable!())
+        .unwrap();
+    let mut old = previous(&s);
+    let error = old
+        .restore_snapshot(
+            &serde_json::from_value(snapshot).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid robot deactivation history"),
+        "{error:#}"
+    );
+    assert_eq!(state(&old), original);
 }
 
 /// The lifecycle keeps the slot of a deactivated robot. Dropping that
