@@ -856,6 +856,16 @@ impl View {
                 );
             }
         }
+        if session.mode == Mode::Move && !game.phase.finished() {
+            if let Some(task) = game.world.pet_stash_activity() {
+                return format!(
+                    "_ {}   {} {}",
+                    tr("가방 보관 작업", "Pet transfer"),
+                    task.remaining_moves,
+                    tr("행동력 남음", "moves left")
+                );
+            }
+        }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.webbed() > 0 {
             return format!(
                 "{} ×{}   {}",
@@ -1484,6 +1494,14 @@ impl View {
                 Some(Notice::PetArmor(action)) => {
                     self.paint(MINT, self.language.armor_feedback(action))
                 }
+                Some(Notice::PetStashCancelled) => self.paint(
+                    AMBER,
+                    tr(
+                        " 가방 보관 작업을 취소했습니다.",
+                        " Pet transfer cancelled.",
+                    ),
+                ),
+                Some(Notice::PetStashProgress(report)) => self.stash_progress(report),
                 Some(Notice::PetStash { stored, skipped }) => self.paint(
                     if skipped == 0 { MINT } else { AMBER },
                     format!(

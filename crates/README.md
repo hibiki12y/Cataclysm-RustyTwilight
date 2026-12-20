@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.194.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.195.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2318,6 +2318,23 @@ cargo run --quiet --locked -- --import-bn-world demo/pet_limited/test.sav --seed
 
 첫 예제에서 옮긴 물건의 부피는 366 mL이고 317행동점이 듭니다. 마지막 예제에서는 250 mL의 빈 공간에 붕대 두 개가 들어갑니다. 부피는 56 mL, 무게는 140 g이고 102행동점이 듭니다. [나눈 묶음](crt-core/src/world/items/vehicle.rs)에서 남은 물건은 기존 번호를 유지합니다. 동물에게 맡긴 분량은 새 번호를 받고 원래 묶음의 부패 상태를 이어받습니다.
 
+## 맡기던 짐 이어서 옮기기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. BN에서 저장할 때 돌, 탄약 일곱 발과 밧줄을 아직 가방에 넣지 못했습니다. **_**로 남은 물건과 행동력을 확인하세요. **X**로 한 턴을 진행하거나 **Y**, **Enter**, **.** 중 하나로 끝까지 옮길 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/pet_pending/test.sav --seed 42 --replay '_x_' --save pending-v195.json
+cargo run --quiet --locked -- --load pending-v195.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/pet_cancel/test.sav --seed 42 --replay '_n'
+cargo run --quiet --locked -- --import-bn-world demo/pet_spill/test.sav --seed 42 --replay '_y'
+```
+
+첫 명령은 돌만 옮기고 남은 작업을 연 채 저장합니다. 이어서 탄약과 밧줄을 옮기면 주인에게 43발이 남습니다. **Esc**는 창만 닫고, 세 번째 명령의 **N**은 남은 작업을 취소합니다. 마지막 예제에서는 가방이 이미 가득 차서 못 넣은 물건이 개가 서 있는 칸에 놓입니다.
+
+[원본 작업 가져오기](crt-core/src/world/bn_save/nearby/pet_stash.rs)는 생존자의 현재 `ACT_STASH`가 같은 층의 인접한 반려동물과 실물 가방을 가리키는지 확인합니다. 원본 물건의 참조 번호로 묶음을 찾고, 저장된 분량과 처리 순서를 따릅니다. 물건을 찾지 못하거나 가져오는 과정에서 묶음 형태가 바뀌면 경고와 함께 해당 작업만 제외합니다. 대기 목록에 남은 작업은 재개하지 않습니다.
+
+[작업 진행](crt-core/src/world/dogs/bags/activity.rs)은 원본 행동력 잔액을 이어받습니다. 잔액이 양수이면 새 턴을 기다리지 않고 시작합니다. 예제에서는 −8로 시작해 첫 턴에 100을 받고 돌을 옮기는 데 112를 써서 −20이 됩니다. 이미 꺼낸 장비에 딸린 무료 물품은 잔액이 소진된 턴에 함께 처리합니다. 새로 선택할 때는 들어갈 수 없는 물건을 미리 건너뜁니다. 이미 시작한 작업에서는 옮길 때마다 가방을 다시 확인하고, 들어가지 않는 분량만 동물 발밑에 둡니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3396,7 +3413,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.194.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.193.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.195.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.194.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -28,6 +28,26 @@ impl Language {
             actions.push(('0', tr("취소", "Cancel")));
             return (true, actions);
         }
+        if game.mobility.stash_activity {
+            return (
+                true,
+                vec![
+                    ('.', tr("끝까지 넣기", "Finish transfer")),
+                    ('x', tr("한 턴 진행", "One turn")),
+                    ('n', tr("작업 취소", "Cancel transfer")),
+                    ('_', tr("돌아가기", "Back")),
+                ],
+            );
+        }
+        if game.mode == Mode::Move && world.pet_stash_activity().is_some() {
+            return (
+                true,
+                vec![
+                    ('_', tr("가방 보관 작업", "Pet transfer")),
+                    ('m', tr("지도", "Map")),
+                ],
+            );
+        }
         if game.stair_push.is_some() {
             return (
                 true,

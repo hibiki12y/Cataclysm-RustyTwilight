@@ -68,6 +68,12 @@ pub struct WorldSnapshot {
     pet_storage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_stash: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_stash_activity: Option<super::dogs::StashRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_stairs: bool,
     #[serde(
@@ -240,6 +246,7 @@ impl<'a> World<'a> {
             pet_bags: self.pet_bags,
             pet_storage: self.pet_storage,
             pet_stash: self.pet_stash,
+            pet_stash_activity: self.saved_pet_stash(),
             pet_stairs: self.pet_stairs,
             pet_armor: self.pet_armor,
             pet_feeding: self.pet_feeding,
@@ -549,6 +556,7 @@ impl<'a> World<'a> {
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
         next.validate_work_site()?;
+        next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"

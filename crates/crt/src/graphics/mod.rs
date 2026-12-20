@@ -526,6 +526,9 @@ impl Client {
         if self.settings || self.slots.selected.is_some() || !draw::map_mode(game) {
             return None;
         }
+        if game.mission.world.pet_stash_activity().is_some() {
+            return None;
+        }
         let pos = display.map_tile(game, point)?;
         let here = game
             .aim
@@ -639,6 +642,7 @@ impl Client {
                 }
                 if !session.mission.phase.finished()
                     && session.mission.world.boarded_vehicle().is_none()
+                    && session.mission.world.pet_stash_activity().is_none()
                 {
                     if !map_rect().contains_point((x, y))
                         || display

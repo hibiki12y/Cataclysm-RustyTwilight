@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_pet_stash_activity()
+                            == (self.campaign_rules >= CampaignRules::NativePetStashActivity)
                         && save.includes_native_mount_stairs()
                             == (self.campaign_rules >= CampaignRules::NativeMountStairs)
                         && save.includes_native_mount_fear()
@@ -863,6 +865,9 @@ impl Start<'_> {
                     }
                     if self.campaign_rules >= CampaignRules::NativePetStash {
                         game.world.enable_native_pet_stash()?;
+                    }
+                    if self.campaign_rules >= CampaignRules::NativePetStashActivity {
+                        game.world.enable_native_pet_stash_activity()?;
                     }
                     if self.campaign_rules >= CampaignRules::NativePetStairs {
                         game.world.enable_native_pet_stairs()?;

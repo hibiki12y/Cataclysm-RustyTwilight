@@ -2833,6 +2833,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     });
                 }
             }
+            if let Some(activity) = game.world.pet_stash_activity() {
+                result["movement"]["pet_stash_activity"] = json!(activity);
+            }
             result["movement"]["posture"] = json!(game.world.posture());
             result["movement"]["swimming"] = json!(game.world.swimming());
             result["movement"]["swim_cost"] = json!(game.world.swim_cost());

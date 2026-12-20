@@ -1,5 +1,8 @@
 //! A native bag and its contents are immutable source slots until removed.
 //! Player equipment keeps its physical id while carried by a pet.
+mod activity;
+pub use activity::{PetStashActivity, PetStashEntry, PetStashReport};
+pub(in crate::world) use activity::{StashRules, StashSource};
 mod stash;
 mod storage;
 use super::{Monster, World, MOVES_PER_TURN};

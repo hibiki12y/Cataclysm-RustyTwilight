@@ -107,6 +107,14 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_mount_stairs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_stash_activity: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_stash_activity: Option<nearby::NativeStash>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -974,6 +982,8 @@ impl BnSave {
             native_pet_training: false,
             native_mount_fear: false,
             native_mount_stairs: false,
+            native_pet_stash_activity: false,
+            pet_stash_activity: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1020,7 +1030,12 @@ impl BnSave {
         save.native_pet_training = native_world;
         save.native_mount_fear = native_world;
         save.native_mount_stairs = native_world;
+        save.native_pet_stash_activity = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_stash_activity(&self) -> bool {
+        self.native_pet_stash_activity
     }
 
     pub fn includes_native_mount_stairs(&self) -> bool {
@@ -1280,6 +1295,13 @@ impl BnSave {
             !self.native_mount_stairs || self.native_mount_fear,
             "invalid BN mounted stair revision"
         );
+        ensure!(
+            !self.native_pet_stash_activity || self.native_mount_stairs,
+            "invalid BN pet stash revision"
+        );
+        if let Some(activity) = &self.pet_stash_activity {
+            self.validate_native_stash(activity)?;
+        }
         if let Some(activity) = self.pet_play_activity {
             self.validate_native_play(activity)?;
         }
@@ -1443,7 +1465,14 @@ impl World<'_> {
             }
         }
         next.prepare_profile_cages(save)?;
-        let equipment = next.equip_profile(&save.profile)?;
+        let equipment = if let Some(stash) = &save.pet_stash_activity {
+            let mut ids = Vec::with_capacity(save.profile.items.len());
+            let equipment = next.equip_indexed_profile(&save.profile, |id| ids.push(id))?;
+            next.bind_native_stash(stash, &ids)?;
+            equipment
+        } else {
+            next.equip_profile(&save.profile)?
+        };
         next.enable_needs()?;
         if let Some(actors) = &save.actors {
             actors.apply(&mut next, save)?;

@@ -55,7 +55,8 @@ pub use disease::Disease;
 pub use dogs::{
     LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
     PetBagState, PetBond, PetFeeding, PetFeedingOutcome, PetPlayPreview, PetPlayReport,
-    PetStashChoice, PetStashPlan, PetTrainingPreview, PetTrainingReport,
+    PetStashActivity, PetStashChoice, PetStashEntry, PetStashPlan, PetStashReport,
+    PetTrainingPreview, PetTrainingReport,
 };
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
@@ -361,6 +362,8 @@ pub struct World<'a> {
     pet_bags: bool,
     pet_storage: bool,
     pet_stash: bool,
+    native_stash: Option<std::sync::Arc<dogs::StashSource>>,
+    pet_stash_activity: Option<dogs::StashRules>,
     pet_stairs: bool,
     pet_armor: Option<u64>,
     pet_feeding: Option<dogs::FeedingRules>,
@@ -452,6 +455,8 @@ impl<'a> World<'a> {
             pet_bags: false,
             pet_storage: false,
             pet_stash: false,
+            native_stash: None,
+            pet_stash_activity: None,
             pet_stairs: false,
             pet_armor: None,
             pet_feeding: None,
@@ -1007,6 +1012,11 @@ impl<'a> World<'a> {
         reach: bool,
     ) {
         let start = self.elapsed_moves;
+        // ACT_STASH cannot be put on the backlog. Continuing the activity
+        // temporarily takes its cursor out while the world clock advances.
+        if elapsed > 0 {
+            self.interrupt_pet_stash();
+        }
         if result == Outcome::Moved && self.boarded_vehicle().is_none() {
             self.trigger_buffs(
                 crate::catalog::BuffEvent::Move,

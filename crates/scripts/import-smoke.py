@@ -97,6 +97,9 @@ CASES = {
     "led_up": ("]....h....", "h", ["--seed", "42"]),
     "led_down": ("[h", "h", ["--seed", "42"]),
     "led_loose": ("_6e", "]hh....", ["--seed", "42"]),
+    "pet_pending": ("_x_", ".", ["--seed", "42"]),
+    "pet_cancel": ("_", "n", ["--seed", "42"]),
+    "pet_spill": ("_x_", "y", ["--seed", "42"]),
     "pet_multi": ("_6am2]1", "2]x.", ["--seed", "42"]),
     "pet_limited": ("_6am2]x", ".", ["--seed", "42"]),
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
@@ -346,6 +349,49 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_pet_stash_activity(name, initial, continued):
+    """The BN queue must survive a checkpoint with its exact remaining balance."""
+    cancel = name == "pet_cancel"
+    spill = name == "pet_spill"
+    task = initial["movement"]["pet_stash_activity"]
+    rows = [(i["kind"], i["quantity"], i["moves"]) for i in task["items"]]
+    expected = [("rock", 1, 112), ("9mm", 7, 101), ("rope_6", 1, 118)]
+    if not (
+        initial["mobility"]["stash_activity"]
+        and task["at"] == [2406, 2405, 0]
+        and task["credit"] == (-8 if cancel else -20)
+        and task["remaining_moves"] == (331 if cancel else 219)
+        and task["waiting_seconds"] == (4 if cancel else 6 if spill else 5)
+        and rows == (expected if cancel else expected[1:])
+        and initial["elapsed_moves"] == (100 if name == "pet_pending" else 0)
+        and continued["elapsed_moves"] == (0 if cancel else 200 if spill else 300)
+        and "pet_stash_activity" not in continued["movement"]
+    ):
+        raise RuntimeError(f"{name} lost the pending transfer or charged it twice")
+    dog = continued["monsters"][0]
+    contents = dog["bag"]["contents"]
+    bag = [(i["kind"], i["count"]) for i in contents]
+    floor = [i for i in continued["item_instances"] if i["position"] == dog["position"]]
+    if spill:
+        if bag != [("rock", 1)] * 12 or {
+            i["id"]: i.get("pack_charges", i["count"]) for i in floor
+        } != {"rock": 1, "9mm": 7, "rope_6": 1}:
+            raise RuntimeError(
+                "a full bag lost cargo instead of dropping it at the pet"
+            )
+    elif floor or bag != ([] if cancel else [(kind, n) for kind, n, _ in expected]):
+        raise RuntimeError(
+            f"{name} changed the transfer order or stored cancelled items"
+        )
+    ammo = next(
+        i
+        for i in continued["item_instances"]
+        if i["id"] == "9mm" and i["position"] is None
+    )
+    if ammo["pack_charges"] != (50 if cancel else 43):
+        raise RuntimeError(f"{name} lost ammunition while splitting a pack")
 
 
 def check_pet_stacks(name, initial, continued):
@@ -1668,6 +1714,8 @@ def check_world(binary, data, directory, source):
             raise RuntimeError(
                 "a leashed dog must stay on its floor once the owner lets go"
             )
+    if name in {"pet_pending", "pet_cancel", "pet_spill"}:
+        check_pet_stash_activity(name, initial, continued)
     if name in {"pet_multi", "pet_limited"}:
         check_pet_stacks(name, initial, continued)
     if name in {"pet_stash", "pet_full"}:

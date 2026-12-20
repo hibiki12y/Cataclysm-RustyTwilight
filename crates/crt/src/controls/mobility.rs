@@ -37,6 +37,8 @@ pub struct MobilityMenu {
     pub play: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub train: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stash_activity: bool,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -47,7 +49,7 @@ impl MobilityMenu {
     }
 
     pub(crate) fn submenu(&self) -> bool {
-        self.play || self.train || self.choosing_item_or_name()
+        self.stash_activity || self.play || self.train || self.choosing_item_or_name()
     }
 
     pub(crate) fn play_preview(&self, world: &crt_core::World) -> Option<crt_core::PetPlayPreview> {
@@ -74,6 +76,13 @@ impl MobilityMenu {
         !game.phase.finished()
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
+            && self.stash_activity == game.world.pet_stash_activity().is_some()
+            && (!self.stash_activity
+                || *self
+                    == Self {
+                        stash_activity: true,
+                        ..Self::default()
+                    })
             && self.valid_edit(&game.world)
             && self.valid_stash(&game.world)
             && (!self.play || self.play_preview(&game.world).is_some())
@@ -126,11 +135,15 @@ impl Session<'_> {
         );
         self.cancel();
         self.mode = Mode::Mobility;
+        self.mobility.stash_activity = self.mission.world.pet_stash_activity().is_some();
         Ok(())
     }
 
     pub(super) fn mobility_key(&mut self, key: char) -> Result<()> {
         self.mobility.blocked = false;
+        if self.mobility.stash_activity {
+            return self.stash_activity_key(key);
+        }
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());
         }

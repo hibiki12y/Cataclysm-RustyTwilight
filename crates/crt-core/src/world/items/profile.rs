@@ -28,6 +28,16 @@ impl World<'_> {
     /// impossible quantity or late nested error cannot partly dress a survivor.
     /// Existing floor loot and all simulation clocks are preserved.
     pub fn equip_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
+        self.equip_indexed_profile(profile, |_| {})
+    }
+
+    /// Record each outer object's physical id before sorting armor, choosing
+    /// a weapon or spilling excess inventory to the ground.
+    pub(in crate::world) fn equip_indexed_profile(
+        &mut self,
+        profile: &CharacterProfile,
+        mut outer: impl FnMut(u64),
+    ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0 && self.hp > 0 && self.inventory().next().is_none(),
             "starting equipment requires a new survivor with empty inventory"
@@ -69,11 +79,12 @@ impl World<'_> {
         for (index, item) in profile.items.iter().enumerate() {
             let first = outfit.candidates.len();
             outfit.place(&mut next, item, 0)?;
+            let row = outfit
+                .candidates
+                .get(first)
+                .context("missing outer profile item")?;
+            outer(row.item.id);
             if next.items.profile_cages.contains_key(&index) {
-                let row = outfit
-                    .candidates
-                    .get(first)
-                    .context("missing BN chicken cage")?;
                 ensure!(
                     next.item_id(row.item.kind) == item.id,
                     "changed BN cage slot"

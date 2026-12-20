@@ -1025,6 +1025,43 @@ def pet_bags(dest):
         submap(world)
 
 
+def pet_stash_activities(dest):
+    """Continue an ordered BN transfer with debt, credit, or a newly filled pack."""
+    for name in ["pet_pending", "pet_cancel", "pet_spill"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0),
+            20,
+            has_bag=effect("has_bag", 1),
+            ai_waiting=effect("ai_waiting", 4),
+        )
+        dog.update(unique_name="Cedar", storage_item=item("fanny"))
+        if name == "pet_spill":
+            dog["inv"] = [item("rock", charges=1) for _ in range(12)]
+        # Reference order differs from inventory order. Both use physical BN ids.
+        queue = dict(
+            relpos=[1, 0, 0], items=[[2213, 1, 112], [2212, 7, 101], [2211, 1, 118]]
+        )
+        job = dict(
+            type="ACT_STASH", actor=dict(actor_type="ACT_STASH", actor_data=queue)
+        )
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("backpack")],
+            moves=92 if name == "pet_spill" else -8,
+            activity=job,
+            inv=[
+                item("rope_6", id=2211, charges=1),
+                item("9mm", id=2212, charges=50),
+                item("rock", id=2213, charges=1),
+            ],
+        )
+        submap(world)
+
+
 def pet_stacks(dest):
     """One pack can carry a mix of stacks. The other has only 250 ml left."""
     for name in ["pet_multi", "pet_limited"]:
@@ -2168,6 +2205,7 @@ def main():
         pet_bags(dest)
         pet_storage(dest)
         pet_stacks(dest)
+        pet_stash_activities(dest)
         led_stairs(dest)
         pet_armor(dest)
         pet_meals(dest)

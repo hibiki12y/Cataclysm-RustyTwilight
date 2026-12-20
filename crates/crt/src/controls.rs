@@ -83,6 +83,8 @@ pub enum Notice {
     PetLeash(crt_core::LeashAction),
     PetBag(crt_core::PetBagAction),
     PetStash { stored: usize, skipped: usize },
+    PetStashProgress(crt_core::PetStashReport),
+    PetStashCancelled,
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),
@@ -576,6 +578,12 @@ impl<'a> Session<'a> {
             self.commands.push(key);
             self.commit_commands();
             return Ok(());
+        }
+        if self.mode == Mode::Move && self.mission.world.pet_stash_activity().is_some() {
+            ensure!(
+                matches!(key, '_' | 'm' | 'r'),
+                "resume or cancel the pending pet transfer with _"
+            );
         }
         if self.mode == Mode::Vehicle && (key != 'r' || self.vehicle.editing) {
             return self.vehicle_key(key);

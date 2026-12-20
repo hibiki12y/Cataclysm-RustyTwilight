@@ -106,6 +106,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.stash_activity {
+            return self.stash_activity_panel(session, width);
+        }
         if menu.train {
             return self.training_panel(session, width);
         }

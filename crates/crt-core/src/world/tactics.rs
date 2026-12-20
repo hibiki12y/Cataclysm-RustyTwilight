@@ -101,6 +101,12 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) mount_wait: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) stash_wait: Option<u64>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -135,6 +141,7 @@ impl Timers {
             && self.pet_play.is_none()
             && self.pet_training.is_none()
             && self.mount_wait.is_none()
+            && self.stash_wait.is_none()
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now
@@ -159,6 +166,7 @@ impl Timers {
             && self.pet_play.is_none()
             && self.pet_training.is_none()
             && self.mount_wait.is_none()
+            && self.stash_wait.is_none()
             && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.

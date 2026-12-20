@@ -43,6 +43,11 @@ fn pet_armor_loader_restores_the_slot_and_checks_revisions() {
     previous
         .as_object_mut()
         .unwrap()
+        .remove("native_pet_stash_activity")
+        .unwrap();
+    previous
+        .as_object_mut()
+        .unwrap()
         .remove("native_mount_stairs")
         .unwrap();
     previous

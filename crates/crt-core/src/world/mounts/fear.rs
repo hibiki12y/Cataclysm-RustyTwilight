@@ -42,6 +42,7 @@ pub struct MountFall {
 
 impl Monster<'_> {
     pub(super) fn set_mount_wait(&mut self, until: u64) {
+        self.timers.stash_wait = None;
         // A paused training or play session shares the ai_waiting effect.
         if let Some(task) = self.timers.pet_play.as_mut() {
             if task.total != 0 {

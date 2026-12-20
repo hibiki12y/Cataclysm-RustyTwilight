@@ -145,3 +145,99 @@ impl View {
         lines
     }
 }
+
+impl View {
+    pub(in crate::view) fn stash_progress(&self, report: crt_core::PetStashReport) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let status = if report.cancelled {
+            tr("작업 중단", "Stopped")
+        } else if report.finished {
+            tr("보관 완료", "Finished")
+        } else {
+            tr("보관 중", "In progress")
+        };
+        self.paint(
+            if report.dropped > 0 || report.cancelled {
+                AMBER
+            } else {
+                MINT
+            },
+            format!(
+                " {status}   {} {}   {} {}",
+                tr("가방", "Stored"),
+                report.stored,
+                tr("바닥", "Dropped"),
+                report.dropped
+            ),
+        )
+    }
+
+    pub(super) fn stash_activity_panel(&self, session: &Session, width: usize) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let task = session
+            .mission
+            .world
+            .pet_stash_activity()
+            .expect("active pet transfer");
+        let [x, y, z] = task.at;
+        let mut lines = vec![
+            self.paint(RUST, line(tr("가방 보관 작업", "PET TRANSFER"))),
+            line(&format!(
+                "{} ({x},{y}) Z{z:+}   {} {}s",
+                tr("대상", "Target"),
+                tr("동물 대기", "Pet wait"),
+                task.waiting_seconds
+            )),
+            line(&format!(
+                "{} {}   {} {:+}",
+                tr("남은 행동력", "Moves left"),
+                task.remaining_moves,
+                tr("행동력 잔액", "Move balance"),
+                task.credit
+            )),
+            self.paint(
+                DIM,
+                line(tr(
+                    "순서   물품 · 수량 · 행동력",
+                    "Order   Item · Quantity · Moves",
+                )),
+            ),
+        ];
+        for (index, entry) in task.items.iter().take(6).enumerate() {
+            let kind = fit_name(&entry.kind, 20);
+            lines.push(self.paint(
+                if index == 0 { WATER } else { MINT },
+                line(&format!(
+                    "{}   {kind} ×{}   {}",
+                    index + 1,
+                    entry.quantity,
+                    entry.moves
+                )),
+            ));
+        }
+        if task.items.len() > 6 {
+            lines.push(line(&format!(
+                "+{} {}",
+                task.items.len() - 6,
+                tr("묶음 더 있음", "more stacks")
+            )));
+        }
+        lines.push(self.paint(
+            AMBER,
+            line(tr(
+                "가방에 안 들어가면 동물 옆에 놓습니다.",
+                "Items that no longer fit drop by the pet.",
+            )),
+        ));
+        lines.push(line(tr(
+            "Enter / . / Y 끝까지   X 한 턴",
+            "Enter / . / Y finish   X one turn",
+        )));
+        lines.push(line(tr(
+            "N 작업 취소   Esc 닫기   P 저장   Q 종료",
+            "N cancel transfer   Esc back   P save   Q quit",
+        )));
+        lines
+    }
+}

@@ -687,3 +687,7 @@
   loose stacks. Check the initial cursor and the first number entered,
   then restore a partially typed quantity. BN loads worn slots first.
   Keep the menu order separate from selection and transfer order.
+- Resume a BN stash after a partial stack has moved and before the last
+  item. Change the amount in the delivered portion while keeping the
+  remainder correct. Reject the edit in both the bag and a spill on
+  the pet's square, without installing any other part of the save.

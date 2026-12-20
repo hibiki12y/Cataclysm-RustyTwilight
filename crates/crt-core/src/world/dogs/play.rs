@@ -99,6 +99,9 @@ impl Monster<'_> {
         u64::from(self.native.as_ref().and_then(|m| m.ai_waiting).unwrap_or(0)) * SECOND
     }
     pub(in crate::world) fn wait_until(&self) -> u64 {
+        if let Some(until) = self.timers.stash_wait {
+            return until;
+        }
         self.timers
             .pet_play
             .map(|p| p.waiting_until)
@@ -268,6 +271,7 @@ impl World<'_> {
                 m.plays()
             }
         };
+        self.zombies[index].timers.stash_wait = None;
         self.zombies[index].timers.mount_wait = None;
         self.zombies[index].timers.pet_play = Some(*task);
         self.reset_aim();

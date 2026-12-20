@@ -189,3 +189,151 @@ fn cancelled_and_invalid_selections_never_replace_the_original_bag_menu() {
     old.key('s').unwrap();
     assert!(old.mobility.stash.is_none());
 }
+
+fn pending(name: &str, credit: i32, full: bool) -> Session<'static> {
+    pen_with(name, Start::default(), |save| {
+        save["active_monsters"].as_array_mut().unwrap().truncate(1);
+        let dog = &mut save["active_monsters"][0];
+        dog["storage_item"] = json!({"typeid":"fanny"});
+        dog["effects"]["ai_waiting"] =
+            json!({"12":{"bp":"num_bp","eff_type":"ai_waiting","duration":4,"intensity":1}});
+        if full {
+            dog["inv"] = json!(vec![json!({"typeid":"rock","charges":1}); 12]);
+        }
+        let p = &mut save["player"];
+        p["moves"] = json!(credit);
+        p["inv"] = json!([
+            {"typeid":"rope_6","id":2211,"charges":1},
+            {"typeid":"9mm","id":2212,"charges":50},
+            {"typeid":"rock","id":2213,"charges":1}
+        ]);
+        p["activity"] = json!({"type":"ACT_STASH","actor":{"actor_type":"ACT_STASH",
+            "actor_data":{"relpos":[1,0,0],"items":[[2213,1,112],[2212,7,101],[2211,1,118]]}}});
+    })
+}
+
+/// The imported actor uses stable item references, not inventory order.
+/// Advance one turn, reload the panel and finish the remaining queue.
+#[test]
+fn an_active_transfer_keeps_its_queue_and_move_balance() {
+    let mut s = pending("active-stash", -8, false);
+    let initial = s.mission.clone();
+    let work = s.mission.world.pet_stash_activity().unwrap();
+    assert_eq!(work.at, [3, 2, 0]);
+    assert_eq!(work.remaining_moves, 331);
+    assert_eq!(work.items[0].kind, "rock");
+    assert_eq!(work.items[1].quantity, 7);
+    assert_eq!(work.waiting_seconds, 4);
+    assert!(s.key('l').is_err());
+    s.replay("mm_").unwrap();
+    shows(
+        &s,
+        &[
+            ("가방 보관 작업", "PET TRANSFER"),
+            ("남은 행동력 331", "Moves left 331"),
+            ("행동력 잔액 -8", "Move balance -8"),
+            ("9mm ×7", "9mm ×7"),
+            ("동물 대기 4s", "Pet wait 4s"),
+        ],
+    );
+    let mut invalid = s.mobility.clone();
+    invalid.direction = Some(Direction::East);
+    assert!(!invalid.valid(&s.mission, s.mode));
+    s.key('x').unwrap();
+    let work = s.mission.world.pet_stash_activity().unwrap();
+    assert_eq!(
+        (work.credit, work.remaining_moves, work.waiting_seconds),
+        (-20, 219, 5)
+    );
+    assert_eq!(s.mission.world.elapsed_moves(), 100);
+    assert_eq!(work.items[0].kind, "9mm");
+    s.key('_').unwrap();
+    let mut s = reload(&s);
+    shows(
+        &s,
+        &[
+            ("남은 행동력 219", "Moves left 219"),
+            ("행동력 잔액 -20", "Move balance -20"),
+        ],
+    );
+    s.key('y').unwrap();
+    assert_eq!(s.commands(), "_x_.");
+    shows(
+        &s,
+        &[
+            ("보관 완료", "Finished"),
+            ("가방 2", "Stored 2"),
+            ("바닥 0", "Dropped 0"),
+        ],
+    );
+    let w = &s.mission.world;
+    assert_eq!(w.elapsed_moves(), 300);
+    assert!(w.pet_stash_activity().is_none());
+    let bag = w.pet_bag(&w.monsters()[0]).unwrap();
+    assert_eq!(
+        bag.contents
+            .iter()
+            .map(|i| (i.kind.as_str(), i.count))
+            .collect::<Vec<_>>(),
+        [("rock", 1), ("9mm", 7), ("rope_6", 1)]
+    );
+    let mut direct = Session::new(initial);
+    direct.replay(s.commands()).unwrap();
+    let (data, _) = populated_catalog();
+    assert_eq!(
+        checkpoint::encode(data, &s).unwrap(),
+        checkpoint::encode(data, &direct).unwrap()
+    );
+}
+
+/// Closing the activity panel is free. Explicit cancellation commits
+/// exactly once and cannot revive the obsolete queue after a reload.
+#[test]
+fn cancelling_a_transfer_is_distinct_from_closing_the_panel() {
+    let mut s = pending("cancel-stash", -8, false);
+    let (data, _) = populated_catalog();
+    let initial = checkpoint::encode(data, &s).unwrap();
+    s.replay("_\u{1b}").unwrap();
+    assert_eq!(checkpoint::encode(data, &s).unwrap(), initial);
+    s.replay("_n").unwrap();
+    shows(
+        &s,
+        &[("가방 보관 작업을 취소했습니다.", "Pet transfer cancelled.")],
+    );
+    let mut s = reload(&s);
+    assert_eq!(s.commands(), "_n");
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    assert!(s.mission.world.pet_stash_activity().is_none());
+    s.key('_').unwrap();
+    assert!(!s.mobility.stash_activity);
+    let mut invalid = s.mobility.clone();
+    invalid.stash_activity = true;
+    assert!(!invalid.valid(&s.mission, s.mode));
+}
+
+/// A positive balance pays for the next transfer immediately. If the
+/// bag filled up meanwhile, report a dropped stack rather than storing it.
+#[test]
+fn a_full_bag_drops_the_next_item_without_charging_the_same_turn_twice() {
+    let mut s = pending("drop-stash", 92, true);
+    s.replay("_x").unwrap();
+    shows(
+        &s,
+        &[
+            ("보관 중", "In progress"),
+            ("가방 0", "Stored 0"),
+            ("바닥 1", "Dropped 1"),
+        ],
+    );
+    let mut s = reload(&s);
+    let w = &s.mission.world;
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(w.pet_stash_activity().unwrap().remaining_moves, 219);
+    assert_eq!(w.pet_bag(&w.monsters()[0]).unwrap().contents.len(), 12);
+    assert!(w
+        .instances()
+        .any(|item| w.item_id(item.kind) == "rock"
+            && item.position == Some(w.monsters()[0].position)));
+    s.replay("_.").unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), 200);
+}

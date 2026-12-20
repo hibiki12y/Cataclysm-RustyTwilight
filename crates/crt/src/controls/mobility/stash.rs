@@ -139,3 +139,40 @@ impl MobilityMenu {
         world.stash_pet_items(dir, &menu.selected)
     }
 }
+
+impl super::Session<'_> {
+    /// Resume the original BN queue, including its move balance. Leaving
+    /// this page preserves the queue, while N explicitly abandons it.
+    pub(super) fn stash_activity_key(&mut self, key: char) -> Result<()> {
+        use crate::{controls::Notice, mission::Phase};
+        let world = &mut self.mission.world;
+        let (command, notice) = match key {
+            '_' | '\u{1b}' => {
+                self.cancel();
+                return Ok(());
+            }
+            'n' => {
+                world.cancel_pet_stash()?;
+                ('n', Notice::PetStashCancelled)
+            }
+            'x' => ('x', Notice::PetStashProgress(world.continue_pet_stash(1)?)),
+            '.' | 'y' => (
+                '.',
+                Notice::PetStashProgress(world.continue_pet_stash(u32::MAX)?),
+            ),
+            _ => bail!("continue or cancel the pet transfer"),
+        };
+        if world.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.cancel();
+        self.notice = Some(notice);
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.extend(['_', command]);
+        self.commit_commands();
+        Ok(())
+    }
+}

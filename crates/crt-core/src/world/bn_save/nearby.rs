@@ -9,6 +9,8 @@ mod fixtures;
 mod journal;
 mod lesson;
 mod pet_play;
+mod pet_stash;
+pub(in crate::world::bn_save) use pet_stash::NativeStash;
 mod study;
 pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
@@ -548,6 +550,7 @@ impl BnSave {
         }
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
+        save.read_native_stash(&body, &preview);
         // A live reading may coexist with an instructor in the backlog.
         // Reconstruct the initial character only once for both activities.
         let current = &body["player"]["activity"];
