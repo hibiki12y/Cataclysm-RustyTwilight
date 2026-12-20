@@ -479,6 +479,7 @@ fn a_missing_card_is_named_while_hostile_and_old_robots_offer_none() {
         raw["player"]["inv"] = json!([{"typeid":"id_industrial"}]);
     });
     angry.replay("_6").unwrap();
+    no_card_row(&angry);
     assert!(angry.key('-').is_err());
     let mut old = idle_robot(
         "old-card",
@@ -490,12 +491,102 @@ fn a_missing_card_is_named_while_hostile_and_old_robots_offer_none() {
         json!([{"typeid":"id_industrial"}]),
     );
     old.replay("_6").unwrap();
+    no_card_row(&old);
     assert!(old.key('-').is_err());
     assert!(old
         .mission
         .world
         .robot_card(crt_core::Direction::East)
         .is_none());
+}
+
+fn no_card_row(s: &Session) {
+    screens(s, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("보안 카드", "Security card")),
+            "{screen}"
+        );
+    });
+}
+
+fn pet_effect() -> serde_json::Value {
+    json!({"pet":{"12":{"bp":"num_bp","eff_type":"pet","duration":1,"intensity":1,"permanent":true}}})
+}
+
+/// BN's examine has no mounted check before the card branch. Insert a
+/// battery, board the lifter, then select the idle cleaner bot east of
+/// the cockpit: the panel lists the card, and the swipe keeps the pilot
+/// seated. The replay must match the live session.
+#[test]
+fn a_pilot_swipes_a_card_from_the_cockpit() {
+    let mut s = pen_with("cockpit-card", Start::default(), |raw| {
+        raw["active_monsters"] = json!([
+            {"typeid":"mon_mech_lifter","pos_abs":[3,2,0],"hp":120,"friendly":-1,
+                "effects":pet_effect()},
+            {"typeid":"mon_hazmatbot","pos_abs":[4,2,0],"hp":20}
+        ]);
+        raw["player"]["inv"] = json!([{"typeid":"id_industrial"},
+            {"typeid":"huge_atomic_battery_cell","charges":149}]);
+    });
+    let initial = s.mission.clone();
+    s.replay("_6-._6m").unwrap();
+    assert!(s.mission.world.piloting_mech());
+    let mut s = reload(&s);
+    s.replay("_6").unwrap();
+    shows(
+        &s,
+        &[
+            ("D 내리기", "D dismount"),
+            ("- 보안 카드", "- Security card"),
+        ],
+    );
+    s.key('-').unwrap();
+    shows(
+        &s,
+        &[
+            ("보안 카드", "SECURITY CARD"),
+            ("산업용 ID 카드", "Industrial ID card"),
+        ],
+    );
+    let mut s = reload(&s);
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(&s, &[("따라오기 시작", "begins to follow")]);
+    assert_eq!(s.mission.world.elapsed_moves() - before, 100);
+    assert!(s.mission.world.piloting_mech());
+    assert!(s
+        .mission
+        .world
+        .robot_card(crt_core::Direction::East)
+        .is_none());
+    replay_from(initial, &reload(&s));
+}
+
+/// An imported friendly lifter without the `pet` effect is the frame BN
+/// sends to the card branch. Its menu row is the card, and neither the
+/// battery row nor the pilot key appears until the swipe adds the effect.
+#[test]
+fn a_friendly_frame_without_the_pet_effect_lists_the_card_not_the_battery() {
+    let mut s = pen_with("friendly-frame", Start::default(), |raw| {
+        raw["active_monsters"] =
+            json!([{"typeid":"mon_mech_lifter","pos_abs":[3,2,0],"hp":120,"friendly":-1}]);
+        raw["player"]["inv"] = json!([{"typeid":"id_industrial"},
+            {"typeid":"huge_atomic_battery_cell","charges":149}]);
+    });
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 보안 카드", "- Security card")]);
+    screens(&s, |lang, screen| {
+        for (ko, en) in [("- 배터리", "- battery"), ("M 탑승", "M pilot mech")] {
+            assert!(!screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    assert!(s.key('m').is_err());
+    let mut s = reload(&s);
+    s.replay("-._6").unwrap();
+    shows(&s, &[("- 배터리", "- battery"), ("M 탑승", "M pilot mech")]);
+    s.key('_').unwrap();
+    replay_from(initial, &reload(&s));
 }
 
 fn grocery_bot(name: &str, start: Start<'_>, cash: &[u32]) -> Session<'static> {

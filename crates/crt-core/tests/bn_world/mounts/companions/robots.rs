@@ -323,6 +323,30 @@ fn a_carded_mech_stays_while_a_carded_bot_follows() {
     resume_from(sighted(&s), &w);
 }
 
+/// The hauler bot is a CARD_OVERRIDE robot with MILITARY_MECH, so BN
+/// takes a military card and then makes it an ordinary following pet.
+/// Card it in daylight, walk three squares away and wait: it follows,
+/// and the world still resumes.
+#[test]
+fn a_carded_hauler_follows_like_the_cleaner_bot() {
+    let s = outdoors(idle("mon_haulerbot", carried(&["id_military"])));
+    let mut w = sighted(&s);
+    assert!(!w.robot_card(East).unwrap().mech);
+    w.swipe_robot_card(East).unwrap();
+    let mut w = resume_from(sighted(&s), &w);
+    assert_eq!(w.native_animal_following(&w.monsters()[0]), Some(true));
+    let start = w.monsters()[0].position;
+    for _ in 0..3 {
+        w.apply(Action::Step(West));
+    }
+    for _ in 0..4 {
+        w.apply(Action::Wait);
+    }
+    let end = w.monsters()[0].position;
+    assert!(end.x < start.x, "{end:?}");
+    resume_from(sighted(&s), &w);
+}
+
 /// The importer gives every friendly frame its rideable state, but BN
 /// opens the battery and pilot entries only with the `pet` effect. Such
 /// a lifter takes a card first in v0.200.0 and stays pilotable as before
