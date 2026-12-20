@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.196.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.197.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2352,6 +2352,25 @@ cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 
 
 기승하면 다음 턴에 회피가 4 줄고, 내리면 다음 턴에 원래대로 돌아옵니다. 낙마할 때도 직전의 회피로 피해를 계산합니다. [BN 저장 읽기](crt-core/src/world/bn_save/nearby/rider.rs)는 회피 보정의 합계와 행동력, 동물의 위치와 상태를 함께 확인합니다. 장비나 특성 등 다른 보정이 섞이거나 후보가 여럿이면 현재 탑승 상태를 기준으로 삼습니다. 원본에는 보정의 출처가 없어 같은 합계와 대기 시간이 우연히 겹친 경우까지 구별할 수는 없습니다. CRT 저장은 이번 턴의 보정을 따로 보존합니다.
 
+## 반려동물 한 칸 밀어내기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만든 뒤 **_**와 **6**으로 동쪽의 시더를 선택하세요.
+**>**를 누르면 시더가 동쪽으로 한 칸 밀려납니다. 생존자는 제자리에 있습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/push_dog/test.sav --seed 42 --replay '_6' --save push-v197.json
+cargo run --quiet --locked -- --load push-v197.json --replay '>'
+cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 42 --replay '_6>'
+```
+
+마지막 예제에서는 벽에 막혀 시더가 움직이지 않습니다. 생존자는 두 경우 모두 30행동점을 씁니다.
+`push_occupied`에서는 다른 개가 길을 막고, `push_tied`에서는 밀어낸 개에게 밧줄이 그대로 남습니다.
+우호적인 드론은 `push_drone`에서 `_3>`로 남동쪽으로 밀 수 있습니다.
+
+[밀기](crt-core/src/world/dogs/push.rs)는 동물이 실제로 이동해야 이동 비용을 차감합니다. 지상에서는 출발지와 도착지의 이동 비용을 함께 계산합니다. 같은 층을 나는 드론은 대각선으로 밀어도 100행동점을 씁니다. 시야에 있는 동물이 아직 갚지 못한 이동 비용은 `move_debt_hundredths`에 행동점의 100분의 1 단위로 표시합니다. 다음 행동까지 지난 시간과 동물의 속도만큼 줄어듭니다.
+
+[BN 저장 변환](crt-core/src/world/bn_save/monsters.rs)은 우호적 개체의 음수 행동력에 양수인 분수 잔량을 더한 뒤 남은 비용을 기록합니다. v0.196.0까지의 저장은 원래 명령과 이동 규칙을 유지합니다. 이 기능은 가져온 BN 월드에서 쓸 수 있습니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -2804,7 +2823,7 @@ cargo run --quiet --locked -- --load mask-v168.json --replay '#.#'
 
 [환자 검사](crt-core/tests/bn_save/fungal_patients.rs)는 3,602초와 21,602초의 단계 전환, 반복 노출, 면역과 내성, 복용량과 재개를 확인합니다. 3단계에서는 감염 시계가 멈춥니다. 안개가 입과 눈의 방호를 모두 통과하면 각각 600초를 더하고 강도를 1로 되돌립니다. 다시 붙은 포자는 강도를 유지합니다.
 
-일반 생존자가 같은 살균제를 연달아 네 번 먹으면 사기 보정은 −15, −21, −25, −29가 됩니다. 마지막 복용 후 6시간 동안 유지되고 이후 줄어들어 12시간에 사라집니다. BN 원본과 난수열이 달라 치료 성공 횟수는 달라질 수 있습니다. [몬스터 검사](crt-core/tests/bn_world/fungus.rs)는 종 전환 전후의 체력 비율과 친밀도, 기절과 살균 가스 피해를 대조합니다. CRT는 음수인 몬스터 행동력을 0으로 가져옵니다.
+일반 생존자가 같은 살균제를 연달아 네 번 먹으면 사기 보정은 −15, −21, −25, −29가 됩니다. 마지막 복용 후 6시간 동안 유지되고 이후 줄어들어 12시간에 사라집니다. BN 원본과 난수열이 달라 치료 성공 횟수는 달라질 수 있습니다. [몬스터 검사](crt-core/tests/bn_world/fungus.rs)는 종 전환 전후의 체력 비율과 친밀도, 기절과 살균 가스 피해를 대조합니다. CRT는 우호적이지 않은 몬스터의 음수 행동력을 0으로 가져옵니다.
 
 [포자 복원](crt-core/src/world/lifecycle/spores.rs)은 방출 시각과 중심 좌표, 포자가 나온 방향을 원래 구역에 기록합니다. 같은 포자의 이동과 사망은 일반 몬스터처럼 처리합니다. [복원 검사](crt-core/tests/bn_save/fungal_patients.rs)에서 살균 가스로 포자가 죽은 뒤 다시 불러와 처치 수와 생존 개체를 확인합니다.
 
@@ -3430,7 +3449,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.196.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.195.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.197.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.196.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -3722,13 +3741,31 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ## 검증
 
+### BN 월드 가져오기와 이전 CRT 저장 승격
+
+Linux에서 [BN 타일 테스트 환경](../docs/en/dev/building/cmake.md), Python 3, Rust와 Git 이력이 있으면 저장소 최상위에서 다음 명령으로 두 검사를 실행할 수 있습니다.
+
+```sh
+just crt-check-saves
+```
+
+[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
+
+```sh
+python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
+```
+
+[이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
+
+[BN 빌드 작업](../.github/workflows/matrix.yml)은 원본 저장과 C++ 기준값을 대조합니다. [Rust 작업](../.github/workflows/rust.yml)은 저장 승격, 생성한 예제 월드, 터미널과 SDL 창에서의 재개, 의뢰 지형과 확장 검사를 실행합니다.
+
+### Rust 엔진과 화면
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo test --locked --release --bin crt seed_sweep -- --ignored
-cargo test --locked --release --test library mapgen_id_sweep -- --ignored
-cargo test --locked --release --test encounter_maps -- --ignored
+cargo test --locked --release --workspace -- --ignored
 ```
 
 - [캠페인 경로 검사](crt/src/tests/campaign.rs)는 시드 1,024개에 네 방향을 번갈아 적용하고 이웃 지역에서 재개한 뒤 계곡으로 돌아옵니다.
