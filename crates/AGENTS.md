@@ -703,3 +703,9 @@
   destination. BN can store electricity without a spell pack. Compare a
   push into sparks on plain floor with one after they expire and resume
   during a negative field age as well as just before the final tick.
+- Check terminal and SDL shortcuts before assigning a new submenu key.
+  Both clients reserve P to save, even when replay accepts it as an
+  ordinary letter. Exercise the chosen key through both input paths.
+- Native spawn slots are local to each floor. Load two mechs in slot
+  zero on different floors, cross a stair and check their distinct
+  physical batteries and full charge counts after a reload.

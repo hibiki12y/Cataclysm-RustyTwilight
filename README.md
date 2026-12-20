@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.197.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.198.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1913,6 +1913,48 @@ In `push_occupied`, a second dog blocks the way. In `push_tied`, the dog keeps i
 Try `_3>` in `push_drone` to push a friendly drone southeast.
 Dogs avoid fire and electrical sparks even when pushed. Sparks in a BN save work without a spell pack. Fresh intensity-one sparks fade after two seconds. You can then push the dog onto the cleared floor.
 
+## When an enemy aims at your horse
+
+In `horse_melee` and `horse_acid`, a giant slug targets your horse. Wait once with **.** and press **?** to open the combat log.
+Compare **Aimed at** with the defender to the right of the arrow. An attack aimed at the rider always stays with the rider.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '' --save horse-v198.json
+cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '.?'
+```
+
+## Milk and shear a sheep
+
+In `milk`, press **_** and **6** to select the sheep to the east. Press **,** to milk it and **[** or **]** to choose a container.
+Work for ten seconds with **X** or finish with **.**. Press **_** to return to a job in progress, then continue or cancel with **N**.
+This example puts two portions of raw milk in the second bottle and leaves three with the sheep.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/milk/test.sav --seed 42 --replay '_6,]x' --save milk-v198.json
+cargo run --quiet --locked -- --load milk-v198.json --replay '_.'
+cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --replay '_x_.'
+```
+
+To start shearing, select the sheep and press **X** and **.**. The last command resumes a job started in BN.
+The electric shears go from 75 to 50 charges and 22 wool staples land at your feet. Wait a season for regrowth. You cannot start shearing in winter.
+A temporary tie comes off when work ends. A rope you attached yourself stays in place.
+
+## Pilot a mech
+
+Select a friendly mech and press **-** to manage its battery. Press **.** to insert or remove a pack.
+Free your hands before boarding a mech with an integrated gun. Press **M** on the selected mech to board.
+Walking costs two charges per step, crouching one and running three. Press **_**, choose an exit direction and press **D** to dismount. A removed pack lands at your feet.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v198.json
+cargo run --quiet --locked -- --load pilot-v198.json --replay '_4d_6-.'
+cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 42 --replay '_6-._6m*m6.'
+```
+
+The last command aims with **\***, selects automatic fire with **M** and fires east. Each beam costs 50 charges, so the combat mech fires twice from a pack with 149 charges and leaves 49.
+Recon and combat cockpits protect you from hits aimed at the frame. In the open lifting mech, a hit can divert to you.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2784,7 +2826,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.197.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.198.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
