@@ -472,11 +472,17 @@ impl World<'_> {
     /// Initial placements can include objects inside locked storage. Check
     /// accessibility separately when attempting to move the contents.
     pub fn place_item(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
+        ensure!(pos != self.player, "invalid item position {pos:?}");
+        self.place_ground_stack(pos, item, count)
+    }
+
+    /// A mount's drops share the rider's square. Keep the same catalog,
+    /// terrain and quantity checks as other ground stacks.
+    pub(super) fn place_ground_stack(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
         ensure!(count > 0, "empty item stack at {pos:?}");
         ensure!(
-            pos != self.player
-                && self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
-                    && (cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))),
+            self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
+                && (cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))),
             "invalid item position {pos:?}"
         );
         match item {

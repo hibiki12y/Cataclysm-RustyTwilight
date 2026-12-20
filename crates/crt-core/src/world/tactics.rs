@@ -166,6 +166,10 @@ impl Timers {
             && self.mount_wait.is_none()
             && self.stash_wait.is_none()
             && self.pet_push_debt == 0
+            && self.udder.is_none()
+            && self.sheared_until.is_none()
+            && !self.work_tie
+            && self.mech.is_none()
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now
@@ -174,25 +178,9 @@ impl Timers {
             && self.ready.values().all(|deadline| *deadline <= now)
     }
 
+    /// A companion change may be the only state stored for this actor.
     pub(super) fn empty(&self) -> bool {
-        #[cfg(feature = "lua")]
-        if self.lua.is_some() {
-            return false;
-        }
-        !self.docile
-            && self.webbed == 0
-            && self.care.is_none()
-            && self.leash.is_none()
-            && self.nickname.is_none()
-            && self.bag.is_none()
-            && self.pet_armor.is_none()
-            && self.pet_bond.is_none()
-            && self.pet_play.is_none()
-            && self.pet_training.is_none()
-            && self.mount_wait.is_none()
-            && self.stash_wait.is_none()
-            && self.pet_push_debt == 0
-            && self.native_empty()
+        self == &Self::default()
     }
     // Lua state is validated separately, including outside tactics campaigns.
     fn native_empty(&self) -> bool {

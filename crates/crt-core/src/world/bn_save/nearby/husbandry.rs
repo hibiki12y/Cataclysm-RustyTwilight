@@ -40,8 +40,13 @@ impl BnSave {
                 && m.evolution.is_some_and(|e| e.effect_pet)
                 && task.temporary_tie != m.tied
                 && task.total % (60 * MOVES_PER_TURN) == 0
-                && task.remaining > 0
                 && task.remaining <= task.total
+                // BN divides portions by two before converting minutes to
+                // moves. A final single portion still needs a destination.
+                && (task.remaining > 0
+                    || task.total == 0
+                        && task.product == AnimalProduct::Milk
+                        && m.dairy.is_some_and(|u| u.charges == 1))
                 && match task.product {
                     AnimalProduct::Milk =>
                         task.tool.is_none() && m.dairy.is_some_and(|u| u.charges > 0),

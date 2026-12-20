@@ -79,9 +79,16 @@ impl World<'_> {
         if loot.is_empty() {
             return Ok(());
         }
+        let place = if self.native_companions_enabled()
+            && self.ridden_animal().is_some_and(|m| m.position == position)
+        {
+            Self::place_ground_stack
+        } else {
+            Self::place_item
+        };
         let previous = self.items.clone();
         for &(item, count) in loot {
-            if let Err(error) = self.place_item(position, item, count) {
+            if let Err(error) = place(self, position, item, count) {
                 self.items = previous;
                 return Err(error).with_context(|| format!("monster loot at {position:?}"));
             }

@@ -16,7 +16,10 @@ fn game(s: &BnSave) -> World<'static> {
 }
 
 fn resume(s: &BnSave, w: &World) -> World<'static> {
-    let mut next = game(s);
+    resume_from(game(s), w)
+}
+
+fn resume_from(mut next: World<'static>, w: &World) -> World<'static> {
     let snap: WorldSnapshot = serde_json::from_value(state(w)).unwrap();
     next.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     assert_eq!(state(&next), state(w));
@@ -140,6 +143,33 @@ fn native_milk_waits_for_a_vessel_and_preserves_a_permanent_tether() {
     assert!(w.continue_animal_work(1).is_err());
     assert!(tied(&resume(&s, &w)));
     assert_eq!(w.livestock(East).unwrap().charges, 0);
+}
+
+/// BN can save a just-started ACT_MILK with no moves to pay. Reload
+/// before choosing a vessel and make sure only the last portion moves.
+#[test]
+fn native_last_portion_preserves_zero_cost_and_the_temporary_tie() {
+    let mut raw = pen("mon_sheep", json!([{"typeid":"bottle_plastic"}]));
+    let m = &mut raw["active_monsters"][0];
+    m["ammo"] = json!({"milk_raw":1});
+    m["effects"]["tied"] = effect("tied", 1);
+    raw["player"]["activity"] = json!({"type":"ACT_MILK","moves_left":0,
+        "moves_total":0,"coords":[[-6,-7,0]],"targets":[],"str_values":["temp_tie"]});
+    let s = native(raw.clone()).unwrap();
+    let mut w = resume(&s, &game(&s));
+    assert!(w.animal_work().unwrap().temporary_tie && tied(&w));
+    let id = w.animal_work_vessels()[0].id;
+    w.select_milk_vessel(id).unwrap();
+    let report = w.continue_animal_work(1).unwrap();
+    assert!(report.finished);
+    assert_eq!((report.elapsed_moves, report.produced), (0, 1));
+    let w = resume(&s, &w);
+    assert!(!tied(&w) && w.animal_work().is_none());
+    assert_eq!(w.contents(id).unwrap().charges, 1);
+    assert_eq!(w.livestock(East).unwrap().charges, 0);
+
+    raw["active_monsters"][0]["ammo"]["milk_raw"] = json!(3);
+    assert!(game(&native(raw).unwrap()).animal_work().is_none());
 }
 
 fn shearing() -> Value {
@@ -296,14 +326,18 @@ fn frame(kind: &str, charges: u32) -> Value {
 /// pack can be installed and boarded but cannot move or power an attack.
 #[test]
 fn battery_exchange_preserves_the_chosen_cell_and_all_charge_bits() {
-    let s = native(pen(
+    let mut raw = pen(
         "mon_mech_recon",
         json!([{"typeid":CELL,"charges":99001},{"typeid":CELL,"charges":0}]),
-    ))
-    .unwrap();
+    );
+    raw["player"]["worn"] = json!([{"typeid":"rucksack"}]);
+    let s = native(raw).unwrap();
     let mut w = game(&s);
     let cells = ids(&w, CELL);
     assert_eq!(cells.len(), 2);
+    assert!(cells
+        .iter()
+        .all(|&id| w.instance(id).unwrap().position.is_none()));
     assert!(!w.can_mount(East));
     assert!(w.mech_actions(East).contains(&MechAction::Insert(cells[0])));
     w.change_mech_battery(East, MechAction::Insert(cells[0]))
@@ -415,9 +449,11 @@ fn hostile(kind: &str, projectile: bool, aggro: bool) -> Value {
     let actors = raw["active_monsters"].as_array_mut().unwrap();
     actors.truncate(1);
     actors[0]["monster_flags"] = json!([143]);
-    let (x, moves) = if projectile { (-4, 299) } else { (-6, 99) };
+    // Keep both attacks within a slug's one-tile dark vision. The daylight
+    // CLI scenario covers the same projectile from three squares away.
+    let moves = if projectile { 299 } else { 99 };
     actors.push(
-        json!({"typeid":"mon_slug_giant","hp":110,"pos_abs":[x,-7,0],
+        json!({"typeid":"mon_slug_giant","hp":110,"pos_abs":[-6,-7,0],
         "speed":2,"moves":moves, "aggro_character":aggro, "anger":30, "morale":50,
         "special_attacks":{"ACID":{"cooldown":0,"enabled":projectile}}}),
     );
@@ -436,7 +472,10 @@ fn melee_and_acid_can_divert_once_only_on_a_direct_mount_target() {
         for seed in 0..32 {
             let mut initial = w.clone();
             initial.seed_combat(seed);
-            let mut copy = resume(&s, &initial);
+            // The initial symptom stream also depends on the mission seed.
+            let mut fresh = w.clone();
+            fresh.seed_combat(seed);
+            let mut copy = resume_from(fresh, &initial);
             initial.advance_time(50).unwrap();
             copy.advance_time(50).unwrap();
             assert_eq!(state(&initial), state(&copy));
@@ -590,38 +629,42 @@ fn native_packs_follow_their_frames_across_floors_with_matching_slots() {
     assert!(ids(&w, CELL).is_empty());
 }
 
-/// An acid hit can destroy a frame. Only the physical power cell falls,
+/// A hulk can penetrate the armor that stops a slug's acid. Only the cell falls,
 /// the integrated gun vanishes and the pilot earns no kill after reloading.
 #[test]
 fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
-    let mut raw = hostile("mon_mech_combat", true, false);
+    let mut raw = hostile("mon_mech_combat", false, false);
     raw["active_monsters"][0]["hp"] = json!(1);
+    let attacker = &mut raw["active_monsters"][1];
+    attacker["typeid"] = json!("mon_zombie_hulk");
+    attacker.as_object_mut().unwrap().remove("special_attacks");
     let s = native(raw).unwrap();
-    let mut initial = game(&s);
-    initial.cycle_fire_mode().unwrap();
-    let pack = initial
-        .mech_status(initial.ridden_animal().unwrap())
-        .unwrap()
-        .cell
-        .unwrap();
-    for seed in 0..32 {
-        let mut w = initial.clone();
-        w.seed_combat(seed);
-        w.advance_time(50).unwrap();
-        if w.is_riding() {
-            continue;
-        }
-        let w = resume(&s, &w);
-        assert_eq!(w.kills(), 0);
-        assert_eq!(w.damage_taken(), 0);
-        assert_eq!(ids(&w, CELL), [pack]);
-        assert_eq!(w.battery(pack).unwrap().charges, 90001);
-        assert_eq!(w.instance(pack).unwrap().position, Some(w.player()));
-        assert!(ids(&w, "gatling_mech_laser").is_empty());
-        assert!(w.wielded_ranged().is_none());
-        return;
+    let mut w = game(&s);
+    w.cycle_fire_mode().unwrap();
+    let mech = w.ridden_animal().unwrap();
+    let pack = w.mech_status(mech).unwrap().cell.unwrap();
+    let loot = mech.death_loot().to_vec();
+    assert!(!loot.is_empty());
+    w.seed_combat(0);
+    w.advance_time(50).unwrap();
+    assert!(!w.is_riding());
+    let hit = &w.combat_report().unwrap().attacks[0];
+    assert_eq!(hit.defender, Combatant::Monster("mon_mech_combat".into()));
+    assert_eq!(hit.damage.iter().map(|d| d.dealt).sum::<u16>(), 1);
+    let w = resume(&s, &w);
+    assert_eq!(w.kills(), 0);
+    assert_eq!(w.damage_taken(), 0);
+    for (kind, count) in loot {
+        assert!(w
+            .items_at(w.player())
+            .iter()
+            .any(|&(item, n)| item == kind && n >= count));
     }
-    panic!("acid never struck the unprotected frame");
+    assert_eq!(ids(&w, CELL), [pack]);
+    assert_eq!(w.battery(pack).unwrap().charges, 90001);
+    assert_eq!(w.instance(pack).unwrap().position, Some(w.player()));
+    assert!(ids(&w, "gatling_mech_laser").is_empty());
+    assert!(w.wielded_ranged().is_none());
 }
 
 /// The lifter's arm supplies strength and power for a thrown object.
@@ -629,6 +672,7 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
 #[test]
 fn assisted_throw_consumes_three_charges_instead_of_stamina() {
     let mut raw = frame("mon_mech_lifter", 70008);
+    raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
     raw["player"]["inv"] = json!([{"typeid":"rock"}]);
     let s = native(raw).unwrap();
     let mut w = game(&s);
