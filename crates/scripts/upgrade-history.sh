@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Build the last distinct CRT release in the checked-out history. Run in
+# the repository root with a trusted history and a freshly built client.
+set -euo pipefail
+
+current=$(realpath "${1:-target/release/crt}")
+tip=$(git rev-parse --verify "${2:-HEAD}^{commit}")
+scripts=$(dirname "$(realpath "$0")")
+version=$("$current" --version)
+[[ $version =~ ^Cataclysm:\ Rusty\ Twilight\ 0\.([0-9]+)\.0$ ]] || {
+    echo "Unexpected CRT client version $version" >&2
+    exit 1
+}
+minor=${BASH_REMATCH[1]}
+
+# The most recent commit may only change tests or data. On a pull
+# request use the contributor's history, even for a synthetic merge.
+commits=$(git log --format=%H --first-parent --diff-filter=AM "$tip" -- Cargo.toml)
+for commit in $commits; do
+    manifest=$(git show "$commit:Cargo.toml")
+    previous=$(sed -nE 's/^version = "0\.([0-9]+)\.0"$/\1/p' <<<"$manifest")
+    [[ $previous =~ ^[0-9]+$ ]] || continue
+    if ((previous < 81)); then break; fi
+    if ((previous >= minor)); then continue; fi
+
+    echo "Comparing $version with 0.$previous.0 ($commit)"
+    tree=$(mktemp -d)
+    trap 'rm -rf -- "$tree"' EXIT
+    # The city name table is embedded at compile time. Runtime data
+    # comes from the current checkout for both clients.
+    git archive "$commit" Cargo.toml Cargo.lock crates/crt crates/crt-core data/names/en.json | tar -x -C "$tree"
+    cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
+    python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json
+    exit 0
+done
+echo "No previous CRT release from v0.81.0 onwards was found in the available history." >&2
+echo "Fetch the checkout's earlier commits before running the upgrade checks." >&2
+exit 1

@@ -1,0 +1,903 @@
+#!/usr/bin/env python3
+"""Open a previous CRT binary's checkpoints with the current client.
+
+Run with two release binaries and the same BN data directory. The old binary
+creates a checkpoint and plays through each decision. The new binary upgrades
+a copy, reopens it, and must reach the same result as the old client.
+"""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
+
+
+def version(binary):
+    text = subprocess.check_output([binary, "--version"], text=True, timeout=30)
+    match = re.fullmatch(r"Cataclysm: Rusty Twilight 0\.(\d+)\.0", text.strip())
+    if not match:
+        raise ValueError(f"unexpected CRT version from {binary}: {text.strip()}")
+    return int(match[1])
+
+
+def examples(minor):
+    """Keep inputs on their original rules, including open menus and later reports."""
+    yield "route", ["--campaign"], "aeddva g>>>>>>>>d", ">d"
+    if minor >= 99:
+        yield (
+            "inhaler",
+            [
+                "--campaign",
+                "--quest-id",
+                "MISSION_GET_INHALER",
+                "--shelter-item",
+                "inhaler",
+            ],
+            '"a."c',
+            ".",
+        )
+    if minor >= 132:
+        yield "doctor", ["--import-bn-world", "demo/doctor/test.sav"], '"c."n', 'a."nc.'
+    if minor >= 135:
+        yield "fitted", ["--import-bn-world", "demo/fitted/test.sav"], "[", "]"
+    if minor >= 136:
+        yield "driver", ["--import-bn-world", "demo/driver/test.sav"], "", "5"
+        yield "passenger", ["--import-bn-world", "demo/passenger/test.sav"], "", "$b"
+        yield (
+            "science",
+            [
+                "--campaign",
+                "--quest-giver",
+                "science_rep",
+                "--shelter-item",
+                "microcentrifuge",
+            ],
+            '"a.',
+            '"c.',
+        )
+    if minor >= 137:
+        yield (
+            "lab",
+            [
+                "--campaign",
+                "--quest-giver",
+                "science_rep",
+                "--shelter-item",
+                "microcentrifuge",
+            ],
+            '"a."c.',
+            '"a.',
+        )
+    if minor >= 138:
+        yield (
+            "overflow",
+            ["--import-bn-world", "demo/empty_pockets/test.sav"],
+            '"a',
+            ".",
+        )
+    if minor >= 139:
+        yield (
+            "volunteer",
+            ["--import-bn-world", "demo/doctor/test.sav"],
+            '"c."na."nu',
+            ".",
+        )
+
+    if minor >= 140:
+        yield (
+            "declined_offer",
+            [
+                "--campaign",
+                "--quest-giver",
+                "isherwood_carlos",
+                "--shelter-item",
+                "anvil",
+            ],
+            '"o',
+            'ma."c."l',
+        )
+    if minor >= 141:
+        yield (
+            "farm_visit",
+            ["--import-bn-world", "demo/farm_lesson/test.sav"],
+            'a"',
+            'c."nc.',
+        )
+    if minor >= 142:
+        yield (
+            "back_bay",
+            [
+                "--campaign",
+                "--strength",
+                "20",
+                "--dexterity",
+                "20",
+                "--melee",
+                "10",
+                "--quest-giver",
+                "evac_merchant",
+            ],
+            '"a.aeddvag>>>>>>>>d',
+            ".",
+        )
+    if minor >= 143:
+        yield (
+            "opinion",
+            ["--import-bn-world", "demo/doctor/test.sav"],
+            '"c."na."nc',
+            ".",
+        )
+    if minor >= 144:
+        yield (
+            "tutor",
+            ["--campaign", "--quest-giver", "isherwood_carlos"],
+            '"yk',
+            "j",
+        )
+    if minor >= 145:
+        yield (
+            "camp",
+            [
+                "--campaign",
+                "--strength",
+                "20",
+                "--dexterity",
+                "20",
+                "--melee",
+                "10",
+                "--quest-id",
+                "MISSION_BUILD_CAMP_5",
+                "--shelter-item",
+                "shovel",
+            ],
+            '"a."c.',
+            "aeddvag>>>>>>>>d",
+        )
+    if minor >= 146:
+        yield (
+            "reward_lesson",
+            ["--import-bn-world", "demo/farm_lesson/test.sav"],
+            'a"yjz.',
+            '"z."nc.',
+        )
+    if minor >= 147:
+        yield (
+            "smithy",
+            [
+                "--campaign",
+                "--quest-giver",
+                "isherwood_carlos",
+                "--shelter-item",
+                "anvil",
+            ],
+            '"a."c.',
+            "aeddvag>>>>>>>>d>>>>>>>>d66666|6",
+        )
+
+    skilled = ["--campaign", "--strength", "20", "--dexterity", "20", "--melee", "10"]
+    if minor >= 148:
+        yield (
+            "mill",
+            [*skilled, "--quest-id", "MISSION_LUMBERMILL_GET_6800_NAILS"],
+            '"a.',
+            "aeddvag>>>>>>>>d",
+        )
+    if minor >= 149:
+        yield (
+            "clinic",
+            [
+                *skilled,
+                "--quest-id",
+                "MISSION_RANCH_NURSE_5",
+                "--shelter-item",
+                "chemistry_set",
+            ],
+            '"a."c.',
+            "aeddvag>>>>>>>>d",
+        )
+    if minor >= 150:
+        yield (
+            "panels",
+            [
+                *skilled,
+                "--shelter-item",
+                "hammer_sledge_heavy",
+                "--quest-id",
+                "MISSION_FREE_MERCHANTS_EVAC_4",
+            ],
+            '"a.aeddvag,12.=>>>>>>>>d',
+            keys("solar-roof"),
+        )
+    if minor >= 151:
+        yield (
+            "karate",
+            ["--import-bn-world", "demo/style_lesson/test.sav"],
+            'a"yjz.' + '"z.' * 14,
+            '"z.' * 21 + '"y',
+        )
+    if minor >= 152:
+        yield (
+            "fixed_reward",
+            [
+                "--campaign",
+                "--quest-giver",
+                "isherwood_carlos",
+                "--shelter-item",
+                "anvil",
+            ],
+            '"a."c',
+            '."m',
+        )
+    if minor >= 153:
+        yield (
+            "permit",
+            [*skilled, "--quest-id", "MISSION_BEGGAR_2_PERMISSION"],
+            keys("dave-approval"),
+            keys("dave-report") + keys("dave-roof"),
+        )
+    if minor >= 154:
+        yield (
+            "ally_reward",
+            [
+                "--campaign",
+                "--quest-id",
+                "MISSION_GET_INHALER",
+                "--shelter-item",
+                "inhaler",
+            ],
+            '"a."f."z.',
+            '"z.',
+        )
+    if minor >= 155:
+        yield (
+            "active_lesson",
+            ["--import-bn-world", "demo/active_lesson/test.sav"],
+            '"z.',
+            '"z."z.',
+        )
+        yield (
+            "paused_lesson",
+            ["--import-bn-world", "demo/paused_lesson/test.sav"],
+            '"z',
+            ".",
+        )
+    if minor >= 156:
+        yield (
+            "recovery",
+            ["--import-bn-world", "demo/recover_lesson/test.sav"],
+            '"z',
+            ".",
+        )
+    if minor >= 157:
+        yield (
+            "tuition",
+            ["--campaign", "--quest-giver", "refugee_UyenTran"],
+            'ws"s1."w.',
+            '"z.',
+        )
+        yield ("ask", ["--campaign", "--quest-giver", "true_foodperson"], '"w', ".")
+    if minor >= 158:
+        yield (
+            "guards",
+            [*skilled, "--quest-id", "MISSION_OLD_GUARD_REP_2"],
+            '"a.',
+            "aeddvag>>>>>>>>d",
+        )
+    if minor >= 159:
+        yield (
+            "base_speed",
+            ["--import-bn-world", "demo/speed_lesson/test.sav"],
+            '"z.',
+            '"z."z.',
+        )
+    if minor >= 160:
+        yield (
+            "named_target",
+            [*skilled, "--quest-id", "MISSION_OLD_GUARD_REP_3"],
+            '"a.',
+            "aeddvag>>>>>>>>d",
+        )
+    if minor >= 161:
+        yield (
+            "reapply",
+            ["--import-bn-world", "demo/reapply_lesson/test.sav"],
+            '"w',
+            '."z."z.',
+        )
+    if minor >= 162:
+        dave = ["--import-bn", "demo/dave.sav", "--quest-giver", "refugee_beggar2"]
+        choices = '"a."c.' * 5 + '"1.2.'
+        yield "promise", dave, choices + "3", "."
+        yield "postpone", dave, choices, '4."1.3.'
+    if minor >= 163:
+        yield (
+            "new_spell",
+            ["--magical-nights", "--import-bn-world", "demo/spell_lesson/test.sav"],
+            '"z',
+            ".",
+        )
+        yield (
+            "spell_practice",
+            ["--magical-nights", "--import-bn-world", "demo/spell_practice/test.sav"],
+            '"w',
+            '."z.',
+        )
+        yield (
+            "spell_tuition",
+            ["--magical-nights", "--import-bn-world", "demo/spell_tuition/test.sav"],
+            '"w.',
+            '"z.' * 28,
+        )
+    if minor >= 164:
+        yield (
+            "book_bonus",
+            ["--campaign", "--magical-nights"],
+            "w0m.0s2",
+            "j",
+        )
+    if minor >= 165:
+        for name in ("spell_reading", "spell_lamp", "spell_dark", "spell_implant"):
+            yield (
+                name,
+                ["--magical-nights", "--import-bn-world", f"demo/{name}/test.sav"],
+                "0me",
+                "00b.0me." if name == "spell_implant" else ".",
+            )
+    if minor >= 166:
+        for name in (
+            "spell_timed",
+            "spell_level",
+            "spell_unlit",
+            "spell_capped",
+            "spell_disabled",
+        ):
+            yield (
+                name,
+                ["--magical-nights", "--import-bn-world", f"demo/{name}/test.sav"],
+                "0me",
+                ".",
+            )
+    if minor >= 167:
+        for name, menu in (("book_level", "0m1,"), ("book_timed", "0m1;")):
+            yield (
+                name,
+                ["--magical-nights", "--import-bn-world", f"demo/{name}/test.sav"],
+                menu,
+                ".",
+            )
+    mask = ["--import-bn-world", "demo/mask/test.sav"]
+    if minor == 167:
+        # Pick up and equip the old mask just before its automatic ten-second drain.
+        yield "legacy_mask", mask, ",1.;1e.......", "."
+    if minor >= 168:
+        # Reopen the weather panel with 90 points absorbed, then spend the last charge.
+        yield "mask", mask, ";1a......#", "#.#"
+        yield "fungus", ["--import-bn-world", "demo/fungus/test.sav"], ".;2", "!;3!"
+    bikes = ["--import-bn-world", "demo/cables/test.sav"]
+    if minor == 168:
+        # Both ends are ordinary parts. Only the southern bike supplies the cell.
+        yield "mounted_cables", bikes, "$]c1*20", "."
+    if minor >= 169:
+        # Draw from both batteries and recover the same physical cable.
+        yield "mounted_cables", bikes, "$]c1*40", ".$]=1."
+        yield "cables", bikes, "$=2.$]c1*40", ".$]=1."
+    if minor == 169:
+        # These tanks had fuel and charges, with no food clock or cooling drain.
+        yield "legacy_tanks", ["--import-bn-world", "demo/tank_milk/test.sav"], "", "."
+    if minor >= 170:
+        yield (
+            "tank_milk",
+            ["--import-bn-world", "demo/tank_milk/test.sav"],
+            "~2~2~1$-1.$]-1*2",
+            ".$-",
+        )
+        yield (
+            "tank_water",
+            ["--import-bn-world", "demo/tank_water/test.sav"],
+            "$-2*8",
+            ".$-2*3.",
+        )
+    if minor >= 170:
+        yield (
+            "unfinished_hunt",
+            ["--import-bn-world", "demo/unfinished_hunt/test.sav"],
+            '"m',
+            '"',
+        )
+    if minor >= 171:
+        yield (
+            "claim_preview",
+            ["--import-bn-world", "demo/unfinished_hunt/test.sav"],
+            '"!',
+            '."l',
+        )
+        yield (
+            "claim_reply",
+            ["--campaign", "--quest-id", "MISSION_KILL_100_Z"],
+            '"a."!.',
+            '"l',
+        )
+    if minor >= 171:
+        # In 0.171 the unassigned cabin job was read-only history.
+        yield "tracker_offer", ["--import-bn-world", "demo/tracker/test.sav"], '"', '"'
+    if minor >= 172:
+        yield (
+            "tracker_search",
+            ["--import-bn-world", "demo/tracker/test.sav"],
+            '"a."m',
+            '""]a."c."]c."n',
+        )
+        yield (
+            "tracker_joined",
+            ["--import-bn-world", "demo/tracker/test.sav"],
+            '"a."]a."m',
+            'c."]c."n',
+        )
+    if minor >= 172:
+        yield (
+            "horde_decoy",
+            ["--import-bn-world", "demo/horde/test.sav"],
+            'd"m',
+            '"s"mc.',
+        )
+    if minor >= 173:
+        yield (
+            "horde_wave",
+            ["--import-bn-world", "demo/tracker_road/test.sav"],
+            '"a."]a."c."]c."na."nm',
+            '"l',
+        )
+    if minor >= 173:
+        # A pack with one singular mission marker used to be read-only.
+        yield "old_wolves", ["--import-bn-world", "demo/wolves/test.sav"], "", "d"
+    if minor >= 174:
+        yield "wolves", ["--import-bn-world", "demo/wolves/test.sav"], '"m', '"d"mc."n'
+        yield "cats", ["--import-bn-world", "demo/cats/test.sav"], '"m', "c."
+        yield "dog", ["--import-bn-world", "demo/dog/test.sav"], '"m', "u."
+    if minor >= 174:
+        yield (
+            "reserved_pack",
+            ["--import-bn-world", "demo/wolves_road/test.sav"],
+            "",
+            ".",
+        )
+    if minor >= 175:
+        yield (
+            "carried_cat",
+            ["--import-bn-world", "demo/cats_road/test.sav"],
+            # This litter escapes the first attempt under directed capture.
+            '"a.' + "d" * 273 + "s" * 10 + ('"e."en.' if minor >= 181 else '"e.'),
+            "w" * 10 + "a" * 273 + '"e."c.',
+        )
+        yield (
+            "forest_pack",
+            ["--import-bn-world", "demo/wolves_road/test.sav"],
+            '"a.',
+            '"m',
+        )
+    if minor >= 175:
+        yield "reserved_dog", ["--import-bn-world", "demo/city_dog/test.sav"], "", "."
+    if minor >= 176:
+        for job in ("city_dog", "city_mother", "city_center"):
+            yield job, ["--import-bn-world", f"demo/{job}/test.sav"], '"m', '""a."m'
+    if minor >= 176:
+        yield (
+            "old_whistle",
+            ["--import-bn-world", "demo/city_dog/test.sav"],
+            '"a.;2',
+            "",
+        )
+    if minor >= 177:
+        yield (
+            "lead_dog",
+            ["--import-bn-world", "demo/city_dog/test.sav"],
+            '"a.' + "d" * 387 + "." * 10 + ";2a",
+            "a" * 387 + '"c.',
+        )
+        yield (
+            "whistle_menu",
+            ["--import-bn-world", "demo/city_dog/test.sav"],
+            '"a.;2',
+            "a",
+        )
+    if minor >= 178:
+        yield (
+            "original_cat",
+            ["--import-bn-world", "demo/cats_assigned/test.sav"],
+            "d" * 273 + "s" * 10 + '"e.',
+            "w" * 10 + "a" * 273 + '"e."c.',
+        )
+    if minor >= 179:
+        # Only the pet grows at midnight. Its friendly sibling stays a puppy.
+        yield "puppies", ["--import-bn-world", "demo/puppies/test.sav"], "", "."
+    if minor >= 180:
+        # Preserve automatic placement and cost for older imports. Newer
+        # saves can resume with the occupied west square selected.
+        yield (
+            "caged_cat",
+            ["--import-bn-world", "demo/cats_caged/test.sav"],
+            "w" * 10 + "a" * 273 + ('"eh' if minor >= 181 else '"e'),
+            '."el."c.' if minor >= 181 else '."c.',
+        )
+    if minor >= 181:
+        # A v181 whistle can only reach dogs on the current floor.
+        yield (
+            "dog_stairs",
+            ["--import-bn-world", "demo/dog_stairs/test.sav"],
+            "]",
+            ';2a["u.',
+        )
+    if minor >= 182:
+        # Preserve the selected direction from before leash controls.
+        yield "dog_leash", ["--import-bn-world", "demo/dog_leash/test.sav"], "_6", "_."
+    if minor >= 183:
+        # Keep the identity of the second rope after renaming becomes available.
+        yield (
+            "second_leash",
+            ["--import-bn-world", "demo/dog_leash/test.sav"],
+            "_6]",
+            "j_6e_6e_6j",
+        )
+    if minor >= 184:
+        # The newer client must preserve the uncommitted Hangul syllable.
+        yield (
+            "companion_name",
+            ["--import-bn-world", "demo/pet_orders/test.sav"],
+            "_6n온",
+            "빛._4o",
+        )
+    if minor >= 185:
+        # The second native slot is being inspected, not removed individually.
+        yield (
+            "packed_bag",
+            ["--import-bn-world", "demo/pet_packed/test.sav"],
+            "_6a]",
+            ".",
+        )
+        yield "purse", ["--import-bn-world", "demo/pet_bag/test.sav"], "_6a[", "._6a."
+    if minor >= 186:
+        # Finish taking the second item, put it back and empty the bag.
+        yield (
+            "pet_stash",
+            ["--import-bn-world", "demo/pet_stash/test.sav"],
+            "_6as._6as._6at]",
+            "._6as._6ad.",
+        )
+    if minor >= 187:
+        # Continue on either side of an original staircase with the same lead.
+        yield "led_up", ["--import-bn-world", "demo/led_up/test.sav"], "]....h....", "h"
+        yield "led_down", ["--import-bn-world", "demo/led_down/test.sav"], "[h", "h"
+    if minor >= 188:
+        # Keep the exact loose suit selected and remove an original suit separately.
+        yield (
+            "pet_armor",
+            ["--import-bn-world", "demo/pet_armor/test.sav"],
+            "_6i]",
+            "._6i.",
+        )
+        yield (
+            "pet_armored",
+            ["--import-bn-world", "demo/pet_armored/test.sav"],
+            "_6i",
+            "._6i.",
+        )
+    if minor >= 189:
+        # Preserve the selected serving and each answer to a pending second helping.
+        yield (
+            "pet_meal",
+            ["--import-bn-world", "demo/pet_meal/test.sav"],
+            "_6w[",
+            "._6w",
+        )
+        yield (
+            "pet_refill",
+            ["--import-bn-world", "demo/pet_fed/test.sav"],
+            "_6w].",
+            "._6w",
+        )
+        yield (
+            "pet_decline",
+            ["--import-bn-world", "demo/pet_fed/test.sav"],
+            "_6w].",
+            "n_6w",
+        )
+    if minor >= 190:
+        # Keep a locally paused game and both forms of imported play on the same clock.
+        yield (
+            "pet_play",
+            ["--import-bn-world", "demo/pet_play/test.sav"],
+            "_6yx_6y",
+            "._6y",
+        )
+        yield (
+            "pet_playing",
+            ["--import-bn-world", "demo/pet_playing/test.sav"],
+            "_6y",
+            "._6y",
+        )
+        yield (
+            "pet_paused",
+            ["--import-bn-world", "demo/pet_paused/test.sav"],
+            "_6y",
+            "._6y",
+        )
+    if minor >= 191:
+        # A persisted lesson must retain its timer, owner and unconsumed meal.
+        yield (
+            "pet_train",
+            ["--import-bn-world", "demo/pet_train/test.sav"],
+            "_6+x_6+",
+            "._6+",
+        )
+        yield (
+            "pet_lesson",
+            ["--import-bn-world", "demo/pet_lesson/test.sav"],
+            "_6+",
+            "._6+",
+        )
+        yield (
+            "pet_bonded",
+            ["--import-bn-world", "demo/pet_bonded/test.sav"],
+            "_6+",
+            "._6+",
+        )
+    if minor >= 192:
+        # Preserve a refusal, a trained approach and the next fall roll.
+        yield (
+            "mount_refusal",
+            ["--import-bn-world", "demo/mount_refusal/test.sav"],
+            "l",
+            "h",
+        )
+        yield (
+            "mount_trained",
+            ["--import-bn-world", "demo/mount_trained/test.sav"],
+            "l",
+            "h",
+        )
+        yield (
+            "mount_spooked",
+            ["--import-bn-world", "demo/mount_spooked/test.sav"],
+            ".....",
+            ".",
+        )
+    if minor >= 193:
+        yield (
+            "mount_aligned",
+            ["--import-bn-world", "demo/mount_aligned/test.sav"],
+            "",
+            "]",
+        )
+        # Resume mounted above the original floor or after refusing a blocked landing.
+        yield (
+            "mount_stairs",
+            ["--import-bn-world", "demo/mount_stairs/test.sav"],
+            "]",
+            "[",
+        )
+        yield (
+            "mount_ladder",
+            ["--import-bn-world", "demo/mount_ladder/test.sav"],
+            "]",
+            "[",
+        )
+        yield (
+            "mount_push",
+            ["--import-bn-world", "demo/mount_push/test.sav"],
+            "]n",
+            "]y",
+        )
+        yield (
+            "mount_horse_block",
+            ["--import-bn-world", "demo/mount_horse_block/test.sav"],
+            "m",
+            "m",
+        )
+        yield (
+            "mount_dog_block",
+            ["--import-bn-world", "demo/mount_dog_block/test.sav"],
+            "m",
+            "m",
+        )
+    if minor >= 194:
+        # Resume in the middle of a number or with a rejected rope in the selection.
+        yield (
+            "pet_multi",
+            ["--import-bn-world", "demo/pet_multi/test.sav"],
+            "_6am2]1",
+            "2]x.",
+        )
+        yield (
+            "pet_limited",
+            ["--import-bn-world", "demo/pet_limited/test.sav"],
+            "_6am2]x",
+            ".",
+        )
+    if minor >= 195:
+        # Keep the original transfer queue and the old rider's full dodge rating.
+        yield (
+            "pet_pending",
+            ["--import-bn-world", "demo/pet_pending/test.sav"],
+            "_x_",
+            ".",
+        )
+        yield "pet_cancel", ["--import-bn-world", "demo/pet_cancel/test.sav"], "_", "n"
+        yield "pet_spill", ["--import-bn-world", "demo/pet_spill/test.sav"], "_x_", "y"
+        yield (
+            "mount_guard",
+            ["--import-bn-world", "demo/mount_guard/test.sav"],
+            "_",
+            "_.?",
+        )
+    if minor >= 196:
+        # Keep a rider's combat history and an older companion menu without push.
+        yield (
+            "mount_strike",
+            ["--import-bn-world", "demo/mount_strike/test.sav"],
+            "l?",
+            "?l",
+        )
+        yield (
+            "foot_guard",
+            ["--import-bn-world", "demo/foot_guard/test.sav"],
+            ".?",
+            "?_",
+        )
+        yield (
+            "push_dog",
+            ["--import-bn-world", "demo/push_dog/test.sav"],
+            "_6",
+            "nOrbit.",
+        )
+    if minor >= 39:
+        yield (
+            "pyro_practice",
+            ["--campaign", "--magical-nights", "--shelter-item", "pyro"],
+            "w0m3.0m3",
+            ".0sl",
+        )
+    if minor >= 38:
+        yield (
+            "book_aim",
+            ["--campaign", "--magical-nights"],
+            "w0m.saeddvag>0s;",
+            ".0s;.0s;.",
+        )
+
+
+def keys(name):
+    """Read the exact route shipped with the guide, independent of the working directory."""
+    return (
+        (GENERATOR.parent.parent / "docs" / f"{name}.keys").read_text().rstrip("\r\n")
+    )
+
+
+def compare(label, old, new):
+    if new != old:
+        changed = sorted(
+            key
+            for key in old.keys() | new.keys()
+            if key not in old or key not in new or old[key] != new[key]
+        )
+        raise RuntimeError(f"{label} changed report fields {changed}")
+
+
+def mount_cables(world):
+    """Connect the generated bikes at their pivots, as in a native BN save."""
+    (path,) = world.rglob("*.map")
+    (chunk,) = json.loads(path.read_bytes())
+    x, y, z = chunk["coordinates"]
+    north, south = chunk["vehicles"]
+    for bike, other in [(north, south), (south, north)]:
+        target = [12 * x + other["posx"], 12 * y + other["posy"], z]
+        clip = dict(
+            id="jumper_cable",
+            base=dict(typeid="jumper_cable", charges=3, active=True),
+            mount_dx=0,
+            mount_dy=0,
+        )
+        for end in ("first", "second"):
+            for axis, value in zip("xyz", target):
+                clip[f"target_{end}_{axis}"] = value
+        bike["parts"].append(clip)
+    path.write_text(json.dumps([chunk]), encoding="utf-8")
+
+
+def verify(folder, data, old, new, case, options, first, second):
+    def replay(app, args, keys, save=None):
+        command = [app, "--data-dir", data, *args, "--replay", keys]
+        if save:
+            command.extend(["--save", save])
+        result = subprocess.run(
+            command,
+            cwd=folder,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=180,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"{case} failed for {app.name} and {keys!r}: {result.stderr.decode(errors='replace')}"
+            )
+        return json.loads(result.stdout)
+
+    source = folder / "source.json"
+    migrated = folder / "upgraded.json"
+    final = folder / "finished.json"
+    if "--import-bn-world" in options or "--import-bn" in options:
+        subprocess.run(
+            [sys.executable, GENERATOR, "demo"],
+            cwd=folder,
+            check=True,
+            stdout=subprocess.PIPE,
+        )
+    if case == "mounted_cables":
+        mount_cables(folder / "demo" / "cables")
+    opening = replay(old, [*options, "--seed", "42"], first, source)
+    original = source.read_bytes()
+    if (folder / "demo").exists():
+        shutil.rmtree(folder / "demo")
+    expected = replay(old, ["--load", source], second)
+    compare(case + " on import", opening, replay(new, ["--load", source], "", migrated))
+    # Continuing straight from the old format and upgrading first must agree.
+    compare(
+        case + " after upgrade",
+        expected,
+        replay(new, ["--load", migrated], second, final),
+    )
+    direct = folder / "direct.json"
+    compare(
+        case + " on direct load",
+        expected,
+        replay(new, ["--load", source], second, direct),
+    )
+    if original != source.read_bytes():
+        raise RuntimeError(f"{case} modified the old checkpoint")
+    if final.read_bytes() != direct.read_bytes():
+        raise RuntimeError(f"{case} took a different path after the extra save")
+    compare(case + " after restart", expected, replay(new, ["--load", final], ""))
+    print(f"Verified {case}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "previous", type=Path, help="trusted binary from a previous release"
+    )
+    parser.add_argument("current", type=Path, help="new CRT binary")
+    parser.add_argument("--data-dir", type=Path, default=Path("data/json"))
+    parser.add_argument(
+        "--case", action="append", help="limit to a named example, repeatable"
+    )
+    args = parser.parse_args()
+    old, new, data = (
+        path.resolve(strict=True)
+        for path in (args.previous, args.current, args.data_dir)
+    )
+    before, after = version(old), version(new)
+    if before < 81 or before >= after:
+        parser.error("choose a previous release from 0.81.0 onwards and a newer client")
+    cases = list(examples(before))
+    unknown = set(args.case or []) - {case[0] for case in cases}
+    if unknown:
+        parser.error(f"unsupported examples for 0.{before}.0: {sorted(unknown)}")
+    print(f"Checking 0.{before}.0 to 0.{after}.0", flush=True)
+    selected = [case for case in cases if not args.case or case[0] in args.case]
+    if not selected or len({case[0] for case in selected}) != len(selected):
+        parser.error("expected at least one uniquely named upgrade example")
+    for case in selected:
+        with TemporaryDirectory() as tmp:
+            verify(Path(tmp), data, old, new, *case)
+    print(
+        f"Verified {len(selected)} checkpoint upgrades from 0.{before}.0 to 0.{after}.0."
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1755 @@
+#!/usr/bin/env python3
+"""Check the real terminal client in English and Korean on Linux.
+
+Build with cargo build --release --locked --bin crt, then run
+python3 crates/scripts/terminal-smoke.py from the checkout. All worlds,
+checkpoints and settings stay in a temporary directory.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import runpy
+import select
+import struct
+import subprocess
+import termios
+import time
+import unicodedata
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+UP, DOWN, F1 = "\x1b[A", "\x1b[B", "\x1bOP"
+CLEAR = b"\x1b[2J"
+
+
+def truck(demo, folder):
+    """Pack a mask, two medicines and enough power to block one unpleasant dose."""
+    demo["food_truck"](folder)
+    source = folder / "test.sav"
+    header, body = source.read_text().split("\n", 1)
+    save = json.loads(body)
+    save["player"].update(
+        inv=[
+            demo["item"]("antifungal", charges=5),
+            demo["item"]("fungicide", charges=400),
+            demo["item"]("mask_gas", charges=5),
+        ],
+        my_bionics=[
+            {"id": "bio_power_storage"},
+            {"id": "bio_taste_blocker", "powered": True},
+        ],
+        power_level="15001 J",
+        max_power_level="100 kJ",
+    )
+    source.write_text(header + "\n" + json.dumps(save) + "\n")
+
+
+def frame(fd, key, footer, cols, rows):
+    """Wait for a new clear and its footer, even if reads split an escape or Hangul."""
+    if key:
+        os.write(fd, key.encode())
+    deadline = time.monotonic() + (10 if key else 120)
+    raw = bytearray()
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            break
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        raw.extend(data)
+        _, clear, page = raw.rpartition(CLEAR)
+        if clear and footer.encode() in page:
+            text = re.sub(rb"\x1b\[[0-9;]*m", b"", page).decode().replace("\r", "")
+            lines = text.split("\n")
+            # These screens contain ASCII, precomposed Hangul and single-cell symbols.
+            widths = [
+                sum(1 + (unicodedata.east_asian_width(c) in "WF") for c in line)
+                for line in lines
+            ]
+            if len(lines) > rows or max(widths) > cols:
+                raise RuntimeError(f"{cols}x{rows} overflow after {key!r}\n{text}")
+            return text
+    raise RuntimeError(
+        f"missing {footer!r} after {key!r}\n{raw.decode(errors='replace')}"
+    )
+
+
+def prepare_mask(press, tr):
+    """A packed mask can be prepared once. Its filter still needs to be worn."""
+    prepare = tr("필터 준비", "Prepare filter")
+    press(";", tr("소지품", "CARRIED"))
+    before = press(
+        "4", "> #4", "mask_gas", "5/100", tr("A 필터 준비", "A prepare filter")
+    )
+    if press("\x1b[D") != before:
+        raise RuntimeError("left arrow prepared a gas mask")
+    press(F1, "A    " + prepare, menu=True)
+    press(F1)
+    press("A", tr("마스크를 착용하세요.", "Wear the mask for protection."))
+    press(";")
+    active = press(
+        "4",
+        "5/100",
+        tr("착용 시 작동", "Wear to use"),
+        tr("흡수 0/100", "Absorbed 0/100"),
+    )
+    if press("a") != active or prepare in press(F1, menu=True):
+        raise RuntimeError("the prepared filter still offers activation")
+    press(F1)
+    press("\x1b")
+
+
+def drive_truck(press, tr, save, before):
+    """Keep navigation free and commit only the dose and mask preparation."""
+    drive = press("$", "food_truck", tr("J 냉장·냉동", "J coolers"), "0/45 W")
+    for key in [UP, DOWN]:
+        if press(key) != drive:
+            raise RuntimeError(f"drive controls changed after {key!r}")
+    coolers = press("j", "> 1   #3", tr("J/K 선택", "J/K select"))
+    press(DOWN, "> 2   #5", "minifreezer")
+    if press(UP) != coolers:
+        raise RuntimeError("up did not return to the first cooler")
+    press(F1, tr("행동 선택", "CHOOSE AN ACTION"), "1/2", menu=True)
+    press(DOWN, "2/2", ">   G", menu=True)
+    if press("\r") != drive:
+        raise RuntimeError("Enter did not return to the drive controls")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing the parked truck changed the checkpoint")
+
+    morale = tr("사기 →", "Morale →")
+    power = tr("미각 장치 -15000 J", "Taste CBM -15000 J")
+    press(";", tr("소지품", "CARRIED"))
+    if morale in press(DOWN, "> #2", "antifungal", "×5"):
+        raise RuntimeError("antifungal inherited the fungicide forecast")
+    press(
+        DOWN,
+        "> #3",
+        "fungicide",
+        "×400",
+        power,
+        f"{morale} +0",
+        tr("각성 -7", "Stim -7"),
+    )
+    press("!")
+    dose = save()
+    press(";")
+    if power in press("3", "×399", f"{morale} -15"):
+        raise RuntimeError("a second dose should have insufficient power")
+    # Quit saves the current mode, so close the inventory before comparing.
+    press("\x1b")
+    if save() != dose:
+        raise RuntimeError("inspecting the next dose changed the checkpoint")
+    prepare_mask(press, tr)
+
+
+def report_hunt(press, tr, save, before):
+    """Cancel without spending a turn, then confirm and read the exposed lie."""
+    press('"')
+    inquiry = press("m", "99/100", tr("! 허위 보고", "! lie"))
+    press(F1, tr("!    허위 보고 검토", "!    Review false report"), menu=True)
+    press(F1)
+    preview = press(
+        "!",
+        tr("성공 확률 50%", "Chance of success 50%"),
+        tr("신뢰 -5  평가 -1  분노 +5", "Trust -5  Value -1  Anger +5"),
+        tr("M 취소", "M cancel"),
+    )
+    if press("m") != inquiry:
+        raise RuntimeError("cancel did not restore the inquiry")
+    press('"')
+    if save() != before:
+        raise RuntimeError("a cancelled claim changed the checkpoint")
+    press('"')
+    if press("!") != preview:
+        raise RuntimeError("reopening the claim changed the offer")
+    exposed = tr("허위 보고 발각", "Lie exposed")
+    press("\r", exposed, tr("화술 연습 +7", "Speech practice +7"))
+    press('"')
+    press("l", exposed, "I don't think that was quite a hundred")
+    record = press("m", tr("의뢰 종료", "Assignment closed"), "99/100")
+    if press("!") != record:
+        raise RuntimeError("an exposed claim could be repeated")
+    press("l", exposed, tr("N 다음 의뢰", "N next mission"))
+    # This save has no cabin for the recruit. Keep the offer readable.
+    offer = press("n", "Recruit Tracker", tr("목표 지점이 없어", "Target missing"))
+    if press("a") != offer or tr("A    수락", "A    Accept") in press(F1, menu=True):
+        raise RuntimeError("a mission with no target could be accepted")
+    press(F1)
+    press("n", "99/100")
+    press("l", exposed)
+
+
+def recruit_tracker(press, tr, save, before):
+    """Show the cabin only between acceptance and the recruit joining."""
+
+    def unmarked(screen):
+        if any(label in screen for label in ("*cabin", "OMT", "tracker_gunslinger")):
+            raise RuntimeError(f"unexpected tracker location or template\n{screen}")
+
+    unmarked(press("m"))
+    press("m")
+    press('"')
+    unmarked(press("m", tr("추적자 영입", "Recruit tracker")))
+    press('"')
+    if save() != before:
+        raise RuntimeError("inspecting the recruit offer changed the checkpoint")
+    press('"')
+    unmarked(press("a"))
+    press(".")
+    badge = tr("배지 의뢰 수락", "Accept badge job")
+    press("m", "@*cabin", "OMT (100,100) Z+0", badge)
+    press("m")
+    press('"')
+    press("]", "2/2")
+    press("a", "Find Deputy Badge")
+    press(".")
+    ready = tr("추적자 합류 · 보고 가능", "Tracker recruited · Report ready")
+    unmarked(press("m", ready))
+    press("m")
+    press('"')
+    unmarked(press("m", ready))
+
+
+def marked_animals(demo, folder):
+    """One giver has three independent hunts and two live rescue assignments."""
+    kinds = [
+        "KILL_HORDE_MASTER",
+        "ISHERWOOD_JESSE_1",
+        "ISHERWOOD_CLAIRE_3",
+        "RESCUE_DOG",
+        "KILL_ZOMBIE_MOM",
+    ]
+    jobs = [
+        dict(
+            uid=uid,
+            type_id="MISSION_" + kind,
+            npc_id=2,
+            player_id=1,
+            status="in_progress",
+            deadline=0,
+            target=[{8: 101, 11: 102}.get(uid, 100), 100, 0],
+        )
+        for uid, kind in enumerate(kinds, 7)
+    ]
+    active = [job["uid"] for job in jobs]
+    actors = [
+        dict(typeid="mon_" + kind, pos_abs=[x, 2400, 0], mission_id=uid, hp=1, speed=1)
+        for kind, x, uid in [
+            ("zombie_master", 2409, 7),
+            ("wolf", 2405, 8),
+            ("wolf", 2407, 8),
+            ("cat", 2408, 9),
+            ("dog", 2410, 10),
+            ("zombie_hunter", 2411, 11),
+        ]
+    ]
+    actors[0]["unique_name"] = "Demonic Soul"
+    actors[-1]["unique_name"] = "Tom"
+    actors[-2]["friendly"] = -1
+    demo["character"](
+        folder / "test.sav",
+        (2404, 2400, 0),
+        monsters=actors,
+        turn=43200,
+        active_mission=7,
+        active_missions=active,
+        worn=[demo["item"]("backpack")],
+        inv=[demo["item"]("dog_whistle_wood")],
+        str_max=12,
+        dex_max=12,
+        skills={"melee": 6, "unarmed": 6},
+    )
+    demo["write"](
+        folder / "master.gsav", dict(next_mission_id=12, active_missions=jobs)
+    )
+    demo["neighbor"](folder, 2404, "NC_DOCTOR", missions_assigned=active)
+    region = folder / "o.0.0"
+    header, body = region.read_text().split("\n", 1)
+    data = json.loads(body)
+    tile = 100 * 180 + 100
+    data["layers"][10] = [
+        ["field", tile],
+        ["forest", 1],
+        ["forest_thick", 1],
+        ["house_01_north", 1],
+        ["field", 180 * 180 - tile - 3],
+    ]
+    region.write_text(header + "\n" + json.dumps(data) + "\n")
+    for x in [200, 202, 204]:
+        demo["submap"](folder, x=x)
+
+
+def blow_whistle(press, tr, *, dogs):
+    """Both a wooden whistle and a quest whistle occupy the second item slot."""
+    press(";")
+    chosen = press("2", "dog_whistle", tr("A 개 호루라기 불기", "A blow dog whistle"))
+    if press("\x1b[D") != chosen:
+        raise RuntimeError("the left arrow activated a dog whistle")
+    press(F1, tr("개 호루라기 불기", "Blow dog whistle"), menu=True)
+    press(F1)
+    answer = (
+        tr(f"호루라기에 반응한 개 {dogs}", f"Dogs responding to whistle {dogs}")
+        if dogs
+        else tr("호루라기에 반응한 개가 없습니다.", "No dogs responded to the whistle.")
+    )
+    press("A", answer)
+
+
+def hunt_wolf(press, tr, save, before):
+    """Cycle real slots, kill one marked wolf, then recheck the other hunt."""
+    horde = tr("Demonic Soul 처치 0/1", "Kill Demonic Soul 0/1")
+    wolves = tr("지정 늑대 처치 0/1", "Kill marked wolf 0/1")
+    press("m", "@*forest", "@ OMT (100,100)", horde)
+    press("m")
+    press('"')
+    press("m", horde, "OMT (100,100)")
+    press("n", wolves, "OMT (101,100)")
+    for label in [
+        tr("고양이와 같은 구역", "Cat in this area"),
+        tr("개와 같은 구역", "Dog in this area"),
+    ]:
+        if "OMT" in press("n", label, tr("보고 가능", "Report ready")):
+            raise RuntimeError("an animal already present still had a search marker")
+    press("n", tr("Tom 처치 0/1", "Kill Tom 0/1"), "OMT (102,100)")
+    press('"')
+    if save() != before:
+        raise RuntimeError("viewing assigned targets changed the checkpoint")
+    blow_whistle(press, tr, dogs=1)
+    press("d")
+    press('"')
+    press("m", horde)
+    ready = tr("늑대 처치 · 보고 가능", "Wolf killed · Report ready")
+    if "OMT" in press("n", ready):
+        raise RuntimeError("the completed wolf hunt kept its location")
+
+
+def accept_dog(press, tr, save, before):
+    """The lost dog's house is private until the whistle has been issued."""
+    press('"')
+    gift = tr("개 호루라기 지급", "Receive a dog whistle")
+    if "OMT" in press("m", gift) or "OMT" in press("a", gift):
+        raise RuntimeError("the house appeared before acceptance")
+    press('"')
+    if save() != before:
+        raise RuntimeError("inspecting the lost dog offer changed the checkpoint")
+    press('"')
+    press("a", gift)
+    press(".")
+    blow_whistle(press, tr, dogs=0)
+    house = tr("주택 OMT (116,100) Z+0", "House OMT (116,100) Z+0")
+    dog = tr("잃어버린 개 찾기", "Find the lost dog")
+    press("m", house, dog)
+    press("m")
+    press('"')
+    press("m", house, dog)
+
+
+def stair_warning(press, tr, *, up, count):
+    """The map gives the count. F1 may list stairs on its second page."""
+    direction = (
+        tr("] 위층으로", "] upstairs") if up else tr("[ 아래층으로", "[ downstairs")
+    )
+    warning = tr(f"이 층에 남는 동물 {count}", f"Animals staying on this floor {count}")
+    press("m", direction, warning)
+    press("m")
+    action = (
+        tr("위층 · 동물은 남음", "Ascend · animals stay")
+        if up
+        else tr("아래층 · 동물은 남음", "Descend · animals stay")
+    )
+    if action not in press(F1, menu=True):
+        press("\x1b[C", action, menu=True)
+    press(F1)
+
+
+def whistle_upstairs(press, tr, save, before):
+    """Both dogs stay near the giver and can hear us from upstairs."""
+    stair_warning(press, tr, up=True, count=2)
+    if save() != before:
+        raise RuntimeError("inspecting the stair warning changed the checkpoint")
+    press("]")
+    upstairs = press("m", tr("[ 아래층으로", "[ downstairs"))
+    if tr("이 층에 남는 동물", "Animals staying") in upstairs:
+        raise RuntimeError("the upstairs map counted dogs on another floor")
+    press("m")
+    blow_whistle(press, tr, dogs=2)
+    for _ in range(4):
+        press(".")
+    press("[")
+    press(
+        "m", tr("개와 같은 구역", "Dog in this area"), tr("보고 가능", "Report ready")
+    )
+    press("m")
+    press('"')
+    press("u")
+    press(".")
+
+
+def clear_landing(press, tr, save, before):
+    """A friendly dog vacates the destination, then stays on that floor."""
+    press("]")
+    stair_warning(press, tr, up=False, count=1)
+    blow_whistle(press, tr, dogs=1)
+    press("[")
+    press("]")
+
+
+def train_dog(press, tr, save, before):
+    """Inspect the cost, leave without spending a meal, then pause after ten seconds."""
+    press("_")
+    selected = press("6", "Cedar", tr("+ 훈련", "+ Train"), tr("Y 놀아주기", "Y Play"))
+    press(
+        "+",
+        tr("동물 훈련", "PET TRAINING"),
+        tr("생존 10/3", "Survival 10/3"),
+        "3600.00s",
+    )
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1)
+    if press("n") != selected:
+        raise RuntimeError("leaving training changed the selected pet")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("the preview started pet training")
+    press("_")
+    press("6")
+    press("+")
+    press("x", tr("훈련 중단", "Training paused"), "10.00s", "359000")
+    press("_")
+    press("6", tr("+ 훈련 계속", "+ Resume training"))
+    press(
+        "+",
+        tr("남은 행동력 359000", "Moves left 359000"),
+        tr("동물 대기 시간 3590s", "Pet wait time 3590s"),
+        "3590.00s",
+    )
+
+
+def finish_training(press, tr, save, before):
+    """The last second increases the health limit without healing the dog."""
+    press("_")
+    press("6", "Cedar", tr("+ 훈련 계속", "+ Resume training"))
+    press("+", "HP 30/30", tr("남은 행동력 100", "Moves left 100"), "1.00s")
+    press("\r", tr("훈련 성공", "Training succeeded"), tr("최대 HP 36", "Max HP 36"))
+    press("_")
+    press("6")
+    press("+", "HP 30/36", tr("먼저 먹이를 주세요.", "Feed your pet first."))
+
+
+def finish_bonded_training(press, tr, save, before):
+    """A bonded owner with skill five can reach level three with the same dog."""
+    press("_")
+    press("6", "Cedar", tr("+ 훈련 계속", "+ Resume training"))
+    press(
+        "+", "HP 30/43", tr("유대 보너스", "Bond bonus"), tr("생존 5/3", "Survival 5/3")
+    )
+    press("Y", tr("훈련 성공", "Training succeeded"), tr("최대 HP 51", "Max HP 51"))
+    press("_")
+    press("6")
+    capped = press(
+        "+", "HP 30/51", tr("최고 단계에 도달했습니다.", "Maximum level reached.")
+    )
+    if press("x") != capped:
+        raise RuntimeError("the dog started another lesson at the maximum level")
+
+
+def bypass_upstairs(press, tr, save, before):
+    """A matching stair signals the threat and goes through on a single key."""
+    press("m", tr("] 적 옆으로 상승", "] Ride up past enemy"))
+    press("m")
+    if save() != before:
+        raise RuntimeError("previewing the aligned stair changed the save")
+    press("]")
+
+
+def push_upstairs(press, tr, save, before):
+    """The prompt and a refusal cost nothing. Only explicit consent moves the rider."""
+    hint = tr("] 적 통과 확인", "] Check landing")
+    press("m", hint)
+    press("m")
+    for cancel in ("n", "\x1b"):
+        press(
+            "]",
+            tr("착지점에 적이 있습니다.", "Hostile on the landing."),
+            "mon_zombie",
+            tr("14 행동력", "14 moves"),
+        )
+        if save() != before:
+            raise RuntimeError("a pending stair prompt was saved as consent")
+        press(cancel)
+        if save() != before:
+            raise RuntimeError("declining the crossing changed the checkpoint")
+    press("]", tr("Y 밀고 지나가기", "Y push past"))
+    press("y")
+
+
+def ride_upstairs(press, tr, save, before):
+    """The map and mobility panel show opposite keys on each landing."""
+    press("m", tr("] 기승 상승", "] Ride up"))
+    press("m")
+    press("_", "Pip", tr("] 기승 상승", "] Ride up"))
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("examining the passage moved the mount")
+    press("]")
+    press("_", "Pip", tr("[ 기승 하강", "[ Ride down"))
+    press("\x1b")
+    press("[")
+    press("m", tr("] 기승 상승", "] Ride up"))
+    press("m")
+
+
+def blocked_ride(press, tr, save, before, *, ladder):
+    """A blocked key must not separate the rider and mount or enter the replay."""
+    hint = (
+        tr("사다리 앞에서 내리기", "Dismount for ladder")
+        if ladder
+        else tr("계단 앞에서 내리기", "Dismount for stairs")
+    )
+    press("m", hint)
+    press("m")
+    press("]")
+    press("_", "Pip", hint, tr("D 내리기", "D dismount"))
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("a blocked mounted crossing changed the checkpoint")
+
+
+def mounted_fight(press, tr, save, before, *, name):
+    """Read the live dodge penalty and inspect the resulting melee roll."""
+    panel = press("_")
+    penalty = tr("기승 회피 −4", "Mounted dodge −4")
+    if (penalty in panel) != (name != "foot_guard"):
+        raise RuntimeError(f"{name} displayed the wrong dodge penalty")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("reading the mounted penalty consumed an action")
+    strike = name == "mount_strike"
+    press("l" if strike else ".")
+    roll = {"mount_strike": 0, "mount_guard": 20, "foot_guard": 40}[name]
+    press("?", tr(f"회피 판정 {roll}", f"Dodge roll {roll}"))
+    press("?")
+
+
+def refused_ride(press, tr, save, before):
+    """The horse balks when approaching a hostile, keeping the same saddle."""
+    press(
+        "_",
+        "Willow",
+        tr("길들임 · 안장", "Tame · Saddled"),
+        "1.40%",
+        tr("적 접근 거부", "Will not approach"),
+        "6→",
+    )
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("examining the mount spent a turn or a fear roll")
+    press("l", tr("적에게 다가가기를 거부", "refuses to approach"), "0.07 s")
+
+
+def trained_ride(press, tr, save, before):
+    """The same direction is available after combat training."""
+    panel = press(
+        "_", "Willow", tr("전투 훈련 · 안장", "Combat trained · Saddled"), "0.00%"
+    )
+    if tr("적 접근 거부", "Will not approach") in panel:
+        raise RuntimeError("the trained horse still refuses to approach")
+    press("\x1b")
+    press("l", tr("탑승 중 · 전투 훈련", "Riding · Combat trained"))
+
+
+def spooked_ride(press, tr, save, before):
+    """A fall separates the rider from Willow after five uneventful waits."""
+    press("_", "Willow", tr("길들임 · 맨등", "Tame · Bareback"), "5.90%")
+    press("\x1b")
+    for _ in range(5):
+        press(".", tr("탑승 중", "Riding"))
+    press(".", tr("놀란 탈것에서 낙마", "Thrown by a spooked mount"), "HP")
+
+
+def play_with_dog(press, tr, save, before):
+    """Cancel without bonding, play for ten seconds, and then finish the game."""
+    press("_")
+    selected = press(
+        "6", "Cedar", tr("Y 놀아주기", "Y Play"), tr("W 먹이 선택", "W Choose food")
+    )
+    press(
+        "y",
+        tr("동물과 놀기", "PLAY WITH PET"),
+        "5000–12500",
+        tr("현재 놀이 사기 +0", "Current play morale +0"),
+    )
+    press(F1, tr("최대 10초", "Up to 10 s"), tr("돌아가기", "Back"), menu=True)
+    press(F1)
+    if press("n") != selected:
+        raise RuntimeError("declining play changed the selected pet")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("the preview started pet play")
+    press("_")
+    press("6")
+    press("y")
+    press("x", tr("놀이 중단", "Play paused"), "10.00s")
+    press("_")
+    press("6", tr("Y 놀이 계속", "Y Resume play"))
+    press(
+        "y",
+        tr("남은 행동력", "Moves left"),
+        tr("현재 놀이 사기 +0", "Current play morale +0"),
+    )
+    press("Y", tr("놀이 완료", "Play finished"), tr("놀이 사기 +", "Play morale +"))
+
+
+def resume_play(press, tr, save, before):
+    """Complete an imported activity with forty seconds of work left."""
+    press("_")
+    press("6", "Cedar", tr("Y 놀이 계속", "Y Resume play"))
+    press(
+        "y",
+        tr("남은 행동력 4000", "Moves left 4000"),
+        tr("동물 대기 시간 40s", "Pet wait time 40s"),
+        tr("예상 시간 40.00s", "Estimated time 40.00s"),
+    )
+    press("\r", tr("놀이 완료", "Play finished"), "40.00s")
+
+
+def choose_meal(press, tr, save, before):
+    """Browse a wrong diet and two matching portions, then feed only the last one."""
+    press("_")
+    selected = press("6", "Cedar", tr("W 먹이 선택", "W Choose food"))
+    press(
+        "w",
+        tr("동물 먹이", "PET FOOD"),
+        "#2 catfood",
+        tr("이 먹이는 거부합니다.", "This food will be refused."),
+    )
+    press("]", "#3 dogfood", tr("남은 분량 1", "Portions 1"))
+    press(F1, tr("먹이 건네기", "Offer food"), tr("다음 먹이", "Next food"), menu=True)
+    press(F1)
+    if press("\x1b") != selected:
+        raise RuntimeError("closing the food picker changed the animal selection")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing food changed the checkpoint")
+    press("_")
+    press("6")
+    press("w")
+    press("[", "#4 dogfood", tr("100 행동력", "100 moves"))
+    press("\r", tr("동물에게 먹이를 줬습니다.", "Animal fed."))
+    press("_")
+    press("6")
+    press("w", "23:59:59")
+    press("]", "#3 dogfood", "2/2")
+    press("w")
+    press("\x1b")
+
+
+def second_helping(press, tr, save, before):
+    """Decline the first offer, then confirm the same meal on a new turn."""
+    for answer, left in [("\x1b", "00:30:00"), (".", "00:29:59")]:
+        press("_")
+        press("6")
+        press("w", left)
+        press("]", "#3 dogfood")
+        press(
+            ".",
+            tr("이미 배가 부릅니다.", "Already well fed."),
+            tr("N / Esc 먹이 주지 않기", "N / Esc decline"),
+        )
+        press(
+            F1,
+            tr("그래도 먹이 주기", "Feed anyway"),
+            tr("먹이 주지 않기", "Decline"),
+            menu=True,
+        )
+        press(F1)
+        if answer == ".":
+            press(answer, tr("동물에게 먹이를 줬습니다.", "Animal fed."))
+        else:
+            press(answer, tr("먹이를 주지 않았습니다.", "Feeding declined."))
+
+
+def wrong_diet(press, tr, save, before):
+    """Trying to give a dog cat food takes time but leaves the item in the pack."""
+    press("_")
+    press("6")
+    press("w", "#2 catfood", tr("이 먹이는 거부합니다.", "This food will be refused."))
+    press(".", tr("동물이 먹이를 거부했습니다.", "Animal refused the food."))
+
+
+def fit_armor(press, tr, save, before):
+    """Switch suits, cancel once, then fit and remove the second one."""
+    leather = "leather_armor_small_quadruped"
+    press("_")
+    selected = press("6", "Cedar", tr("I 방어구", "I Armor"), tr("A 가방", "A Bag"))
+    press(
+        "i",
+        tr("동물 방어구", "PET ARMOR"),
+        "#2 kevlar_armor_small_quadruped",
+        "772/9000 g",
+    )
+    press("]", f"#3 {leather}", "+3000 g", tr("200 행동력", "200 moves"))
+    press(
+        F1,
+        tr("방어구 입히기", "Equip armor"),
+        tr("다음 방어구", "Next armor"),
+        menu=True,
+    )
+    press(F1)
+    if press("\x1b") != selected:
+        raise RuntimeError("cancel did not return to the same pet")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("choosing a suit spent a turn")
+    press("_")
+    press("6")
+    press("i")
+    press("[", leather)
+    press("\r", tr("동물에게 방어구를 입혔습니다.", "Pet armor equipped."))
+    press("_")
+    press("6")
+    press(
+        "i",
+        leather,
+        "3772/9000 g",
+        tr("타격 +8", "Bash +8"),
+        tr("관통 +6", "Stab +6"),
+        tr("동물 발밑", "pet's feet"),
+    )
+    press(
+        ".", tr("방어구를 동물 발밑에 놓았습니다.", "Armor placed at the pet's feet.")
+    )
+
+
+def refit_armor(press, tr, save, before):
+    """Remove the original equipment and then select it from the animal's tile."""
+    press("_")
+    press("6")
+    press("i", tr("원래 방어구", "Original armor"), tr("방어구 벗기기", "Remove armor"))
+    press("\r")
+    press("_")
+    press("6")
+    press("i", tr("바닥", "Ground"), "#2 leather_armor_small_quadruped")
+    press("\r", tr("동물에게 방어구를 입혔습니다.", "Pet armor equipped."))
+
+
+def heavy_armor(press, tr, save, before):
+    """A suit that would bring the load exactly to 9 kg fails for free."""
+    press("_")
+    press("6")
+    empty = press(
+        "i", "6000/9000 g", tr("맞는 방어구가 없습니다.", "No suitable armor.")
+    )
+    if press(".") != empty:
+        raise RuntimeError("an unavailable suit could be confirmed")
+    press("i")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("a rejected suit changed the checkpoint")
+
+
+def cross_with_lead(press, tr, save, before, *, up):
+    """The lead only crosses after the owner steps clear of the landing."""
+    stair = tr("] 위층으로", "] upstairs") if up else tr("[ 아래층으로", "[ downstairs")
+    press(
+        "m",
+        stair,
+        tr("이 층 동물 1", "Pets here 1"),
+        tr("계단을 벗어나면 따라올 수 있음", "Move away so led pets can follow"),
+    )
+    press("m")
+    action = (
+        tr("위층 · 목줄로 동행 가능", "Ascend · led pets may follow")
+        if up
+        else tr("아래층 · 목줄로 동행 가능", "Descend · led pets may follow")
+    )
+    if action not in press(F1, menu=True):
+        press("\x1b[C", action, menu=True)
+    press(F1)
+    if save() != before:
+        raise RuntimeError("looking at a possible stair crossing changed the pet")
+    press("]" if up else "[")
+    if tr("이 층 동물", "Pets here") in press("m"):
+        raise RuntimeError("the animal moved to the landing with the owner")
+    press("m")
+    if up:
+        for _ in range(4):
+            press(".")
+    press("h")
+    if up:
+        for _ in range(4):
+            press(".")
+    press("h")
+
+
+def release_before_climbing(press, tr, save, before):
+    """Let go without removing the rope, then check the original stair warning."""
+    press("_")
+    press("6", "Cedar", tr("E 이끌기 중단", "E Stop leading"))
+    press("e", tr("동물 이끌기를 중단했습니다.", "Stopped leading your pet."))
+    stair_warning(press, tr, up=True, count=1)
+    for key in "]hh....":
+        press(key)
+
+
+def finish_pet_stash(press, tr, save, before, *, name):
+    """Inspect the queue for free and confirm, cancel, or spill onto the ground."""
+    press(
+        "_",
+        tr("가방 보관 작업", "PET TRANSFER"),
+        tr("남은 행동력 331", "Moves left 331"),
+        "rock ×1",
+        "9mm ×7",
+        "rope_6 ×1",
+    )
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("closing the pending transfer changed the queue")
+    press("_")
+    if name == "pet_cancel":
+        press("n", tr("가방 보관 작업을 취소했습니다.", "Pet transfer cancelled."))
+        return
+    spill = name == "pet_spill"
+    press(
+        "x",
+        tr("보관 중", "In progress"),
+        tr("바닥 1", "Dropped 1") if spill else tr("가방 1", "Stored 1"),
+    )
+    press(
+        "_",
+        tr("남은 행동력 219", "Moves left 219"),
+        tr("행동력 잔액 -20", "Move balance -20"),
+    )
+    press(
+        "y",
+        tr("보관 완료", "Finished"),
+        tr("바닥 2", "Dropped 2") if spill else tr("가방 2", "Stored 2"),
+    )
+
+
+def stash_stacks(press, tr, save, before, *, limited):
+    """Confirm a partial stack and verify that skipped cargo costs nothing."""
+    for key in "_6":
+        press(key)
+    press("a", tr("M 여러 물품", "M Multi"))
+    press("m", tr("여러 물품 넣기", "STORE MULTIPLE"), "bandages", "0/3")
+    press("2", "2/3", tr("102 행동력", "102 moves"))
+    press("]")
+    if limited:
+        press(
+            "x",
+            tr("제외 1", "Skipped 1"),
+            "2806/3000 ml",
+            tr("102 행동력", "102 moves"),
+        )
+    else:
+        press("1", "1/50")
+        press("2", "12/50")
+        press("]")
+        press(" ", tr("넣을 묶음 3", "Stacks to store 3"), "366/3000 ml")
+    expected = 1 if limited else 3
+    skipped = 1 if limited else 0
+    press(
+        ".",
+        tr(f"가방에 넣은 묶음 {expected}", f"Stacks stored {expected}"),
+        tr(f"제외 {skipped}", f"Skipped {skipped}"),
+    )
+
+
+def stash_items(press, tr, save, before):
+    """Store two objects, take one, put it back and drop both without removing the bag."""
+
+    def bag(*labels):
+        press("_")
+        press("6", "Cedar", tr("A 가방", "A Bag"))
+        return press("a", "fanny", *labels)
+
+    empty = bag(tr("S 넣기", "S Store"))
+    press("s", "#2 rock", tr("112 행동력", "112 moves"))
+    press("]", "#3 rope_6", tr("118 행동력", "118 moves"))
+    if press("\x1b") != empty:
+        raise RuntimeError("cancel did not return to the original bag")
+    press("a")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing the storage selection changed the world")
+    bag()
+    press("s", "#2 rock")
+    press("\r", tr("동물 가방에 넣었습니다.", "Item stored in the pet bag."))
+    bag("250/3000 ml", "> #2 rock")
+    press("s", "#3 rope_6")
+    press(".")
+    bag("610/3000 ml", tr("T 꺼내기", "T Take"), tr("D 모두 내려놓기", "D Drop all"))
+    press(F1, tr("모두 내려놓기", "Drop all"), menu=True)
+    press(F1)
+    press("]", "> #3 rope_6")
+    press("t", "> #3 rope_6", tr("0 행동력", "0 moves"))
+    press("\r", tr("동물 가방에서 꺼냈습니다.", "Item taken from the pet bag."))
+    bag("250/3000 ml")
+    press("s", "#3 rope_6")
+    press("\r")
+    bag("610/3000 ml")
+    press(
+        "d",
+        tr("내용물만 발밑에 놓습니다.", "Drop the contents and keep the bag fitted."),
+        tr("200 행동력", "200 moves"),
+    )
+    press("\r", tr("내용물을 발밑에 놓았습니다.", "Contents placed at your feet."))
+
+
+def take_last_slot(press, tr, save, before):
+    """Wrap to the last native slot on a second page of identical items."""
+    press("_")
+    press("6")
+    if tr("S 넣기", "S Store") in press("a", "3000/3000 ml", "1/12"):
+        raise RuntimeError("a full pet bag offered another deposit")
+    press("t", tr("0 행동력", "0 moves"))
+    press("[", "12/12", "> rock")
+    press("\r")
+    press("_")
+    press("6")
+    press("a", "2750/3000 ml", "1/11", tr("S 넣기", "S Store"))
+
+
+def fit_pet_bag(press, tr, save, before):
+    """Cancel with the purse highlighted and then use the same item twice."""
+    press("_")
+    previous = press("6", "Cedar", tr("A 가방", "A Bag"))
+    press("a", "#1 backpack", tr("가방 달기", "Attach bag"))
+    press("]", "#2 fanny", "3000 ml")
+    press("]", "#3 purse")
+    press(F1, tr("다음", "Next"), tr("가방 달기", "Attach bag"), menu=True)
+    press(F1)
+    if press("\x1b") != previous:
+        raise RuntimeError("closing the bag did not return to the pet")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing three bags changed the checkpoint")
+    press("_")
+    press("6")
+    press("a")
+    press("[", "#3 purse", tr("200 행동력", "200 moves"))
+    press("\r", tr("가방을 달았습니다.", "Bag attached."))
+    press("_")
+    press("6", tr("묶임", "Tied"))
+    press("a", "#3   purse", tr("비어 있음", "Empty"), tr("가방 벗기기", "Remove bag"))
+    press(".", tr("가방을 발밑에 놓았습니다.", "Bag placed at your feet."))
+
+
+def remove_pet_bag(press, tr, save, before):
+    """Inspect the second original slot without changing the removal operation."""
+    press("_")
+    press("6", "Cedar", tr("A 가방", "A Bag"))
+    press("a", tr("원래 가방", "Original bag"), "fanny", "> rock", "/3000 ml")
+    press(
+        "]",
+        "> rope_6",
+        tr("400 행동력", "400 moves"),
+        tr("가방과 내용물을 발밑에 놓습니다.", "The bag and contents go to your feet."),
+    )
+    press("\r", tr("가방을 발밑에 놓았습니다.", "Bag placed at your feet."))
+
+
+def push_companion(press, tr, save, before, *, name):
+    """The live save key must not push the animal or change the selected direction."""
+    direction = "3" if name == "push_drone" else "6"
+    press("_")
+    press(direction, tr("> 밀어내기", "> Push away"), tr("P 저장", "P save"))
+    saved = save()
+    if json.loads(saved)["game"]["actions"] != json.loads(before)["game"]["actions"]:
+        raise RuntimeError("saving an open companion menu committed a push")
+    blocked = name in {"push_wall", "push_occupied"}
+    feedback = (
+        tr("밀었지만 움직이지 않았습니다.", "Pushed, but it stayed in place.")
+        if blocked
+        else tr("한 칸 밀어냈습니다.", "Pushed one tile away.")
+    )
+    press(">", feedback)
+
+
+def individual_orders(press, tr, save, before):
+    """Mixed-case shortcuts are a name. Escape must leave the same rope selected."""
+    rename = tr("N 이름 바꾸기", "N Rename")
+    engage = tr("O 전투 재개", "O Engage enemies")
+    ignore = tr("O 전투 중단", "O Ignore enemies")
+    press("_")
+    if ignore in press("6", "Cedar", rename):
+        raise RuntimeError("the pet dog cannot obey an individual combat order")
+    selected = press("]", "#3 rope_6_plastic")
+    press("n", "Cedar", "0/20")
+    for ch in "QRP":
+        press(ch)
+    if press("\x1b") != selected:
+        raise RuntimeError("cancel lost the direction, pet name or selected rope")
+    press("n")
+    if press("\r") != selected:
+        raise RuntimeError("an empty name changed the pet")
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("a cancelled name edit changed the checkpoint")
+    press("_")
+    press("6")
+    press("n")
+    for ch in "QR 온별":
+        press(ch)
+    press("\x7f", "QR 온", "5/20")
+    press("빛", "QR 온빛", "7/20")
+    press("\r", tr("이름을 바꿨습니다.", "Name changed."))
+    press("_")
+    press("6", "QR 온빛")
+    press(UP, rename)
+    press("n")
+    for ch in "Willow":
+        press(ch)
+    press(".")
+    press("_")
+    press("8", "Willow")
+    press("4", "Scout", ignore)
+    press(F1, tr("전투 중단", "Ignore enemies"), menu=True)
+    press(F1)
+    press("o", tr("전투 중단을 명령했습니다.", "Ordered to ignore enemies."))
+    press("_")
+    press("4", engage)
+    press("n")
+    for ch in "Quartz":
+        press(ch)
+    press("\r")
+    press("_")
+    press("2", "Echo", ignore)
+    press("4", "Quartz", engage)
+
+
+def resume_combat(press, tr, save, before):
+    """Cancel a permanent order loaded from a native save without a whistle."""
+    press("_")
+    press("4", "Scout", tr("O 전투 재개", "O Engage enemies"))
+    press("o", tr("전투 재개를 명령했습니다.", "Ordered to engage enemies."))
+
+
+def leash_round_trip(press, tr, save, before):
+    """Pick the second rope, cancel, then complete all six pet actions for free."""
+    attach = tr("J 목줄 달기", "J Attach leash")
+    cycle = tr("[ ] 줄 선택", "[ ] rope")
+    first, second = "#2 rope_6", "#3 rope_6_plastic"
+    press("_")
+    press("\x1b[C", "Juniper", first, attach, cycle)
+    press(F1, tr("다음 줄", "Next rope"), tr("목줄 달기", "Attach leash"), menu=True)
+    press(F1)
+    press("]", second)
+    if attach in press(DOWN):
+        raise RuntimeError("a friendly stray inherited the pet's rope menu")
+    press("6", first)
+    press("[", second)
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("browsing two ropes changed the checkpoint")
+    press("_")
+    press("6", first)
+    press("]", second)
+    press("J", tr("목줄을 달았습니다.", "Leash attached."))
+    press("_")
+    press("6", tr("목줄 착용 #3", "Leashed #3"), tr("K 묶기", "K Tie"))
+    press("k", tr("동물을 묶었습니다.", "Pet tied."))
+    press("_")
+    press("6", tr("묶임 #3", "Tied #3"), tr("K 풀어주기", "K Untie"))
+    if tr("목줄 벗기기", "Remove leash") in press(F1, menu=True):
+        raise RuntimeError("a tied dog offered to remove its leash")
+    press(F1)
+    press("j", tr("현재 위치와 자세", "Cannot do that"))
+    press("k", tr("동물을 풀어줬습니다.", "Pet untied."))
+    press("_")
+    press("6", tr("E 이끌기", "E Lead"))
+    press("e", tr("동물을 이끕니다.", "Leading your pet."))
+    press("_")
+    press("6", tr("E 이끌기 중단", "E Stop leading"))
+    press("e", tr("동물 이끌기를 중단했습니다.", "Stopped leading your pet."))
+    press("_")
+    press("6", tr("J 목줄 벗기기", "J Remove leash"))
+    press("j", tr("목줄을 벗겼습니다.", "Leash removed."))
+
+
+def existing_leash(press, tr, save, before):
+    """Leading unties the original tether. Reuse that same rope on the same dog."""
+    press("_")
+    press("7", "Rye", tr("묶임 · 원래 목줄", "Tied · Original leash"))
+    press("e", tr("동물을 이끕니다.", "Leading your pet."))
+    press("_")
+    press("7", tr("이끄는 중 · 원래 목줄", "Leading · Original leash"))
+    press("e")
+    press("_")
+    press("7", tr("목줄 착용 · 원래 목줄", "Leashed · Original leash"))
+    press("j")
+    press("_")
+    press("7", "#2 rope_6", tr("J 목줄 달기", "J Attach leash"))
+    press("j")
+    press("_")
+    press("7", tr("목줄 착용 #2", "Leashed #2"))
+    press("k")
+
+
+def no_leash(press, tr, save, before):
+    """A piece of string is not a tether. Failed commands must not change the save."""
+    press("_")
+    press("6", "Juniper", tr("목줄로 쓸 줄이 없습니다.", "No suitable rope."))
+    if tr("목줄 달기", "Attach leash") in press(F1, menu=True):
+        raise RuntimeError("an unsuitable string appeared in the leash menu")
+    press(F1)
+    press("j", tr("현재 위치와 자세", "Cannot do that"))
+    press("_")
+    if save() != before:
+        raise RuntimeError("trying to use ordinary string changed the checkpoint")
+
+
+# A 16-tile road has three saved crossings. Wait at the far house
+# until the dog has walked up to the survivor, then retrace the route.
+TO_DOG = "d" * 387 + "." * 10
+WITH_DOG = "a" * 387
+
+
+def lead_dog(press, tr, save, before):
+    """Return with the same dog without blowing a whistle or moving the keeper."""
+    press('"')
+    press("a")
+    press(".")
+    for key in TO_DOG:
+        press(key)
+    escort = tr("개를 의뢰인에게 데려가기", "Lead the dog back to the giver")
+    ready = tr("보고 가능", "Report ready")
+    away = press("m", escort)
+    if "OMT" in away or ready in away:
+        raise RuntimeError(
+            "the escort still points at the house or offers a remote report"
+        )
+    press("m")
+    for key in WITH_DOG:
+        press(key)
+    home = press("m", tr("개와 같은 구역", "Dog in this area"), ready)
+    if "OMT" in home or escort in home:
+        raise RuntimeError("the escort did not finish at the keeper's home")
+    press("m")
+    press('"')
+    press("m", ready)
+    press("c")
+    press(".")
+
+
+# Walk to the actual cabin spawn and return across the same saved boundaries.
+TO_CABIN = "d" * 273
+TO_CAT = "s" * 10
+FROM_CABIN = "w" * 10 + "a" * 273
+
+
+def accept_cat(press, tr, save, before):
+    """New jobs issue a cage before the first trip to the cabin."""
+    press('"')
+    press("a", tr("수락 시 닭장 지급", "Receive a cage on acceptance"))
+    press(".")
+    rescue_cat(press, tr, save, before, escapes=True)
+
+
+def rescue_cat(press, tr, save, before, *, escapes=False):
+    """Cancel a capture, then carry the cat back and release it by the giver."""
+    for key in TO_CABIN:
+        press(key)
+    away = press(
+        "m", tr("닭장을 들고 지정 고양이에게 접근", "Approach a marked cat with a cage")
+    )
+    if "OMT" in away or tr("보고 가능", "Report ready") in away:
+        raise RuntimeError(
+            "the nearby cat still points at the cabin or offers a remote report"
+        )
+    press("m")
+    for key in TO_CAT:
+        press(key)
+    at_cabin = save()
+    press("m", tr('" E . 포획', '" E . Cage cat'))
+    press("m")
+    press('"', tr("E . 고양이 포획", "E . Cage cat"))
+    press(F1, tr("고양이 포획", "Cage cat"), menu=True)
+    press(F1)
+    press("e", tr(". 고양이 포획", ". Cage cat"), tr("포획 확률 1/10", "Chance 1/10"))
+    press(F1, tr("남동쪽", "Southeast"), menu=True)
+    press(F1)
+    press("n", tr("실패 100 이동력", "Escape 100 moves"))
+    press('"')
+    if save() != at_cabin:
+        raise RuntimeError("cancelling a capture changed the checkpoint")
+    press('"')
+    press("e")
+    if escapes:
+        press(
+            ".",
+            tr("고양이가 달아났습니다", "Cat escaped"),
+            tr("100 이동력", "100 moves"),
+        )
+        press('"')
+        press("e")
+    press("n")
+    press(".", tr("고양이 포획 성공", "Cat captured"), tr("0 이동력", "0 moves"))
+    captured = save()
+    bring_cat(press, tr, save, captured)
+
+
+def bring_cat(press, tr, save, before):
+    """Inspect the same numbered carrier before and after returning the cat."""
+    label = tr(
+        "닭장에 고양이 있음 · HP 12 · 의뢰 #7", "Cat in cage · HP 12 · Mission #7"
+    )
+    press(";")
+    press("2", "> #2", "4250g", tr("고양이 1마리", "1 cat"), label)
+    press("\x1b")
+    if save() != before:
+        raise RuntimeError("inspecting the occupied cage changed the checkpoint")
+    press("m", tr("의뢰인에게 복귀", "Return to the giver"))
+    press("m")
+    for key in FROM_CABIN:
+        press(key)
+    press("m", tr('" E . 방생', '" E . Release cat'))
+    press("m")
+    press('"')
+    press("e", tr(". 고양이 방생", ". Release cat"))
+    # Starting at the cabin shifts the local map origin by one OMT.
+    # Claire is always one square west of the returning survivor.
+    giver = json.loads(before)["game"]["state"]["world"]["community"]["npcs"][0]
+    x, y = giver["position"]["x"], giver["position"]["y"]
+    press("\x1b[D", tr("고양이를 놓을 칸", "Release square"), f"({x},{y})")
+    press(
+        ".",
+        tr("방생할 칸이 막혔습니다", "Release square blocked"),
+        tr("닭장 #2", "Cage #2"),
+    )
+    press('"')
+    press("e")
+    press("\x1b[C", f"({x + 2},{y})")
+    press(".", tr("고양이 방생 완료", "Cat released"), tr("0 이동력", "0 moves"))
+    press(";")
+    empty = press("2", "> #2", "  250g  2500ml")
+    if label in empty or tr("고양이 1마리", "1 cat") in empty:
+        raise RuntimeError("the cat still appears in the released cage")
+    press("\x1b")
+    press('"')
+    press("m", tr("고양이와 같은 구역", "Cat in this area"))
+    press("c")
+    press(".")
+
+
+def play(fd, slot, lang, cols, rows, scenario):
+    """Use the same frame reader and save controls for every scenario."""
+
+    def tr(ko, en):
+        return ko if lang == "ko" else en
+
+    def press(key, *labels, menu=False):
+        footer = (
+            tr(
+                "목록을 보는 동안 게임 시간은 멈춥니다.",
+                "Game time is paused while browsing.",
+            )
+            if menu
+            else tr("Q 종료", "Q quit")
+        )
+        screen = frame(fd, key, footer, cols, rows)
+        for label in labels:
+            if label not in screen:
+                raise RuntimeError(f"missing {label!r} after {key!r}\n{screen}")
+        return screen
+
+    def save():
+        press("p", tr("저장했습니다.", "Game saved."))
+        return slot.read_bytes()
+
+    press("", "RUSTY TWILIGHT", tr("F1 행동", "F1 Menu"))
+    before = save()
+    scenario(press, tr, save, before)
+    after = save()
+    os.write(fd, b"q")
+    return before, after
+
+
+def terminal(command, directory, lang, cols, rows, scenario):
+    """Set the PTY size before startup and reap the child on every error path."""
+    print(f"Checking {lang} {cols}x{rows} {directory.name}", flush=True)
+    slot = directory / f"{lang}-{cols}.crt"
+    env = dict(os.environ, TERM="xterm-256color", XDG_DATA_HOME=str(directory))
+    if cols == 56:
+        env["NO_COLOR"] = "1"
+    else:
+        env.pop("NO_COLOR", None)
+    master, slave = os.openpty()
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        with subprocess.Popen(
+            [*command, "--lang", lang, "--save", slot],
+            cwd=directory,
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            start_new_session=True,
+        ) as process:
+            os.close(slave)
+            slave = None
+            try:
+                before, after = play(master, slot, lang, cols, rows, scenario)
+                if process.wait(timeout=10):
+                    raise RuntimeError(f"terminal exited with {process.returncode}")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    finally:
+        os.close(master)
+        if slave is not None:
+            os.close(slave)
+    if slot.read_bytes() != after:
+        raise RuntimeError("quitting changed the checkpoint")
+    return before, after
+
+
+def check_case(base, directory, seed, keys, scenario):
+    """Compare each live save with replay, then resume without the BN files."""
+    folder = directory / "world"
+    start = [*base, "--import-bn-world", folder / "test.sav", "--seed", seed]
+    direct = directory / "direct.crt"
+    replay = subprocess.run(
+        [*start, "--replay", keys, "--save", direct],
+        cwd=directory,
+        capture_output=True,
+        timeout=120,
+    )
+    if replay.returncode:
+        raise RuntimeError(replay.stderr.decode(errors="replace"))
+    report = json.loads(replay.stdout)
+    expected = direct.read_bytes()
+    first = directory / "first.crt"
+    for cols, rows in [(56, 21), (80, 24)]:
+        for lang in ["ko", "en"]:
+            before, after = terminal(start, directory, lang, cols, rows, scenario)
+            if not first.exists():
+                first.write_bytes(before)
+                folder.rename(directory / "offline")
+                start = [*base, "--load", first]
+            if before != first.read_bytes() or after != expected:
+                raise RuntimeError(
+                    "terminal saves differ from the original or the CLI replay"
+                )
+    return report, expected
+
+
+def check(binary, data, directory):
+    demo = runpy.run_path(str(Path(__file__).with_name("demo-worlds.py")))
+    base = [binary, "--data-dir", data]
+    truck(demo, directory / "truck" / "world")
+    report, expected = check_case(
+        base, directory / "truck", "42", ";3!;4a", drive_truck
+    )
+    if report["training"]["morale"] != 0 or report["elapsed_moves"] != 250:
+        raise RuntimeError("unexpected morale or time after the first dose")
+    mask = next(item for item in report["item_instances"] if item["instance"] == 4)
+    if not (
+        mask["id"] == "mask_gas"
+        and mask["gas_mask"] == {"active": True, "absorbed": 0}
+        and mask["tool_charges"] == 5
+        and not mask["equipped"]
+    ):
+        raise RuntimeError("preparing the mask should leave it charged in the pack")
+    if json.loads(expected)["game"]["state"]["world"]["bionics"]["power"] != 1:
+        raise RuntimeError("the first dose should leave one joule")
+    demo["unfinished_hunt"](directory / "hunt" / "world")
+    report, _ = check_case(base, directory / "hunt", "3", '"!."l', report_hunt)
+    if not (
+        report["elapsed_moves"] == 100
+        and report["community"]["dialogue"]["topic"] == "success_lie"
+        and report["community"]["quest"]["kills"] == 99
+        and report["npcs"][0]["credit"] == 97
+    ):
+        raise RuntimeError("the exposed claim changed the kill count, reward or time")
+    demo["tracker"](directory / "tracker" / "world")
+    report, _ = check_case(
+        base, directory / "tracker", "42", '"a."]a."m', recruit_tracker
+    )
+    slot = report["community"]
+    if not (
+        report["elapsed_moves"] == 200
+        and slot["quest"]["native_uid"] == 3
+        and slot["native_objective"] == "ready"
+        and "tracker_target" not in slot
+        and report["npcs"][1]["duty"] == "follow"
+    ):
+        raise RuntimeError("the badge assignment did not recruit the tracker")
+    marked_animals(demo, directory / "animals" / "world")
+    report, _ = check_case(base, directory / "animals", "42", ';2ad"n', hunt_wolf)
+    slot = report["community"]
+    if not (
+        slot["quest"]["native_uid"] == 8
+        and slot["native_objective"] == "ready"
+        and "animal_target" not in slot
+        and "horde_target" not in slot
+    ):
+        raise RuntimeError("the wrong mission received the wolf kill")
+    docile = [m["id"] for m in report["monsters"] if m.get("docile")]
+    if docile != ["mon_dog"] or report["inventory"]["dog_whistle_wood"] != 1:
+        raise RuntimeError(
+            "the wooden whistle changed the wrong animal or was consumed"
+        )
+    demo["road_job"](
+        directory / "dog" / "world",
+        "RESCUE_DOG",
+        "Keeper",
+        [["field", 18116], ["house_01_north", 1], ["field", 14283]],
+        cities=[dict(x=113, y=100, size=3, name="Garden")],
+    )
+    report, _ = check_case(base, directory / "dog", "42", '"a.;2a"m', accept_dog)
+    slot = report["community"]
+    if not (
+        slot["city_target"] == slot["animal_target"] == [116, 100, 0]
+        and slot["native_objective"] == "animal"
+        and report["inventory"]["dog_whistle"] == 1
+        and report["elapsed_moves"] == 100
+    ):
+        raise RuntimeError("the lost dog offer did not issue one whistle and a house")
+    escort = directory / "escort"
+    demo["city_jobs"](escort)
+    (escort / "city_dog").rename(escort / "world")
+    keys = '"a.' + TO_DOG + WITH_DOG + '"c.'
+    report, _ = check_case(base, escort, "42", keys, lead_dog)
+    if not (
+        report["community_report"]["completed"] == "MISSION_RESCUE_DOG"
+        and report["inventory"]["dog_whistle"] == 1
+        and [m["id"] for m in report["monsters"]] == ["mon_dog"]
+    ):
+        raise RuntimeError("the dog did not return with the survivor")
+    stairs = directory / "stairs"
+    demo["animal_jobs"](stairs)
+    demo["stair_dogs"](stairs)
+    for name, keys, scenario, moves, count in [
+        ("dog_stairs", '];2a....["u.', whistle_upstairs, 700, 2),
+        ("dog_landing", "];2a[]", clear_landing, 300, 1),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (stairs / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        dogs = report["monsters"]
+        if not (
+            report["elapsed_moves"] == moves
+            and report["stairs"]["animals_staying"] == len(dogs) == count
+            and all(d["docile"] and d["following"] for d in dogs)
+            and report["inventory"]["dog_whistle"] == 1
+        ):
+            raise RuntimeError(f"{name} changed the whistle, dogs or stair cost")
+    leashes = directory / "leashes"
+    demo["leash_dogs"](leashes)
+    for name, keys, scenario in [
+        ("dog_leash", "_6]j_6k_6k_6e_6e_6j", leash_round_trip),
+        ("dog_tied", "_7e_7e_7j_7j_7k", existing_leash),
+        ("dog_no_rope", "", no_leash),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (leashes / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        state = report["monsters"][0]["leash"]
+        if not (
+            report["elapsed_moves"] == 0
+            and state["leashed"] == state["tied"] == (name == "dog_tied")
+            and not state["leading"]
+        ):
+            raise RuntimeError(f"{name} changed time or the pet's final order")
+    orders = directory / "orders"
+    demo["pet_pushes"](orders)
+    for name in ["push_dog", "push_wall", "push_occupied", "push_tied", "push_drone"]:
+        case = directory / name
+        case.mkdir()
+        (orders / name).rename(case / "world")
+        keys = "_3>" if name == "push_drone" else "_6>"
+        report, _ = check_case(
+            base, case, "42", keys, partial(push_companion, name=name)
+        )
+        if report["elapsed_moves"] != 30:
+            raise RuntimeError(f"{name} did not spend 30 moves")
+    demo["pet_orders"](orders)
+    for name, keys, scenario in [
+        ("pet_orders", "_6nQR 온빛._8nWillow._4o_4nQuartz._4", individual_orders),
+        ("pet_docile", "_4o", resume_combat),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (orders / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        quiet = [m["name"] for m in report["monsters"] if m.get("docile")]
+        if report["elapsed_moves"] != 0 or quiet != (
+            ["Quartz"] if name == "pet_orders" else []
+        ):
+            raise RuntimeError(f"{name} changed time or the wrong drone")
+    bags = directory / "bags"
+    demo["pet_bags"](bags)
+    for name, keys, scenario, items in [
+        ("pet_bag", "_6a[._6a.", fit_pet_bag, ["purse"]),
+        ("pet_packed", "_6a].", remove_pet_bag, ["fanny", "rock", "rope_6"]),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (bags / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        ground = sorted(
+            i["id"]
+            for i in report["item_instances"]
+            if i["position"] == report["player"]
+        )
+        pet = report["monsters"][0]
+        if not (
+            report["elapsed_moves"] == 400
+            and ground == items
+            and pet["leash"]["tied"]
+            and not pet["bag"]["equipped"]
+        ):
+            raise RuntimeError(
+                f"{name} changed the dropped items, leash or removal time"
+            )
+    storage = directory / "storage"
+    demo["pet_storage"](storage)
+    for name, keys, scenario, moves, count in [
+        ("pet_stash", "_6as._6as._6at]._6as._6ad.", stash_items, 548, 0),
+        ("pet_full", "_6at[._6a", take_last_slot, 0, 11),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (storage / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        pet = report["monsters"][0]
+        if not (
+            report["elapsed_moves"] == moves
+            and len(pet["bag"]["contents"]) == count
+            and pet["leash"]["tied"]
+            and pet["bag"]["native_bag"]
+        ):
+            raise RuntimeError(f"{name} changed a slot, time, or pet equipment")
+    demo["pet_stash_activities"](storage)
+    for name, keys in [
+        ("pet_pending", "_x_."),
+        ("pet_cancel", "_n"),
+        ("pet_spill", "_x_y"),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (storage / name).rename(case / "world")
+        report, _ = check_case(
+            base, case, "42", keys, partial(finish_pet_stash, name=name)
+        )
+        if "pet_stash_activity" in report["movement"]:
+            raise RuntimeError(f"{name} left an active transfer")
+    demo["pet_stacks"](storage)
+    for name, keys, moves in [
+        ("pet_multi", "_6am2]12]x.", 317),
+        ("pet_limited", "_6am2]x.", 102),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (storage / name).rename(case / "world")
+        report, _ = check_case(
+            base, case, "42", keys, partial(stash_stacks, limited=name == "pet_limited")
+        )
+        if report["elapsed_moves"] != moves:
+            raise RuntimeError(f"{name} paid for the wrong items")
+    leads = directory / "leads"
+    demo["led_stairs"](leads)
+    for name, keys, moves in [
+        ("led_up", "]....h....h", 1100),
+        ("led_down", "[hh", 300),
+        ("led_loose", "_6e]hh....", 700),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (leads / name).rename(case / "world")
+        if name == "led_loose":
+            scenario = release_before_climbing
+        else:
+
+            def scenario(press, tr, save, before, up=name == "led_up"):
+                cross_with_lead(press, tr, save, before, up=up)
+
+        report, _ = check_case(base, case, "42", keys, scenario)
+        dogs = report["monsters"]
+        if report["elapsed_moves"] != moves or [m["name"] for m in dogs] != (
+            [] if name == "led_loose" else ["Cedar"]
+        ):
+            raise RuntimeError(
+                f"{name} changed the time or number of dogs on the new floor"
+            )
+    armor = directory / "armor"
+    demo["pet_armor"](armor)
+    for name, keys, scenario, moves in [
+        ("pet_armor", "_6i]._6i.", fit_armor, 400),
+        ("pet_armored", "_6i._6i.", refit_armor, 400),
+        ("pet_burdened", "", heavy_armor, 0),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (armor / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        pet = report["monsters"][0]
+        if not (
+            report["elapsed_moves"] == moves
+            and pet["leash"]["tied"]
+            and pet["pet_armor"]["equipped"] == (name == "pet_armored")
+        ):
+            raise RuntimeError(f"{name} changed the time, leash or armor slot")
+    meals = directory / "meals"
+    demo["pet_meals"](meals)
+    for name, keys, scenario, moves in [
+        ("pet_meal", "_6w[.", choose_meal, 100),
+        ("pet_fed", "_6w].n_6w]..", second_helping, 200),
+        ("pet_diet", "_6w.", wrong_diet, 100),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (meals / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        if not (
+            report["elapsed_moves"] == moves
+            and report["inventory"]["catfood"] == 1
+            and report["inventory"].get("dogfood", 0) == int(name != "pet_diet")
+        ):
+            raise RuntimeError(f"{name} consumed the wrong food or time")
+    games = directory / "games"
+    demo["pet_games"](games)
+    for name, keys, scenario in [
+        ("pet_play", "_6yx_6y.", play_with_dog),
+        ("pet_playing", "_6y.", resume_play),
+        ("pet_paused", "_6y.", resume_play),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (games / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        elapsed = report["elapsed_moves"]
+        if not (
+            3 <= report["training"]["pet_play_morale"] <= 10
+            and (5000 <= elapsed <= 12500 if name == "pet_play" else elapsed == 4000)
+        ):
+            raise RuntimeError(f"{name} changed play duration or morale")
+    lessons = directory / "lessons"
+    demo["pet_lessons"](lessons)
+    for name, keys, scenario in [
+        ("pet_train", "_6+x_6+", train_dog),
+        ("pet_lesson", "_6+._6+", finish_training),
+        ("pet_bonded", "_6+._6+", finish_bonded_training),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (lessons / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        preview = report["mobility"]["training_preview"]
+        if not (
+            report["elapsed_moves"] == (1000 if name == "pet_train" else 100)
+            and preview["level"]
+            == {"pet_train": 0, "pet_lesson": 1, "pet_bonded": 3}[name]
+            and report["monsters"][0]["hp"] == 30
+        ):
+            raise RuntimeError(
+                f"{name} changed the elapsed time, training level or health"
+            )
+    rides = directory / "rides"
+    demo["mounted_combat"](rides)
+    for name in ["mount_strike", "mount_guard", "foot_guard"]:
+        case = directory / name
+        case.mkdir()
+        (rides / name).rename(case / "world")
+        check_case(
+            base,
+            case,
+            "42",
+            "l" if name == "mount_strike" else ".",
+            partial(mounted_fight, name=name),
+        )
+    demo["mounted_threats"](rides)
+    for name, keys, scenario in [
+        ("mount_refusal", "l", refused_ride),
+        ("mount_trained", "l", trained_ride),
+        ("mount_spooked", "......", spooked_ride),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (rides / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        movement = report["movement"]
+        if not (
+            movement["mount_refusal"] == (name == "mount_refusal")
+            and ("mount_fall" in movement) == (name == "mount_spooked")
+            and report["monsters"][0]["ridden"] == (name != "mount_spooked")
+        ):
+            raise RuntimeError(f"{name} lost the last riding action")
+    demo["mounted_floors"](rides)
+    aligned = directory / "mount_aligned"
+    aligned.mkdir()
+    (rides / "mount_aligned").rename(aligned / "world")
+    report, _ = check_case(base, aligned, "42", "]", bypass_upstairs)
+    if report["elapsed_moves"] != 14 or report["bn_import"]["current_position"][2] != 1:
+        raise RuntimeError("the aligned crossing did not reach the upper floor")
+    crossing = directory / "mount_push"
+    crossing.mkdir()
+    (rides / "mount_push").rename(crossing / "world")
+    report, _ = check_case(base, crossing, "42", "]y", push_upstairs)
+    if report["elapsed_moves"] != 14 or report["bn_import"]["current_position"][2] != 1:
+        raise RuntimeError("the confirmed crossing did not reach the upper floor")
+    for name, keys, scenario in [
+        ("mount_stairs", "][", ride_upstairs),
+        ("mount_ladder", "][", ride_upstairs),
+        ("mount_horse_block", "", partial(blocked_ride, ladder=False)),
+        ("mount_dog_block", "", partial(blocked_ride, ladder=True)),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (rides / name).rename(case / "world")
+        report, _ = check_case(base, case, "42", keys, scenario)
+        if report["elapsed_moves"] or not report["monsters"][0]["ridden"]:
+            raise RuntimeError(f"{name} spent time or lost the rider")
+    roads = directory / "roads"
+    demo["pack_jobs"](roads)
+    cabin = TO_CABIN + TO_CAT
+    for folder, scenario, outbound, elapsed in [
+        ("cats_road", accept_cat, '"a.' + cabin + '"e."en.', 56900),
+        ("cats_assigned", rescue_cat, cabin + '"en.', 56700),
+        ("cats_caged", bring_cat, "", 28400),
+    ]:
+        cats = directory / folder
+        cats.mkdir()
+        (roads / folder).rename(cats / "world")
+        keys = outbound + FROM_CABIN + '"eh."el."c.'
+        report, _ = check_case(base, cats, "42", keys, scenario)
+        if not (
+            report["community_report"]["completed"] == "MISSION_ISHERWOOD_CLAIRE_3"
+            and report["inventory"]["isherwood_herbal_remedies"] == 1
+            and report["inventory"]["chicken_cage"] == 1
+            and report["elapsed_moves"] == elapsed
+        ):
+            raise RuntimeError(f"{folder} changed its turn cost, cage, or reward")
+    print(
+        "Both languages and sizes matched CLI replay for vehicles, supplies and missions."
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "binary", nargs="?", type=Path, default=Path("target/release/crt")
+    )
+    parser.add_argument("data", nargs="?", type=Path, default=Path("data/json"))
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        check(
+            args.binary.resolve(strict=True), args.data.resolve(strict=True), Path(tmp)
+        )
+
+
+if __name__ == "__main__":
+    main()

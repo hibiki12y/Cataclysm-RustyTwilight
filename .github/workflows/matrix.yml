@@ -199,7 +199,6 @@ jobs:
 
       # The test binary has absolute RUNPATHs into build/, so keep the paths and symlinks of its shared libraries.
       - name: pack test executable
-        if: ${{ github.ref_name != 'main' }}
         run: |
           mkdir -p lang/mo
           find build -name '*.so*' > test-files
@@ -208,7 +207,6 @@ jobs:
           tar --zstd -cf cata-test.tar.zst -T test-files lang/mo
 
       - name: upload test executable
-        if: ${{ github.ref_name != 'main' }}
         uses: actions/upload-artifact@v6
         with:
           name: cata_test
@@ -227,6 +225,39 @@ jobs:
           PREFIX: "ccache-linux-clang-${{ github.ref_name }}-",
         }
         run: gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --json id --jq '.[].id' | xargs -r -n1 gh cache delete
+
+  crt-native-saves:
+    name: Resume BN saves in Rusty Twilight
+    needs: [skip-duplicates, varied_builds]
+    if: ${{ !cancelled() && needs.varied_builds.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions: { actions: read, contents: read }
+    container: ghcr.io/cataclysmbn/cataclysm-bn-ci:ubuntu-24.04-llvm22
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Download the BN tests and their shared libraries
+        uses: actions/download-artifact@v7
+        with:
+          name: cata_test
+      - name: Build CRT with SQLite support
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cargo rustc
+          cargo build --locked --release --bin crt --features bn-sqlite
+      - name: Compare Rust rules with the C++ reference
+        env:
+          SDL_VIDEO_DRIVER: offscreen
+          SDL_AUDIODRIVER: dummy
+          CATA_TEST_COMPUTE_ACCELERATION: cpu
+        run: |
+          tar --zstd -xf cata-test.tar.zst
+          build/tests/cata_test-tiles '[crt]' -w NoTests --rng-seed 42 --user-dir=./test_user_dir_crt/
+          cargo run --locked --release -p crt-core --features bn-sqlite --example compare_bn -- test_user_dir_crt/crt-reference.json
+      - name: Import saved worlds and resume after removing their original files
+        run: |
+          python3 crates/scripts/native-save-smoke.py --bn-tests build/tests/cata_test-tiles
 
   # Split Linux tests over two runners. One runner takes about 12 min for all shards of one test binary.
   linux-tests:

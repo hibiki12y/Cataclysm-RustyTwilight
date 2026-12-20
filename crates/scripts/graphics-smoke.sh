@@ -22,15 +22,26 @@ mkdir -p "$XDG_DATA_HOME"
 cd "$sandbox"
 "$binary" --data-dir "$data" --graphics --campaign --lang ko --save window.json &
 pid=$!
-window=
-for ((attempt = 0; attempt < 600; ++attempt)); do
-    kill -0 "$pid" || { wait "$pid"; exit 1; }
-    window=$(xdotool search --onlyvisible --all --pid "$pid" --name 'Rusty Twilight' 2>/dev/null | tail -n 1) || true
-    if [[ -n "$window" ]]; then break; fi
-    sleep 0.1
-done
-[[ -n "$window" ]] || { echo 'SDL window did not open' >&2; exit 1; }
-xdotool windowfocus --sync "$window"
+# Some SDL drivers replace the initial window during renderer setup.
+# Send each sequence only after the same visible window keeps focus.
+focus_game() {
+    local window
+    for ((attempt = 0; attempt < 600; ++attempt)); do
+        kill -0 "$pid" || { wait "$pid"; return 1; }
+        window=$(xdotool search --onlyvisible --all --pid "$pid" --name 'Rusty Twilight' 2>/dev/null | tail -n 1) || true
+        if [[ -n "$window" ]] && xdotool windowfocus "$window" 2>/dev/null; then
+            sleep 0.3
+            if [[ $(xdotool getwindowname "$window" 2>/dev/null) == *'Rusty Twilight'* &&
+                  $(xdotool getwindowfocus 2>/dev/null) == "$window" ]]; then
+                return 0
+            fi
+        fi
+        sleep 0.1
+    done
+    echo 'SDL window did not open or keep focus' >&2
+    return 1
+}
+focus_game
 xdotool key --delay 120 F2 period p
 for ((attempt = 0; attempt < 600; ++attempt)); do
     [[ -s window.json ]] && break
@@ -38,6 +49,7 @@ for ((attempt = 0; attempt < 600; ++attempt)); do
     sleep 0.1
 done
 [[ -s window.json ]] || { echo 'SDL save was not written' >&2; exit 1; }
+focus_game
 xdotool key q
 wait "$pid"
 pid=
