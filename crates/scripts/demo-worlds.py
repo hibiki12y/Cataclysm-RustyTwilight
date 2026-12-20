@@ -2205,21 +2205,24 @@ def companions(dest):
                 effects={"riding": effect("riding", 1)},
                 skills={"survival": 4},
             )
-            actors.append(
-                dict(
-                    typeid="mon_slug_giant",
-                    hp=110,
-                    pos_abs=(2408, 2405, 0) if acid else east,
-                    anger=30,
-                    morale=50,
-                    aggro_character=False,
-                    # A mounted wait lasts 34 moves. Three speed earns
-                    # the final point before the next actor is processed.
-                    speed=3,
-                    moves=299 if acid else 99,
-                    special_attacks={"ACID": {"cooldown": 0, "enabled": acid}},
+            # A mounted wait lasts 34 moves. At speed 3 each slug earns
+            # the last point of its attack on a different wait. This lets
+            # us save between a rider hit and a hit on the horse.
+            distance = 3 if acid else 1
+            for turn, (dx, dy) in enumerate(((distance, 0), (0, distance)), 1):
+                actors.append(
+                    dict(
+                        typeid="mon_slug_giant",
+                        hp=110,
+                        pos_abs=(origin[0] + dx, origin[1] + dy, origin[2]),
+                        anger=30,
+                        morale=50,
+                        aggro_character=False,
+                        speed=3,
+                        moves=(300 if acid else 100) - turn,
+                        special_attacks={"ACID": {"cooldown": 0, "enabled": acid}},
+                    )
                 )
-            )
         character(world / "test.sav", origin, actors, turn=43200, **actor)
         # A roofed floor leaves a slug with only one square of night vision.
         submap(world, terrain=[["t_grass" if name == "horse_acid" else "t_floor", 144]])

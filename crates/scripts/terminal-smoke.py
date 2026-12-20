@@ -528,6 +528,8 @@ def companion_actions(press, tr, save, before, *, name):
     """Exercise the actual comma, minus, aim and pause keys at both display sizes."""
     if name.startswith("horse_"):
         press(".")
+        save()
+        press(".")
         press("?", tr("조준 대상", "Aimed at"), tr("회피 판정", "Dodge roll"))
         return
     press("_")
@@ -1710,8 +1712,8 @@ def check(binary, data, directory):
         ("shear", "_x_."),
         ("mech", "_6-._6ml_4d_6-."),
         ("mech_burst", "_6-._6m*m6."),
-        ("horse_melee", ".?"),
-        ("horse_acid", ".?"),
+        ("horse_melee", "..?"),
+        ("horse_acid", "..?"),
     ]:
         case = directory / name
         case.mkdir()

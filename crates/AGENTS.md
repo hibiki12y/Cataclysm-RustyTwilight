@@ -728,3 +728,6 @@
 - Keep one-portion BN milking activities with a zero move budget.
   Check that the original tie releases after choosing a bottle and
   that a larger yield cannot start as a zero-cost import.
+- A native world's first combat roll can stay fixed across CLI seeds.
+  Schedule two attackers one wait apart and save between them to exercise
+  both defenders through ordinary play.

@@ -1910,13 +1910,13 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 
 ## 말이 공격받을 때
 
-`horse_melee`와 `horse_acid`에서 거대 민달팽이는 말을 겨냥합니다. **.** 으로 한 번 기다린 뒤 **?** 로 전투 기록을 열어 보세요.
-조준 대상과 화살표 오른쪽의 실제 방어자를 비교할 수 있습니다. 기수를 직접 겨냥한 공격에는 이 판정을 거치지 않습니다.
+`horse_melee`와 `horse_acid`에서 거대 민달팽이 두 마리가 말을 겨냥합니다. **.** 으로 기다린 뒤 **?** 로 전투 기록을 열어 조준 대상과 화살표 오른쪽의 실제 방어자를 비교하세요.
+첫 공격은 기수에게 전이됩니다. 한 번 더 기다리면 말이 근접 공격으로 피해 1을, 산성액으로는 피해 5를 받습니다. 처음부터 기수를 겨냥한 공격에는 전이 판정이 없습니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '' --save horse-v198.json
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v198.json
 cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
-cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
 ```
 
 ## 착유와 털 깎기

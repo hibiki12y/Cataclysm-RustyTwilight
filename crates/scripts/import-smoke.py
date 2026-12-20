@@ -159,8 +159,8 @@ CASES = {
     "shear": ("_x_", ".", ["--seed", "42"]),
     "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
     "mech_burst": ("_6-._6m*m6", ".", ["--seed", "42"]),
-    "horse_melee": ("", ".?", ["--seed", "42"]),
-    "horse_acid": ("", ".?", ["--seed", "42"]),
+    "horse_melee": (".", ".?", ["--seed", "42"]),
+    "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
     "mount_guard": (".?", "?_", ["--seed", "42"]),
     "foot_guard": (".?", "?_", ["--seed", "42"]),
@@ -616,22 +616,29 @@ def check_companions(name, initial, continued):
         ):
             raise RuntimeError("saved AUTO burst used the wrong number of shots")
     else:
-        (attack,) = continued["combat_report"]["attacks"]
-        lost = 90 - actor["hp"]
+        acid = name == "horse_acid"
 
-        def part_hp(report):
-            return sum(p["hp"] for p in report["injuries"]["parts"].values())
+        def losses(report):
+            return sum(
+                p["max_hp"] - p["hp"] for p in report["injuries"]["parts"].values()
+            )
 
-        damage = part_hp(initial) - part_hp(continued)
-        if not (
-            initial["movement"]["rider_hit_denominator"] == 2
-            and attack["aimed_mount"] == "mon_horse"
-            and (attack.get("source", "melee") == "projectile")
-            == (name == "horse_acid")
-            and lost + damage == sum(d["dealt"] for d in attack["damage"])
-            and (lost if attack["defender"] == "player" else damage) == 0
+        for report, target, rider, mount in (
+            (initial, "player", 5 if acid else 0, 0),
+            (continued, {"monster": "mon_horse"}, 0, 5 if acid else 1),
         ):
-            raise RuntimeError(f"{name} shared square gained or lost damage")
+            (hit,) = report["combat_report"]["attacks"]
+            if not (
+                report["movement"]["rider_hit_denominator"] == 2
+                and hit["aimed_mount"] == "mon_horse"
+                and hit["defender"] == target
+                and hit["result"] == "hit"
+                and (hit.get("source", "melee") == "projectile") == acid
+                and sum(d["dealt"] for d in hit["damage"]) == rider + mount
+                and losses(report) == (5 if acid else 0)
+                and report["monsters"][0]["hp"] == 90 - mount
+            ):
+                raise RuntimeError(f"{name} changed the target or damage at {target}")
 
 
 def check_mounted_combat(name, initial, continued):

@@ -1915,13 +1915,13 @@ Dogs avoid fire and electrical sparks even when pushed. Sparks in a BN save work
 
 ## When an enemy aims at your horse
 
-In `horse_melee` and `horse_acid`, a giant slug targets your horse. Wait once with **.** and press **?** to open the combat log.
-Compare **Aimed at** with the defender to the right of the arrow. An attack aimed at the rider always stays with the rider.
+In `horse_melee` and `horse_acid`, two giant slugs target your horse. Wait with **.** and press **?** to compare **Aimed at** with the defender to the right of the arrow.
+The first attack reaches the rider. On the second wait the horse takes 1 damage in melee or 5 from acid. A direct attack on the rider stays with the rider.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '' --save horse-v198.json
+cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v198.json
 cargo run --quiet --locked -- --load horse-v198.json --replay '.?'
-cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '.?'
+cargo run --quiet --locked -- --import-bn-world demo/horse_acid/test.sav --seed 42 --replay '..?'
 ```
 
 ## Milk and shear a sheep
