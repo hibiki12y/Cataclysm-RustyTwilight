@@ -709,3 +709,22 @@
 - Native spawn slots are local to each floor. Load two mechs in slot
   zero on different floors, cross a stair and check their distinct
   physical batteries and full charge counts after a reload.
+- For a timed mounted ambush, account for both vision and elapsed time.
+  A giant slug sees only one square on dark flooring, and one wait at
+  speed 300 lasts 34 moves. Check that the combat log contains an attack
+  before comparing the CLI and window checkpoints.
+- Round-trip each new monster timer as the actor's only change. Check
+  that a temporary tie, a harvested animal and an installed mech battery
+  survive without an unrelated attack cooldown to keep the record alive.
+- Check carried positions before using a native inventory fixture.
+  Two 10 L mech cells need more than a 15 L backpack. At turn zero,
+  restore with the same seed, including the timed symptom stream.
+- When adding a native-world revision, update the shared legacy
+  fixture in `tests/bn_world.rs` and validate it with `build_nearby`.
+  Deserialization alone does not check revision dependencies.
+- Kill a ridden frame with nonempty death drops. Initial map placement
+  forbids the player's square, but a mount has to leave its gear right
+  there. Verify the capped loss, drop counts and rider's kill total.
+- Keep one-portion BN milking activities with a zero move budget.
+  Check that the original tie releases after choosing a bottle and
+  that a larger yield cannot start as a zero-cost import.

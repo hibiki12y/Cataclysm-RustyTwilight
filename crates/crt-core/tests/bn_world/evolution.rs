@@ -152,14 +152,7 @@ fn native_evolution_rejects_mixed_versions_and_forged_dates() {
         .remove("evolution")
         .unwrap();
     assert!(normalized(&raw).is_err());
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut raw);
     raw.as_object_mut()
         .unwrap()
         .remove("native_pet_stash_activity")

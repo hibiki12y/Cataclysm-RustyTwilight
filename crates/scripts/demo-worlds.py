@@ -2213,13 +2213,16 @@ def companions(dest):
                     anger=30,
                     morale=50,
                     aggro_character=False,
-                    speed=2,
+                    # A mounted wait lasts 34 moves. Three speed earns
+                    # the final point before the next actor is processed.
+                    speed=3,
                     moves=299 if acid else 99,
                     special_attacks={"ACID": {"cooldown": 0, "enabled": acid}},
                 )
             )
         character(world / "test.sav", origin, actors, turn=43200, **actor)
-        submap(world)
+        # A roofed floor leaves a slug with only one square of night vision.
+        submap(world, terrain=[["t_grass" if name == "horse_acid" else "t_floor", 144]])
 
 
 def mounted_combat(dest):

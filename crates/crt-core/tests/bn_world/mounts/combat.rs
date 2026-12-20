@@ -207,18 +207,10 @@ fn mounted_combat_is_revision_bound_and_ends_on_dismount() {
         .is_err());
     assert_eq!(state(&w), before);
     let mut previous = serde_json::to_value(&s).unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut previous);
     let earlier: BnSave = serde_json::from_value(previous.clone()).unwrap();
     assert!(!earlier.includes_native_mounted_combat());
+    earlier.build_nearby(data()).unwrap();
     assert_eq!(serde_json::to_value(&earlier).unwrap(), previous);
     let mut bad = serde_json::to_value(&s).unwrap();
     bad.as_object_mut()

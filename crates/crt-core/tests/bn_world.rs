@@ -115,17 +115,23 @@ fn map() -> Value {
     }])
 }
 
+/// Reconstruct the last native save before mounted combat. A later
+/// feature flag without its required predecessor is an invalid revision.
+fn before_mounted_combat(save: &mut Value) {
+    let fields = save.as_object_mut().unwrap();
+    for key in [
+        "native_companions",
+        "native_pet_push",
+        "native_mounted_combat",
+    ] {
+        assert_eq!(fields.remove(key), Some(json!(true)), "{key}");
+    }
+}
+
 /// Represent the journal and actors as they appeared before native
 /// evolution clocks. Strip both sides so mixed revisions stay invalid.
 fn before_evolution(save: &mut Value) {
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(save);
     save.as_object_mut()
         .unwrap()
         .remove("native_pet_stash_activity")
@@ -1237,14 +1243,7 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let files = Files::new();
     let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
     let mut old = normalized.clone();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut old);
     old.as_object_mut()
         .unwrap()
         .remove("native_pet_stash_activity")

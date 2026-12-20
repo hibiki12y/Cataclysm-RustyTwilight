@@ -96,16 +96,7 @@ fn pet_bond_loader_rechecks_dates_levels_owners_and_older_revisions() {
         assert!(loaded(edited).is_err());
     }
     let mut previous = raw;
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut previous);
     previous
         .as_object_mut()
         .unwrap()

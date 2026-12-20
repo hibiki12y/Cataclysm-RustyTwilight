@@ -64,16 +64,7 @@ fn pet_bag_loader_rechecks_every_index_and_the_equipped_item() {
         assert!(f.load().is_err());
     }
     let mut previous = raw;
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut previous);
     previous
         .as_object_mut()
         .unwrap()

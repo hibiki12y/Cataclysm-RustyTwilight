@@ -40,16 +40,7 @@ fn pet_armor_loader_restores_the_slot_and_checks_revisions() {
         .unwrap();
     assert!(loaded(missing).is_err());
     let mut previous = raw;
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_push")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mounted_combat")
-        .unwrap();
+    before_mounted_combat(&mut previous);
     previous
         .as_object_mut()
         .unwrap()
