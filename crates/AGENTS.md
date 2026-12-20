@@ -789,3 +789,9 @@
 - A new typed-number prompt must also join the Backspace guard in
   `crates/crt/src/terminal.rs`; the crossterm client drops the key otherwise.
   Only `terminal-smoke.py` catches this, because view tests send `\u{8}`.
+- When a rule takes friendship away, check every restore validator that
+  keys on `friendly_animal()` or the `pet` effect, including push debt.
+  Follow BN timing first: BN runs special attacks only with positive moves.
+- A fixture that proves a revision rejects one field must carry no other
+  new-revision field. Use a one-second `pet` effect, which every revision
+  keeps, and assert the old build accepts the same fixture without it.

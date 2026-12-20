@@ -259,6 +259,21 @@ impl World<'_> {
                         .map_or(true, |s| (1..=u64::from(u32::MAX)).contains(&s)),
                 "invalid robot allegiance"
             );
+            // Every payment adds the same minutes to the `pet` total and to
+            // the paid time, which starts no later than now or the imported
+            // paid time. This bound also keeps the next payment from overflowing.
+            let start = m
+                .native_allegiance()
+                .paid_until
+                .unwrap_or(0)
+                .max(self.elapsed_moves);
+            let paid = state.pet.unwrap_or(0) * u64::from(MOVES_PER_TURN);
+            ensure!(
+                state
+                    .paid_until
+                    .map_or(true, |until| until <= start.saturating_add(paid)),
+                "invalid robot allegiance"
+            );
         }
         Ok(())
     }
@@ -368,7 +383,10 @@ impl World<'_> {
         }
         let state = m.allegiance();
         let clock = m.native.as_ref().and_then(|n| n.paid_bot);
-        if !state.friendly
+        // BN runs special attacks only while the monster has positive moves,
+        // so a bot that still repays a push checks its money later.
+        if m.move_debt_hundredths() > 0
+            || !state.friendly
             || state.pet.is_none()
             || state.paid_until.is_some_and(|until| now <= until)
             || clock.is_some_and(|c| {

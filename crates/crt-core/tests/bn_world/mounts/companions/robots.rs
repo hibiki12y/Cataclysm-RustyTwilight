@@ -598,21 +598,34 @@ fn imported_paid_time_and_paid_bot_clock_decide_the_first_check() {
 
 /// The paid time and PAID_BOT clock are v0.200.0 import fields. An older
 /// world cannot hold them, and an older campaign neither opens the menu
-/// nor restores a paid snapshot.
+/// nor restores a paid snapshot. Each fixture has a one-second `pet`
+/// effect, which an older world keeps, so only one paid field differs.
 #[test]
 fn old_revisions_reject_paid_fields_and_payments() {
-    let raw = paid(600, Some(45), Some(json!({"cooldown":1,"enabled":true})));
-    let s = native(raw).unwrap();
-    let source = serde_json::to_value(s).unwrap();
-    assert!(source.to_string().contains("paid_duration"));
-    assert!(source.to_string().contains("paid_bot"));
-    let mut old = source;
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_robot_controls")
-        .unwrap();
-    let old: BnSave = serde_json::from_value(old).unwrap();
-    assert!(old.build_nearby(data()).is_err());
+    let clock = json!({"cooldown":1,"enabled":true});
+    for (paid_time, clock, field) in [
+        (None, None, None),
+        (Some(45), None, Some("paid_duration")),
+        (None, Some(clock), Some("paid_bot")),
+    ] {
+        let s = native(paid(1, paid_time, clock)).unwrap();
+        let source = serde_json::to_value(s).unwrap().to_string();
+        assert!(!source.contains("pet_duration"));
+        for name in ["paid_duration", "paid_bot"] {
+            assert_eq!(source.contains(name), field == Some(name), "{name}");
+        }
+        let mut old: Value = serde_json::from_str(&source).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("native_robot_controls")
+            .unwrap();
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            old.build_nearby(data()).is_err(),
+            field.is_some(),
+            "{field:?}"
+        );
+    }
     let s = native(idle("mon_grocerybot", cash(&[100]))).unwrap();
     let mut w = previous(&s);
     assert_eq!(w.bot_payment(East), None);
@@ -628,7 +641,7 @@ fn old_revisions_reject_paid_fields_and_payments() {
 /// BN opens pay_bot with no cash too, but then offers only to quit. Up
 /// to nine cents shows the menu with nothing to buy. The busted grocery
 /// bot sells friendship too. A rider can pay, and an ordinary animal or a
-/// carded robot has no payment menu.
+/// card robot has no payment menu, before or after its card is swiped.
 #[test]
 fn payments_refuse_without_whole_minutes_and_ignore_other_robots() {
     for (cards, max) in [(vec![], 0), (vec![9], 0), (vec![0, 10], 1)] {
@@ -647,6 +660,18 @@ fn payments_refuse_without_whole_minutes_and_ignore_other_robots() {
         let s = native(idle(kind, cash(&[100]))).unwrap();
         assert_eq!(current(&s).bot_payment(East), None, "{kind}");
     }
+    let mut items = cash(&[100]);
+    items
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":"id_industrial"}));
+    let s = native(idle("mon_hazmatbot", items)).unwrap();
+    let mut w = current(&s);
+    w.swipe_robot_card(East).unwrap();
+    let w = restore(&s, &w);
+    assert!(bot(&w).bn_pet_effect());
+    assert_eq!(Some(bot(&w).position), w.player().neighbor(East));
+    assert_eq!(w.bot_payment(East), None);
     let s = native(idle("mon_grocerybot_busted", cash(&[100]))).unwrap();
     let mut w = current(&s);
     assert_eq!(w.bot_payment(East).unwrap().max_minutes, 10);
@@ -694,6 +719,63 @@ fn saved_paid_time_requires_the_pet_effect() {
                 .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
                 .is_err(),
             "{edit}"
+        );
+    }
+}
+
+/// BN checks PAID_BOT only while the bot has positive moves. Push a paid
+/// bot so that its paid time ends while it still repays the push: it
+/// stays friendly and restores until the debt is gone, then lapses on
+/// its next turn and still restores.
+#[test]
+fn a_pushed_bot_lapses_only_after_repaying_the_push() {
+    for start in [5970, 5990] {
+        let s = native(idle("mon_grocerybot", cash(&[100]))).unwrap();
+        let mut w = current(&s);
+        w.pay_robot(East, 1).unwrap();
+        w.advance_time(start).unwrap();
+        assert!(w.push_pet(East).unwrap());
+        assert!(w.elapsed_moves() >= 6000, "{}", w.elapsed_moves());
+        assert!(grocer(&w).move_debt_hundredths() > 0);
+        assert!(grocer(&w).bn_friendly());
+        let mut w = restore(&s, &w);
+        while grocer(&w).move_debt_hundredths() > 0 {
+            assert!(grocer(&w).bn_friendly() && grocer(&w).bn_pet_effect());
+            w.advance_time(1).unwrap();
+            w = restore(&s, &w);
+        }
+        w.advance_time(1).unwrap();
+        let w = restore(&s, &w);
+        assert!(!grocer(&w).bn_friendly() && !grocer(&w).bn_pet_effect());
+    }
+}
+
+/// The paid time can only grow with the `pet` total, from now or from the
+/// imported paid time. A paid time beyond that is a forged snapshot and
+/// would overflow the next payment. An import with more paid time than
+/// `pet` time still pays and restores.
+#[test]
+fn saved_paid_time_cannot_exceed_the_bought_minutes() {
+    let mut raw = paid(1, Some(45), None);
+    raw["player"]["inv"] = cash(&[100]);
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.pay_robot(East, 1).unwrap();
+    let original = state(&w);
+    allegiances(&mut original.clone(), &mut |row| {
+        assert_eq!(*row, json!({"friendly":true,"pet":61,"paid_until":10500}));
+    });
+    let mut w = restore(&s, &w);
+    w.pay_robot(East, 1).unwrap();
+    restore(&s, &w);
+    for until in [4500 + 6100 + 1, u64::MAX] {
+        let mut edited = original.clone();
+        allegiances(&mut edited, &mut |row| row["paid_until"] = json!(until));
+        assert!(
+            current(&s)
+                .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{until}"
         );
     }
 }
