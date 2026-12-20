@@ -99,12 +99,12 @@ impl Monster<'_> {
             .chain(self.mech_cell())
     }
 
-    fn bag_equipped(&self) -> bool {
+    pub(in crate::world) fn bag_equipped(&self) -> bool {
         !self.timers.bag.as_ref().is_some_and(|b| b.unflagged) && self.bag_attached()
     }
 
     /// The bag item hangs on the creature, with or without has_bag.
-    fn bag_attached(&self) -> bool {
+    pub(in crate::world) fn bag_attached(&self) -> bool {
         let delta = self.timers.bag.as_ref();
         delta.is_some_and(|b| b.fitted.is_some())
             || !delta.is_some_and(|b| b.removed)

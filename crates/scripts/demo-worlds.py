@@ -2169,6 +2169,7 @@ def companions(dest):
         "bot_card",
         "grocery_pay",
         "grocery_expire",
+        "bot_off",
     ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
@@ -2234,6 +2235,25 @@ def companions(dest):
             pet["effects"]["paid"] = effect("paid", 30)
             pet["special_attacks"] = {"PAID_BOT": {"cooldown": 0, "enabled": True}}
             actor["inv"] = [item("cash_card", charges=300)]
+        elif name == "bot_off":
+            # A friendly light turret east keeps 90 rounds in its BN ammo
+            # map. The pet cleaner bot south carries a backpack with a rock
+            # and a leash. Both deactivate into their items.
+            pet.update(typeid="mon_turret_light", hp=30, ammo={"9mmfmj": 90})
+            del pet["effects"]
+            actors.append(
+                dict(
+                    typeid="mon_hazmatbot",
+                    hp=120,
+                    pos_abs=(2405, 2406, 0),
+                    friendly=-1,
+                    unique_name="Bolt",
+                    effects={"pet": effect("pet", 1), "leashed": effect("leashed", 1)},
+                    storage_item=item("backpack"),
+                    inv=[item("rock")],
+                    tied_item=item("rope_6"),
+                )
+            )
         elif name in ("mech_charge", "mech_wall", "mech_collision"):
             charge = name == "mech_charge"
             cell = item(

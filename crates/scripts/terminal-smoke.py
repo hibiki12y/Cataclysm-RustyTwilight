@@ -590,6 +590,28 @@ def companion_actions(press, tr, save, before, *, name):
         press("5", tr("구매   15분   $1.50", "Buy   15 min   $1.50"))
         press(".", tr("15분 동안 따라옵니다.", "follows you for 15 min."))
         return
+    if name == "bot_off":
+        press("_")
+        press("6", tr("- 끄기", "- Turn off"))
+        press(
+            "-",
+            tr("로봇 끄기", "DEACTIVATE"),
+            tr("탄약", "Ammo"),
+            "×90",
+            tr("100 행동력", "100 moves"),
+        )
+        save()
+        press(".", tr("로봇을 껐습니다", "Robot deactivated"))
+        press("_")
+        press("2", tr("- 끄기", "- Turn off"))
+        press(
+            "-",
+            tr("가방 → 발밑", "Bag → your feet"),
+            tr("목줄 → 소지품", "Leash → inventory"),
+            tr("500 행동력", "500 moves"),
+        )
+        press(".", tr("로봇을 껐습니다", "Robot deactivated"))
+        return
     if name == "grocery_expire":
         press("_")
         press("6", tr("- 친선 관계", "- Friendship"))
@@ -1831,6 +1853,7 @@ def check(binary, data, directory):
         ("bot_card", "_2-._6-."),
         ("grocery_pay", "_6-15."),
         ("grocery_expire", "." * 31),
+        ("bot_off", "_6-._2-."),
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 pub(in crate::world) struct DeathCounts {
     pub(in crate::world) revivals: u64,
     pub(in crate::world) mount_losses: u64,
+    pub(in crate::world) deactivations: u64,
 }
 
 impl World<'_> {
@@ -35,6 +36,7 @@ impl World<'_> {
         for fate in saved.zones.values().flat_map(|z| z.changed.values()) {
             counts.revivals += u64::from(fate.revivals);
             counts.mount_losses += u64::from(fate.mount_losses);
+            counts.deactivations += u64::from(fate.deactivated);
         }
         let hordes = saved.restored_hordes(
             self.lifecycle.as_ref().expect("enabled"),
@@ -185,6 +187,19 @@ impl World<'_> {
                             || d.animal_mount()
                             || d.rideable_mech()),
                     "invalid creature death history"
+                );
+            }
+            if f.deactivated {
+                ensure!(
+                    self.native_robot_controls_enabled()
+                        && f.dead
+                        && f.remains.is_none()
+                        && f.revivals == 0
+                        && f.mount_losses == 0
+                        && def.is_some_and(
+                            |d| d.revert_to_itype.is_some() && !d.flags.contains("PAY_BOT")
+                        ),
+                    "invalid robot deactivation history"
                 );
             }
             if f.revivals > 0 {

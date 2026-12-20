@@ -806,7 +806,19 @@ impl Language {
             .chain(self.card_command(game))
             .collect(),
             Mode::Mobility if game.mobility.selected_mech(world).is_some() => vec![
-                ('-', tr("배터리", "Battery")),
+                (
+                    '-',
+                    if game
+                        .mobility
+                        .direction
+                        .and_then(|dir| world.robot_shutdown(dir))
+                        .is_some()
+                    {
+                        tr("배터리·끄기", "Battery, off")
+                    } else {
+                        tr("배터리", "Battery")
+                    },
+                ),
                 ('m', tr("로봇 탑승", "Pilot mech")),
             ],
             Mode::Mobility if world.is_riding() => std::iter::once(('d', tr("내리기", "Dismount")))
@@ -849,6 +861,7 @@ impl Language {
                 }
                 choices.extend(self.livestock_commands(game));
                 choices.extend(self.pet_commands(game));
+                choices.extend(self.shutdown_command(game));
                 if show_mount && world.animal_care_enabled() {
                     choices.push(('t', tr("먹이 주기", "Feed")));
                     choices.push(('h', tr("안장", "Tack")));

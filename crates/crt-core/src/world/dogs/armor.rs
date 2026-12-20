@@ -45,7 +45,7 @@ pub(in crate::world) struct ArmorChange {
 }
 
 impl Monster<'_> {
-    fn original_armor(&self) -> Option<&StartingItem> {
+    pub(in crate::world) fn original_armor(&self) -> Option<&StartingItem> {
         let native = self.native.as_ref()?;
         let slot = native.armor_index?;
         native
@@ -54,11 +54,11 @@ impl Monster<'_> {
             .filter(|_| self.owns_native_slot(slot))
     }
 
-    fn fitted_armor(&self) -> Option<u64> {
+    pub(in crate::world) fn fitted_armor(&self) -> Option<u64> {
         self.timers.pet_armor.and_then(|a| a.fitted)
     }
 
-    fn armored(&self) -> bool {
+    pub(in crate::world) fn armored(&self) -> bool {
         self.fitted_armor().is_some()
             || !self.timers.pet_armor.is_some_and(|a| a.removed)
                 && self.native.as_ref().is_some_and(|n| n.has_armor)

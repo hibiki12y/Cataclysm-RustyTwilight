@@ -29,6 +29,17 @@ impl Language {
         }
     }
 
+    /// BN lists deactivation last in both friendly menus. A pet mech names
+    /// it beside its battery in the cockpit panel instead.
+    pub(in crate::view) fn shutdown_command(self, s: &Session) -> Option<(char, &'static str)> {
+        let w = &s.mission.world;
+        if s.mobility.selected_mech(w).is_some() {
+            return None;
+        }
+        w.robot_shutdown(s.mobility.direction?)
+            .map(|_| ('-', self.text("끄기", "Turn off")))
+    }
+
     /// BN prints the `pet` duration in whole units.
     pub(in crate::view) fn friendship_time(self, seconds: u64) -> String {
         let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -117,6 +128,9 @@ impl Language {
                 } else {
                     actions.push(('.', tr("확인", "Check")));
                 }
+            }
+            Some(CompanionChoice::Deactivate) => {
+                actions.push(('.', tr("로봇 끄기", "Deactivate")));
             }
             Some(CompanionChoice::Battery { action }) => {
                 if let Some(a) = action {
@@ -262,6 +276,7 @@ impl View {
             CompanionChoice::Battery { .. } => tr("로봇 배터리", "MECH BATTERY"),
             CompanionChoice::Card => tr("보안 카드", "SECURITY CARD"),
             CompanionChoice::Pay { .. } => tr("친선 관계", "FRIENDSHIP"),
+            CompanionChoice::Deactivate => tr("로봇 끄기", "DEACTIVATE"),
         };
         let mut lines = vec![
             self.paint(RUST, line(&format!("{title}   {name}"))),
@@ -377,6 +392,66 @@ impl View {
                     )),
                 ));
             }
+        } else if choice == CompanionChoice::Deactivate {
+            let off = direction
+                .and_then(|dir| w.robot_shutdown(dir))
+                .expect("selected robot");
+            let mission = &session.mission;
+            let named = |id: &str| {
+                w.map()
+                    .catalog()
+                    .item_kind(id)
+                    .map_or("?", |kind| self.item(mission, kind).1)
+            };
+            lines.push(self.paint(
+                WATER,
+                line(&format!(
+                    "{}   {}",
+                    tr("로봇 자리에", "On its square"),
+                    named(&off.item)
+                )),
+            ));
+            for (shown, ko, en) in [
+                (
+                    off.bag_contents,
+                    "가방 내용물 → 발밑",
+                    "Bag contents → your feet",
+                ),
+                (off.bag, "가방 → 발밑", "Bag → your feet"),
+                (off.armor, "갑옷 → 로봇 자리", "Armor → its square"),
+                (off.leash, "목줄 → 소지품", "Leash → inventory"),
+                (off.tack, "마구 → 소지품", "Tack → inventory"),
+                (off.battery, "배터리 → 발밑", "Battery → your feet"),
+            ] {
+                if shown {
+                    lines.push(line(tr(ko, en)));
+                }
+            }
+            if !off.ammo.is_empty() {
+                let ammo: Vec<_> = off
+                    .ammo
+                    .iter()
+                    .map(|(id, n)| format!("{} ×{n}", named(id)))
+                    .collect();
+                lines.push(line(&format!(
+                    "{}   {}",
+                    tr("탄약", "Ammo"),
+                    ammo.join(", ")
+                )));
+            }
+            lines.push(line(tr(
+                "CRT에서는 다시 배치할 수 없습니다.",
+                "CRT cannot deploy it again.",
+            )));
+            lines.push(self.paint(
+                MINT,
+                line(&format!(
+                    "{}   {}{}",
+                    tr(". / Enter 끄기", ". / Enter deactivate"),
+                    off.moves,
+                    tr(" 행동력", " moves")
+                )),
+            ));
         } else if choice == CompanionChoice::Card {
             let card = direction
                 .and_then(|dir| w.robot_card(dir))
@@ -701,12 +776,21 @@ impl View {
                 )));
             }
         } else {
+            let off = s
+                .mobility
+                .direction
+                .and_then(|dir| w.robot_shutdown(dir))
+                .is_some();
             lines.push(self.paint(
                 AMBER,
-                line(tr(
-                    "- 배터리 장착·분리   M 탑승",
-                    "- battery   M pilot mech",
-                )),
+                line(if off {
+                    tr(
+                        "- 배터리 장착·분리·로봇 끄기   M 탑승",
+                        "- battery, deactivate   M pilot mech",
+                    )
+                } else {
+                    tr("- 배터리 장착·분리   M 탑승", "- battery   M pilot mech")
+                }),
             ));
             if mech.weapon.is_some() && w.weapon_instance().is_some() {
                 lines.push(line(tr(

@@ -30,6 +30,8 @@ pub enum CompanionChoice {
     Pay {
         minutes: Option<u64>,
     },
+    /// Turn a friendly robot back into its item.
+    Deactivate,
 }
 
 impl CompanionChoice {
@@ -49,7 +51,7 @@ impl CompanionChoice {
         match self {
             Self::Milk { .. } | Self::PourMilk { .. } => ',',
             Self::Shear => 'x',
-            Self::Battery { .. } | Self::Card | Self::Pay { .. } => '-',
+            Self::Battery { .. } | Self::Card | Self::Pay { .. } | Self::Deactivate => '-',
         }
     }
 }
@@ -91,15 +93,22 @@ impl MobilityMenu {
         if key == '-' && world.bot_payment(dir).is_some() {
             return vec![Pay { minutes: None }];
         }
-        if key == '-' && self.selected_mech(world).is_some() {
-            let actions = world.mech_actions(dir);
-            if actions.is_empty() {
-                return vec![Battery { action: None }];
+        if key == '-' {
+            // A pet mech lists its battery first, then deactivation.
+            let mut rows = Vec::new();
+            if self.selected_mech(world).is_some() {
+                let actions = world.mech_actions(dir);
+                if actions.is_empty() {
+                    rows.push(Battery { action: None });
+                }
+                rows.extend(actions.into_iter().map(|a| Battery { action: Some(a) }));
             }
-            return actions
-                .into_iter()
-                .map(|a| Battery { action: Some(a) })
-                .collect();
+            if world.robot_shutdown(dir).is_some() {
+                rows.push(Deactivate);
+            }
+            if !rows.is_empty() {
+                return rows;
+            }
         }
         let Some(stock) = world.livestock(dir) else {
             return vec![];
@@ -379,6 +388,19 @@ impl Session<'_> {
                         Notice::MechBattery(change)
                     }
                     CompanionChoice::Battery { action: None } => bail!("no compatible battery"),
+                    CompanionChoice::Deactivate => {
+                        ensure!(key != 'x', "deactivate the robot with .");
+                        let report = next.deactivate_robot(
+                            self.mobility.direction.context("no selected robot")?,
+                        )?;
+                        Notice::RobotShutdown {
+                            item: next
+                                .map()
+                                .catalog()
+                                .item_kind(&report.item)
+                                .context("unknown robot item")?,
+                        }
+                    }
                     CompanionChoice::Card | CompanionChoice::Pay { .. } => unreachable!(),
                     CompanionChoice::Milk { vessel: None }
                         if !world.native_companion_actions_enabled() =>

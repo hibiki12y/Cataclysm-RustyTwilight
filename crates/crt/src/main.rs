@@ -97,6 +97,8 @@ const HELP: &str =
                    * to aim, and _ with an exit direction and D to dismount.
                    On a grocery bot, - opens its friendship menu. Type the minutes
                    (10 cash-card cents each) and press . to pay.
+                   On a friendly robot, - and . deactivate it into its item (a pet
+                   mech lists the battery first; press ] to reach it).
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1905,6 +1907,9 @@ fn main() -> Result<()> {
                             }
                             if let Some(pay) = world.bot_payment(dir) {
                                 state["mobility"]["bot_payment"] = serde_json::to_value(pay)?;
+                            }
+                            if let Some(off) = world.robot_shutdown(dir) {
+                                state["mobility"]["robot_shutdown"] = serde_json::to_value(off)?;
                             }
                             if let Some(mech) = session.mobility.selected_mech(world) {
                                 state["mobility"]["mech"] = serde_json::to_value(mech)?;

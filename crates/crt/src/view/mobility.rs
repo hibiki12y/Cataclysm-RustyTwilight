@@ -468,6 +468,7 @@ impl View {
         }
         let mut commands = self.language.livestock_commands(session);
         commands.extend(self.language.pet_commands(session));
+        commands.extend(self.language.shutdown_command(session));
         if !commands.is_empty() {
             let commands = commands
                 .into_iter()

@@ -795,3 +795,10 @@
 - A fixture that proves a revision rejects one field must carry no other
   new-revision field. Use a one-second `pet` effect, which every revision
   keeps, and assert the old build accepts the same fixture without it.
+- A creature that leaves the map without a kill, such as a lost mount or
+  a deactivated robot, must still balance the snapshot kill equation.
+  Mark its lifecycle `Fate` and make the restore validator check the mark.
+- `World::pickup` refuses for lack of room only with `manual_pickup`. A
+  test of a refused pickup must enable it and resume with the same rule.
+- The movement panel prints four commands per 52-column row and cuts the
+  last one. Keep a command label short and check it at 56×21 in Korean.

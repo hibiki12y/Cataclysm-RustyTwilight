@@ -596,3 +596,117 @@ fn no_cash_and_zero_minutes_record_nothing_and_old_campaigns_refuse() {
     old.replay("_6").unwrap();
     assert!(old.key('-').is_err());
 }
+
+fn deployed_turret(name: &str, start: Start<'_>) -> Session<'static> {
+    pen_with(name, start, |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"ammo":{"9mmfmj":90}}]);
+    })
+}
+
+/// The `-` key offers deactivation for a friendly turret. The panel names
+/// the revert item, the ammo and the cost at both terminal sizes. Commit
+/// after a reload: the turret becomes its item, 100 moves pass, and the
+/// replay records `-` and `.` and matches the live session.
+#[test]
+fn a_friendly_turret_deactivates_into_its_item_and_replays() {
+    let mut s = deployed_turret("turret-off", Start::default());
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 끄기", "- Turn off")]);
+    s.key('-').unwrap();
+    shows(
+        &s,
+        &[
+            ("로봇 끄기", "DEACTIVATE"),
+            ("로봇 자리에", "On its square"),
+            ("탄약", "Ammo"),
+            ("×90", "×90"),
+            ("100 행동력", "100 moves"),
+        ],
+    );
+    assert!(s.commands().is_empty());
+    let mut s = reload(&s);
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(&s, &[("로봇을 껐습니다", "Robot deactivated")]);
+    assert_eq!(s.commands(), "_6-.");
+    assert_eq!(s.mission.world.elapsed_moves() - before, 100);
+    assert!(s.mission.world.monsters().is_empty());
+    replay_from(initial, &reload(&s));
+}
+
+/// A pet mech lists its battery first and deactivation second. Step to
+/// the second row with `]`, commit, and find the battery at your feet.
+/// A v0.199.0 campaign offers no deactivation for the same turret.
+#[test]
+fn a_pet_mech_lists_deactivation_after_its_battery() {
+    let mut s = idle_robot(
+        "mech-off",
+        Start::default(),
+        "mon_mech_lifter",
+        json!([{"typeid":"id_industrial"},{"typeid":"huge_atomic_battery_cell","charges":149}]),
+    );
+    let initial = s.mission.clone();
+    s.replay("_6-._6-.").unwrap();
+    s.replay("_6").unwrap();
+    shows(&s, &[("배터리 장착·분리·로봇 끄기", "battery, deactivate")]);
+    s.key('-').unwrap();
+    assert!(matches!(
+        s.mobility.companion,
+        Some(CompanionChoice::Battery { .. })
+    ));
+    s.key(']').unwrap();
+    assert_eq!(s.mobility.companion, Some(CompanionChoice::Deactivate));
+    shows(
+        &s,
+        &[("배터리 → 발밑", "Battery → your feet"), ("2/2", "2/2")],
+    );
+    let mut s = reload(&s);
+    s.key('.').unwrap();
+    assert_eq!(s.commands(), "_6-._6-._6-].");
+    let w = &s.mission.world;
+    assert!(w.monsters().is_empty());
+    let cell = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "huge_atomic_battery_cell")
+        .unwrap();
+    assert_eq!(cell.position, Some(w.player()));
+    replay_from(initial, &reload(&s));
+    let mut old = deployed_turret(
+        "old-off",
+        Start {
+            campaign_rules: CampaignRules::NativeCompanionActions,
+            ..Start::default()
+        },
+    );
+    old.replay("_6").unwrap();
+    assert!(old.key('-').is_err());
+}
+
+/// A pet robot with every kind of gear lists each destination in BN's
+/// order, and the longest panel still fits both terminal sizes.
+#[test]
+fn a_fully_equipped_pet_robot_lists_every_destination() {
+    let effect = |id: &str| json!({"12":{"bp":"num_bp","eff_type":id,"duration":1,"intensity":1}});
+    let mut s = pen_with("gear-off", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_hazmatbot","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"effects":{"pet":effect("pet"),"leashed":effect("leashed")},
+            "storage_item":{"typeid":"backpack"},"inv":[{"typeid":"rock"}],
+            "armor_item":{"typeid":"jacket_leather"},"tied_item":{"typeid":"rope_6"}}]);
+    });
+    s.replay("_6-").unwrap();
+    shows(
+        &s,
+        &[
+            ("가방 내용물 → 발밑", "Bag contents → your feet"),
+            ("가방 → 발밑", "Bag → your feet"),
+            ("갑옷 → 로봇 자리", "Armor → its square"),
+            ("목줄 → 소지품", "Leash → inventory"),
+            ("700 행동력", "700 moves"),
+        ],
+    );
+    s.key('.').unwrap();
+    assert_eq!(s.commands(), "_6-.");
+    assert!(s.mission.world.monsters().is_empty());
+}

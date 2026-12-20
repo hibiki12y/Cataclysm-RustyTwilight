@@ -529,7 +529,7 @@ impl<'a> World<'a> {
             generated
                 .checked_sub(alive)
                 .and_then(|n| (n as u64).checked_add(deaths.revivals))
-                == Some(u64::from(s.kills) + deaths.mount_losses),
+                == Some(u64::from(s.kills) + deaths.mount_losses + deaths.deactivations),
             "invalid kill count"
         );
         next.kills = s.kills;

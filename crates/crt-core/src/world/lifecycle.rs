@@ -64,6 +64,10 @@ struct Fate {
     /// Deaths from a direct attack by another creature carry no player credit.
     #[serde(default, skip_serializing_if = "crate::world::lifecycle::no_losses")]
     mount_losses: u32,
+    /// monexamine::deactivate_pet turned the robot into its item. It left
+    /// no corpse and gave no kill credit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deactivated: bool,
     dead: bool,
     remains: Option<Corpse>,
 }
@@ -406,6 +410,23 @@ impl World<'_> {
             .then_some(0),
             rot_remainder: 0,
         });
+    }
+
+    /// Record a robot that left the map as an item, never as a body.
+    pub(super) fn record_deactivation(&mut self, index: usize) {
+        let Some(s) = &mut self.lifecycle else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        let life = s
+            .zones
+            .get_mut(id)
+            .expect("zone")
+            .changed
+            .entry(self.zombies[index].spawn_index)
+            .or_default();
+        life.dead = true;
+        life.deactivated = true;
     }
 
     pub(super) fn until_revival(&self, moves: u32) -> u32 {

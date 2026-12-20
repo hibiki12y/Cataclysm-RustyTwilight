@@ -171,6 +171,7 @@ CASES = {
     "bot_card": ("_2-._6-.", "4444....", ["--seed", "42"]),
     "grocery_pay": ("_6-5.", "_6-.", ["--seed", "42"]),
     "grocery_expire": ("", "." * 31, ["--seed", "42"]),
+    "bot_off": ("_6-.", "_2-.", ["--seed", "42"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -764,6 +765,38 @@ def check_grocery(name, initial, continued):
         and dropped.get("backpack") != bot["position"][:2]
     ):
         raise RuntimeError("an expired grocery bot kept its friendship or bag")
+
+
+def check_robot_shutdown(initial, continued):
+    """Each robot becomes its item. Ammo, bag and leash land where BN puts them."""
+    x, y = initial["player"]
+
+    def at(report, kind):
+        # The survivor's own worn backpack has no position.
+        return [
+            i["position"]
+            for i in report["item_instances"]
+            if i["id"] == kind and i["position"]
+        ]
+
+    if not (
+        initial["elapsed_moves"] == 100
+        and [m["id"] for m in initial["monsters"]] == ["mon_hazmatbot"]
+        and at(initial, "bot_turret_light") == [[x + 1, y]]
+        and at(initial, "9mmfmj") == [[x + 1, y]]
+        and initial["kills"] == 0
+    ):
+        raise RuntimeError("the turret did not become its item with its ammo")
+    if not (
+        continued["elapsed_moves"] == 100 + 100 + 200 + 200
+        and continued["monsters"] == []
+        and at(continued, "bot_hazmatbot") == [[x, y + 1]]
+        and at(continued, "rock") == [[x, y]]
+        and at(continued, "backpack") == [[x, y]]
+        and continued["inventory"].get("rope_6") == 1
+        and continued["kills"] == 0
+    ):
+        raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
 
 
 def check_companions(name, initial, continued):
@@ -2583,6 +2616,8 @@ def check_world(binary, data, directory, source):
         check_robot_cards(name, initial, continued)
     if name in {"grocery_pay", "grocery_expire"}:
         check_grocery(name, initial, continued)
+    if name == "bot_off":
+        check_robot_shutdown(initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
         check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:

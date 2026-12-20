@@ -1529,6 +1529,14 @@ impl View {
                         ),
                     ),
                 },
+                Some(Notice::RobotShutdown { item }) => self.paint(
+                    MINT,
+                    format!(
+                        " {}{}",
+                        tr("로봇을 껐습니다: ", "Robot deactivated: "),
+                        fit_name(self.item(&session.mission, item).1, 34)
+                    ),
+                ),
                 Some(Notice::BotPayment(pay)) if pay.minutes == 0 => self.paint(
                     AMBER,
                     tr(

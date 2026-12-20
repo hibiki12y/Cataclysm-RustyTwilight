@@ -5,6 +5,8 @@ use super::{Fingerprint, Monster, World};
 use crate::{Direction, MonsterAttitude, Outcome, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+mod shutdown;
+pub use shutdown::RobotShutdown;
 
 /// The flags that select a monexamine branch before mfriend_menu.
 pub(in crate::world) const ROBOT_FLAGS: [&str; 3] = ["RIDEABLE_MECH", "CARD_OVERRIDE", "PAY_BOT"];
@@ -152,7 +154,19 @@ impl World<'_> {
                 .revert_to_itype
                 .as_deref()
                 .map(|id| (id, data.item_definition(id).map(|it| &it.kind)));
-            hash.record(&(&d.id, marked, revert, &d.starting_ammo))?;
+            // Deactivation drops count-by-charges ammo as a single stack.
+            let ammo: Vec<_> = d
+                .starting_ammo
+                .iter()
+                .map(|(id, n)| {
+                    (
+                        id,
+                        n,
+                        data.item_definition(id).map(|it| it.count_by_charges),
+                    )
+                })
+                .collect();
+            hash.record(&(&d.id, marked, revert, ammo))?;
         }
         for id in [MILITARY_CARD, INDUSTRIAL_CARD, "cash_card"] {
             hash.record(&(
@@ -170,7 +184,7 @@ impl World<'_> {
     }
 
     /// BN examines an adjacent monster even while the survivor rides.
-    fn robot_target(&self, dir: Direction) -> Option<usize> {
+    fn examined_robot(&self, dir: Direction) -> Option<usize> {
         if !self.native_robot_controls_enabled()
             || self.hp == 0
             || self.animal_work.is_some()
@@ -181,7 +195,11 @@ impl World<'_> {
         let at = self.player.neighbor(dir)?;
         self.map.step_cost(self.player, at, self.distance)?;
         self.can_see(at).then_some(())?;
-        let index = self.zombies.iter().position(|m| m.position == at)?;
+        self.zombies.iter().position(|m| m.position == at)
+    }
+
+    fn robot_target(&self, dir: Direction) -> Option<usize> {
+        let index = self.examined_robot(dir)?;
         let m = &self.zombies[index];
         (m.summon.is_none() && m.robot_controls()).then_some(index)
     }

@@ -54,7 +54,7 @@ fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'stati
         {
             for actor in actors {
                 let row = actor.as_object_mut().unwrap();
-                for key in ["pet_duration", "paid_duration", "paid_bot"] {
+                for key in ["pet_duration", "paid_duration", "paid_bot", "robot_ammo"] {
                     row.remove(key);
                 }
             }

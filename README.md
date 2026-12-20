@@ -1995,6 +1995,16 @@ cargo run --quiet --locked -- --import-bn-world demo/grocery_expire/test.sav --s
 
 The first command pays $1.50 of $17.34 for 15 minutes, then buys 158 more minutes with the remaining $15.84. In the second, the bot has 30 paid seconds left. On the 31st wait it drops a hammer and a rock and turns neutral.
 
+## Turn off a friendly robot
+
+Select a friendly robot and press **-** to open its deactivation panel. The panel shows the item the robot becomes, where each piece of gear goes, the ammo that drops and the cost in moves. Press **.** to turn it off. A pet mech with a battery shows the battery row first, so press **]** to go to the deactivation row. You cannot deploy the item again in CRT.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/bot_off/test.sav --seed 42 --replay '_6-._2-.'
+```
+
+The friendly light turret to the east becomes a `bot_turret_light` for 100 moves, and its 90 rounds of 9mm drop on the same square. The pet cleaner bot to the south takes 500 moves. Its rock and backpack drop at your feet, the leash goes into your inventory, and the `bot_hazmatbot` stays on its square.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.

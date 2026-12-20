@@ -78,11 +78,18 @@ impl Mode {
 pub enum Notice {
     Saved,
     SaveFailed,
-    MaskPrepared { worn: bool },
-    DogWhistle { responded: usize },
+    MaskPrepared {
+        worn: bool,
+    },
+    DogWhistle {
+        responded: usize,
+    },
     PetLeash(crt_core::LeashAction),
     PetBag(crt_core::PetBagAction),
-    PetStash { stored: usize, skipped: usize },
+    PetStash {
+        stored: usize,
+        skipped: usize,
+    },
     PetStashProgress(crt_core::PetStashReport),
     PetStashCancelled,
     AnimalWork(crt_core::AnimalWorkReport),
@@ -90,13 +97,21 @@ pub enum Notice {
     MechBattery(crt_core::MechAction),
     RobotCard(crt_core::RobotCard),
     BotPayment(crt_core::BotPayment),
+    /// The revert item left on the robot's square.
+    RobotShutdown {
+        item: crt_core::Item,
+    },
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),
     PetTraining(crt_core::PetTrainingReport),
     PetRenamed,
-    PetPushed { moved: bool },
-    PetOrders { docile: bool },
+    PetPushed {
+        moved: bool,
+    },
+    PetOrders {
+        docile: bool,
+    },
     SectorGate,
 }
 

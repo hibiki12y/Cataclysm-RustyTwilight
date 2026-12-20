@@ -1,7 +1,11 @@
 //! Security cards, payments and deactivation run in imported worlds with
 //! the same clock, attitude and snapshot restore used by a real session.
 use super::*;
-use crt_core::{BotPayment, Direction::North, MonsterAttitude, PetBagAction, RobotCard};
+use crt_core::{
+    BotPayment,
+    Direction::{North, West},
+    MonsterAttitude, PetBagAction, Point, RobotCard, RobotShutdown,
+};
 
 fn current(s: &BnSave) -> World<'static> {
     let mut w = game(s);
@@ -778,4 +782,328 @@ fn saved_paid_time_cannot_exceed_the_bought_minutes() {
             "{until}"
         );
     }
+}
+
+/// A friendly robot without the `pet` effect, as an item deploys most
+/// turrets and bots. BN reaches it through mfriend_menu.
+fn deployed(kind: &str, ammo: Value) -> Value {
+    let mut raw = idle(kind, json!([]));
+    let m = &mut raw["active_monsters"][0];
+    m["friendly"] = json!(-1);
+    m["hp"] = json!(5);
+    m["ammo"] = ammo;
+    raw
+}
+
+fn on(w: &World, at: Point, kind: &str) -> Vec<u64> {
+    w.instances()
+        .filter(|it| it.position == Some(at) && w.item_id(it.kind) == kind)
+        .map(|it| it.id)
+        .collect()
+}
+
+fn units(w: &World, at: Point, kind: &str) -> u32 {
+    w.instances()
+        .filter(|it| it.position == Some(at) && w.item_id(it.kind) == kind)
+        .map(|it| u32::from(w.pack_charges(it.id).unwrap_or(it.count)))
+        .sum()
+}
+
+/// Every key named `key` in a snapshot.
+fn visit(value: &mut Value, key: &str, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key(key) {
+                f(map);
+            }
+            for child in map.values_mut() {
+                visit(child, key, f);
+            }
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|row| visit(row, key, f)),
+        _ => (),
+    }
+}
+
+/// BN's deactivate_pet detaches each piece in order: the bag contents
+/// and the bag to the survivor's square, the armor to the robot's square,
+/// the leash into the inventory, then the revert item on the robot's
+/// square. Each bag step and the armor cost 200 moves on top of 100.
+/// The robot leaves no corpse and no kill, and the world still resumes.
+#[test]
+fn deactivation_returns_each_piece_to_its_bn_square() {
+    let mut raw = pen("mon_hazmatbot", json!([]));
+    let m = &mut raw["active_monsters"][0];
+    m["storage_item"] = json!({"typeid":"backpack"});
+    m["inv"] = json!([{"typeid":"hammer"},{"typeid":"rock"}]);
+    m["armor_item"] = json!({"typeid":"jacket_leather"});
+    m["tied_item"] = json!({"typeid":"rope_6"});
+    m["effects"]["leashed"] = effect("leashed", 1);
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.rename_pet(East, "Bolt").unwrap();
+    let (player, robot) = (w.player(), w.monsters()[0].position);
+    let (hp, max) = (w.monsters()[0].hp, w.monsters()[0].max_hp());
+    let damage = 4001 - (4001 * u32::from(hp) / u32::from(max)).max(1);
+    let preview = w.robot_shutdown(East).unwrap();
+    assert_eq!(
+        preview,
+        RobotShutdown {
+            item: "bot_hazmatbot".into(),
+            gear: true,
+            bag_contents: true,
+            bag: true,
+            armor: true,
+            leash: true,
+            tack: false,
+            battery: false,
+            ammo: Default::default(),
+            moves: 700,
+            damage,
+            label: Some("Bolt".into()),
+            friendly_spawn: true,
+        }
+    );
+    let mut w = restore(&s, &w);
+    let (before, cost, kills) = (w.elapsed_moves(), w.elapsed_cost(700), w.kills());
+    assert_eq!(w.deactivate_robot(East).unwrap(), preview);
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    assert!(w.monsters().is_empty() && w.corpses().next().is_none());
+    assert_eq!(w.kills(), kills);
+    for kind in ["hammer", "rock", "backpack"] {
+        assert_eq!(on(&w, player, kind).len(), 1, "{kind}");
+    }
+    for kind in ["jacket_leather", "bot_hazmatbot"] {
+        assert_eq!(on(&w, robot, kind).len(), 1, "{kind}");
+    }
+    let rope = ids(&w, "rope_6");
+    assert_eq!(rope.len(), 1);
+    assert_eq!(w.instance(rope[0]).unwrap().position, None);
+    let mut w = restore(&s, &w);
+    w.advance_time(100).unwrap();
+    assert!(w.monsters().is_empty());
+    restore(&s, &w);
+}
+
+/// BN drops the ammo map beside the revert item unless the robot is
+/// INTERIOR_AMMO. Count-by-charges rounds form one stack, while a tool
+/// such as a science bot's manhack drops as separate items. Each robot
+/// waits first, so a native check may already have recorded its slot.
+#[test]
+fn deactivation_drops_ammo_as_bn_counts_it() {
+    for (kind, ammo, item, drops) in [
+        (
+            "mon_turret_light",
+            json!({"9mmfmj":90}),
+            "bot_turret_light",
+            vec![("9mmfmj", 1, 90)],
+        ),
+        (
+            "mon_science_bot",
+            json!({"bot_manhack":5}),
+            "bot_science_bot",
+            vec![("bot_manhack", 5, 5)],
+        ),
+        (
+            "mon_grenade_hack",
+            json!({"grenade":1}),
+            "bot_grenade_hack",
+            vec![("grenade", 0, 0)],
+        ),
+        (
+            "mon_secubot",
+            json!({"556":0}),
+            "bot_secubot",
+            vec![("556", 0, 0)],
+        ),
+    ] {
+        let s = native(deployed(kind, ammo)).unwrap();
+        let mut w = current(&s);
+        w.advance_time(600).unwrap();
+        let mut w = restore(&s, &w);
+        let robot = w.monsters()[0].position;
+        let preview = w.robot_shutdown(East).unwrap();
+        assert!(!preview.gear && !preview.friendly_spawn, "{kind}");
+        assert_eq!(preview.moves, 100);
+        let before = w.elapsed_moves();
+        let cost = w.elapsed_cost(100);
+        w.deactivate_robot(East).unwrap();
+        assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+        assert_eq!(on(&w, robot, item).len(), 1, "{kind}");
+        for (id, items, count) in drops {
+            assert_eq!(on(&w, robot, id).len(), items, "{kind}");
+            assert_eq!(units(&w, robot, id), count, "{kind}");
+        }
+        let mut w = restore(&s, &w);
+        w.advance_time(10).unwrap();
+        restore(&s, &w);
+    }
+}
+
+/// A carded mech has no bag, armor or leash. Its battery keeps its charge
+/// and drops on the survivor's square, and the frame becomes its item.
+#[test]
+fn a_carded_mech_drops_its_battery_at_the_survivors_feet() {
+    let mut items = carried(&["id_industrial"]);
+    items
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":CELL,"charges":500}));
+    let s = native(idle("mon_mech_lifter", items)).unwrap();
+    let mut w = current(&s);
+    assert_eq!(w.robot_shutdown(East), None);
+    w.swipe_robot_card(East).unwrap();
+    let cell = ids(&w, CELL)[0];
+    w.change_mech_battery(East, MechAction::Insert(cell))
+        .unwrap();
+    let mut w = restore(&s, &w);
+    let (player, robot) = (w.player(), w.monsters()[0].position);
+    let report = w.deactivate_robot(East).unwrap();
+    assert!(report.gear && report.battery && report.friendly_spawn);
+    assert_eq!(
+        (report.item.as_str(), report.moves),
+        ("bot_mech_lifter", 100)
+    );
+    assert_eq!(on(&w, player, CELL), [cell]);
+    assert_eq!(w.battery(cell).unwrap().charges, 500);
+    assert_eq!(on(&w, robot, "bot_mech_lifter").len(), 1);
+    restore(&s, &w);
+}
+
+/// BN's i_add never refuses a leash, but CRT cannot carry one without
+/// room. A survivor with no pack and a wielded hammer finds the rope at
+/// their feet instead.
+#[test]
+fn a_leash_without_room_lands_at_the_survivors_feet() {
+    let mut raw = pen("mon_hazmatbot", json!([]));
+    raw["player"]["worn"] = json!([]);
+    raw["player"]["weapon"] = json!({"typeid":"hammer"});
+    let m = &mut raw["active_monsters"][0];
+    m["tied_item"] = json!({"typeid":"rope_6"});
+    m["effects"]["tied"] = effect("tied", 1);
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.set_manual_pickup(true);
+    let player = w.player();
+    let report = w.deactivate_robot(East).unwrap();
+    // BN's label ignores `tied`; only `leashed` names the removed items.
+    assert!(report.leash && !report.gear);
+    assert_eq!(report.moves, 100);
+    assert_eq!(on(&w, player, "rope_6").len(), 1);
+    let mut next = current(&s);
+    next.set_manual_pickup(true);
+    resume_from(next, &w);
+}
+
+/// BN offers no deactivation for a hostile robot, a grocery bot, a mech or
+/// utility robot before its card, an animal, or while riding. A v0.199.0
+/// campaign has no deactivation. Each refusal leaves the world unchanged.
+#[test]
+fn deactivation_refusals_change_nothing() {
+    let mut cases = vec![
+        native(idle("mon_turret_light", json!([]))).unwrap(),
+        native(paid(1, Some(60), None)).unwrap(),
+        native(deployed("mon_hazmatbot", json!(null))).unwrap(),
+        native(deployed("mon_mech_lifter", json!(null))).unwrap(),
+        native(pen("mon_dog", json!([]))).unwrap(),
+    ];
+    let mut raw = rider();
+    raw["active_monsters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":"mon_turret_light","friendly":-1,"hp":30,"pos_abs":[-7,-8,0]}));
+    cases.push(native(raw).unwrap());
+    for (i, s) in cases.iter().enumerate() {
+        let mut w = current(s);
+        if i == 5 {
+            w.mount_animal(East).unwrap();
+            assert_eq!(w.robot_shutdown(North), None);
+            assert!(w.deactivate_robot(North).is_err());
+            w.dismount_animal(West).unwrap();
+            assert!(w.robot_shutdown(North).is_some());
+            continue;
+        }
+        let original = state(&w);
+        assert_eq!(w.robot_shutdown(East), None, "{i}");
+        assert!(w.deactivate_robot(East).is_err(), "{i}");
+        assert_eq!(state(&w), original);
+    }
+    let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+    let mut w = previous(&s);
+    assert_eq!(w.robot_shutdown(East), None);
+    assert!(w.deactivate_robot(East).is_err());
+}
+
+/// The robot ammo map is a v0.200.0 import field and the only new field
+/// in this fixture. An older world cannot hold it, an INTERIOR_AMMO robot
+/// never records it, and an older campaign cannot restore a deactivation.
+#[test]
+fn old_revisions_reject_robot_ammo_and_deactivation() {
+    for (kind, ammo, field) in [
+        ("mon_turret_light", json!({"9mmfmj":90}), true),
+        ("mon_turret_light", json!({"9mmfmj":0}), false),
+        ("mon_grenade_hack", json!({"grenade":1}), false),
+    ] {
+        let s = native(deployed(kind, ammo)).unwrap();
+        let source = serde_json::to_value(&s).unwrap().to_string();
+        assert_eq!(source.contains("robot_ammo"), field, "{kind}");
+        let mut old: Value = serde_json::from_str(&source).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("native_robot_controls")
+            .unwrap();
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        assert_eq!(old.build_nearby(data()).is_err(), field, "{kind}");
+    }
+    let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+    let mut w = current(&s);
+    w.deactivate_robot(East).unwrap();
+    let snapshot = serde_json::from_value(state(&w)).unwrap();
+    assert!(previous(&s)
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
+}
+
+/// The lifecycle keeps the slot of a deactivated robot. Dropping that
+/// record, or moving it to a living robot, leaves the population and the
+/// kill count inconsistent, so the snapshot is rejected unchanged.
+#[test]
+fn a_forged_deactivation_record_is_rejected() {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    raw["active_monsters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":"mon_turret_light","friendly":-1,"hp":30,"pos_abs":[-7,-8,0]}));
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.deactivate_robot(East).unwrap();
+    let original = state(&w);
+    let mut forged = Vec::new();
+    let mut cleared = original.clone();
+    visit(&mut cleared, "deactivated", &mut |m| {
+        m.remove("deactivated");
+    });
+    forged.push(cleared);
+    let mut moved = original.clone();
+    visit(&mut moved, "changed", &mut |m| {
+        let changed = m["changed"].as_object_mut().unwrap();
+        let (slot, fate) = changed
+            .iter()
+            .next()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .unwrap();
+        changed.remove(&slot);
+        changed.insert(if slot == "0" { "1" } else { "0" }.into(), fate);
+    });
+    forged.push(moved);
+    for (i, edited) in forged.into_iter().enumerate() {
+        assert_ne!(edited, original, "{i}");
+        let mut copy = current(&s);
+        assert!(
+            copy.restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{i}"
+        );
+    }
+    restore(&s, &w);
 }

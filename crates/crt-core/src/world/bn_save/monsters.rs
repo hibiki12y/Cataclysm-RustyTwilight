@@ -231,6 +231,11 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) paid_bot: Option<super::super::mounts::PaidBotClock>,
+    /// Since v0.200.0, the rounds and tools left in a robot's BN `ammo`
+    /// map. Deactivation drops them beside the revert item. Empty entries
+    /// and INTERIOR_AMMO payloads are left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::world) robot_ammo: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
@@ -423,6 +428,14 @@ impl RawMonster {
             pet_duration: None,
             paid_duration: None,
             paid_bot: None,
+            robot_ammo: if inventory.native_world
+                && def.revert_to_itype.is_some()
+                && !def.flags.contains("INTERIOR_AMMO")
+            {
+                robot_ammo(&self.ammo, def, inventory)?
+            } else {
+                BTreeMap::new()
+            },
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
@@ -668,6 +681,47 @@ impl RawMonster {
     }
 }
 
+/// monster::load reads the `ammo` map, or splits a legacy round count by
+/// the starting proportions. A non-AMMO tool, such as a dispatch bot's
+/// grenade hack, counts whole items, so both kinds share one bound.
+fn robot_ammo(
+    raw: &Value,
+    def: &crate::MonsterDefinition,
+    inventory: &mut Inventory<'_>,
+) -> Result<BTreeMap<String, u32>> {
+    let rows: BTreeMap<String, i64> = match raw {
+        Value::Null => BTreeMap::new(),
+        Value::Number(n) => {
+            let old = n.as_i64().context("invalid BN robot ammo")?;
+            let total: i64 = def.starting_ammo.values().map(|&n| i64::from(n)).sum();
+            if total == 0 {
+                BTreeMap::new()
+            } else {
+                def.starting_ammo
+                    .iter()
+                    .map(|(id, &n)| (id.clone(), old * i64::from(n) / (100 * total)))
+                    .collect()
+            }
+        }
+        _ => BTreeMap::deserialize(raw).context("invalid BN robot ammo")?,
+    };
+    let mut ammo = BTreeMap::new();
+    for (id, count) in rows {
+        if count <= 0 {
+            continue;
+        }
+        if inventory.data.item_definition(&id).is_none() {
+            inventory
+                .warnings
+                .insert("Unknown robot ammunition was omitted.".into());
+            continue;
+        }
+        ensure!(count <= i64::from(u16::MAX), "invalid BN robot ammo");
+        ammo.insert(id, count as u32);
+    }
+    Ok(ammo)
+}
+
 impl NativeMonster {
     /// Equipment follows loose items in monster::die order. Check each
     /// boundary before using saved indices, including on inactive floors.
@@ -690,7 +744,10 @@ impl NativeMonster {
             None => true,
             Some(seconds) => enabled && seconds > 1 && self.evolution.is_some_and(|e| e.effect_pet),
         };
-        pet && (enabled || self.paid_duration.is_none() && self.paid_bot.is_none())
+        pet && (enabled
+            || self.paid_duration.is_none()
+                && self.paid_bot.is_none()
+                && self.robot_ammo.is_empty())
             && self
                 .paid_bot
                 .map_or(true, |c| c.cooldown <= 1 && (c.cooldown > 0 || !c.enabled))
