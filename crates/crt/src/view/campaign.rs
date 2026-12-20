@@ -305,20 +305,67 @@ impl View {
         lines
     }
 
-    fn stair_hint(&self, game: &Mission) -> Option<&'static str> {
+    pub(super) fn stair_hint(&self, game: &Mission) -> Option<&'static str> {
         if !game.levels_enabled() {
             return None;
         }
         let tr = |ko, en| self.language.text(ko, en);
+        let down = game.can_travel_vertical(Vertical::Down);
+        let up = game.can_travel_vertical(Vertical::Up);
+        if game.world.native_mount_stairs_enabled()
+            && game.world.is_riding()
+            && !game.phase.finished()
+        {
+            let push_down = game.stair_push_plan(Vertical::Down).is_some();
+            let push_up = game.stair_push_plan(Vertical::Up).is_some();
+            let pass_down = down && game.world.native_stair_bypass(Vertical::Down).is_some();
+            let pass_up = up && game.world.native_stair_bypass(Vertical::Up).is_some();
+            match (push_down, push_up) {
+                (true, false) if pass_up => {
+                    return Some(tr("[ 적 확인  ] 통과", "[ check  ] pass"))
+                }
+                (false, true) if pass_down => {
+                    return Some(tr("[ 통과  ] 적 확인", "[ pass  ] check"))
+                }
+                (true, true) => return Some(tr("[ ] 적 통과 확인", "[ ] Check landing")),
+                (true, false) if up => return Some(tr("[ 적 확인  ] 상승", "[ check   ] up")),
+                (false, true) if down => return Some(tr("[ 하강  ] 적 확인", "[ down   ] check")),
+                (true, false) => return Some(tr("[ 적 통과 확인", "[ Check landing")),
+                (false, true) => return Some(tr("] 적 통과 확인", "] Check landing")),
+                (false, false) => {}
+            }
+            return match (down, up) {
+                (true, true) if pass_down && pass_up => {
+                    Some(tr("[ ] 적 옆으로 통과", "[ ] Ride past enemy"))
+                }
+                (true, true) if pass_down => Some(tr("[ 적 통과  ] 상승", "[ pass  ] up")),
+                (true, true) if pass_up => Some(tr("[ 하강  ] 적 통과", "[ down  ] pass")),
+                (true, false) if pass_down => {
+                    Some(tr("[ 적 옆으로 하강", "[ Ride down past enemy"))
+                }
+                (false, true) if pass_up => Some(tr("] 적 옆으로 상승", "] Ride up past enemy")),
+                (true, true) => Some(tr("[ 기승 하강  ] 상승", "[ ride down  ] up")),
+                (true, false) => Some(tr("[ 기승 하강", "[ Ride down")),
+                (false, true) => Some(tr("] 기승 상승", "] Ride up")),
+                (false, false) => [Vertical::Down, Vertical::Up]
+                    .into_iter()
+                    .find_map(|dir| game.world.mount_stair_block(dir))
+                    .map(|block| match block {
+                        crt_core::MountStairBlock::Stairs => {
+                            tr("계단 앞에서 내리기", "Dismount for stairs")
+                        }
+                        crt_core::MountStairBlock::Ladder => {
+                            tr("사다리 앞에서 내리기", "Dismount for ladder")
+                        }
+                    }),
+            };
+        }
         let lift = game
             .world
             .map()
             .at(game.world.player())
             .is_some_and(|c| c.terrain.id == "t_elevator");
-        match (
-            game.can_travel_vertical(Vertical::Down),
-            game.can_travel_vertical(Vertical::Up),
-        ) {
+        match (down, up) {
             (true, true) if lift => Some(tr("[ 승강기 하강  ] 상승", "[ lift down  ] up")),
             (true, true) => Some(tr("[ 아래로  ] 위로", "[ down   ] up")),
             (true, false) if lift => Some(tr("[ 승강기 하강", "[ lift down")),

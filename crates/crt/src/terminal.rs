@@ -221,7 +221,9 @@ pub fn play(
                     });
                     continue;
                 }
-                KeyCode::Esc if session.mobility.submenu() => '\u{1b}',
+                KeyCode::Esc if session.mobility.submenu() || session.stair_push.is_some() => {
+                    '\u{1b}'
+                }
                 KeyCode::Esc if session.start_menu_visible() => '0',
                 KeyCode::Esc => {
                     if session.mode == Mode::Move {

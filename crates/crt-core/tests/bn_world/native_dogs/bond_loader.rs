@@ -99,6 +99,11 @@ fn pet_bond_loader_rechecks_dates_levels_owners_and_older_revisions() {
     previous
         .as_object_mut()
         .unwrap()
+        .remove("native_mount_stairs")
+        .unwrap();
+    previous
+        .as_object_mut()
+        .unwrap()
         .remove("native_mount_fear")
         .unwrap();
     previous

@@ -679,3 +679,7 @@
 - Check the full five seconds of a fall on native import and restore.
   With mount fear disabled, use a small catalog whose longest knockdown
   lasts three seconds. Reject an extra move without modifying the world.
+- Check hostile landings with both aligned and offset stair pairs.
+  BN returns matching coordinates before asking about the occupant.
+  Verify the stair key, the saved command, the alternate square and the
+  move cost separately for each layout.

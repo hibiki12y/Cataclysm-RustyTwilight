@@ -29,6 +29,7 @@ pub(super) const RUST: Color = Color::RGB(250, 132, 75);
 
 pub(super) fn map_mode(game: &Session) -> bool {
     !game.start_menu_visible()
+        && game.stair_push.is_none()
         && matches!(
             game.mode,
             Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
@@ -376,7 +377,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         for (i, (key, title)) in items.into_iter().skip(page * 10).take(10).enumerate() {
             let slot = i as i32;
-            let shortcut = if contextual && (game.mode != Mode::Move || game.start_menu_visible()) {
+            let shortcut = if contextual
+                && (game.mode != Mode::Move
+                    || game.start_menu_visible()
+                    || game.stair_push.is_some())
+            {
                 key
             } else {
                 client.prefs.shortcut(key)

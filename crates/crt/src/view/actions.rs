@@ -28,6 +28,15 @@ impl Language {
             actions.push(('0', tr("취소", "Cancel")));
             return (true, actions);
         }
+        if game.stair_push.is_some() {
+            return (
+                true,
+                vec![
+                    ('y', tr("밀고 지나가기", "Push past")),
+                    ('n', tr("취소", "Cancel")),
+                ],
+            );
+        }
         if game.conversation_prompt() {
             return (
                 true,
@@ -88,26 +97,40 @@ impl Language {
             }
         }
 
+        for (key, dir) in [('[', Vertical::Down), (']', Vertical::Up)] {
+            if mission.stair_push_plan(dir).is_some() {
+                items.push((key, tr("적을 밀고 통과할지 확인", "Check blocked landing")));
+            }
+        }
         let down = mission.can_travel_vertical(Vertical::Down);
         let up = mission.can_travel_vertical(Vertical::Up);
         if down || up {
             let animals = world.native_stair_animals_staying().is_some_and(|n| n > 0);
             let leading = animals && super::campaign::led_stair_pet(mission);
+            let riding = world.native_mount_stairs_enabled() && world.is_riding();
             if down {
-                let label = if leading {
+                let label = if riding && world.native_stair_bypass(Vertical::Down).is_some() {
+                    tr("적 옆으로 하강", "Ride down past enemy")
+                } else if leading {
                     tr("아래층 · 목줄로 동행 가능", "Descend · led pets may follow")
                 } else if animals {
                     tr("아래층 · 동물은 남음", "Descend · animals stay")
+                } else if riding {
+                    tr("기승 하강", "Ride down")
                 } else {
                     tr("아래층", "Descend")
                 };
                 items.push(('[', label));
             }
             if up {
-                let label = if leading {
+                let label = if riding && world.native_stair_bypass(Vertical::Up).is_some() {
+                    tr("적 옆으로 상승", "Ride up past enemy")
+                } else if leading {
                     tr("위층 · 목줄로 동행 가능", "Ascend · led pets may follow")
                 } else if animals {
                     tr("위층 · 동물은 남음", "Ascend · animals stay")
+                } else if riding {
+                    tr("기승 상승", "Ride up")
                 } else {
                     tr("위층", "Ascend")
                 };

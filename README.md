@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.192.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.193.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [Ride an animal upstairs](#ride-an-animal-upstairs).
 - [When a horse balks](#when-a-horse-balks).
 - [Train a pet](#train-a-pet).
 - [Play with a pet](#play-with-a-pet).
@@ -1839,6 +1840,21 @@ cargo run --quiet --locked -- --load fall-v192.json --replay '.'
 
 In the third command, combat training lets Willow step east. The last two commands save after five waits without a saddle, then wait once more. With this seed the rider falls beside the horse and injures their right foot.
 
+## Ride an animal upstairs
+
+Create the examples with `python3 crates/scripts/demo-worlds.py demo`. Press **]** to go up and **[** to come back. Pip, the dog carrying this small survivor, can use stairs. Press **M** to check whether your mount can use the passage.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mount_stairs/test.sav --seed 42 --replay ']' --save ride-v193.json
+cargo run --quiet --locked -- --load ride-v193.json --replay '['
+cargo run --quiet --locked -- --import-bn-world demo/mount_ladder/test.sav --seed 42 --replay ']['
+cargo run --quiet --locked -- --import-bn-world demo/mount_push/test.sav --seed 42 --replay ']n' --save push-v193.json
+cargo run --quiet --locked -- --load push-v193.json --replay ']y'
+cargo run --quiet --locked -- --import-bn-world demo/mount_aligned/test.sav --seed 42 --replay ']'
+```
+
+In the fourth command the upper stairs are one square to the east and a zombie blocks the landing. Press **N** or **Esc** to stay put. Press **]** again and confirm with **Y** to emerge beside the zombie with Pip. The zombie stays on the stairs. In the last example the stairs line up. Press **]** once to emerge beside the zombie.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2710,7 +2726,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.192.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.193.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

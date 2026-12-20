@@ -217,6 +217,11 @@ impl View {
                     ));
                 }
             }
+            if world.native_mount_stairs_enabled() {
+                if let Some(hint) = self.stair_hint(&session.mission) {
+                    lines.push(self.paint(AMBER, line(hint)));
+                }
+            }
             if world.mount_webbed() > 0 {
                 lines.push(self.paint(
                     DANGER,

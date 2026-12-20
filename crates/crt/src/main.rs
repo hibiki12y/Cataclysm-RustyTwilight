@@ -1846,6 +1846,13 @@ fn main() -> Result<()> {
                     state["lua_item_prompt"] = serde_json::json!({"question":q,"yes_allows":yes});
                 }
                 if session.mission.campaign.is_some() {
+                    if let Some((dir, _)) = &session.stair_push {
+                        state["stairs"]["confirm"] = match dir {
+                            crt_core::overmap::Vertical::Up => "up",
+                            crt_core::overmap::Vertical::Down => "down",
+                        }
+                        .into();
+                    }
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
                     if let Some(stair) = session.guide_stair {
                         state["guide_stair"] = serde_json::to_value(stair)?;
@@ -2483,6 +2490,37 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["stairs"] = json!({"down":game.can_travel_vertical(Vertical::Down),"up":game.can_travel_vertical(Vertical::Up)});
+            if game.world.native_mount_stairs_enabled() && game.world.is_riding() {
+                let mut costs = Vec::new();
+                for (name, dir) in [("down", Vertical::Down), ("up", Vertical::Up)] {
+                    if game.can_travel_vertical(dir) {
+                        let bypass = game.world.native_stair_bypass(dir);
+                        costs.push((name, bypass.as_ref().map_or(0, |p| p.moves)));
+                        if let Some(plan) = bypass {
+                            result["stairs"]["bypass"][name] = json!(plan);
+                        }
+                    }
+                    if let Some(plan) = game.stair_push_plan(dir) {
+                        result["stairs"]["push"][name] = json!(plan);
+                    }
+                    if let Some(block) = game.world.mount_stair_block(dir) {
+                        result["stairs"]["mount_block"][name] = match block {
+                            crt_core::MountStairBlock::Stairs => "stairs",
+                            crt_core::MountStairBlock::Ladder => "ladder",
+                        }
+                        .into();
+                    }
+                }
+                if let Some(&(_, cost)) = costs.first() {
+                    if costs.iter().all(|&(_, n)| n == cost) {
+                        result["stairs"]["mounted_moves"] = cost.into();
+                    } else {
+                        for (name, amount) in costs {
+                            result["stairs"]["mounted_moves_by_direction"][name] = amount.into();
+                        }
+                    }
+                }
+            }
             if let Some(n) = game.world.native_stair_animals_staying() {
                 result["stairs"]["animals_staying"] = json!(n);
             }

@@ -288,6 +288,7 @@ impl Client {
             'q' => Some(Quit),
             _ if session.mode == Mode::Move
                 && !session.start_menu_visible()
+                && session.stair_push.is_none()
                 && key.into_i32() < 128 =>
             {
                 Some(Key(self.prefs.mapping(ch)))
@@ -385,7 +386,7 @@ impl Client {
             Command::Back if game.start_menu_visible() => {
                 return self.command(Command::Key('0'), game, storage);
             }
-            Command::Back if game.mobility.submenu() => {
+            Command::Back if game.mobility.submenu() || game.stair_push.is_some() => {
                 return self.command(Command::Key('\u{1b}'), game, storage);
             }
             Command::Back if game.mode == Mode::Move => return false,
@@ -621,7 +622,11 @@ impl Client {
                 if self.walk.is_some() {
                     return Some(Command::Stop);
                 }
-                if self.settings || self.slots.selected.is_some() || session.mode != Mode::Move {
+                if self.settings
+                    || self.slots.selected.is_some()
+                    || session.mode != Mode::Move
+                    || session.stair_push.is_some()
+                {
                     return Some(Command::Back);
                 }
                 if !session.mission.phase.finished()

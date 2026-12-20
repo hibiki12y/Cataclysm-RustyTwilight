@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.192.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.193.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1332,7 +1332,7 @@ cargo run --quiet --locked -- --load ride-v098.json --replay '@gd_2d'
 
 [탑승 동작](crt-core/src/world/mounts.rs)은 BN의 영구 우호 상태인 탈 수 있는 동물을 확인하고 장비와 무게, 지형에 따라 이동 시간을 계산합니다. `movement.mount`에서 탈것의 위치와 속도를 확인합니다. 거미줄은 말에게만 3단계로 적용되고 속도는 300에서 270으로 낮아집니다. 첫 이동에 46, 탈출 직후까지 84, 하차까지 196의 시간이 듭니다. 생존자의 지구력은 8,000으로 유지됩니다.
 
-[탑승 검사](crt-core/tests/bn_world/mounts.rs)는 끊어진 탑승 관계, 탈출 실패, 잘못된 저장을 확인합니다. [길들이기와 안장 탈착](#말에게-먹이를-주고-안장-채우기)을 지원합니다. [말에 탄 채 이웃 구역으로 이동](#말과-전기자전거로-이웃-구역-다녀오기)할 수 있습니다. [접근 거부와 낙마](#말이-적을-보고-멈출-때)를 지원합니다. 기승 공격, 탑승 중의 차량·계단 이용과 깊은 물 진입은 제외합니다.
+[탑승 검사](crt-core/tests/bn_world/mounts.rs)는 끊어진 탑승 관계, 탈출 실패, 잘못된 저장을 확인합니다. [길들이기와 안장 탈착](#말에게-먹이를-주고-안장-채우기)을 지원합니다. [말에 탄 채 이웃 구역으로 이동](#말과-전기자전거로-이웃-구역-다녀오기)할 수 있습니다. [접근 거부와 낙마](#말이-적을-보고-멈출-때)를 지원합니다. 동물에 따라 [계단이나 사다리를 이용](#동물을-타고-계단-오르기)할 수 있습니다. 기승자가 손에 든 무기로 적을 공격할 수 있습니다. 탑승 중의 차량 이용과 깊은 물 진입은 제외합니다.
 
 ## 흡입기를 전달하고 보상 확인하기
 
@@ -2282,6 +2282,25 @@ cargo run --quiet --locked -- --load fall-v192.json --replay '.'
 [기승 중 공포](crt-core/src/world/mounts/fear.rs)는 `PLAYER_CLOSE`에 겁을 내는 동물에 적용합니다. 보이는 적이 15칸 이내에 있으면 거리를 좁히는 걸음을 거부합니다. 10칸 이내에서는 매초 적마다 크기, 안장, 동물 공감, 힘과 민첩, 생존술과 운전 기술을 반영해 낙마를 판정합니다. `COMBAT_MOUNT`가 있으면 두 반응 모두 일어나지 않습니다.
 
 거부 비용은 20행동점입니다. 예제에서 기승 속도는 300이므로 7행동점이 지납니다. 안장 없는 예제의 낙마 피해는 14이고 하차와 일어서기 시도에 250행동점이 추가됩니다. 난수 순서가 BN과 달라 낙마 시점과 피해는 달라질 수 있습니다. 주위에 내릴 수 있는 칸이 없으면 같은 칸에 두 개체가 겹치지 않도록 기승을 유지합니다.
+
+## 동물을 타고 계단 오르기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **]**로 위층에 갔다가 **[**로 돌아옵니다. 작은 생존자가 타고 있는 핍은 계단을 오르내릴 수 있는 개입니다. 이동 화면 **M**에서 타고 있는 동물이 이 통로를 이용할 수 있는지 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mount_stairs/test.sav --seed 42 --replay ']' --save ride-v193.json
+cargo run --quiet --locked -- --load ride-v193.json --replay '['
+cargo run --quiet --locked -- --import-bn-world demo/mount_ladder/test.sav --seed 42 --replay ']['
+cargo run --quiet --locked -- --import-bn-world demo/mount_push/test.sav --seed 42 --replay ']n' --save push-v193.json
+cargo run --quiet --locked -- --load push-v193.json --replay ']y'
+cargo run --quiet --locked -- --import-bn-world demo/mount_aligned/test.sav --seed 42 --replay ']'
+```
+
+네 번째 명령에서는 위아래 계단이 한 칸 어긋나 있고 좀비가 위쪽 계단을 막고 있습니다. **N**이나 **Esc**로 취소하면 제자리에 머뭅니다. 다시 **]**를 누르고 **Y**로 동의하면 핍과 함께 좀비 옆으로 빠져나갑니다. 좀비는 계단에 남습니다. 마지막 명령처럼 두 계단의 위치가 일치하면 **]** 한 번으로 바로 옆 칸에 도착합니다.
+
+[층 이동 조건](crt-core/src/world/mounts/travel.rs)은 출발하는 칸을 기준으로 확인합니다. 계단에는 `MOUNTABLE_STAIRS`, 사다리처럼 `DIFFICULT_Z`가 있는 칸에는 `MOUNTABLE_LADDER`가 필요합니다. 나는 동물은 두 통로를 모두 이용합니다. 예제의 말은 두 곳 모두에서 내려야 하고 개는 사다리 앞에서 내려야 합니다. 세 번째 명령에서는 벌을 탄 채 사다리를 왕복합니다. 통로가 비어 있으면 BN에서 측정한 대로 별도 행동점을 쓰지 않습니다.
+
+[적이 막은 계단](crt-core/src/world/bn_save/nearby/floors/push.rs)에서는 안전한 인접 칸을 먼저 찾습니다. 층마다 계단 좌표가 다르면 통과 여부를 묻습니다. 동의할 때 시간, 기승한 동물, 상대와 양쪽 계단 및 착지 위치를 다시 확인합니다. 확인 대화창을 연 채 저장해도 동의는 기록되지 않습니다. 통과 비용은 20행동점이고 예제의 속도 150에서는 14행동점이 지납니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3361,7 +3380,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.192.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.191.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.193.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.192.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

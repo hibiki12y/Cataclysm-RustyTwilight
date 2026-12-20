@@ -2001,6 +2001,61 @@ def taming(world):
     submap(world)
 
 
+def mounted_floors(dest):
+    """Dogs can use stairs, a flying bee can use a ladder, and horses need a rider to dismount."""
+    for name, kind, ladder in [
+        ("mount_stairs", "mon_dog", False),
+        ("mount_push", "mon_dog", False),
+        ("mount_aligned", "mon_dog", False),
+        ("mount_ladder", "mon_bee", True),
+        ("mount_horse_block", "mon_horse", False),
+        ("mount_dog_block", "mon_dog", True),
+    ]:
+        world = dest / name
+        origin = (2405, 2405, 0)
+        mount = dict(
+            typeid=kind,
+            unique_name="Pip",
+            hp=20,
+            friendly=-1,
+            pos_abs=origin,
+            mounted_player_id=1,
+            effects=dict(
+                pet=effect("pet", 1),
+                ridden=effect("ridden", 1),
+                monster_saddled=effect("monster_saddled", 1),
+            ),
+            tack_item=item("horse_tack"),
+        )
+        monsters = [mount]
+        if name in {"mount_push", "mount_aligned"}:
+            mount["speed"] = 150
+            x = 2406 if name == "mount_push" else 2405
+            monsters.append(
+                dict(typeid="mon_zombie", hp=10, speed=1, pos_abs=(x, 2405, 1))
+            )
+        character(
+            world / "test.sav",
+            origin,
+            monsters,
+            turn=43200,
+            skills={"survival": 4},
+            mutations={"SMALL2": {}},
+            mounted_creature=0,
+            effects={"riding": effect("riding", 1)},
+        )
+        if name == "mount_push":
+            submap(world, terrain=[["t_floor", 65], "t_stairs_up", ["t_floor", 78]])
+            submap(
+                world, z=1, terrain=[["t_floor", 66], "t_stairs_down", ["t_floor", 77]]
+            )
+        elif ladder:
+            for z, tile in enumerate(["t_ladder_up", "t_ladder_down"]):
+                submap(world, z=z, terrain=[["t_floor", 65], tile, ["t_floor", 78]])
+        else:
+            dog_floors(world)
+
+
 def mounted_threats(dest):
     """The same enemy faces an ordinary horse, a combat mount and a bareback rider."""
     for name in ["mount_refusal", "mount_trained", "mount_spooked"]:
@@ -2140,6 +2195,7 @@ def main():
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
         mounted_threats(dest)
+        mounted_floors(dest)
         taming(dest / "taming")
         transport_border(dest / "horse_border", bike=False)
         transport_border(dest / "bike_border", bike=True)

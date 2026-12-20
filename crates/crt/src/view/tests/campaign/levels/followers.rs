@@ -13,6 +13,16 @@ fn floor_with(
     start: Start<'_>,
     setup: impl FnOnce(&mut serde_json::Value),
 ) -> Session<'static> {
+    native_floors(name, start, false, false, setup)
+}
+
+pub(super) fn native_floors(
+    name: &str,
+    start: Start<'_>,
+    ladder: bool,
+    offset: bool,
+    setup: impl FnOnce(&mut serde_json::Value),
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-stair-dogs-{name}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -27,20 +37,20 @@ fn floor_with(
             {"typeid":"mon_dog","pos_abs":[2,3,0],"hp":22}]});
     setup(&mut save);
     fs::write(&path, format!("# version 30\n{save}")).unwrap();
+    let (up, down) = if ladder {
+        ("t_ladder_up", "t_ladder_down")
+    } else {
+        ("t_stairs_up", "t_stairs_down")
+    };
+    let upper = if offset { 27 } else { 26 };
     for (z, terrain) in [
         (
             0,
-            json!([
-                ["t_floor", 26],
-                "t_stairs_up",
-                "t_floor",
-                "t_rock",
-                ["t_floor", 115]
-            ]),
+            json!([["t_floor", 26], up, "t_floor", "t_rock", ["t_floor", 115]]),
         ),
         (
             1,
-            json!([["t_floor", 26], "t_stairs_down", ["t_floor", 117]]),
+            json!([["t_floor", upper], down, ["t_floor", 143 - upper]]),
         ),
     ] {
         let maps = dir.join(format!("maps/0.0.{z}"));

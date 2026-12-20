@@ -1620,7 +1620,33 @@ impl View {
             lines.push(tr(" 0 취소   P 저장   Q 종료", " 0 cancel   P save   Q quit").into());
             return lines.join("\n");
         }
-        if session.mode == Mode::Combat {
+        if let Some((_, plan)) = &session.stair_push {
+            let width = usize::from(cols.saturating_sub(2));
+            let [x, y, z] = plan.to;
+            lines.extend([
+                self.paint(
+                    AMBER,
+                    tr(" 착지점에 적이 있습니다.", " Hostile on the landing."),
+                ),
+                fit_name(
+                    &format!(" {}   {}", tr("방해하는 적", "Blocker"), plan.blocker),
+                    width,
+                ),
+                format!(" {}   ({x},{y}) Z{z:+}", tr("우회 위치", "Exit tile")),
+                format!(
+                    " {}   {} {}",
+                    tr("예상 비용", "Cost"),
+                    plan.elapsed_moves,
+                    tr("행동력", "moves")
+                ),
+                tr(
+                    " Y 밀고 지나가기   N / Esc 취소",
+                    " Y push past   N / Esc cancel",
+                )
+                .into(),
+                tr(" P 저장   Q 종료", " P save   Q quit").into(),
+            ]);
+        } else if session.mode == Mode::Combat {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));

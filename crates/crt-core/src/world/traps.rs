@@ -266,6 +266,25 @@ impl<'a> World<'a> {
         })
     }
 
+    /// A forced landing must not conceal an active trap, even on an
+    /// unseen floor. Include both deployed traps and native terrain.
+    pub(super) fn unsafe_stair_trap(&self, id: &str, map: &Map<'_>, p: Point) -> bool {
+        let trap = if let Some(area) = self.traps.as_ref().and_then(|s| s.areas.get(id)) {
+            area.active(map, p)
+        } else {
+            map.at(p)
+                .and_then(|c| c.terrain.trap.as_deref())
+                .or_else(|| {
+                    map.initial_traps()
+                        .iter()
+                        .find(|t| t.position == p)
+                        .map(|t| t.id)
+                })
+                .and_then(|id| map.catalog().trap(id))
+        };
+        trap.is_some_and(|t| !t.benign && t.action != "none")
+    }
+
     pub fn dangerous_trap(&self, p: Point) -> bool {
         self.known_trap(p)
             .is_some_and(|t| !t.benign && t.action != "none")

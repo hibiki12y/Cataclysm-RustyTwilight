@@ -3,7 +3,7 @@
 use super::*;
 use crt_core::{BodyPart, CombatCondition, Direction::North};
 
-fn game(save: &BnSave) -> World<'static> {
+pub(super) fn game(save: &BnSave) -> World<'static> {
     let mut w = save.build_nearby(data()).unwrap();
     w.import_bn_save(save).unwrap();
     w.enable_monster_tactics().unwrap();
@@ -51,7 +51,7 @@ fn seeded(s: &BnSave, seed: u64) -> World<'static> {
     w
 }
 
-fn pair() -> Value {
+pub(super) fn pair() -> Value {
     let mut raw = rider();
     raw["player"]["skills"] = json!({"survival":4});
     raw["player"]["mounted_creature"] = json!(0);

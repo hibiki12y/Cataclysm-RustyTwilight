@@ -1,11 +1,66 @@
-//! A horizontal crossing moves the existing creature through the population
+//! A crossing moves the existing creature through the population
 //! ledger. Its arrival slot is local, while its loot, history and original
 //! assignment or spawn identity remain bound to its home map.
-use super::{Point, World};
-use crate::overmap::RegionCoord;
+use super::{has_flag, Fingerprint, Point, World};
+use crate::overmap::{RegionCoord, Vertical};
 use anyhow::{ensure, Context, Result};
 
+/// Missing movement ability for a native vertical departure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MountStairBlock {
+    Stairs,
+    Ladder,
+}
+
 impl<'a> World<'a> {
+    pub fn enable_native_mount_stairs(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.native_mount_fear_enabled()
+                && !self.native_mount_stairs_enabled(),
+            "mounted stairs require a new native campaign with mounted travel"
+        );
+        let mut hash = Fingerprint::new();
+        for def in self
+            .map
+            .catalog()
+            .monster_definitions()
+            .filter(|d| d.animal_mount())
+        {
+            hash.record(&(
+                &def.id,
+                def.flags.contains("MOUNTABLE_STAIRS"),
+                def.flags.contains("MOUNTABLE_LADDER"),
+                def.flags.contains("FLIES"),
+            ))?;
+        }
+        self.mounts.as_mut().expect("mounted travel").stairs = Some(hash.finish());
+        Ok(())
+    }
+
+    pub fn native_mount_stairs_enabled(&self) -> bool {
+        self.mounts.is_some_and(|m| m.stairs.is_some())
+    }
+
+    /// BN checks DIFFICULT_Z on the departure square in both directions.
+    /// The opposite landing can be a different type of passage.
+    pub fn mount_stair_block(&self, dir: Vertical) -> Option<MountStairBlock> {
+        let m = self.ridden_animal()?;
+        let cell = self.map.at(self.player)?;
+        if !self.native_mount_stairs_enabled()
+            || !dir.available(cell)
+            || m.has_monster_flag("FLIES")
+        {
+            return None;
+        }
+        if has_flag(cell, "DIFFICULT_Z") {
+            (!m.has_monster_flag("MOUNTABLE_LADDER")).then_some(MountStairBlock::Ladder)
+        } else {
+            (!m.has_monster_flag("MOUNTABLE_STAIRS")).then_some(MountStairBlock::Stairs)
+        }
+    }
+
     pub fn enable_mounted_travel(&mut self) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
@@ -51,7 +106,7 @@ impl<'a> World<'a> {
         self.transfer_mount(id, destination, arrival)
     }
 
-    /// The caller has matched a surface gate or a saved BN border.
+    /// The caller has matched a surface gate, saved BN border or native stair pair.
     pub(in crate::world) fn transfer_mount(
         &mut self,
         id: &str,

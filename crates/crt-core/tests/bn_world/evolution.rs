@@ -154,6 +154,10 @@ fn native_evolution_rejects_mixed_versions_and_forged_dates() {
     assert!(normalized(&raw).is_err());
     raw.as_object_mut()
         .unwrap()
+        .remove("native_mount_stairs")
+        .unwrap();
+    raw.as_object_mut()
+        .unwrap()
         .remove("native_mount_fear")
         .unwrap();
     raw.as_object_mut()

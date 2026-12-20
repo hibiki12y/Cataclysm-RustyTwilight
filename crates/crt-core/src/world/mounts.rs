@@ -1,7 +1,7 @@
 //! A ridden animal remains a live monster. Its immutable spawn slot survives
 //! removals before it in the vector, and only this slot may share the player
-//! square. Surface gates can move the pair together. Other transfers
-//! still require dismounting first.
+//! square. Surface gates and permitted native stairs can transfer both
+//! actors together. Other transfers still require dismounting first.
 mod care;
 mod fear;
 
@@ -10,6 +10,7 @@ pub use fear::MountFall;
 mod travel;
 pub use care::AnimalCare;
 pub(super) use care::Care;
+pub use travel::MountStairBlock;
 
 use super::{items::has_flag, Monster, Outcome, Posture, World};
 use crate::{
@@ -47,6 +48,12 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     fear: Option<fear::FearRules>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    stairs: Option<u64>,
     slot: Option<usize>,
 }
 
@@ -162,6 +169,7 @@ impl<'a> World<'a> {
             care: None,
             travel: false,
             fear: None,
+            stairs: None,
             slot,
         });
         let previous = self.ridden_index().map(|i| {
@@ -231,6 +239,7 @@ impl<'a> World<'a> {
                 state.care,
                 state.travel,
                 state.fear.map(|f| f.rules),
+                state.stairs,
             )
         };
         ensure!(
@@ -339,16 +348,19 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn can_ride_to(&self, p: Point) -> bool {
+        !self.is_riding()
+            || (!self.deep(p) && self.map.at(p).is_some_and(|cell| self.can_ride_on(cell)))
+    }
+
+    /// A native stair preview checks the actual destination floor before
+    /// modifying its population. Vertical::available excludes deep water.
+    pub(super) fn can_ride_on(&self, cell: crate::Cell<'_>) -> bool {
         let Some(m) = self.ridden_animal() else {
-            return true;
-        };
-        let Some(cell) = self.map.at(p) else {
             return false;
         };
         let def = m.definition.expect("mountable animal");
         m.disabled_until() <= self.elapsed_moves
             && m.riding_speed(self.map.catalog()) > 0
-            && !self.deep(p)
             && def.allows_water_depth(cell)
             && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
             && (def.flags.contains("MOUNTABLE_OBSTACLES")

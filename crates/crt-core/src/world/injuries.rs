@@ -809,7 +809,8 @@ impl World<'_> {
         landing: bool,
     ) -> Result<bool> {
         ensure!(self.hp > 0, "the survivor is dead");
-        if moves == 0 {
+        // A free mounted stair crossing still enters the landing square.
+        if moves == 0 && !(landing && self.native_mount_stairs_enabled() && self.is_riding()) {
             return Ok(true);
         }
         self.clear_action_feedback();
@@ -823,6 +824,9 @@ impl World<'_> {
         }
         if landing {
             self.arrive_hordes();
+            if moves == 0 {
+                self.observe();
+            }
             // Either the survivor or an arriving monster can set off a
             // fatal mine. Both still pay for completing the crossing.
             if self.hp == 0 {

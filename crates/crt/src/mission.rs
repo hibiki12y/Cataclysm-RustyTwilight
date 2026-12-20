@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_mount_stairs()
+                            == (self.campaign_rules >= CampaignRules::NativeMountStairs)
                         && save.includes_native_mount_fear()
                             == (self.campaign_rules >= CampaignRules::NativeMountFear)
                         && save.includes_native_pet_training()
@@ -914,6 +916,9 @@ impl Start<'_> {
                     }
                     if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountFear {
                         game.world.enable_native_mount_fear()?;
+                    }
+                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountStairs {
+                        game.world.enable_native_mount_stairs()?;
                     }
                 }
             }

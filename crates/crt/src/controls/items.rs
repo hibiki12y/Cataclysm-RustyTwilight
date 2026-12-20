@@ -310,6 +310,7 @@ impl Session<'_> {
     }
 
     pub fn cancel(&mut self) {
+        self.stair_push = None;
         self.mode = Mode::Move;
         self.sleeping = false;
         self.combat_page = 0;

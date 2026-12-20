@@ -43,7 +43,9 @@ mod zones;
 
 use anyhow::{ensure, Context, Result};
 pub use bionics::{SurgeryPreview, SurgeryReport};
-pub use bn_save::{BnSave, NativeLesson, NativeModifier, NativeSpellPractice, NativeSpellStudy};
+pub use bn_save::{
+    BnSave, NativeLesson, NativeModifier, NativeSpellPractice, NativeSpellStudy, NativeStairPush,
+};
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
@@ -72,7 +74,7 @@ pub use magic::{
 };
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
-pub use mounts::{AnimalCare, MountFall};
+pub use mounts::{AnimalCare, MountFall, MountStairBlock};
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;

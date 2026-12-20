@@ -1,5 +1,5 @@
-//! Unlike the exit guide, a stair key is a single paid action. Clear a
-//! surface route only after the destination has accepted the player.
+//! A stair key records one crossing even when a mount spends no time.
+//! Clear a surface route only after the destination accepts the player.
 
 use super::Session;
 use anyhow::Result;
@@ -38,14 +38,38 @@ impl Session<'_> {
         } else {
             Vertical::Up
         };
+        if let Some(plan) = self.mission.stair_push_plan(direction) {
+            self.stair_push = Some((direction, plan));
+            return Ok(());
+        }
         self.mission.travel_vertical(direction)?;
+        self.record_crossing(key, false);
+        Ok(())
+    }
+
+    pub(super) fn stair_push_key(&mut self, key: char) -> Result<()> {
+        match key {
+            'n' | '\u{1b}' => self.stair_push = None,
+            'y' => {
+                let (dir, plan) = self.stair_push.take().expect("stair prompt");
+                self.mission.confirm_stair_push(dir, &plan)?;
+                self.record_crossing(if dir == Vertical::Down { '[' } else { ']' }, true);
+            }
+            _ => anyhow::bail!("confirm the stair crossing with Y or cancel with N"),
+        }
+        Ok(())
+    }
+
+    fn record_crossing(&mut self, key: char, pushed: bool) {
         self.guide_exit = None;
         self.guide_stair = None;
         self.guide = false;
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push(key);
+        if pushed {
+            self.commands.push('y');
+        }
         self.commit_commands();
-        Ok(())
     }
 }

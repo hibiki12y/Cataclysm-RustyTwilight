@@ -139,6 +139,12 @@ CASES = {
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
+    "mount_push": ("]n", "]y", ["--seed", "42"]),
+    "mount_aligned": ("", "]", ["--seed", "42"]),
+    "mount_stairs": ("]", "[", ["--seed", "42"]),
+    "mount_ladder": ("]", "[", ["--seed", "42"]),
+    "mount_horse_block": ("m", "m", ["--seed", "42"]),
+    "mount_dog_block": ("m", "m", ["--seed", "42"]),
     "mount_refusal": ("l", "h", ["--seed", "42"]),
     "mount_trained": ("l", "h", ["--seed", "42"]),
     "mount_spooked": (".....", ".", ["--seed", "42"]),
@@ -338,6 +344,75 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_stair_push(name, initial, continued):
+    """Offset stairs ask first. Aligned stairs go directly to the adjacent square."""
+    aligned = name == "mount_aligned"
+    stairs = initial["stairs"]
+    plan = stairs["bypass" if aligned else "push"]["up"]
+    offset = 0 if aligned else 1
+    animals = {m["id"]: m for m in continued["monsters"]}
+    dog, zombie = animals["mon_dog"], animals["mon_zombie"]
+    if not (
+        initial["elapsed_moves"] == 0
+        and stairs["up"] == aligned
+        and stairs.get("mounted_moves") == (20 if aligned else None)
+        and ("push" if aligned else "bypass") not in stairs
+        and "confirm" not in stairs
+        and plan["blocker"] == "mon_zombie"
+        and plan["from"] == initial["bn_import"]["current_position"] == [2405, 2405, 0]
+        and plan["landing"] == [2405 + offset, 2405, 1]
+        and plan["to"] != plan["landing"]
+        and plan["moves"] == 20
+        and plan["elapsed_moves"] == continued["elapsed_moves"] == 14
+        and continued["bn_import"]["current_position"] == plan["to"]
+        and dog["name"] == "Pip"
+        and dog["ridden"]
+        and dog["saddled"]
+        and dog["position"] == continued["player"]
+        and zombie["hp"] == 10
+        and zombie["position"] == [initial["player"][0] + offset, initial["player"][1]]
+        and "confirm" not in continued["stairs"]
+    ):
+        raise RuntimeError(
+            "the rider missed the confirmed exit or displaced the hostile"
+        )
+
+
+def check_mounted_floors(name, initial, continued):
+    """Only a capable mount may change floors. Neither path spends moves."""
+    block = {"mount_horse_block": "stairs", "mount_dog_block": "ladder"}.get(name)
+    kind = {"mount_horse_block": "mon_horse", "mount_ladder": "mon_bee"}.get(
+        name, "mon_dog"
+    )
+    for report, z in [(initial, int(block is None)), (continued, 0)]:
+        (animal,) = report["monsters"]
+        stairs = report["stairs"]
+        if not (
+            report["elapsed_moves"] == 0
+            and report["bn_import"]["current_position"] == [2405, 2405, z]
+            and animal["id"] == kind
+            and animal["name"] == "Pip"
+            and animal["hp"] == 20
+            and animal["position"] == report["player"]
+            and animal["ridden"]
+            and animal["saddled"]
+            and animal["animal_care"]["removable"]
+            and report["movement"]["mount"]["saddled"]
+            and stairs["down"] == (z == 1)
+            and stairs["up"] == (not z and not block)
+        ):
+            raise RuntimeError(f"{name} changed the rider, saddle, time or floor")
+        if block:
+            if stairs["mount_block"] != {"up": block} or "mounted_moves" in stairs:
+                raise RuntimeError(f"{name} lost the reason to dismount")
+        elif (
+            stairs["mounted_moves"] != 0
+            or "mount_block" in stairs
+            or stairs["animals_staying"]
+        ):
+            raise RuntimeError(f"{name} treated the mount as a pet left behind")
 
 
 def check_mounted_threats(name, initial, continued):
@@ -2002,6 +2077,10 @@ def check_world(binary, data, directory, source):
             and continued["movement"]["mount"]["saddled"]
         ):
             raise RuntimeError("taming, tack ownership or remount changed")
+    if name in {"mount_push", "mount_aligned"}:
+        check_stair_push(name, initial, continued)
+    if name in {"mount_stairs", "mount_ladder", "mount_horse_block", "mount_dog_block"}:
+        check_mounted_floors(name, initial, continued)
     if name in {"mount_refusal", "mount_trained", "mount_spooked"}:
         check_mounted_threats(name, initial, continued)
     if name == "mounts":

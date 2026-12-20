@@ -15,6 +15,7 @@ pub(in crate::world) use journal::Journal;
 pub use lesson::NativeLesson;
 pub use study::{NativeSpellPractice, NativeSpellStudy};
 mod floors;
+pub use floors::NativeStairPush;
 mod travel;
 pub(in crate::world) use travel::MAX_AREAS;
 mod residents;

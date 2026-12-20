@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.192.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.193.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang ko --save twilight.json
 - [균류 감염 확인과 치료](#균류-감염-확인과-치료) · [차량 전력 연결](#차량-두-대의-전지-연결하기) · [탱크 이송과 냉장](#차량-탱크에-액체-넣고-꺼내기)
 - [방패와 무술 방어](#진압-방패로-공격-막기) · [옷 맞추기](#옷-한-벌만-몸에-맞추기) · [푸드트럭 냉장고](#푸드트럭에-사과-싣기)
 - [산장 추적자 영입](#산장에서-추적자-영입하기) · [호드 우두머리 찾기](#호드-우두머리-찾기)
+- [동물을 타고 계단 오르기](#동물을-타고-계단-오르기)
 - [말이 적을 보고 멈출 때](#말이-적을-보고-멈출-때)
 - [반려동물 훈련하기](#반려동물-훈련하기)
 - [반려견과 놀기](#반려견과-놀기)
@@ -1834,6 +1835,21 @@ cargo run --quiet --locked -- --load fall-v192.json --replay '.'
 
 세 번째 명령에서는 전투 훈련을 받은 윌로가 동쪽으로 한 칸 갑니다. 마지막 두 명령은 안장 없이 다섯 번 기다린 뒤 저장하고 한 번 더 기다립니다. 이 시드에서는 기승자가 오른발을 다치고 말 옆에 떨어집니다.
 
+## 동물을 타고 계단 오르기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **]**로 위층에 갔다가 **[**로 돌아옵니다. 작은 생존자가 타고 있는 핍은 계단을 오르내릴 수 있는 개입니다. 이동 화면 **M**에서 타고 있는 동물이 이 통로를 이용할 수 있는지 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mount_stairs/test.sav --seed 42 --replay ']' --save ride-v193.json
+cargo run --quiet --locked -- --load ride-v193.json --replay '['
+cargo run --quiet --locked -- --import-bn-world demo/mount_ladder/test.sav --seed 42 --replay ']['
+cargo run --quiet --locked -- --import-bn-world demo/mount_push/test.sav --seed 42 --replay ']n' --save push-v193.json
+cargo run --quiet --locked -- --load push-v193.json --replay ']y'
+cargo run --quiet --locked -- --import-bn-world demo/mount_aligned/test.sav --seed 42 --replay ']'
+```
+
+네 번째 명령에서는 위아래 계단이 한 칸 어긋나 있고 좀비가 위쪽 계단을 막고 있습니다. **N**이나 **Esc**로 취소하면 제자리에 머뭅니다. 다시 **]**를 누르고 **Y**로 동의하면 핍과 함께 좀비 옆으로 빠져나갑니다. 좀비는 계단에 남습니다. 마지막 명령처럼 두 계단의 위치가 일치하면 **]** 한 번으로 바로 옆 칸에 도착합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -2690,7 +2706,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.192.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.193.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

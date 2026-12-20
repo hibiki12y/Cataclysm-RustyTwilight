@@ -581,3 +581,6 @@ fn pet_leashes_preserve_mount_equipment_and_drop_each_instance_once() {
 
 #[path = "mounts/fear.rs"]
 mod fear;
+
+#[path = "mounts/stairs.rs"]
+mod stairs;

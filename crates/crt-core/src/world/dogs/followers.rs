@@ -77,7 +77,11 @@ impl World<'_> {
         Some(
             self.monsters()
                 .iter()
-                .filter(|m| self.native_animal_following(m).is_some() && self.can_see(m.position))
+                .filter(|m| {
+                    self.ridden_slot() != Some(m.spawn_index)
+                        && self.native_animal_following(m).is_some()
+                        && self.can_see(m.position)
+                })
                 .count(),
         )
     }

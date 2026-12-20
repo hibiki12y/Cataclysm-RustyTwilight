@@ -205,8 +205,9 @@ pub enum CampaignRules {
     NativePetFeeding,
     NativePetPlay,
     NativePetTraining,
-    #[default]
     NativeMountFear,
+    #[default]
+    NativeMountStairs,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -585,7 +586,37 @@ impl Mission<'_> {
         c.maps.level_id(base, coord.z)
     }
 
+    pub(crate) fn stair_push_plan(&self, dir: Vertical) -> Option<crt_core::NativeStairPush> {
+        if self.phase.finished() || !self.campaign.as_ref()?.imported {
+            return None;
+        }
+        self.world.native_stair_push(dir)
+    }
+
+    pub(crate) fn confirm_stair_push(
+        &mut self,
+        dir: Vertical,
+        plan: &crt_core::NativeStairPush,
+    ) -> Result<()> {
+        ensure!(
+            !self.phase.finished() && self.campaign.as_ref().is_some_and(|c| c.imported),
+            "no active imported campaign"
+        );
+        let mut next = self.clone();
+        let before = self.world.elapsed_moves();
+        next.world.confirm_native_stair_push(dir, plan)?;
+        next.finish_floor_change(before)?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
+        if let Some(block) = self.world.mount_stair_block(dir) {
+            anyhow::bail!(match block {
+                crt_core::MountStairBlock::Stairs => "dismount before using these stairs",
+                crt_core::MountStairBlock::Ladder => "dismount before using this ladder",
+            });
+        }
         ensure!(
             self.can_travel_vertical(dir),
             "no accessible stairs in that direction"
@@ -610,6 +641,10 @@ impl Mission<'_> {
         } else {
             c.plan.travel_vertical(&mut self.world, c.maps, dir)?;
         }
+        self.finish_floor_change(before)
+    }
+
+    fn finish_floor_change(&mut self, before: u64) -> Result<()> {
         self.populate_residents()?;
         self.clear_work_reports();
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));

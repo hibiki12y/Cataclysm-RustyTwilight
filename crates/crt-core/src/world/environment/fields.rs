@@ -494,6 +494,14 @@ impl World<'_> {
         self.observe();
     }
 
+    pub(in crate::world) fn unsafe_stair_field(&self, id: &str, map: &Map<'_>, p: Point) -> bool {
+        self.environment
+            .as_ref()
+            .and_then(|e| e.parked.get(id))
+            .and_then(|area| area.cells.get(&index(map, p)))
+            .is_some_and(|fields| fields.keys().any(|kind| !matches!(kind, FieldKind::Fog)))
+    }
+
     pub fn fields_at(&self, p: Point) -> impl Iterator<Item = (FieldKind, u8)> + '_ {
         self.environment
             .as_ref()

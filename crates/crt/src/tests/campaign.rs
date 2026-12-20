@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::NativeMountStairs {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("native_mount_stairs")
+            .unwrap();
+    }
     if rules < CampaignRules::NativeMountFear {
         source
             .as_object_mut()

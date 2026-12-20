@@ -181,6 +181,8 @@ pub struct Session<'a> {
     pub guide: bool,
     pub guide_exit: Option<Direction>,
     pub guide_stair: Option<crt_core::Point>,
+    /// Consent applies only to the current landing and is never checkpointed.
+    pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
     pub notice: Option<Notice>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
@@ -211,6 +213,7 @@ impl<'a> Session<'a> {
             guide: false,
             guide_exit: None,
             guide_stair: None,
+            stair_push: None,
             sleeping: false,
             notice: None,
             commands: String::new(),
@@ -553,6 +556,9 @@ impl<'a> Session<'a> {
 
     fn dispatch_key(&mut self, key: char) -> Result<()> {
         self.notice = None;
+        if self.stair_push.is_some() {
+            return self.stair_push_key(key.to_ascii_lowercase());
+        }
         if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
             return self.mobility_key(key);
         }

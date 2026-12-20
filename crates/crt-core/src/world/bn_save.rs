@@ -11,7 +11,7 @@ pub use modifiers::NativeModifier;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};
-pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy};
+pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod progress;
 use super::World;
 use crate::{
@@ -104,6 +104,8 @@ pub struct BnSave {
     native_pet_training: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_mount_fear: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_mount_stairs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -971,6 +973,7 @@ impl BnSave {
             native_pet_play: false,
             native_pet_training: false,
             native_mount_fear: false,
+            native_mount_stairs: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1016,7 +1019,12 @@ impl BnSave {
         save.native_pet_play = native_world;
         save.native_pet_training = native_world;
         save.native_mount_fear = native_world;
+        save.native_mount_stairs = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_mount_stairs(&self) -> bool {
+        self.native_mount_stairs
     }
 
     pub fn includes_native_mount_fear(&self) -> bool {
@@ -1267,6 +1275,10 @@ impl BnSave {
         ensure!(
             !self.native_mount_fear || self.native_pet_training,
             "invalid BN mount fear revision"
+        );
+        ensure!(
+            !self.native_mount_stairs || self.native_mount_fear,
+            "invalid BN mounted stair revision"
         );
         if let Some(activity) = self.pet_play_activity {
             self.validate_native_play(activity)?;
