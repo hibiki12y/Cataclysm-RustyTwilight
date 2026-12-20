@@ -16,6 +16,15 @@ pub(crate) struct FungicideMorale {
     age_minutes: u16,
 }
 
+/// BN truncates the scaled entry after applying logarithmic_range.
+pub(super) fn decay(value: u16, after: u16, span: u16) -> u16 {
+    let progress = f64::from(after) / f64::from(span);
+    let logistic = |t: f64| 1.0 / (1.0 + (-t).exp());
+    let scale =
+        (logistic(4.0 - 8.0 * progress) - logistic(-4.0)) / (logistic(4.0) - logistic(-4.0));
+    (f64::from(value) * scale) as u16
+}
+
 impl FungicideMorale {
     pub(crate) fn read(points: &Value) -> Result<Option<Self>> {
         let mut taste = None;
@@ -52,11 +61,7 @@ impl FungicideMorale {
         if self.age_minutes <= PLATEAU {
             return self.penalty;
         }
-        let progress = f64::from(self.age_minutes - PLATEAU) / f64::from(PLATEAU);
-        let logistic = |t: f64| 1.0 / (1.0 + (-t).exp());
-        let scale =
-            (logistic(4.0 - 8.0 * progress) - logistic(-4.0)) / (logistic(4.0) - logistic(-4.0));
-        (f64::from(self.penalty) * scale) as u16
+        decay(self.penalty, self.age_minutes - PLATEAU, PLATEAU)
     }
 
     fn advance(self, minutes: u64) -> Option<Self> {
@@ -85,6 +90,7 @@ impl Training {
 
     pub(crate) fn advance_taste(&mut self, minutes: u64) {
         self.fungicide_morale = self.fungicide_morale.and_then(|t| t.advance(minutes));
+        self.pet_play_morale = self.pet_play_morale.and_then(|p| p.advance(minutes));
     }
 
     pub(crate) fn valid_taste(
@@ -104,15 +110,27 @@ impl Training {
     }
 
     pub(super) fn morale_with_taste(&self) -> i16 {
-        let Some(taste) = self.fungicide_morale else {
-            return self.morale;
-        };
-        let penalty = taste.net();
-        if self.morale < 0 {
-            -(FungicideMorale::combine(self.morale.unsigned_abs(), penalty) as i16)
-        } else {
-            self.morale.saturating_sub(penalty as i16)
+        // BN truncates the personality multiplier on each morale
+        // entry before combining positive and negative groups.
+        let mut good_factor = 1.0;
+        let mut bad_factor = 1.0;
+        if self.temper_morale && self.has_trait("OPTIMISTIC") {
+            good_factor *= 1.2;
+            bad_factor *= 0.8;
         }
+        if self.temper_morale && self.has_trait("BADTEMPER") {
+            good_factor *= 0.8;
+            bad_factor *= 1.2;
+        }
+        let bonus = f64::from(self.pet_play_morale());
+        let penalty = f64::from(self.fungicide_morale.map_or(0, FungicideMorale::net));
+        let good = (f64::from(self.morale.max(0)) * good_factor)
+            .trunc()
+            .hypot((bonus * good_factor).trunc());
+        let bad = (f64::from(self.morale.min(0)) * bad_factor)
+            .trunc()
+            .hypot((penalty * bad_factor).trunc());
+        (good - bad) as i16
     }
 }
 

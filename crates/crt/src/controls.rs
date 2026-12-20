@@ -83,6 +83,7 @@ pub enum Notice {
     PetBag(crt_core::PetBagAction),
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
+    PetPlay(crt_core::PetPlayReport),
     PetRenamed,
     PetOrders { docile: bool },
     SectorGate,

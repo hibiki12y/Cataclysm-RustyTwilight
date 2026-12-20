@@ -1878,6 +1878,10 @@ fn main() -> Result<()> {
                             .direction
                             .filter(|_| world.native_pet_orders_enabled())
                         {
+                            if world.native_pet_play_enabled() {
+                                state["mobility"]["play_preview"] =
+                                    serde_json::to_value(world.pet_play_preview(dir))?;
+                            }
                             if world.native_pet_feeding_enabled() {
                                 state["mobility"]["feeding"] =
                                     serde_json::to_value(world.pet_feeding(dir))?;
@@ -2400,6 +2404,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 "experience": training.experience, "focus": training.focus,
                 "effective_focus":training.effective_focus(), "morale": training.effective_morale(),
             });
+            if game.world.native_pet_play_enabled() {
+                result["training"]["pet_play_morale"] = json!(training.pet_play_morale());
+            }
             let disabled = training
                 .skills
                 .keys()

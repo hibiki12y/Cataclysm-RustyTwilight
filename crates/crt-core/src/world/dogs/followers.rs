@@ -1,6 +1,6 @@
 //! A BN dog whistle changes aggression. The separate wait effect, a
 //! tether or species flags can stop movement even while the dog is tame.
-use super::{Monster, World, MOVES_PER_TURN};
+use super::{Monster, World};
 use crate::overmap::Vertical;
 use anyhow::{ensure, Result};
 
@@ -53,11 +53,8 @@ impl World<'_> {
         Some(
             !leash.tied
                 && (leading || !def.flags.contains("PET_WONT_FOLLOW"))
-                && !native.is_some_and(|n| {
-                    n.stay
-                        || n.ai_waiting
-                            .is_some_and(|s| now < u64::from(s) * u64::from(MOVES_PER_TURN))
-                })
+                && !native.is_some_and(|n| n.stay)
+                && !animal.pet_waiting_at(now)
                 && !["IMMOBILE", "STATIONARY"]
                     .iter()
                     .any(|flag| def.flags.contains(*flag))

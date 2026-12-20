@@ -8,6 +8,7 @@ mod daylight;
 mod fixtures;
 mod journal;
 mod lesson;
+mod pet_play;
 mod study;
 pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
@@ -533,6 +534,7 @@ impl BnSave {
         save.age_queued_spawns(data)?;
         save.warnings = warnings;
         save.read_lesson(&body["player"]);
+        save.read_native_play(&body, data);
         if let Some(lesson) = save.native_lesson() {
             if !data
                 .community_catalog()?

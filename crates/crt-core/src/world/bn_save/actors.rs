@@ -154,6 +154,12 @@ pub(super) struct Actors {
         skip_serializing_if = "Option::is_none"
     )]
     fungicide_morale: Option<crate::character::FungicideMorale>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_play_morale: Option<crate::character::PetPlayMorale>,
 }
 
 impl Actors {
@@ -173,6 +179,7 @@ impl Actors {
             recovery: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
             fungicide_morale: crate::character::FungicideMorale::read(&player.morale)?,
+            pet_play_morale: crate::character::PetPlayMorale::read(&player.morale)?,
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -313,6 +320,7 @@ impl Actors {
             self.effects.map_or(true, |e| e.valid(save.turn))
                 && (1..=400).contains(&self.focus)
                 && self.fungicide_morale.map_or(true, |t| t.valid())
+                && self.pet_play_morale.map_or(true, |p| p.valid())
                 && self.disabled_training.iter().all(|id| {
                     !id.trim().is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
                 })
@@ -382,6 +390,7 @@ impl Actors {
                 n.parasites = state.any();
             }
         }
+        world.native_pet_morale = self.pet_play_morale;
         world.enable_training(save.profile())?;
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;

@@ -80,6 +80,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pet_feeding: Option<super::dogs::FeedingRules>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_play: Option<super::dogs::PlayRules>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community: Option<super::community::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +234,7 @@ impl<'a> World<'a> {
             pet_stairs: self.pet_stairs,
             pet_armor: self.pet_armor,
             pet_feeding: self.pet_feeding,
+            pet_play: self.pet_play,
             mods: self.map.catalog().mod_hash(),
             lua: self.lua_stats,
             #[cfg(feature = "lua")]
@@ -322,6 +329,10 @@ impl<'a> World<'a> {
         s.check_zones()?;
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
         ensure!(
+            self.pet_play.map(|p| p.rules) == s.pet_play.map(|p| p.rules),
+            "changed BN pet play rules"
+        );
+        ensure!(
             self.pet_feeding.map(|f| f.rules) == s.pet_feeding.map(|f| f.rules),
             "changed BN pet feeding rules"
         );
@@ -366,6 +377,7 @@ impl<'a> World<'a> {
         );
         let mut next = self.clone();
         next.pet_feeding = s.pet_feeding;
+        next.pet_play = s.pet_play;
         if native {
             next.zones = Default::default();
         }
@@ -561,6 +573,15 @@ impl<'a> World<'a> {
                 let initial = self.training.as_ref().context("training disabled")?;
                 learned.validate(initial)?;
                 ensure!(
+                    learned.valid_pet_play(
+                        initial,
+                        self.taste_minutes(s.elapsed_moves),
+                        self.native_pet_play_enabled(),
+                        s.elapsed_moves
+                    ),
+                    "invalid pet play morale"
+                );
+                ensure!(
                     learned.valid_taste(
                         initial,
                         self.taste_minutes(s.elapsed_moves),
@@ -606,6 +627,9 @@ impl<'a> World<'a> {
         }
         self.needs = s.needs.clone();
         self.training = s.training.clone();
+        if let Some(t) = &mut self.training {
+            t.temper_morale = self.pet_play.is_some();
+        }
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
         self.restore_mutations(s.mutations.as_ref())?;

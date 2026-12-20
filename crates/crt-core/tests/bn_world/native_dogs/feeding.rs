@@ -13,7 +13,7 @@ fn wild(kind: &str) -> Value {
     json!({"typeid":kind,"hp":5,"pos_abs":[-6,-7,0],"friendly":0})
 }
 
-fn effect(mon: &mut Value, id: &str, seconds: u32) {
+pub(super) fn effect(mon: &mut Value, id: &str, seconds: u32) {
     mon["effects"][id] =
         json!({"12":{"eff_type":id,"bp":"num_bp","duration":seconds,"intensity":1}});
 }
@@ -27,7 +27,7 @@ fn saved(f: &Files, animal: Value, foods: &[&str]) -> BnSave {
     f.load().unwrap()
 }
 
-fn game(s: &BnSave) -> World<'static> {
+pub(super) fn game(s: &BnSave) -> World<'static> {
     let mut w = armor::game(s);
     w.enable_native_pet_feeding().unwrap();
     w

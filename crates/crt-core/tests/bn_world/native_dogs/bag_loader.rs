@@ -67,6 +67,11 @@ fn pet_bag_loader_rechecks_every_index_and_the_equipped_item() {
     previous
         .as_object_mut()
         .unwrap()
+        .remove("native_pet_play")
+        .unwrap();
+    previous
+        .as_object_mut()
+        .unwrap()
         .remove("native_pet_feeding")
         .unwrap();
     previous.as_object_mut().unwrap().remove("native_pet_armor");

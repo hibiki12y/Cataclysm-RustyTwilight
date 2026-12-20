@@ -3,8 +3,8 @@
 mod gear;
 mod select;
 mod training;
-pub(crate) use training::FungicideMorale;
 pub use training::{equilibrium, fatigue_cap, Training};
+pub(crate) use training::{FungicideMorale, PetPlayMorale};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

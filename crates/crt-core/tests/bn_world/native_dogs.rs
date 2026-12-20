@@ -326,3 +326,6 @@ mod armor_loader;
 
 #[path = "native_dogs/bond_loader.rs"]
 mod bond_loader;
+
+#[path = "native_dogs/play.rs"]
+mod play;

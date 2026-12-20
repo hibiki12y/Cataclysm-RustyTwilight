@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_play": ("_6yx_6y", "._6y", ["--seed", "42"]),
+    "pet_playing": ("_6y", "._6y", ["--seed", "42"]),
+    "pet_paused": ("_6y", "._6y", ["--seed", "42"]),
     "pet_meal": ("_6w[", "._6w", ["--seed", "42"]),
     "pet_fed": ("_6w].", "._6w", ["--seed", "42"]),
     "pet_diet": ("_6w", "._6w", ["--seed", "42"]),
@@ -1309,6 +1312,29 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_play", "pet_playing", "pet_paused"}:
+        play = initial["mobility"]["play_preview"]
+        after = continued["mobility"]["play_preview"]
+        left = play["remaining_moves"]
+        bonus = continued["training"]["pet_play_morale"]
+        if not (
+            initial["mobility"]["play"]
+            and play["paused"] == (name != "pet_playing")
+            and initial["elapsed_moves"] == (1000 if name == "pet_play" else 0)
+            and (4000 <= left <= 11500 if name == "pet_play" else left == 4000)
+            and play["waiting_seconds"] == left // 100
+            and initial["training"]["pet_play_morale"] == 0
+            and initial["monsters"][0]["pet_bond"]["bond_level"] == 1
+            and continued["elapsed_moves"]
+            == initial["elapsed_moves"] + play["min_elapsed_moves"]
+            and after["remaining_moves"] is None
+            and after["waiting_seconds"] == 0
+            and 3 <= bonus <= 10
+            and bonus == after["morale_bonus"]
+        ):
+            raise RuntimeError(
+                "playing with the dog changed its timer or granted morale at the wrong time"
+            )
     if name in {"pet_meal", "pet_fed", "pet_diet"}:
         selected = {"pet_meal": 4, "pet_fed": 3, "pet_diet": 2}[name]
         menu = initial["mobility"]

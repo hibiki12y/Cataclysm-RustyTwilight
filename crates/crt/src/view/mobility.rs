@@ -3,6 +3,7 @@
 mod armor;
 mod bags;
 mod feed;
+mod play;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
@@ -37,6 +38,9 @@ impl Language {
             actions.push(('i', self.text("방어구", "Armor")));
         }
         actions.extend(meal);
+        if let Some(play) = menu.play_preview(world) {
+            actions.push(('y', self.play_verb(play.remaining_moves.is_some())));
+        }
         actions
     }
 
@@ -91,6 +95,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.play {
+            return self.play_panel(session, width);
+        }
         if menu.feed.is_some() {
             return self.feed_panel(session, width);
         }
@@ -380,7 +387,14 @@ impl View {
                 lines.push(self.paint(AMBER, line(&row.join("   "))));
             }
         }
-        if mounted.is_none() {
+        if mounted.is_none()
+            && lines.len() + usize::from(menu.blocked) + 3 > usize::from(super::MIN_ROWS) - 3
+        {
+            lines.push(line(tr(
+                "G 타고 넘기   V 뛰어넘기   F 밀기   B 당기기",
+                "G climb over   V vault   F push   B pull",
+            )));
+        } else if mounted.is_none() {
             lines.push(self.paint(
                 AMBER,
                 line(tr("G 타고 넘기   V 뛰어넘기", "G climb over   V vault")),

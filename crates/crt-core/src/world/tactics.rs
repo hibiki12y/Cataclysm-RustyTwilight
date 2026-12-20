@@ -83,6 +83,12 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) pet_bond: Option<super::dogs::BondChange>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) pet_play: Option<super::dogs::PlayTask>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -114,6 +120,7 @@ impl Timers {
             && self.bag.is_none()
             && self.pet_armor.is_none()
             && self.pet_bond.is_none()
+            && self.pet_play.is_none()
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now
@@ -135,6 +142,7 @@ impl Timers {
             && self.bag.is_none()
             && self.pet_armor.is_none()
             && self.pet_bond.is_none()
+            && self.pet_play.is_none()
             && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.

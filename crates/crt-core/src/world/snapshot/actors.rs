@@ -125,6 +125,14 @@ impl Actor {
             .context("unknown monster slot")?;
         let source = &initial.zombies[index];
         ensure!(
+            super::super::dogs::PlayTask::can_replace(
+                source.timers.pet_play,
+                self.timers.pet_play,
+                now
+            ),
+            "changed initial pet activity"
+        );
+        ensure!(
             self.kind.resolve(data)? == source.kind
                 && fingerprint(source, data, combat, advanced)? == self.rules,
             "monster rules changed"
@@ -345,6 +353,7 @@ impl Area {
             }
             world.validate_pet_orders(&restored)?;
             world.validate_pet_bond(&restored)?;
+            world.validate_pet_play(&restored)?;
             monsters.push(restored);
             previous = Some(actor.slot);
         }

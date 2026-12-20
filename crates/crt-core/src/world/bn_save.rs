@@ -76,6 +76,12 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     spell_study: Option<NativeSpellStudy>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_play_activity: Option<super::dogs::NativePlay>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
     #[serde(
@@ -92,6 +98,8 @@ pub struct BnSave {
     native_pet_armor: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_feeding: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_play: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -950,6 +958,7 @@ impl BnSave {
             native_pet_bags: false,
             native_pet_armor: false,
             native_pet_feeding: false,
+            native_pet_play: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -964,6 +973,7 @@ impl BnSave {
             missions,
             native_lesson: None,
             spell_study: None,
+            pet_play_activity: None,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -991,7 +1001,12 @@ impl BnSave {
         save.native_pet_bags = native_world;
         save.native_pet_armor = native_world;
         save.native_pet_feeding = native_world;
+        save.native_pet_play = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_play(&self) -> bool {
+        self.native_pet_play
     }
 
     pub fn includes_native_pet_feeding(&self) -> bool {
@@ -1217,6 +1232,13 @@ impl BnSave {
         let mut profile_budget = 4096;
         self.validate_cages()?;
         ensure!(
+            !self.native_pet_play || self.native_pet_feeding,
+            "invalid BN pet play revision"
+        );
+        if let Some(activity) = self.pet_play_activity {
+            self.validate_native_play(activity)?;
+        }
+        ensure!(
             if self.native_pet_leashes {
                 self.includes_native_cages()
             } else {
@@ -1365,6 +1387,7 @@ impl World<'_> {
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {
             next.native_avatar_id = save.avatar_id();
+            next.native_pet_activity = save.pet_play_activity;
         }
         next.items.native_inventory = save.native_inventory;
         for state in save.native_monster_records() {

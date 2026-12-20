@@ -6,6 +6,7 @@ mod bags;
 mod feed;
 mod leash;
 mod orders;
+mod play;
 mod storage;
 
 use super::*;

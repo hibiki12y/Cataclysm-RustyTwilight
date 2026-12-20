@@ -120,6 +120,10 @@ fn map() -> Value {
 fn before_evolution(save: &mut Value) {
     save.as_object_mut()
         .unwrap()
+        .remove("native_pet_play")
+        .unwrap();
+    save.as_object_mut()
+        .unwrap()
         .remove("native_pet_feeding")
         .unwrap();
     save.as_object_mut()
@@ -1180,6 +1184,10 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let files = Files::new();
     let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
     let mut old = normalized.clone();
+    old.as_object_mut()
+        .unwrap()
+        .remove("native_pet_play")
+        .unwrap();
     old.as_object_mut()
         .unwrap()
         .remove("native_pet_feeding")

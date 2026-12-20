@@ -1135,6 +1135,49 @@ def pet_meals(dest):
         submap(world)
 
 
+def pet_games(dest):
+    """An unstarted game and the same partially played game active or paused."""
+    for name in ["pet_play", "pet_playing", "pet_paused"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
+        )
+        dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        job = dict(
+            type="ACT_PLAY_WITH_PET",
+            actor=None,
+            monsters=[dict(monster_at=[6, 5, 0])],
+            str_values=["Cedar"],
+            moves_total=5000,
+            moves_left=4000,
+        )
+        player = dict(
+            id=1,
+            name="CRT Explorer",
+            abs_pos=[2405, 2405, 0],
+            str_max=8,
+            dex_max=8,
+            int_max=8,
+            per_max=8,
+            stamina=8000,
+        )
+        if name != "pet_play":
+            dog.update(pet_bond_level=1)
+            dog["effects"].update(
+                ai_waiting=effect("ai_waiting", 40),
+                pet_bonding=effect("pet_bonding", 28790),
+            )
+            if name == "pet_paused":
+                player["backlog"] = [job]
+            else:
+                player["activity"] = job
+        write(
+            world / "test.sav",
+            dict(turn=43200, levx=200, levy=200, player=player, active_monsters=[dog]),
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1960,6 +2003,7 @@ def main():
         led_stairs(dest)
         pet_armor(dest)
         pet_meals(dest)
+        pet_games(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

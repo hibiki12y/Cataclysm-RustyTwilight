@@ -80,6 +80,7 @@ pub(super) fn portable(timers: &Timers) -> bool {
         && timers.bag.is_none()
         && timers.pet_armor.is_none()
         && timers.pet_bond.is_none()
+        && timers.pet_play.is_none()
         && !timers.disarmed
         && !timers.docile
 }
