@@ -82,6 +82,7 @@ pub enum Notice {
     DogWhistle { responded: usize },
     PetLeash(crt_core::LeashAction),
     PetBag(crt_core::PetBagAction),
+    PetStash { stored: usize, skipped: usize },
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),
@@ -907,7 +908,9 @@ impl<'a> Session<'a> {
             {
                 self.replay_pet_name(&mut characters)
                     .with_context(|| format!("replay character {}", i + 1))?;
-            } else if !key.is_whitespace() || (self.editing() && key == ' ') {
+            } else if !key.is_whitespace()
+                || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
+            {
                 self.key(key)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }

@@ -861,6 +861,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativePetStorage {
                         game.world.enable_native_pet_storage()?;
                     }
+                    if self.campaign_rules >= CampaignRules::NativePetStash {
+                        game.world.enable_native_pet_stash()?;
+                    }
                     if self.campaign_rules >= CampaignRules::NativePetStairs {
                         game.world.enable_native_pet_stairs()?;
                     }

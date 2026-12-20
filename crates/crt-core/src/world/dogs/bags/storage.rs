@@ -34,13 +34,17 @@ impl World<'_> {
         Some(PetBagItem {
             slot: PetBagSlot::Stored(id),
             kind: self.item_id(item.kind).to_owned(),
-            count: u32::from(item.count),
+            count: u32::from(if self.pet_stash {
+                self.pack_charges_for(item).unwrap_or(item.count)
+            } else {
+                item.count
+            }),
             weight_mg,
             volume_ml,
         })
     }
 
-    fn pet_supply(&self, it: ItemInstance) -> bool {
+    pub(super) fn pet_supply(&self, it: ItemInstance) -> bool {
         self.item_definition(it.kind).is_some_and(|def| {
             !(def.flags.contains("NO_DROP") || it.equipped && def.flags.contains("NO_UNWIELD"))
         }) && self.caged_cat(it.id).is_none()
@@ -48,13 +52,19 @@ impl World<'_> {
                 || self.item_id(it.kind) != "generic_folded_vehicle")
     }
 
-    fn stowable_on_pet(&self, bag: &PetBagState, it: ItemInstance) -> bool {
+    pub(super) fn pet_transfer_cost(&self, it: ItemInstance) -> Option<u32> {
         if it.position.is_some()
             || self.conjuration(it.id).is_some()
             || !self.pet_supply(it)
             || it.equipped && !self.can_drop_at(self.player)
-            || self.drop_cost(it.id, it.count).is_err()
         {
+            return None;
+        }
+        self.drop_cost(it.id, it.count).ok()
+    }
+
+    fn stowable_on_pet(&self, bag: &PetBagState, it: ItemInstance) -> bool {
+        if self.pet_transfer_cost(it).is_none() {
             return false;
         }
         let (weight, volume) = self.dimensions(it);

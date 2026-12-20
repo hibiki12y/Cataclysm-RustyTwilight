@@ -6,6 +6,7 @@ mod bags;
 mod feed;
 mod leash;
 mod orders;
+mod stash;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Direction, Outcome, Posture};
@@ -26,6 +27,8 @@ pub struct MobilityMenu {
     pub pet_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bag: Option<bags::PetBagMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stash: Option<stash::PetStashMenu>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub armor: Option<armor::PetArmorMenu>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,7 @@ impl MobilityMenu {
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
             && self.valid_edit(&game.world)
+            && self.valid_stash(&game.world)
             && (!self.play || self.play_preview(&game.world).is_some())
             && (!self.train || self.training_preview(&game.world).is_some())
             && (self.feed.is_none() || self.feed_choices(&game.world).is_some())
@@ -177,6 +181,11 @@ impl Session<'_> {
         {
             return self.mobility.armor_key(&self.mission.world, key);
         }
+        if key != '.'
+            && (self.mobility.stash.is_some() || key == 'm' && self.mobility.bag.is_some())
+        {
+            return self.mobility.stash_key(&self.mission.world, key);
+        }
         if key != '.' && (key == 'a' || self.mobility.bag.is_some()) {
             return self.mobility.bag_key(&self.mission.world, key);
         }
@@ -259,6 +268,14 @@ impl Session<'_> {
                         .mobility
                         .use_armor(world, &mut action)
                         .map(|choice| feedback = Some(super::Notice::PetArmor(choice))),
+                    '.' if self.mobility.stash.is_some() => {
+                        self.mobility.use_stash(world, &mut action).map(|plan| {
+                            feedback = Some(super::Notice::PetStash {
+                                stored: plan.accepted.len(),
+                                skipped: plan.skipped.len(),
+                            })
+                        })
+                    }
                     '.' if self.mobility.bag.is_some() => self
                         .mobility
                         .use_bag(world, &mut action)

@@ -287,7 +287,11 @@ impl Planner<'_> {
 impl World<'_> {
     /// Remaining charges of a material, medicine, food pack or loose ammo.
     pub fn pack_charges(&self, id: u64) -> Option<u16> {
-        let item = self.instance(id)?;
+        self.pack_charges_for(self.instance(id)?)
+    }
+
+    pub(in crate::world) fn pack_charges_for(&self, item: crate::ItemInstance) -> Option<u16> {
+        let id = item.id;
         let def = self
             .item_definition(item.kind)
             .filter(|d| d.count_by_charges)?;

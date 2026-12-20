@@ -683,3 +683,7 @@
   BN returns matching coordinates before asking about the occupant.
   Verify the stair key, the saved command, the alternate square and the
   move cost separately for each layout.
+- Start a pet transfer with a worn jacket and a worn backpack as well as
+  loose stacks. Check the initial cursor and the first number entered,
+  then restore a partially typed quantity. BN loads worn slots first.
+  Keep the menu order separate from selection and transfer order.

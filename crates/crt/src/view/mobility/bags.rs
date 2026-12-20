@@ -51,6 +51,9 @@ impl Language {
                 commands.push((']', self.text("다음", "Next")));
             }
         }
+        if menu.stash_items(&session.mission.world).is_some() {
+            commands.push(('m', self.text("여러 물품 넣기", "Store multiple")));
+        }
         commands.push(('a', self.text("돌아가기", "Back")));
         commands
     }
@@ -176,7 +179,7 @@ impl View {
         if choices.count() > 1 {
             lines.push(line(tr("[ ] 이전 / 다음", "[ ] previous / next")));
         }
-        let transfers = ['s', 't', 'd']
+        let mut transfers = ['s', 't', 'd']
             .into_iter()
             .filter_map(|key| {
                 let action = choices.offer(key)?;
@@ -187,6 +190,9 @@ impl View {
                 ))
             })
             .collect::<Vec<_>>();
+        if menu.stash_items(world).is_some() {
+            transfers.push(tr("M 여러 물품", "M Multi").to_owned());
+        }
         if !transfers.is_empty() {
             lines.push(self.paint(AMBER, line(&transfers.join("   "))));
         }

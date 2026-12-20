@@ -1,10 +1,12 @@
 //! A native bag and its contents are immutable source slots until removed.
 //! Player equipment keeps its physical id while carried by a pet.
+mod stash;
 mod storage;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Direction, Item, ItemInstance, Outcome};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+pub use stash::{PetStashChoice, PetStashPlan};
 use std::collections::HashSet;
 
 const HANDLING: u32 = 2 * MOVES_PER_TURN;
@@ -138,8 +140,13 @@ impl World<'_> {
                 .ok()?;
             let mut weight_mg = 0u64;
             let mut volume_ml = 0u64;
+            let mut count = 0u32;
             for id in ids {
-                let (weight, volume) = probe.dimensions(probe.instance(id)?);
+                let instance = probe.instance(id)?;
+                count = count.checked_add(u32::from(
+                    probe.pack_charges_for(instance).unwrap_or(instance.count),
+                ))?;
+                let (weight, volume) = probe.dimensions(instance);
                 weight_mg = weight_mg.checked_add(weight)?;
                 volume_ml = volume_ml.checked_add(volume)?;
             }
@@ -147,7 +154,7 @@ impl World<'_> {
             result.push(PetBagItem {
                 slot: PetBagSlot::Native(i),
                 kind,
-                count: item.count,
+                count: if self.pet_stash { count } else { item.count },
                 weight_mg,
                 volume_ml,
             });

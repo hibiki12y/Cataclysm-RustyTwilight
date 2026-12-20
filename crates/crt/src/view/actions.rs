@@ -754,6 +754,7 @@ impl Language {
             Mode::Mobility if game.mobility.train => self.training_commands(game),
             Mode::Mobility if game.mobility.feed.is_some() => self.feed_commands(game),
             Mode::Mobility if game.mobility.armor.is_some() => self.armor_commands(game),
+            Mode::Mobility if game.mobility.stash.is_some() => self.stash_commands(game),
             Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),
             Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
             Mode::Mobility => {

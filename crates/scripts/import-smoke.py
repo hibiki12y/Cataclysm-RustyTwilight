@@ -97,6 +97,8 @@ CASES = {
     "led_up": ("]....h....", "h", ["--seed", "42"]),
     "led_down": ("[h", "h", ["--seed", "42"]),
     "led_loose": ("_6e", "]hh....", ["--seed", "42"]),
+    "pet_multi": ("_6am2]1", "2]x.", ["--seed", "42"]),
+    "pet_limited": ("_6am2]x", ".", ["--seed", "42"]),
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
@@ -344,6 +346,49 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_pet_stacks(name, initial, continued):
+    """Validate the live quantities and the physical contents after a split."""
+    limited = name == "pet_limited"
+    menu = initial["mobility"]
+    preview = menu["stash_preview"]
+    offered = menu["stash_items"]
+    selection = menu["stash"]
+    kinds = {i["instance"]: i["id"] for i in initial["item_instances"]}
+
+    def stacks(items):
+        return {kinds[i["id"]]: i["count"] for i in items}
+
+    expected = {"bandages": 2, "rope_6" if limited else "9mm": 1}
+    if not (
+        initial["elapsed_moves"] == 0
+        and stacks(selection["selected"]) == expected
+        and selection["cursor"] == offered[1]["id"]
+        and selection["typing"] == (not limited)
+        and stacks(offered)["bandages"] == 3
+        and stacks(preview["accepted"]) == ({"bandages": 2} if limited else expected)
+        and stacks(preview["skipped"]) == ({"rope_6": 1} if limited else {})
+    ):
+        raise RuntimeError(f"{name} lost the cursor or the selected quantities")
+    bag = continued["monsters"][0]["bag"]
+    stored = {i["kind"]: i["count"] for i in bag["contents"] if "stored" in i["slot"]}
+    if not (
+        bag["native_bag"]
+        and bag["kind"] == "fanny"
+        and stored
+        == ({"bandages": 2} if limited else {"bandages": 2, "9mm": 12, "rock": 1})
+        and bag["volume_ml"] == (2806 if limited else 366)
+        and continued["elapsed_moves"] == (102 if limited else 317)
+        and "mobility" not in continued
+    ):
+        raise RuntimeError(f"{name} lost or duplicated part of a stack")
+    if limited and (preview["volume_ml"], preview["weight_mg"], preview["moves"]) != (
+        56,
+        140000,
+        102,
+    ):
+        raise RuntimeError("an item exceeding the available space changed the preview")
 
 
 def check_stair_push(name, initial, continued):
@@ -1623,6 +1668,8 @@ def check_world(binary, data, directory, source):
             raise RuntimeError(
                 "a leashed dog must stay on its floor once the owner lets go"
             )
+    if name in {"pet_multi", "pet_limited"}:
+        check_pet_stacks(name, initial, continued)
     if name in {"pet_stash", "pet_full"}:
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]

@@ -345,6 +345,16 @@ impl World<'_> {
 
     pub(super) fn handling_moves(&self, it: ItemInstance) -> u32 {
         let (weight, volume) = self.dimensions(it);
+        self.handling_cost_for_size(it, weight, volume)
+    }
+
+    /// Use the dimensions of the selected charges, rounded once for the pack.
+    pub(in crate::world) fn handling_cost_for_size(
+        &self,
+        it: ItemInstance,
+        weight: u64,
+        volume: u64,
+    ) -> u32 {
         let left = self.hand_encumbrance(Side::Left);
         let right = self.hand_encumbrance(Side::Right);
         let penalty = if self.needs_two_hands(it, weight) {

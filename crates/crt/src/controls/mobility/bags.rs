@@ -13,7 +13,7 @@ pub struct PetBagMenu {
 }
 
 impl PetBagMenu {
-    fn transfer(self) -> Option<char> {
+    pub(super) fn transfer(self) -> Option<char> {
         match self.action? {
             PetBagAction::Store(_) => Some('s'),
             PetBagAction::Take(_) => Some('t'),

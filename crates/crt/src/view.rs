@@ -1484,6 +1484,14 @@ impl View {
                 Some(Notice::PetArmor(action)) => {
                     self.paint(MINT, self.language.armor_feedback(action))
                 }
+                Some(Notice::PetStash { stored, skipped }) => self.paint(
+                    if skipped == 0 { MINT } else { AMBER },
+                    format!(
+                        " {} {stored}   {} {skipped}",
+                        tr("가방에 넣은 묶음", "Stacks stored"),
+                        tr("제외", "Skipped")
+                    ),
+                ),
                 Some(Notice::PetBag(action)) => {
                     self.paint(MINT, self.language.bag_feedback(action))
                 }

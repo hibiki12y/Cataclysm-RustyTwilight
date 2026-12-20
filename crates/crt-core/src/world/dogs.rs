@@ -7,7 +7,7 @@ mod bags;
 mod feeding;
 mod followers;
 pub(super) use bags::BagChange;
-pub use bags::{PetBagAction, PetBagItem, PetBagSlot, PetBagState};
+pub use bags::{PetBagAction, PetBagItem, PetBagSlot, PetBagState, PetStashChoice, PetStashPlan};
 pub(super) use feeding::{BondChange, FeedingRules};
 pub use feeding::{PetBond, PetFeeding, PetFeedingOutcome};
 mod leash;

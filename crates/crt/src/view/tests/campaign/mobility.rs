@@ -8,6 +8,7 @@ mod leash;
 mod orders;
 mod play;
 mod riding;
+mod stash;
 mod storage;
 mod training;
 

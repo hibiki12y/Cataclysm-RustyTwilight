@@ -1905,6 +1905,15 @@ fn main() -> Result<()> {
                                 state["mobility"]["bag_actions"] =
                                     serde_json::to_value(world.pet_bag_actions(dir))?;
                             }
+                            if world.native_pet_stash_enabled() && session.mobility.bag.is_some() {
+                                state["mobility"]["stash_items"] =
+                                    serde_json::to_value(world.pet_stash_items(dir))?;
+                                if let Some(stash) = &session.mobility.stash {
+                                    state["mobility"]["stash_preview"] = serde_json::to_value(
+                                        world.pet_stash_preview(dir, &stash.selected)?,
+                                    )?;
+                                }
+                            }
                             if world.can_rename_pet(dir) {
                                 state["mobility"]["can_rename"] = true.into();
                                 state["mobility"]["can_order"] = world.can_order_pet(dir).into();

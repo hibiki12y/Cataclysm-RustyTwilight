@@ -260,6 +260,14 @@ impl Client {
             (Mode::Homestead, Keycode::DOWN) => '2',
             (Mode::Homestead, Keycode::LEFT) => '4',
             (Mode::Homestead, Keycode::RIGHT) => '6',
+            (Mode::Mobility, Keycode::UP | Keycode::LEFT) if session.mobility.stash.is_some() => {
+                '['
+            }
+            (Mode::Mobility, Keycode::DOWN | Keycode::RIGHT)
+                if session.mobility.stash.is_some() =>
+            {
+                ']'
+            }
             (Mode::Mobility, Keycode::UP) => '8',
             (Mode::Mobility, Keycode::DOWN) => '2',
             (Mode::Mobility, Keycode::LEFT) => '4',

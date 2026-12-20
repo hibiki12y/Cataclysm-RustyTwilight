@@ -4,6 +4,7 @@ mod armor;
 mod bags;
 mod feed;
 mod play;
+mod stash;
 mod training;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
@@ -116,6 +117,9 @@ impl View {
         }
         if menu.armor.is_some() {
             return self.armor_panel(session, width);
+        }
+        if menu.stash.is_some() {
+            return self.stash_panel(session, width);
         }
         if menu.bag.is_some() {
             return self.bag_panel(session, width);

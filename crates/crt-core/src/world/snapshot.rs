@@ -67,6 +67,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_storage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pet_stash: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_stairs: bool,
     #[serde(
         default,
@@ -237,6 +239,7 @@ impl<'a> World<'a> {
             pet_orders: self.pet_orders,
             pet_bags: self.pet_bags,
             pet_storage: self.pet_storage,
+            pet_stash: self.pet_stash,
             pet_stairs: self.pet_stairs,
             pet_armor: self.pet_armor,
             pet_feeding: self.pet_feeding,
@@ -351,6 +354,7 @@ impl<'a> World<'a> {
             self.pet_stairs == s.pet_stairs,
             "changed BN pet stair rules"
         );
+        ensure!(self.pet_stash == s.pet_stash, "changed BN pet stash rules");
         ensure!(
             self.pet_storage == s.pet_storage,
             "changed BN pet storage rules"

@@ -233,3 +233,6 @@ fn pet_storage_previews_transfers_and_drops_each_remaining_stack_once() {
         assert_eq!(ground(&w, at, kind).len(), 1);
     }
 }
+
+#[path = "storage/stash.rs"]
+mod stash;

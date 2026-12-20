@@ -1025,6 +1025,29 @@ def pet_bags(dest):
         submap(world)
 
 
+def pet_stacks(dest):
+    """One pack can carry a mix of stacks. The other has only 250 ml left."""
+    for name in ["pet_multi", "pet_limited"]:
+        world = dest / name
+        dog = pet_dog((2406, 2405, 0), 20, has_bag=effect("has_bag", 1))
+        dog.update(unique_name="Cedar", storage_item=item("fanny"))
+        inventory = [item("bandages", charges=3)]
+        if name == "pet_limited":
+            dog["inv"] = [item("rock", charges=1) for _ in range(11)]
+            inventory.append(item("rope_6", charges=1))
+        else:
+            inventory.extend([item("9mm", charges=50), item("rock", charges=1)])
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("backpack"), item("jacket_leather")],
+            inv=inventory,
+        )
+        submap(world)
+
+
 def pet_storage(dest):
     """Exercise loose inventory beside a tether and a separate 3 L waist pack."""
     for name in ["pet_stash", "pet_full"]:
@@ -2144,6 +2167,7 @@ def main():
         pet_orders(dest)
         pet_bags(dest)
         pet_storage(dest)
+        pet_stacks(dest)
         led_stairs(dest)
         pet_armor(dest)
         pet_meals(dest)

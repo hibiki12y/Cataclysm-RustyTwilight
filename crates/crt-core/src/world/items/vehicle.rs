@@ -42,6 +42,64 @@ impl World<'_> {
         self.items.cargo.insert(id, batch);
         Ok(())
     }
+    /// Preflight the same constraints for the selection and its execution.
+    pub(in crate::world) fn validate_cargo_split(&self, id: u64, count: u16) -> Result<u16> {
+        let (_, batch) = self.items.batch(id).context("missing supply")?;
+        let available = self.pack_charges(id).context("not a counted pack")?;
+        ensure!(
+            batch.position.is_none()
+                && count > 0
+                && count < available
+                && self.conjuration(id).is_none(),
+            "invalid cargo quantity"
+        );
+        ensure!(
+            batch.contents.is_none()
+                && batch.stored_charges.is_none()
+                && batch.gas_mask.is_none()
+                && !self.items.provenance.contains_key(&id),
+            "cannot divide an individually modified item"
+        );
+        ensure!(self.items.last_id < u64::MAX, "item instance ids exhausted");
+        ensure!(
+            batch.kind == crate::Item::Bandage
+                || self.items.quantities[&batch.kind].total < u16::MAX,
+            "too many packs"
+        );
+        Ok(available)
+    }
+
+    /// Split a carried pack straight into cargo without using a ground tile.
+    /// The original id and its remaining charges stay together.
+    pub(in crate::world) fn split_into_cargo(&mut self, id: u64, count: u16) -> Result<u64> {
+        let available = self.validate_cargo_split(id, count)?;
+        let new_id = self.items.last_id + 1;
+        let mut batch = *self.items.isolate(id);
+        // Bandage quantities count applications. Other kinds count physical
+        // packs separately from the charges in each one.
+        if batch.kind == crate::Item::Bandage {
+            self.items.isolate(id).count -= count;
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried pack")
+                .carried -= count;
+            batch.count = count;
+        } else {
+            let q = self
+                .items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried pack");
+            q.total = q.total.checked_add(1).context("too many packs")?;
+            self.items.portions.insert(id, available - count);
+            self.items.portions.insert(new_id, count);
+        }
+        self.items.last_id = new_id;
+        self.items.cargo.insert(new_id, batch);
+        Ok(new_id)
+    }
+
     /// Reuse ordinary consumption to clear charges and provenance belonging
     /// to medicine the BN assignment explicitly removes from its giver.
     pub(in crate::world) fn discard_stored_medicine(&mut self, id: u64) -> Result<()> {
