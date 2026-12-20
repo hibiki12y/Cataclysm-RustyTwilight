@@ -155,6 +155,12 @@ CASES = {
     "mount_ladder": ("]", "[", ["--seed", "42"]),
     "mount_horse_block": ("m", "m", ["--seed", "42"]),
     "mount_dog_block": ("m", "m", ["--seed", "42"]),
+    "milk": ("_6,]x_", ".", ["--seed", "42"]),
+    "shear": ("_x_", ".", ["--seed", "42"]),
+    "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
+    "mech_burst": ("_6-._6m*m6", ".", ["--seed", "42"]),
+    "horse_melee": ("", ".?", ["--seed", "42"]),
+    "horse_acid": ("", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
     "mount_guard": (".?", "?_", ["--seed", "42"]),
     "foot_guard": (".?", "?_", ["--seed", "42"]),
@@ -547,6 +553,85 @@ def check_mounted_floors(name, initial, continued):
             or stairs["animals_staying"]
         ):
             raise RuntimeError(f"{name} treated the mount as a pet left behind")
+
+
+def check_companions(name, initial, continued):
+    """Check both the committed activity and the cursor saved just before it finishes."""
+    actor = continued["monsters"][0]
+    if name in ("milk", "shear"):
+        job = initial["movement"]["animal_work"]
+        if not (
+            initial["monsters"][0]["leash"]["tied"]
+            and 0 < job["remaining_moves"] < job["total_moves"]
+            and "animal_work" not in continued["movement"]
+            and not actor["leash"]["tied"]
+        ):
+            raise RuntimeError(f"{name} lost work or kept a temporary tie")
+        items = continued["item_instances"]
+        if name == "milk":
+            first, second = [i for i in items if i["id"] == "bottle_plastic"]
+            if not (
+                job["vessel"] == second["instance"]
+                and first["contents"] is None
+                and second["contents"]["id"] == "milk_raw"
+                and second["contents"]["charges"] == 2
+                and actor["livestock"]["charges"] == 3
+            ):
+                raise RuntimeError("wrong bottle or milk lost during a partial fill")
+        else:
+            (tool,) = [i for i in items if i["id"] == "elec_shears"]
+            if not (
+                tool["instance"] == job["tool"]
+                and tool["tool_charges"] == 50
+                and actor["livestock"]["sheared_seconds"] > 0
+                and sum(
+                    i["count"]
+                    for i in items
+                    if i["id"] == "wool_staple" and i["position"] == continued["player"]
+                )
+                == 22
+            ):
+                raise RuntimeError("wrong tool or wool yield")
+    elif name.startswith("mech"):
+        old = initial["movement"]["mech"]
+        if name == "mech":
+            (loose,) = [
+                i for i in continued["item_instances"] if i["id"] == old["battery"]
+            ]
+            if not (
+                old["charges"] == loose["battery"]["charges"] == 89999
+                and loose["instance"] == old["cell"]
+                and loose["position"] == continued["player"]
+                and actor["mech"]["cell"] is None
+                and not actor["ridden"]
+                and continued["equipment"]["ranged"] is None
+            ):
+                raise RuntimeError("mech exit duplicated a pack or weapon")
+        elif not (
+            old["mode"] == "AUTO"
+            and old["charges"] == 149
+            and actor["mech"]["charges"] == 49
+            and actor["mech"]["cell"] == old["cell"]
+            and continued["equipment"]["ranged"]["rounds"] == 0
+        ):
+            raise RuntimeError("saved AUTO burst used the wrong number of shots")
+    else:
+        (attack,) = continued["combat_report"]["attacks"]
+        lost = 90 - actor["hp"]
+
+        def part_hp(report):
+            return sum(p["hp"] for p in report["injuries"]["parts"].values())
+
+        damage = part_hp(initial) - part_hp(continued)
+        if not (
+            initial["movement"]["rider_hit_denominator"] == 2
+            and attack["aimed_mount"] == "mon_horse"
+            and (attack.get("source", "melee") == "projectile")
+            == (name == "horse_acid")
+            and lost + damage == sum(d["dealt"] for d in attack["damage"])
+            and (lost if attack["defender"] == "player" else damage) == 0
+        ):
+            raise RuntimeError(f"{name} shared square gained or lost damage")
 
 
 def check_mounted_combat(name, initial, continued):
@@ -2279,6 +2364,8 @@ def check_world(binary, data, directory, source):
         check_stair_push(name, initial, continued)
     if name in {"mount_stairs", "mount_ladder", "mount_horse_block", "mount_dog_block"}:
         check_mounted_floors(name, initial, continued)
+    if name in {"milk", "shear", "mech", "mech_burst", "horse_melee", "horse_acid"}:
+        check_companions(name, initial, continued)
     if name in {"mount_strike", "mount_guard", "foot_guard"}:
         check_mounted_combat(name, initial, continued)
     if name in {"mount_refusal", "mount_trained", "mount_spooked"}:

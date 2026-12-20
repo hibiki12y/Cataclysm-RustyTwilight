@@ -113,6 +113,37 @@ STAGES = {
         "fallen",
         "refreshed",
         "shared",
+        "projectiles",
+    ),
+    "husbandry": (
+        "ready",
+        "milking",
+        "milk_later",
+        "milked",
+        "refill_limit",
+        "refilled",
+        "shearing",
+        "shear_later",
+        "shorn",
+        "manual",
+        "kept",
+    ),
+    "mechs": (
+        "empty",
+        "installed",
+        "pilot",
+        "walked",
+        "crouched",
+        "ran",
+        "exited",
+        "removed",
+        "automatic",
+        "burst",
+        "contact",
+        "strike",
+        "protected",
+        "lifter",
+        "exposed",
     ),
     "mount_fear": (
         "far",
@@ -248,6 +279,8 @@ def generate(binary, root, case):
     )
     if case in (
         "dog_leash",
+        "husbandry",
+        "mechs",
         "pet_orders",
         "pet_push",
         "pet_bag",
@@ -2308,6 +2341,237 @@ def continue_mount_push(play, initial, folder):
         )
 
 
+def single_item(report, kind):
+    (target,) = [it for it in report["item_instances"] if it["id"] == kind]
+    return target
+
+
+def dairy_state(report):
+    (sheep,) = report["monsters"]
+    milk = single_item(report, "bottle_plastic")["contents"]
+    return (
+        sheep["livestock"]["charges"],
+        None if not milk else (milk["id"], milk["charges"]),
+        sheep["leash"]["tied"],
+    )
+
+
+def wool_state(report):
+    (sheep,) = report["monsters"]
+    wool = [i for i in report["item_instances"] if i["id"] == "wool_staple"]
+    check(all(i["position"] == report["player"] for i in wool), "misplaced wool")
+    return (
+        sum(i["count"] for i in wool),
+        single_item(report, "elec_shears")["tool_charges"],
+        sheep["livestock"]["sheared_seconds"],
+        sheep["leash"]["tied"],
+    )
+
+
+def native_husbandry(stage, report, source):
+    (sheep,) = source["active_monsters"]
+    work = source["player"]["activity"]
+    job = report["movement"].get("animal_work")
+    active = work["type"] in ("ACT_MILK", "ACT_SHEAR")
+    check(active == bool(job), f"{stage} animal activity lost or invented")
+    if job:
+        tool = single_item(report, "elec_shears")
+        shearing = work["type"] == "ACT_SHEAR"
+        check(
+            job["product"] == ("wool" if shearing else "milk")
+            and job["total_moves"] == work["moves_total"]
+            and job["remaining_moves"] == work["moves_left"]
+            and job["temporary_tie"] == ("temp_tie" in work["str_values"])
+            and job["tool"] == (tool["instance"] if shearing else None)
+            and job["vessel"] is None,
+            f"{stage} native progress, tool, vessel or tie",
+        )
+    tied = stage in {"manual", "kept"} or active
+    poured = stage in {"milked", "refill_limit", "refilled"}
+    shorn = stage in {"shorn", "kept"}
+    check(
+        dairy_state(report)
+        == (
+            sheep["ammo"]["milk_raw"],
+            ("milk_raw", 2) if poured else None,
+            tied,
+        )
+        and wool_state(report)
+        == (
+            22 if shorn else 0,
+            50 if shorn else 75,
+            pet_duration(sheep, "sheared"),
+            tied,
+        ),
+        f"{stage} original milk, wool, shears, tether or regrowth",
+    )
+
+
+def continue_husbandry(play, initial, folder):
+    for begin, reference, keys in (
+        ("ready", "milked", "_6,."),
+        ("milking", "milked", "_."),
+        ("milk_later", "milked", "_."),
+        ("ready", "shorn", "_6x."),
+        ("shearing", "shorn", "_."),
+        ("shear_later", "shorn", "_."),
+        ("manual", "kept", "_."),
+    ):
+        done = play("finish", ["--load", begin], keys)
+        expected = initial[reference]
+        check(
+            dairy_state(done) == dairy_state(expected)
+            and wool_state(done) == wool_state(expected)
+            and "animal_work" not in done["movement"],
+            f"{begin} did not finish like {reference}",
+        )
+        check(
+            play("restored", ["--load", "finish"], "") == done,
+            f"{begin} payout changed on reload",
+        )
+    for begin in ("milking", "shearing", "manual"):
+        partial = play("work", ["--load", begin], "_x")
+        task = partial["movement"]["animal_work"]
+        check(
+            0 < task["remaining_moves"] < task["total_moves"],
+            f"{begin} failed to advance",
+        )
+        stopped = play("stop", ["--load", "work"], "_n")
+        check(
+            "animal_work" not in stopped["movement"]
+            and wool_state(stopped) == (0, 75, 0, begin == "manual")
+            and dairy_state(stopped) == (5, None, begin == "manual"),
+            f"{begin} cancellation paid out or changed the manual rope",
+        )
+        resumed = play("resume", ["--load", "work"], "_.")
+        check(
+            resumed == play("direct", ["--load", begin], "_x_.")
+            and (folder / "resume").read_bytes() == (folder / "direct").read_bytes(),
+            f"{begin} split work changed after saving",
+        )
+    after = play("tomorrow", ["--load", "refill_limit"], ".")
+    check(dairy_state(after) == dairy_state(initial["refilled"]), "strict daily refill")
+
+
+def machine(report):
+    (frame,) = [m for m in report["monsters"] if "mech" in m]
+    return frame
+
+
+def native_mechs(stage, report, source):
+    frame = machine(report)
+    status = frame["mech"]
+    (mech,) = [m for m in source["active_monsters"] if m["typeid"] == frame["id"]]
+    rider = source["player"]
+    piloting = "riding" in rider["effects"]
+    cell = mech.get("battery_item")
+    charge = cell["contents"]["items"][0]["charges"] if cell else None
+    loose = [it for it in report["item_instances"] if it["id"] == status["battery"]]
+    check(
+        frame["hp"] == mech["hp"]
+        and status["charges"] == charge
+        and status["capacity"] == 100000
+        and frame["ridden"] == piloting
+        and bool(report["movement"].get("mech")) == piloting
+        and len(loose) == int(not cell)
+        and not any(it["id"] == status["weapon"] for it in report["item_instances"]),
+        f"{stage} mech HP, ownership or power",
+    )
+    if loose:
+        check(
+            loose[0]["battery"]["charges"] == (90001 if stage == "empty" else 89995)
+            and loose[0]["position"]
+            == (None if stage == "empty" else report["player"]),
+            f"{stage} loose battery position or charge",
+        )
+    if piloting:
+        check(
+            frame["position"] == report["player"]
+            and report["movement"]["rider_hit_denominator"]
+            == (None if status["defensive"] else 2),
+            f"{stage} rider position or cockpit defense",
+        )
+        if status["weapon"]:
+            gun = report["equipment"]["ranged"]
+            check(
+                gun["weapon"] == rider["weapon"]["typeid"] == status["weapon"]
+                and gun["integrated"]
+                and gun["battery_charges"] == charge
+                and gun["rounds"] == charge // status["shot_cost"]
+                and gun["mode"]
+                == ("AUTO" if stage in ("automatic", "burst") else "DEFAULT"),
+                f"{stage} native weapon, mode or shots",
+            )
+    parts = report["injuries"]["parts"]
+    check(
+        all(p["hp"] == rider["body"][name]["hp_cur"] for name, p in parts.items()),
+        f"{stage} pilot injuries",
+    )
+    if stage in ("protected", "exposed"):
+        loss = sum(p["max_hp"] - p["hp"] for p in parts.values())
+        check(
+            (loss == 0 and frame["hp"] == 320 - 32)
+            if stage == "protected"
+            else (0 < loss < 16 and loss + 400 - frame["hp"] == 16),
+            f"{stage} diverted melee or projectile",
+        )
+
+
+def continue_mechs(play, initial, folder):
+    def charges(report):
+        return machine(report)["mech"]["charges"]
+
+    for begin, key, end in (
+        ("empty", "_6-.", "installed"),
+        ("installed", "_6m", "pilot"),
+        ("pilot", "l", "walked"),
+        ("walked", "_ch", "crouched"),
+        ("crouched", "_u!l!", "ran"),
+        ("ran", "_4d", "exited"),
+        ("exited", "_6-.", "removed"),
+        ("contact", "l", "strike"),
+        ("automatic", "*6.", "burst"),
+    ):
+        after = play("action", ["--load", begin], key)
+        target = initial[end]
+        check(
+            charges(after) == charges(target)
+            and machine(after)["ridden"] == machine(target)["ridden"]
+            and after["bn_import"]["current_position"]
+            == target["bn_import"]["current_position"],
+            f"{begin} action {key} did not match {end}",
+        )
+        check(
+            after == play("again", ["--load", "action"], ""),
+            f"{end} changed on restore",
+        )
+        if end == "strike":
+            check(
+                after["combat_report"]["attacks"][0]["attacker"]
+                == {"monster": "mon_mech_recon"}
+                and after["survivor"]["stamina"]
+                >= initial[begin]["survivor"]["stamina"],
+                "frame did not pay for the strike",
+            )
+    original = single_item(initial["empty"], "huge_atomic_battery_cell")["instance"]
+    ride = play("ride", ["--load", "empty"], "_6-._6ml")
+    check(
+        machine(ride)["mech"]["cell"] == original,
+        "installation replaced the chosen battery",
+    )
+    exit_keys = "_ch_u!l!_4d_6-."
+    exit_report = play("exit", ["--load", "ride"], exit_keys)
+    loose = single_item(exit_report, "huge_atomic_battery_cell")
+    check(
+        loose["instance"] == original
+        and loose["position"] == exit_report["player"]
+        and loose["battery"]["charges"] == 89995
+        and exit_report == play("full", ["--load", "empty"], "_6-._6ml" + exit_keys)
+        and (folder / "full").read_bytes() == (folder / "exit").read_bytes(),
+        "battery exchange changed after resuming in the cockpit",
+    )
+
+
 def native_mount_melee(stage, report, source):
     """Compare both sides of a turn boundary, including the saved rider bonus."""
     rider = source["player"]
@@ -2352,7 +2616,7 @@ def native_mount_melee(stage, report, source):
         and (not ridden or movement["mount"]["dodge_penalty"] == current),
         f"{stage} cached dodge or next stat refresh",
     )
-    if stage == "shared":
+    if stage in ("shared", "projectiles"):
         damage = sum(p["max_hp"] - p["hp"] for p in parts.values())
         check(
             0 < damage < 16 and damage + 90 - horse["hp"] == 16,
@@ -4304,6 +4568,10 @@ def compare(case, args, folder):
                 native_mount_push(stage, report, source_save)
             elif case == "mount_melee":
                 native_mount_melee(stage, report, source_save)
+            elif case == "husbandry":
+                native_husbandry(stage, report, source_save)
+            elif case == "mechs":
+                native_mechs(stage, report, source_save)
             elif case == "mount_fear":
                 native_mount_fear(stage, report, source_save)
             elif case == "pet_horse":
@@ -4412,6 +4680,10 @@ def compare(case, args, folder):
         continue_mount_push(play, initial, folder)
     if case == "mount_melee":
         continue_mount_melee(play, initial, folder)
+    if case == "husbandry":
+        continue_husbandry(play, initial, folder)
+    if case == "mechs":
+        continue_mechs(play, initial, folder)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":

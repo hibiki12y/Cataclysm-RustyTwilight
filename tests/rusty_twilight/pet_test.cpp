@@ -1,5 +1,6 @@
 #if defined(CATA_SDL)
 #    include "../catch/catch.hpp"
+#    include "activity_handlers.h"
 #    include "avatar.h"
 #    include "avatar_action.h"
 #    include "cached_options.h"
@@ -23,6 +24,8 @@
 #    include "options.h"
 #    include "output.h"
 #    include "player_activity.h"
+#    include "projectile.h"
+#    include "ranged.h"
 #    include "type_id.h"
 
 #    include <SDL3/SDL_events.h>
@@ -59,16 +62,21 @@ struct pet_menu_window {
 };
 
 /// Send one event per response so that nested menus read their own keys.
-auto pet_choice(monster& target, std::initializer_list<const char*> keys, int cost = 0) -> void {
-    const auto start = get_avatar().get_moves();
-    const auto restore = restore_on_out_of_scope<bool>(test_mode);
-    test_mode = false;
+auto queue_responses(std::initializer_list<const char*> keys) -> void {
     for (const auto* key : keys) {
         auto event = SDL_Event{};
         event.type = SDL_EVENT_TEXT_INPUT;
         event.text.text = key;
         REQUIRE(SDL_PushEvent(&event));
     }
+}
+
+/// Drive the production interaction menu and check the cost of its last action.
+auto pet_choice(monster& target, std::initializer_list<const char*> keys, int cost = 0) -> void {
+    const auto start = get_avatar().get_moves();
+    const auto restore = restore_on_out_of_scope<bool>(test_mode);
+    test_mode = false;
+    queue_responses(keys);
     if (target.is_pet()) {
         // Placing items starts a stash activity and returns false so
         // the caller can continue processing the selected items.
@@ -1119,6 +1127,32 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_tail", "[.][crt_native_pet_ta
     REQUIRE(bandages.charges == 1);
 }
 
+/// A guaranteed one-point hit makes the final projectile recipient
+/// independently observable in both the attack result and the save.
+auto direct_projectiles(monster& mount, monster& attacker) -> void {
+    auto& rider = get_avatar();
+    const auto roll = rng_scope{42};
+    const auto start = rider.get_hp();
+    for (auto i = 0; i < 16; ++i) {
+        const auto body = mount.get_hp();
+        const auto pilot = rider.get_hp();
+        auto attack = dealt_projectile_attack{};
+        attack.proj.speed = 1000;
+        attack.proj.impact = damage_instance(DT_TRUE, 1);
+        attack.proj.add_effect(ammo_effect_str_id("NO_DAMAGE_SCALING"));
+        attack.proj.add_effect(ammo_effect_str_id("NO_CRIT"));
+        attack.missed_by = 0.3;
+        mount.deal_projectile_attack(&attacker, nullptr, attack);
+        REQUIRE(attack.dealt_dam.total_damage() == 1);
+        REQUIRE(attack.hit_critter
+                == (body == mount.get_hp() ? static_cast<Creature*>(&rider) : &mount));
+        REQUIRE(body - mount.get_hp() + pilot - rider.get_hp() == 1);
+    }
+    REQUIRE(rider.is_mounted());
+    REQUIRE((start == rider.get_hp()) == mount.has_flag(MF_MECH_DEFENSIVE));
+    REQUIRE(start - rider.get_hp() < 16);
+}
+
 /// Keep a horse at the rider's side and move the same zombie into reach.
 /// Check when each turn refreshes dodge, which creature attacks and how
 /// movement, stamina and damage are charged on each side of the saddle.
@@ -1211,6 +1245,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_melee", "[.][crt_native_mou
             REQUIRE(who.dodge_roll() == 30);
             capture("refreshed");
         }
+        SECTION("direct mount projectiles") {
+            refresh();
+            direct_projectiles(*horse, *foe);
+            capture("projectiles");
+        }
         SECTION("direct mount hits") {
             refresh();
             // Only direct attacks on the horse can be redirected to the rider.
@@ -1242,6 +1281,241 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_melee", "[.][crt_native_mou
         REQUIRE(who.get_stamina() == who.get_stamina_max() - 50);
         REQUIRE(foe->has_effect(efftype_id("hit_by_player")));
         capture("foot_attack");
+    }
+}
+
+/// Save both sides of a partial pour and the strict daily refill boundary.
+/// Resume a second activity with a real tool reference and check that only
+/// a work tie disappears when the wool is delivered.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husbandry]") {
+    prepare("CRT Shepherd", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto start = calendar::turn;
+    auto* const sheep = g->place_critter_at(mtype_id("mon_sheep"), who.bub_pos() + point_east);
+    REQUIRE(sheep != nullptr);
+    sheep->make_pet();
+    sheep->unique_name = "Juniper";
+    const auto milk = itype_id("milk_raw");
+    const auto tied = efftype_id("tied");
+    const auto shorn = efftype_id("sheared");
+    REQUIRE(sheep->ammo.at(milk) == 5);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    auto& bottle = who.i_add(item::spawn("bottle_plastic"));
+    auto& tool = who.i_add(item::spawn("elec_shears"));
+    tool.ammo_set(itype_id("battery"), 75);
+    who.set_moves(100);
+    disable_mapgen = false;
+    const auto work = [&] {
+        for (auto n = 0; n < 10; ++n) {
+            who.set_moves(who.get_speed());
+            who.activity->do_turn(who);
+            calendar::turn += 1_turns;
+            sheep->process_effects();
+        }
+        REQUIRE(who.activity->moves_left > 0);
+        REQUIRE(who.activity->moves_left < who.activity->moves_total);
+    };
+    SECTION("milk") {
+        capture("ready");
+        pet_choice(*sheep, {"m"});
+        REQUIRE(who.activity->id() == activity_id("ACT_MILK"));
+        REQUIRE(who.activity->moves_total == 12000);
+        REQUIRE(sheep->has_effect(tied));
+        capture("milking");
+        work();
+        capture("milk_later");
+        {
+            const auto restore = restore_on_out_of_scope<bool>(test_mode);
+            test_mode = false;
+            queue_responses({"c", "\n"});
+            activity_handlers::milk_finish(&*who.activity, &who);
+        }
+        REQUIRE(who.activity->is_null());
+        REQUIRE_FALSE(sheep->has_effect(tied));
+        REQUIRE_FALSE(bottle.contents.empty());
+        REQUIRE(bottle.contents.front().typeId() == milk);
+        REQUIRE(bottle.contents.front().charges == 2);
+        REQUIRE(sheep->ammo.at(milk) == 3);
+        capture("milked");
+        set_time(start + 1_days);
+        sheep->add_effect(efftype_id("well_fed"), 1_hours);
+        sheep->refill_udders();
+        REQUIRE(sheep->ammo.at(milk) == 3);
+        capture("refill_limit");
+        calendar::turn += 1_turns;
+        sheep->refill_udders();
+        REQUIRE(sheep->ammo.at(milk) == 7);
+        capture("refilled");
+    }
+    SECTION("wool") {
+        pet_choice(*sheep, {"S"});
+        REQUIRE(who.activity->id() == activity_id("ACT_SHEAR"));
+        REQUIRE(who.activity->moves_total == 60000);
+        REQUIRE(sheep->has_effect(tied));
+        REQUIRE(who.activity->targets.size() == 1);
+        REQUIRE(&*who.activity->targets.front() == &tool);
+        capture("shearing");
+        work();
+        REQUIRE(tool.ammo_remaining() == 75);
+        capture("shear_later");
+        activity_handlers::shear_finish(&*who.activity, &who);
+        REQUIRE(who.activity->is_null());
+        REQUIRE_FALSE(sheep->has_effect(tied));
+        REQUIRE(sheep->get_effect_dur(shorn) == calendar::season_length());
+        REQUIRE(tool.ammo_remaining() == 50);
+        REQUIRE(
+            std::ranges::count_if(
+                get_map().i_at(who.bub_pos()),
+                [](const auto* it) { return it->typeId() == itype_id("wool_staple"); })
+            == 22);
+        capture("shorn");
+    }
+    SECTION("manual tether") {
+        who.i_add(item::spawn("rope_6"));
+        pet_choice(*sheep, {"l", "2"});
+        pet_choice(*sheep, {"t"});
+        pet_choice(*sheep, {"S"});
+        REQUIRE(who.activity->str_values.empty());
+        capture("manual");
+        activity_handlers::shear_finish(&*who.activity, &who);
+        REQUIRE(sheep->has_effect(tied));
+        REQUIRE(sheep->get_tied_item() != nullptr);
+        REQUIRE(tool.ammo_remaining() == 50);
+        capture("kept");
+    }
+}
+
+/// Track a physical power cell through the actual menus, movement,
+/// a frame strike, cockpit protection and an integrated laser shot.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") {
+    prepare("CRT Pilot", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    auto& here = get_map();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    const auto origin = who.bub_pos();
+    const auto add = [&](const auto& type) -> monster& {
+        auto* const mech = g->place_critter_at(mtype_id(type), origin + point_east);
+        REQUIRE(mech != nullptr);
+        mech->make_pet();
+        REQUIRE(mech->get_battery_item() == nullptr);
+        return *mech;
+    };
+    const auto battery = [&](int amount) -> item& {
+        auto& cell = who.i_add(item::spawn("huge_atomic_battery_cell"));
+        cell.ammo_set(itype_id("battery"), amount);
+        REQUIRE(cell.ammo_remaining() == amount);
+        return cell;
+    };
+    who.set_moves(100);
+    disable_mapgen = false;
+    SECTION("recon") {
+        auto& mech = add("mon_mech_recon");
+        auto& cell = battery(90001);
+        capture("empty");
+        pet_choice(mech, {"x", "2"});
+        REQUIRE(mech.get_battery_item() == &cell);
+        capture("installed");
+        who.mount_creature(mech);
+        REQUIRE(who.is_mounted());
+        REQUIRE(who.primary_weapon().typeId() == itype_id("recon_mech_laser"));
+        REQUIRE(mech.check_mech_powered());
+        REQUIRE(cell.ammo_remaining() == 90001);
+        who.process_turn();
+        capture("pilot");
+        const auto step = [&](auto mode, const auto& delta, int cost) {
+            who.set_moves(100);
+            who.set_movement_mode(mode);
+            const auto charge = cell.ammo_remaining();
+            const auto from = who.bub_pos();
+            REQUIRE(avatar_action::move(who, here, delta));
+            REQUIRE(who.bub_pos() == from + delta);
+            REQUIRE(mech.bub_pos() == who.bub_pos());
+            REQUIRE(cell.ammo_remaining() == charge - cost);
+        };
+        step(CMM_WALK, tripoint_rel_ms::east(), 2);
+        capture("walked");
+        step(CMM_CROUCH, tripoint_rel_ms::west(), 1);
+        capture("crouched");
+        step(CMM_RUN, tripoint_rel_ms::east(), 3);
+        who.set_movement_mode(CMM_WALK);
+        capture("ran");
+        SECTION("exit") {
+            who.set_moves(100);
+            {
+                const auto restore = restore_on_out_of_scope<bool>(test_mode);
+                test_mode = false;
+                queue_responses({"h"});
+                who.dismount();
+            }
+            REQUIRE_FALSE(who.is_mounted());
+            REQUIRE(who.get_moves() == 0);
+            REQUIRE(who.primary_weapon().is_null());
+            REQUIRE(who.bub_pos() == origin + point_east);
+            capture("exited");
+            pet_choice(mech, {"x"});
+            REQUIRE(mech.get_battery_item() == nullptr);
+            REQUIRE(std::ranges::count(here.i_at(who.bub_pos()), &cell) == 1);
+            REQUIRE(cell.ammo_remaining() == 89995);
+            capture("removed");
+        }
+    }
+    SECTION("combat") {
+        auto& mech = add("mon_mech_combat");
+        auto& cell = battery(149);
+        pet_choice(mech, {"x", "2"});
+        who.mount_creature(mech);
+        REQUIRE(who.primary_weapon().gun_set_mode(gun_mode_id("AUTO")));
+        capture("automatic");
+        const auto roll = rng_scope{42};
+        REQUIRE(ranged::fire_gun(who, who.bub_pos() + point_east, 10) == 2);
+        REQUIRE(cell.ammo_remaining() == 49);
+        capture("burst");
+    }
+    SECTION("attack") {
+        auto& mech = add("mon_mech_recon");
+        auto& cell = battery(90001);
+        pet_choice(mech, {"x", "2"});
+        who.mount_creature(mech);
+        auto* const foe = g->place_critter_at(mtype_id("mon_zombie"), who.bub_pos() + point_east);
+        REQUIRE(foe != nullptr);
+        const auto roll = rng_scope{42};
+        who.set_moves(100);
+        const auto stamina = who.get_stamina();
+        capture("contact");
+        REQUIRE_FALSE(avatar_action::move(who, here, tripoint_rel_ms::east()));
+        REQUIRE(who.get_moves() == 0);
+        REQUIRE(who.get_stamina() == stamina);
+        REQUIRE(cell.ammo_remaining() == 89999);
+        capture("strike");
+        const auto health = who.get_hp();
+        const auto armor = mech.get_hp();
+        for (auto i = 0; i < 16; ++i) {
+            auto dealt = dealt_damage_instance{};
+            mech.deal_melee_hit(foe, 10, false, damage_instance(DT_TRUE, 1), dealt);
+            REQUIRE(dealt.total_damage() == 1);
+        }
+        direct_projectiles(mech, *foe);
+        REQUIRE(who.get_hp() == health);
+        REQUIRE(mech.get_hp() == armor - 32);
+        REQUIRE(cell.ammo_remaining() == 89999);
+        capture("protected");
+    }
+    SECTION("open cockpit") {
+        auto& mech = add("mon_mech_lifter");
+        auto& cell = battery(70005);
+        pet_choice(mech, {"x", "2"});
+        who.mount_creature(mech);
+        REQUIRE(who.primary_weapon().is_null());
+        auto* const foe = g->place_critter_at(mtype_id("mon_zombie"), who.bub_pos() + point_east);
+        REQUIRE(foe != nullptr);
+        capture("lifter");
+        direct_projectiles(mech, *foe);
+        REQUIRE(cell.ammo_remaining() == 70005);
+        capture("exposed");
     }
 }
 

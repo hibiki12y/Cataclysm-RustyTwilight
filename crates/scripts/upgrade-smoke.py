@@ -755,6 +755,23 @@ def examples(minor):
             "_6",
             "nOrbit.",
         )
+    if minor >= 197:
+        # Before livestock and direct mount hits were enabled, only the
+        # existing pet commands and the original rider defense applied.
+        yield "push_drone", ["--import-bn-world", "demo/push_drone/test.sav"], "_3", ">"
+        yield "sheep_menu", ["--import-bn-world", "demo/milk/test.sav"], "_6", "nBirch."
+        for name in ("horse_melee", "horse_acid"):
+            yield name, ["--import-bn-world", f"demo/{name}/test.sav"], "_", "_."
+    if minor >= 198:
+        yield "milking", ["--import-bn-world", "demo/milk/test.sav"], "_6,]x_", "."
+        yield "shearing", ["--import-bn-world", "demo/shear/test.sav"], "_x_", "."
+        yield "mech", ["--import-bn-world", "demo/mech/test.sav"], "_6-._6ml", "_4d_6-."
+        yield (
+            "mech_burst",
+            ["--import-bn-world", "demo/mech_burst/test.sav"],
+            "_6-._6m*m6",
+            ".",
+        )
     if minor >= 39:
         yield (
             "pyro_practice",

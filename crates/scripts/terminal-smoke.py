@@ -524,6 +524,51 @@ def blocked_ride(press, tr, save, before, *, ladder):
         raise RuntimeError("a blocked mounted crossing changed the checkpoint")
 
 
+def companion_actions(press, tr, save, before, *, name):
+    """Exercise the actual comma, minus, aim and pause keys at both display sizes."""
+    if name.startswith("horse_"):
+        press(".")
+        press("?", tr("조준 대상", "Aimed at"), tr("회피 판정", "Dodge roll"))
+        return
+    press("_")
+    if name == "shear":
+        press("x")
+        press("_", tr("털 깎기", "SHEARING"), "75 → 50", tr("작업 취소", "cancel work"))
+        press(".", tr("양털 ×22", "Wool ×22"))
+        return
+    press("6")
+    if name == "milk":
+        press(",", tr("착유", "MILKING"), tr("용기 #2", "Container #2"))
+        press("]", tr("용기 #3", "Container #3"))
+        save()
+        press("x")
+        press("_", tr("용기 #3", "Container #3"), tr("작업 취소", "cancel work"))
+        press(".", tr("착유 ×2", "Milk ×2"))
+        return
+    press(
+        "-", tr("로봇 배터리", "MECH BATTERY"), tr("행동력 소모 없음", "No move cost")
+    )
+    press(".", tr("배터리를 장착했습니다.", "Mech battery installed."))
+    press("_")
+    press("6", tr("M 탑승", "M pilot mech"))
+    press("m")
+    if name == "mech_burst":
+        press("*")
+        press("m")
+        press("6")
+        save()
+        press(".")
+        return
+    press("l")
+    press("_", tr("탑승형 로봇", "MECH"), "89999/100000")
+    press("4")
+    press("d")
+    press("_")
+    press("6")
+    press("-", tr("분리해 발밑에 놓기", "remove to your feet"))
+    press(".", tr("배터리를 발밑에 놓았습니다.", "Battery placed at your feet."))
+
+
 def mounted_fight(press, tr, save, before, *, name):
     """Read the live dodge penalty and inspect the resulting melee roll."""
     panel = press("_")
@@ -1659,6 +1704,19 @@ def check(binary, data, directory):
                 f"{name} changed the elapsed time, training level or health"
             )
     rides = directory / "rides"
+    demo["companions"](rides)
+    for name, keys in [
+        ("milk", "_6,]x_."),
+        ("shear", "_x_."),
+        ("mech", "_6-._6ml_4d_6-."),
+        ("mech_burst", "_6-._6m*m6."),
+        ("horse_melee", ".?"),
+        ("horse_acid", ".?"),
+    ]:
+        case = directory / name
+        case.mkdir()
+        (rides / name).rename(case / "world")
+        check_case(base, case, "42", keys, partial(companion_actions, name=name))
     demo["mounted_combat"](rides)
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
         case = directory / name

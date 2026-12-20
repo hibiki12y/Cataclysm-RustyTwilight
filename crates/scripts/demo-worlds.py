@@ -2146,6 +2146,82 @@ def mounted_floors(dest):
             dog_floors(world)
 
 
+def companions(dest):
+    """Independent pens, cockpits and mount-targeted attacks for reproducible saves."""
+    origin = (2405, 2405, 0)
+    east = (2406, 2405, 0)
+    for name in ("milk", "shear", "mech", "mech_burst", "horse_melee", "horse_acid"):
+        world = dest / name
+        actor = dict(worn=[item("backpack")])
+        pet = dict(
+            typeid="mon_sheep",
+            pos_abs=east,
+            hp=90,
+            friendly=-1,
+            effects={"pet": effect("pet", 1)},
+        )
+        actors = [pet]
+        if name in ("milk", "shear"):
+            pet.update(unique_name="Juniper", ammo={"milk_raw": 5}, udder_timer=43200)
+            actor["inv"] = [
+                item("bottle_plastic"),
+                item("bottle_plastic"),
+                item("elec_shears", id=27, charges=75),
+            ]
+            if name == "shear":
+                pet["effects"]["tied"] = effect("tied", 1)
+                actor["activity"] = dict(
+                    type="ACT_SHEAR",
+                    moves_total=60000,
+                    moves_left=1500,
+                    coords=[east],
+                    targets=[27],
+                    str_values=["temp_tie"],
+                )
+        elif name.startswith("mech"):
+            burst = name == "mech_burst"
+            pet.update(
+                typeid="mon_mech_combat" if burst else "mon_mech_recon",
+                hp=550 if burst else 320,
+            )
+            actor["inv"] = [
+                item(
+                    "huge_atomic_battery_cell",
+                    item("battery", charges=149 if burst else 90001),
+                )
+            ]
+        else:
+            acid = name == "horse_acid"
+            pet.update(
+                typeid="mon_horse",
+                unique_name="Willow",
+                pos_abs=origin,
+                mounted_player_id=1,
+                training_level=1,
+            )
+            pet["effects"]["ridden"] = effect("ridden", 1)
+            actor.update(
+                mounted_creature=0,
+                effects={"riding": effect("riding", 1)},
+                skills={"survival": 4},
+            )
+            actors.append(
+                dict(
+                    typeid="mon_slug_giant",
+                    hp=110,
+                    pos_abs=(2408, 2405, 0) if acid else east,
+                    anger=30,
+                    morale=50,
+                    aggro_character=False,
+                    speed=2,
+                    moves=299 if acid else 99,
+                    special_attacks={"ACID": {"cooldown": 0, "enabled": acid}},
+                )
+            )
+        character(world / "test.sav", origin, actors, turn=43200, **actor)
+        submap(world)
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2331,6 +2407,7 @@ def main():
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
+        companions(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)
