@@ -846,6 +846,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativePetBags {
                         game.world.enable_native_pet_bags()?;
                     }
+                    if self.campaign_rules >= CampaignRules::NativePetStorage {
+                        game.world.enable_native_pet_storage()?;
+                    }
                 }
             }
             if self.wandering_hordes {

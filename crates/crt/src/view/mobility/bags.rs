@@ -7,6 +7,17 @@ impl Language {
     pub(in crate::view) fn bag_feedback(self, action: PetBagAction) -> &'static str {
         match action {
             PetBagAction::Attach(_) => self.text(" 가방을 달았습니다.", " Bag attached."),
+            PetBagAction::Store(_) => {
+                self.text(" 동물 가방에 넣었습니다.", " Item stored in the pet bag.")
+            }
+            PetBagAction::Take(_) => self.text(
+                " 동물 가방에서 꺼냈습니다.",
+                " Item taken from the pet bag.",
+            ),
+            PetBagAction::Dump => self.text(
+                " 내용물을 발밑에 놓았습니다.",
+                " Contents placed at your feet.",
+            ),
             PetBagAction::Remove => {
                 self.text(" 가방을 발밑에 놓았습니다.", " Bag placed at your feet.")
             }
@@ -17,6 +28,9 @@ impl Language {
         match action {
             PetBagAction::Attach(_) => self.text("가방 달기", "Attach bag"),
             PetBagAction::Remove => self.text("가방 벗기기", "Remove bag"),
+            PetBagAction::Store(_) => self.text("넣기", "Store"),
+            PetBagAction::Take(_) => self.text("꺼내기", "Take"),
+            PetBagAction::Dump => self.text("모두 내려놓기", "Drop all"),
         }
     }
 
@@ -26,12 +40,16 @@ impl Language {
         if let Some(action) = menu.bag.and_then(|m| m.action) {
             commands.push(('.', self.bag_action(action)));
         }
-        if menu
-            .bag_choices(&session.mission.world)
-            .is_some_and(|c| c.count() > 1)
-        {
-            commands.push(('[', self.text("이전", "Previous")));
-            commands.push((']', self.text("다음", "Next")));
+        if let Some(choices) = menu.bag_choices(&session.mission.world) {
+            for key in ['s', 't', 'd'] {
+                if let Some(action) = choices.offer(key) {
+                    commands.push((key, self.bag_action(action)));
+                }
+            }
+            if choices.count() > 1 {
+                commands.push(('[', self.text("이전", "Previous")));
+                commands.push((']', self.text("다음", "Next")));
+            }
         }
         commands.push(('a', self.text("돌아가기", "Back")));
         commands
@@ -80,19 +98,48 @@ impl View {
                 state.capacity_ml
             )));
             let count = state.contents.len();
-            if count == 0 {
+            if let Some(PetBagAction::Store(id)) = action {
+                let item = world.instance(id).expect("selected supply");
+                let (mass, volume) = world.dimensions(item);
+                let kind = world.item_id(item.kind);
+                lines.push(self.paint(
+                    WATER,
+                    line(&format!(
+                        "{}/{}   #{id} {kind} ×{}",
+                        choices.index + 1,
+                        choices.count(),
+                        item.count
+                    )),
+                ));
+                let source = if item.equipped {
+                    tr("장비 해제", "Unequip")
+                } else {
+                    tr("소지품", "Carried")
+                };
+                lines.push(line(&format!(
+                    "{source}   +{volume} ml   +{} g",
+                    mass.div_ceil(1000)
+                )));
+            } else if count == 0 {
                 lines.push(line(tr("비어 있음", "Empty")));
             } else {
                 lines.push(line(&format!(
                     "{}   {}/{count}",
                     tr("내용물", "Contents"),
-                    choices.index + 1
+                    choices.content_index + 1
                 )));
-                let start = choices.index.saturating_sub(2).min(count.saturating_sub(4));
+                let start = choices
+                    .content_index
+                    .saturating_sub(2)
+                    .min(count.saturating_sub(4));
                 for (i, item) in state.contents.iter().enumerate().skip(start).take(4) {
-                    let mark = if i == choices.index { '>' } else { ' ' };
+                    let mark = if i == choices.content_index { '>' } else { ' ' };
+                    let id = match item.slot {
+                        crt_core::PetBagSlot::Stored(id) => format!("#{id} "),
+                        crt_core::PetBagSlot::Native(_) => String::new(),
+                    };
                     lines.push(line(&format!(
-                        "{mark} {} ×{}   {} ml",
+                        "{mark} {id}{} ×{}   {} ml",
                         fit_name(&item.kind, 24),
                         item.count,
                         item.volume_ml
@@ -129,13 +176,34 @@ impl View {
         if choices.count() > 1 {
             lines.push(line(tr("[ ] 이전 / 다음", "[ ] previous / next")));
         }
+        let transfers = ['s', 't', 'd']
+            .into_iter()
+            .filter_map(|key| {
+                let action = choices.offer(key)?;
+                Some(format!(
+                    "{} {}",
+                    key.to_ascii_uppercase(),
+                    self.language.bag_action(action)
+                ))
+            })
+            .collect::<Vec<_>>();
+        if !transfers.is_empty() {
+            lines.push(self.paint(AMBER, line(&transfers.join("   "))));
+        }
         lines.push(rule);
         if let Some(action) = action {
-            let raw = if action == PetBagAction::Remove && !state.contents.is_empty() {
-                400
-            } else {
-                200
-            };
+            let raw = world
+                .pet_bag_cost(menu.direction.expect("selected direction"), action)
+                .expect("available bag action");
+            if action == PetBagAction::Dump {
+                lines.push(self.paint(
+                    DANGER,
+                    line(tr(
+                        "내용물만 발밑에 놓습니다.",
+                        "Drop the contents and keep the bag fitted.",
+                    )),
+                ));
+            }
             if action == PetBagAction::Remove {
                 lines.push(self.paint(
                     DANGER,

@@ -1,5 +1,6 @@
 //! A native bag and its contents are immutable source slots until removed.
 //! Player equipment keeps its physical id while carried by a pet.
+mod storage;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Direction, Item, ItemInstance, Outcome};
 use anyhow::{ensure, Context, Result};
@@ -13,6 +14,9 @@ const HANDLING: u32 = 2 * MOVES_PER_TURN;
 pub enum PetBagAction {
     Attach(u64),
     Remove,
+    Store(u64),
+    Take(PetBagSlot),
+    Dump,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -51,6 +55,8 @@ pub(in crate::world) struct BagChange {
     removed: bool,
     /// Sorted indices in the original inv array. Equipment is not part of inv.
     taken: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stored: Vec<u64>,
 }
 
 impl Monster<'_> {
@@ -77,6 +83,7 @@ impl Monster<'_> {
             .into_iter()
             .chain(self.timers.leash.and_then(|l| l.rope))
             .chain(self.timers.bag.as_ref().and_then(|b| b.fitted))
+            .chain(self.bag_item_ids())
     }
 
     fn bag_equipped(&self) -> bool {
@@ -151,6 +158,10 @@ impl World<'_> {
         if !self.pet_bags || !m.leash_pet() || !self.can_see(m.position) {
             return None;
         }
+        self.bag_info(m)
+    }
+
+    fn bag_info(&self, m: &Monster<'_>) -> Option<PetBagState> {
         let bag = m.timers.bag.as_ref().and_then(|b| b.fitted);
         let original = m.native.as_ref().and_then(|n| {
             let i = n.storage_index?;
@@ -165,7 +176,10 @@ impl World<'_> {
             .as_ref()
             .and_then(|id| self.map.catalog().item_definition(id))
             .map_or(0, |d| d.storage_ml);
-        let contents = self.native_bag_contents(m)?;
+        let mut contents = self.native_bag_contents(m)?;
+        for id in m.bag_item_ids() {
+            contents.push(self.stored_supply(id)?);
+        }
         let volume_ml = contents
             .iter()
             .try_fold(0u64, |sum, item| sum.checked_add(item.volume_ml))?;
@@ -214,6 +228,7 @@ impl World<'_> {
         };
         let pet = &self.zombies[index];
         if pet.bag_equipped() {
+            let mut actions = Vec::new();
             if self.can_drop_at(self.player)
                 && (pet
                     .native
@@ -221,9 +236,12 @@ impl World<'_> {
                     .is_some_and(|n| n.storage_index.is_some())
                     || pet.timers.bag.as_ref().is_some_and(|b| b.fitted.is_some()))
             {
-                return vec![PetBagAction::Remove];
+                actions.push(PetBagAction::Remove);
             }
-            return vec![];
+            if self.pet_storage {
+                self.storage_actions(pet, &mut actions);
+            }
+            return actions;
         }
         self.instances()
             .filter(|item| self.can_fit_pet_bag(*item))
@@ -231,19 +249,40 @@ impl World<'_> {
             .collect()
     }
 
+    /// Preview the raw move cost before committing the selected transfer.
+    /// An absent action is unavailable, while a zero-cost action is valid.
+    pub fn pet_bag_cost(&self, dir: Direction, action: PetBagAction) -> Option<u32> {
+        let pet = &self.zombies[self.bag_target(dir)?];
+        if !self.pet_bag_actions(dir).contains(&action) {
+            return None;
+        }
+        match action {
+            PetBagAction::Attach(_) | PetBagAction::Dump => Some(HANDLING),
+            PetBagAction::Take(_) => Some(0),
+            PetBagAction::Store(id) => self.drop_cost(id, self.instance(id)?.count).ok(),
+            PetBagAction::Remove => {
+                let loaded = pet.bag_item_ids().next().is_some()
+                    || pet
+                        .native
+                        .as_ref()
+                        .is_some_and(|n| (0..n.inventory_count).any(|i| pet.owns_native_slot(i)));
+                Some(if loaded { 2 * HANDLING } else { HANDLING })
+            }
+        }
+    }
+
     /// An occupied bag is emptied first, so removal costs two separate
     /// two-second actions. Neither operation picks anything up automatically.
     pub fn interact_pet_bag(&mut self, dir: Direction, action: PetBagAction) -> Result<u32> {
         let index = self.bag_target(dir).context("no adjacent pet")?;
-        ensure!(
-            self.pet_bag_actions(dir).contains(&action),
-            "unavailable pet bag action"
-        );
+        let cost = self
+            .pet_bag_cost(dir, action)
+            .context("unavailable pet bag action")?;
         let load = self.load();
         let speed = self.speed_with_load(load);
         let mut next = self.clone();
         let mut change = next.zombies[index].timers.bag.take().unwrap_or_default();
-        let cost = match action {
+        match action {
             PetBagAction::Attach(id) => {
                 if next.instance(id).is_some_and(|it| it.equipped) {
                     ensure!(
@@ -253,20 +292,15 @@ impl World<'_> {
                 }
                 next.store_cargo(id)?;
                 change.fitted = Some(id);
-                HANDLING
             }
+            PetBagAction::Store(id) => next.stow_pet_item(&mut change, id)?,
+            PetBagAction::Take(slot) => {
+                next.take_pet_item(&self.zombies[index], &mut change, slot)?;
+            }
+            PetBagAction::Dump => next.dump_pet_bag(&self.zombies[index], &mut change)?,
             PetBagAction::Remove => {
-                let mut cost = HANDLING;
                 let pet = &self.zombies[index];
-                if let Some(n) = &pet.native {
-                    for (i, item) in n.items[..n.inventory_count].iter().enumerate() {
-                        if pet.owns_native_slot(i) {
-                            next.place_bn_stack(self.player, std::slice::from_ref(item))?;
-                            change.taken.push(i);
-                            cost = 2 * HANDLING;
-                        }
-                    }
-                }
+                next.dump_pet_bag(pet, &mut change)?;
                 if let Some(id) = change.fitted.take() {
                     next.drop_stored_items(self.active_zone(), self.player, std::iter::once(id));
                 } else {
@@ -278,18 +312,19 @@ impl World<'_> {
                     next.place_bn_stack(self.player, std::slice::from_ref(item))?;
                     change.removed = true;
                 }
-                cost
             }
-        };
+        }
         next.zombies[index].timers.bag = (change != BagChange::default()).then_some(change);
         next.clear_action_feedback();
         next.reset_aim();
-        next.advance_clock(
-            Outcome::Waited,
-            cost,
-            crate::world::movement::elapsed_at_speed(cost, speed),
-            load,
-        );
+        if cost != 0 {
+            next.advance_clock(
+                Outcome::Waited,
+                cost,
+                crate::world::movement::elapsed_at_speed(cost, speed),
+                load,
+            );
+        }
         *self = next;
         Ok(cost)
     }
@@ -307,7 +342,6 @@ impl World<'_> {
             };
             let native = m.native.as_ref();
             let original = native.is_some_and(|n| n.storage_index.is_some());
-            let inv = native.map_or(0, |n| n.inventory_count);
             let converted = self.fungal_monsters_enabled()
                 && m.definition.is_some_and(|d| d.species.contains("FUNGUS"));
             ensure!(
@@ -315,12 +349,10 @@ impl World<'_> {
                     && m.summon.is_none()
                     && (m.leash_pet() || converted)
                     && change != &BagChange::default()
-                    && (!change.removed || original)
-                    && (change.taken.is_empty() && !change.removed
-                        || change.taken.iter().copied().eq(0..inv))
-                    && (!original || change.removed || change.taken.is_empty()),
+                    && (!change.removed || original),
                 "invalid pet bag state"
             );
+            self.validate_pet_storage(m, change, cargo)?;
             if let Some(id) = change.fitted {
                 let item = self.cargo_item(id).context("missing pet bag")?;
                 ensure!(

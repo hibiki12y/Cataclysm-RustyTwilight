@@ -4,6 +4,7 @@
 mod bags;
 mod leash;
 mod orders;
+mod storage;
 
 use super::*;
 use crt_core::Posture;

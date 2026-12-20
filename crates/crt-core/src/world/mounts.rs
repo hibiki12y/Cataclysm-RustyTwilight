@@ -283,6 +283,7 @@ impl<'a> World<'a> {
             .and_then(|c| c.tack)
             .into_iter()
             .chain(m.timers.bag.as_ref().and_then(|b| b.fitted))
+            .chain(m.bag_item_ids())
         {
             if let Some((weight, _)) = self.cargo_dimensions(id) {
                 carried = carried.saturating_add(weight);

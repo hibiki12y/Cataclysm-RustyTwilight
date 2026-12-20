@@ -1025,6 +1025,35 @@ def pet_bags(dest):
         submap(world)
 
 
+def pet_storage(dest):
+    """Exercise loose inventory beside a tether and a separate 3 L waist pack."""
+    for name in ["pet_stash", "pet_full"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0),
+            20,
+            tied=effect("tied", 1),
+            leashed=effect("leashed", 1),
+            has_bag=effect("has_bag", 1),
+        )
+        dog.update(
+            unique_name="Cedar",
+            tied_item=item("rope_6_plastic"),
+            storage_item=item("fanny"),
+        )
+        if name == "pet_full":
+            dog["inv"] = [item("rock", charges=1) for _ in range(12)]
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("jacket_leather")],
+            inv=[item("rock", charges=1), item("rope_6", charges=1)],
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1846,6 +1875,7 @@ def main():
         leash_dogs(dest)
         pet_orders(dest)
         pet_bags(dest)
+        pet_storage(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

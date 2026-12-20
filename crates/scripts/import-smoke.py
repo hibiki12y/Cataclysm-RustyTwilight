@@ -82,6 +82,8 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
+    "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
     "pet_packed": ("_6a]", ".", ["--seed", "42"]),
     "pet_orders": ("_6]nQR 온", "빛._8nWillow._4o_4nQuartz._4", ["--seed", "42"]),
@@ -1298,6 +1300,58 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_stash", "pet_full"}:
+        pet = initial["monsters"][0]
+        final_pet = continued["monsters"][0]
+        bag = pet["bag"]
+        final_bag = final_pet["bag"]
+        chosen = initial["mobility"]["bag"]
+        slot = {"stored": 3} if name == "pet_stash" else {"native": 11}
+        if not (
+            chosen["inspect"] == slot
+            and chosen["action"] == {"take": slot}
+            and pet["leash"] == final_pet["leash"]
+            and pet["leash"]["tied"]
+            and bag["kind"] == final_bag["kind"] == "fanny"
+            and bag["native_bag"]
+            and final_bag["native_bag"]
+        ):
+            raise RuntimeError(
+                "the highlighted item, tether or fitted waist pack changed"
+            )
+        if name == "pet_stash":
+            dropped = [
+                i
+                for i in continued["item_instances"]
+                if i["position"] == continued["player"]
+            ]
+            if not (
+                initial["elapsed_moves"] == 230
+                and continued["elapsed_moves"] == 548
+                and bag["volume_ml"] == 610
+                and bag["weight_mg"] == 988000
+                and [i["slot"] for i in bag["contents"]]
+                == [{"stored": 2}, {"stored": 3}]
+                and not final_bag["contents"]
+                and final_bag["weight_mg"] == 272000
+                and sorted((i["instance"], i["id"]) for i in dropped)
+                == [(2, "rock"), (3, "rope_6")]
+            ):
+                raise RuntimeError(
+                    "stashing, retrieving or dropping a supply lost its id or changed time"
+                )
+        elif not (
+            initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+            and bag["capacity_ml"] == bag["volume_ml"] == 3000
+            and not any("store" in a for a in initial["mobility"]["bag_actions"])
+            and final_bag["volume_ml"] == 2750
+            and len(final_bag["contents"]) == 11
+            and final_bag["contents"] == bag["contents"][:-1]
+            and continued["inventory"]["rock"] == 2
+        ):
+            raise RuntimeError(
+                "taking the last rock must leave every earlier native slot alone"
+            )
     if name in {"pet_bag", "pet_packed"}:
         menu = initial["mobility"]["bag"]
         pet = initial["monsters"][0]

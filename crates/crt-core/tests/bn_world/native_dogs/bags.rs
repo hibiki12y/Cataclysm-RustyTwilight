@@ -231,3 +231,6 @@ fn pet_bags_reject_forged_claims_and_mixed_revisions() {
         .restore_snapshot(&forged, |_| unreachable!())
         .is_err());
 }
+
+#[path = "bags/storage.rs"]
+mod storage;
