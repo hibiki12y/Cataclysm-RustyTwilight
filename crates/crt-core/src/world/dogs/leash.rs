@@ -66,6 +66,15 @@ impl Monster<'_> {
         self.timers.leash.unwrap_or_else(|| self.initial_leash())
     }
 
+    pub(super) fn release_distant_lead(&mut self, distance: u16) {
+        let mut state = self.leash_state();
+        if state.leading && distance > 8 {
+            state.leading = false;
+            self.set_leash(state);
+            self.last_seen = None;
+        }
+    }
+
     fn set_leash(&mut self, state: LeashState) {
         self.timers.leash = (state != self.initial_leash()).then_some(state);
     }
@@ -206,20 +215,25 @@ impl World<'_> {
         if !self.pet_leashes {
             return;
         }
-        let animal = &self.zombies[index];
-        let mut state = animal.leash_state();
-        if state.leading && self.distance_to(animal.position, self.player) > 8 {
-            state.leading = false;
-            self.zombies[index].set_leash(state);
-            self.zombies[index].last_seen = None;
-        }
+        let distance = self.distance_to(self.zombies[index].position, self.player);
+        self.zombies[index].release_distant_lead(distance);
     }
 
     /// BN adjusts only steps toward the survivor. A slow pet keeps pace
     /// on flat ground and gets a further bonus beyond four squares.
     pub(super) fn led_step_cost(&self, pet: &Monster<'_>, next: Point, cost: u32) -> u32 {
         let distance = self.distance_to(pet.position, self.player);
-        if distance <= self.distance_to(next, self.player) {
+        self.led_approach_cost(pet, distance, self.distance_to(next, self.player), cost)
+    }
+
+    pub(super) fn led_approach_cost(
+        &self,
+        pet: &Monster<'_>,
+        distance: u16,
+        remaining: u16,
+        cost: u32,
+    ) -> u32 {
+        if distance <= remaining {
             return cost;
         }
         let player_time = self.movement_cost(MOVES_PER_TURN, false, self.running) as f32

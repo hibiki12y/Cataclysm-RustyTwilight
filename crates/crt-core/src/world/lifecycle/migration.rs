@@ -118,12 +118,25 @@ impl<'a> World<'a> {
                     .get(&home.zone)
                     .context("unknown migrant origin")?;
                 let spore = source.spore_birth(home.slot).is_some();
+                // A mission reward has a high home slot. A led gift can
+                // change levels within a native column even when it is
+                // too small to ride across the surface frontier.
+                let stair_pet = self.pet_stairs
+                    && home.slot >= super::super::community::events::PET_SLOT
+                    && maps
+                        .get(home.zone.as_str())
+                        .and_then(|w| w.map.native.as_ref())
+                        .zip(maps.get(dest.as_str()).and_then(|w| w.map.native.as_ref()))
+                        .is_some_and(|(a, b)| {
+                            a.origin[..2] == b.origin[..2] && a.origin[2] != b.origin[2]
+                        });
                 ensure!(
                     self.advanced_tactics_enabled()
                         && home.zone != *dest
                         && (VISITOR..2 * VISITOR).contains(&slot)
                         && (home.slot < VISITOR
                             || spore
+                            || stair_pet
                             || (self.mounted_travel_enabled()
                                 && home.slot >= super::super::community::events::PET_SLOT
                                 && crate::overmap::RegionCoord::from_zone_id(&home.zone)
@@ -157,7 +170,8 @@ impl<'a> World<'a> {
                             || original
                                 .mission_pet
                                 .as_ref()
-                                .is_some_and(|p| p.at >= home.born && original.is_animal_mount())),
+                                .is_some_and(|p| p.at >= home.born
+                                    && (stair_pet || original.is_animal_mount()))),
                     "changed native spawn order"
                 );
                 let mut actor = original.clone();

@@ -6,6 +6,7 @@ pub(super) use bags::BagChange;
 pub use bags::{PetBagAction, PetBagItem, PetBagSlot, PetBagState};
 mod leash;
 mod orders;
+mod stairs;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};

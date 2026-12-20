@@ -1054,6 +1054,31 @@ def pet_storage(dest):
         submap(world)
 
 
+def led_stairs(dest):
+    """A held lead can span either staircase. A released lead stays below."""
+    for name in ["led_up", "led_down", "led_loose"]:
+        z = int(name == "led_down")
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, z),
+            20,
+            leashed=effect("leashed", 1),
+            led_by_leash=effect("led_by_leash", 1),
+        )
+        dog.update(unique_name="Cedar", tied_item=item("rope_6"))
+        for effect_data in dog["effects"].values():
+            effect_data["12"]["permanent"] = True
+        character(
+            world / "test.sav",
+            (2405, 2405, z),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("backpack")],
+            inv=[],
+        )
+        dog_floors(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1876,6 +1901,7 @@ def main():
         pet_orders(dest)
         pet_bags(dest)
         pet_storage(dest)
+        led_stairs(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

@@ -311,3 +311,6 @@ mod bags;
 
 #[path = "native_dogs/bag_loader.rs"]
 mod bag_loader;
+
+#[path = "native_dogs/stairs.rs"]
+mod stairs;

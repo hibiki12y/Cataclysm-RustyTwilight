@@ -337,7 +337,7 @@ impl<'a> World<'a> {
                 }
                 continue;
             }
-            if !self.can_enter_passage(chase, &src.monsters[i]) {
+            if !self.can_enter_passage(&chase.to, chase.entry, &src.monsters[i]) {
                 src.monsters[i].credit = 0;
                 return true;
             }
@@ -364,9 +364,12 @@ impl<'a> World<'a> {
         }
     }
 
-    fn can_enter_passage(&self, chase: &Pursuit, actor: &Monster<'_>) -> bool {
-        let to = &chase.to;
-        let p = chase.entry;
+    pub(in crate::world) fn can_enter_passage(
+        &self,
+        to: &str,
+        p: Point,
+        actor: &Monster<'_>,
+    ) -> bool {
         let (map, player, actors) = if self.active_zone() == to {
             (&self.map, self.player, &self.zombies)
         } else if let Some(z) = self.zones.parked.get(to) {
@@ -383,7 +386,7 @@ impl<'a> World<'a> {
 
     /// Search only around the already visited exit. The parked survivor
     /// square remains available for resumption, even if it was a driver's seat.
-    fn approach_exit(
+    pub(in crate::world) fn approach_exit(
         &self,
         id: &str,
         src: &Zone<'_>,

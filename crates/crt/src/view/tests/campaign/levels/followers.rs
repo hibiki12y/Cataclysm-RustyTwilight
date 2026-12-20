@@ -5,18 +5,27 @@ use serde_json::json;
 use std::fs;
 
 fn dogs(name: &str, start: Start<'_>) -> Session<'static> {
+    floor_with(name, start, |_| {})
+}
+
+fn floor_with(
+    name: &str,
+    start: Start<'_>,
+    setup: impl FnOnce(&mut serde_json::Value),
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-stair-dogs-{name}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("test.sav");
     let pet = json!({"pet":{"12":{"bp":"num_bp","eff_type":"pet","duration":1,"intensity":1}}});
-    let save = json!({"turn":43200,"player":{
+    let mut save = json!({"turn":43200,"player":{
         "name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[{"typeid":"dog_whistle"}]},
         "active_monsters":[
             {"typeid":"mon_dog","pos_abs":[3,2,0],"hp":20,"friendly":-1,"effects":pet},
             {"typeid":"mon_dog","pos_abs":[5,2,0],"hp":21,"friendly":-1,"effects":pet},
             {"typeid":"mon_dog","pos_abs":[2,3,0],"hp":22}]});
+    setup(&mut save);
     fs::write(&path, format!("# version 30\n{save}")).unwrap();
     for (z, terrain) in [
         (
@@ -154,4 +163,115 @@ fn legacy_stairs_keep_the_original_controls_and_whistle_range() {
     );
     assert_eq!(s.commands(), "];2a");
     assert_eq!(s.mission.world.elapsed_moves(), 100);
+}
+
+fn led(name: &str, z: i32, start: Start<'_>) -> Session<'static> {
+    floor_with(name, start, |save| {
+        save["player"]["abs_pos"][2] = json!(z);
+        let creatures = save["active_monsters"].as_array_mut().unwrap();
+        creatures.truncate(1);
+        let dog = &mut creatures[0];
+        dog["pos_abs"][2] = json!(z);
+        dog["unique_name"] = json!("Cedar");
+        dog["tied_item"] = json!({"typeid":"rope_6"});
+        for id in ["leashed", "led_by_leash"] {
+            dog["effects"][id] = json!({"12":{"eff_type":id,"bp":"num_bp","duration":1,"permanent":true,"intensity":1}});
+        }
+    })
+}
+
+/// The F1 and map hints must agree. Wait beside each end of a real BN
+/// staircase, save with the dog on the other floor and step away again.
+#[test]
+fn a_led_pet_appears_only_after_its_owner_moves_away_from_the_landing() {
+    let (data, maps) = populated_catalog();
+    for (name, z, key, ko, en) in [
+        (
+            "led-up",
+            0,
+            ']',
+            "위층 · 목줄로 동행 가능",
+            "Ascend · led pets may follow",
+        ),
+        (
+            "led-down",
+            1,
+            '[',
+            "아래층 · 목줄로 동행 가능",
+            "Descend · led pets may follow",
+        ),
+    ] {
+        let mut s = led(name, z, Start::default());
+        let landing = s.mission.world.player();
+        screens(&s, |lang, _| {
+            assert!(lang.actions(&s).1.contains(&(key, lang.text(ko, en))))
+        });
+        s.key('m').unwrap();
+        shows(
+            &s,
+            &[
+                ("이 층 동물 1", "Pets here 1"),
+                (
+                    "계단을 벗어나면 따라올 수 있음",
+                    "Move away so led pets can follow",
+                ),
+            ],
+        );
+        s.key('m').unwrap();
+        assert!(s.commands().is_empty());
+        s.key(key).unwrap();
+        s.replay("....h....").unwrap();
+        assert!(s.mission.world.monsters().is_empty());
+        let bytes = checkpoint::encode(data, &s).unwrap();
+        let mut resumed = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for game in [&mut s, &mut resumed] {
+            game.key('h').unwrap();
+            let w = &game.mission.world;
+            assert_eq!(w.elapsed_moves(), 1100);
+            assert_eq!(w.monsters().len(), 1);
+            let dog = &w.monsters()[0];
+            assert_eq!(dog.position, landing);
+            assert_eq!(w.pet_display_name(dog), Some("Cedar"));
+            assert!(w.pet_leash(dog).unwrap().leading);
+            assert_eq!(w.map().absolute_position(w.player()).unwrap()[2], 1 - z);
+        }
+        assert_eq!(
+            checkpoint::encode(data, &s).unwrap(),
+            checkpoint::encode(data, &resumed).unwrap()
+        );
+    }
+}
+
+/// Releasing the lead or tying the dog must restore the original warning.
+/// An upgraded v186 save must show the same warning even with a held lead.
+#[test]
+fn a_rope_only_a_tether_and_a_legacy_campaign_do_not_promise_stair_travel() {
+    for (name, keys, rules) in [
+        ("loose", "_6e", CampaignRules::default()),
+        ("tied", "_6k", CampaignRules::default()),
+        ("legacy-lead", "", CampaignRules::NativePetStorage),
+    ] {
+        let mut s = led(
+            name,
+            0,
+            Start {
+                campaign_rules: rules,
+                ..Start::default()
+            },
+        );
+        s.replay(keys).unwrap();
+        screens(&s, |lang, _| {
+            assert!(lang.actions(&s).1.contains(&(
+                ']',
+                lang.text("위층 · 동물은 남음", "Ascend · animals stay")
+            )))
+        });
+        s.key('m').unwrap();
+        shows(
+            &s,
+            &[("이 층에 남는 동물 1", "Animals staying on this floor 1")],
+        );
+        s.replay("m]hh....").unwrap();
+        assert!(s.mission.world.monsters().is_empty());
+    }
 }

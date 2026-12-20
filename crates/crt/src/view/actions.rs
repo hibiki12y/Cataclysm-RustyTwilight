@@ -92,8 +92,11 @@ impl Language {
         let up = mission.can_travel_vertical(Vertical::Up);
         if down || up {
             let animals = world.native_stair_animals_staying().is_some_and(|n| n > 0);
+            let leading = animals && super::campaign::led_stair_pet(mission);
             if down {
-                let label = if animals {
+                let label = if leading {
+                    tr("아래층 · 목줄로 동행 가능", "Descend · led pets may follow")
+                } else if animals {
                     tr("아래층 · 동물은 남음", "Descend · animals stay")
                 } else {
                     tr("아래층", "Descend")
@@ -101,7 +104,9 @@ impl Language {
                 items.push(('[', label));
             }
             if up {
-                let label = if animals {
+                let label = if leading {
+                    tr("위층 · 목줄로 동행 가능", "Ascend · led pets may follow")
+                } else if animals {
                     tr("위층 · 동물은 남음", "Ascend · animals stay")
                 } else {
                     tr("위층", "Ascend")

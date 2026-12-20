@@ -352,6 +352,7 @@ pub struct World<'a> {
     pet_orders: bool,
     pet_bags: bool,
     pet_storage: bool,
+    pet_stairs: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -434,6 +435,7 @@ impl<'a> World<'a> {
             pet_orders: false,
             pet_bags: false,
             pet_storage: false,
+            pet_stairs: false,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
@@ -994,7 +996,10 @@ impl<'a> World<'a> {
             }
         }
         if self.hp > 0
-            && (!self.zombies.is_empty() || self.injuries.is_some() || self.has_active_npcs())
+            && (!self.zombies.is_empty()
+                || self.injuries.is_some()
+                || self.has_active_npcs()
+                || self.has_parked_lead())
         {
             self.advance_zombies(elapsed);
         }

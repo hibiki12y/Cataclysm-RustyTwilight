@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "led_up": ("]....h....", "h", ["--seed", "42"]),
+    "led_down": ("[h", "h", ["--seed", "42"]),
+    "led_loose": ("_6e", "]hh....", ["--seed", "42"]),
     "pet_stash": ("_6as._6as._6at]", "._6as._6ad.", ["--seed", "42"]),
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
@@ -1300,6 +1303,40 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"led_up", "led_down"}:
+        (pet,) = continued["monsters"]
+        x, y = continued["player"]
+        floor = int(name == "led_up")
+        if not (
+            initial["monsters"] == []
+            and initial["bn_import"]["current_position"] == [2404, 2405, floor]
+            and continued["bn_import"]["current_position"] == [2403, 2405, floor]
+            and initial["elapsed_moves"] == (1000 if floor else 200)
+            and continued["elapsed_moves"] == initial["elapsed_moves"] + 100
+            and pet["name"] == "Cedar"
+            and pet["hp"] == 20
+            and pet["position"] == [x + 2, y]
+            and pet["following"]
+            and pet["leash"]["native_rope"]
+            and pet["leash"]["leading"]
+            and continued["kills"] == 0
+        ):
+            raise RuntimeError(
+                "the pet must wait for a clear landing and then enter by the same staircase"
+            )
+    if name == "led_loose":
+        (pet,) = initial["monsters"]
+        if not (
+            pet["leash"]["native_rope"]
+            and not pet["leash"]["leading"]
+            and initial["elapsed_moves"] == 0
+            and continued["elapsed_moves"] == 700
+            and continued["bn_import"]["current_position"] == [2403, 2405, 1]
+            and continued["monsters"] == []
+        ):
+            raise RuntimeError(
+                "a leashed dog must stay on its floor once the owner lets go"
+            )
     if name in {"pet_stash", "pet_full"}:
         pet = initial["monsters"][0]
         final_pet = continued["monsters"][0]

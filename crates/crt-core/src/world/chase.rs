@@ -20,6 +20,7 @@ impl World<'_> {
             && self.active_explosives().is_empty()
             && !self.has_active_npcs()
             && !self.has_pursuits()
+            && !self.has_parked_lead()
         {
             self.advance_injuries(remaining, self.elapsed_moves);
             self.advance_poison(remaining, self.elapsed_moves);
@@ -127,13 +128,16 @@ impl World<'_> {
                 self.tick_monster_spells();
             }
             self.advance_pursuits(now);
+            if self.hp > 0 && self.pet_stairs {
+                self.advance_pet_stairs(start, now);
+            }
             if self.hp == 0 {
                 return;
             }
         }
     }
 
-    fn act(&mut self, index: usize, now: u64) {
+    pub(super) fn act(&mut self, index: usize, now: u64) {
         let slot = self.zombies[index].spawn_index;
         while self
             .zombies

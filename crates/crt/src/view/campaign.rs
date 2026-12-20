@@ -15,6 +15,19 @@ use super::{
 use crate::controls::{NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
 
+/// A visible pet may follow once its owner clears the landing. Tied,
+/// immobile or hidden animals must not turn a warning into a promise.
+pub(super) fn led_stair_pet(game: &Mission) -> bool {
+    let world = &game.world;
+    world.native_pet_stairs_enabled()
+        && world.monsters().iter().any(|m| {
+            world
+                .pet_leash(m)
+                .is_some_and(|leash| leash.leading && !leash.tied)
+                && world.native_animal_following(m) == Some(true)
+        })
+}
+
 pub(super) struct Exit {
     pub direction: Direction,
     pub position: Point,
@@ -387,8 +400,20 @@ impl View {
             // Reuse the separator so the stair keys still fit on a short terminal.
             let warning = match game.world.native_stair_animals_staying() {
                 Some(n) if n > 0 && !game.phase.finished() => {
-                    let label = tr("이 층에 남는 동물", "Animals staying on this floor");
-                    self.paint(AMBER, format!("{label} {n}"))
+                    let text = if led_stair_pet(game) {
+                        match self.language {
+                            Language::Ko => {
+                                format!("이 층 동물 {n} · 계단을 벗어나면 따라올 수 있음")
+                            }
+                            Language::En => {
+                                format!("Pets here {n} · Move away so led pets can follow")
+                            }
+                        }
+                    } else {
+                        let label = tr("이 층에 남는 동물", "Animals staying on this floor");
+                        format!("{label} {n}")
+                    };
+                    self.paint(AMBER, fit_name(&text, usize::from(cols)))
                 }
                 _ => String::new(),
             };

@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.186.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.187.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [Lead a dog upstairs](#lead-a-dog-upstairs).
 - [Let a dog carry supplies](#let-a-dog-carry-supplies).
 - [Fit a bag on a dog](#fit-a-bag-on-a-dog).
 - [Save while naming a companion](#save-while-naming-a-companion).
@@ -1763,6 +1764,17 @@ cargo run --quiet --locked -- --load stash-v186.json --replay '._6as._6ad.'
 
 The first command stores a rock and a rope, then saves with the second item selected. The next command retrieves just the rope, puts it back and drops both items at your feet. The bag and the leash stay on the dog.
 
+## Lead a dog upstairs
+
+Run `python3 crates/scripts/demo-worlds.py demo`. The first command goes upstairs with **]** while you hold Cedar’s lead. Wait four turns, move one square west and wait another four turns. Cedar is still downstairs when the game is saved.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/led_up/test.sav --seed 42 --replay ']....h....' --save led-v187.json
+cargo run --quiet --locked -- --load led-v187.json --replay 'h'
+```
+
+After loading, press **H** to move one more square west. Cedar steps onto the upper landing. Try `[hh` in `demo/led_down` to go downstairs. In `demo/led_loose`, let go of the lead with `_6e` before pressing `]hh` and Cedar will stay downstairs.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2634,7 +2646,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.186.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.187.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
