@@ -411,9 +411,7 @@ impl World<'_> {
                 let zone = self.active_zone().to_owned();
                 // The rescue records only the animal. Leave any fitted
                 // player-owned equipment at the point of capture.
-                let tack = animal.timers.care.and_then(|care| care.tack);
-                let rope = animal.timers.leash.and_then(|leash| leash.rope);
-                self.drop_stored_items(&zone, animal.position, tack.into_iter().chain(rope));
+                self.drop_stored_items(&zone, animal.position, animal.stored_pet_items());
                 self.community
                     .as_mut()
                     .expect("community")

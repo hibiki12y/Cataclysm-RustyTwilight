@@ -1,5 +1,7 @@
 //! Use the same posture and remaining oxygen on the map and movement panel.
 
+mod bags;
+
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
 use crt_core::{LeashAction, Posture, World};
@@ -22,6 +24,9 @@ impl Language {
                     self.text("전투 중단", "Ignore enemies")
                 },
             ));
+        }
+        if world.native_pet_bags_enabled() && world.pet_leash(pet).is_some() {
+            actions.push(('a', self.text("가방", "Bag")));
         }
         actions
     }
@@ -77,6 +82,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.bag.is_some() {
+            return self.bag_panel(session, width);
+        }
         let target = menu.pet_target(world);
         if let (Some(pet), Some(name)) = (target, &menu.pet_name) {
             let old = self.live_monster(&session.mission, pet).2;

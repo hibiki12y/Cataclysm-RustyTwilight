@@ -120,6 +120,24 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) tack_index: Option<usize>,
+    /// BN stores loose inventory separately from tack, armor and the bag
+    /// itself. These indices always refer to the unmodified source array.
+    #[serde(default, skip_serializing_if = "empty_inventory")]
+    pub(in crate::world) inventory_count: usize,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) armor_index: Option<usize>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) storage_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) has_bag: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -144,6 +162,10 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     unweighed_attachments: Option<u8>,
+}
+
+fn empty_inventory(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Both the dog whistle and the individual order in the friendly
@@ -197,17 +219,25 @@ impl RawMonster {
         );
         let attachments =
             u8::from(self.tied_item.is_some()) + u8::from(self.battery_item.is_some());
-        let tied_index = self.tied_item.as_ref().map(|_| {
-            self.inv.len()
-                + usize::from(self.tack_item.is_some())
-                + usize::from(self.armor_item.is_some())
-                + usize::from(self.storage_item.is_some())
-        });
+        let inventory_count = self.inv.len();
+        let mut next = inventory_count;
+        let mut slot = |item: &Option<Value>| {
+            item.as_ref().map(|_| {
+                let index = next;
+                next += 1;
+                index
+            })
+        };
+        let tack_index = slot(&self.tack_item);
+        let armor_index = slot(&self.armor_item);
+        let storage_index = slot(&self.storage_item);
         let mut state = NativeMonster {
-            unweighed_attachments: ((kind == "mon_cat" || tied_index.is_some())
-                && attachments != 0)
-                .then_some(attachments),
-            tied_index,
+            inventory_count,
+            armor_index,
+            storage_index,
+            has_bag: false,
+            unweighed_attachments: (attachments != 0).then_some(attachments),
+            tied_index: slot(&self.tied_item),
             tied: false,
             leashed: false,
             led_by_leash: false,
@@ -231,7 +261,7 @@ impl RawMonster {
                 friendly: friendly < 0,
             },
             pet: None,
-            tack_index: self.tack_item.as_ref().map(|_| self.inv.len()),
+            tack_index,
             well_fed: None,
             effects: None,
             bleeding: 0,
@@ -259,6 +289,13 @@ impl RawMonster {
                         "invalid BN pet effect"
                     );
                     evolution.effect_pet = true;
+                }
+                "has_bag" => {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && !state.has_bag,
+                        "invalid BN bag effect"
+                    );
+                    state.has_bag = true;
                 }
                 "docile" if friendly < 0 && accepts_docile(def) => {
                     ensure!(
@@ -343,10 +380,10 @@ impl RawMonster {
         // leash effect gives this slot a removable leash identity.
         if friendly >= 0 || !(evolution.effect_pet || state.leashed) {
             state.tied_index = None;
-            if kind != "mon_cat" {
-                state.unweighed_attachments = None;
-            }
         }
+        // set_storage_item restores the effect even when the save omitted
+        // it. A legacy effect without a bag must not create an item.
+        state.has_bag |= storage_index.is_some();
         state.evolution = Some(evolution);
         if friendly == -1 && def.animal_mount() && (!ridden || rider) {
             state.pet = Some(super::super::mounts::Pet { saddled, rider });
@@ -400,11 +437,52 @@ impl RawMonster {
                 .push(inventory.item(row, Some("no_auto_equip"), 0)?);
         }
         state.validate_rope(inventory.data)?;
+        state.validate_bag(inventory.data)?;
         Ok(state)
     }
 }
 
 impl NativeMonster {
+    /// Equipment follows loose items in monster::die order. Check each
+    /// boundary before using saved indices, including on inactive floors.
+    pub(super) fn valid_bag_layout(&self, enabled: bool) -> bool {
+        if !enabled {
+            return self.inventory_count == 0
+                && self.armor_index.is_none()
+                && self.storage_index.is_none()
+                && !self.has_bag
+                && (self.unweighed_attachments.is_none()
+                    || self.kind == "mon_cat"
+                    || self.tied_index.is_some());
+        }
+        let mut next = self.inventory_count;
+        for index in [self.tack_index, self.armor_index, self.storage_index]
+            .into_iter()
+            .flatten()
+        {
+            if index != next || index >= self.carried_items().len() {
+                return false;
+            }
+            next += 1;
+        }
+        next == self.carried_items().len() && (self.storage_index.is_none() || self.has_bag)
+    }
+
+    pub(super) fn validate_bag(&self, data: &Catalog) -> Result<()> {
+        if let Some(index) = self.storage_index {
+            let item = self.items.get(index).context("missing BN pet bag")?;
+            ensure!(
+                item.count == 1
+                    && item.container.is_none()
+                    && data
+                        .item_definition(&item.id)
+                        .is_some_and(crate::ItemDefinition::can_equip_pet_bag),
+                "invalid BN pet bag"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn has_leash_record(&self) -> bool {
         self.tied || self.leashed || self.led_by_leash || self.tied_index.is_some()
     }
@@ -495,9 +573,7 @@ impl NativeMonster {
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
             && self.unweighed_attachments.map_or(true, |n| {
-                (kind == "mon_cat" || self.tied_index.is_some())
-                    && (1..=2).contains(&n)
-                    && usize::from(n) <= self.items.len()
+                (1..=2).contains(&n) && usize::from(n) <= self.items.len()
             })
             && self
                 .tack_index

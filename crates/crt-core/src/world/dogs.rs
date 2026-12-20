@@ -1,6 +1,9 @@
 //! A rescue dog can follow a visible survivor without a whistle. The
 //! whistle only toggles whether friendly animals engage nearby threats.
+mod bags;
 mod followers;
+pub(super) use bags::BagChange;
+pub use bags::{PetBagAction, PetBagItem, PetBagSlot, PetBagState};
 mod leash;
 mod orders;
 use super::{Monster, World, MOVES_PER_TURN};

@@ -9,8 +9,11 @@ impl World<'_> {
         Some(self.items.cargo.get(&id)?.instance(id, false))
     }
     pub(in crate::world) fn cargo_size(&self, id: u64) -> Option<u64> {
+        Some(self.cargo_dimensions(id)?.1)
+    }
+    pub(in crate::world) fn cargo_dimensions(&self, id: u64) -> Option<(u64, u64)> {
         let b = self.items.cargo.get(&id)?;
-        Some(self.physical_dimensions(id, b.kind, b.count, b.contents).1)
+        Some(self.physical_dimensions(id, b.kind, b.count, b.contents))
     }
     pub(in crate::world) fn store_cargo(&mut self, id: u64) -> Result<()> {
         ensure!(

@@ -202,6 +202,7 @@ enum Revision {
     NativeAnimalFollowers,
     NativePetLeashes,
     NativePetOrders,
+    NativePetBags,
 }
 
 impl Revision {
@@ -382,6 +383,7 @@ impl Revision {
             "0.182.0" => Self::NativeAnimalFollowers,
             "0.183.0" => Self::NativePetLeashes,
             "0.184.0" => Self::NativePetOrders,
+            "0.185.0" => Self::NativePetBags,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -921,6 +923,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeAnimalFollowers => Revision::NativeAnimalFollowers,
             CampaignRules::NativePetLeashes => Revision::NativePetLeashes,
             CampaignRules::NativePetOrders => Revision::NativePetOrders,
+            CampaignRules::NativePetBags => Revision::NativePetBags,
         };
         ensure!(
             introduced <= revision,

@@ -124,11 +124,13 @@ impl<'a> Monster<'a> {
         let care = self.timers.care;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
+        let bag = self.timers.bag.take();
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
         self.timers.care = care;
         self.timers.leash = leash;
         self.timers.nickname = nickname;
+        self.timers.bag = bag;
         self.last_seen = None;
         self.credit = 0;
     }

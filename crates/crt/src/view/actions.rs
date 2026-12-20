@@ -722,6 +722,7 @@ impl Language {
                 }
                 tabs
             }
+            Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),
             Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
             Mode::Mobility => {
                 let mut choices = vec![

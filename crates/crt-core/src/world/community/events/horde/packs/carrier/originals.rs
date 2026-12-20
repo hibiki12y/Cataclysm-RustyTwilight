@@ -77,6 +77,7 @@ pub(super) fn portable(timers: &Timers) -> bool {
     timers.webbed == 0
         && timers.care.is_none()
         && timers.leash.is_none()
+        && timers.bag.is_none()
         && !timers.disarmed
         && !timers.docile
 }

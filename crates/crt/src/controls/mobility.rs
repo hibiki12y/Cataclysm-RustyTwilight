@@ -1,6 +1,7 @@
 //! Posture changes take no time but affect future moves. Record them at
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
+mod bags;
 mod leash;
 mod orders;
 
@@ -21,6 +22,8 @@ pub struct MobilityMenu {
     /// Keep a partial edit separate from the last committed action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pet_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bag: Option<bags::PetBagMenu>,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -34,6 +37,7 @@ impl MobilityMenu {
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
             && self.valid_edit(&game.world)
+            && (self.bag.is_none() || self.bag_choices(&game.world).is_some())
             && (self.rope.is_none()
                 || self
                     .leash_choices(&game.world)
@@ -87,6 +91,9 @@ impl Session<'_> {
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());
         }
+        if key != '.' && (key == 'a' || self.mobility.bag.is_some()) {
+            return self.mobility.bag_key(&self.mission.world, key);
+        }
         if key == '_' {
             self.cancel();
             return Ok(());
@@ -135,6 +142,10 @@ impl Session<'_> {
                 };
                 action.push(step_key(dir));
                 match key {
+                    '.' if self.mobility.bag.is_some() => self
+                        .mobility
+                        .use_bag(world, &mut action)
+                        .map(|choice| feedback = Some(super::Notice::PetBag(choice))),
                     '.' => self
                         .mobility
                         .rename(world, &mut action)

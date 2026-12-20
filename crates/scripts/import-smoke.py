@@ -82,6 +82,8 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
+    "pet_packed": ("_6a]", ".", ["--seed", "42"]),
     "pet_orders": ("_6]nQR 온", "빛._8nWillow._4o_4nQuartz._4", ["--seed", "42"]),
     "pet_docile": ("_4", "o", ["--seed", "42"]),
     "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
@@ -1296,6 +1298,44 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_bag", "pet_packed"}:
+        menu = initial["mobility"]["bag"]
+        pet = initial["monsters"][0]
+        final_pet = continued["monsters"][0]
+        loose = [
+            i
+            for i in continued["item_instances"]
+            if i["position"] == continued["player"]
+        ]
+        if not (
+            initial["elapsed_moves"] == 0
+            and continued["elapsed_moves"] == 400
+            and pet["leash"] == final_pet["leash"]
+            and pet["leash"]["native_rope"]
+            and pet["leash"]["tied"]
+            and not final_pet["bag"]["equipped"]
+            and not final_pet["bag"]["contents"]
+        ):
+            raise RuntimeError("bag removal changed the tether, time, or pet equipment")
+        if name == "pet_bag":
+            if not (
+                menu["action"] == {"attach": 3}
+                and not pet["bag"]["equipped"]
+                and [(i["id"], i["instance"]) for i in loose] == [("purse", 3)]
+                and continued["inventory"]["fanny"] == 1
+            ):
+                raise RuntimeError("the same selected purse must return to the ground")
+        elif not (
+            menu["action"] == "remove"
+            and menu["inspect"] == {"native": 1}
+            and pet["bag"]["native_bag"]
+            and pet["bag"]["capacity_ml"] == 3000
+            and [i["kind"] for i in pet["bag"]["contents"]] == ["rock", "rope_6"]
+            and sorted(i["id"] for i in loose) == ["fanny", "rock", "rope_6"]
+        ):
+            raise RuntimeError(
+                "an imported bag must drop once with both original slots"
+            )
     if name == "pet_orders":
         edit, target = initial["mobility"], continued["mobility"]
         pet, friend, scout, echo = continued["monsters"]

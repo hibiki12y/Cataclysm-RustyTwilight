@@ -80,6 +80,7 @@ pub enum Notice {
     MaskPrepared { worn: bool },
     DogWhistle { responded: usize },
     PetLeash(crt_core::LeashAction),
+    PetBag(crt_core::PetBagAction),
     PetRenamed,
     PetOrders { docile: bool },
     SectorGate,
@@ -890,7 +891,7 @@ impl<'a> Session<'a> {
         while let Some((i, key)) = characters.next() {
             if key == 'z'
                 && self.mode == Mode::Mobility
-                && !self.editing()
+                && !self.mobility.submenu()
                 && self.mission.world.native_pet_orders_enabled()
             {
                 self.replay_pet_name(&mut characters)

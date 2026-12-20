@@ -47,7 +47,7 @@ impl MonsterDefinition {
             && !self.flags.contains("ELECTRONIC")
     }
 
-    fn capacity(&self) -> u64 {
+    pub(super) fn capacity(&self) -> u64 {
         (u128::from(self.weight_mg.max(0) as u64) * u128::from(self.mount_ratio_millionths)
             / 1_000_000)
             .min(u128::from(u64::MAX)) as u64
@@ -260,8 +260,8 @@ impl<'a> World<'a> {
         }
     }
 
-    fn riding_weight(&self, m: &Monster) -> u64 {
-        let (_, cm) = self.rider_size();
+    pub(super) fn animal_gear_weight(&self, m: &Monster) -> u64 {
+        let data = self.map.catalog();
         let gear = m.native.as_ref().map_or(&[][..], |native| {
             // monster::get_carried_weight excludes tether and battery.
             if self.pet_leashes {
@@ -270,22 +270,35 @@ impl<'a> World<'a> {
                 native.items.as_slice()
             }
         });
+        let mut carried = gear
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| m.owns_native_slot(*i))
+            .fold(0u64, |sum, (_, item)| {
+                sum.saturating_add(cargo(data, std::slice::from_ref(item)))
+            });
+        for id in m
+            .timers
+            .care
+            .and_then(|c| c.tack)
+            .into_iter()
+            .chain(m.timers.bag.as_ref().and_then(|b| b.fitted))
+        {
+            if let Some((weight, _)) = self.cargo_dimensions(id) {
+                carried = carried.saturating_add(weight);
+            }
+        }
+        carried
+    }
+
+    fn riding_weight(&self, m: &Monster) -> u64 {
+        let (_, cm) = self.rider_size();
         let body = if self.has_mutation("DEBUG_WEIGHTLESSNESS") {
             0
         } else {
             (cm * cm * 2500).saturating_add(self.load().weight_mg)
         };
-        let data = self.map.catalog();
-        let mut carried = cargo(data, gear);
-        if let Some(care) = m.timers.care {
-            if let Some(tack) = m.native_tack().filter(|_| care.tack_removed) {
-                carried = carried.saturating_sub(cargo(data, std::slice::from_ref(tack)));
-            }
-            if let Some(tack) = care.tack.and_then(|id| self.cargo_item(id)) {
-                carried = carried.saturating_add(self.dimensions(tack).0);
-            }
-        }
-        body.saturating_add(carried)
+        body.saturating_add(self.animal_gear_weight(m))
     }
 
     /// BN game::walk_move charges ceil(terrain × 100 / speed + excess / 5kg).

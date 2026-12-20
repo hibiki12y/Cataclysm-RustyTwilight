@@ -385,7 +385,7 @@ impl Client {
             Command::Back if game.start_menu_visible() => {
                 return self.command(Command::Key('0'), game, storage);
             }
-            Command::Back if game.mobility.pet_name.is_some() => {
+            Command::Back if game.mobility.submenu() => {
                 return self.command(Command::Key('\u{1b}'), game, storage);
             }
             Command::Back if game.mode == Mode::Move => return false,

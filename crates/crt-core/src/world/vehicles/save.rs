@@ -35,6 +35,7 @@ impl World<'_> {
         let mut cargo = HashSet::new();
         self.validate_animal_care(&mut cargo)?;
         self.validate_pet_leashes(&mut cargo)?;
+        self.validate_pet_bags(&mut cargo)?;
         #[cfg(feature = "lua")]
         for id in self.npcs().filter_map(|n| n.rpg?.interface) {
             ensure!(

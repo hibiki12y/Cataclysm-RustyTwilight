@@ -305,3 +305,9 @@ mod leash_loader;
 
 #[path = "native_dogs/orders.rs"]
 mod orders;
+
+#[path = "native_dogs/bags.rs"]
+mod bags;
+
+#[path = "native_dogs/bag_loader.rs"]
+mod bag_loader;

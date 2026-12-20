@@ -50,7 +50,7 @@ pub use combat::{
     HitResult, WeaponAttackUse,
 };
 pub use disease::Disease;
-pub use dogs::{LeashAction, LeashState};
+pub use dogs::{LeashAction, LeashState, PetBagAction, PetBagItem, PetBagSlot, PetBagState};
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
     RadiationReading, Scan, ThermalClothing, ThermalPart,
@@ -350,6 +350,7 @@ pub struct World<'a> {
     animal_followers: bool,
     pet_leashes: bool,
     pet_orders: bool,
+    pet_bags: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -430,6 +431,7 @@ impl<'a> World<'a> {
             animal_followers: false,
             pet_leashes: false,
             pet_orders: false,
+            pet_bags: false,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
@@ -1113,9 +1115,19 @@ impl<'a> World<'a> {
             return true;
         }
         let armed = self.advanced_tactics_enabled() && actor.armed();
-        let care = actor.timers.care.unwrap_or_default();
-        let leash = actor.leash_state();
-        let cargo = actor.native.clone().filter(|row| !row.items.is_empty());
+        let stored = actor.stored_pet_items().collect::<Vec<_>>();
+        let cargo = actor
+            .native
+            .as_ref()
+            .map(|row| {
+                row.items
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| actor.owns_native_slot(*i))
+                    .map(|(_, item)| item.clone())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|gear| !gear.is_empty());
         if !actor.loot.is_empty() || armed || cargo.is_some() {
             let position = actor.position;
             let mut loot = actor.loot.clone();
@@ -1126,36 +1138,16 @@ impl<'a> World<'a> {
             if self.drop_monster_loot(position, &loot).is_err() {
                 return false;
             }
-            if let (Some(row), Some(before)) = (cargo, before) {
-                let gear = if care.tack_removed || row.tied_index.is_some() && !leash.native_rope {
-                    // Both indices refer to the original item order.
-                    std::borrow::Cow::Owned(
-                        row.items
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| {
-                                !(care.tack_removed && row.tack_index == Some(*i)
-                                    || !leash.native_rope && row.tied_index == Some(*i))
-                            })
-                            .map(|(_, item)| item.clone())
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    std::borrow::Cow::Borrowed(&row.items)
-                };
+            if let (Some(gear), Some(before)) = (cargo, before) {
                 if self.place_bn_stack(position, &gear).is_err() {
                     self.items = before;
                     return false;
                 }
             }
         }
-        if care.tack.is_some() || leash.rope.is_some() {
+        if !stored.is_empty() {
             let zone = self.active_zone().to_owned();
-            self.drop_stored_items(
-                &zone,
-                self.zombies[index].position,
-                care.tack.into_iter().chain(leash.rope),
-            );
+            self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
         }
         self.leave_corpse(index);
         let slain = self.zombies.remove(index);

@@ -190,6 +190,14 @@ pub struct ItemDefinition {
 }
 
 impl ItemDefinition {
+    /// BN accepts armor with usable storage, including clothes that
+    /// the survivor equipment screen cannot fit on a body part.
+    pub(crate) fn can_equip_pet_bag(&self) -> bool {
+        self.storage_ml > 0
+            && (matches!(self.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+                || self.flags.contains("IS_ARMOR"))
+    }
+
     /// WBLOCK techniques work when wielded. The fallback bonus requires
     /// wearing a BLOCK_WHILE_WORN item instead.
     pub fn block_bonus(&self, worn: bool) -> u8 {

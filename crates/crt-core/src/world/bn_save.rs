@@ -87,6 +87,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_leashes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_bags: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -940,6 +942,7 @@ impl BnSave {
             version,
             caged_animals: None,
             native_pet_leashes: false,
+            native_pet_bags: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -978,7 +981,12 @@ impl BnSave {
         // Do not advertise the new rules on survivor-only imports.
         save.caged_animals = native_world.then_some(cages);
         save.native_pet_leashes = native_world;
+        save.native_pet_bags = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_bags(&self) -> bool {
+        self.native_pet_bags
     }
 
     pub fn includes_native_pet_leashes(&self) -> bool {
@@ -1201,6 +1209,13 @@ impl BnSave {
             },
             "invalid BN pet leash revision"
         );
+        ensure!(
+            (!self.native_pet_bags || self.native_pet_leashes)
+                && self
+                    .native_monster_records()
+                    .all(|state| state.valid_bag_layout(self.native_pet_bags)),
+            "invalid BN pet bag revision or equipment layout"
+        );
         for entry in self.caged_animals.iter().flatten() {
             gear(
                 &entry.cat.state.items,
@@ -1316,6 +1331,7 @@ impl World<'_> {
         next.items.native_inventory = save.native_inventory;
         for state in save.native_monster_records() {
             state.validate_rope(next.map.catalog())?;
+            state.validate_bag(next.map.catalog())?;
         }
         next.prepare_profile_cages(save)?;
         let equipment = next.equip_profile(&save.profile)?;

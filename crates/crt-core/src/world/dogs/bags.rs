@@ -1,0 +1,338 @@
+//! A native bag and its contents are immutable source slots until removed.
+//! Player equipment keeps its physical id while carried by a pet.
+use super::{Monster, World, MOVES_PER_TURN};
+use crate::{Direction, Item, ItemInstance, Outcome};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+const HANDLING: u32 = 2 * MOVES_PER_TURN;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetBagAction {
+    Attach(u64),
+    Remove,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetBagSlot {
+    Native(usize),
+    Stored(u64),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PetBagItem {
+    pub slot: PetBagSlot,
+    pub kind: String,
+    pub count: u32,
+    pub weight_mg: u64,
+    pub volume_ml: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PetBagState {
+    pub equipped: bool,
+    pub native_bag: bool,
+    pub bag: Option<u64>,
+    pub kind: Option<String>,
+    pub capacity_ml: u64,
+    pub volume_ml: u64,
+    pub weight_mg: u64,
+    pub capacity_mg: u64,
+    pub contents: Vec<PetBagItem>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct BagChange {
+    pub(in crate::world) fitted: Option<u64>,
+    removed: bool,
+    /// Sorted indices in the original inv array. Equipment is not part of inv.
+    taken: Vec<usize>,
+}
+
+impl Monster<'_> {
+    /// Filter the original equipment in its original order, before any
+    /// indices have shifted because a saddle, leash or bag was removed.
+    pub(in crate::world) fn owns_native_slot(&self, i: usize) -> bool {
+        let Some(n) = self.native.as_ref() else {
+            return false;
+        };
+        if n.tack_index == Some(i) && self.timers.care.is_some_and(|c| c.tack_removed)
+            || n.tied_index == Some(i) && !self.leash_state().native_rope
+        {
+            return false;
+        }
+        !self.timers.bag.as_ref().is_some_and(|b| {
+            b.removed && n.storage_index == Some(i) || b.taken.binary_search(&i).is_ok()
+        })
+    }
+
+    pub(in crate::world) fn stored_pet_items(&self) -> impl Iterator<Item = u64> + '_ {
+        self.timers
+            .care
+            .and_then(|c| c.tack)
+            .into_iter()
+            .chain(self.timers.leash.and_then(|l| l.rope))
+            .chain(self.timers.bag.as_ref().and_then(|b| b.fitted))
+    }
+
+    fn bag_equipped(&self) -> bool {
+        let delta = self.timers.bag.as_ref();
+        delta.is_some_and(|b| b.fitted.is_some())
+            || !delta.is_some_and(|b| b.removed)
+                && self
+                    .native
+                    .as_ref()
+                    .is_some_and(|n| n.has_bag || n.storage_index.is_some())
+    }
+}
+
+impl World<'_> {
+    pub fn enable_native_pet_bags(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.pet_orders && !self.pet_bags,
+            "pet bags require a new native campaign with pet orders"
+        );
+        self.pet_bags = true;
+        Ok(())
+    }
+
+    pub fn native_pet_bags_enabled(&self) -> bool {
+        self.pet_bags
+    }
+
+    /// Measure imported inventory using the normal loader so that packed
+    /// ammunition, bottled liquids and nested gear keep their actual size.
+    fn native_bag_contents(&self, m: &Monster<'_>) -> Option<Vec<PetBagItem>> {
+        let mut result = Vec::new();
+        let Some(native) = &m.native else {
+            return Some(result);
+        };
+        if native.inventory_count == 0 {
+            return Some(result);
+        }
+        let mut probe = self.navigation_copy();
+        for (i, item) in native
+            .items
+            .get(..native.inventory_count)?
+            .iter()
+            .enumerate()
+        {
+            if !m.owns_native_slot(i) {
+                continue;
+            }
+            let ids = probe
+                .place_bn_stack(probe.player(), std::slice::from_ref(item))
+                .ok()?;
+            let mut weight_mg = 0u64;
+            let mut volume_ml = 0u64;
+            for id in ids {
+                let (weight, volume) = probe.dimensions(probe.instance(id)?);
+                weight_mg = weight_mg.checked_add(weight)?;
+                volume_ml = volume_ml.checked_add(volume)?;
+            }
+            let kind = item.container.as_ref().unwrap_or(&item.id).clone();
+            result.push(PetBagItem {
+                slot: PetBagSlot::Native(i),
+                kind,
+                count: item.count,
+                weight_mg,
+                volume_ml,
+            });
+        }
+        Some(result)
+    }
+
+    /// Weight includes wearable gear. Only the loose inventory takes space.
+    pub fn pet_bag(&self, m: &Monster<'_>) -> Option<PetBagState> {
+        if !self.pet_bags || !m.leash_pet() || !self.can_see(m.position) {
+            return None;
+        }
+        let bag = m.timers.bag.as_ref().and_then(|b| b.fitted);
+        let original = m.native.as_ref().and_then(|n| {
+            let i = n.storage_index?;
+            m.owns_native_slot(i).then(|| &n.items[i])
+        });
+        let kind = if let Some(id) = bag {
+            Some(self.item_id(self.cargo_item(id)?.kind).to_owned())
+        } else {
+            original.map(|item| item.id.clone())
+        };
+        let capacity_ml = kind
+            .as_ref()
+            .and_then(|id| self.map.catalog().item_definition(id))
+            .map_or(0, |d| d.storage_ml);
+        let contents = self.native_bag_contents(m)?;
+        let volume_ml = contents
+            .iter()
+            .try_fold(0u64, |sum, item| sum.checked_add(item.volume_ml))?;
+        Some(PetBagState {
+            equipped: m.bag_equipped(),
+            native_bag: original.is_some(),
+            bag,
+            kind,
+            capacity_ml,
+            volume_ml,
+            weight_mg: self.animal_gear_weight(m),
+            capacity_mg: m.definition?.capacity(),
+            contents,
+        })
+    }
+
+    fn is_pet_bag(&self, kind: Item) -> bool {
+        self.item_definition(kind)
+            .is_some_and(crate::ItemDefinition::can_equip_pet_bag)
+    }
+
+    fn can_fit_pet_bag(&self, item: ItemInstance) -> bool {
+        item.count == 1
+            && self.is_pet_bag(item.kind)
+            && self.conjuration(item.id).is_none()
+            && item.position.map_or_else(
+                || {
+                    !item.equipped
+                        || self.can_drop_at(self.player) && self.drop_cost(item.id, 1).is_ok()
+                },
+                |p| self.can_access_items(p),
+            )
+    }
+
+    fn bag_target(&self, dir: Direction) -> Option<usize> {
+        if !self.pet_bags {
+            return None;
+        }
+        let i = self.adjacent_companion(dir)?;
+        self.zombies[i].leash_pet().then_some(i)
+    }
+
+    pub fn pet_bag_actions(&self, dir: Direction) -> Vec<PetBagAction> {
+        let Some(index) = self.bag_target(dir) else {
+            return vec![];
+        };
+        let pet = &self.zombies[index];
+        if pet.bag_equipped() {
+            if self.can_drop_at(self.player)
+                && (pet
+                    .native
+                    .as_ref()
+                    .is_some_and(|n| n.storage_index.is_some())
+                    || pet.timers.bag.as_ref().is_some_and(|b| b.fitted.is_some()))
+            {
+                return vec![PetBagAction::Remove];
+            }
+            return vec![];
+        }
+        self.instances()
+            .filter(|item| self.can_fit_pet_bag(*item))
+            .map(|it| PetBagAction::Attach(it.id))
+            .collect()
+    }
+
+    /// An occupied bag is emptied first, so removal costs two separate
+    /// two-second actions. Neither operation picks anything up automatically.
+    pub fn interact_pet_bag(&mut self, dir: Direction, action: PetBagAction) -> Result<u32> {
+        let index = self.bag_target(dir).context("no adjacent pet")?;
+        ensure!(
+            self.pet_bag_actions(dir).contains(&action),
+            "unavailable pet bag action"
+        );
+        let load = self.load();
+        let speed = self.speed_with_load(load);
+        let mut next = self.clone();
+        let mut change = next.zombies[index].timers.bag.take().unwrap_or_default();
+        let cost = match action {
+            PetBagAction::Attach(id) => {
+                if next.instance(id).is_some_and(|it| it.equipped) {
+                    ensure!(
+                        matches!(next.drop_item(id, 1, next.player), Outcome::Dropped(_)),
+                        "cannot detach worn bag"
+                    );
+                }
+                next.store_cargo(id)?;
+                change.fitted = Some(id);
+                HANDLING
+            }
+            PetBagAction::Remove => {
+                let mut cost = HANDLING;
+                let pet = &self.zombies[index];
+                if let Some(n) = &pet.native {
+                    for (i, item) in n.items[..n.inventory_count].iter().enumerate() {
+                        if pet.owns_native_slot(i) {
+                            next.place_bn_stack(self.player, std::slice::from_ref(item))?;
+                            change.taken.push(i);
+                            cost = 2 * HANDLING;
+                        }
+                    }
+                }
+                if let Some(id) = change.fitted.take() {
+                    next.drop_stored_items(self.active_zone(), self.player, std::iter::once(id));
+                } else {
+                    let item = pet
+                        .native
+                        .as_ref()
+                        .and_then(|n| n.items.get(n.storage_index?))
+                        .context("missing native bag")?;
+                    next.place_bn_stack(self.player, std::slice::from_ref(item))?;
+                    change.removed = true;
+                }
+                cost
+            }
+        };
+        next.zombies[index].timers.bag = (change != BagChange::default()).then_some(change);
+        next.clear_action_feedback();
+        next.reset_aim();
+        next.advance_clock(
+            Outcome::Waited,
+            cost,
+            crate::world::movement::elapsed_at_speed(cost, speed),
+            load,
+        );
+        *self = next;
+        Ok(cost)
+    }
+
+    /// A bag belongs to one actor, including when that actor is parked
+    /// upstairs. A source bag can be replaced only after its first removal.
+    pub(in crate::world) fn validate_pet_bags(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+        for m in self
+            .zombies
+            .iter()
+            .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+        {
+            let Some(change) = &m.timers.bag else {
+                continue;
+            };
+            let native = m.native.as_ref();
+            let original = native.is_some_and(|n| n.storage_index.is_some());
+            let inv = native.map_or(0, |n| n.inventory_count);
+            let converted = self.fungal_monsters_enabled()
+                && m.definition.is_some_and(|d| d.species.contains("FUNGUS"));
+            ensure!(
+                self.pet_bags
+                    && m.summon.is_none()
+                    && (m.leash_pet() || converted)
+                    && change != &BagChange::default()
+                    && (!change.removed || original)
+                    && (change.taken.is_empty() && !change.removed
+                        || change.taken.iter().copied().eq(0..inv))
+                    && (!original || change.removed || change.taken.is_empty()),
+                "invalid pet bag state"
+            );
+            if let Some(id) = change.fitted {
+                let item = self.cargo_item(id).context("missing pet bag")?;
+                ensure!(
+                    cargo.insert(id)
+                        && item.count == 1
+                        && self.is_pet_bag(item.kind)
+                        && (change.removed
+                            || !native.is_some_and(|n| n.has_bag || n.storage_index.is_some())),
+                    "invalid equipped pet bag"
+                );
+            }
+        }
+        Ok(())
+    }
+}

@@ -81,14 +81,7 @@ impl MobilityMenu {
             .find(|&(k, _)| k == key)
             .context("pet action unavailable")?;
         if matches!(action, LeashAction::Attach(_)) {
-            // Canonicalize browsing, including wraparound, to the shortest replay.
-            let back = choices.ropes.len() - choices.index;
-            let (cycle, count) = if choices.index <= back {
-                (']', choices.index)
-            } else {
-                ('[', back)
-            };
-            history.extend(std::iter::repeat(cycle).take(count));
+            Self::record_choice(history, choices.index, choices.ropes.len());
         }
         world.interact_pet_leash(dir, action)?;
         Ok(action)

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.184.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.185.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2159,6 +2159,21 @@ cargo run --quiet --locked -- --load name-v184.json --replay '빛._4o'
 
 명령을 받는 조건은 `CAN_BE_ORDERED`입니다. `demo/pet_docile`에서 스카우트는 처음부터 적을 무시하며 `_4o`를 누르면 다시 전투에 참여합니다. 남쪽의 에코 드론은 어느 경우에도 원래 명령을 유지합니다.
 
+## 개에게 가방 달아 주기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. **_**와 **6**으로 동쪽 개를 고른 뒤 **A**를 누르세요. **[**과 **]**로 착용 중인 배낭과 소지한 가방을 둘러볼 수 있습니다. 첫 명령은 세 번째 가방인 핸드백을 선택한 채 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/pet_bag/test.sav --seed 42 --replay '_6a[' --save purse-v185.json
+cargo run --quiet --locked -- --load purse-v185.json --replay '._6a.'
+```
+
+두 번째 명령은 선택한 핸드백을 개에게 달고 다시 벗깁니다. 장착과 해제에 각각 200행동점이 들고 같은 핸드백이 주인의 발밑에 놓입니다. 가방에 물건이 있으면 먼저 비우는 데 200행동점이 더 듭니다. 목줄은 그대로 남습니다.
+
+[가방 장비](crt-core/src/world/dogs/bags.rs)는 원본의 `storage_item`, `inv`, `armor_item`, `tack_item`, `tied_item`과 배터리를 구분합니다. `demo/pet_packed`에서는 `_6a]`로 두 번째 물건을 확인할 수 있습니다. 이 3 L 허리 가방에는 돌과 밧줄이 들어 있습니다. 두 물건의 부피는 610 mL이고 가방을 포함한 무게는 988 g입니다. 목줄과 배터리는 적재 무게에 포함되지 않습니다.
+
+`has_bag` 효과만 남은 옛 저장 파일에는 실물 가방을 만들지 않습니다. 원본 장비를 해제한 뒤 다시 달면 같은 물건 번호를 유지하고 사망할 때에는 남아 있는 물건만 떨어집니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3237,7 +3252,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.184.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.183.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.185.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.184.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

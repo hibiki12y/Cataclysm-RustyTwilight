@@ -221,7 +221,7 @@ pub fn play(
                     });
                     continue;
                 }
-                KeyCode::Esc if session.mobility.pet_name.is_some() => '\u{1b}',
+                KeyCode::Esc if session.mobility.submenu() => '\u{1b}',
                 KeyCode::Esc if session.start_menu_visible() => '0',
                 KeyCode::Esc => {
                     if session.mode == Mode::Move {
@@ -233,7 +233,7 @@ pub fn play(
                 #[cfg(feature = "lua")]
                 KeyCode::Enter if session.lua_skill_selection().is_some() => '.',
                 KeyCode::Enter
-                    if session.mobility.pet_name.is_some()
+                    if session.mobility.submenu()
                         || session.mode.item_list()
                         || matches!(
                             session.mode,
