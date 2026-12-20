@@ -2001,6 +2001,50 @@ def taming(world):
     submap(world)
 
 
+def mounted_threats(dest):
+    """The same enemy faces an ordinary horse, a combat mount and a bareback rider."""
+    for name in ["mount_refusal", "mount_trained", "mount_spooked"]:
+        world = dest / name
+        origin = (2405, 2405, 0)
+        horse = dict(
+            typeid="mon_horse",
+            unique_name="Willow",
+            hp=90,
+            friendly=-1,
+            pos_abs=origin,
+            mounted_player_id=1,
+            effects=dict(pet=effect("pet", 1), ridden=effect("ridden", 1)),
+        )
+        if name != "mount_spooked":
+            horse["tack_item"] = item("horse_tack")
+            horse["effects"]["monster_saddled"] = effect("monster_saddled", 1)
+        else:
+            # A wait on this slower mount advances exactly one full second.
+            horse["speed"] = 100
+        if name == "mount_trained":
+            horse["training_level"] = 1
+        # This slow hostile stays two tiles east while the rider waits.
+        enemy = dict(
+            typeid="mon_zombie",
+            hp=80,
+            speed=1,
+            pos_abs=(2407, 2405, 0),
+            anger=100,
+            morale=100,
+            aggro_character=True,
+        )
+        character(
+            world / "test.sav",
+            origin,
+            [horse, enemy],
+            turn=43200,
+            skills={"survival": 4},
+            mounted_creature=0,
+            effects={"riding": effect("riding", 1)},
+        )
+        submap(world)
+
+
 def mounts(world):
     """Ride a trained horse through a web, break free and dismount."""
     horse = dict(
@@ -2095,6 +2139,7 @@ def main():
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
+        mounted_threats(dest)
         taming(dest / "taming")
         transport_border(dest / "horse_border", bike=False)
         transport_border(dest / "bike_border", bike=True)

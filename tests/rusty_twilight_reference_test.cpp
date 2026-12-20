@@ -382,6 +382,12 @@ auto write_monster_definitions(JsonOut& json) -> void {
     const auto player_faction = mfaction_id("player");
     const auto origin = tripoint_bub_ms(60, 60, 0);
     auto types = MonsterGenerator::generator().get_all_mtypes() | filter(reference_mtype);
+    // Native saves write individual flags by number, including unused slots.
+    json.member(
+        "monster_flag_names",
+        all_enum_values<m_flag>() | transform(io::enum_to_string<m_flag>)
+            | ranges::to<std::vector>());
+    json.member("monster_definitions");
     json.start_object();
     for (const auto& type : types) {
         const auto sample = monster(type.id, origin);
@@ -2812,7 +2818,6 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_layer(json, furn_t::get_all());
     json.member("zombies");
     write_zombies(json);
-    json.member("monster_definitions");
     write_monster_definitions(json);
     json.member("monster_drops");
     write_monster_drops(json);

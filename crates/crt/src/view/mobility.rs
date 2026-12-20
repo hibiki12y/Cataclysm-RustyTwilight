@@ -7,7 +7,7 @@ mod play;
 mod training;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
-use crate::controls::Session;
+use crate::controls::{riding, step_key, Session};
 use crt_core::{LeashAction, Posture, World};
 use unicode_width::UnicodeWidthChar;
 
@@ -76,8 +76,14 @@ impl Language {
 impl View {
     pub(super) fn movement_status(&self, world: &World) -> Option<String> {
         let tr = |ko, en| self.language.text(ko, en);
-        if world.is_riding() {
-            return Some(tr("탑승 중", "Riding").into());
+        if let Some(mount) = world.ridden_animal() {
+            let label =
+                if world.native_mount_fear_enabled() && mount.has_monster_flag("COMBAT_MOUNT") {
+                    tr("탑승 중 · 전투 훈련", "Riding · Combat trained")
+                } else {
+                    tr("탑승 중", "Riding")
+                };
+            return Some(label.into());
         }
         if let Some(air) = world.oxygen() {
             return Some(format!("O₂ {air}s"));
@@ -186,6 +192,31 @@ impl View {
                 "1–9 내릴 방향 선택   D 내리기",
                 "1–9 choose an exit   D dismount",
             )));
+            if world.native_mount_fear_enabled() {
+                let risk = riding::max_spook_chance(world);
+                lines.push(self.paint(
+                    if risk > 0.0 { AMBER } else { MINT },
+                    line(&format!(
+                        "{} {risk:.2}%",
+                        tr("적 한 명당 최대 낙마 위험", "Highest spook risk per enemy")
+                    )),
+                ));
+                let refused = riding::refused_directions(world);
+                if !refused.is_empty() {
+                    let keys = refused
+                        .into_iter()
+                        .map(|d| format!("{}{}", step_key(d), arrow(d)))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    lines.push(self.paint(
+                        DANGER,
+                        line(&format!(
+                            "{}   {keys}",
+                            tr("적 접근 거부", "Will not approach")
+                        )),
+                    ));
+                }
+            }
             if world.mount_webbed() > 0 {
                 lines.push(self.paint(
                     DANGER,
@@ -237,6 +268,13 @@ impl View {
             let skill = if m.saddled() { 1 } else { 4 };
             let saddle = if !m.is_animal_mount() {
                 tr("야생", "Wild")
+            } else if world.native_mount_fear_enabled() {
+                match (m.has_monster_flag("COMBAT_MOUNT"), m.saddled()) {
+                    (true, true) => tr("전투 훈련 · 안장", "Combat trained · Saddled"),
+                    (true, false) => tr("전투 훈련 · 맨등", "Combat trained · Bareback"),
+                    (false, true) => tr("길들임 · 안장", "Tame · Saddled"),
+                    (false, false) => tr("길들임 · 맨등", "Tame · Bareback"),
+                }
             } else if m.saddled() {
                 tr("안장", "Saddled")
             } else {

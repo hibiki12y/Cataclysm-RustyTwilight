@@ -47,10 +47,10 @@ impl NativePlay {
 pub(in crate::world) struct PlayTask {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) training: bool,
-    pub(super) total: u32,
+    pub(in crate::world) total: u32,
     pub(super) remaining: u32,
-    pub(super) paused: bool,
-    pub(super) waiting_until: u64,
+    pub(in crate::world) paused: bool,
+    pub(in crate::world) waiting_until: u64,
 }
 
 impl PlayTask {
@@ -95,13 +95,15 @@ impl Monster<'_> {
     fn plays(&self) -> bool {
         self.leash_pet() && self.has_monster_flag("CANPLAY")
     }
-    pub(super) fn original_wait(&self) -> u64 {
+    pub(in crate::world) fn original_wait(&self) -> u64 {
         u64::from(self.native.as_ref().and_then(|m| m.ai_waiting).unwrap_or(0)) * SECOND
     }
-    pub(super) fn wait_until(&self) -> u64 {
+    pub(in crate::world) fn wait_until(&self) -> u64 {
         self.timers
             .pet_play
-            .map_or_else(|| self.original_wait(), |p| p.waiting_until)
+            .map(|p| p.waiting_until)
+            .or(self.timers.mount_wait)
+            .unwrap_or_else(|| self.original_wait())
     }
     pub(super) fn pet_waiting_at(&self, now: u64) -> bool {
         now < self.wait_until()
@@ -266,6 +268,7 @@ impl World<'_> {
                 m.plays()
             }
         };
+        self.zombies[index].timers.mount_wait = None;
         self.zombies[index].timers.pet_play = Some(*task);
         self.reset_aim();
         let mut budget = turns;

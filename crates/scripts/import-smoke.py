@@ -139,6 +139,9 @@ CASES = {
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
+    "mount_refusal": ("l", "h", ["--seed", "42"]),
+    "mount_trained": ("l", "h", ["--seed", "42"]),
+    "mount_spooked": (".....", ".", ["--seed", "42"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
     "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
@@ -335,6 +338,66 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_mounted_threats(name, initial, continued):
+    """Check the live saddle and rider on both sides of the checkpoint."""
+    trained = name == "mount_trained"
+    bareback = name == "mount_spooked"
+    first = initial["movement"]
+    second = continued["movement"]
+    mount = first["mount"]
+    before, after = initial["monsters"][0], continued["monsters"][0]
+    if not (
+        before["id"] == after["id"] == "mon_horse"
+        and before["name"] == after["name"] == "Willow"
+        and before["hp"] == after["hp"] == 90
+        and before["saddled"] == after["saddled"] == (not bareback)
+        and before["animal_care"]["removable"]
+        == after["animal_care"]["removable"]
+        == (not bareback)
+        and before["animal_care"]["tame"]
+        and after["animal_care"]["tame"]
+        and before["position"] == initial["player"]
+        and before["ridden"]
+        and before["combat_mount"]
+        == after["combat_mount"]
+        == mount["combat_mount"]
+        == trained
+        and mount["training_level"] == int(trained)
+        and ("east" in mount["refused_directions"]) == (not trained)
+        and round(mount["max_spook_chance"], 2)
+        == (5.90 if bareback else 0 if trained else 1.40)
+        and first["mount_refusal"] == (name == "mount_refusal")
+        and not second["mount_refusal"]
+    ):
+        raise RuntimeError(f"{name} changed mount identity, equipment or fear")
+    if bareback:
+        fall = second["mount_fall"]
+        if not (
+            initial["elapsed_moves"] == 500
+            and "mount" not in second
+            and not after["ridden"]
+            and fall["from"] == before["position"] == after["position"]
+            and fall["to"] == continued["player"] != fall["from"]
+            and fall["moves"] == 250
+            and fall["body_part"] in continued["injuries"]["parts"]
+        ):
+            raise RuntimeError("the fall did not separate the rider and horse")
+    elif not (
+        (trained or initial["elapsed_moves"] == 7)
+        and initial["bn_import"]["current_position"]
+        == [2406 if trained else 2405, 2405, 0]
+        and continued["bn_import"]["current_position"]
+        == [2405 if trained else 2404, 2405, 0]
+        and continued["player"] == after["position"]
+        and after["ridden"]
+        and second["mount"]["saddled"]
+        and second["mount"]["training_level"] == int(trained)
+    ):
+        raise RuntimeError(
+            f"{name} changed rider position after approaching or retreating"
+        )
 
 
 def check_horse_border(initial, continued):
@@ -1939,6 +2002,8 @@ def check_world(binary, data, directory, source):
             and continued["movement"]["mount"]["saddled"]
         ):
             raise RuntimeError("taming, tack ownership or remount changed")
+    if name in {"mount_refusal", "mount_trained", "mount_spooked"}:
+        check_mounted_threats(name, initial, continued)
     if name == "mounts":
         horse = initial["movement"]["mount"]
         if not (

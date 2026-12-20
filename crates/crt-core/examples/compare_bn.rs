@@ -10,9 +10,9 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BodyPart, Calendar, Catalog, DamageType, DamageUnit, Definition, Direction,
-    Distance, FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude,
-    Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
+    Action, ArmorStats, BnSave, BodyPart, Calendar, Catalog, DamageType, DamageUnit, Definition,
+    Direction, Distance, FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec,
+    MonsterAttitude, Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -43,6 +43,7 @@ struct Reference {
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
+    monster_flag_names: Vec<String>,
     monster_definitions: BTreeMap<String, BTreeMap<String, Value>>,
     monster_drops: BTreeMap<String, Value>,
     survivor_modifiers: BTreeMap<String, Vec<[i32; 5]>>,
@@ -248,6 +249,23 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
 /// Compare each resolved type with the finalized BN template and a fresh monster.
 /// The faction's attitude toward the player and the creature's reaction can differ.
 fn compare_monsters(data: &Catalog, reference: &Reference) -> Result<()> {
+    // A set comparison misses swapped ordinals and unused compatibility slots.
+    let flags = &reference.monster_flag_names;
+    for (ordinal, name) in flags.iter().enumerate() {
+        let actual = BnSave::monster_flag_name(ordinal);
+        ensure!(
+            actual == Some(name.as_str()),
+            "monster flag {ordinal}: BN {name}, Rust {actual:?}"
+        );
+    }
+    ensure!(
+        BnSave::monster_flag_name(flags.len()).is_none(),
+        "Rust has more individual monster flags than BN"
+    );
+    println!(
+        "Matched BN on {} individual monster flag numbers.",
+        flags.len()
+    );
     let definitions = data.monster_definitions();
     let expected = &reference.monster_definitions;
     ensure!(

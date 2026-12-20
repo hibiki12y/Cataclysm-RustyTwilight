@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.191.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.192.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [When a horse balks](#when-a-horse-balks).
 - [Train a pet](#train-a-pet).
 - [Play with a pet](#play-with-a-pet).
 - [Feed a pet](#feed-a-pet).
@@ -1824,6 +1825,20 @@ cargo run --quiet --locked -- --load train-v191.json --replay '._6+'
 
 Press **.** or **Enter** to finish the lesson after loading. Cedar reaches level 1 and keeps 30 HP as the maximum rises to 36. Try `_6+.` in `demo/pet_lesson` to finish a lesson interrupted in BN or in `demo/pet_bonded` to complete a bonded dog’s final level.
 
+## When a horse balks
+
+Create the examples with `python3 crates/scripts/demo-worlds.py demo`. Willow can see an enemy to the east. Press **L** to approach and Willow stops. Press **H** to back away. Use **_** to see which directions Willow refuses and the highest chance of being thrown by any one enemy.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mount_refusal/test.sav --seed 42 --replay 'l' --save balk-v192.json
+cargo run --quiet --locked -- --load balk-v192.json --replay 'h'
+cargo run --quiet --locked -- --import-bn-world demo/mount_trained/test.sav --seed 42 --replay 'l'
+cargo run --quiet --locked -- --import-bn-world demo/mount_spooked/test.sav --seed 42 --replay '.....' --save fall-v192.json
+cargo run --quiet --locked -- --load fall-v192.json --replay '.'
+```
+
+In the third command, combat training lets Willow step east. The last two commands save after five waits without a saddle, then wait once more. With this seed the rider falls beside the horse and injures their right foot.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2695,7 +2710,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.191.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.192.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -2844,7 +2859,7 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **131,444 checks** include 7,877 firearm and attachment checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **131,592 checks** include 148 individual monster flag numbers, 7,877 firearm and attachment checks,
 1,890 attribute and speed modifiers for 39 timed effects, 648 symptom fields, 42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,727 checks of monster stats, species, flags, factions, corpse shelf life and initial reactions across 631 types,

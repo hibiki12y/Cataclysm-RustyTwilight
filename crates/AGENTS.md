@@ -669,3 +669,13 @@
 - Keep generated BN stage names and the outputs of replay checks in
   separate directories. Include a stage named `resumed`, then compare
   every original checkpoint with its reopened copy before continuing.
+  Also run the spell lessons, which write a file named `reopened` after
+  that comparison. Use a temporary directory for the comparison itself.
+- Exercise save upgrades with a real previous release and a checkout
+  containing later documentation commits. Check which client was built
+  and that at least one scenario ran. A syntax check cannot verify that
+  Git accepts the history filters or that the archive includes the names
+  table embedded by the older client.
+- Check the full five seconds of a fall on native import and restore.
+  With mount fear disabled, use a small catalog whose longest knockdown
+  lasts three seconds. Reject an extra move without modifying the world.

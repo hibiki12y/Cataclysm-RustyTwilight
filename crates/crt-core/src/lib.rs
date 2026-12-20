@@ -42,7 +42,7 @@ pub use world::{
     FoodTemperature, Freshness, FungalInfection, FungicideTaste, GasMask, GridPower, GunCondition,
     GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit, GunModOdds, HitResult,
     HordeSighting, Infestation, Injuries, InjuryKind, Item, ItemInstance, LeashAction, LeashState,
-    LiquidStack, Load, Monster, NativeLesson, NativeModifier, NativeSpellPractice,
+    LiquidStack, Load, Monster, MountFall, NativeLesson, NativeModifier, NativeSpellPractice,
     NativeSpellStudy, NeedDeath, Needs, Outcome, PartHealth, PendingSpellStudy, PetArmorAction,
     PetArmorState, PetBagAction, PetBagItem, PetBagSlot, PetBagState, PetBond, PetFeeding,
     PetFeedingOutcome, PetPlayPreview, PetPlayReport, PetTrainingPreview, PetTrainingReport,

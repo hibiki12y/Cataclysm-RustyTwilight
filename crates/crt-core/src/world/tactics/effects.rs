@@ -36,12 +36,15 @@ impl Affliction {
 }
 
 impl CombatCondition {
-    pub(in crate::world) fn max_seconds(self, data: &Catalog) -> u16 {
+    pub(in crate::world) fn max_seconds(self, data: &Catalog, mount_fear: bool) -> u16 {
         if self == BadlyPoisoned {
             return 1800;
         }
         let kind = self;
         let mut max = 0;
+        if mount_fear && self == Downed {
+            max = crate::world::mounts::FALL_DOWN_SECONDS;
+        }
         for (attack, profile) in data.monster_definitions().flat_map(|d| &d.tactics.profiles) {
             let builtin = match (attack, kind) {
                 (SpecialAttack::Boomer, Blinded) => 12,
@@ -69,13 +72,11 @@ pub(super) struct CombatEffects {
     inhaled_poison: bool,
 }
 impl CombatEffects {
-    pub(super) fn validate(
-        &self,
-        now: u64,
-        data: &Catalog,
-        water: bool,
-        fungus: bool,
-    ) -> Result<()> {
+    pub(super) fn validate(&self, world: &World<'_>) -> Result<()> {
+        let now = world.elapsed_moves;
+        let data = world.map.catalog();
+        let water = world.water_sources_enabled();
+        let fungus = world.fungal_infections_enabled();
         ensure!(
             !self.inhaled_poison || (fungus && self.conditions.contains_key(&Poisoned)),
             "invalid gas exposure"
@@ -85,11 +86,10 @@ impl CombatEffects {
             let limit = if inhaled {
                 data.gas_duration(kind)
             } else {
-                u64::from(kind.max_seconds(data).max(if water && kind == Poisoned {
-                    4 * 60
-                } else {
-                    0
-                })) * SECOND
+                u64::from(
+                    kind.max_seconds(data, world.native_mount_fear_enabled())
+                        .max(if water && kind == Poisoned { 4 * 60 } else { 0 }),
+                ) * SECOND
             };
             ensure!(
                 (!inhaled || (fungus && now >= SECOND)) && until > now && until - now <= limit,
@@ -122,6 +122,7 @@ impl World<'_> {
     pub(in crate::world) fn import_combat_conditions(
         &mut self,
         conditions: &BTreeMap<CombatCondition, u16>,
+        mount_fear: bool,
     ) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
@@ -130,7 +131,8 @@ impl World<'_> {
                     .is_some_and(|e| e.conditions.is_empty())
                 && conditions
                     .iter()
-                    .all(|(kind, n)| *n > 0 && *n <= kind.max_seconds(self.map.catalog())),
+                    .all(|(kind, n)| *n > 0
+                        && *n <= kind.max_seconds(self.map.catalog(), mount_fear)),
             "invalid imported BN combat conditions"
         );
         for (&kind, &seconds) in conditions {
@@ -161,6 +163,15 @@ impl World<'_> {
         self.combat_effects()
             .and_then(|e| e.conditions.get(&kind))
             .is_some_and(|&v| v > now)
+    }
+    pub(in crate::world) fn downed_at(&self, now: u64) -> bool {
+        self.afflicted(Downed, now)
+    }
+    pub(in crate::world) fn remove_downed(&mut self) {
+        if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
+            effects.conditions.remove(&Downed);
+        }
+        self.mobility.as_mut().expect("mobile survivor").posture = crate::Posture::Standing;
     }
     pub(in crate::world) fn bile_blinded(&self) -> bool {
         self.afflicted(Blinded, self.elapsed_moves)
@@ -248,10 +259,17 @@ impl World<'_> {
             return;
         };
         let blind = effects.conditions.contains_key(&Blinded);
+        let standing_up = effects
+            .conditions
+            .get(&Downed)
+            .is_some_and(|&end| end <= self.elapsed_moves);
         effects.conditions.retain(|_, v| *v > self.elapsed_moves);
         effects.inhaled_poison &= effects.conditions.contains_key(&Poisoned);
         if blind && !effects.conditions.contains_key(&Blinded) {
             self.invalidate_visibility();
+        }
+        if standing_up && self.native_mount_fear_enabled() {
+            self.mobility.as_mut().expect("mobile survivor").posture = crate::Posture::Standing;
         }
     }
     pub(in crate::world) fn clear_spell_poison(&mut self) {
@@ -285,6 +303,9 @@ impl World<'_> {
         if matches!(kind, Downed | Blinded) {
             self.running = false;
             self.reset_aim();
+        }
+        if kind == Downed && self.native_mount_fear_enabled() && !self.is_riding() {
+            self.mobility.as_mut().expect("mobile survivor").posture = crate::Posture::Prone;
         }
         if kind == Blinded {
             self.invalidate_visibility();

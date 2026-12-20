@@ -18,6 +18,7 @@ mod tactics;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 mod ranged;
 mod rest;
+pub(crate) mod riding;
 mod vehicles;
 pub(crate) use vehicles::install_suffix;
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};

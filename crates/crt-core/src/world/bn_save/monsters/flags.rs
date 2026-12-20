@@ -2,6 +2,7 @@
 //! names once so campaign records do not depend on C++ enum ordinals.
 //! The order comes from src/mtype.h and the spellings from
 //! io::enum_to_string<m_flag> in src/monstergenerator.cpp.
+use super::super::BnSave;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeSet;
 
@@ -156,6 +157,14 @@ const NAMES: [&str; 148] = [
     "NO_VEHICLE_COLLISION",
 ];
 
+impl BnSave {
+    /// Decode one individual monster flag from a version 30 BN save.
+    /// The numeric order includes unused slots reserved by the game.
+    pub fn monster_flag_name(ordinal: usize) -> Option<&'static str> {
+        NAMES.get(ordinal).copied()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Flag {
@@ -167,9 +176,8 @@ pub(super) fn read<'de, D: Deserializer<'de>>(input: D) -> Result<BTreeSet<Strin
     Vec::<Flag>::deserialize(input)?
         .into_iter()
         .map(|flag| match flag {
-            Flag::Ordinal(index) => NAMES
-                .get(index)
-                .map(|name| (*name).to_owned())
+            Flag::Ordinal(index) => BnSave::monster_flag_name(index)
+                .map(str::to_owned)
                 .ok_or_else(|| serde::de::Error::custom("unknown BN monster flag")),
             Flag::Name(name) => Ok(name),
         })

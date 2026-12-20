@@ -48,6 +48,12 @@ impl World<'_> {
             }
             let mut field_penalties = std::collections::BTreeMap::new();
             if now / SCALE != (now - u64::from(slice)) / SCALE {
+                // The game checks the riding animal once per calendar
+                // turn before allowing nearby creatures to act.
+                self.check_mount_spook(now);
+                if self.hp == 0 {
+                    return;
+                }
                 if self.hazard_fields_enabled() {
                     field_penalties = self.monster_hazards(now / SCALE, first_second);
                 } else {

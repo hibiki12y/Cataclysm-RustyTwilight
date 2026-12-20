@@ -166,6 +166,9 @@ pub struct MonsterDefinition {
     pub(crate) petfood: PetFood,
     #[serde(skip)]
     pub(crate) pet_training: Option<PetTraining>,
+    /// PLAYER_CLOSE is BN's serialized name for the HOSTILE_CLOSE trigger.
+    #[serde(skip)]
+    pub(crate) fear_triggers: BTreeSet<String>,
     #[serde(skip)]
     pub tactics: super::Tactics,
     #[cfg(feature = "lua")]
@@ -227,6 +230,7 @@ impl MonsterDefinition {
             mount_ratio_millionths: 300_000,
             petfood: PetFood::default(),
             pet_training: None,
+            fear_triggers: BTreeSet::new(),
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
@@ -337,6 +341,7 @@ impl MonsterDefinition {
         );
         tags(record, "flags", &mut self.flags)?;
         tags(record, "species", &mut self.species)?;
+        tags(record, "fear_triggers", &mut self.fear_triggers)?;
         tags(record, "categories", &mut self.categories)?;
         if let Some(drops) = record.get("death_drops") {
             self.extra_death_drops.clear();
@@ -506,9 +511,15 @@ impl Sources {
     }
 
     pub(super) fn resolve(self, factions: &Factions) -> Result<MonsterCatalog> {
-        let species = self
-            .species
-            .resolve(|flags, src| tags(&src.record, "flags", flags))?;
+        #[derive(Default, Clone)]
+        struct Species {
+            flags: BTreeSet<String>,
+            fear: BTreeSet<String>,
+        }
+        let species = self.species.resolve(|s: &mut Species, src| {
+            tags(&src.record, "flags", &mut s.flags)?;
+            tags(&src.record, "fear_triggers", &mut s.fear)
+        })?;
         let mut catalog = MonsterCatalog::default();
         let monsters = self
             .monsters
@@ -519,8 +530,9 @@ impl Sources {
                 continue;
             };
             for group in &definition.species {
-                if let Some(flags) = species.get(group) {
-                    definition.flags.extend(flags.iter().cloned());
+                if let Some(s) = species.get(group) {
+                    definition.flags.extend(s.flags.iter().cloned());
+                    definition.fear_triggers.extend(s.fear.iter().cloned());
                 }
             }
             definition.player_relation = factions

@@ -167,6 +167,7 @@ impl Actors {
         player: &Player,
         turn: u32,
         data: &Catalog,
+        mount_fear: bool,
         warnings: &mut BTreeSet<String>,
     ) -> Result<Self> {
         use CombatCondition::*;
@@ -280,7 +281,7 @@ impl Actors {
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
-                        let max = condition.max_seconds(data);
+                        let max = condition.max_seconds(data, mount_fear);
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(
@@ -496,7 +497,9 @@ impl BnSave {
     /// Install short-lived attack conditions after the campaign enables their clocks.
     pub fn apply_combat_conditions(&self, world: &mut World<'_>) -> Result<()> {
         if let Some(actors) = &self.actors {
-            world.import_combat_conditions(&actors.conditions)?;
+            // The campaign installs its mounted travel rules after importing effects.
+            world
+                .import_combat_conditions(&actors.conditions, self.includes_native_mount_fear())?;
         }
         Ok(())
     }

@@ -860,6 +860,7 @@ impl World<'_> {
             let symptoms = self.symptom_cost_since(start);
             let interrupted = working.is_some_and(|available| {
                 !available(self)
+                    || self.last_mount_fall().is_some()
                     || symptoms > 0
                     || self.damage_taken > 0
                     || self.trap_alert()

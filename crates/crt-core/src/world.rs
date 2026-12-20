@@ -72,7 +72,7 @@ pub use magic::{
 };
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
-pub use mounts::AnimalCare;
+pub use mounts::{AnimalCare, MountFall};
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;
@@ -694,6 +694,7 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        self.clear_mount_fear_feedback();
         if let Some(state) = &mut self.traps {
             state.clear();
         }
@@ -763,6 +764,10 @@ impl<'a> World<'a> {
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
             && matches!(action, Action::Step(_) | Action::Wait);
         let result = match action {
+            Action::Step(_) if self.knocked_down() => {
+                self.try_stand();
+                Outcome::Waited
+            }
             _ if struggle => {
                 self.struggle_web();
                 Outcome::Waited
@@ -897,6 +902,21 @@ impl<'a> World<'a> {
                     cost = self.attack_cost();
                     self.strike(index, &mut cost, false)
                 } else {
+                    // BN resolves encounters before testing a frightened
+                    // mount. A refusal still spends twenty rider moves.
+                    if matches!(action, Action::Step(_))
+                        && npc.is_none()
+                        && !self.mount_will_move(target)
+                    {
+                        self.refuse_mounted_step();
+                        self.advance_clock(
+                            Outcome::Waited,
+                            20,
+                            movement::elapsed_at_speed(20, speed),
+                            load,
+                        );
+                        return Outcome::Blocked;
+                    }
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
@@ -1057,6 +1077,10 @@ impl<'a> World<'a> {
         self.observe();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.
+        let fall_delay = self.take_mount_fall_delay();
+        if self.hp > 0 && fall_delay > 0 {
+            self.advance_clock(Outcome::Waited, 0, fall_delay, self.load());
+        }
         if cost != 0 && self.hp > 0 && symptom_delay > 0 {
             self.advance_clock(
                 Outcome::Waited,

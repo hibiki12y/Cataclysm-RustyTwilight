@@ -7,6 +7,7 @@ mod feed;
 mod leash;
 mod orders;
 mod play;
+mod riding;
 mod storage;
 mod training;
 

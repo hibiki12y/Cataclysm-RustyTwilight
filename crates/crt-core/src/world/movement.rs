@@ -136,6 +136,7 @@ impl World<'_> {
 
     pub fn can_run(&self) -> bool {
         !self.is_riding()
+            && !self.knocked_down()
             && self.webbed() == 0
             && !self.mutation_powered("SHELL2")
             && self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
@@ -256,7 +257,7 @@ impl World<'_> {
     /// Omit a square from the search without changing terrain, supplies or
     /// monster movement. The player can always walk off the starting square.
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
-        if self.webbed() > 0 || self.mount_webbed() > 0 {
+        if self.webbed() > 0 || self.mount_webbed() > 0 || self.knocked_down() {
             return None;
         }
         let load = self.load();
@@ -302,8 +303,9 @@ impl World<'_> {
         if self.is_riding() {
             let mut p = self.player;
             for dir in &route.steps {
+                let from = p;
                 p = p.neighbor(*dir)?;
-                if !self.can_ride_to(p) {
+                if !self.mount_will_move_from(from, p) || !self.can_ride_to(p) {
                     return None;
                 }
             }

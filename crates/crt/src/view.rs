@@ -840,6 +840,22 @@ impl View {
             | Mode::Combat
             | Mode::Aim => {}
         }
+        if session.mode == Mode::Move {
+            if let Some(fall) = game.world.last_mount_fall() {
+                return format!(
+                    "{}   {} −{} HP   → {},{}",
+                    tr("놀란 탈것에서 낙마", "Thrown by a spooked mount"),
+                    match (fall.foot, fall.body_part) {
+                        (true, BodyPart::LegL) => tr("왼발", "L foot"),
+                        (true, BodyPart::LegR) => tr("오른발", "R foot"),
+                        _ => self.language.body_part(fall.body_part),
+                    },
+                    fall.damage,
+                    fall.to.x,
+                    fall.to.y
+                );
+            }
+        }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.webbed() > 0 {
             return format!(
                 "{} ×{}   {}",
@@ -1080,6 +1096,10 @@ impl View {
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
+            Outcome::Blocked if game.world.last_mount_refusal() => tr(
+                "탈것이 적에게 다가가기를 거부합니다.",
+                "Mount refuses to approach the enemy.",
+            ),
             Outcome::Blocked if session.commands().ends_with("+*") => {
                 tr("더 정밀하게 조준할 수 없습니다.", "Already at maximum aim.")
             }

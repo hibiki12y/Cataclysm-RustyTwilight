@@ -578,3 +578,6 @@ fn pet_leashes_preserve_mount_equipment_and_drop_each_instance_once() {
         assert_eq!(state(&end), state(&copy));
     }
 }
+
+#[path = "mounts/fear.rs"]
+mod fear;

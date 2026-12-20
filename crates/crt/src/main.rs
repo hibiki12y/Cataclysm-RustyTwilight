@@ -2768,6 +2768,24 @@ fn report(game: &Mission) -> serde_json::Value {
                     "saddled": animal.saddled(), "webbed": animal.webbed(),
                 });
             }
+            if game.world.native_mount_fear_enabled() {
+                let world = &game.world;
+                if let Some(mount) = world.ridden_animal() {
+                    let riding = &mut result["movement"]["mount"];
+                    riding["combat_mount"] = mount.has_monster_flag("COMBAT_MOUNT").into();
+                    riding["training_level"] = mount.training_level().into();
+                    riding["max_spook_chance"] = controls::riding::max_spook_chance(world).into();
+                    riding["refused_directions"] =
+                        json!(controls::riding::refused_directions(world));
+                }
+                result["movement"]["mount_refusal"] = world.last_mount_refusal().into();
+                if let Some(fall) = world.last_mount_fall() {
+                    result["movement"]["mount_fall"] = json!({
+                        "from": [fall.from.x, fall.from.y], "to": [fall.to.x, fall.to.y],
+                        "damage": fall.damage, "body_part": fall.body_part.id(), "foot": fall.foot, "moves": fall.moves,
+                    });
+                }
+            }
             result["movement"]["posture"] = json!(game.world.posture());
             result["movement"]["swimming"] = json!(game.world.swimming());
             result["movement"]["swim_cost"] = json!(game.world.swim_cost());
@@ -2953,6 +2971,15 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
                 if let Some(care) = world.animal_care(m) {
                     actor["animal_care"] = json!(care);
+                    if world.native_mount_fear_enabled() {
+                        actor["combat_mount"] = m.has_monster_flag("COMBAT_MOUNT").into();
+                    }
+                }
+                if world.native_mount_fear_enabled() && world.is_riding() {
+                    let chance = world.mount_spook_chance(m);
+                    if chance > 0.0 {
+                        actor["mount_spook_chance"] = chance.into();
+                    }
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
                     let blind = m.native_blind_moves(world.elapsed_moves());

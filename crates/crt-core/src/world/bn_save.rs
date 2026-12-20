@@ -103,6 +103,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_training: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_mount_fear: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -801,7 +803,13 @@ impl BnSave {
                 .to_owned(),
         ]);
         let progress = Some(progress::Progress::read(&mut player, data, &mut warnings)?);
-        let actors = Some(actors::Actors::read(&player, turn, data, &mut warnings)?);
+        let actors = Some(actors::Actors::read(
+            &player,
+            turn,
+            data,
+            native_world,
+            &mut warnings,
+        )?);
         // BN still reads legacy top-level styles ahead of martial_arts_data.
         let (mut styles, selected) = match player.ma_styles {
             Some(styles) => (styles, player.style_selected),
@@ -962,6 +970,7 @@ impl BnSave {
             native_pet_feeding: false,
             native_pet_play: false,
             native_pet_training: false,
+            native_mount_fear: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1006,7 +1015,12 @@ impl BnSave {
         save.native_pet_feeding = native_world;
         save.native_pet_play = native_world;
         save.native_pet_training = native_world;
+        save.native_mount_fear = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_mount_fear(&self) -> bool {
+        self.native_mount_fear
     }
 
     pub fn includes_native_pet_training(&self) -> bool {
@@ -1249,6 +1263,10 @@ impl BnSave {
                     .native_monster_records()
                     .all(|m| m.valid_training(self.native_pet_training)),
             "invalid BN pet training revision"
+        );
+        ensure!(
+            !self.native_mount_fear || self.native_pet_training,
+            "invalid BN mount fear revision"
         );
         if let Some(activity) = self.pet_play_activity {
             self.validate_native_play(activity)?;

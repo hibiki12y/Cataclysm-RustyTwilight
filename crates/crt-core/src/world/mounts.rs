@@ -3,6 +3,10 @@
 //! square. Surface gates can move the pair together. Other transfers
 //! still require dismounting first.
 mod care;
+mod fear;
+
+pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;
+pub use fear::MountFall;
 mod travel;
 pub use care::AnimalCare;
 pub(super) use care::Care;
@@ -37,6 +41,12 @@ pub(super) struct Mounts {
     care: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     travel: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fear: Option<fear::FearRules>,
     slot: Option<usize>,
 }
 
@@ -151,6 +161,7 @@ impl<'a> World<'a> {
             height,
             care: None,
             travel: false,
+            fear: None,
             slot,
         });
         let previous = self.ridden_index().map(|i| {
@@ -213,7 +224,15 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn restore_mounts(&mut self, saved: Option<Mounts>) -> Result<()> {
-        let setup = |state: Mounts| (state.height, state.rules, state.care, state.travel);
+        let setup = |state: Mounts| {
+            (
+                state.height,
+                state.rules,
+                state.care,
+                state.travel,
+                state.fear.map(|f| f.rules),
+            )
+        };
         ensure!(
             self.mounts.map(setup) == saved.map(setup),
             "changed animal mount rules"
@@ -223,6 +242,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn validate_mount(&self) -> Result<()> {
+        self.validate_mount_feedback()?;
         if let Some(slot) = self.ridden_slot() {
             let m = self.ridden_animal().context("missing ridden animal")?;
             ensure!(
@@ -370,6 +390,7 @@ impl<'a> World<'a> {
     }
 
     fn mount_target(&self, dir: Direction) -> Result<usize> {
+        ensure!(!self.knocked_down(), "stand before mounting");
         let i = self.adjacent_animal(dir)?;
         let m = &self.zombies[i];
         let pet = m.pet().context("not a tame riding animal")?;
@@ -399,6 +420,9 @@ impl<'a> World<'a> {
 
     pub fn mount_animal(&mut self, dir: Direction) -> Result<()> {
         let index = self.mount_target(dir)?;
+        if self.native_mount_fear_enabled() {
+            self.zombies[index].set_mount_wait(0);
+        }
         let m = &mut self.zombies[index];
         if self.pet_leashes {
             m.untie_for_mount();
@@ -422,6 +446,7 @@ impl<'a> World<'a> {
                 && self.map.step_cost(self.player, p, self.distance).is_some(),
             "no safe dismount here"
         );
+        self.wait_after_dismount(self.elapsed_moves);
         self.release_mount();
         self.change_riding(p);
         Ok(())

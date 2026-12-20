@@ -88,6 +88,14 @@ impl World<'_> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
         ensure!(!self.is_riding(), "dismount first");
+        if self.knocked_down() && posture != Posture::Prone {
+            self.clear_action_feedback();
+            let load = self.load();
+            let elapsed = self.elapsed_cost(MOVES_PER_TURN);
+            self.try_stand();
+            self.advance_clock(Outcome::Waited, MOVES_PER_TURN, elapsed, load);
+            return Ok(());
+        }
         let state = self.mobility.as_mut().context("mobility disabled")?;
         if state.posture != posture || self.running {
             state.posture = posture;
