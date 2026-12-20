@@ -735,7 +735,7 @@ impl Language {
                     ('b', tr("당기기", "Pull")),
                 ];
                 let pet = game.mobility.leash_choices(world);
-                let show_mount = pet.is_none()
+                let show_mount = (pet.is_none() && game.mobility.pet_target(world).is_none())
                     || game
                         .mobility
                         .direction
@@ -756,6 +756,7 @@ impl Language {
                         choices.push((']', tr("다음 줄", "Next rope")));
                     }
                 }
+                choices.extend(self.pet_commands(game));
                 if show_mount && world.animal_care_enabled() {
                     choices.push(('t', tr("먹이 주기", "Feed")));
                     choices.push(('h', tr("안장", "Tack")));

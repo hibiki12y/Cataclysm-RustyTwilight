@@ -964,6 +964,43 @@ def leash_dogs(dest):
         submap(world)
 
 
+def pet_orders(dest):
+    """Only the western drone has an individual order in the second save."""
+    pet = pet_dog((2406, 2405, 0), 20)
+    pet["unique_name"] = "Cedar"
+    friend = dict(typeid="mon_dog", pos_abs=[2405, 2404, 0], hp=21, friendly=-1)
+    scout = dict(
+        typeid="mon_manhack",
+        pos_abs=[2404, 2405, 0],
+        hp=8,
+        friendly=-1,
+        unique_name="Scout",
+    )
+    echo = dict(
+        typeid="mon_manhack",
+        pos_abs=[2405, 2406, 0],
+        hp=8,
+        friendly=-1,
+        unique_name="Echo",
+        effects=dict(pet=effect("pet", 1)),
+    )
+    for name in ["pet_orders", "pet_docile"]:
+        world = dest / name
+        if name == "pet_docile":
+            quiet = effect("docile", 1)
+            quiet["12"]["permanent"] = True
+            scout["effects"] = dict(docile=quiet)
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[pet, friend, scout, echo],
+            turn=43200,
+            worn=[item("backpack")],
+            inv=[item("rope_6"), item("rope_6_plastic")],
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1783,6 +1820,7 @@ def main():
         animal_jobs(dest)
         stair_dogs(dest)
         leash_dogs(dest)
+        pet_orders(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

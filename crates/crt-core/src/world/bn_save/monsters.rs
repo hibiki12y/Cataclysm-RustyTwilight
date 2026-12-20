@@ -146,6 +146,14 @@ pub(in crate::world) struct NativeMonster {
     unweighed_attachments: Option<u8>,
 }
 
+/// Both the dog whistle and the individual order in the friendly
+/// creature menu persist the same docile effect in BN.
+fn accepts_docile(def: &crate::MonsterDefinition) -> bool {
+    ["DOG_WHISTLE", "DOGFOOD", "CAN_BE_ORDERED"]
+        .iter()
+        .any(|flag| def.flags.contains(*flag))
+}
+
 impl RawMonster {
     pub(super) fn read(
         self,
@@ -252,10 +260,7 @@ impl RawMonster {
                     );
                     evolution.effect_pet = true;
                 }
-                "docile"
-                    if friendly < 0
-                        && (def.flags.contains("DOG_WHISTLE") || def.flags.contains("DOGFOOD")) =>
-                {
+                "docile" if friendly < 0 && accepts_docile(def) => {
                     ensure!(
                         bp == "num_bp" && intensity == 1 && !state.docile,
                         "invalid BN docile effect"
@@ -558,10 +563,8 @@ impl NativeMonster {
         }
         actor.credit = u64::from(self.credit);
         ensure!(
-            !self.docile
-                || (self.mood.friendly
-                    && (def.flags.contains("DOG_WHISTLE") || def.flags.contains("DOGFOOD"))),
-            "invalid native dog whistle effect"
+            !self.docile || (self.mood.friendly && accepts_docile(def)),
+            "invalid native docile order"
         );
         actor.timers.docile = self.docile;
         actor.bleeding = self.bleeding;

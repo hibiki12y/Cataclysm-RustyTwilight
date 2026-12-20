@@ -3,8 +3,29 @@
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
 use crt_core::{LeashAction, Posture, World};
+use unicode_width::UnicodeWidthChar;
 
 impl Language {
+    pub(super) fn pet_commands(self, session: &Session) -> Vec<(char, &'static str)> {
+        let world = &session.mission.world;
+        let menu = &session.mobility;
+        let Some(pet) = menu.pet_target(world) else {
+            return Vec::new();
+        };
+        let mut actions = vec![('n', self.text("이름 바꾸기", "Rename"))];
+        if menu.direction.is_some_and(|dir| world.can_order_pet(dir)) {
+            actions.push((
+                'o',
+                if pet.is_docile() {
+                    self.text("전투 재개", "Engage enemies")
+                } else {
+                    self.text("전투 중단", "Ignore enemies")
+                },
+            ));
+        }
+        actions
+    }
+
     pub(super) fn leash_action(self, action: LeashAction) -> &'static str {
         match action {
             LeashAction::Attach(_) => self.text("목줄 달기", "Attach leash"),
@@ -52,10 +73,38 @@ impl View {
     pub(super) fn mobility_panel(&self, session: &Session, cols: u16) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &session.mission.world;
-        let menu = session.mobility;
+        let menu = &session.mobility;
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        let target = menu.pet_target(world);
+        if let (Some(pet), Some(name)) = (target, &menu.pet_name) {
+            let old = self.live_monster(&session.mission, pet).2;
+            let used = name
+                .chars()
+                .filter_map(UnicodeWidthChar::width)
+                .sum::<usize>();
+            return vec![
+                self.paint(RUST, line(tr("이름 바꾸기", "RENAME"))),
+                line(&format!("{}   {old}", tr("현재 이름", "Current name"))),
+                rule.clone(),
+                self.paint(
+                    MINT,
+                    line(&format!("{}   {name}▏", tr("새 이름", "New name"))),
+                ),
+                line(&format!("{used}/20   {}", tr("표시 칸", "display cells"))),
+                rule,
+                line(tr(
+                    "Enter / . 확정   Backspace 지우기",
+                    "Enter / . confirm   Backspace erase",
+                )),
+                line(tr(
+                    "Esc 취소   빈칸으로 확정하면 이름 유지",
+                    "Esc cancel   Leave blank to keep the name",
+                )),
+                line(tr("Esc 후 Q 종료", "Esc then Q quit")),
+            ];
+        }
         let status = self
             .movement_status(world)
             .unwrap_or_else(|| tr("서 있음", "Standing").into());
@@ -127,7 +176,9 @@ impl View {
                 "U stand   C crouch   L lie prone",
             )));
             lines.push(line(
-                if world.animal_mounts_enabled() && (leash.is_none() || selected.is_some()) {
+                if world.animal_mounts_enabled()
+                    && ((leash.is_none() && target.is_none()) || selected.is_some())
+                {
                     tr("S 수면으로   M 동물 타기", "S surface   M mount animal")
                 } else {
                     tr("S 수면으로 올라가기", "S surface in deep water")
@@ -135,7 +186,7 @@ impl View {
             ));
         }
         lines.extend([rule.clone(), self.paint(MINT, line(&tile))]);
-        if leash.is_some() {
+        if leash.is_some() || target.is_some() {
             // Leave room for both tack and leash controls on a small terminal.
             lines.push(line("7 ↖  8 ↑  9 ↗    4 ←  6 →    1 ↙  2 ↓  3 ↘"));
         } else {
@@ -154,7 +205,7 @@ impl View {
             } else {
                 tr("맨등", "Bareback")
             };
-            let animal = m.pet_name().unwrap_or_else(|| {
+            let animal = world.pet_display_name(m).unwrap_or_else(|| {
                 world
                     .monster_definition(m.kind)
                     .map_or(m.kind.id(), |d| d.name.as_str())
@@ -235,10 +286,14 @@ impl View {
                 }
             }
         } else if leash.is_none() {
-            lines.push(line(tr(
-                "먼저 1–9로 방향을 선택하세요.",
-                "Choose a direction with 1–9 first.",
-            )));
+            if let Some(pet) = target {
+                lines.push(self.paint(WATER, line(self.live_monster(&session.mission, pet).2)));
+            } else {
+                lines.push(line(tr(
+                    "먼저 1–9로 방향을 선택하세요.",
+                    "Choose a direction with 1–9 first.",
+                )));
+            }
         }
         if let Some(pet) = leash {
             let state = pet.state;
@@ -292,6 +347,15 @@ impl View {
             }
             lines.push(self.paint(AMBER, line(&hints.join("   "))));
         }
+        if target.is_some() {
+            let commands = self
+                .language
+                .pet_commands(session)
+                .into_iter()
+                .map(|(key, label)| format!("{} {label}", key.to_ascii_uppercase()))
+                .collect::<Vec<_>>();
+            lines.push(self.paint(AMBER, line(&commands.join("   "))));
+        }
         if mounted.is_none() {
             lines.push(self.paint(
                 AMBER,
@@ -302,7 +366,11 @@ impl View {
                 "F push furniture   B pull furniture",
             )));
         }
-        lines.push(rule);
+        // A horse can have food, tack, a leash and a name at once.
+        // Reserve the last rows for a blocked action and the exit keys.
+        if lines.len() + usize::from(menu.blocked) + 2 <= usize::from(super::MIN_ROWS) - 3 {
+            lines.push(rule);
+        }
         if menu.blocked {
             lines.push(self.paint(
                 DANGER,

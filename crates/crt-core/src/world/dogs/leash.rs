@@ -99,14 +99,20 @@ impl World<'_> {
         (self.pet_leashes && m.leash_pet() && self.can_see(m.position)).then(|| m.leash_state())
     }
 
-    fn leash_target(&self, dir: Direction) -> Option<(usize, LeashState)> {
+    pub(super) fn adjacent_companion(&self, dir: Direction) -> Option<usize> {
         if !self.pet_leashes || self.hp == 0 || self.is_riding() {
             return None;
         }
         let at = self.player.neighbor(dir)?;
         self.map.step_cost(self.player, at, self.distance)?;
-        let index = self.zombies.iter().position(|m| m.position == at)?;
-        Some((index, self.pet_leash(&self.zombies[index])?))
+        self.can_see(at).then_some(())?;
+        self.zombies.iter().position(|m| m.position == at)
+    }
+
+    fn leash_target(&self, dir: Direction) -> Option<(usize, LeashState)> {
+        let index = self.adjacent_companion(dir)?;
+        let pet = &self.zombies[index];
+        pet.leash_pet().then(|| (index, pet.leash_state()))
     }
 
     /// Each selectable rope is a distinct carried instance. Looking at the

@@ -2,6 +2,7 @@
 //! written to a replay, then interrupt and resume a timed building project.
 
 mod leash;
+mod orders;
 
 use super::*;
 use crt_core::Posture;

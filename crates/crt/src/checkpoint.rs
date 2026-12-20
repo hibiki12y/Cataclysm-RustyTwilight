@@ -201,6 +201,7 @@ enum Revision {
     NativeCatCapture,
     NativeAnimalFollowers,
     NativePetLeashes,
+    NativePetOrders,
 }
 
 impl Revision {
@@ -380,6 +381,7 @@ impl Revision {
             "0.181.0" => Self::NativeCatCapture,
             "0.182.0" => Self::NativeAnimalFollowers,
             "0.183.0" => Self::NativePetLeashes,
+            "0.184.0" => Self::NativePetOrders,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -918,6 +920,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeCatCapture => Revision::NativeCatCapture,
             CampaignRules::NativeAnimalFollowers => Revision::NativeAnimalFollowers,
             CampaignRules::NativePetLeashes => Revision::NativePetLeashes,
+            CampaignRules::NativePetOrders => Revision::NativePetOrders,
         };
         ensure!(
             introduced <= revision,
@@ -1583,7 +1586,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
         community: (session.mode == Mode::Community).then(|| session.community.clone()),
-        mobility: (session.mode == Mode::Mobility).then_some(session.mobility),
+        mobility: (session.mode == Mode::Mobility).then(|| session.mobility.clone()),
         vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
         tactics: (session.mode == Mode::Tactics).then_some(session.tactics),
         powers_menu: (session.mode == Mode::Powers).then_some(session.powers),

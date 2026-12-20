@@ -2,6 +2,7 @@
 //! whistle only toggles whether friendly animals engage nearby threats.
 mod followers;
 mod leash;
+mod orders;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};

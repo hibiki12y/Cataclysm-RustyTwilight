@@ -60,6 +60,8 @@ pub struct WorldSnapshot {
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_leashes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pet_orders: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community: Option<super::community::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +204,7 @@ impl<'a> World<'a> {
             active: self.active_zone().to_owned(),
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
+            pet_orders: self.pet_orders,
             mods: self.map.catalog().mod_hash(),
             lua: self.lua_stats,
             #[cfg(feature = "lua")]
@@ -294,6 +297,10 @@ impl<'a> World<'a> {
             "restore requires a fresh initial world"
         );
         s.check_zones()?;
+        ensure!(
+            self.pet_orders == s.pet_orders,
+            "changed BN pet order rules"
+        );
         ensure!(
             self.pet_leashes == s.pet_leashes,
             "changed BN pet leash rules"

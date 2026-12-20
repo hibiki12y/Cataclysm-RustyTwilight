@@ -156,6 +156,7 @@ impl World<'_> {
             // A carrier cannot retain a grip or rally point on a previous map.
             let mut check = m.clone();
             check.timers = timers.clone();
+            self.validate_pet_orders(&check)?;
             check.clear_pursuit();
             ensure!(&check.timers == timers, "invalid captured pursuit");
             let def = m.definition.context("missing cat definition")?;

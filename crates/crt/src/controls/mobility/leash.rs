@@ -21,14 +21,11 @@ impl MobilityMenu {
         let at = world.player().neighbor(dir)?;
         let animal = world.monsters().iter().find(|m| m.position == at)?;
         let state = world.pet_leash(animal)?;
-        let name = world
-            .mission_monster_name(animal)
-            .or_else(|| animal.pet_name())
-            .unwrap_or_else(|| {
-                world
-                    .monster_definition(animal.kind)
-                    .map_or(animal.kind.id(), |d| d.name.as_str())
-            });
+        let name = world.pet_display_name(animal).unwrap_or_else(|| {
+            world
+                .monster_definition(animal.kind)
+                .map_or(animal.kind.id(), |d| d.name.as_str())
+        });
         let mut actions = Vec::new();
         let mut ropes = Vec::new();
         for action in world.leash_actions(dir) {

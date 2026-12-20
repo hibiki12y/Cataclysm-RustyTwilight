@@ -234,6 +234,16 @@ impl Client {
         if self.settings {
             return None;
         }
+        // SDL sends composed Unicode once in TextInput. Handle only
+        // editing controls here so letters never arrive twice.
+        if session.mobility.pet_name.is_some()
+            && !matches!(
+                key,
+                Keycode::RETURN | Keycode::KP_ENTER | Keycode::BACKSPACE
+            )
+        {
+            return None;
+        }
         let ch = key_char(key, modifiers)?;
         if session.editing() {
             if matches!(
@@ -374,6 +384,9 @@ impl Client {
             Command::Back if self.settings => self.settings = false,
             Command::Back if game.start_menu_visible() => {
                 return self.command(Command::Key('0'), game, storage);
+            }
+            Command::Back if game.mobility.pet_name.is_some() => {
+                return self.command(Command::Key('\u{1b}'), game, storage);
             }
             Command::Back if game.mode == Mode::Move => return false,
             Command::Back => game.cancel(),
@@ -765,7 +778,18 @@ impl Window<'_, '_, '_> {
             root,
         } = self;
         let mut panel = Panel::new(session, client.language);
+        let text_input = display.canvas.window().subsystem().text_input();
         loop {
+            let naming = session.mobility.pet_name.is_some()
+                && !client.settings
+                && client.slots.selected.is_none();
+            if naming != text_input.is_active() {
+                if naming {
+                    text_input.start();
+                } else {
+                    text_input.stop();
+                }
+            }
             if display.tileset != client.prefs.tiles {
                 let previous = display.atlas.projection;
                 match display.set_tiles(root, client.prefs.tiles) {
@@ -803,7 +827,17 @@ impl Window<'_, '_, '_> {
                 Some(events.wait_event())
             };
             if let Some(event) = event {
-                if let Some(cmd) = client.event(event, session, display) {
+                if let Event::TextInput { text, .. } = event {
+                    if naming {
+                        for ch in text.chars() {
+                            client.command(Command::Key(ch), session, storage);
+                            if session.mobility.pet_name.is_none() {
+                                break;
+                            }
+                        }
+                        panel = Panel::new(session, client.language);
+                    }
+                } else if let Some(cmd) = client.event(event, session, display) {
                     if !client.command(cmd, session, storage) {
                         break;
                     }

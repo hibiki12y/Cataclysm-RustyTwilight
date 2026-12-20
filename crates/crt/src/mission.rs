@@ -838,6 +838,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativePetLeashes {
                         game.world.enable_native_pet_leashes()?;
                     }
+                    if self.campaign_rules >= CampaignRules::NativePetOrders {
+                        game.world.enable_native_pet_orders()?;
+                    }
                 }
             }
             if self.wandering_hordes {

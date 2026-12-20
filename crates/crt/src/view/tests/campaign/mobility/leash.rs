@@ -5,6 +5,14 @@ use serde_json::json;
 use std::fs;
 
 fn pen(name: &str, start: Start<'_>) -> Session<'static> {
+    pen_with(name, start, |_| {})
+}
+
+pub(super) fn pen_with(
+    name: &str,
+    start: Start<'_>,
+    prepare: impl FnOnce(&mut serde_json::Value),
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-leash-{name}-{}", std::process::id()));
     let maps = dir.join("maps/0.0.0");
@@ -27,6 +35,7 @@ fn pen(name: &str, start: Start<'_>) -> Session<'static> {
     if start.campaign_rules == CampaignRules::NativeAnimalFollowers {
         save["active_monsters"].as_array_mut().unwrap().truncate(1);
     }
+    prepare(&mut save);
     fs::write(&path, format!("# version 30\n{save}")).unwrap();
     let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
     fs::write(maps.join("0.0.0.map"), map.to_string()).unwrap();
@@ -49,7 +58,7 @@ fn actions(s: &Session, keys: &str) {
     });
 }
 
-fn reload(s: &Session) -> Session<'static> {
+pub(super) fn reload(s: &Session) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let bytes = checkpoint::encode(data, s).unwrap();
     let copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -79,7 +88,7 @@ fn a_selected_leash_and_all_six_commands_survive_replay() {
     shows(&s, &[("#3 rope_6_plastic", "#3 rope_6_plastic")]);
     assert_eq!(s.mobility.rope, Some(3));
     assert!(s.commands().is_empty());
-    let mut invalid = s.mobility;
+    let mut invalid = s.mobility.clone();
     for id in [1, 2, 99] {
         invalid.rope = Some(id);
         assert!(!invalid.valid(&s.mission, s.mode));

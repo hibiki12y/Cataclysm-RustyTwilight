@@ -1461,6 +1461,17 @@ impl View {
                 Some(Notice::PetLeash(action)) => {
                     self.paint(MINT, self.language.leash_feedback(action))
                 }
+                Some(Notice::PetRenamed) => {
+                    self.paint(MINT, tr(" 이름을 바꿨습니다.", " Name changed."))
+                }
+                Some(Notice::PetOrders { docile }) => self.paint(
+                    MINT,
+                    if docile {
+                        tr(" 전투 중단을 명령했습니다.", " Ordered to ignore enemies.")
+                    } else {
+                        tr(" 전투 재개를 명령했습니다.", " Ordered to engage enemies.")
+                    },
+                ),
                 Some(Notice::DogWhistle { responded: 0 }) => self.paint(
                     AMBER,
                     tr(

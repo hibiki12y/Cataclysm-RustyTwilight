@@ -80,6 +80,8 @@ pub enum Notice {
     MaskPrepared { worn: bool },
     DogWhistle { responded: usize },
     PetLeash(crt_core::LeashAction),
+    PetRenamed,
+    PetOrders { docile: bool },
     SectorGate,
 }
 
@@ -498,7 +500,11 @@ impl<'a> Session<'a> {
     }
 
     pub fn editing(&self) -> bool {
-        self.menu.editing || self.crafting.editing || self.homestead.editing || self.vehicle.editing
+        self.menu.editing
+            || self.crafting.editing
+            || self.homestead.editing
+            || self.vehicle.editing
+            || self.mobility.pet_name.is_some()
     }
 
     pub(crate) fn start_menu_visible(&self) -> bool {
@@ -540,8 +546,11 @@ impl<'a> Session<'a> {
     }
 
     fn dispatch_key(&mut self, key: char) -> Result<()> {
-        let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
+            return self.mobility_key(key);
+        }
+        let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
         if key != 'r' && self.mission.world.lua_start_menu().is_some() {
             let n = key
@@ -877,8 +886,16 @@ impl<'a> Session<'a> {
     }
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
-        for (i, key) in keys.chars().enumerate() {
-            if !key.is_whitespace() || (self.editing() && key == ' ') {
+        let mut characters = keys.chars().enumerate();
+        while let Some((i, key)) = characters.next() {
+            if key == 'z'
+                && self.mode == Mode::Mobility
+                && !self.editing()
+                && self.mission.world.native_pet_orders_enabled()
+            {
+                self.replay_pet_name(&mut characters)
+                    .with_context(|| format!("replay character {}", i + 1))?;
+            } else if !key.is_whitespace() || (self.editing() && key == ' ') {
                 self.key(key)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }

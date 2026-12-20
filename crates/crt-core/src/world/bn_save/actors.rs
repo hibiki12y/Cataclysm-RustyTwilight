@@ -71,6 +71,7 @@ fn read_effects(
                                 | "leashed"
                                 | "led_by_leash"
                                 | "pet_wont_follow"
+                                | "docile"
                                 | "blind"
                                 | "invisibility"
                                 | "fungus"

@@ -71,7 +71,7 @@ impl View {
         (
             symbol,
             color,
-            game.world.mission_monster_name(monster).unwrap_or(name),
+            game.world.pet_display_name(monster).unwrap_or(name),
         )
     }
 

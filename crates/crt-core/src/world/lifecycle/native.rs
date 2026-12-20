@@ -48,7 +48,8 @@ impl<'a> Monster<'a> {
             self.timers.stunned_until = timers.stunned_until;
             self.timers.down_until = timers.down_until;
             self.timers.webbed = timers.webbed;
-            self.timers.docile = timers.docile && self.responds_to_whistle();
+            self.timers.docile =
+                timers.docile && (self.responds_to_whistle() || self.accepts_pet_orders());
             self.timers.reset_attacks(form, at, effects);
             if self.hp == 0 {
                 break;

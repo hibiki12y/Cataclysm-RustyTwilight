@@ -79,6 +79,7 @@ impl<'a> Monster<'a> {
         self.timers.reset_attacks(def, turn.at, effects);
         if !turn.loyal {
             self.mission_pet = None;
+            self.timers.nickname = None;
             self.forget_feeding();
             if let Some(native) = &mut self.native {
                 let n = std::sync::Arc::make_mut(native);

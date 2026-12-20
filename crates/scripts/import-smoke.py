@@ -82,6 +82,8 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_orders": ("_6]nQR 온", "빛._8nWillow._4o_4nQuartz._4", ["--seed", "42"]),
+    "pet_docile": ("_4", "o", ["--seed", "42"]),
     "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
     "dog_tied": ("_7", "e_7e_7j_7j_7k", ["--seed", "42"]),
     "dog_no_rope": ("_6", "_", ["--seed", "42"]),
@@ -1294,6 +1296,45 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name == "pet_orders":
+        edit, target = initial["mobility"], continued["mobility"]
+        pet, friend, scout, echo = continued["monsters"]
+        if not (
+            edit["pet_name"] == "QR 온"
+            and edit["can_rename"]
+            and not edit["can_order"]
+            and edit["rope"] == 3
+            and initial["monsters"][0]["name"] == pet["original_name"] == "Cedar"
+            and pet["name"] == pet["nickname"] == "QR 온빛"
+            and friend["nickname"] == "Willow"
+            and "leash" not in friend
+            and target["can_rename"]
+            and target["can_order"]
+            and scout["docile"]
+            and scout["nickname"] == "Quartz"
+            and scout["original_name"] == "Scout"
+            and echo == initial["monsters"][3]
+            and not any("docile" in m for m in [pet, friend, echo])
+            and initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+            and initial["item_instances"] == continued["item_instances"]
+        ):
+            raise RuntimeError(
+                "editing a name or ordering one drone changed another companion"
+            )
+    if name == "pet_docile":
+        original_actors, last = initial["monsters"], continued["monsters"]
+        if not (
+            initial["mobility"]["can_order"]
+            and original_actors[2]["docile"]
+            and all("docile" not in m for m in last)
+            and last[:2] == original_actors[:2]
+            and last[3] == original_actors[3]
+            and last[2]["name"] == "Scout"
+            and initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+        ):
+            raise RuntimeError(
+                "the original drone order did not survive until cancelled"
+            )
     if name == "dog_leash":
         pet, stray = initial["monsters"]
         if not (

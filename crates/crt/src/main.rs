@@ -1871,7 +1871,18 @@ fn main() -> Result<()> {
                         state["tactics_menu"] = serde_json::to_value(session.tactics)?;
                     }
                     if session.mode == Mode::Mobility {
-                        state["mobility"] = serde_json::to_value(session.mobility)?;
+                        state["mobility"] = serde_json::to_value(&session.mobility)?;
+                        let world = &session.mission.world;
+                        if let Some(dir) = session
+                            .mobility
+                            .direction
+                            .filter(|_| world.native_pet_orders_enabled())
+                        {
+                            if world.can_rename_pet(dir) {
+                                state["mobility"]["can_rename"] = true.into();
+                                state["mobility"]["can_order"] = world.can_order_pet(dir).into();
+                            }
+                        }
                         if let Some(choices) =
                             session.mobility.leash_choices(&session.mission.world)
                         {
@@ -2863,8 +2874,20 @@ fn report(game: &Mission) -> serde_json::Value {
                 });
                 if game.encounter.is_some() || game.in_sector() || game.campaign.is_some() {
                     actor["attitude"] = json!(m.attitude(point));
-                    if let Some(name) = world.mission_monster_name(m) {
+                    let original = world.mission_monster_name(m);
+                    if let Some(name) = original {
                         actor["name"] = json!(name);
+                    }
+                    if world.native_pet_orders_enabled() && world.can_see(m.position) {
+                        if let Some(name) = world.pet_display_name(m) {
+                            actor["name"] = json!(name);
+                        }
+                        if let Some(name) = m.pet_nickname() {
+                            actor["nickname"] = json!(name);
+                            if let Some(earlier) = original.or_else(|| m.pet_name()) {
+                                actor["original_name"] = json!(earlier);
+                            }
+                        }
                     }
                 }
                 if world.senses_enabled() {

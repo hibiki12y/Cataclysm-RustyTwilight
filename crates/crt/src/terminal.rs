@@ -221,6 +221,7 @@ pub fn play(
                     });
                     continue;
                 }
+                KeyCode::Esc if session.mobility.pet_name.is_some() => '\u{1b}',
                 KeyCode::Esc if session.start_menu_visible() => '0',
                 KeyCode::Esc => {
                     if session.mode == Mode::Move {
@@ -232,7 +233,8 @@ pub fn play(
                 #[cfg(feature = "lua")]
                 KeyCode::Enter if session.lua_skill_selection().is_some() => '.',
                 KeyCode::Enter
-                    if session.mode.item_list()
+                    if session.mobility.pet_name.is_some()
+                        || session.mode.item_list()
                         || matches!(
                             session.mode,
                             Mode::Aim
@@ -247,7 +249,8 @@ pub fn play(
                     '.'
                 }
                 KeyCode::Backspace
-                    if session.mode.item_list()
+                    if session.mobility.pet_name.is_some()
+                        || session.mode.item_list()
                         || matches!(
                             session.mode,
                             Mode::Crafting | Mode::Homestead | Mode::Vehicle | Mode::Powers

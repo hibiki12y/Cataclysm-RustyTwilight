@@ -2,6 +2,7 @@
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
 mod leash;
+mod orders;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Direction, Outcome, Posture};
@@ -10,13 +11,16 @@ use serde::{Deserialize, Serialize};
 use super::{direction_for_key, step_key, HomesteadInput, HomesteadReport, Mode, Session};
 use crate::mission::{Mission, Phase};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MobilityMenu {
     pub direction: Option<Direction>,
     /// A non-default choice identifies an actual carried rope, never a row number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rope: Option<u64>,
+    /// Keep a partial edit separate from the last committed action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pet_name: Option<String>,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -29,6 +33,7 @@ impl MobilityMenu {
         !game.phase.finished()
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
+            && self.valid_edit(&game.world)
             && (self.rope.is_none()
                 || self
                     .leash_choices(&game.world)
@@ -79,6 +84,9 @@ impl Session<'_> {
 
     pub(super) fn mobility_key(&mut self, key: char) -> Result<()> {
         self.mobility.blocked = false;
+        if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
+            return Ok(());
+        }
         if key == '_' {
             self.cancel();
             return Ok(());
@@ -103,6 +111,14 @@ impl Session<'_> {
         if matches!(key, '[' | ']') {
             return self.mobility.cycle_rope(world, key == ']');
         }
+        if key == 'n' {
+            if self.mobility.pet_target(world).is_none() {
+                self.mobility.blocked = true;
+                bail!("select a friendly creature first");
+            }
+            self.mobility.pet_name = Some(String::new());
+            return Ok(());
+        }
         let mut feedback = None;
         let mut action = String::from("_");
         let start = world.elapsed_moves();
@@ -112,13 +128,20 @@ impl Session<'_> {
             'c' => world.set_posture(Posture::Crouching),
             'l' => world.set_posture(Posture::Prone),
             's' => world.surface(),
-            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' => {
+            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' | 'o' | '.' => {
                 let Some(dir) = self.mobility.direction else {
                     self.mobility.blocked = true;
                     bail!("select a direction first");
                 };
                 action.push(step_key(dir));
                 match key {
+                    '.' => self
+                        .mobility
+                        .rename(world, &mut action)
+                        .map(|()| feedback = Some(super::Notice::PetRenamed)),
+                    'o' => world
+                        .toggle_pet_orders(dir)
+                        .map(|docile| feedback = Some(super::Notice::PetOrders { docile })),
                     'j' | 'k' | 'e' => self
                         .mobility
                         .use_leash(world, key, &mut action)

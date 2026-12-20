@@ -45,7 +45,8 @@ impl World<'_> {
         let leading = self.pet_leashes && leash.leading;
         if !(animal.is_rescue_dog()
             || native.is_some_and(|n| n.mood.friendly && def.flags.contains("ANIMAL"))
-            || self.pet_leashes && animal.leash_pet())
+            || self.pet_leashes && animal.leash_pet()
+            || self.pet_orders && animal.accepts_pet_orders())
         {
             return None;
         }
