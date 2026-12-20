@@ -17,6 +17,7 @@ impl BnSave {
             .context("missing BN play partner")?;
         ensure!(
             self.includes_native_pet_play()
+                && (!play.training || self.includes_native_pet_training())
                 && actor.mood.friendly
                 && actor.evolution.is_some_and(|e| e.effect_pet)
                 && play.valid(),
@@ -28,11 +29,18 @@ impl BnSave {
     pub(super) fn read_native_play(&mut self, body: &Value, data: &Catalog) {
         let p = &body["player"];
         let active = &p["activity"];
-        let paused = active["type"] != "ACT_PLAY_WITH_PET";
+        let pet_job = |job: &Value| {
+            matches!(
+                job["type"].as_str(),
+                Some("ACT_PLAY_WITH_PET" | "ACT_TRAIN_PET")
+            )
+        };
+        let paused = !pet_job(active);
         let job = if paused { &p["backlog"][0] } else { active };
-        if job["type"] != "ACT_PLAY_WITH_PET" {
+        if !pet_job(job) {
             return;
         }
+        let training = job["type"] == "ACT_TRAIN_PET";
         let read = || -> Result<NativePlay> {
             let refs = job["monsters"].as_array().context("missing play partner")?;
             let first = refs.first().context("empty play partners")?;
@@ -71,15 +79,32 @@ impl BnSave {
             let at = a
                 .local([coordinate("levx", x)?, coordinate("levy", y)?, z])
                 .context("distant BN play partner")?;
+            let individual = a
+                .actors
+                .states
+                .iter()
+                .find(|m| m.position == at)
+                .context("missing BN pet")?;
             let playable = a
                 .actors
                 .monsters
                 .iter()
                 .find(|(p, _, _)| *p == at)
                 .and_then(|(_, id, _)| data.monster_definition(id))
-                .is_some_and(|d| d.flags.contains("CANPLAY"));
+                .is_some_and(|d| {
+                    if training {
+                        d.pet_training.is_some()
+                    } else {
+                        d.flags.contains("CANPLAY")
+                            || individual.monster_flags.contains("CANPLAY")
+                            || d.pet_training
+                                .as_ref()
+                                .is_some_and(|p| p.has_flag(individual.training_level, "CANPLAY"))
+                    }
+                });
             ensure!(playable, "animal cannot play");
             let play = NativePlay {
+                training,
                 at,
                 total: u32::deserialize(&job["moves_total"])?,
                 remaining: u32::deserialize(&job["moves_left"])?,
@@ -91,8 +116,14 @@ impl BnSave {
         match read() {
             Ok(job) => self.pet_play_activity = Some(job),
             Err(_) => {
-                self.warnings
-                    .insert("An unsupported BN pet play activity was omitted.".into());
+                self.warnings.insert(
+                    if training {
+                        "An unsupported BN pet training activity was omitted."
+                    } else {
+                        "An unsupported BN pet play activity was omitted."
+                    }
+                    .into(),
+                );
             }
         }
     }

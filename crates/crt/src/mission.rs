@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_pet_training()
+                            == (self.campaign_rules >= CampaignRules::NativePetTraining)
                         && save.includes_native_pet_play()
                             == (self.campaign_rules >= CampaignRules::NativePetPlay)
                         && save.includes_native_pet_feeding()
@@ -866,6 +868,9 @@ impl Start<'_> {
                     }
                     if self.campaign_rules >= CampaignRules::NativePetPlay {
                         game.world.enable_native_pet_play()?;
+                    }
+                    if self.campaign_rules >= CampaignRules::NativePetTraining {
+                        game.world.enable_native_pet_training()?;
                     }
                 }
             }

@@ -67,12 +67,12 @@ impl<'a> Monster<'a> {
     fn fungal_form(&mut self, def: &'a MonsterDefinition, turn: Conversion, effects: bool) {
         // monster::poly truncates the ratio after multiplying by the new
         // maximum. An injured creature can die when the result is zero.
-        let fraction = f64::from(self.hp) / f64::from(self.stats.hp);
+        let fraction = f64::from(self.hp) / f64::from(self.max_hp());
         let web = self.timers.webbed;
         let stunned = self.timers.stunned_until;
         let down = self.timers.down_until;
         self.transform(def);
-        self.hp = (fraction * f64::from(def.hp)) as u16;
+        self.hp = (fraction * f64::from(self.max_hp())) as u16;
         self.timers.webbed = web;
         self.timers.stunned_until = stunned;
         self.timers.down_until = down;

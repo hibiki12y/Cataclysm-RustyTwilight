@@ -53,6 +53,7 @@ pub use disease::Disease;
 pub use dogs::{
     LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
     PetBagState, PetBond, PetFeeding, PetFeedingOutcome, PetPlayPreview, PetPlayReport,
+    PetTrainingPreview, PetTrainingReport,
 };
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
@@ -361,6 +362,7 @@ pub struct World<'a> {
     pet_armor: Option<u64>,
     pet_feeding: Option<dogs::FeedingRules>,
     pet_play: Option<dogs::PlayRules>,
+    pet_training: Option<dogs::TrainingRules>,
     native_pet_activity: Option<dogs::NativePlay>,
     native_pet_morale: Option<crate::character::PetPlayMorale>,
     shield_gear: bool,
@@ -450,6 +452,7 @@ impl<'a> World<'a> {
             pet_armor: None,
             pet_feeding: None,
             pet_play: None,
+            pet_training: None,
             native_pet_activity: None,
             native_pet_morale: None,
             shield_gear: false,

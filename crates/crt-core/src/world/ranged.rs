@@ -485,10 +485,13 @@ impl World<'_> {
             .zombies
             .iter()
             .find(|z| z.position == target && self.can_see(target))
-            .and_then(|z| self.monster_definition(z.kind))
-            .map_or(0, |d| u64::from(d.combat.dodge));
+            .and_then(|z| {
+                self.monster_definition(z.kind)
+                    .map(|d| z.trained_dodge(d.combat.dodge))
+            })
+            .unwrap_or(0.);
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);
-        let penalty = (100.0 / dex) as u64 * dodge * if distance == 1 { 5 } else { 1 };
+        let penalty = ((100.0 / dex).trunc() * dodge * if distance == 1 { 5. } else { 1. }) as u64;
         let eyes = self.clothing_encumbrance(BodyPart::Eyes).saturating_sub(8) * 10;
         let dispersion = difficulty / 2 + penalty + u64::from(eyes);
         Ok(RangedPreview {

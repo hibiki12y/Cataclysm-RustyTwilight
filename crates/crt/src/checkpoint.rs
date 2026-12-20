@@ -208,6 +208,7 @@ enum Revision {
     NativePetArmor,
     NativePetFeeding,
     NativePetPlay,
+    NativePetTraining,
 }
 
 impl Revision {
@@ -394,6 +395,7 @@ impl Revision {
             "0.188.0" => Self::NativePetArmor,
             "0.189.0" => Self::NativePetFeeding,
             "0.190.0" => Self::NativePetPlay,
+            "0.191.0" => Self::NativePetTraining,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -939,6 +941,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativePetArmor => Revision::NativePetArmor,
             CampaignRules::NativePetFeeding => Revision::NativePetFeeding,
             CampaignRules::NativePetPlay => Revision::NativePetPlay,
+            CampaignRules::NativePetTraining => Revision::NativePetTraining,
         };
         ensure!(
             introduced <= revision,
@@ -1324,6 +1327,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Mobility)
                     && key == '_')
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::NativePetTraining)
+                    && key == '+')
                 || (game.clock.is_some() && key == '~')
                 || (game
                     .campaign_rules

@@ -486,7 +486,7 @@ impl<'a> World<'a> {
         let dodge = if target.disabled_until() > now {
             0.
         } else {
-            stats.map_or(0., |s| f64::from(s.dodge))
+            stats.map_or(0., |s| f64::from(target.trained_dodge(s.dodge)))
         };
         let mut best = None;
         let mut highest = -1.;
@@ -632,7 +632,7 @@ impl<'a> World<'a> {
         let dodge = if target.disabled_until() > now {
             0
         } else {
-            stats.map_or(0, |s| 5 * i32::from(s.dodge))
+            stats.map_or(0, |s| (5. * target.trained_dodge(s.dodge)) as i32)
         };
         let mut report = AttackReport::new(
             Combatant::Player,
@@ -869,7 +869,7 @@ impl<'a> World<'a> {
         let def = self.monster_definition(kind);
         let profile = special.and_then(|k| def?.tactics.profiles.get(&k));
         let accuracy = profile.and_then(|p| p.accuracy).map_or_else(
-            || def.map_or(0.0, |d| f32::from(d.combat.melee_skill)),
+            || def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill)),
             f32::from,
         );
         let survivor = self.spell_survivor().expect("combat survivor");

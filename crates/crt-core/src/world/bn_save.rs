@@ -101,6 +101,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_play: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_training: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -959,6 +961,7 @@ impl BnSave {
             native_pet_armor: false,
             native_pet_feeding: false,
             native_pet_play: false,
+            native_pet_training: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -1002,7 +1005,12 @@ impl BnSave {
         save.native_pet_armor = native_world;
         save.native_pet_feeding = native_world;
         save.native_pet_play = native_world;
+        save.native_pet_training = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_training(&self) -> bool {
+        self.native_pet_training
     }
 
     pub fn includes_native_pet_play(&self) -> bool {
@@ -1234,6 +1242,13 @@ impl BnSave {
         ensure!(
             !self.native_pet_play || self.native_pet_feeding,
             "invalid BN pet play revision"
+        );
+        ensure!(
+            (!self.native_pet_training || self.native_pet_play)
+                && self
+                    .native_monster_records()
+                    .all(|m| m.valid_training(self.native_pet_training)),
+            "invalid BN pet training revision"
         );
         if let Some(activity) = self.pet_play_activity {
             self.validate_native_play(activity)?;

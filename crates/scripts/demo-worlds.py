@@ -1178,6 +1178,51 @@ def pet_games(dest):
         submap(world)
 
 
+def pet_lessons(dest):
+    """A new lesson, the end of a paused lesson and a bonded dog's final level."""
+    for name in ["pet_train", "pet_lesson", "pet_bonded"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0),
+            30,
+            tied=effect("tied", 1),
+            leashed=effect("leashed", 1),
+            well_fed=effect("well_fed", 86400),
+        )
+        dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        player = dict(
+            id=1,
+            name="CRT Explorer",
+            abs_pos=[2405, 2405, 0],
+            str_max=8,
+            dex_max=8,
+            int_max=8,
+            per_max=8,
+            stamina=8000,
+            skills=dict(survival=dict(level=5 if name == "pet_bonded" else 10)),
+        )
+        if name != "pet_train":
+            job = dict(
+                type="ACT_TRAIN_PET",
+                actor=None,
+                monsters=[dict(monster_at=[6, 5, 0])],
+                str_values=["Cedar"],
+                moves_total=360000,
+                moves_left=100,
+            )
+            dog["effects"]["ai_waiting"] = effect("ai_waiting", 1)
+            if name == "pet_lesson":
+                player["backlog"] = [job]
+            else:
+                dog.update(training_level=2, pet_bond_level=10, bonded_character_id=1)
+                player["activity"] = job
+        write(
+            world / "test.sav",
+            dict(turn=43200, levx=200, levy=200, player=player, active_monsters=[dog]),
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -2004,6 +2049,7 @@ def main():
         pet_armor(dest)
         pet_meals(dest)
         pet_games(dest)
+        pet_lessons(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

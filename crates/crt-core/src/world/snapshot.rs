@@ -86,6 +86,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pet_play: Option<super::dogs::PlayRules>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pet_training: Option<super::dogs::TrainingRules>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community: Option<super::community::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +241,7 @@ impl<'a> World<'a> {
             pet_armor: self.pet_armor,
             pet_feeding: self.pet_feeding,
             pet_play: self.pet_play,
+            pet_training: self.pet_training,
             mods: self.map.catalog().mod_hash(),
             lua: self.lua_stats,
             #[cfg(feature = "lua")]
@@ -329,6 +336,10 @@ impl<'a> World<'a> {
         s.check_zones()?;
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
         ensure!(
+            self.pet_training.map(|p| p.rules) == s.pet_training.map(|p| p.rules),
+            "changed BN pet training rules"
+        );
+        ensure!(
             self.pet_play.map(|p| p.rules) == s.pet_play.map(|p| p.rules),
             "changed BN pet play rules"
         );
@@ -378,6 +389,7 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.pet_feeding = s.pet_feeding;
         next.pet_play = s.pet_play;
+        next.pet_training = s.pet_training;
         if native {
             next.zones = Default::default();
         }

@@ -1459,6 +1459,7 @@ impl View {
                     },
                 ),
                 Some(Notice::PetPlay(report)) => self.play_feedback(report),
+                Some(Notice::PetTraining(report)) => self.training_feedback(report),
                 Some(Notice::PetMeal(outcome)) => self.meal_feedback(outcome),
                 Some(Notice::PetArmor(action)) => {
                     self.paint(MINT, self.language.armor_feedback(action))

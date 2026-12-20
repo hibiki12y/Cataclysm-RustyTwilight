@@ -666,3 +666,6 @@
 - When a native stair report gains a field, check the full JSON on both
   landings, including zero visible animals. Repeat the round trip after
   deleting the original world and compare a pre-change checkpoint.
+- Keep generated BN stage names and the outputs of replay checks in
+  separate directories. Include a stage named `resumed`, then compare
+  every original checkpoint with its reopened copy before continuing.

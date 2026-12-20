@@ -8,6 +8,7 @@ mod leash;
 mod orders;
 mod play;
 mod storage;
+mod training;
 
 use super::*;
 use crt_core::Posture;

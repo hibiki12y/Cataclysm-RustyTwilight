@@ -88,7 +88,12 @@ impl ContainedCat {
     ) -> Result<Actor<'a>> {
         let def = data.monster_definition(CAT).context("missing BN cat")?;
         ensure!(
-            (1..=def.hp).contains(&self.hp) && def.attack_cost > 0,
+            (1..=def
+                .pet_training
+                .as_ref()
+                .map_or(def.hp, |p| p.max_hp(def.hp, self.state.training_level)))
+                .contains(&self.hp)
+                && def.attack_cost > 0,
             "invalid contained BN health"
         );
         let mut actor = Actor::revived(0, at, def);

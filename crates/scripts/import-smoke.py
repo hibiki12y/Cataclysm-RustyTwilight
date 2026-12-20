@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_train": ("_6+x_6+", "._6+", ["--seed", "42"]),
+    "pet_lesson": ("_6+", "._6+", ["--seed", "42"]),
+    "pet_bonded": ("_6+", "._6+", ["--seed", "42"]),
     "pet_play": ("_6yx_6y", "._6y", ["--seed", "42"]),
     "pet_playing": ("_6y", "._6y", ["--seed", "42"]),
     "pet_paused": ("_6y", "._6y", ["--seed", "42"]),
@@ -1312,6 +1315,43 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_train", "pet_lesson", "pet_bonded"}:
+        preview = initial["mobility"]["training_preview"]
+        result = continued["mobility"]["training_preview"]
+        pet = continued["monsters"][0]
+        bonded = name == "pet_bonded"
+        left = 359000 if name == "pet_train" else 100
+        if not (
+            initial["mobility"]["train"]
+            and preview["can_train"]
+            and preview["well_fed"]
+            and preview["bonded"] == bonded
+            and preview["paused"] == (name != "pet_bonded")
+            and preview["skill"] == "survival"
+            and preview["min_skill"] == 3
+            and preview["skill_level"] == (5 if bonded else 10)
+            and preview["level"] == (2 if bonded else 0)
+            and preview["max_hp"] == (43 if bonded else 30)
+            and preview["remaining_moves"] == left
+            and preview["waiting_seconds"] == left // 100
+            and initial["elapsed_moves"] == (1000 if name == "pet_train" else 0)
+            and preview["elapsed_moves"] == left
+            # Minute-by-minute speed changes can extend a full lesson.
+            and (
+                continued["elapsed_moves"] >= 360000
+                if name == "pet_train"
+                else continued["elapsed_moves"] == 100
+            )
+            and result["remaining_moves"] is None
+            and result["waiting_seconds"] == 0
+            and not result["well_fed"]
+            and not result["can_train"]
+            and result["level"] == pet["training_level"] == (3 if bonded else 1)
+            and result["max_hp"] == pet["max_hp"] == (51 if bonded else 36)
+            and pet["hp"] == 30
+            and pet["pet_bond"]["bond_level"] == (10 if bonded else 1)
+        ):
+            raise RuntimeError(f"{name} lost training progress, health or ownership")
     if name in {"pet_play", "pet_playing", "pet_paused"}:
         play = initial["mobility"]["play_preview"]
         after = continued["mobility"]["play_preview"]

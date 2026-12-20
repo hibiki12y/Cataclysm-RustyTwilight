@@ -33,18 +33,22 @@ impl<'a> Monster<'a> {
         let Some(def) = self.definition else {
             return false;
         };
-        let fed = native
-            .well_fed
-            .is_some_and(|n| at < u64::from(n) * u64::from(MOVES_PER_TURN));
+        let fed = if self.timers.pet_training.is_some() {
+            self.well_fed_until() > at
+        } else {
+            native
+                .well_fed
+                .is_some_and(|n| at < u64::from(n) * u64::from(MOVES_PER_TURN))
+        };
         let forms = clock.grow(data, def, &mut state, at, origin, fed);
         if forms.is_empty() && Some(state) == native.evolution {
             return false;
         }
         for form in forms {
-            let fraction = f64::from(self.hp) / f64::from(self.stats.hp);
+            let fraction = f64::from(self.hp) / f64::from(self.max_hp());
             let timers = self.timers.clone();
             self.transform(form);
-            self.hp = (fraction * f64::from(form.hp)) as u16;
+            self.hp = (fraction * f64::from(self.max_hp())) as u16;
             self.timers.stunned_until = timers.stunned_until;
             self.timers.down_until = timers.down_until;
             self.timers.webbed = timers.webbed;

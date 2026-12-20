@@ -19,6 +19,8 @@ pub(in crate::world) struct PlayRules {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct NativePlay {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) training: bool,
     pub(in crate::world) at: Point,
     pub(in crate::world) total: u32,
     pub(in crate::world) remaining: u32,
@@ -31,7 +33,11 @@ fn valid_work(total: u32, remaining: u32) -> bool {
 
 impl NativePlay {
     pub(in crate::world) fn valid(self) -> bool {
-        valid_work(self.total, self.remaining)
+        if self.training {
+            self.total == super::training::WORK && (1..=self.total).contains(&self.remaining)
+        } else {
+            valid_work(self.total, self.remaining)
+        }
     }
 }
 
@@ -39,10 +45,12 @@ impl NativePlay {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct PlayTask {
-    total: u32,
-    remaining: u32,
-    paused: bool,
-    waiting_until: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) training: bool,
+    pub(super) total: u32,
+    pub(super) remaining: u32,
+    pub(super) paused: bool,
+    pub(super) waiting_until: u64,
 }
 
 impl PlayTask {
@@ -53,7 +61,11 @@ impl PlayTask {
         current: Option<Self>,
         now: u64,
     ) -> bool {
-        current == original || now > 0 && current.map_or(true, |p| p.paused || p == Self::default())
+        current == original
+            || now > 0
+                && current.map_or(true, |p| {
+                    p.paused || p == Self::default() || p.training && p.total == 0
+                })
     }
 }
 
@@ -81,12 +93,12 @@ pub struct PetPlayReport {
 
 impl Monster<'_> {
     fn plays(&self) -> bool {
-        self.leash_pet() && self.definition.is_some_and(|d| d.flags.contains("CANPLAY"))
+        self.leash_pet() && self.has_monster_flag("CANPLAY")
     }
-    fn original_wait(&self) -> u64 {
+    pub(super) fn original_wait(&self) -> u64 {
         u64::from(self.native.as_ref().and_then(|m| m.ai_waiting).unwrap_or(0)) * SECOND
     }
-    fn wait_until(&self) -> u64 {
+    pub(super) fn wait_until(&self) -> u64 {
         self.timers
             .pet_play
             .map_or_else(|| self.original_wait(), |p| p.waiting_until)
@@ -95,7 +107,9 @@ impl Monster<'_> {
         now < self.wait_until()
     }
     fn play_task(&self) -> Option<PlayTask> {
-        self.timers.pet_play.filter(|p| p.remaining != 0)
+        self.timers
+            .pet_play
+            .filter(|p| !p.training && p.remaining != 0)
     }
 }
 
@@ -118,13 +132,14 @@ impl World<'_> {
         {
             hash.record(&def.id)?;
         }
-        if let Some(a) = self.native_pet_activity {
+        if let Some(a) = self.native_pet_activity.filter(|a| !a.training) {
             let m = self
                 .zombies
                 .iter_mut()
                 .find(|m| m.position == a.at && m.plays())
                 .context("missing pet play partner")?;
             m.timers.pet_play = Some(PlayTask {
+                training: false,
                 total: a.total,
                 remaining: a.remaining,
                 paused: a.paused,
@@ -195,9 +210,7 @@ impl World<'_> {
         ensure!(turns > 0, "empty pet play interval");
         let index = self.play_target(dir).context("no playable pet")?;
         let actor = &self.zombies[index];
-        let slot = actor.spawn_index;
-        let at = actor.position;
-        let mut rate = self.pet_activity_rate();
+        let rate = self.pet_activity_rate();
         let mut task = actor.play_task().unwrap_or_default();
         if task.paused || task.remaining == 0 {
             // BN draws the prospective duration even when assignment
@@ -216,15 +229,50 @@ impl World<'_> {
                 .saturating_add(wait);
             self.on_pet_bonding(index);
         }
-        self.zombies[index].timers.pet_play = Some(task);
-        self.reset_aim();
-        let start = self.elapsed_moves;
         let moves = task.remaining;
+        let start = self.elapsed_moves;
+        let finished = self.advance_pet_task(index, &mut task, turns)?;
+        let training = self.training.as_mut().expect("enabled");
+        if finished {
+            let bonus = 3 + self.pet_play.as_mut().expect("enabled").rolls.below(8) as u16;
+            training.finish_pet_play(bonus);
+        }
+        Ok(PetPlayReport {
+            moves,
+            elapsed_moves: (self.elapsed_moves - start) as u32,
+            finished,
+            morale_bonus: training.pet_play_morale(),
+            remaining_moves: task.remaining,
+        })
+    }
+
+    /// Both BN pet activities share an actor reference, a speed clock and
+    /// an ai_waiting effect. Only a completed activity clears that effect.
+    pub(super) fn advance_pet_task(
+        &mut self,
+        index: usize,
+        task: &mut PlayTask,
+        turns: u32,
+    ) -> Result<bool> {
+        let actor = &self.zombies[index];
+        let slot = actor.spawn_index;
+        let at = actor.position;
+        let mut rate = self.pet_activity_rate();
+        let training = task.training;
+        let accepts = |m: &Monster<'_>| {
+            if training {
+                m.has_training_profile()
+            } else {
+                m.plays()
+            }
+        };
+        self.zombies[index].timers.pet_play = Some(*task);
+        self.reset_aim();
         let mut budget = turns;
         let partner = |w: &World<'_>| {
             w.zombies
                 .iter()
-                .position(|m| m.spawn_index == slot && m.position == at && m.plays())
+                .position(|m| m.spawn_index == slot && m.position == at && accepts(m))
         };
         while task.remaining != 0 && budget > 0 {
             // Activity speed is recalculated at each calendar minute.
@@ -248,38 +296,45 @@ impl World<'_> {
             rate = self.pet_activity_rate();
         }
         let finished = task.remaining == 0;
+        let enough_skill = !task.training
+            || self
+                .zombies
+                .iter()
+                .find(|m| m.spawn_index == slot)
+                .and_then(|m| m.definition?.pet_training.as_ref())
+                .is_some_and(|p| u16::from(self.skill(&p.skill)) >= p.min_skill);
         // The animal may have left the original square during the
         // interrupted turn. Preserve progress on its stable spawn slot.
         if let Some(actor) = self
             .zombies
             .iter_mut()
-            .find(|m| m.spawn_index == slot && m.plays())
+            .find(|m| m.spawn_index == slot && accepts(m))
         {
             actor.timers.pet_play = if finished {
-                (actor.original_wait() > self.elapsed_moves).then_some(PlayTask::default())
+                if task.training && !enough_skill {
+                    Some(PlayTask {
+                        training: true,
+                        waiting_until: task.waiting_until,
+                        ..Default::default()
+                    })
+                } else {
+                    (actor.original_wait() > self.elapsed_moves).then_some(PlayTask::default())
+                }
             } else {
                 task.paused = true;
-                Some(task)
+                Some(*task)
             };
         }
-        let training = self.training.as_mut().expect("enabled");
-        if finished {
-            let bonus = 3 + self.pet_play.as_mut().expect("enabled").rolls.below(8) as u16;
-            training.finish_pet_play(bonus);
-        }
-        Ok(PetPlayReport {
-            moves,
-            elapsed_moves: (self.elapsed_moves - start) as u32,
-            finished,
-            morale_bonus: training.pet_play_morale(),
-            remaining_moves: task.remaining,
-        })
+        Ok(finished)
     }
 
     pub(in crate::world) fn validate_pet_play(&self, m: &Monster<'_>) -> Result<()> {
         let Some(p) = m.timers.pet_play else {
             return Ok(());
         };
+        if p.training {
+            return self.validate_train_task(m, p);
+        }
         // Each assignment can add at most MAX turns of waiting, even
         // at the minimum rate of one move per turn. A second assignment
         // requires a previous turn or an interruption on a partial turn.
@@ -290,7 +345,7 @@ impl World<'_> {
             .saturating_add(assignments.saturating_mul(u64::from(MAX) * SECOND));
         ensure!(
             self.native_pet_play_enabled()
-                && m.plays()
+                && (m.plays() || p == PlayTask::default() && m.has_training_profile())
                 && (p == PlayTask::default() && m.original_wait() > 0 && self.elapsed_moves > 0
                     || valid_work(p.total, p.remaining) && p.waiting_until <= limit),
             "invalid saved pet play session"

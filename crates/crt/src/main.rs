@@ -1878,6 +1878,10 @@ fn main() -> Result<()> {
                             .direction
                             .filter(|_| world.native_pet_orders_enabled())
                         {
+                            if world.native_pet_training_enabled() {
+                                state["mobility"]["training_preview"] =
+                                    serde_json::to_value(world.pet_training_preview(dir))?;
+                            }
                             if world.native_pet_play_enabled() {
                                 state["mobility"]["play_preview"] =
                                     serde_json::to_value(world.pet_play_preview(dir))?;
@@ -2918,6 +2922,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
+                }
+                if world.native_pet_training_enabled() && m.training_level() > 0 && world.can_see(m.position) {
+                    actor["training_level"] = m.training_level().into();
+                    actor["max_hp"] = m.max_hp().into();
                 }
                 if let Some(bond) = world.pet_bond(m) {
                     actor["pet_bond"] = json!(bond);

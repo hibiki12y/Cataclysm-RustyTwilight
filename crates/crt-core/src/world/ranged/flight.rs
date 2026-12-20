@@ -41,8 +41,8 @@ struct Contact {
 
 /// Creature::deal_projectile_attack adds a partial dodge to the normalized
 /// miss distance. Fast projectiles ignore adjustments below one percent.
-fn partial_dodge(dodge: u16, speed: u16, rolls: &mut Random) -> f64 {
-    if dodge == 0 {
+fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random) -> f64 {
+    if dodge == 0. {
         return 0.0;
     }
     let difficulty: u64 = (0..10)
@@ -142,7 +142,9 @@ impl World<'_> {
                 if offset < size {
                     let dodge = self
                         .monster_definition(self.zombies[index].kind)
-                        .map_or(0, |def| def.combat.dodge);
+                        .map_or(0., |def| {
+                            self.zombies[index].trained_dodge(def.combat.dodge)
+                        });
                     offset += size * partial_dodge(dodge, speed, rolls);
                     result = if offset >= size {
                         HitResult::Dodge

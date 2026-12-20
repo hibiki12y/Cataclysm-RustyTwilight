@@ -52,11 +52,14 @@ impl Nearby {
                 .is_some_and(|pet| pet.rider);
             world.spawn_native_monster(*pos, id, ridden)?;
             let actor = world.zombies.last_mut().context("missing BN monster")?;
-            ensure!(*hp <= actor.hp, "invalid BN monster health");
-            actor.hp = *hp;
             if let Some(state) = self.actors.states.get(i) {
                 state.apply(actor, world.map.catalog())?;
             }
+            ensure!(
+                (1..=actor.max_hp()).contains(hp),
+                "invalid BN monster health"
+            );
+            actor.hp = *hp;
         }
         // Corrupt cargo must fail at import time, not make a creature
         // impossible to kill when the first actual drop is attempted.

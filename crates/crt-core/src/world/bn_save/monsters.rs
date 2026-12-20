@@ -1,6 +1,7 @@
 //! BN keeps the live monster list in the avatar file. Keep initial values
 //! separate from changing attack clocks so they also identify the source
 //! creature after it leaves the imported floor.
+mod flags;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -18,6 +19,9 @@ struct RawAttack {
 #[serde(default)]
 pub(super) struct RawMonster {
     pub(super) unique_name: String,
+    training_level: u16,
+    #[serde(deserialize_with = "flags::read")]
+    monster_flags: BTreeSet<String>,
     pet_bond_level: u8,
     #[serde(deserialize_with = "crate::present")]
     bonded_character_id: Option<i32>,
@@ -145,6 +149,10 @@ pub(in crate::world) struct NativeMonster {
     /// occupies the slot but cannot supply protection or drop any gear.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) has_armor: bool,
+    #[serde(default, skip_serializing_if = "untrained")]
+    pub(in crate::world) training_level: u16,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::world) monster_flags: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "no_bond")]
     pub(in crate::world) pet_bond_level: u8,
     #[serde(
@@ -184,6 +192,10 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     unweighed_attachments: Option<u8>,
+}
+
+fn untrained(level: &u16) -> bool {
+    *level == 0
 }
 
 fn no_bond(level: &u8) -> bool {
@@ -263,6 +275,8 @@ impl RawMonster {
             storage_index,
             has_bag: false,
             has_armor: false,
+            training_level: self.training_level,
+            monster_flags: self.monster_flags,
             pet_bond_level: self.pet_bond_level,
             bonded_character_id: self.bonded_character_id.filter(|&id| id != -1),
             pet_bonding: None,
@@ -521,6 +535,17 @@ impl NativeMonster {
 
     /// BN keeps the bond when the creature changes species. An owner
     /// is assigned only at the maximum level and need not be the avatar.
+    pub(super) fn valid_training(&self, enabled: bool) -> bool {
+        if !enabled {
+            return self.training_level == 0 && self.monster_flags.is_empty();
+        }
+        self.monster_flags.len() <= 1024
+            && self
+                .monster_flags
+                .iter()
+                .all(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+    }
+
     pub(super) fn valid_bond(&self, enabled: bool) -> bool {
         if !enabled {
             return self.pet_bond_level == 0
@@ -678,6 +703,14 @@ impl NativeMonster {
 
     pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
         let def = actor.definition.context("missing BN monster definition")?;
+        ensure!(
+            self.training_level == 0
+                || def
+                    .pet_training
+                    .as_ref()
+                    .is_some_and(|p| self.training_level <= p.max_level),
+            "invalid BN pet training level"
+        );
         ensure!(
             self.pet.is_none() || def.animal_mount(),
             "invalid BN animal mount"

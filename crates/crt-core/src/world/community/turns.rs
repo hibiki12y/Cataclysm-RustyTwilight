@@ -238,7 +238,7 @@ impl World<'_> {
                 self.npc_mut(id).moves -= MOVES_PER_TURN;
                 let damage = strength.saturating_add(2);
                 #[cfg(feature = "lua")]
-                let maximum = self.zombies[index].stats.hp;
+                let maximum = self.zombies[index].max_hp();
                 if self.zombies[index].hp > damage {
                     self.zombies[index].hp -= damage;
                 } else if self.kill_monster(index) {

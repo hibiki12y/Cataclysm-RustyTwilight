@@ -116,7 +116,7 @@ impl World<'_> {
 
     // A native level-ten companion retains its owner. Only reaching the
     // maximum during this campaign assigns the current character's id.
-    fn bond_state(&self, m: &Monster<'_>) -> PetBond {
+    pub(super) fn bond_state(&self, m: &Monster<'_>) -> PetBond {
         let bond = m.bond();
         let owner = if m.timers.pet_bond.is_some() && bond.level == MAX_BOND {
             self.native_avatar_id
@@ -144,20 +144,21 @@ impl World<'_> {
     /// A repeated interaction while the effect lasts has a one-in-three
     /// chance to add a level. BN extends the old deadline on success.
     pub(super) fn on_pet_bonding(&mut self, index: usize) {
+        self.on_pet_bonding_at(index, self.elapsed_moves);
+    }
+
+    pub(super) fn on_pet_bonding_at(&mut self, index: usize, at: u64) {
         let Some(rules) = self.pet_feeding.as_mut() else {
             return;
         };
         let m = &mut self.zombies[index];
         let bond = m.bond();
-        if bond.until > self.elapsed_moves && rules.rolls.below(3) != 0 || bond.level >= MAX_BOND {
+        if bond.until > at && rules.rolls.below(3) != 0 || bond.level >= MAX_BOND {
             return;
         }
         m.timers.pet_bond = Some(BondChange {
             level: bond.level + 1,
-            until: bond
-                .until
-                .max(self.elapsed_moves)
-                .saturating_add(BOND_DURATION),
+            until: bond.until.max(at).saturating_add(BOND_DURATION),
         });
     }
 

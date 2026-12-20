@@ -112,11 +112,12 @@ fn distance(a: Point, b: Point) -> u16 {
 
 impl<'a> Monster<'a> {
     fn transform(&mut self, def: &'a MonsterDefinition) {
+        let old_max = self.max_hp();
         self.kind = ZombieKind::Dynamic(&def.id);
         self.definition = Some(def);
-        self.hp =
-            (u32::from(self.hp) * u32::from(def.hp)).div_ceil(u32::from(self.stats.hp)) as u16;
         self.stats = def.stats();
+        self.hp =
+            (u32::from(self.hp) * u32::from(self.max_hp())).div_ceil(u32::from(old_max)) as u16;
         if let Some(native) = &mut self.native {
             std::sync::Arc::make_mut(native).transform();
         }
@@ -127,10 +128,14 @@ impl<'a> Monster<'a> {
         let bag = self.timers.bag.take();
         let armor = self.timers.pet_armor;
         let bond = self.timers.pet_bond;
-        let play = self
-            .timers
-            .pet_play
-            .filter(|_| def.flags.contains("CANPLAY"));
+        let training = self.timers.pet_training;
+        let play = self.timers.pet_play.filter(|p| {
+            if p.training {
+                def.pet_training.is_some()
+            } else {
+                def.flags.contains("CANPLAY")
+            }
+        });
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
         self.timers.care = care;
@@ -139,6 +144,7 @@ impl<'a> Monster<'a> {
         self.timers.bag = bag;
         self.timers.pet_armor = armor;
         self.timers.pet_bond = bond;
+        self.timers.pet_training = training;
         self.timers.pet_play = play;
         self.last_seen = None;
         self.credit = 0;

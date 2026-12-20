@@ -728,6 +728,7 @@ impl Language {
                 tabs
             }
             Mode::Mobility if game.mobility.play => self.play_commands(game),
+            Mode::Mobility if game.mobility.train => self.training_commands(game),
             Mode::Mobility if game.mobility.feed.is_some() => self.feed_commands(game),
             Mode::Mobility if game.mobility.armor.is_some() => self.armor_commands(game),
             Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),

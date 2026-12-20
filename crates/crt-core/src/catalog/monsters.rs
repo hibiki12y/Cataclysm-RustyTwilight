@@ -43,6 +43,99 @@ impl PetFood {
     }
 }
 
+/// Store the exact BN float bits for equality and campaign fingerprints.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct TrainingMultiplier(u32);
+
+impl TrainingMultiplier {
+    fn read(row: &Value, key: &str, default: f32) -> Result<Self> {
+        let value = match row.get(key) {
+            Some(n) => n.as_f64().with_context(|| format!("invalid {key}"))? as f32,
+            None => default,
+        };
+        ensure!(value.is_finite() && value > 0., "invalid {key}");
+        Ok(Self(value.to_bits()))
+    }
+
+    /// BN promotes the single-precision multiplier to double for std::pow.
+    fn scale(self, base: f64, level: u16) -> f64 {
+        base * f64::from(f32::from_bits(self.0)).powf(f64::from(level))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct PetTraining {
+    pub(crate) skill: String,
+    pub(crate) min_skill: u16,
+    pub(crate) max_level: u16,
+    hp: TrainingMultiplier,
+    melee: TrainingMultiplier,
+    dodge: TrainingMultiplier,
+    /// A flag stays unlocked from its earliest listed level onward.
+    level_flags: BTreeMap<String, u16>,
+}
+
+impl PetTraining {
+    fn read(row: &Value) -> Result<Self> {
+        fn level(row: &Value, key: &str, default: u16) -> Result<u16> {
+            row.get(key).map_or(Ok(default), |n| {
+                serde_json::from_value(n.clone()).with_context(|| format!("invalid {key}"))
+            })
+        }
+
+        ensure!(row.is_object(), "invalid monster pet_training");
+        let mut level_flags = BTreeMap::new();
+        if let Some(entries) = row.get("level_flags") {
+            for entry in entries.as_array().context("invalid training level_flags")? {
+                let threshold = level(entry, "level", 0)?;
+                for flag in entry["flags"]
+                    .as_array()
+                    .context("invalid training flags")?
+                {
+                    let flag = identifier(flag)?.to_owned();
+                    let first = level_flags.entry(flag).or_insert(threshold);
+                    *first = (*first).min(threshold);
+                }
+            }
+        }
+        Ok(Self {
+            skill: row
+                .get("skill")
+                .map(identifier)
+                .transpose()?
+                .unwrap_or("survival")
+                .to_owned(),
+            min_skill: level(row, "min_skill", 3)?,
+            max_level: level(row, "max_level", 3)?,
+            hp: TrainingMultiplier::read(row, "hp_mult", 1.2)?,
+            melee: TrainingMultiplier::read(row, "melee_mult", 1.15)?,
+            dodge: TrainingMultiplier::read(row, "dodge_mult", 1.15)?,
+            level_flags,
+        })
+    }
+
+    /// BN caps levels when training finishes. Stat queries use the saved level.
+    pub(crate) fn max_hp(&self, base: u16, level: u16) -> u16 {
+        self.hp.scale(f64::from(base), level) as u16
+    }
+
+    pub(crate) fn melee(&self, base: f32, level: u16) -> f32 {
+        self.melee.scale(f64::from(base), level) as f32
+    }
+
+    pub(crate) fn dodge(&self, base: f32, level: u16) -> f32 {
+        self.dodge.scale(f64::from(base), level) as f32
+    }
+
+    pub(crate) fn has_flag(&self, level: u16, flag: &str) -> bool {
+        level > 0
+            && self
+                .level_flags
+                .get(flag)
+                .is_some_and(|&first| first <= level)
+    }
+}
+
 /// Resolved spawn-time fields. Noncombatants can be immobile or lack a melee attack.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MonsterDefinition {
@@ -71,6 +164,8 @@ pub struct MonsterDefinition {
     pub(crate) mount_ratio_millionths: u32,
     #[serde(skip)]
     pub(crate) petfood: PetFood,
+    #[serde(skip)]
+    pub(crate) pet_training: Option<PetTraining>,
     #[serde(skip)]
     pub tactics: super::Tactics,
     #[cfg(feature = "lua")]
@@ -131,6 +226,7 @@ impl MonsterDefinition {
             volume_ml: 0,
             mount_ratio_millionths: 300_000,
             petfood: PetFood::default(),
+            pet_training: None,
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
@@ -207,6 +303,10 @@ impl MonsterDefinition {
         }
         number(record, "diff", &mut self.difficulty_base)?;
         self.petfood.apply(record)?;
+        // BN inherits an omitted profile but a new object starts from mtype defaults.
+        if let Some(profile) = record.get("pet_training") {
+            self.pet_training = Some(PetTraining::read(profile)?);
+        }
         self.tactics.apply(record)?;
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);
@@ -589,5 +689,109 @@ impl super::Catalog {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pet_training_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Resolve a forward reference and a partial template to check that only
+    /// an explicit pet_training object resets the inherited training rules.
+    #[test]
+    fn copy_from_inherits_or_replaces_the_entire_profile() -> Result<()> {
+        let mut sources = Sources::default();
+        for (index, row) in [
+            json!({"id":"inherited","copy-from":"animal","hp":30}),
+            json!({"abstract":"animal","pet_training":{
+                "skill":"melee","min_skill":4,"max_level":5,"hp_mult":1.5,
+                "level_flags":[{"level":1,"flags":["COMBAT_MOUNT"]}]
+            }}),
+            json!({"id":"replacement","copy-from":"inherited","pet_training":{"max_level":2}}),
+            json!({"id":"ordinary","hp":30}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sources.add(&row.to_string(), Path::new("training.json"), index)?;
+        }
+        let defs = sources.resolve(&Factions::default())?.definitions;
+        let child = defs["inherited"].pet_training.as_ref().unwrap();
+        assert_eq!(child.skill, "melee");
+        assert_eq!((child.min_skill, child.max_level), (4, 5));
+        assert_eq!(child.max_hp(30, 1), 45);
+        assert!(child.has_flag(1, "COMBAT_MOUNT"));
+        let replacement = defs["replacement"].pet_training.as_ref().unwrap();
+        assert_eq!(replacement.skill, "survival");
+        assert_eq!((replacement.min_skill, replacement.max_level), (3, 2));
+        assert_eq!(replacement.max_hp(30, 1), 36);
+        assert!(!replacement.has_flag(2, "COMBAT_MOUNT"));
+        assert!(defs["ordinary"].pet_training.is_none());
+        assert!(serde_json::to_value(&defs["inherited"])?
+            .get("pet_training")
+            .is_none());
+        Ok(())
+    }
+
+    /// Check BN dog defaults, fractional combat stats and the moose's
+    /// 1.3f multiplier, which truncates below 156 HP after double promotion.
+    #[test]
+    fn stats_scale_once_from_base_at_the_saved_level() -> Result<()> {
+        let dog = PetTraining::read(&json!({}))?;
+        assert_eq!(dog.max_level, 3);
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|l| dog.max_hp(30, l)),
+            [30, 36, 43, 51, 62]
+        );
+        assert!((dog.melee(6., 3) - 9.12525).abs() < 0.00001);
+        assert!((dog.dodge(3., 3) - 4.562625).abs() < 0.00001);
+        let moose = PetTraining::read(&json!({
+            "hp_mult":1.3,"melee_mult":1.2,"dodge_mult":1.05,"max_level":4
+        }))?;
+        assert_eq!(
+            [1, 2, 3, 4].map(|l| moose.max_hp(120, l)),
+            [155, 202, 263, 342]
+        );
+        assert!((moose.melee(6., 1) - 7.2).abs() < 0.00001);
+        assert!((moose.dodge(1., 2) - 1.1025).abs() < 0.00001);
+        Ok(())
+    }
+
+    /// Unsorted and repeated grants must unlock at the earliest level and
+    /// remain available when later training grants a different flag.
+    #[test]
+    fn flags_accumulate_only_after_training() -> Result<()> {
+        let profile = PetTraining::read(&json!({"level_flags":[
+            {"level":3,"flags":["COMBAT_MOUNT","CANPLAY"]},
+            {"level":1,"flags":["COMBAT_MOUNT"]},
+            {"flags":["HEARS"]}
+        ]}))?;
+        assert!(!profile.has_flag(0, "HEARS"));
+        assert!(profile.has_flag(1, "HEARS"));
+        assert!(profile.has_flag(1, "COMBAT_MOUNT"));
+        assert!(!profile.has_flag(2, "CANPLAY"));
+        assert!(profile.has_flag(3, "CANPLAY"));
+        assert!(profile.has_flag(3, "COMBAT_MOUNT"));
+        Ok(())
+    }
+
+    /// Invalid profile numbers or flag lists must fail at catalog load
+    /// before an unusable training rule can enter a campaign.
+    #[test]
+    fn malformed_profile_is_rejected() {
+        for row in [
+            json!(null),
+            json!({"skill":""}),
+            json!({"min_skill":-1}),
+            json!({"max_level":65536}),
+            json!({"hp_mult":1e100}),
+            json!({"melee_mult":0}),
+            json!({"dodge_mult":-1}),
+            json!({"level_flags":[{"level":1,"flags":"COMBAT_MOUNT"}]}),
+            json!({"level_flags":[{"level":2,"flags":[""]}]}),
+        ] {
+            assert!(PetTraining::read(&row).is_err(), "{row}");
+        }
     }
 }

@@ -67,7 +67,7 @@ fn chance(m: &Monster<'_>, hp: u16) -> u8 {
     }
     // monster::hp_percentage uses integer division. one_in(0) and
     // one_in(1) both succeed without consulting the random stream.
-    (u32::from(hp) * 10 / u32::from(m.stats.hp)).max(1) as u8
+    (u32::from(hp) * 10 / u32::from(m.max_hp())).max(1) as u8
 }
 
 /// A failed attempt advances the clock. A successful recapture without

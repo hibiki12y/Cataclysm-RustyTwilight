@@ -150,7 +150,7 @@ impl<'a> World<'a> {
             ensure!(
                 m.kind.id() == "mon_cat"
                     && m.definition.is_some_and(|d| d.id == "mon_cat")
-                    && (1..=m.stats.hp).contains(&m.hp)
+                    && (1..=m.max_hp()).contains(&m.hp)
                     && m.summon.is_none()
                     && m.mission_pet.is_none()
                     && m.spell_effects.is_empty()

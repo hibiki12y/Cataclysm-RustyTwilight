@@ -61,12 +61,18 @@ impl Monster<'_> {
     }
 
     pub(in crate::world) fn accept_food(&mut self, now: u64) {
+        if let Some(training) = &mut self.timers.pet_training {
+            training.consumed_meal = false;
+        }
         self.timers.care.get_or_insert_with(Care::default).fed_until = now.saturating_add(DAY);
         self.last_seen = None;
         self.timers.release_grip();
     }
 
     pub(in crate::world) fn well_fed_until(&self) -> u64 {
+        if self.timers.pet_training.is_some_and(|t| t.consumed_meal) {
+            return 0;
+        }
         let native = self
             .native
             .as_ref()

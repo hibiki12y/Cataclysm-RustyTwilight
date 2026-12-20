@@ -32,6 +32,8 @@ pub struct MobilityMenu {
     pub feed: Option<feed::PetFeedMenu>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub play: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub train: bool,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -42,14 +44,24 @@ impl MobilityMenu {
     }
 
     pub(crate) fn submenu(&self) -> bool {
-        self.play || self.choosing_item_or_name()
+        self.play || self.train || self.choosing_item_or_name()
     }
 
     pub(crate) fn play_preview(&self, world: &crt_core::World) -> Option<crt_core::PetPlayPreview> {
-        if self.choosing_item_or_name() {
+        if self.train || self.choosing_item_or_name() {
             return None;
         }
         world.pet_play_preview(self.direction?)
+    }
+
+    pub(crate) fn training_preview(
+        &self,
+        world: &crt_core::World,
+    ) -> Option<crt_core::PetTrainingPreview> {
+        if self.play || self.choosing_item_or_name() {
+            return None;
+        }
+        world.pet_training_preview(self.direction?)
     }
 
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
@@ -61,6 +73,7 @@ impl MobilityMenu {
             && game.world.boarded_vehicle().is_none()
             && self.valid_edit(&game.world)
             && (!self.play || self.play_preview(&game.world).is_some())
+            && (!self.train || self.training_preview(&game.world).is_some())
             && (self.feed.is_none() || self.feed_choices(&game.world).is_some())
             && (self.armor.is_none() || self.armor_choices(&game.world).is_some())
             && (self.bag.is_none() || self.bag_choices(&game.world).is_some())
@@ -117,17 +130,30 @@ impl Session<'_> {
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());
         }
-        let key = if self.mobility.play {
+        let key = if self.mobility.play || self.mobility.train {
             if matches!(key, 'n' | '_' | '\u{1b}') {
                 self.mobility.play = false;
+                self.mobility.train = false;
                 return Ok(());
             }
-            ensure!(matches!(key, '.' | 'x' | 'y'), "confirm or cancel pet play");
+            ensure!(
+                matches!(key, '.' | 'x' | 'y'),
+                "confirm or cancel the activity"
+            );
             if key == 'y' {
                 '.'
             } else {
                 key
             }
+        } else if key == '+' && !self.mobility.submenu() {
+            ensure!(
+                self.mobility
+                    .training_preview(&self.mission.world)
+                    .is_some(),
+                "select a pet with a training profile first"
+            );
+            self.mobility.train = true;
+            return Ok(());
         } else if key == 'y' && !self.mobility.submenu() {
             ensure!(
                 self.mobility.play_preview(&self.mission.world).is_some(),
@@ -215,7 +241,16 @@ impl Session<'_> {
                         };
                         report.map(|report| feedback = Some(super::Notice::PetPlay(report)))
                     }
-                    'x' => bail!("open the pet play panel first"),
+                    '.' | 'x' if self.mobility.train => {
+                        action.push('+');
+                        let report = if key == 'x' {
+                            world.train_pet_for(dir, 10)
+                        } else {
+                            world.train_pet(dir)
+                        };
+                        report.map(|report| feedback = Some(super::Notice::PetTraining(report)))
+                    }
+                    'x' => bail!("open a pet activity first"),
                     '.' | 'n' if self.mobility.feed.is_some() => self
                         .mobility
                         .use_food(world, &mut action, key == '.')

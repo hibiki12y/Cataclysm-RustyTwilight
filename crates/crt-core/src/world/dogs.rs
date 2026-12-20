@@ -16,10 +16,13 @@ mod play;
 pub(super) use play::{NativePlay, PlayRules, PlayTask};
 pub use play::{PetPlayPreview, PetPlayReport};
 mod stairs;
+mod training;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
 pub use leash::{LeashAction, LeashState};
+pub use training::{PetTrainingPreview, PetTrainingReport};
+pub(super) use training::{TrainingChange, TrainingRules};
 
 impl Monster<'_> {
     fn friendly_animal(&self) -> bool {

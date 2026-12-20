@@ -42,11 +42,14 @@ fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'stati
     let (data, maps) = populated_catalog();
     // Older BN worlds predate the corresponding equipment markers.
     let save = if save.has_world()
-        && start.campaign_rules < crate::mission::CampaignRules::NativePetPlay
+        && start.campaign_rules < crate::mission::CampaignRules::NativePetTraining
     {
         let mut source = serde_json::to_value(save).unwrap();
         let fields = source.as_object_mut().unwrap();
-        fields.remove("native_pet_play").unwrap();
+        fields.remove("native_pet_training").unwrap();
+        if start.campaign_rules < crate::mission::CampaignRules::NativePetPlay {
+            fields.remove("native_pet_play").unwrap();
+        }
         if start.campaign_rules < crate::mission::CampaignRules::NativePetFeeding {
             fields.remove("native_pet_feeding").unwrap();
         }

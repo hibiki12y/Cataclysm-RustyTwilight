@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.190.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.191.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2250,6 +2250,21 @@ cargo run --quiet --locked -- --load play-v190.json --replay '._6y'
 
 [원본 활동 가져오기](crt-core/src/world/bn_save/nearby/pet_play.rs)는 진행 중인 활동이나 보류 목록의 첫 번째 활동에서 함께 놀던 동물의 좌표를 찾습니다. 같은 개체를 여러 번 가리키는 재개 기록도 한 건으로 처리합니다. 동물을 찾을 수 없거나 작업량을 해석할 수 없으면 경고를 남기고 활동을 제외합니다. 놀이 시간과 사기 보너스의 난수 순서는 BN과 다를 수 있습니다.
 
+## 반려동물 훈련하기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 동쪽에 있는 시더는 배가 부른 상태입니다. `_6+`를 입력해 훈련 조건을 확인하세요. **X**를 누르면 최대 10초간 훈련하고 멈춥니다. 아래 첫 명령은 그때 훈련 화면을 다시 열고 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/pet_train/test.sav --seed 42 --replay '_6+x_6+' --save train-v191.json
+cargo run --quiet --locked -- --load train-v191.json --replay '._6+'
+```
+
+이어서 **.**이나 **Enter**를 누르면 남은 훈련을 마칩니다. 이 예제에서 시더는 훈련 1레벨에 도달합니다. 현재 체력은 30이고 최대 체력은 36입니다. 원래 월드에서 중단한 훈련은 `demo/pet_lesson`에서, 유대를 맺은 개의 마지막 단계는 `demo/pet_bonded`에서 `_6+.`로 마칠 수 있습니다.
+
+[훈련](crt-core/src/world/dogs/training.rs)을 시작하거나 다시 맡기려면 동물이 배불러야 하고, 훈련 가능한 레벨과 생존자의 기술을 확인해야 합니다. 시더는 생존술 3 이상이 필요합니다. 기본 작업량은 360,000입니다. 속도가 바뀌면 한 시간보다 더 걸릴 수 있습니다. 기술 조건을 충족한 채 마치면 성공 여부와 관계없이 포만 효과가 사라지고 교감을 시도합니다. 유대를 맺은 당사자가 가르칠 때는 성공 판정에 쓰는 기술 점수가 두 배입니다. BN과 난수 순서는 다를 수 있습니다.
+
+훈련은 최대 체력과 명중·회피에 영향을 줍니다. 개의 최대 체력은 30에서 36, 43, 51로 늘어납니다. 말은 1레벨에 최대 체력이 90에서 108로 늘고 `COMBAT_MOUNT`를 얻습니다. [원본의 개체별 플래그](crt-core/src/world/bn_save/monsters/flags.rs)는 BN 저장 형식 30에 맞춰 숫자 148개를 이름으로 변환합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3328,7 +3343,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.190.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.189.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.191.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.190.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

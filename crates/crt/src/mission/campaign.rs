@@ -203,8 +203,9 @@ pub enum CampaignRules {
     NativePetStairs,
     NativePetArmor,
     NativePetFeeding,
-    #[default]
     NativePetPlay,
+    #[default]
+    NativePetTraining,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

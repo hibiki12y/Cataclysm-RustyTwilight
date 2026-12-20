@@ -161,7 +161,7 @@ impl Actor {
             "invalid monster position"
         );
         ensure!(
-            self.hp > 0 && self.hp <= source.stats.hp,
+            self.hp > 0 && self.hp <= source.max_hp_after_training(self.timers.pet_training),
             "invalid monster health"
         );
         let rule = data.injury_rules();
@@ -354,6 +354,7 @@ impl Area {
             world.validate_pet_orders(&restored)?;
             world.validate_pet_bond(&restored)?;
             world.validate_pet_play(&restored)?;
+            world.validate_pet_training(&restored)?;
             monsters.push(restored);
             previous = Some(actor.slot);
         }

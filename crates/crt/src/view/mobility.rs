@@ -4,6 +4,7 @@ mod armor;
 mod bags;
 mod feed;
 mod play;
+mod training;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
@@ -40,6 +41,9 @@ impl Language {
         actions.extend(meal);
         if let Some(play) = menu.play_preview(world) {
             actions.push(('y', self.play_verb(play.remaining_moves.is_some())));
+        }
+        if let Some(training) = menu.training_preview(world) {
+            actions.push(('+', self.training_verb(training.remaining_moves.is_some())));
         }
         actions
     }
@@ -95,6 +99,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.train {
+            return self.training_panel(session, width);
+        }
         if menu.play {
             return self.play_panel(session, width);
         }
