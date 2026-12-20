@@ -17,12 +17,35 @@ impl Language {
     }
 
     /// BN examines a robot from a saddle or a cockpit too, so every
-    /// mobility command list offers the card the controls accept.
+    /// mobility command list offers the card or payment the controls accept.
     pub(in crate::view) fn card_command(self, s: &Session) -> Option<(char, &'static str)> {
-        s.mobility
-            .direction
-            .and_then(|dir| s.mission.world.robot_card(dir))
-            .map(|_| ('-', self.text("보안 카드", "Security card")))
+        let dir = s.mobility.direction?;
+        let w = &s.mission.world;
+        if w.robot_card(dir).is_some() {
+            Some(('-', self.text("보안 카드", "Security card")))
+        } else {
+            w.bot_payment(dir)
+                .map(|_| ('-', self.text("친선 관계", "Friendship")))
+        }
+    }
+
+    /// BN prints the `pet` duration in whole units.
+    pub(in crate::view) fn friendship_time(self, seconds: u64) -> String {
+        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        match (h, m, s) {
+            (0, 0, s) => format!("{s}{}", self.text("초", " s")),
+            (0, m, 0) => format!("{m}{}", self.text("분", " min")),
+            (0, m, s) => format!(
+                "{m}{} {s}{}",
+                self.text("분", " min"),
+                self.text("초", " s")
+            ),
+            (h, m, _) => format!(
+                "{h}{} {m}{}",
+                self.text("시간", " h"),
+                self.text("분", " min")
+            ),
+        }
     }
 
     pub(in crate::view) fn livestock_commands(self, s: &Session) -> Vec<(char, &'static str)> {
@@ -70,6 +93,19 @@ impl Language {
                 }
                 actions.push(('_', tr("돌아가기", "Back")));
                 return actions;
+            }
+            Some(CompanionChoice::Pay { .. }) => {
+                let cash = s
+                    .mobility
+                    .direction
+                    .and_then(|dir| w.bot_payment(dir))
+                    .is_some_and(|pay| pay.cents > 0);
+                if cash {
+                    actions.push(('.', tr("결제", "Pay")));
+                    actions.push(('\u{8}', tr("지우기", "Erase")));
+                } else {
+                    actions.push(('.', tr("확인", "Check")));
+                }
             }
             Some(CompanionChoice::Card) => {
                 if s.mobility
@@ -225,6 +261,7 @@ impl View {
             CompanionChoice::Shear => tr("털 깎기", "SHEARING"),
             CompanionChoice::Battery { .. } => tr("로봇 배터리", "MECH BATTERY"),
             CompanionChoice::Card => tr("보안 카드", "SECURITY CARD"),
+            CompanionChoice::Pay { .. } => tr("친선 관계", "FRIENDSHIP"),
         };
         let mut lines = vec![
             self.paint(RUST, line(&format!("{title}   {name}"))),
@@ -285,7 +322,62 @@ impl View {
             )));
             return lines;
         }
-        if choice == CompanionChoice::Card {
+        if let CompanionChoice::Pay { minutes } = choice {
+            let pay = direction
+                .and_then(|dir| w.bot_payment(dir))
+                .expect("selected robot");
+            let lang = self.language;
+            lines.push(line(&format!(
+                "{}   {}",
+                tr("현금 카드", "Cash cards"),
+                dollars(pay.cents)
+            )));
+            lines.push(line(&format!(
+                "{}   {}",
+                tr("현재 친선", "Friendship lasts"),
+                pay.pet_seconds.map_or_else(
+                    || tr("없음", "none").to_owned(),
+                    |s| lang.friendship_time(s)
+                )
+            )));
+            if pay.cents == 0 {
+                lines.push(self.paint(
+                    AMBER,
+                    line(tr(
+                        "지금은 친선 관계를 연장할 수 없습니다.",
+                        "You cannot extend the friendship now.",
+                    )),
+                ));
+            } else {
+                let amount = minutes.unwrap_or(pay.max_minutes);
+                lines.push(line(&format!(
+                    "{}   {}{}",
+                    tr("분당 10센트 · 최대", "10 cents/min · max"),
+                    pay.max_minutes,
+                    tr("분", " min")
+                )));
+                lines.push(self.paint(
+                    WATER,
+                    line(&format!(
+                        "{}   {amount}{}   {}",
+                        tr("구매", "Buy"),
+                        tr("분", " min"),
+                        dollars(amount * 10)
+                    )),
+                ));
+                lines.push(line(tr(
+                    "0–9 분 입력   Backspace 지우기",
+                    "0–9 minutes   Backspace erase",
+                )));
+                lines.push(self.paint(
+                    MINT,
+                    line(tr(
+                        ". / Enter 결제   0분은 취소",
+                        ". / Enter pay   0 cancels",
+                    )),
+                ));
+            }
+        } else if choice == CompanionChoice::Card {
             let card = direction
                 .and_then(|dir| w.robot_card(dir))
                 .expect("selected robot");
@@ -644,4 +736,9 @@ impl View {
         )));
         lines
     }
+}
+
+/// Cash-card charges are cents.
+fn dollars(cents: u64) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
 }

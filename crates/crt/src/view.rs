@@ -1529,6 +1529,22 @@ impl View {
                         ),
                     ),
                 },
+                Some(Notice::BotPayment(pay)) if pay.minutes == 0 => self.paint(
+                    AMBER,
+                    tr(
+                        " 지금은 친선 관계를 연장할 수 없습니다.",
+                        " You cannot extend the friendship now.",
+                    ),
+                ),
+                Some(Notice::BotPayment(pay)) => self.paint(
+                    MINT,
+                    format!(
+                        "{}{}{}",
+                        tr(" 친선이 깊어져 ", " Friendship grows: it follows you for "),
+                        self.language.friendship_time(pay.pet_seconds.unwrap_or(0)),
+                        tr(" 동안 따라옵니다.", ".")
+                    ),
+                ),
                 Some(Notice::MechBattery(change)) => self.paint(
                     MINT,
                     match change {

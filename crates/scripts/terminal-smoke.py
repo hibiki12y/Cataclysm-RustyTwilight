@@ -579,6 +579,33 @@ def companion_actions(press, tr, save, before, *, name):
         press("6", tr("M 탑승", "M pilot mech"))
         press("m")
         return
+    if name == "grocery_pay":
+        press("_")
+        press("6", tr("- 친선 관계", "- Friendship"))
+        press("-", tr("친선 관계", "FRIENDSHIP"), "$17.34", tr("현재 친선   없음", "Friendship lasts   none"))
+        press("1")
+        press("2", tr("구매   12분   $1.20", "Buy   12 min   $1.20"))
+        save()
+        press("\x7f", tr("구매   1분   $0.10", "Buy   1 min   $0.10"))
+        press("5", tr("구매   15분   $1.50", "Buy   15 min   $1.50"))
+        press(".", tr("15분 동안 따라옵니다.", "follows you for 15 min."))
+        return
+    if name == "grocery_expire":
+        press("_")
+        press("6", tr("- 친선 관계", "- Friendship"))
+        press("-", tr("현재 친선   10분", "Friendship lasts   10 min"))
+        press("_")
+        press("_")
+        for _ in range(30):
+            press(".")
+        save()
+        press(".")
+        press("_")
+        press("6")
+        press("-", tr("현재 친선   없음", "Friendship lasts   none"))
+        press("_")
+        press("_")
+        return
     if name == "mech_charge":
         press("_", "99701/100000", tr("다음 자가 충전", "Next recharge"), "+200   1s")
         save()
@@ -1802,6 +1829,8 @@ def check(binary, data, directory):
         ("mech_burst", "_6-._6m*m6."),
         ("mech_card", "_6-._6-._6m"),
         ("bot_card", "_2-._6-."),
+        ("grocery_pay", "_6-15."),
+        ("grocery_expire", "." * 31),
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:

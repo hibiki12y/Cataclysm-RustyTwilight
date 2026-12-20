@@ -11,8 +11,8 @@ pub use husbandry::{AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, Milk
 pub(super) use husbandry::{Udder, Work};
 pub(super) use mechs::MechChange;
 pub use mechs::{MechAction, MechStatus};
-pub use robots::RobotCard;
-pub(super) use robots::{Allegiance, ROBOT_FLAGS};
+pub(super) use robots::{Allegiance, PaidBotClock, ROBOT_FLAGS};
+pub use robots::{BotPayment, RobotCard};
 mod fear;
 
 pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;

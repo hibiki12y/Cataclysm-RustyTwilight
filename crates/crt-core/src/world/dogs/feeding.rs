@@ -173,6 +173,7 @@ impl World<'_> {
             self.native_pet_feeding_enabled()
                 && m.summon.is_none()
                 && (m.leash_pet()
+                    || self.lapsed_pay_bot(m)
                     || self.fungal_monsters_enabled()
                         && m.definition.is_some_and(|d| d.species.contains("FUNGUS")))
                 && self.elapsed_moves > 0

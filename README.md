@@ -1983,6 +1983,18 @@ cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 4
 cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
 ```
 
+## Pay a grocery bot
+
+Select a grocery bot and press **-** to open its friendship menu. Ten cents on your cash cards buy one minute. The menu starts with the most minutes you can buy. The first digit you type replaces that amount, and Backspace erases one digit. Press **.** to pay. Paying takes no time. With no cash, the bot only says that you cannot extend the friendship. Zero minutes cancels.
+The bot follows you until the paid time ends. On its next turn it turns neutral and drops the contents of its bag on its own square. The bag, armor, leash and name stay on the bot.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/grocery_pay/test.sav --seed 42 --replay '_6-15._6-.'
+cargo run --quiet --locked -- --import-bn-world demo/grocery_expire/test.sav --seed 42 --replay '...............................'
+```
+
+The first command pays $1.50 of $17.34 for 15 minutes, then buys 158 more minutes with the remaining $15.84. In the second, the bot has 30 paid seconds left. On the 31st wait it drops a hammer and a rock and turns neutral.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.

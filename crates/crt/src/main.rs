@@ -95,6 +95,8 @@ const HELP: &str =
                    For an idle mech or utility robot, use - and . to swipe the ID card
                    it needs. Then use - and . on a mech to change its battery, M to pilot,
                    * to aim, and _ with an exit direction and D to dismount.
+                   On a grocery bot, - opens its friendship menu. Type the minutes
+                   (10 cash-card cents each) and press . to pay.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1901,6 +1903,9 @@ fn main() -> Result<()> {
                             if let Some(card) = world.robot_card(dir) {
                                 state["mobility"]["robot_card"] = serde_json::to_value(card)?;
                             }
+                            if let Some(pay) = world.bot_payment(dir) {
+                                state["mobility"]["bot_payment"] = serde_json::to_value(pay)?;
+                            }
                             if let Some(mech) = session.mobility.selected_mech(world) {
                                 state["mobility"]["mech"] = serde_json::to_value(mech)?;
                                 state["mobility"]["battery_actions"] =
@@ -3091,6 +3096,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["robot"] = json!({
                         "friendly": m.bn_friendly(),
                         "pet_seconds": m.pet_effect_seconds(),
+                        "paid_seconds": world.paid_bot_seconds(m),
                     });
                 }
                 if let Some(care) = world.animal_care(m) {

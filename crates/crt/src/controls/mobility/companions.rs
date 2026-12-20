@@ -26,6 +26,10 @@ pub enum CompanionChoice {
     },
     /// Swipe the security card an idle robot requires.
     Card,
+    /// Buy grocery bot friendship. None keeps BN's prefilled maximum.
+    Pay {
+        minutes: Option<u64>,
+    },
 }
 
 impl CompanionChoice {
@@ -45,7 +49,7 @@ impl CompanionChoice {
         match self {
             Self::Milk { .. } | Self::PourMilk { .. } => ',',
             Self::Shear => 'x',
-            Self::Battery { .. } | Self::Card => '-',
+            Self::Battery { .. } | Self::Card | Self::Pay { .. } => '-',
         }
     }
 }
@@ -82,6 +86,10 @@ impl MobilityMenu {
         // game::examine tries the card before the pet menu of a mech.
         if key == '-' && world.robot_card(dir).is_some() {
             return vec![Card];
+        }
+        // The grocery bots match neither the card nor the battery rows.
+        if key == '-' && world.bot_payment(dir).is_some() {
+            return vec![Pay { minutes: None }];
         }
         if key == '-' && self.selected_mech(world).is_some() {
             let actions = world.mech_actions(dir);
@@ -158,6 +166,12 @@ impl MobilityMenu {
                 .contains(&charges)
                 .then(|| (usize::from(charges % count), usize::from(count)));
         }
+        if let CompanionChoice::Pay { minutes } = row {
+            let pay = world.bot_payment(self.direction?)?;
+            return (self.companion_rows(world, '-') == [CompanionChoice::Pay { minutes: None }]
+                && minutes.map_or(true, |m| m <= pay.max_minutes))
+            .then_some((0, 1));
+        }
         let choices = self.companion_rows(world, row.key());
         Some((choices.iter().position(|r| *r == row)?, choices.len()))
     }
@@ -182,7 +196,7 @@ impl MobilityMenu {
         item: CompanionChoice,
         (index, len): (usize, usize),
     ) -> Result<bool> {
-        use CompanionChoice::{Milk, PourMilk};
+        use CompanionChoice::{Milk, Pay, PourMilk};
         if matches!(key, '[' | ']') {
             let next = (index + if key == ']' { 1 } else { len - 1 }) % len;
             self.companion = Some(match item {
@@ -193,11 +207,31 @@ impl MobilityMenu {
                     direction,
                     charges: if next == 0 { len } else { next } as u16,
                 },
+                Pay { .. } => item,
                 _ => self.companion_rows(world, item.key())[next],
             });
             return Ok(true);
         }
         let choice = match (item, key) {
+            // A typed digit replaces the prefilled maximum. Clamping each
+            // digit gives the same result as BN's clamp after Enter.
+            (Pay { minutes }, '0'..='9' | '\u{8}') => {
+                let max = self
+                    .direction
+                    .and_then(|dir| world.bot_payment(dir))
+                    .context("no robot to pay")?
+                    .max_minutes;
+                let typed = match key.to_digit(10) {
+                    Some(digit) => minutes
+                        .unwrap_or(0)
+                        .saturating_mul(10)
+                        .saturating_add(u64::from(digit)),
+                    None => minutes.unwrap_or(max) / 10,
+                };
+                Pay {
+                    minutes: Some(typed.min(max)),
+                }
+            }
             (PourMilk { vessel, .. }, '_' | '\u{1b}') => Milk { vessel },
             (
                 PourMilk {
@@ -229,6 +263,11 @@ impl MobilityMenu {
         };
         self.companion = Some(choice);
         Ok(true)
+    }
+
+    /// Backspace edits the friendship amount in both clients.
+    pub(crate) fn typing_minutes(&self) -> bool {
+        matches!(self.companion, Some(CompanionChoice::Pay { .. }))
     }
 
     pub(super) fn valid_companion(&self, world: &World) -> bool {
@@ -275,6 +314,9 @@ impl Session<'_> {
         }
         if item == CompanionChoice::Card {
             return self.swipe_card(key);
+        }
+        if let CompanionChoice::Pay { minutes } = item {
+            return self.pay_bot(key, minutes);
         }
         let mut action = String::from("_");
         let mut next = world.clone();
@@ -337,7 +379,7 @@ impl Session<'_> {
                         Notice::MechBattery(change)
                     }
                     CompanionChoice::Battery { action: None } => bail!("no compatible battery"),
-                    CompanionChoice::Card => unreachable!(),
+                    CompanionChoice::Card | CompanionChoice::Pay { .. } => unreachable!(),
                     CompanionChoice::Milk { vessel: None }
                         if !world.native_companion_actions_enabled() =>
                     {
@@ -415,6 +457,41 @@ impl Session<'_> {
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.extend(['_', step_key(dir), '-', '.']);
+        self.commit_commands();
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    /// BN takes no time for a payment. Without cash it only says so, and
+    /// an amount of zero cancels silently, so the replay records nothing.
+    /// A payment records its amount in digits, never the prefill.
+    fn pay_bot(&mut self, key: char, minutes: Option<u64>) -> Result<()> {
+        ensure!(matches!(key, '.' | 'y'), "pay with .");
+        let dir = self.mobility.direction.context("no selected robot")?;
+        let offer = self
+            .mission
+            .world
+            .bot_payment(dir)
+            .context("no robot to pay")?;
+        let minutes = minutes.unwrap_or(offer.max_minutes).min(offer.max_minutes);
+        if offer.cents == 0 || minutes == 0 {
+            self.cancel();
+            self.notice = (offer.cents == 0).then_some(Notice::BotPayment(offer));
+            return Ok(());
+        }
+        let mut next = self.mission.world.clone();
+        let report = next.pay_robot(dir, minutes)?;
+        self.mission.world = next;
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.cancel();
+        self.notice = Some(Notice::BotPayment(report));
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.extend(['_', step_key(dir), '-']);
+        self.commands.push_str(&minutes.to_string());
+        self.commands.push('.');
         self.commit_commands();
         Ok(())
     }

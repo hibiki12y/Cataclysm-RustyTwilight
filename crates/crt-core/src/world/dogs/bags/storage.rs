@@ -185,7 +185,7 @@ impl World<'_> {
                 && (!change.removed || all)
                 && (change.taken.is_empty()
                     || self.pet_storage && pet.bag_equipped()
-                    || all && (!original || change.removed)),
+                    || all && (!original || change.removed || change.unflagged)),
             "invalid original pet bag slots"
         );
         if !change.stored.is_empty() {

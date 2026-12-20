@@ -2167,6 +2167,8 @@ def companions(dest):
         "horse_bile",
         "mech_card",
         "bot_card",
+        "grocery_pay",
+        "grocery_expire",
     ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
@@ -2213,6 +2215,25 @@ def companions(dest):
                 actors.append(
                     dict(typeid="mon_haulerbot", hp=120, pos_abs=(2405, 2406, 0))
                 )
+        elif name == "grocery_pay":
+            # A neutral grocery bot sells friendship for 10 cents a minute.
+            # The two cash cards hold $12.34 and $5.00.
+            pet.update(typeid="mon_grocerybot", hp=80)
+            del pet["friendly"], pet["effects"]
+            actor["inv"] = [item("cash_card", charges=1234), item("cash_card", charges=500)]
+        elif name == "grocery_expire":
+            # 30 paid seconds are left of a ten-minute friendship. The bag
+            # holds a hammer and a rock that drop on expiry.
+            pet.update(
+                typeid="mon_grocerybot",
+                hp=80,
+                storage_item=item("backpack"),
+                inv=[item("hammer"), item("rock")],
+            )
+            pet["effects"]["pet"] = effect("pet", 600)
+            pet["effects"]["paid"] = effect("paid", 30)
+            pet["special_attacks"] = {"PAID_BOT": {"cooldown": 0, "enabled": True}}
+            actor["inv"] = [item("cash_card", charges=300)]
         elif name in ("mech_charge", "mech_wall", "mech_collision"):
             charge = name == "mech_charge"
             cell = item(
@@ -2322,7 +2343,14 @@ def companions(dest):
         )
         # A roofed floor leaves a slug or a robot with only one square of
         # night vision. A robot on grass can follow the survivor at noon.
-        grass = name in ("horse_acid", "horse_sap", "horse_bile", "bot_card")
+        grass = name in (
+            "horse_acid",
+            "horse_sap",
+            "horse_bile",
+            "bot_card",
+            "grocery_pay",
+            "grocery_expire",
+        )
         terrain = [["t_grass" if grass else "t_floor", 144]]
         if name == "mech_wall":
             terrain = [["t_floor", 67], "t_wall_bulkhead", ["t_floor", 76]]

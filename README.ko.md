@@ -1975,6 +1975,18 @@ cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 4
 cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
 ```
 
+## 식료품 로봇에게 돈 내기
+
+식료품 로봇을 선택하고 **-** 로 친선 관계 메뉴를 여세요. 현금 카드 10센트로 1분을 삽니다. 처음에는 살 수 있는 최대 분이 들어 있습니다. 숫자를 누르면 그 값을 지우고 새로 입력하며, Backspace는 한 자리를 지웁니다. **.** 으로 결제하세요. 결제에는 시간이 들지 않습니다. 현금이 없으면 연장할 수 없다고만 알려 줍니다. 0분은 취소입니다.
+로봇은 산 시간이 끝날 때까지 따라옵니다. 그다음 자기 차례에 중립이 되고 가방 속 물건을 제 칸에 떨어뜨립니다. 가방, 방어구, 목줄과 이름은 로봇에 남습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/grocery_pay/test.sav --seed 42 --replay '_6-15._6-.'
+cargo run --quiet --locked -- --import-bn-world demo/grocery_expire/test.sav --seed 42 --replay '...............................'
+```
+
+첫 예제는 $17.34 중 $1.50으로 15분을 사고, 남은 $15.84로 158분을 더 삽니다. 두 번째 예제의 로봇은 결제 시간이 30초 남았습니다. 31번째 대기에서 망치와 돌을 떨어뜨리고 중립이 됩니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.

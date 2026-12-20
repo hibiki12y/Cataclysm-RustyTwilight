@@ -291,7 +291,11 @@ impl World<'_> {
             ensure!(
                 self.pet_leashes
                     && m.summon.is_none()
-                    && (m.leash_pet() || transformed || released || mounted)
+                    && (m.leash_pet()
+                        || transformed
+                        || released
+                        || mounted
+                        || self.lapsed_pay_bot(m))
                     && state != original
                     && (!state.native_rope || original.native_rope && state.rope.is_none())
                     && (state.leashed || state == LeashState::default())

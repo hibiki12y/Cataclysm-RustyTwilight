@@ -217,6 +217,20 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) pet_duration: Option<u32>,
+    /// The remaining seconds of a grocery bot's BN `paid` effect.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) paid_duration: Option<u32>,
+    /// A running PAID_BOT cooldown or a disabled PAID_BOT attack.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) paid_bot: Option<super::super::mounts::PaidBotClock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
@@ -407,6 +421,8 @@ impl RawMonster {
             tack_index,
             well_fed: None,
             pet_duration: None,
+            paid_duration: None,
+            paid_bot: None,
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
@@ -437,6 +453,13 @@ impl RawMonster {
                     if inventory.native_world && seconds != 1 {
                         state.pet_duration = Some(seconds);
                     }
+                }
+                "paid" if inventory.native_world && def.flags.contains("PAY_BOT") && !permanent => {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && state.paid_duration.is_none(),
+                        "invalid BN paid effect"
+                    );
+                    state.paid_duration = Some(seconds);
                 }
                 "monster_armor" => {
                     ensure!(
@@ -580,6 +603,22 @@ impl RawMonster {
         state.effects = Some(imported);
         let mut seen = BTreeSet::new();
         for (id, attack) in self.special_attacks {
+            // Only the two grocery bots have PAID_BOT, and both are PAY_BOT.
+            // Its shipped period is one turn.
+            if id == "PAID_BOT" && inventory.native_world && def.flags.contains("PAY_BOT") {
+                if attack.cooldown > 1 {
+                    inventory.warnings.insert(
+                        "Some monster attack timers were shortened to the current attack period."
+                            .into(),
+                    );
+                }
+                let clock = super::super::mounts::PaidBotClock {
+                    cooldown: attack.cooldown.min(1),
+                    enabled: attack.enabled,
+                };
+                state.paid_bot = (clock.cooldown > 0 || !clock.enabled).then_some(clock);
+                continue;
+            }
             let Some((kind, timing)) = SpecialAttack::from_bn_id(&id)
                 .and_then(|k| def.tactics.timing(k, true, true).map(|t| (k, t)))
             else {
@@ -647,10 +686,14 @@ impl NativeMonster {
 
     /// Older revisions discarded the length of the permanent effect.
     pub(super) fn valid_robot_controls(&self, enabled: bool) -> bool {
-        match self.pet_duration {
+        let pet = match self.pet_duration {
             None => true,
             Some(seconds) => enabled && seconds > 1 && self.evolution.is_some_and(|e| e.effect_pet),
-        }
+        };
+        pet && (enabled || self.paid_duration.is_none() && self.paid_bot.is_none())
+            && self
+                .paid_bot
+                .map_or(true, |c| c.cooldown <= 1 && (c.cooldown > 0 || !c.enabled))
     }
 
     pub(super) fn valid_bag_layout(&self, enabled: bool) -> bool {

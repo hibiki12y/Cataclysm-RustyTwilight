@@ -169,6 +169,8 @@ CASES = {
     "mech_burst": ("_6-._6m*m6", ".", ["--seed", "42"]),
     "mech_card": ("_6-.", "_6-._6m", ["--seed", "42"]),
     "bot_card": ("_2-._6-.", "4444....", ["--seed", "42"]),
+    "grocery_pay": ("_6-5.", "_6-.", ["--seed", "42"]),
+    "grocery_expire": ("", "." * 31, ["--seed", "42"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -710,7 +712,7 @@ def check_robot_cards(name, initial, continued):
     if not (
         initial["elapsed_moves"] == 100
         and initial["inventory"].get("id_industrial") == 1
-        and robot["robot"] == {"friendly": True, "pet_seconds": 1}
+        and robot["robot"] == {"friendly": True, "pet_seconds": 1, "paid_seconds": None}
         and robot["attitude"] == "friend"
     ):
         raise RuntimeError(f"{name} spent the wrong card or time")
@@ -727,11 +729,41 @@ def check_robot_cards(name, initial, continued):
     moved = continued["monsters"][0]
     if not (
         hauler["id"] == "mon_haulerbot"
-        and hauler["robot"] == {"friendly": False, "pet_seconds": None}
+        and hauler["robot"]
+        == {"friendly": False, "pet_seconds": None, "paid_seconds": None}
         and moved["following"]
         and moved["position"][0] < robot["position"][0]
     ):
         raise RuntimeError("the cleaner bot did not follow or the hauler woke up")
+
+
+def check_grocery(name, initial, continued):
+    """Payments take no time. On expiry only the bag contents drop."""
+    before = initial["monsters"][0]["robot"]
+    after = continued["monsters"][0]["robot"]
+    if name == "grocery_pay":
+        if not (
+            initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+            and before == {"friendly": True, "pet_seconds": 300, "paid_seconds": 300}
+            and after
+            == {"friendly": True, "pet_seconds": 300 + 168 * 60, "paid_seconds": 300 + 168 * 60}
+            and continued["inventory"].get("cash_card") == 2
+        ):
+            raise RuntimeError("grocery bot payment changed time or the wrong amount")
+        return
+    bot = continued["monsters"][0]
+    dropped = {
+        i["id"]: i["position"]
+        for i in continued["item_instances"]
+        if i["id"] in ("hammer", "rock", "backpack")
+    }
+    if not (
+        before == {"friendly": True, "pet_seconds": 600, "paid_seconds": 30}
+        and after == {"friendly": False, "pet_seconds": None, "paid_seconds": None}
+        and dropped.get("hammer") == dropped.get("rock") == bot["position"][:2]
+        and dropped.get("backpack") != bot["position"][:2]
+    ):
+        raise RuntimeError("an expired grocery bot kept its friendship or bag")
 
 
 def check_companions(name, initial, continued):
@@ -2549,6 +2581,8 @@ def check_world(binary, data, directory, source):
         check_companions(name, initial, continued)
     if name in {"mech_card", "bot_card"}:
         check_robot_cards(name, initial, continued)
+    if name in {"grocery_pay", "grocery_expire"}:
+        check_grocery(name, initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
         check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:

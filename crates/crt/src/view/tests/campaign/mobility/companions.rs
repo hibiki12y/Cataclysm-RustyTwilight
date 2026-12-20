@@ -497,3 +497,102 @@ fn a_missing_card_is_named_while_hostile_and_old_robots_offer_none() {
         .robot_card(crt_core::Direction::East)
         .is_none());
 }
+
+fn grocery_bot(name: &str, start: Start<'_>, cash: &[u32]) -> Session<'static> {
+    let cards: Vec<_> = cash
+        .iter()
+        .map(|c| json!({"typeid":"cash_card","charges":c}))
+        .collect();
+    pen_with(name, start, move |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_grocerybot","pos_abs":[3,2,0],"hp":80}]);
+        raw["player"]["inv"] = json!(cards);
+    })
+}
+
+/// The `-` key opens BN's friendship menu on a grocery bot. Type minutes,
+/// reload with the partial amount, erase a digit and pay: no time passes
+/// and the replay holds the digits. Paying the prefilled maximum records
+/// its digits too, so the replay never depends on the prefill.
+#[test]
+fn a_grocery_bot_sells_typed_minutes_and_replays_the_amount() {
+    let mut s = grocery_bot("pay", Start::default(), &[1234]);
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 친선 관계", "- Friendship")]);
+    s.key('-').unwrap();
+    shows(
+        &s,
+        &[
+            ("친선 관계", "FRIENDSHIP"),
+            ("$12.34", "$12.34"),
+            ("123분", "123 min"),
+            ("0–9 분 입력", "0–9 minutes"),
+            (". / Enter 결제", ". / Enter pay"),
+        ],
+    );
+    shows(&s, &[("현재 친선   없음", "Friendship lasts   none")]);
+    s.replay("75").unwrap();
+    let mut s = reload(&s);
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Pay { minutes: Some(75) })
+    );
+    s.key('\u{8}').unwrap();
+    shows(&s, &[("구매   7분   $0.70", "Buy   7 min   $0.70")]);
+    s.key('.').unwrap();
+    shows(&s, &[("7분 동안 따라옵니다.", "follows you for 7 min.")]);
+    assert_eq!(s.commands(), "_6-7.");
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    let mut s = reload(&s);
+    s.replay("_6-").unwrap();
+    shows(
+        &s,
+        &[
+            ("$11.64", "$11.64"),
+            ("현재 친선   7분", "Friendship lasts   7 min"),
+        ],
+    );
+    s.key('.').unwrap();
+    assert_eq!(s.commands(), "_6-7._6-116.");
+    shows(&s, &[("2시간 3분", "2 h 3 min")]);
+    let w = &s.mission.world;
+    assert_eq!(w.bot_payment(crt_core::Direction::East).unwrap().cents, 4);
+    replay_from(initial, &reload(&s));
+}
+
+/// Without cash BN offers only to quit, and an amount of zero cancels in
+/// silence. Neither records a command or spends time. A v0.199.0
+/// campaign offers no friendship menu.
+#[test]
+fn no_cash_and_zero_minutes_record_nothing_and_old_campaigns_refuse() {
+    let mut s = grocery_bot("broke", Start::default(), &[]);
+    s.replay("_6-").unwrap();
+    shows(
+        &s,
+        &[(
+            "지금은 친선 관계를 연장할 수 없습니다.",
+            "You cannot extend the friendship now.",
+        )],
+    );
+    let mut s = reload(&s);
+    s.key('.').unwrap();
+    shows(&s, &[("연장할 수 없습니다", "cannot extend")]);
+    assert!(s.commands().is_empty());
+    let mut s = grocery_bot("zero", Start::default(), &[500]);
+    s.replay("_6-0").unwrap();
+    shows(&s, &[("구매   0분   $0.00", "Buy   0 min   $0.00")]);
+    s.key('.').unwrap();
+    assert!(s.commands().is_empty());
+    assert!(!s.mission.world.monsters()[0].bn_friendly());
+    reload(&s);
+    let mut old = grocery_bot(
+        "old-pay",
+        Start {
+            campaign_rules: CampaignRules::NativeCompanionActions,
+            ..Start::default()
+        },
+        &[500],
+    );
+    old.replay("_6").unwrap();
+    assert!(old.key('-').is_err());
+}

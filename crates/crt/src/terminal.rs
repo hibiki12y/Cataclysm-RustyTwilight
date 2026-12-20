@@ -254,6 +254,7 @@ pub fn play(
                 KeyCode::Backspace
                     if session.mobility.pet_name.is_some()
                         || session.mobility.stash.is_some()
+                        || session.mobility.typing_minutes()
                         || session.mode.item_list()
                         || matches!(
                             session.mode,

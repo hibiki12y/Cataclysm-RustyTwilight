@@ -786,3 +786,6 @@
   saddle lists, must still show every key the controls accept there.
 - A "stays still" test must give a follower a reason to move: walk the
   survivor away in daylight and compare against a robot that does follow.
+- A new typed-number prompt must also join the Backspace guard in
+  `crates/crt/src/terminal.rs`; the crossterm client drops the key otherwise.
+  Only `terminal-smoke.py` catches this, because view tests send `\u{8}`.

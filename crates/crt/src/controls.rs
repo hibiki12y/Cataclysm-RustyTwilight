@@ -89,6 +89,7 @@ pub enum Notice {
     AnimalWorkCancelled,
     MechBattery(crt_core::MechAction),
     RobotCard(crt_core::RobotCard),
+    BotPayment(crt_core::BotPayment),
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),

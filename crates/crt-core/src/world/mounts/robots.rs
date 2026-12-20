@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 pub(in crate::world) const ROBOT_FLAGS: [&str; 3] = ["RIDEABLE_MECH", "CARD_OVERRIDE", "PAY_BOT"];
 const MILITARY_CARD: &str = "id_military";
 const INDUSTRIAL_CARD: &str = "id_industrial";
+const CASH_CARD: &str = "cash_card";
+/// monexamine::pay_bot sells one minute for ten cash-card charges (cents).
+const CENTS_PER_MINUTE: u64 = 10;
+const MINUTE_MOVES: u64 = 60 * MOVES_PER_TURN as u64;
 
 /// Replaces the imported BN friendliness and `pet` effect. Stored only
 /// while it differs from the native record.
@@ -25,6 +29,39 @@ pub(in crate::world) struct Allegiance {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) pet: Option<u64>,
+    /// When the BN `paid` effect runs out, in elapsed moves. It counts down
+    /// in world time, and the bot notices on its first turn after it.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) paid_until: Option<u64>,
+}
+
+/// BN's PAID_BOT special keeps its own clock. Only a running cooldown or a
+/// disabled attack is saved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct PaidBotClock {
+    pub(in crate::world) cooldown: u32,
+    pub(in crate::world) enabled: bool,
+}
+
+/// monexamine::pay_bot. A preview has `minutes == 0`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BotPayment {
+    /// The cash-card charges (cents) the survivor carries in total.
+    pub cents: u64,
+    /// floor(cents / 10), the most minutes one payment can buy.
+    pub max_minutes: u64,
+    /// The accumulated BN `pet` effect. BN shows it as the friendship
+    /// length although it never counts down.
+    pub pet_seconds: Option<u64>,
+    /// The paid time that is left, rounded up to whole seconds.
+    pub paid_seconds: Option<u64>,
+    /// The minutes the payment bought.
+    pub minutes: u64,
 }
 
 /// monexamine::mech_hack. The card is consumed only when it is swiped.
@@ -49,6 +86,9 @@ impl Monster<'_> {
                     .evolution
                     .is_some_and(|e| e.effect_pet)
                     .then(|| u64::from(n.pet_duration.unwrap_or(1))),
+                paid_until: n
+                    .paid_duration
+                    .map(|s| u64::from(s) * u64::from(MOVES_PER_TURN)),
             })
     }
 
@@ -76,6 +116,10 @@ impl Monster<'_> {
     /// Keep the actor's timers empty when the native record already agrees.
     pub(in crate::world) fn set_allegiance(&mut self, state: Allegiance) {
         self.timers.allegiance = (state != self.native_allegiance()).then_some(state);
+    }
+
+    fn pay_bot(&self) -> bool {
+        self.definition.is_some_and(|d| d.flags.contains("PAY_BOT"))
     }
 
     fn robot_controls(&self) -> bool {
@@ -192,6 +236,7 @@ impl World<'_> {
         self.zombies[index].set_allegiance(Allegiance {
             friendly: true,
             pet: Some(1),
+            paid_until: None,
         });
         self.consume_trap_tool(item);
         self.clear_action_feedback();
@@ -204,11 +249,11 @@ impl World<'_> {
         if let Some(state) = m.timers.allegiance {
             ensure!(
                 self.native_robot_controls_enabled()
-                    && self.elapsed_moves > 0
                     && m.summon.is_none()
                     && m.robot_controls()
                     && state != m.native_allegiance()
                     && state.friendly == state.pet.is_some()
+                    && (state.paid_until.is_none() || state.pet.is_some() && m.pay_bot())
                     && state
                         .pet
                         .map_or(true, |s| (1..=u64::from(u32::MAX)).contains(&s)),
@@ -216,5 +261,135 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+
+    /// A grocery bot keeps its gear, bag and name after its paid friendship
+    /// lapses, so the pet validators also accept it without the pet state.
+    pub(in crate::world) fn lapsed_pay_bot(&self, m: &Monster<'_>) -> bool {
+        self.native_robot_controls_enabled() && m.summon.is_none() && m.pay_bot()
+    }
+
+    /// Carried cash cards in debit order: the wielded card first, then the
+    /// lowest physical id, as for security cards.
+    fn cash_cards(&self) -> Vec<(u64, u32)> {
+        let wielded = self.weapon_instance();
+        let mut cards: Vec<_> = self
+            .instances()
+            .filter(|it| {
+                it.position.is_none()
+                    && self.conjuration(it.id).is_none()
+                    && self.item_id(it.kind) == CASH_CARD
+            })
+            .filter_map(|it| Some((it.id, self.tool_charges(it.id)?)))
+            .collect();
+        cards.sort_by_key(|&(id, _)| (Some(id) != wielded, id));
+        cards
+    }
+
+    /// The paid time left on an imported or paid robot.
+    pub fn paid_bot_seconds(&self, m: &Monster<'_>) -> Option<u64> {
+        let until = m.allegiance().paid_until?;
+        (until > self.elapsed_moves)
+            .then(|| (until - self.elapsed_moves).div_ceil(u64::from(MOVES_PER_TURN)))
+    }
+
+    /// game::examine opens pay_bot for any adjacent PAY_BOT monster, with or
+    /// without the `pet` effect, hostile or not, and while riding.
+    pub fn bot_payment(&self, dir: Direction) -> Option<BotPayment> {
+        let m = &self.zombies[self.robot_target(dir)?];
+        if !m.pay_bot() {
+            return None;
+        }
+        let cents = self
+            .cash_cards()
+            .iter()
+            .map(|&(_, charges)| u64::from(charges))
+            .sum::<u64>();
+        // The accumulated `pet` total must stay a valid saved duration.
+        let room = (u64::from(u32::MAX)
+            - m.pet_effect_seconds().unwrap_or(0).min(u64::from(u32::MAX)))
+            / 60;
+        Some(BotPayment {
+            cents,
+            max_minutes: (cents / CENTS_PER_MINUTE).min(room),
+            pet_seconds: m.pet_effect_seconds(),
+            paid_seconds: self.paid_bot_seconds(m),
+            minutes: 0,
+        })
+    }
+
+    /// Buy `minutes` of friendship. Both the permanent `pet` total and the
+    /// decaying `paid` time grow by the same amount. No time passes.
+    pub fn pay_robot(&mut self, dir: Direction, minutes: u64) -> Result<BotPayment> {
+        let preview = self.bot_payment(dir).context("no robot to pay")?;
+        ensure!(
+            (1..=preview.max_minutes).contains(&minutes),
+            "invalid friendship amount"
+        );
+        let index = self.robot_target(dir).context("missing robot")?;
+        let mut due = minutes * CENTS_PER_MINUTE;
+        for (id, charges) in self.cash_cards() {
+            if due == 0 {
+                break;
+            }
+            let spent = u64::from(charges).min(due);
+            self.spend_tool_charges(id, spent as u32);
+            due -= spent;
+        }
+        let now = self.elapsed_moves;
+        let m = &mut self.zombies[index];
+        let old = m.allegiance();
+        m.set_allegiance(Allegiance {
+            friendly: true,
+            pet: Some(old.pet.unwrap_or(0) + minutes * 60),
+            paid_until: Some(old.paid_until.unwrap_or(now).max(now) + minutes * MINUTE_MOVES),
+        });
+        let m = &self.zombies[index];
+        Ok(BotPayment {
+            minutes,
+            pet_seconds: m.pet_effect_seconds(),
+            paid_seconds: self.paid_bot_seconds(m),
+            cents: preview.cents - minutes * CENTS_PER_MINUTE,
+            max_minutes: (preview.cents - minutes * CENTS_PER_MINUTE) / CENTS_PER_MINUTE,
+        })
+    }
+
+    /// mattack::check_money_left on the bot's own turn. Once the paid time
+    /// is gone, a friendly bot with the `pet` effect turns neutral. Only the
+    /// bag contents drop on its square. The bag itself stays attached, and
+    /// it loses its has_bag state only when there were contents.
+    pub(in crate::world) fn lapse_paid_bot(&mut self, index: usize, now: u64) {
+        if !self.native_robot_controls_enabled() {
+            return;
+        }
+        let m = &self.zombies[index];
+        if m.summon.is_some() || !m.pay_bot() {
+            return;
+        }
+        let state = m.allegiance();
+        let clock = m.native.as_ref().and_then(|n| n.paid_bot);
+        if !state.friendly
+            || state.pet.is_none()
+            || state.paid_until.is_some_and(|until| now <= until)
+            || clock.is_some_and(|c| {
+                !c.enabled || now < u64::from(c.cooldown) * u64::from(MOVES_PER_TURN)
+            })
+        {
+            return;
+        }
+        let pet = m.clone();
+        let mut next = self.clone();
+        let mut change = pet.timers.bag.clone().unwrap_or_default();
+        if next.drop_pet_bag_contents(&pet, &mut change).is_err() {
+            return;
+        }
+        *self = next;
+        let m = &mut self.zombies[index];
+        m.timers.bag = (change != Default::default()).then_some(change);
+        m.set_allegiance(Allegiance {
+            friendly: false,
+            pet: None,
+            paid_until: None,
+        });
     }
 }

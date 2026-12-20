@@ -128,7 +128,7 @@ impl World<'_> {
         if let Some(name) = m.pet_nickname() {
             ensure!(
                 self.pet_orders
-                    && m.companion_menu()
+                    && (m.companion_menu() || self.lapsed_pay_bot(m))
                     && valid_name(name)
                     && m.native.as_ref().and_then(|n| n.name.as_deref()) != Some(name)
                     && m.pet_name() != Some(name),

@@ -163,6 +163,7 @@ impl World<'_> {
                 self.zombies[index].credit = 0;
                 return;
             }
+            self.lapse_paid_bot(index, now);
             if self.zombies[index].webbed() > 0 {
                 if !self.zombies[index].spend(MOVES_PER_TURN) {
                     return;

@@ -261,7 +261,7 @@ impl<'a> World<'a> {
             ensure!(
                 self.native_pet_armor_enabled()
                     && m.summon.is_none()
-                    && (m.leash_pet() || converted)
+                    && (m.leash_pet() || converted || self.lapsed_pay_bot(m))
                     && change != ArmorChange::default()
                     && change.removed == original
                     && (original || !m.native.as_ref().is_some_and(|n| n.has_armor)),

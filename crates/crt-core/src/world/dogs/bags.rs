@@ -62,6 +62,10 @@ pub(in crate::world) struct BagChange {
     taken: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stored: Vec<u64>,
+    /// mattack::check_money_left removes the has_bag effect of a lapsed
+    /// grocery bot that carried something, but the bag stays attached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unflagged: bool,
 }
 
 impl Monster<'_> {
@@ -96,6 +100,11 @@ impl Monster<'_> {
     }
 
     fn bag_equipped(&self) -> bool {
+        !self.timers.bag.as_ref().is_some_and(|b| b.unflagged) && self.bag_attached()
+    }
+
+    /// The bag item hangs on the creature, with or without has_bag.
+    fn bag_attached(&self) -> bool {
         let delta = self.timers.bag.as_ref();
         delta.is_some_and(|b| b.fitted.is_some())
             || !delta.is_some_and(|b| b.removed)
@@ -241,7 +250,9 @@ impl World<'_> {
             return vec![];
         };
         let pet = &self.zombies[index];
-        if pet.bag_equipped() {
+        // BN would offer to attach a second bag and discard the one that
+        // lost has_bag. CRT offers to take that bag off instead.
+        if pet.bag_equipped() || pet.bag_attached() {
             let mut actions = Vec::new();
             if self.can_drop_at(self.player)
                 && (pet
@@ -252,7 +263,7 @@ impl World<'_> {
             {
                 actions.push(PetBagAction::Remove);
             }
-            if self.pet_storage {
+            if self.pet_storage && pet.bag_equipped() {
                 self.storage_actions(pet, &mut actions);
             }
             return actions;
@@ -326,6 +337,7 @@ impl World<'_> {
                     next.place_bn_stack(self.player, std::slice::from_ref(item))?;
                     change.removed = true;
                 }
+                change.unflagged = false;
             }
         }
         next.zombies[index].timers.bag = (change != BagChange::default()).then_some(change);
@@ -361,9 +373,10 @@ impl World<'_> {
             ensure!(
                 self.pet_bags
                     && m.summon.is_none()
-                    && (m.leash_pet() || converted)
+                    && (m.leash_pet() || converted || self.lapsed_pay_bot(m))
                     && change != &BagChange::default()
-                    && (!change.removed || original),
+                    && (!change.removed || original)
+                    && (!change.unflagged || self.lapsed_pay_bot(m) && m.bag_attached()),
                 "invalid pet bag state"
             );
             self.validate_pet_storage(m, change, cargo)?;
@@ -380,5 +393,39 @@ impl World<'_> {
             }
         }
         Ok(())
+    }
+}
+
+impl World<'_> {
+    /// monster::drop_items puts the loose inventory on the creature's own
+    /// square. Gear, including the bag item, stays attached. Report whether
+    /// anything dropped and clear has_bag only then.
+    pub(in crate::world) fn drop_pet_bag_contents(
+        &mut self,
+        pet: &Monster<'_>,
+        change: &mut BagChange,
+    ) -> Result<bool> {
+        let native = pet
+            .native
+            .as_ref()
+            .map_or(0..0, |n| 0..n.inventory_count)
+            .filter(|&i| pet.owns_native_slot(i))
+            .count();
+        if native == 0 && change.stored.is_empty() {
+            return Ok(false);
+        }
+        let attached = pet.bag_equipped();
+        if let Some(n) = &pet.native {
+            for (i, item) in n.items[..n.inventory_count].iter().enumerate() {
+                if pet.owns_native_slot(i) {
+                    self.place_bn_stack(pet.position, std::slice::from_ref(item))?;
+                }
+            }
+            change.taken = (0..n.inventory_count).collect();
+        }
+        let zone = self.active_zone().to_owned();
+        self.drop_stored_items(&zone, pet.position, change.stored.drain(..));
+        change.unflagged |= attached;
+        Ok(true)
     }
 }

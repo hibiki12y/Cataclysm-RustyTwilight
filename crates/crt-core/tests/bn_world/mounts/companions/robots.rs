@@ -1,7 +1,7 @@
 //! Security cards, payments and deactivation run in imported worlds with
 //! the same clock, attitude and snapshot restore used by a real session.
 use super::*;
-use crt_core::{Direction::North, MonsterAttitude, RobotCard};
+use crt_core::{BotPayment, Direction::North, MonsterAttitude, PetBagAction, RobotCard};
 
 fn current(s: &BnSave) -> World<'static> {
     let mut w = game(s);
@@ -372,7 +372,7 @@ fn a_piloted_frame_without_the_pet_effect_asks_for_a_card_after_leaving() {
     raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
     raw["player"]["inv"] = carried(&["id_industrial"]);
     let s = native(raw).unwrap();
-    let mut w = current(&s);
+    let w = current(&s);
     assert!(w.piloting_mech());
     assert!(w.mech_status(w.ridden_animal().unwrap()).is_some());
     let mut w = restore(&s, &w);
@@ -386,4 +386,314 @@ fn a_piloted_frame_without_the_pet_effect_asks_for_a_card_after_leaving() {
     w.mount_animal(North).unwrap();
     assert!(w.piloting_mech());
     restore(&s, &w);
+}
+
+fn cash(charges: &[u32]) -> Value {
+    Value::Array(
+        charges
+            .iter()
+            .map(|c| json!({"typeid":"cash_card","charges":c}))
+            .collect(),
+    )
+}
+
+fn grocer<'a, 'w>(w: &'a World<'w>) -> &'a crt_core::Monster<'w> {
+    w.monsters()
+        .iter()
+        .find(|m| m.kind.id() == "mon_grocerybot")
+        .unwrap()
+}
+
+fn charges(w: &World) -> Vec<u32> {
+    ids(w, "cash_card")
+        .into_iter()
+        .map(|id| w.tool_charges(id).unwrap())
+        .collect()
+}
+
+/// A grocery bot paid in BN: the `pet` total, the paid time left and the
+/// PAID_BOT clock come from the effect and attack records.
+fn paid(pet: u32, paid: Option<u32>, clock: Option<Value>) -> Value {
+    let mut raw = pen("mon_grocerybot", json!([]));
+    let m = &mut raw["active_monsters"][0];
+    m["effects"]["pet"]["12"]["duration"] = json!(pet);
+    if let Some(seconds) = paid {
+        m["effects"]["paid"] =
+            json!({"12":{"eff_type":"paid","bp":"num_bp","intensity":1,"duration":seconds}});
+    }
+    if let Some(clock) = clock {
+        m["special_attacks"] = json!({ "PAID_BOT": clock });
+    }
+    raw
+}
+
+/// BN sells a minute for ten cash-card cents and takes no time. Two
+/// payments add both the permanent `pet` total and the decaying paid
+/// time. The debit drains the lower card id first and keeps the empty
+/// card. A payment at move zero survives a save, and so does each step.
+#[test]
+fn payment_spends_ten_cents_a_minute_and_stacks_both_durations() {
+    let s = native(idle("mon_grocerybot", cash(&[125, 1000]))).unwrap();
+    let w = current(&s);
+    assert!(!grocer(&w).bn_friendly());
+    assert_eq!(w.robot_card(East), None);
+    assert_eq!(
+        w.bot_payment(East),
+        Some(BotPayment {
+            cents: 1125,
+            max_minutes: 112,
+            pet_seconds: None,
+            paid_seconds: None,
+            minutes: 0,
+        })
+    );
+    let mut w = restore(&s, &w);
+    let original = state(&w);
+    for minutes in [0, 113] {
+        assert!(w.pay_robot(East, minutes).is_err());
+        assert_eq!(state(&w), original);
+    }
+    let report = w.pay_robot(East, 5).unwrap();
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(
+        (report.minutes, report.cents, report.max_minutes),
+        (5, 1075, 107)
+    );
+    assert_eq!(
+        (report.pet_seconds, report.paid_seconds),
+        (Some(300), Some(300))
+    );
+    assert_eq!(charges(&w), [75, 1000]);
+    let m = grocer(&w);
+    assert!(m.bn_friendly() && m.bn_pet_effect());
+    assert_eq!(m.attitude(w.player()), MonsterAttitude::Friend);
+    let mut w = restore(&s, &w);
+    w.advance_time(1000).unwrap();
+    let report = w.pay_robot(East, 20).unwrap();
+    assert_eq!(charges(&w), [0, 875]);
+    assert_eq!(report.pet_seconds, Some(1500));
+    assert_eq!(report.paid_seconds, Some(1490));
+    restore(&s, &w);
+}
+
+/// mattack::check_money_left runs on the bot's turn after the paid time
+/// is gone. Pay one minute, stop exactly at its last move and resume:
+/// the bot is still a friend. One more move makes it neutral, with no
+/// `pet` effect, and the next payment starts a new total.
+#[test]
+fn a_paid_bot_turns_neutral_one_move_after_its_paid_time() {
+    let s = native(idle("mon_grocerybot", cash(&[100]))).unwrap();
+    let mut w = current(&s);
+    w.pay_robot(East, 1).unwrap();
+    w.advance_time(6000).unwrap();
+    let mut w = restore(&s, &w);
+    let m = grocer(&w);
+    assert!(m.bn_friendly() && m.bn_pet_effect());
+    assert_eq!(w.paid_bot_seconds(m), None);
+    w.advance_time(1).unwrap();
+    let w = restore(&s, &w);
+    let m = grocer(&w);
+    assert!(!m.bn_friendly() && !m.bn_pet_effect());
+    assert_ne!(m.attitude(w.player()), MonsterAttitude::Friend);
+    let pay = w.bot_payment(East).unwrap();
+    assert_eq!((pay.pet_seconds, pay.max_minutes), (None, 9));
+    let mut w = w;
+    assert_eq!(w.pay_robot(East, 2).unwrap().pet_seconds, Some(120));
+    restore(&s, &w);
+}
+
+/// On expiry BN drops only the bag contents, on the bot's square, and
+/// clears has_bag while the bag, the leash and the name stay. Each of
+/// them must still restore. After a new payment the bag can be taken
+/// off, but it offers no storage until then. An empty bag keeps has_bag.
+#[test]
+fn expiry_drops_bag_contents_on_the_bot_square_and_keeps_its_gear() {
+    for packed in [true, false] {
+        let mut raw = paid(600, Some(30), None);
+        raw["player"]["inv"] = cash(&[50]);
+        let m = &mut raw["active_monsters"][0];
+        m["storage_item"] = json!({"typeid":"backpack"});
+        m["tied_item"] = json!({"typeid":"rope_6"});
+        m["effects"]["leashed"] =
+            json!({"12":{"eff_type":"leashed","bp":"num_bp","duration":1,"intensity":1}});
+        if packed {
+            m["inv"] = json!([{"typeid":"hammer"},{"typeid":"rock"}]);
+        }
+        let s = native(raw).unwrap();
+        let mut w = current(&s);
+        assert_eq!(grocer(&w).pet_effect_seconds(), Some(600));
+        assert_eq!(w.paid_bot_seconds(grocer(&w)), Some(30));
+        w.rename_pet(East, "Carl").unwrap();
+        w.advance_time(3000).unwrap();
+        let mut w = restore(&s, &w);
+        assert!(grocer(&w).bn_pet_effect());
+        w.advance_time(1).unwrap();
+        let w = restore(&s, &w);
+        let m = grocer(&w);
+        assert!(!m.bn_friendly() && !m.bn_pet_effect());
+        assert_eq!(m.pet_nickname(), Some("Carl"));
+        let on = |kind| {
+            w.instances()
+                .filter(|it| it.position == Some(m.position) && w.item_id(it.kind) == kind)
+                .count()
+        };
+        assert_eq!(
+            (on("hammer"), on("rock")),
+            if packed { (1, 1) } else { (0, 0) }
+        );
+        // Only the survivor's own pack is outside the bot.
+        assert_eq!(ids(&w, "backpack").len(), 1);
+        let mut w = w;
+        w.pay_robot(East, 5).unwrap();
+        let m = grocer(&w);
+        assert!(w.pet_leash(m).unwrap().leashed);
+        let bag = w.pet_bag(m).unwrap();
+        assert_eq!((bag.equipped, bag.contents.len()), (!packed, 0));
+        if packed {
+            assert_eq!(w.pet_bag_actions(East), [PetBagAction::Remove]);
+            let mut w = restore(&s, &w);
+            w.interact_pet_bag(East, PetBagAction::Remove).unwrap();
+            assert_eq!(ids(&w, "backpack").len(), 2);
+            assert!(!w.pet_bag(grocer(&w)).unwrap().equipped);
+            restore(&s, &w);
+        } else {
+            assert!(w.pet_bag_actions(East).contains(&PetBagAction::Remove));
+        }
+    }
+}
+
+/// BN keeps the remaining `paid` time and the PAID_BOT clock. A running
+/// cooldown delays the first check by its turns, and a disabled attack
+/// never ends the friendship. A bot whose paid time is already gone
+/// lapses on its first turn.
+#[test]
+fn imported_paid_time_and_paid_bot_clock_decide_the_first_check() {
+    let enabled = json!({"cooldown":0,"enabled":true});
+    for (clock, last_friendly) in [
+        (None, 0),
+        (Some(enabled), 0),
+        (Some(json!({"cooldown":1,"enabled":true})), 99),
+        (Some(json!({"cooldown":0,"enabled":false})), 5000),
+    ] {
+        let s = native(paid(60, None, clock.clone())).unwrap();
+        let mut w = current(&s);
+        if last_friendly > 0 {
+            w.advance_time(last_friendly).unwrap();
+            let w2 = restore(&s, &w);
+            assert!(grocer(&w2).bn_friendly(), "{clock:?}");
+        }
+        w.advance_time(1).unwrap();
+        let w = restore(&s, &w);
+        assert_eq!(grocer(&w).bn_friendly(), last_friendly == 5000, "{clock:?}");
+    }
+    let s = native(paid(600, Some(45), None)).unwrap();
+    let w = current(&s);
+    assert_eq!(w.bot_payment(East).unwrap().paid_seconds, Some(45));
+    assert!(
+        !s.warnings().iter().any(|w| w.contains("monster")),
+        "{:?}",
+        s.warnings()
+    );
+}
+
+/// The paid time and PAID_BOT clock are v0.200.0 import fields. An older
+/// world cannot hold them, and an older campaign neither opens the menu
+/// nor restores a paid snapshot.
+#[test]
+fn old_revisions_reject_paid_fields_and_payments() {
+    let raw = paid(600, Some(45), Some(json!({"cooldown":1,"enabled":true})));
+    let s = native(raw).unwrap();
+    let source = serde_json::to_value(s).unwrap();
+    assert!(source.to_string().contains("paid_duration"));
+    assert!(source.to_string().contains("paid_bot"));
+    let mut old = source;
+    old.as_object_mut()
+        .unwrap()
+        .remove("native_robot_controls")
+        .unwrap();
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    assert!(old.build_nearby(data()).is_err());
+    let s = native(idle("mon_grocerybot", cash(&[100]))).unwrap();
+    let mut w = previous(&s);
+    assert_eq!(w.bot_payment(East), None);
+    assert!(w.pay_robot(East, 1).is_err());
+    let mut w = current(&s);
+    w.pay_robot(East, 1).unwrap();
+    let snapshot = serde_json::from_value(state(&w)).unwrap();
+    assert!(previous(&s)
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
+}
+
+/// BN opens pay_bot with no cash too, but then offers only to quit. Up
+/// to nine cents shows the menu with nothing to buy. The busted grocery
+/// bot sells friendship too. A rider can pay, and an ordinary animal or a
+/// carded robot has no payment menu.
+#[test]
+fn payments_refuse_without_whole_minutes_and_ignore_other_robots() {
+    for (cards, max) in [(vec![], 0), (vec![9], 0), (vec![0, 10], 1)] {
+        let s = native(idle("mon_grocerybot", cash(&cards))).unwrap();
+        let mut w = current(&s);
+        let pay = w.bot_payment(East).unwrap();
+        assert_eq!(pay.max_minutes, max, "{cards:?}");
+        if max == 0 {
+            assert!(w.pay_robot(East, 1).is_err());
+        } else {
+            w.pay_robot(East, 1).unwrap();
+            assert_eq!(charges(&w), [0, 0]);
+        }
+    }
+    for kind in ["mon_dog", "mon_hazmatbot"] {
+        let s = native(idle(kind, cash(&[100]))).unwrap();
+        assert_eq!(current(&s).bot_payment(East), None, "{kind}");
+    }
+    let s = native(idle("mon_grocerybot_busted", cash(&[100]))).unwrap();
+    let mut w = current(&s);
+    assert_eq!(w.bot_payment(East).unwrap().max_minutes, 10);
+    w.pay_robot(East, 10).unwrap();
+    assert!(w.monsters()[0].bn_friendly());
+    assert_eq!(charges(&w), [0]);
+    restore(&s, &w);
+    let mut raw = rider();
+    raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    raw["player"]["inv"] = cash(&[100]);
+    raw["active_monsters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":"mon_grocerybot","pos_abs":[-5,-7,0],"hp":20}));
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    w.mount_animal(East).unwrap();
+    w.pay_robot(East, 3).unwrap();
+    assert!(w.is_riding() && grocer(&w).bn_friendly());
+    restore(&s, &w);
+}
+
+/// A paid time needs the `pet` effect. Snapshot edits that add paid time
+/// to a lapsed or unpaid bot are rejected.
+#[test]
+fn saved_paid_time_requires_the_pet_effect() {
+    let s = native(idle("mon_grocerybot", cash(&[100]))).unwrap();
+    let mut w = current(&s);
+    w.pay_robot(East, 1).unwrap();
+    let original = state(&w);
+    let mut count = 0;
+    allegiances(&mut original.clone(), &mut |row| {
+        assert_eq!(*row, json!({"friendly":true,"pet":60,"paid_until":6000}));
+        count += 1;
+    });
+    assert_eq!(count, 1);
+    for edit in [
+        json!({"friendly":false,"paid_until":6000}),
+        json!({"friendly":true,"paid_until":6000}),
+    ] {
+        let mut edited = original.clone();
+        allegiances(&mut edited, &mut |row| *row = edit.clone());
+        assert!(
+            current(&s)
+                .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{edit}"
+        );
+    }
 }
