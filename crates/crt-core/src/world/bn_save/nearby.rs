@@ -10,6 +10,7 @@ mod journal;
 mod lesson;
 mod pet_play;
 mod pet_stash;
+mod rider;
 pub(in crate::world::bn_save) use pet_stash::NativeStash;
 mod study;
 pub(in crate::world) use boarding::Boarding;
@@ -538,6 +539,7 @@ impl BnSave {
         save.warnings = warnings;
         save.read_lesson(&body["player"]);
         save.read_native_play(&body, data);
+        save.read_rider_change(&body, data);
         if let Some(lesson) = save.native_lesson() {
             if !data
                 .community_catalog()?

@@ -6,6 +6,7 @@ mod care;
 mod fear;
 
 pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;
+const RIDER_PENALTY: u32 = 4;
 pub use fear::MountFall;
 mod travel;
 pub use care::AnimalCare;
@@ -54,6 +55,19 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     stairs: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mounted_combat: bool,
+    /// Whether the survivor was riding at the last Character::reset_stats.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    rider_dodge: Option<bool>,
+    // Keep the imported value even after a free stair transfer or trap
+    // changes the live slot at elapsed time zero.
+    #[serde(skip)]
+    initial_rider_dodge: bool,
     slot: Option<usize>,
 }
 
@@ -170,6 +184,9 @@ impl<'a> World<'a> {
             travel: false,
             fear: None,
             stairs: None,
+            mounted_combat: false,
+            rider_dodge: None,
+            initial_rider_dodge: false,
             slot,
         });
         let previous = self.ridden_index().map(|i| {
@@ -210,6 +227,46 @@ impl<'a> World<'a> {
         self.zombies.get(self.ridden_index()?)
     }
 
+    pub fn enable_native_mounted_combat(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.combat_enabled()
+                && self.native_mount_stairs_enabled()
+                && self.native_pet_stash_activity_enabled()
+                && !self.native_mounted_combat_enabled(),
+            "mounted combat requires a new native campaign with mounted travel and pet stash activities"
+        );
+        let state = self.mounts.as_mut().expect("mounted travel");
+        state.mounted_combat = true;
+        state.initial_rider_dodge = self
+            .imported_effects
+            .and_then(|e| e.rider_change)
+            .map_or(state.slot.is_some(), |c| c.fallen);
+        state.rider_dodge = Some(state.initial_rider_dodge);
+        Ok(())
+    }
+
+    pub fn native_mounted_combat_enabled(&self) -> bool {
+        self.mounts.is_some_and(|state| state.mounted_combat)
+    }
+
+    /// BN updates its rider penalty in process_turn, after the monsters
+    /// act. Mounting, dismounting or falling does not reset it mid-turn.
+    pub fn mounted_dodge_penalty(&self) -> u32 {
+        u32::from(self.mounts.and_then(|state| state.rider_dodge) == Some(true)) * RIDER_PENALTY
+    }
+
+    /// Penalty at the next stat refresh if the riding state stays the same.
+    pub fn next_mounted_dodge_penalty(&self) -> u32 {
+        u32::from(self.native_mounted_combat_enabled() && self.is_riding()) * RIDER_PENALTY
+    }
+
+    pub(super) fn refresh_mounted_dodge(&mut self) {
+        if let Some(state) = self.mounts.as_mut().filter(|m| m.mounted_combat) {
+            state.rider_dodge = Some(state.slot.is_some());
+        }
+    }
+
     pub fn riding_speed(&self) -> Option<u16> {
         Some(self.ridden_animal()?.riding_speed(self.map.catalog()))
     }
@@ -240,18 +297,30 @@ impl<'a> World<'a> {
                 state.travel,
                 state.fear.map(|f| f.rules),
                 state.stairs,
+                state.mounted_combat,
             )
         };
         ensure!(
             self.mounts.map(setup) == saved.map(setup),
             "changed animal mount rules"
         );
-        self.mounts = saved;
+        if let (Some(initial), Some(mut restored)) = (self.mounts, saved) {
+            restored.initial_rider_dodge = initial.initial_rider_dodge;
+            self.mounts = Some(restored);
+        }
         Ok(())
     }
 
     pub(super) fn validate_mount(&self) -> Result<()> {
         self.validate_mount_feedback()?;
+        if let Some(state) = self.mounts {
+            ensure!(
+                state.mounted_combat == state.rider_dodge.is_some()
+                    && (self.elapsed_moves != 0
+                        || state.rider_dodge.unwrap_or_default() == state.initial_rider_dodge),
+                "invalid mounted dodge state"
+            );
+        }
         if let Some(slot) = self.ridden_slot() {
             let m = self.ridden_animal().context("missing ridden animal")?;
             ensure!(

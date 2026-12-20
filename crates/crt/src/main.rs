@@ -2821,9 +2821,19 @@ fn report(game: &Mission) -> serde_json::Value {
                     let riding = &mut result["movement"]["mount"];
                     riding["combat_mount"] = mount.has_monster_flag("COMBAT_MOUNT").into();
                     riding["training_level"] = mount.training_level().into();
+                    if world.native_mounted_combat_enabled() {
+                        riding["dodge_penalty"] = world.mounted_dodge_penalty().into();
+                    }
                     riding["max_spook_chance"] = controls::riding::max_spook_chance(world).into();
                     riding["refused_directions"] =
                         json!(controls::riding::refused_directions(world));
+                }
+                let current = world.mounted_dodge_penalty();
+                let next_turn = world.next_mounted_dodge_penalty();
+                if current != next_turn {
+                    result["movement"]["mount_dodge_change"] = json!({
+                        "current": current, "next_turn": next_turn,
+                    });
                 }
                 result["movement"]["mount_refusal"] = world.last_mount_refusal().into();
                 if let Some(fall) = world.last_mount_fall() {

@@ -874,10 +874,13 @@ impl<'a> World<'a> {
         );
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
+        // A mounted survivor takes the ordinary dodge roll. Apply the
+        // rider penalty before low stamina and repeated dodge reductions.
         let agility = (f32::from(survivor.dexterity) / 4.0
             + buffs.dodge
             + f32::from(self.skill("dodge"))
             + self.mutation_effects().dodge_modifier
+            - self.mounted_dodge_penalty() as f32
             - self.combat_accuracy_penalty(now))
         .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);

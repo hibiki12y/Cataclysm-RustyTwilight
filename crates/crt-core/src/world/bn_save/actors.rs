@@ -129,7 +129,7 @@ struct Wound {
 #[serde(deny_unknown_fields)]
 pub(super) struct Actors {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    effects: Option<SurvivorEffects>,
+    pub(super) effects: Option<SurvivorEffects>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -315,6 +315,12 @@ impl Actors {
                 "missing native symptom timers"
             );
             start.validate(save.turn)?;
+        }
+        if let Some(change) = self.effects.and_then(|e| e.rider_change) {
+            ensure!(
+                save.valid_rider_change(change),
+                "invalid BN riding transition"
+            );
         }
         let profile = save.profile();
         ensure!(

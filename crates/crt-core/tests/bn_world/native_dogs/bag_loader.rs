@@ -67,6 +67,11 @@ fn pet_bag_loader_rechecks_every_index_and_the_equipped_item() {
     previous
         .as_object_mut()
         .unwrap()
+        .remove("native_mounted_combat")
+        .unwrap();
+    previous
+        .as_object_mut()
+        .unwrap()
         .remove("native_pet_stash_activity")
         .unwrap();
     previous

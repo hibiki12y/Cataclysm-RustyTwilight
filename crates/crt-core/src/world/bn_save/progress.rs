@@ -120,6 +120,10 @@ pub(super) fn resident_spells(
 }
 
 impl Progress {
+    pub(super) fn unmodified_rider(&self) -> bool {
+        self.mutations.is_empty() && self.implants.is_empty()
+    }
+
     pub(super) fn read(
         player: &mut Player,
         data: &Catalog,

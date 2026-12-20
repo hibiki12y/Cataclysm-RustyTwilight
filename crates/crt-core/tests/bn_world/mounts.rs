@@ -584,3 +584,6 @@ mod fear;
 
 #[path = "mounts/stairs.rs"]
 mod stairs;
+
+#[path = "mounts/combat.rs"]
+mod combat;

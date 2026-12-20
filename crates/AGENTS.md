@@ -691,3 +691,7 @@
   item. Change the amount in the delivered portion while keeping the
   remainder correct. Reject the edit in both the bag and a spill on
   the pet's square, without installing any other part of the save.
+- Treat a rider's dodge adjustment as a cached turn stat. Check both the first
+  attack after mounting and the fall before the next stat refresh. On seed 42,
+  six waits in `mount_spooked` cost the rider 17 right-foot HP under the new
+  rule and 14 on a v0.195.0 save. Compare the injury with the fall report.

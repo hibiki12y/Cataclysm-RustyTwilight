@@ -82,6 +82,13 @@ pub(super) struct Illness {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct SurvivorEffects {
+    /// A change of mount between the last stat refresh and a BN save.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) rider_change: Option<RiderChange>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -100,6 +107,14 @@ pub(in crate::world) struct SurvivorEffects {
     )]
     pub(in crate::world) fungus_seconds: Option<u32>,
     pub(in crate::world) corrosion: [u8; 11],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct RiderChange {
+    pub(super) at: crate::Point,
+    pub(super) moves: i32,
+    pub(in crate::world) fallen: bool,
 }
 
 impl SurvivorEffects {

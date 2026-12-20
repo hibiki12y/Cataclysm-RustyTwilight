@@ -185,16 +185,17 @@ impl View {
                 tr("일시 정지", "PAUSED")
             )),
         )];
+        let penalty = world.mounted_dodge_penalty();
+        let next = world.next_mounted_dodge_penalty();
         if let Some(m) = mounted {
-            lines.push(self.paint(
-                WATER,
-                line(&format!(
-                    "{} {}   HP {}",
-                    tr("속도", "Speed"),
-                    world.speed(),
-                    m.hp
-                )),
-            ));
+            let mut stats = format!("{} {}   HP {}", tr("속도", "Speed"), world.speed(), m.hp);
+            if penalty > 0 && penalty == next {
+                stats.push_str(&format!(
+                    "   {} −{penalty}",
+                    tr("기승 회피", "Mounted dodge")
+                ));
+            }
+            lines.push(self.paint(WATER, line(&stats)));
             lines.push(line(tr(
                 "1–9 내릴 방향 선택   D 내리기",
                 "1–9 choose an exit   D dismount",
@@ -265,7 +266,25 @@ impl View {
                 },
             ));
         }
-        lines.extend([rule.clone(), self.paint(MINT, line(&tile))]);
+        // Preserve the panel height when mounting or dismounting in under a turn.
+        let divider = if penalty == next {
+            rule.clone()
+        } else {
+            let when = if penalty == 0 {
+                tr("다음 턴", "next turn")
+            } else {
+                tr("이번 턴", "this turn")
+            };
+            self.paint(
+                AMBER,
+                line(&format!(
+                    "{} −{} ({when})",
+                    tr("기승 회피", "Mounted dodge"),
+                    penalty.max(next)
+                )),
+            )
+        };
+        lines.extend([divider, self.paint(MINT, line(&tile))]);
         if leash.is_some() || target.is_some() {
             // Leave room for both tack and leash controls on a small terminal.
             lines.push(line("7 ↖  8 ↑  9 ↗    4 ←  6 →    1 ↙  2 ↓  3 ↘"));

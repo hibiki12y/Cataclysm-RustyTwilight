@@ -282,6 +282,8 @@ impl World<'_> {
             + f32::from(skill)
             + buffs.dodge
             + self.mutation_effects().dodge_modifier
+            // The cached penalty still applies during forced_dismount.
+            - self.mounted_dodge_penalty() as f32
             - self.combat_accuracy_penalty(now))
         .max(0.);
         dodge *= (s.stamina_ratio(self.stamina_max()) * 2.).min(1.);

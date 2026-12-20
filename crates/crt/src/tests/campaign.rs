@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::NativeMountedCombat {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("native_mounted_combat")
+            .unwrap();
+    }
     if rules < CampaignRules::NativePetStashActivity {
         source
             .as_object_mut()

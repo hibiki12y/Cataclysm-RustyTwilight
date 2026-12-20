@@ -208,8 +208,9 @@ pub enum CampaignRules {
     NativeMountFear,
     NativeMountStairs,
     NativePetStash,
-    #[default]
     NativePetStashActivity,
+    #[default]
+    NativeMountedCombat,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -2116,6 +2116,50 @@ def mounted_floors(dest):
             dog_floors(world)
 
 
+def mounted_combat(dest):
+    """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
+    for name in ["mount_strike", "mount_guard", "foot_guard"]:
+        world = dest / name
+        origin = (2405, 2405, 0)
+        strike = name == "mount_strike"
+        enemy = dict(
+            typeid="mon_zombie" if strike else "mon_zombie_armored",
+            hp=80 if strike else 120,
+            speed=1 if strike else 100,
+            pos_abs=(2406, 2405, 0),
+            anger=100,
+            morale=100,
+            aggro_character=True,
+        )
+        actor = dict(
+            skills={"survival": 4, "dodge": 6, "melee": 7, "bashing": 7},
+            weapon=item("bat"),
+            stamina=10000,
+        )
+        monsters = [enemy]
+        if name != "foot_guard":
+            horse = dict(
+                typeid="mon_horse",
+                unique_name="Willow",
+                hp=90,
+                speed=100,
+                friendly=-1,
+                pos_abs=origin,
+                mounted_player_id=1,
+                training_level=int(not strike),
+                effects=dict(
+                    pet=effect("pet", 1),
+                    ridden=effect("ridden", 1),
+                    monster_saddled=effect("monster_saddled", 1),
+                ),
+                tack_item=item("horse_tack"),
+            )
+            monsters.insert(0, horse)
+            actor.update(mounted_creature=0, effects={"riding": effect("riding", 1)})
+        character(world / "test.sav", origin, monsters, turn=43200, **actor)
+        submap(world)
+
+
 def mounted_threats(dest):
     """The same enemy faces an ordinary horse, a combat mount and a bareback rider."""
     for name in ["mount_refusal", "mount_trained", "mount_spooked"]:
@@ -2256,6 +2300,7 @@ def main():
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
+        mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)
         taming(dest / "taming")

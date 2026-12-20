@@ -150,6 +150,9 @@ CASES = {
     "mount_ladder": ("]", "[", ["--seed", "42"]),
     "mount_horse_block": ("m", "m", ["--seed", "42"]),
     "mount_dog_block": ("m", "m", ["--seed", "42"]),
+    "mount_strike": ("l?", "?l", ["--seed", "42"]),
+    "mount_guard": (".?", "?_", ["--seed", "42"]),
+    "foot_guard": (".?", "?_", ["--seed", "42"]),
     "mount_refusal": ("l", "h", ["--seed", "42"]),
     "mount_trained": ("l", "h", ["--seed", "42"]),
     "mount_spooked": (".....", ".", ["--seed", "42"]),
@@ -506,6 +509,59 @@ def check_mounted_floors(name, initial, continued):
             raise RuntimeError(f"{name} treated the mount as a pet left behind")
 
 
+def check_mounted_combat(name, initial, continued):
+    """Save with the combat log open. A rider attacks in place and dodges at −4."""
+    mounted = name != "foot_guard"
+    strike = name == "mount_strike"
+    for turn, report in enumerate([initial, continued], 1):
+        (attack,) = report["combat_report"]["attacks"]
+        movement = report["movement"]
+        enemy = report["monsters"][-1]
+        if not (
+            report["bn_import"]["current_position"] == [2405, 2405, 0]
+            and enemy["position"] == [report["player"][0] + 1, report["player"][1]]
+            and ("mount" in movement) == mounted
+            and "mount_dodge_change" not in movement
+        ):
+            raise RuntimeError(f"{name} moved the combatants or changed riding status")
+        if mounted:
+            horse = report["monsters"][0]
+            mount = movement["mount"]
+            if not (
+                horse["position"] == report["player"]
+                and horse["name"] == "Willow"
+                and horse["hp"] == 90
+                and horse["ridden"]
+                and horse["saddled"]
+                and horse["animal_care"]["removable"]
+                and mount["dodge_penalty"] == 4
+                and mount["combat_mount"] == (not strike)
+                and "east" not in mount["refused_directions"]
+                and not movement["mount_refusal"]
+            ):
+                raise RuntimeError(f"{name} changed the horse or refused an attack")
+        if strike:
+            if not (
+                report["elapsed_moves"] == 68 * turn
+                and attack["attacker"] == "player"
+                and attack["defender"] == {"monster": "mon_zombie"}
+                and enemy["hp"] == (73 if turn == 1 else 61)
+                and sum(d["dealt"] for d in attack["damage"])
+                == (7 if turn == 1 else 12)
+            ):
+                raise RuntimeError("a mounted strike changed target, damage or cost")
+        elif not (
+            report["elapsed_moves"] == 100
+            and attack["attacker"] == {"monster": "mon_zombie_armored"}
+            and attack["defender"] == "player"
+            and attack["attack_roll"] == 35
+            and attack["dodge_roll"] == (20 if mounted else 40)
+            and attack["result"] == ("hit" if mounted else "dodge")
+            and sum(d["dealt"] for d in attack["damage"]) == (11 if mounted else 0)
+        ):
+            raise RuntimeError(f"{name} changed the rider's dodge roll or damage")
+
+
 def check_mounted_threats(name, initial, continued):
     """Check the live saddle and rider on both sides of the checkpoint."""
     trained = name == "mount_trained"
@@ -547,7 +603,12 @@ def check_mounted_threats(name, initial, continued):
             and fall["from"] == before["position"] == after["position"]
             and fall["to"] == continued["player"] != fall["from"]
             and fall["moves"] == 250
-            and fall["body_part"] in continued["injuries"]["parts"]
+            and fall["foot"]
+            and fall["body_part"] == "leg_r"
+            and fall["damage"] == 17
+            and initial["injuries"]["parts"]["leg_r"]["hp"] == 84
+            and continued["injuries"]["parts"]["leg_r"]["hp"] == 67
+            and continued["elapsed_moves"] == 850
         ):
             raise RuntimeError("the fall did not separate the rider and horse")
     elif not (
@@ -2176,6 +2237,8 @@ def check_world(binary, data, directory, source):
         check_stair_push(name, initial, continued)
     if name in {"mount_stairs", "mount_ladder", "mount_horse_block", "mount_dog_block"}:
         check_mounted_floors(name, initial, continued)
+    if name in {"mount_strike", "mount_guard", "foot_guard"}:
+        check_mounted_combat(name, initial, continued)
     if name in {"mount_refusal", "mount_trained", "mount_spooked"}:
         check_mounted_threats(name, initial, continued)
     if name == "mounts":
@@ -2185,6 +2248,10 @@ def check_world(binary, data, directory, source):
             and horse["saddled"]
             and horse["webbed"] == 3
             and horse["speed"] == 270
+            and horse["dodge_penalty"] == 0
+            and initial["movement"]["mount_dodge_change"]
+            == {"current": 0, "next_turn": 4}
+            and "mount_dodge_change" not in continued["movement"]
             and initial["elapsed_moves"] == 46
             and initial["player"] == initial["monsters"][0]["position"] == [50, 48]
             and "webbed" not in initial["tactics"]
