@@ -52,6 +52,10 @@ impl MobilityMenu {
         self.stash_activity || self.play || self.train || self.choosing_item_or_name()
     }
 
+    pub(crate) fn can_push(&self, world: &crt_core::World) -> bool {
+        !self.submenu() && self.direction.is_some_and(|dir| world.can_push_pet(dir))
+    }
+
     pub(crate) fn play_preview(&self, world: &crt_core::World) -> Option<crt_core::PetPlayPreview> {
         if self.train || self.choosing_item_or_name() {
             return None;
@@ -247,7 +251,7 @@ impl Session<'_> {
             'l' => world.set_posture(Posture::Prone),
             's' => world.surface(),
             'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' | 'o' | 'n' | 'x'
-            | '.' => {
+            | '>' | '.' => {
                 let Some(dir) = self.mobility.direction else {
                     self.mobility.blocked = true;
                     bail!("select a direction first");
@@ -297,6 +301,9 @@ impl Session<'_> {
                         .mobility
                         .rename(world, &mut action)
                         .map(|()| feedback = Some(super::Notice::PetRenamed)),
+                    '>' => world
+                        .push_pet(dir)
+                        .map(|moved| feedback = Some(super::Notice::PetPushed { moved })),
                     'o' => world
                         .toggle_pet_orders(dir)
                         .map(|docile| feedback = Some(super::Notice::PetOrders { docile })),

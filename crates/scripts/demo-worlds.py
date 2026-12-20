@@ -964,6 +964,36 @@ def leash_dogs(dest):
         submap(world)
 
 
+def pet_pushes(dest):
+    """Try an empty tile, a wall, another dog, a tether and a diagonal drone."""
+    for name in ["push_dog", "push_wall", "push_occupied", "push_tied", "push_drone"]:
+        world = dest / name
+        animal = pet_dog((2406, 2405, 0), 20)
+        animal["unique_name"] = "Cedar"
+        if name == "push_drone":
+            animal = dict(
+                typeid="mon_manhack",
+                pos_abs=(2406, 2406, 0),
+                hp=8,
+                speed=100,
+                friendly=-1,
+                unique_name="Scout",
+            )
+        elif name == "push_tied":
+            animal["effects"].update(
+                tied=effect("tied", 1), leashed=effect("leashed", 1)
+            )
+            animal["tied_item"] = item("rope_6")
+        companions = [animal]
+        if name == "push_occupied":
+            companions.append(pet_dog((2407, 2405, 0), 21))
+        character(world / "test.sav", (2405, 2405, 0), companions, turn=43200)
+        if name == "push_wall":
+            submap(world, terrain=[["t_floor", 67], "t_rock", ["t_floor", 76]])
+        else:
+            submap(world)
+
+
 def pet_orders(dest):
     """Only the western drone has an individual order in the second save."""
     pet = pet_dog((2406, 2405, 0), 20)
@@ -2245,6 +2275,7 @@ def main():
         animal_jobs(dest)
         stair_dogs(dest)
         leash_dogs(dest)
+        pet_pushes(dest)
         pet_orders(dest)
         pet_bags(dest)
         pet_storage(dest)

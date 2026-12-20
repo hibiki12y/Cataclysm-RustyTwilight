@@ -90,6 +90,7 @@ pub enum Notice {
     PetPlay(crt_core::PetPlayReport),
     PetTraining(crt_core::PetTrainingReport),
     PetRenamed,
+    PetPushed { moved: bool },
     PetOrders { docile: bool },
     SectorGate,
 }

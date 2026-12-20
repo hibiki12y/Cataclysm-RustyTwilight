@@ -169,7 +169,7 @@ impl<'a> World<'a> {
                 }
                 let speed = pet.spell_speed(self.map.catalog());
                 let elapsed = now - start.max(pet.disabled_until());
-                z.monsters[index].credit += elapsed * u64::from(speed);
+                z.monsters[index].earn_moves(elapsed * u64::from(speed));
                 let Some(entry) = self.walk_pet_to_stair(&id, z, index, dir) else {
                     index += 1;
                     continue;

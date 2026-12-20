@@ -107,7 +107,7 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                 }
                 if until < now {
-                    self.zombies[index].credit += (now - start.max(until)) * u64::from(speed);
+                    self.zombies[index].earn_moves((now - start.max(until)) * u64::from(speed));
                     if let Some(&cost) = field_penalties.get(&slot) {
                         self.zombies[index].credit = self.zombies[index]
                             .credit

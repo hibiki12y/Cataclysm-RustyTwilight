@@ -587,3 +587,6 @@ mod stairs;
 
 #[path = "mounts/combat.rs"]
 mod combat;
+
+#[path = "mounts/push.rs"]
+mod push;

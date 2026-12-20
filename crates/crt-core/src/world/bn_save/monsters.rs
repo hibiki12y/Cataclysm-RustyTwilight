@@ -81,6 +81,10 @@ pub(in crate::world) struct NativeMonster {
     kind: String,
     speed: Option<u16>,
     credit: u32,
+    /// Negative BN moves are a balance the animal has yet to earn back.
+    /// Keep the original balance separate from the changing actor timer.
+    #[serde(default, skip_serializing_if = "no_debt")]
+    pub(in crate::world) move_debt: u64,
     pub(in crate::world) mood: Mood,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) archived: bool,
@@ -198,6 +202,10 @@ fn untrained(level: &u16) -> bool {
     *level == 0
 }
 
+fn no_debt(debt: &u64) -> bool {
+    *debt == 0
+}
+
 fn no_bond(level: &u8) -> bool {
     *level == 0
 }
@@ -234,17 +242,26 @@ impl RawMonster {
                 && self.faction_anger.len() <= 4096,
             "invalid BN monster clock or memory"
         );
-        if self.moves < 0 || self.move_credit_remainder % 100 != 0 {
-            inventory.warnings.insert(
-                "Negative monster moves and fractions below a hundredth of a move were omitted."
-                    .into(),
-            );
-        }
-        let credit = if self.moves < 0 {
-            0
+        // BN adds a positive fractional remainder to the signed move count.
+        // Convert before splitting credit from debt, including for i32::MIN.
+        let balance = i64::from(self.moves) * i64::from(MOVES_PER_TURN)
+            + i64::from(self.move_credit_remainder / 100);
+        let credit = balance.max(0) as u32;
+        let move_debt = if balance < 0 && friendly < 0 {
+            balance.unsigned_abs()
         } else {
-            self.moves as u32 * MOVES_PER_TURN + u32::from(self.move_credit_remainder / 100)
+            if balance < 0 {
+                inventory
+                    .warnings
+                    .insert("Negative moves of non-friendly monsters were omitted.".into());
+            }
+            0
         };
+        if self.move_credit_remainder % 100 != 0 {
+            inventory
+                .warnings
+                .insert("Fractions below a hundredth of a monster move were omitted.".into());
+        }
         let mut evolution = MonsterEvolution {
             effect_pet: false,
             upgrades: self.upgrades.unwrap_or(def.life.upgrade.is_some()),
@@ -293,6 +310,7 @@ impl RawMonster {
             kind: kind.into(),
             speed: self.speed,
             credit,
+            move_debt,
             archived: false,
             docile: false,
             stay: false,
@@ -695,6 +713,11 @@ impl NativeMonster {
             && self.position == position
             && self.kind == kind
             && self.credit < (u32::from(u16::MAX) + 1) * MOVES_PER_TURN
+            && (self.move_debt == 0
+                || self.mood.friendly
+                    && self.credit == 0
+                    && self.move_debt
+                        <= u64::from(i32::MIN.unsigned_abs()) * u64::from(MOVES_PER_TURN))
             && (self.bleeding == 0) == (self.bleed_seconds == 0)
             && self.bleeding <= u16::from(u8::MAX)
             && self.bleed_seconds <= i32::MAX as u32
@@ -759,6 +782,7 @@ impl NativeMonster {
             actor.stats.speed = speed;
         }
         actor.credit = u64::from(self.credit);
+        actor.timers.pet_push_debt = self.move_debt;
         ensure!(
             !self.docile || (self.mood.friendly && accepts_docile(def)),
             "invalid native docile order"

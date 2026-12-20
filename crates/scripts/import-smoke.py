@@ -106,6 +106,11 @@ CASES = {
     "pet_full": ("_6at[", "._6a", ["--seed", "42"]),
     "pet_bag": ("_6a[", "._6a.", ["--seed", "42"]),
     "pet_packed": ("_6a]", ".", ["--seed", "42"]),
+    "push_dog": ("_6", ">_6", ["--seed", "42"]),
+    "push_wall": ("_6", ">_6", ["--seed", "42"]),
+    "push_occupied": ("_6", ">_6", ["--seed", "42"]),
+    "push_tied": ("_6", ">_6", ["--seed", "42"]),
+    "push_drone": ("_3", ">_3", ["--seed", "42"]),
     "pet_orders": ("_6]nQR 온", "빛._8nWillow._4o_4nQuartz._4", ["--seed", "42"]),
     "pet_docile": ("_4", "o", ["--seed", "42"]),
     "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
@@ -352,6 +357,41 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_pet_push(name, initial, continued):
+    """Push from an open menu and check the original square again after the attempt."""
+    before = initial["monsters"][0]
+    after = continued["monsters"][0]
+    x, y = initial["player"]
+    drone = name == "push_drone"
+    blocked = name in {"push_wall", "push_occupied"}
+    offset = 1 if blocked else 2
+    if not (
+        initial["mobility"]["can_push"]
+        and continued["mobility"]["can_push"] == blocked
+        and initial["elapsed_moves"] == 0
+        and continued["elapsed_moves"] == 30
+        and continued["player"] == initial["player"]
+        and before["name"] == after["name"] == ("Scout" if drone else "Cedar")
+        and before["hp"] == after["hp"] == (8 if drone else 20)
+        and before["position"] == [x + 1, y + int(drone)]
+        and after["position"] == [x + offset, y + (offset if drone else 0)]
+        and before.get("leash") == after.get("leash")
+        and "move_debt_hundredths" not in before
+        and after.get("move_debt_hundredths", 0) == (0 if blocked else 7000)
+    ):
+        raise RuntimeError(
+            f"{name} changed the target, direction, leash or movement costs"
+        )
+    if name == "push_tied" and not (
+        after["leash"]["tied"] and after["leash"]["native_rope"]
+    ):
+        raise RuntimeError("pushing the tied dog lost its original rope")
+    if name == "push_occupied":
+        other = continued["monsters"][1]
+        if other["hp"] != 21 or other["position"] != [x + 2, y]:
+            raise RuntimeError("a push displaced the other dog")
 
 
 def check_pet_stash_activity(name, initial, continued):
@@ -1869,6 +1909,8 @@ def check_world(binary, data, directory, source):
             raise RuntimeError(
                 "an imported bag must drop once with both original slots"
             )
+    if name in {"push_dog", "push_wall", "push_occupied", "push_tied", "push_drone"}:
+        check_pet_push(name, initial, continued)
     if name == "pet_orders":
         edit, target = initial["mobility"], continued["mobility"]
         pet, friend, scout, echo = continued["monsters"]

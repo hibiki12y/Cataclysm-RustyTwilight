@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.196.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.197.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [Push a companion one tile away](#push-a-companion-one-tile-away).
 - [Fight on horseback](#fight-on-horseback).
 - [Finish packing a pet bag](#finish-packing-a-pet-bag).
 - [Split supplies with a dog](#split-supplies-with-a-dog).
@@ -1896,6 +1897,21 @@ cargo run --quiet --locked -- --import-bn-world demo/foot_guard/test.sav --seed 
 
 The zombie drops from 80 HP to 73 and then to 61. Willow stays in place with 90 HP. The last two commands let the same enemy attack you on horseback and on foot. Its attack roll is 35. You roll 20 on horseback and take 11 damage. On foot you roll 40 and dodge. Press **_** to see how riding affects your dodge and when the change takes effect.
 
+## Push a companion one tile away
+
+Run `python3 crates/scripts/demo-worlds.py demo` to create the examples. Press **_** and **6** to select Cedar to the east.
+Press **>** to push the dog one tile east. Your survivor stays in place.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/push_dog/test.sav --seed 42 --replay '_6' --save push-v197.json
+cargo run --quiet --locked -- --load push-v197.json --replay '>'
+cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 42 --replay '_6>'
+```
+
+In the last example a wall stops Cedar. Both attempts cost your survivor 30 moves.
+In `push_occupied`, a second dog blocks the way. In `push_tied`, the dog keeps its rope.
+Try `_3>` in `push_drone` to push a friendly drone southeast.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2767,7 +2783,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.196.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.197.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

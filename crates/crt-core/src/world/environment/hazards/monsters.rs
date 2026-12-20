@@ -41,11 +41,14 @@ impl World<'_> {
         else {
             return false;
         };
-        let flag = |id: &str| def.flags.contains(id);
-        let complex = flag("AVOID_DANGER_2");
-        let simple = complex || flag("AVOID_DANGER_1");
+        // BN serializes MF_AVOID_* as PATH_AVOID_*. Keep older campaigns'
+        // movement rules and also honor individual flags on new companions.
+        let companion = self.native_pet_push_enabled() && actor.friendly_animal();
+        let flag = |id: &str| def.flags.contains(id) || companion && actor.has_monster_flag(id);
+        let complex = flag("AVOID_DANGER_2") || companion && flag("PATH_AVOID_DANGER_2");
+        let simple = complex || flag("AVOID_DANGER_1") || companion && flag("PATH_AVOID_DANGER_1");
         fields.any(|(kind, n)| match kind {
-            FieldKind::Fire => simple || flag("AVOID_FIRE"),
+            FieldKind::Fire => simple || flag("AVOID_FIRE") || companion && flag("PATH_AVOID_FIRE"),
             FieldKind::Electricity => simple,
             _ if !complex
                 || !self.map.catalog().climate.fields[&kind].dangerous[usize::from(n - 1)] =>

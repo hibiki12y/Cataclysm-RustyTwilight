@@ -1519,6 +1519,16 @@ impl View {
                 Some(Notice::PetRenamed) => {
                     self.paint(MINT, tr(" 이름을 바꿨습니다.", " Name changed."))
                 }
+                Some(Notice::PetPushed { moved: true }) => {
+                    self.paint(MINT, tr(" 한 칸 밀어냈습니다.", " Pushed one tile away."))
+                }
+                Some(Notice::PetPushed { moved: false }) => self.paint(
+                    AMBER,
+                    tr(
+                        " 밀었지만 움직이지 않았습니다.",
+                        " Pushed, but it stayed in place.",
+                    ),
+                ),
                 Some(Notice::PetOrders { docile }) => self.paint(
                     MINT,
                     if docile {

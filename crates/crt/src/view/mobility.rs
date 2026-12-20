@@ -23,6 +23,9 @@ impl Language {
             return meal.into_iter().collect();
         };
         let mut actions = vec![('n', self.text("이름 바꾸기", "Rename"))];
+        if menu.can_push(world) {
+            actions.push(('>', self.text("밀어내기", "Push away")));
+        }
         if menu.direction.is_some_and(|dir| world.can_order_pet(dir)) {
             actions.push((
                 'o',

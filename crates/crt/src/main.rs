@@ -85,6 +85,8 @@ const HELP: &str =
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
+                   In a BN world, use > to push a friendly creature one tile away.
+                   The attempt costs 30 moves even if the destination is blocked.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1885,6 +1887,10 @@ fn main() -> Result<()> {
                             .direction
                             .filter(|_| world.native_pet_orders_enabled())
                         {
+                            if world.native_pet_push_enabled() {
+                                state["mobility"]["can_push"] =
+                                    session.mobility.can_push(world).into();
+                            }
                             if world.native_pet_training_enabled() {
                                 state["mobility"]["training_preview"] =
                                     serde_json::to_value(world.pet_training_preview(dir))?;
@@ -3004,6 +3010,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 if world.native_pet_training_enabled() && m.training_level() > 0 && world.can_see(m.position) {
                     actor["training_level"] = m.training_level().into();
                     actor["max_hp"] = m.max_hp().into();
+                }
+                if world.native_pet_push_enabled()
+                    && m.move_debt_hundredths() != 0
+                    && world.can_see(m.position)
+                {
+                    actor["move_debt_hundredths"] = m.move_debt_hundredths().into();
                 }
                 if let Some(bond) = world.pet_bond(m) {
                     actor["pet_bond"] = json!(bond);

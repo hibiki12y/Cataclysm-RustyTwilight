@@ -110,6 +110,8 @@ pub struct BnSave {
     native_pet_stash_activity: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_mounted_combat: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_push: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -986,6 +988,7 @@ impl BnSave {
             native_mount_stairs: false,
             native_pet_stash_activity: false,
             native_mounted_combat: false,
+            native_pet_push: false,
             pet_stash_activity: None,
             native_inventory: true,
             native_records: false,
@@ -1035,7 +1038,12 @@ impl BnSave {
         save.native_mount_stairs = native_world;
         save.native_pet_stash_activity = native_world;
         save.native_mounted_combat = native_world;
+        save.native_pet_push = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_push(&self) -> bool {
+        self.native_pet_push
     }
 
     pub fn includes_native_mounted_combat(&self) -> bool {
@@ -1310,6 +1318,14 @@ impl BnSave {
         ensure!(
             !self.native_mounted_combat || self.native_pet_stash_activity,
             "invalid BN mounted combat revision"
+        );
+        ensure!(
+            if self.native_pet_push {
+                self.native_mounted_combat
+            } else {
+                self.native_monster_records().all(|m| m.move_debt == 0)
+            },
+            "invalid BN pet push revision"
         );
         if let Some(activity) = &self.pet_stash_activity {
             self.validate_native_stash(activity)?;

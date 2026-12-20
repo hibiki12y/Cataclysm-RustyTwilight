@@ -164,6 +164,10 @@ impl World<'_> {
             let mut check = m.clone();
             check.timers = timers.clone();
             self.validate_pet_orders(&check)?;
+            // The cage stores timers only. A positive balance from before
+            // capture cannot coexist with a later unpaid step.
+            check.credit = 0;
+            self.validate_pet_push(&check)?;
             check.clear_pursuit();
             ensure!(&check.timers == timers, "invalid captured pursuit");
             let def = m.definition.context("missing cat definition")?;

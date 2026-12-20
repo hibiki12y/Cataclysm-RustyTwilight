@@ -319,7 +319,7 @@ impl<'a> World<'a> {
         if m.disabled_until() >= chase.ticked {
             return true;
         }
-        m.credit += u64::from(m.stats.speed) * SECOND;
+        m.earn_moves(u64::from(m.stats.speed) * SECOND);
         loop {
             let Some((next, cost)) = self.approach_exit(from, src, i, chase.exit) else {
                 src.monsters[i].credit = 0;

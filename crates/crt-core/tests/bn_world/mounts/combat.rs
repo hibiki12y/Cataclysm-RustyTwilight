@@ -15,7 +15,7 @@ fn legacy(s: &BnSave) -> World<'static> {
     w
 }
 
-fn game(s: &BnSave) -> World<'static> {
+pub(super) fn game(s: &BnSave) -> World<'static> {
     let mut w = legacy(s);
     w.enable_native_mounted_combat().unwrap();
     w
@@ -207,6 +207,11 @@ fn mounted_combat_is_revision_bound_and_ends_on_dismount() {
         .is_err());
     assert_eq!(state(&w), before);
     let mut previous = serde_json::to_value(&s).unwrap();
+    previous
+        .as_object_mut()
+        .unwrap()
+        .remove("native_pet_push")
+        .unwrap();
     previous
         .as_object_mut()
         .unwrap()

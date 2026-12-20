@@ -17,6 +17,7 @@ pub use feeding::{PetBond, PetFeeding, PetFeedingOutcome};
 mod leash;
 mod orders;
 mod play;
+mod push;
 pub(super) use play::{NativePlay, PlayRules, PlayTask};
 pub use play::{PetPlayPreview, PetPlayReport};
 mod stairs;
@@ -29,7 +30,7 @@ pub use training::{PetTrainingPreview, PetTrainingReport};
 pub(super) use training::{TrainingChange, TrainingRules};
 
 impl Monster<'_> {
-    fn friendly_animal(&self) -> bool {
+    pub(super) fn friendly_animal(&self) -> bool {
         self.is_rescue_dog()
             || self.native.as_ref().is_some_and(|m| m.mood.friendly)
             || self.tamed_by_feeding()

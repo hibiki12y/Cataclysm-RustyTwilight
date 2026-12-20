@@ -695,3 +695,7 @@
   attack after mounting and the fall before the next stat refresh. On seed 42,
   six waits in `mount_spooked` cost the rider 17 right-foot HP under the new
   rule and 14 on a v0.195.0 save. Compare the injury with the fall report.
+- For pet movement, check the serialized names in `io::enum_to_string<m_flag>`.
+  BN writes `MF_AVOID_DANGER_1` as `PATH_AVOID_DANGER_1`. Compare a real
+  dog's attempt to enter fire or an open pit with a clear floor, including
+  the survivor's cost, the animal's move balance and a reload.

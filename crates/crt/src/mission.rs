@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_pet_push()
+                            == (self.campaign_rules >= CampaignRules::NativePetPush)
                         && save.includes_native_mounted_combat()
                             == (self.campaign_rules >= CampaignRules::NativeMountedCombat)
                         && save.includes_native_pet_stash_activity()
@@ -933,6 +935,9 @@ impl Start<'_> {
                     if nearby.is_some() && self.campaign_rules >= CampaignRules::NativeMountedCombat
                     {
                         game.world.enable_native_mounted_combat()?;
+                    }
+                    if nearby.is_some() && self.campaign_rules >= CampaignRules::NativePetPush {
+                        game.world.enable_native_pet_push()?;
                     }
                 }
             }

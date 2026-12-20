@@ -63,6 +63,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_orders: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pet_push: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_bags: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pet_storage: bool,
@@ -243,6 +245,7 @@ impl<'a> World<'a> {
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
+            pet_push: self.pet_push,
             pet_bags: self.pet_bags,
             pet_storage: self.pet_storage,
             pet_stash: self.pet_stash,
@@ -344,6 +347,7 @@ impl<'a> World<'a> {
             "restore requires a fresh initial world"
         );
         s.check_zones()?;
+        ensure!(self.pet_push == s.pet_push, "changed BN pet push rules");
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
         ensure!(
             self.pet_training.map(|p| p.rules) == s.pet_training.map(|p| p.rules),

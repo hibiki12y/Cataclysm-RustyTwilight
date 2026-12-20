@@ -107,6 +107,9 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) stash_wait: Option<u64>,
+    /// Unpaid movement after a direct pet push, in hundredths of a move.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) pet_push_debt: u64,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -142,6 +145,7 @@ impl Timers {
             && self.pet_training.is_none()
             && self.mount_wait.is_none()
             && self.stash_wait.is_none()
+            && self.pet_push_debt == 0
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now
@@ -167,6 +171,7 @@ impl Timers {
             && self.pet_training.is_none()
             && self.mount_wait.is_none()
             && self.stash_wait.is_none()
+            && self.pet_push_debt == 0
             && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.

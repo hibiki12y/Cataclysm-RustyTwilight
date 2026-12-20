@@ -79,7 +79,7 @@ impl World<'_> {
             .or_else(|| m.pet_name())
     }
 
-    fn order_target(&self, dir: Direction) -> Option<usize> {
+    pub(super) fn order_target(&self, dir: Direction) -> Option<usize> {
         if !self.pet_orders {
             return None;
         }
