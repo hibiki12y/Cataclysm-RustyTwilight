@@ -940,6 +940,35 @@ fn deactivation_drops_ammo_as_bn_counts_it() {
     }
 }
 
+/// BN's monster::normalize_ammo splits a legacy round count by the
+/// starting proportions: `old * n / (100 * total)`. A turret saved with
+/// 9000 must drop 90 rounds. An unknown ammo id is left out with a
+/// warning, and the known round beside it still drops.
+#[test]
+fn legacy_and_unknown_robot_ammo_import_as_bn_reads_it() {
+    for (ammo, rounds, warned) in [
+        (json!(9000), 90, false),
+        (json!({"9mmfmj":40,"no_such_round":3}), 40, true),
+    ] {
+        let s = native(deployed("mon_turret_light", ammo)).unwrap();
+        let warning = s
+            .warnings()
+            .iter()
+            .any(|w| w == "Unknown robot ammunition was omitted.");
+        assert_eq!(warning, warned, "{:?}", s.warnings());
+        let mut w = current(&s);
+        let robot = w.monsters()[0].position;
+        let preview = w.robot_shutdown(East).unwrap();
+        assert_eq!(
+            preview.ammo.into_iter().collect::<Vec<_>>(),
+            [("9mmfmj".to_owned(), rounds)]
+        );
+        w.deactivate_robot(East).unwrap();
+        assert_eq!(units(&w, robot, "9mmfmj"), rounds);
+        restore(&s, &w);
+    }
+}
+
 /// A carded mech has no bag, armor or leash. Its battery keeps its charge
 /// and drops on the survivor's square, and the frame becomes its item.
 #[test]
