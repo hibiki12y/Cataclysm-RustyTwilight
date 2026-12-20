@@ -1,6 +1,7 @@
 if (BUILD_TESTING AND (TILES OR CURSES))
     file(GLOB CATACLYSM_BN_TEST_SOURCES
-            ${CMAKE_SOURCE_DIR}/tests/*.cpp)
+            ${CMAKE_SOURCE_DIR}/tests/*.cpp
+            ${CMAKE_SOURCE_DIR}/tests/rusty_twilight/*.cpp)
 
     # Enabling benchmarks
     add_definitions(-DCATCH_CONFIG_ENABLE_BENCHMARKING)
