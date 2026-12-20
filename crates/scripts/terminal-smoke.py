@@ -548,6 +548,37 @@ def companion_actions(press, tr, save, before, *, name):
         press("l")
         press("?", tr("밀려난 위치", "Fling landing"))
         return
+    if name in ("mech_card", "bot_card"):
+        press("_")
+        if name == "bot_card":
+            press("2", tr("- 보안 카드", "- Security card"))
+            press(
+                "-",
+                tr("군용 ID 카드", "Military ID card"),
+                tr("이 카드를 갖고 있지 않습니다.", "You do not carry this card."),
+            )
+            press(".", tr("군용 ID 카드가 있어야", "Military ID card required"))
+            press("_")
+        press("6", tr("- 보안 카드", "- Security card"))
+        press(
+            "-",
+            tr("보안 카드", "SECURITY CARD"),
+            tr("산업용 ID 카드", "Industrial ID card"),
+            tr("100 행동력", "100 moves"),
+        )
+        save()
+        if name == "bot_card":
+            press(".", tr("따라오기 시작합니다", "begins to follow you"))
+            return
+        press(".", tr("조종석을 열었습니다", "whirs to life"))
+        press("_")
+        press("6", tr("- 배터리", "- battery"))
+        press("-", tr("로봇 배터리", "MECH BATTERY"))
+        press(".", tr("배터리를 장착했습니다.", "Mech battery installed."))
+        press("_")
+        press("6", tr("M 탑승", "M pilot mech"))
+        press("m")
+        return
     if name == "mech_charge":
         press("_", "99701/100000", tr("다음 자가 충전", "Next recharge"), "+200   1s")
         save()
@@ -1769,6 +1800,8 @@ def check(binary, data, directory):
         ("horse_bile", ".?"),
         ("mech", "_6-._6ml_4d_6-."),
         ("mech_burst", "_6-._6m*m6."),
+        ("mech_card", "_6-._6-._6m"),
+        ("bot_card", "_2-._6-."),
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:

@@ -24,6 +24,8 @@ pub enum CompanionChoice {
     Battery {
         action: Option<MechAction>,
     },
+    /// Swipe the security card an idle robot requires.
+    Card,
 }
 
 impl CompanionChoice {
@@ -43,7 +45,7 @@ impl CompanionChoice {
         match self {
             Self::Milk { .. } | Self::PourMilk { .. } => ',',
             Self::Shear => 'x',
-            Self::Battery { .. } => '-',
+            Self::Battery { .. } | Self::Card => '-',
         }
     }
 }
@@ -77,6 +79,10 @@ impl MobilityMenu {
         let Some(dir) = self.direction else {
             return vec![];
         };
+        // game::examine tries the card before the pet menu of a mech.
+        if key == '-' && world.robot_card(dir).is_some() {
+            return vec![Card];
+        }
         if key == '-' && self.selected_mech(world).is_some() {
             let actions = world.mech_actions(dir);
             if actions.is_empty() {
@@ -161,7 +167,7 @@ impl MobilityMenu {
             .companion_rows(world, key)
             .first()
             .copied()
-            .context("choose a suitable animal or mech first")?;
+            .context("choose a suitable animal, mech or robot first")?;
         self.rope = None;
         self.companion = Some(choice);
         Ok(())
@@ -267,6 +273,9 @@ impl Session<'_> {
             }
             return Ok(());
         }
+        if item == CompanionChoice::Card {
+            return self.swipe_card(key);
+        }
         let mut action = String::from("_");
         let mut next = world.clone();
         let notice = if key == 'n' && pending {
@@ -328,6 +337,7 @@ impl Session<'_> {
                         Notice::MechBattery(change)
                     }
                     CompanionChoice::Battery { action: None } => bail!("no compatible battery"),
+                    CompanionChoice::Card => unreachable!(),
                     CompanionChoice::Milk { vessel: None }
                         if !world.native_companion_actions_enabled() =>
                     {
@@ -371,6 +381,40 @@ impl Session<'_> {
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push_str(&action);
+        self.commit_commands();
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    /// Committing the row is BN's yes answer. Without the card, BN names
+    /// it and nothing else happens, so the replay records nothing.
+    fn swipe_card(&mut self, key: char) -> Result<()> {
+        ensure!(matches!(key, '.' | 'y'), "swipe the card with .");
+        let dir = self.mobility.direction.context("no selected robot")?;
+        let card = self
+            .mission
+            .world
+            .robot_card(dir)
+            .context("no robot to activate")?;
+        if card.item.is_none() {
+            self.cancel();
+            self.notice = Some(Notice::RobotCard(card));
+            return Ok(());
+        }
+        let mut next = self.mission.world.clone();
+        let card = next.swipe_robot_card(dir)?;
+        if next.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        self.mission.world = next;
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.cancel();
+        self.notice = Some(Notice::RobotCard(card));
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.extend(['_', step_key(dir), '-', '.']);
         self.commit_commands();
         Ok(())
     }

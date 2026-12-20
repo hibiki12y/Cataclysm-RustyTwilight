@@ -23,7 +23,10 @@ impl World<'_> {
             return false;
         }
         let native = actor.native.as_ref();
-        let mood = native.map(|n| n.mood).unwrap_or_default();
+        let mood = crate::attitude::Mood {
+            friendly: actor.bn_friendly(),
+            ..native.map(|n| n.mood).unwrap_or_default()
+        };
         let Some(mount) = self.ridden_animal().and_then(|m| m.definition) else {
             return false;
         };

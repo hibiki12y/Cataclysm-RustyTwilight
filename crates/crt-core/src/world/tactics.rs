@@ -132,6 +132,13 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) mech: Option<super::mounts::MechChange>,
+    /// A card swipe or payment changed the creature's side at runtime.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) allegiance: Option<super::mounts::Allegiance>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -181,6 +188,7 @@ impl Timers {
             && self.sheared_until.is_none()
             && !self.work_tie
             && self.mech.is_none()
+            && self.allegiance.is_none()
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now

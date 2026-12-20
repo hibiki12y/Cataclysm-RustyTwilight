@@ -2165,6 +2165,8 @@ def companions(dest):
         "horse_acid",
         "horse_sap",
         "horse_bile",
+        "mech_card",
+        "bot_card",
     ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
@@ -2194,6 +2196,22 @@ def companions(dest):
                     coords=[east],
                     targets=[27],
                     str_values=["temp_tie"],
+                )
+        elif name in ("mech_card", "bot_card"):
+            # Idle robots have BN friendly 0 and no pet effect. The
+            # cleaner bot takes the industrial card. The hauler south of
+            # the survivor needs a military card that is not carried.
+            pet.update(typeid="mon_mech_lifter", hp=400)
+            del pet["friendly"], pet["effects"]
+            actor["inv"] = [item("id_industrial"), item("id_industrial")]
+            if name == "mech_card":
+                actor["inv"].append(
+                    item("huge_atomic_battery_cell", item("battery", charges=90001))
+                )
+            else:
+                pet.update(typeid="mon_hazmatbot", hp=120)
+                actors.append(
+                    dict(typeid="mon_haulerbot", hp=120, pos_abs=(2405, 2406, 0))
                 )
         elif name in ("mech_charge", "mech_wall", "mech_collision"):
             charge = name == "mech_charge"
@@ -2302,8 +2320,9 @@ def companions(dest):
             turn=43919 if name == "mech_charge" else 43200,
             **actor,
         )
-        # A roofed floor leaves a slug with only one square of night vision.
-        grass = name in ("horse_acid", "horse_sap", "horse_bile")
+        # A roofed floor leaves a slug or a robot with only one square of
+        # night vision. A robot on grass can follow the survivor at noon.
+        grass = name in ("horse_acid", "horse_sap", "horse_bile", "bot_card")
         terrain = [["t_grass" if grass else "t_floor", 144]]
         if name == "mech_wall":
             terrain = [["t_floor", 67], "t_wall_bulkhead", ["t_floor", 76]]

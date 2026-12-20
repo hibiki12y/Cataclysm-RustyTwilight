@@ -92,7 +92,8 @@ const HELP: &str =
                    Milk without a bottle with E to drink or G to pour on the ground.
                    Use 1-9 for the square (5 at your feet), [ ] for the amount, then .
                    Press _ to resume animal work, then N to cancel or . to finish.
-                   For a friendly mech, use - and . to change its battery, M to pilot,
+                   For an idle mech or utility robot, use - and . to swipe the ID card
+                   it needs. Then use - and . on a mech to change its battery, M to pilot,
                    * to aim, and _ with an exit direction and D to dismount.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
@@ -1897,6 +1898,9 @@ fn main() -> Result<()> {
                             if let Some(stock) = world.livestock(dir) {
                                 state["mobility"]["livestock"] = serde_json::to_value(stock)?;
                             }
+                            if let Some(card) = world.robot_card(dir) {
+                                state["mobility"]["robot_card"] = serde_json::to_value(card)?;
+                            }
                             if let Some(mech) = session.mobility.selected_mech(world) {
                                 state["mobility"]["mech"] = serde_json::to_value(mech)?;
                                 state["mobility"]["battery_actions"] =
@@ -3082,6 +3086,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
                 if m.is_docile() {
                     actor["docile"] = true.into();
+                }
+                if world.native_robot_controls_enabled() && m.native_speed().is_some() {
+                    actor["robot"] = json!({
+                        "friendly": m.bn_friendly(),
+                        "pet_seconds": m.pet_effect_seconds(),
+                    });
                 }
                 if let Some(care) = world.animal_care(m) {
                     actor["animal_care"] = json!(care);

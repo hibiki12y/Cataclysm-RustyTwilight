@@ -32,7 +32,7 @@ pub(super) use training::{TrainingChange, TrainingRules};
 impl Monster<'_> {
     pub(super) fn friendly_animal(&self) -> bool {
         self.is_rescue_dog()
-            || self.native.as_ref().is_some_and(|m| m.mood.friendly)
+            || self.bn_friendly()
             || self.tamed_by_feeding()
             || self.mission_pet.is_some()
             || self.summon.as_ref().is_some_and(|s| s.friendly())

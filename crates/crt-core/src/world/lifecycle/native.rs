@@ -92,7 +92,7 @@ impl World<'_> {
                 if !native.archived || state.last_updated >= i64::from(clock.turn) {
                     continue;
                 }
-            } else if !(reenter || native.mood.friendly && state.effect_pet) {
+            } else if !(reenter || actor.bn_friendly() && actor.bn_pet_effect()) {
                 continue;
             }
             let slot = actor.spawn_index;

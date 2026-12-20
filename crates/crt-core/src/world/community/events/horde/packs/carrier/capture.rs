@@ -62,7 +62,7 @@ impl CatTrip {
 }
 
 fn chance(m: &Monster<'_>, hp: u16) -> u8 {
-    if m.native.as_ref().is_some_and(|n| n.mood.friendly) {
+    if m.bn_friendly() {
         return 1;
     }
     // monster::hp_percentage uses integer division. one_in(0) and

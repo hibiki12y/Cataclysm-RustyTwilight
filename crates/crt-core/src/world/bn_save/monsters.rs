@@ -208,6 +208,15 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) well_fed: Option<u32>,
+    /// The BN `pet` effect never decays, but each payment to a grocery
+    /// bot adds its minutes. Since v0.200.0, keep a total other than the
+    /// single turn that taming or a card swipe records.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) pet_duration: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
@@ -397,6 +406,7 @@ impl RawMonster {
             pet: None,
             tack_index,
             well_fed: None,
+            pet_duration: None,
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
@@ -424,6 +434,9 @@ impl RawMonster {
                         "invalid BN pet effect"
                     );
                     evolution.effect_pet = true;
+                    if inventory.native_world && seconds != 1 {
+                        state.pet_duration = Some(seconds);
+                    }
                 }
                 "monster_armor" => {
                     ensure!(
@@ -629,6 +642,14 @@ impl NativeMonster {
                     .iter()
                     .chain(self.cooldowns.keys())
                     .any(|kind| kind.companion_projectile())
+        }
+    }
+
+    /// Older revisions discarded the length of the permanent effect.
+    pub(super) fn valid_robot_controls(&self, enabled: bool) -> bool {
+        match self.pet_duration {
+            None => true,
+            Some(seconds) => enabled && seconds > 1 && self.evolution.is_some_and(|e| e.effect_pet),
         }
     }
 

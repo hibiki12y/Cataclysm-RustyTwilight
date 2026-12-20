@@ -34,10 +34,8 @@ impl Monster<'_> {
         }
         // A payment or hacking prompt takes priority over mfriend_menu.
         self.definition.is_some_and(|d| {
-            self.native
-                .as_ref()
-                .is_some_and(|n| n.evolution.is_some_and(|e| e.effect_pet))
-                || !["RIDEABLE_MECH", "CARD_OVERRIDE", "PAY_BOT"]
+            self.bn_pet_effect()
+                || !super::super::mounts::ROBOT_FLAGS
                     .iter()
                     .any(|f| d.flags.contains(*f))
         })

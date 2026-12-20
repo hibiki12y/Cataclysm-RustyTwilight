@@ -6,10 +6,13 @@ mod care;
 mod companions;
 mod husbandry;
 mod mechs;
+mod robots;
 pub use husbandry::{AnimalProduct, AnimalWork, AnimalWorkReport, Livestock, MilkUse, MilkVessel};
 pub(super) use husbandry::{Udder, Work};
 pub(super) use mechs::MechChange;
 pub use mechs::{MechAction, MechStatus};
+pub use robots::RobotCard;
+pub(super) use robots::{Allegiance, ROBOT_FLAGS};
 mod fear;
 
 pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;
@@ -76,6 +79,12 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     companion_actions: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    robot_controls: Option<u64>,
     /// Whether the survivor was riding at the last Character::reset_stats.
     #[serde(
         default,
@@ -207,6 +216,7 @@ impl<'a> World<'a> {
             mounted_combat: false,
             companions: None,
             companion_actions: None,
+            robot_controls: None,
             rider_dodge: None,
             initial_rider_dodge: false,
             slot,
@@ -328,6 +338,7 @@ impl<'a> World<'a> {
                 state.mounted_combat,
                 state.companions,
                 state.companion_actions,
+                state.robot_controls,
             )
         };
         ensure!(

@@ -7,8 +7,23 @@ use crate::controls::CompanionChoice;
 use crt_core::{AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse};
 
 impl Language {
+    /// BN names the card in its prompt and in the missing-card notice.
+    pub(in crate::view) fn security_card(self, id: &str) -> &'static str {
+        if id == "id_military" {
+            self.text("군용 ID 카드", "Military ID card")
+        } else {
+            self.text("산업용 ID 카드", "Industrial ID card")
+        }
+    }
+
     pub(in crate::view) fn livestock_commands(self, s: &Session) -> Vec<(char, &'static str)> {
         let mut actions = vec![];
+        if s.mobility
+            .direction
+            .is_some_and(|dir| s.mission.world.robot_card(dir).is_some())
+        {
+            actions.push(('-', self.text("보안 카드", "Security card")));
+        }
         if let Some(stock) = s
             .mobility
             .direction
@@ -52,6 +67,17 @@ impl Language {
                 }
                 actions.push(('_', tr("돌아가기", "Back")));
                 return actions;
+            }
+            Some(CompanionChoice::Card) => {
+                if s.mobility
+                    .direction
+                    .and_then(|dir| w.robot_card(dir))
+                    .is_some_and(|card| card.item.is_some())
+                {
+                    actions.push(('.', tr("카드 긁기", "Swipe card")));
+                } else {
+                    actions.push(('.', tr("확인", "Check")));
+                }
             }
             Some(CompanionChoice::Battery { action }) => {
                 if let Some(a) = action {
@@ -195,6 +221,7 @@ impl View {
             CompanionChoice::PourMilk { .. } => tr("바닥에 붓기", "POUR ON GROUND"),
             CompanionChoice::Shear => tr("털 깎기", "SHEARING"),
             CompanionChoice::Battery { .. } => tr("로봇 배터리", "MECH BATTERY"),
+            CompanionChoice::Card => tr("보안 카드", "SECURITY CARD"),
         };
         let mut lines = vec![
             self.paint(RUST, line(&format!("{title}   {name}"))),
@@ -255,7 +282,40 @@ impl View {
             )));
             return lines;
         }
-        if let CompanionChoice::Battery { action } = choice {
+        if choice == CompanionChoice::Card {
+            let card = direction
+                .and_then(|dir| w.robot_card(dir))
+                .expect("selected robot");
+            let name = self.language.security_card(card.card);
+            lines.push(line(&format!("{}   {name}", tr("필요한 카드", "Required"))));
+            if let Some(id) = card.item {
+                lines.push(self.paint(WATER, line(&format!("#{id}   {name}"))));
+                lines.push(line(tr("카드 한 장을 소모합니다.", "The card is used up.")));
+                lines.push(line(if card.mech {
+                    tr(
+                        "기체는 조종사를 기다리며 움직이지 않습니다.",
+                        "The mech waits for a pilot.",
+                    )
+                } else {
+                    tr("로봇이 생존자를 따라옵니다.", "The robot will follow you.")
+                }));
+                lines.push(self.paint(
+                    MINT,
+                    line(tr(
+                        ". / Enter 카드 긁기   100 행동력",
+                        ". / Enter swipe card   100 moves",
+                    )),
+                ));
+            } else {
+                lines.push(self.paint(
+                    AMBER,
+                    line(tr(
+                        "이 카드를 갖고 있지 않습니다.",
+                        "You do not carry this card.",
+                    )),
+                ));
+            }
+        } else if let CompanionChoice::Battery { action } = choice {
             let mech = menu.selected_mech(w).expect("selected mech");
             lines.push(line(&mech.battery));
             match action {

@@ -91,6 +91,7 @@ impl<'a> Monster<'a> {
             self.timers.nickname = None;
             self.forget_feeding();
             self.timers.pet_play = None;
+            self.timers.allegiance = None;
             if let Some(native) = &mut self.native {
                 let n = std::sync::Arc::make_mut(native);
                 n.mood.friendly = false;

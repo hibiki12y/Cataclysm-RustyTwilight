@@ -61,10 +61,12 @@ impl Monster<'_> {
                 .x
                 .abs_diff(self.position.x)
                 .max(player.y.abs_diff(self.position.y));
-            match &self.native {
-                Some(row) => def.reaction_with_mood(self.hp, distance, row.mood),
-                None => def.reaction(self.hp, distance),
-            }
+            // A card swipe or payment changes only the friendly flag.
+            let mood = crate::attitude::Mood {
+                friendly: self.bn_friendly(),
+                ..self.native.as_ref().map(|n| n.mood).unwrap_or_default()
+            };
+            def.reaction_with_mood(self.hp, distance, mood)
         })
     }
 

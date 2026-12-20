@@ -770,3 +770,12 @@
 - A test module loaded with an explicit path resolves its own modules
   relative to the containing directory. Give a nested test file its path
   from that directory so rustfmt and rustc load the same file.
+- A follower test needs a robot that can see the survivor. Without
+  senses, or on a roofed floor, a robot with no `vision_night` sees one
+  square and stops. Use an open `t_dirt` submap at noon with senses on.
+- A new revision flag makes older fixtures invalid. When a legacy fixture
+  removes a flag, also remove every later flag and the import fields that
+  only the later revision allows, such as `pet_duration`.
+- Keep a runtime change of allegiance out of the fingerprinted native
+  monster record. Store it per actor and read friendliness and the `pet`
+  effect only through the helpers that honor it.

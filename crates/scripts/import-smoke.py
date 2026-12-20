@@ -167,6 +167,8 @@ CASES = {
     "shear": ("_x_", ".", ["--seed", "42"]),
     "mech": ("_6-._6ml", "_4d_6-.", ["--seed", "42"]),
     "mech_burst": ("_6-._6m*m6", ".", ["--seed", "42"]),
+    "mech_card": ("_6-.", "_6-._6m", ["--seed", "42"]),
+    "bot_card": ("_2-._6-.", "4444....", ["--seed", "42"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -700,6 +702,36 @@ def check_monster_shots(name, initial, continued):
             )
         ):
             raise RuntimeError(f"{name} damaged the wrong defender")
+
+
+def check_robot_cards(name, initial, continued):
+    """A swipe costs one card and 100 moves. A missing card changes nothing."""
+    robot = initial["monsters"][0]
+    if not (
+        initial["elapsed_moves"] == 100
+        and initial["inventory"].get("id_industrial") == 1
+        and robot["robot"] == {"friendly": True, "pet_seconds": 1}
+        and robot["attitude"] == "friend"
+    ):
+        raise RuntimeError(f"{name} spent the wrong card or time")
+    if name == "mech_card":
+        mech = continued["movement"].get("mech") or {}
+        if not (
+            continued["movement"]["mode"] == "ride"
+            and mech.get("charges") == 90001
+            and continued["monsters"][0]["robot"]["pet_seconds"] == 1
+        ):
+            raise RuntimeError("a carded mech did not accept its battery and pilot")
+        return
+    hauler = initial["monsters"][1]
+    moved = continued["monsters"][0]
+    if not (
+        hauler["id"] == "mon_haulerbot"
+        and hauler["robot"] == {"friendly": False, "pet_seconds": None}
+        and moved["following"]
+        and moved["position"][0] < robot["position"][0]
+    ):
+        raise RuntimeError("the cleaner bot did not follow or the hauler woke up")
 
 
 def check_companions(name, initial, continued):
@@ -2515,6 +2547,8 @@ def check_world(binary, data, directory, source):
         check_mounted_floors(name, initial, continued)
     if name in {"milk", "shear", "mech", "mech_burst", "horse_melee"}:
         check_companions(name, initial, continued)
+    if name in {"mech_card", "bot_card"}:
+        check_robot_cards(name, initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
         check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:

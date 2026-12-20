@@ -173,6 +173,10 @@ pub struct MonsterDefinition {
     pub(crate) mech_weapon: Option<String>,
     #[serde(skip)]
     pub(crate) mech_str_bonus: u16,
+    /// The item a deactivated robot or summon becomes. Only the robot
+    /// control revision fingerprints it.
+    #[serde(skip)]
+    pub(crate) revert_to_itype: Option<String>,
     #[serde(skip)]
     pub(crate) pet_training: Option<PetTraining>,
     /// PLAYER_CLOSE is BN's serialized name for the HOSTILE_CLOSE trigger.
@@ -242,6 +246,7 @@ impl MonsterDefinition {
             mech_battery: None,
             mech_weapon: None,
             mech_str_bonus: 0,
+            revert_to_itype: None,
             pet_training: None,
             fear_triggers: BTreeSet::new(),
             tactics: super::Tactics::default(),
@@ -339,6 +344,17 @@ impl MonsterDefinition {
             }
         }
         number(record, "mech_str_bonus", &mut self.mech_str_bonus)?;
+        if let Some(target) = record.get("revert_to_itype") {
+            self.revert_to_itype = if target == "" {
+                None
+            } else {
+                Some(
+                    identifier(target)
+                        .context("invalid revert_to_itype")?
+                        .to_owned(),
+                )
+            };
+        }
         // BN inherits an omitted profile but a new object starts from mtype defaults.
         if let Some(profile) = record.get("pet_training") {
             self.pet_training = Some(PetTraining::read(profile)?);

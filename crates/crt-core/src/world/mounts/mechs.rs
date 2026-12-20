@@ -36,13 +36,17 @@ pub struct MechStatus {
 }
 
 impl Monster<'_> {
-    /// Native hostile/inactive machines cannot be piloted as pets.
+    /// Native hostile/inactive machines cannot be piloted as pets. A card
+    /// swipe makes an imported frame a pet at runtime.
     pub fn is_mech(&self) -> bool {
         self.definition.is_some_and(|d| d.rideable_mech())
-            && self
-                .native
-                .as_ref()
-                .is_some_and(|n| n.mood.friendly && n.pet.is_some())
+            && match self.timers.allegiance {
+                Some(state) => state.friendly && state.pet.is_some(),
+                None => self
+                    .native
+                    .as_ref()
+                    .is_some_and(|n| n.mood.friendly && n.pet.is_some()),
+            }
     }
 
     pub(in crate::world) fn mech_cell(&self) -> Option<u64> {

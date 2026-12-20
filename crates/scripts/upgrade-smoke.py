@@ -778,6 +778,9 @@ def examples(minor):
             "_6-._6m*m6",
             ".",
         )
+    if minor >= 199:
+        # An idle robot in an older campaign keeps its old menu: no card row.
+        yield "old_card", ["--import-bn-world", "demo/mech_card/test.sav"], "_6", "_."
     if minor >= 39:
         yield (
             "pyro_practice",

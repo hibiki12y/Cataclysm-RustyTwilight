@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.199.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.200.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1951,10 +1951,13 @@ cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 
 
 ## 탑승형 로봇 조종
 
+v0.200.0부터는 정지한 기체와 작업 로봇도 깨울 수 있습니다. 로봇을 선택하고 **-** 로 보안 카드 메뉴를 연 뒤 **.** 으로 카드를 긁으세요. 군용 기체에는 군용 ID 카드, 다른 로봇에는 산업용 ID 카드가 필요합니다. 카드 한 장을 쓰고 100행동점이 지납니다. 기체는 조종사를 기다리고 다른 로봇은 생존자를 따라옵니다. 카드가 없으면 필요한 카드 이름만 알려 주고 시간은 지나지 않습니다.
 우호적인 로봇을 선택하고 **-** 로 배터리 메뉴를 여세요. **.** 으로 장착하거나 분리합니다. 내장 무기가 있는 기체는 손을 비운 뒤 **M**으로 탑승하세요.
 걷기는 전력 2, 웅크려 이동하면 1, 달리면 3을 씁니다. **_**와 내릴 방향을 누르고 **D**로 하차하세요. 분리한 배터리는 생존자의 발밑에 놓입니다.
 
 ```sh
+cargo run --quiet --locked -- --import-bn-world demo/mech_card/test.sav --seed 42 --replay '_6-._6-._6m'
+cargo run --quiet --locked -- --import-bn-world demo/bot_card/test.sav --seed 42 --replay '_2-._6-.4444....'
 cargo run --quiet --locked -- --import-bn-world demo/mech/test.sav --seed 42 --replay '_6-._6ml' --save pilot-v199.json
 cargo run --quiet --locked -- --load pilot-v199.json --replay '_4d_6-.'
 cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 42 --replay '_6-._6m*m6.'
@@ -2828,7 +2831,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.199.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.200.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

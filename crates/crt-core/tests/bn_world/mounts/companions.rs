@@ -5,6 +5,8 @@ use crt_core::{AnimalProduct, AttackSource, Combatant, HitResult, MechAction};
 
 #[path = "companions/actions.rs"]
 mod actions;
+#[path = "companions/robots.rs"]
+mod robots;
 
 const CELL: &str = "huge_atomic_battery_cell";
 

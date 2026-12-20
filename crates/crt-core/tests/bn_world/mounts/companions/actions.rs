@@ -206,10 +206,9 @@ fn imported_bathtub_milk_stays_loose_only_in_the_new_revision() {
     assert_eq!(loose, 5);
     assert_eq!(jugs(&w), [(floor, 2)]);
     let mut old = serde_json::to_value(&s).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_companion_actions")
-        .unwrap();
+    for key in ["native_robot_controls", "native_companion_actions"] {
+        old.as_object_mut().unwrap().remove(key).unwrap();
+    }
     let old: BnSave = serde_json::from_value(old).unwrap();
     let mut legacy = jugs(&game(&old));
     legacy.sort_unstable_by_key(|(p, _)| (p.x, p.y));

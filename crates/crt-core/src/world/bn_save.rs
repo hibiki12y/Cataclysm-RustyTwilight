@@ -116,6 +116,8 @@ pub struct BnSave {
     native_companions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_companion_actions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_robot_controls: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -1043,6 +1045,7 @@ impl BnSave {
             native_pet_push: native_world,
             native_companions: native_world,
             native_companion_actions: native_world,
+            native_robot_controls: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1079,6 +1082,10 @@ impl BnSave {
             stimulant: player.stim,
             warnings,
         })
+    }
+
+    pub fn includes_native_robot_controls(&self) -> bool {
+        self.native_robot_controls
     }
 
     pub fn includes_native_companion_actions(&self) -> bool {
@@ -1355,6 +1362,13 @@ impl BnSave {
                 self.native_monster_records().all(|m| m.move_debt == 0)
             },
             "invalid BN pet push revision"
+        );
+        ensure!(
+            (!self.native_robot_controls || self.native_companion_actions)
+                && self
+                    .native_monster_records()
+                    .all(|m| m.valid_robot_controls(self.native_robot_controls)),
+            "invalid BN robot control revision"
         );
         ensure!(
             (!self.native_companion_actions || self.native_companions)

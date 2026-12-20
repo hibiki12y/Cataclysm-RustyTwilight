@@ -42,10 +42,7 @@ impl Monster<'_> {
                 .is_some_and(|d| !d.flags.contains("RIDEABLE_MECH"))
             && (self.tamed_by_feeding()
                 || self.mission_pet.is_some()
-                || self
-                    .native
-                    .as_ref()
-                    .is_some_and(|n| n.mood.friendly && n.evolution.is_some_and(|e| e.effect_pet)))
+                || self.bn_friendly() && self.bn_pet_effect())
     }
 
     fn initial_leash(&self) -> LeashState {

@@ -384,3 +384,116 @@ fn cockpit_previews_the_next_real_gain_at_the_global_boundary() {
     s.key('_').unwrap();
     replay_from(initial, &reload(&s));
 }
+
+fn idle_robot(
+    name: &str,
+    start: Start<'_>,
+    kind: &str,
+    items: serde_json::Value,
+) -> Session<'static> {
+    let kind = kind.to_owned();
+    pen_with(name, start, move |raw| {
+        raw["active_monsters"] = json!([{"typeid":kind,"pos_abs":[3,2,0],"hp":120}]);
+        raw["player"]["inv"] = items;
+    })
+}
+
+/// The `-` key swipes the industrial card an idle lifter needs. Commit
+/// the row after a reload, then insert a battery and board through the
+/// same key. The replay must match the live session.
+#[test]
+fn an_idle_lifter_takes_a_card_then_a_battery_and_a_pilot() {
+    let mut s = idle_robot(
+        "card",
+        Start::default(),
+        "mon_mech_lifter",
+        json!([{"typeid":"id_industrial"},{"typeid":"huge_atomic_battery_cell","charges":149}]),
+    );
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 보안 카드", "- Security card")]);
+    s.key('-').unwrap();
+    shows(
+        &s,
+        &[
+            ("보안 카드", "SECURITY CARD"),
+            ("산업용 ID 카드", "Industrial ID card"),
+            ("#2", "#2"),
+            ("100 행동력", "100 moves"),
+        ],
+    );
+    assert!(s.commands().is_empty());
+    let mut s = reload(&s);
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(&s, &[("조종석을 열었습니다", "whirs to life")]);
+    assert_eq!(s.commands(), "_6-.");
+    assert_eq!(s.mission.world.elapsed_moves() - before, 100);
+    assert!(s.mission.world.instance(2).is_none());
+    let mut s = reload(&s);
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 배터리", "- battery"), ("M 탑승", "M pilot mech")]);
+    s.replay("-._6m").unwrap();
+    assert!(s.mission.world.piloting_mech());
+    replay_from(initial, &reload(&s));
+}
+
+/// A missing military card is named for the hauler and costs nothing,
+/// and the replay stays empty. A hostile lifter and a v0.199.0 campaign
+/// offer no card row at all.
+#[test]
+fn a_missing_card_is_named_while_hostile_and_old_robots_offer_none() {
+    let mut s = idle_robot(
+        "no-card",
+        Start::default(),
+        "mon_haulerbot",
+        json!([{"typeid":"id_industrial"}]),
+    );
+    s.replay("_6-").unwrap();
+    shows(
+        &s,
+        &[
+            ("군용 ID 카드", "Military ID card"),
+            (
+                "이 카드를 갖고 있지 않습니다.",
+                "You do not carry this card.",
+            ),
+        ],
+    );
+    let mut s = reload(&s);
+    s.key('.').unwrap();
+    shows(
+        &s,
+        &[("군용 ID 카드가 있어야", "Military ID card required")],
+    );
+    assert!(s.commands().is_empty());
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    assert!(
+        s.mission.world.monsters()[0].attitude(s.mission.world.player())
+            != crt_core::MonsterAttitude::Friend
+    );
+    reload(&s);
+    let mut angry = pen_with("angry-card", Start::default(), |raw| {
+        raw["active_monsters"] =
+            json!([{"typeid":"mon_mech_lifter","pos_abs":[3,2,0],"hp":400,"anger":100}]);
+        raw["player"]["inv"] = json!([{"typeid":"id_industrial"}]);
+    });
+    angry.replay("_6").unwrap();
+    assert!(angry.key('-').is_err());
+    let mut old = idle_robot(
+        "old-card",
+        Start {
+            campaign_rules: CampaignRules::NativeCompanionActions,
+            ..Start::default()
+        },
+        "mon_mech_lifter",
+        json!([{"typeid":"id_industrial"}]),
+    );
+    old.replay("_6").unwrap();
+    assert!(old.key('-').is_err());
+    assert!(old
+        .mission
+        .world
+        .robot_card(crt_core::Direction::East)
+        .is_none());
+}

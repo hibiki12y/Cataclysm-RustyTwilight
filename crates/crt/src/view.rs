@@ -1505,6 +1505,30 @@ impl View {
                     AMBER,
                     tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
                 ),
+                Some(Notice::RobotCard(card)) => match card.item {
+                    None => self.paint(
+                        AMBER,
+                        format!(
+                            " {}{}",
+                            self.language.security_card(card.card),
+                            tr("가 있어야 작동합니다.", " required to activate it.")
+                        ),
+                    ),
+                    Some(_) if card.mech => self.paint(
+                        MINT,
+                        tr(
+                            " 기체가 깨어나 조종석을 열었습니다.",
+                            " The mech whirs to life for a pilot.",
+                        ),
+                    ),
+                    Some(_) => self.paint(
+                        MINT,
+                        tr(
+                            " 로봇이 당신을 따라오기 시작합니다.",
+                            " The robot begins to follow you.",
+                        ),
+                    ),
+                },
                 Some(Notice::MechBattery(change)) => self.paint(
                     MINT,
                     match change {
