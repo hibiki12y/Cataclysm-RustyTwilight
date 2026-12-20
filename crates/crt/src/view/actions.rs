@@ -797,16 +797,21 @@ impl Language {
             Mode::Mobility if game.mobility.armor.is_some() => self.armor_commands(game),
             Mode::Mobility if game.mobility.stash.is_some() => self.stash_commands(game),
             Mode::Mobility if game.mobility.bag.is_some() => self.bag_commands(game),
-            Mode::Mobility if world.piloting_mech() => vec![
+            Mode::Mobility if world.piloting_mech() => [
                 ('d', tr("로봇에서 내리기", "Dismount mech")),
                 ('u', tr("일어서기", "Stand")),
                 ('c', tr("웅크리기", "Crouch")),
-            ],
+            ]
+            .into_iter()
+            .chain(self.card_command(game))
+            .collect(),
             Mode::Mobility if game.mobility.selected_mech(world).is_some() => vec![
                 ('-', tr("배터리", "Battery")),
                 ('m', tr("로봇 탑승", "Pilot mech")),
             ],
-            Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
+            Mode::Mobility if world.is_riding() => std::iter::once(('d', tr("내리기", "Dismount")))
+                .chain(self.card_command(game))
+                .collect(),
             Mode::Mobility => {
                 let mut choices = vec![
                     ('u', tr("서기", "Stand")),

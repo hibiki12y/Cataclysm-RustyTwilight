@@ -311,7 +311,7 @@ impl<'a> World<'a> {
         self.zombies.iter().find(|m| {
             m.position == p
                 && (m.pet().is_some()
-                    || self.native_companions_enabled() && m.is_mech()
+                    || self.native_companions_enabled() && self.pilotable(m)
                     || (self.animal_care_enabled() && m.can_tame()))
         })
     }
@@ -516,7 +516,7 @@ impl<'a> World<'a> {
         ensure!(!self.knocked_down(), "stand before mounting");
         let i = self.adjacent_animal(dir)?;
         let m = &self.zombies[i];
-        if m.is_mech() && self.native_companions_enabled() {
+        if self.pilotable(m) && self.native_companions_enabled() {
             ensure!(
                 self.valid_mech_rider(m)
                     && m.disabled_until() <= self.elapsed_moves

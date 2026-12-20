@@ -1958,7 +1958,7 @@ cargo run --quiet --locked -- --import-bn-world demo/milk_spill/test.sav --seed 
 
 ## Pilot a mech
 
-From v0.200.0 you can also wake an idle mech or utility robot. Select it, press **-** to open the security card menu and press **.** to swipe the card. A military mech needs a military ID card. Other robots need an industrial ID card. The swipe uses one card and 100 moves. A mech then waits for a pilot, and other robots follow you. Without the card, the game names the card you need and no time passes.
+From v0.200.0 you can also wake an idle mech or utility robot. Select it, press **-** to open the security card menu and press **.** to swipe the card. A robot with the military flag (the combat and recon mechs and the hauler bot) needs a military ID card. Every other robot (the lifter mech and the cleaner bot) needs an industrial ID card. You can also swipe from a saddle or a cockpit. The swipe uses one card and 100 moves. A mech then waits for a pilot, and other robots follow you. Without the card, the game names the card you need and no time passes.
 Select a friendly mech and press **-** to manage its battery. Press **.** to insert or remove a pack.
 Free your hands before boarding a mech with an integrated gun. Press **M** on the selected mech to board.
 Walking costs two charges per step, crouching one and running three. Press **_**, choose an exit direction and press **D** to dismount. A removed pack lands at your feet.

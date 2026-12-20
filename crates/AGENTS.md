@@ -779,3 +779,10 @@
 - Keep a runtime change of allegiance out of the fingerprinted native
   monster record. Store it per actor and read friendliness and the `pet`
   effect only through the helpers that honor it.
+- Gate a BN menu on the BN effect it tests, not on an import helper
+  struct. The importer builds a rideable `Pet` for any friendly frame, but
+  BN opens the battery and pilot entries only with the `pet` effect.
+- A panel or action-bar branch that returns early, such as the cockpit or
+  saddle lists, must still show every key the controls accept there.
+- A "stays still" test must give a follower a reason to move: walk the
+  survivor away in daylight and compare against a robot that does follow.

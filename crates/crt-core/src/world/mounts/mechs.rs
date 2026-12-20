@@ -37,7 +37,8 @@ pub struct MechStatus {
 
 impl Monster<'_> {
     /// Native hostile/inactive machines cannot be piloted as pets. A card
-    /// swipe makes an imported frame a pet at runtime.
+    /// swipe makes an imported frame a pet at runtime. From v0.200.0 the
+    /// world also asks for the BN `pet` effect; see [`World::pilotable`].
     pub fn is_mech(&self) -> bool {
         self.definition.is_some_and(|d| d.rideable_mech())
             && match self.timers.allegiance {
@@ -120,7 +121,7 @@ impl<'a> World<'a> {
             ensure!(
                 self.native_companions_enabled()
                     && m.definition.is_some_and(|d| d.rideable_mech())
-                    && (original || m.is_mech() && state.cell.is_some()),
+                    && (original || self.pilotable(m) && state.cell.is_some()),
                 "invalid saved mech"
             );
             if let Some(id) = state.cell {
@@ -154,8 +155,21 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// BN reaches the battery and pilot entries only through pet_menu,
+    /// which needs the `pet` effect. The import keeps its rideable state
+    /// for any friendly frame, so test the effect itself. A frame the
+    /// survivor already pilots stays a mech until the survivor leaves it.
+    pub(in crate::world) fn pilotable(&self, m: &Monster<'_>) -> bool {
+        m.is_mech()
+            && (!self.native_robot_controls_enabled()
+                || m.bn_pet_effect()
+                || self
+                    .ridden_animal()
+                    .is_some_and(|ridden| std::ptr::eq(m, ridden)))
+    }
+
     pub(super) fn valid_mech_rider(&self, m: &Monster<'_>) -> bool {
-        if !m.is_mech() {
+        if !self.pilotable(m) {
             return false;
         }
         if !self.native_companions_enabled() {
@@ -176,7 +190,7 @@ impl<'a> World<'a> {
     }
 
     pub fn mech_status(&self, m: &Monster<'_>) -> Option<MechStatus> {
-        if !self.native_companions_enabled() || !m.is_mech() || !self.can_see(m.position) {
+        if !self.native_companions_enabled() || !self.pilotable(m) || !self.can_see(m.position) {
             return None;
         }
         let def = m.definition?;

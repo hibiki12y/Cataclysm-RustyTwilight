@@ -16,14 +16,17 @@ impl Language {
         }
     }
 
-    pub(in crate::view) fn livestock_commands(self, s: &Session) -> Vec<(char, &'static str)> {
-        let mut actions = vec![];
-        if s.mobility
+    /// BN examines a robot from a saddle or a cockpit too, so every
+    /// mobility command list offers the card the controls accept.
+    pub(in crate::view) fn card_command(self, s: &Session) -> Option<(char, &'static str)> {
+        s.mobility
             .direction
-            .is_some_and(|dir| s.mission.world.robot_card(dir).is_some())
-        {
-            actions.push(('-', self.text("보안 카드", "Security card")));
-        }
+            .and_then(|dir| s.mission.world.robot_card(dir))
+            .map(|_| ('-', self.text("보안 카드", "Security card")))
+    }
+
+    pub(in crate::view) fn livestock_commands(self, s: &Session) -> Vec<(char, &'static str)> {
+        let mut actions: Vec<_> = self.card_command(s).into_iter().collect();
         if let Some(stock) = s
             .mobility
             .direction
@@ -596,6 +599,9 @@ impl View {
                 "이동 전력   걷기 2 · 웅크리기 1 · 달리기 3",
                 "Move power   walk 2 · crouch 1 · run 3",
             )));
+            if let Some((key, label)) = self.language.card_command(s) {
+                lines.push(self.paint(AMBER, line(&format!("{key} {label}"))));
+            }
             if mech.weapon.is_some() {
                 lines.push(line(tr(
                     "메뉴를 닫고 * 조준 · 발사",
