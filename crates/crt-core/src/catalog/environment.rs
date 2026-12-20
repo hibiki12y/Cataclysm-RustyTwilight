@@ -41,7 +41,8 @@ pub enum FieldKind {
 }
 
 impl FieldKind {
-    /// Extra fields participate only in the expanded spell rules.
+    /// Fields gated by the expanded spell rules in the base catalog.
+    /// Hazard campaigns and saved BN sparks have separate sources.
     pub fn requires_arcana(self) -> bool {
         matches!(
             self,

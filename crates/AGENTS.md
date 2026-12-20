@@ -699,3 +699,7 @@
   BN writes `MF_AVOID_DANGER_1` as `PATH_AVOID_DANGER_1`. Compare a real
   dog's attempt to enter fire or an open pit with a clear floor, including
   the survivor's cost, the animal's move balance and a reload.
+- Before testing field avoidance, check the actual field on the imported
+  destination. BN can store electricity without a spell pack. Compare a
+  push into sparks on plain floor with one after they expire and resume
+  during a negative field age as well as just before the final tick.

@@ -154,7 +154,7 @@ STAGES = {
     "pet_armor": ("crowded", "before", "equipped", "removed", "resistant", "dead"),
     "pet_stash": ("before", "stone", "both", "selected", "restored", "empty"),
     "pet_bag": ("before", "attached", "removed", "loaded", "unpacked", "dead"),
-    "pet_push": ("before", "blocked", "moved", "diagonal"),
+    "pet_push": ("before", "blocked", "moved", "diagonal", "sparks"),
     "pet_orders": (
         "before",
         "named",
@@ -3209,6 +3209,16 @@ def continue_push(play, initial, folder):
         and both == play("direct", ["--load", "before"], "_4>_8>_2>_6>_3>")
         and (folder / "both").read_bytes() == (folder / "direct").read_bytes(),
         "the diagonal drone push changed after a reload",
+    )
+    # BN replaced the pit with ordinary floor carrying one electrical field.
+    # The same dog must still refuse the step, even after removing the BN files.
+    sparks = play("avoided", ["--load", "sparks"], "_2>")
+    elm = next(m for m in sparks["monsters"] if m.get("name") == "Elm")
+    check(
+        sparks["elapsed_moves"] == 30
+        and nearby_companions(sparks) == nearby_companions(initial["sparks"])
+        and not elm.get("move_debt_hundredths"),
+        "a forced step into sparks must cost the survivor but leave Elm in place",
     )
 
 

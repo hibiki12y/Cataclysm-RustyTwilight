@@ -1911,6 +1911,7 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 In the last example a wall stops Cedar. Both attempts cost your survivor 30 moves.
 In `push_occupied`, a second dog blocks the way. In `push_tied`, the dog keeps its rope.
 Try `_3>` in `push_drone` to push a friendly drone southeast.
+Dogs avoid fire and electrical sparks even when pushed. Sparks in a BN save work without a spell pack. Fresh intensity-one sparks fade after two seconds. You can then push the dog onto the cleared floor.
 
 ## Continue a trip from a BN world
 

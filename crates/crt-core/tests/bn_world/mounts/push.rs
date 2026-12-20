@@ -89,6 +89,32 @@ fn blocked_pet_push_spends_the_attempt_without_charging_a_step() {
     }
 }
 
+/// BN sparks last two seconds at intensity one. A save between the blocked
+/// push and the last spark must not leave an invisible permanent obstacle.
+#[test]
+fn a_pet_can_be_pushed_after_the_imported_sparks_expire() {
+    use crt_core::FieldKind::Electricity;
+    let save = pen(
+        dog(),
+        "t_floor",
+        json!([7, 5, ["fd_electricity", 1, 0, {"electricity_conducted": true}]]),
+    );
+    let mut w = game(&save);
+    let to = w.monsters()[0].position.neighbor(East).unwrap();
+    assert_eq!(w.field_at(to, Electricity), 1);
+    assert!(!w.push_pet(East).unwrap());
+    w.advance_time(169).unwrap();
+    assert_eq!(w.signed_field_age_at(to, Electricity), Some(1));
+    let mut restored = resume(&save, &w);
+    for world in [&mut w, &mut restored] {
+        world.advance_time(1).unwrap();
+        assert_eq!(world.field_at(to, Electricity), 0);
+        assert!(world.push_pet(East).unwrap());
+        assert_eq!(world.monsters()[0].position, to);
+    }
+    assert_eq!(state(&restored), state(&w));
+}
+
 /// Individual BN flags override the ordinary walking case. A stationary
 /// animal stays put, and a flying one crosses a pit at the flat cost.
 #[test]

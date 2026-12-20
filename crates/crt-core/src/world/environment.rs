@@ -201,7 +201,7 @@ impl World<'_> {
                 if changed {
                     self.invalidate_visibility();
                 }
-            } else if self.arcana_enabled() {
+            } else if self.arcana_enabled() || self.map.conditions.is_some() {
                 let seconds = tick.min(end) - previous;
                 let life = self.map.catalog().climate.fields[&FieldKind::Electricity].half_life;
                 let e = self.environment.as_mut().expect("enabled");

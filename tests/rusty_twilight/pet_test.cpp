@@ -12,6 +12,7 @@
 #    include "input.h"
 #    include "item.h"
 #    include "iuse.h"
+#    include "map/field_type.h"
 #    include "map/map.h"
 #    include "math/rng_scope.h"
 #    include "monexamine.h"
@@ -155,7 +156,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_dog_leash", "[.][crt_native_dog_l
 }
 
 /// Use both native interaction menus to compare a blocked push with an
-/// ordinary step. Capture each balance before the next turn awards moves.
+/// ordinary step. Replace a pit with sparks on open ground to check field
+/// avoidance separately. Capture each balance before the next turn awards moves.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_push", "[.][crt_native_pet_push]") {
     prepare("CRT Push", point(6, 6));
     const auto window = pet_menu_window{};
@@ -208,6 +210,15 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_push", "[.][crt_native_pet_pu
     REQUIRE(who.get_moves() == 50);
     REQUIRE(who.bub_pos() == origin);
     capture("diagonal");
+
+    const auto destination = origin + point(0, 2);
+    get_map().ter_set(destination, ter_id("t_floor"));
+    REQUIRE(get_map().add_field(destination, fd_electricity, 1, 0_turns, false));
+    capture("sparks");
+    pet_choice(pit, {"p"}, 30);
+    REQUIRE(pit.bub_pos() == origin + point_south);
+    REQUIRE(pit.get_moves() == 0);
+    REQUIRE(who.get_moves() == 20);
 }
 
 /// Compare the pet and non-pet rename dialogs, including the 20-cell

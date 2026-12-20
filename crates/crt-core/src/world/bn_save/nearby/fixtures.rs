@@ -63,11 +63,12 @@ impl Conditions {
                         ensure!(value.is_boolean(), "invalid BN electricity flag");
                     }
                 }
-                // Native imports use the general field rules. A spell
-                // pack can add extra runtime effects to a new campaign.
-                let Some(kind) =
-                    kind.filter(|k| !k.requires_arcana() && *k != crate::FieldKind::Water)
-                else {
+                // Ordinary BN maps can contain sparks without a spell pack.
+                // Animals check the live field before taking a forced step.
+                let Some(kind) = kind.filter(|k| {
+                    *k == crate::FieldKind::Electricity
+                        || !k.requires_arcana() && *k != crate::FieldKind::Water
+                }) else {
                     inv.warnings
                         .insert("Unsupported field types were omitted.".into());
                     continue;

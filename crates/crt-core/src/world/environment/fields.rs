@@ -130,27 +130,29 @@ impl Fields {
         for (&i, cell) in &self.cells {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
+                let source = || {
+                    map.conditions
+                        .as_ref()
+                        .and_then(|s| s.field(point(map, i), *k))
+                };
                 ensure!(
                     (*k != FieldKind::Water || sprinklers)
                         && (*k != FieldKind::FungicidalGas || fungus)
                         && (hazards
                             || !k.requires_arcana()
                             || map.catalog().arcana_enabled()
+                            || *k == FieldKind::Electricity && source().is_some()
                             || *k == FieldKind::Acid && sprinklers)
                         && (1..=3).contains(&c.intensity)
                         && ((0..i64::from(map.catalog().climate.fields[k].half_life))
                             .contains(&c.age)
-                            || map
-                                .conditions
-                                .as_ref()
-                                .and_then(|s| s.field(point(map, i), *k))
-                                .is_some_and(|f| {
-                                    // Native fire can be fuelled beyond turn zero.
-                                    // An already mature field keeps its exact age
-                                    // only until the first simulation tick.
-                                    let loaded = i64::from(f.age);
-                                    (loaded..0).contains(&c.age) || loaded == c.age
-                                })),
+                            || source().is_some_and(|f| {
+                                // Native fire can be fuelled beyond turn zero.
+                                // An already mature field keeps its exact age
+                                // only until the first simulation tick.
+                                let loaded = i64::from(f.age);
+                                (loaded..0).contains(&c.age) || loaded == c.age
+                            })),
                     "invalid field state"
                 );
             }
@@ -163,15 +165,11 @@ impl Fields {
         let mut changed = false;
         self.cells.retain(|_, row| {
             if let Some(cloud) = row.get_mut(&FieldKind::Electricity) {
-                let age = (cloud.age as u64).saturating_add(seconds);
-                let lost = age / u64::from(life);
-                cloud.age = (age % u64::from(life)) as i64;
-                if lost > 0 {
-                    changed = true;
-                    cloud.intensity = cloud.intensity.saturating_sub(lost.min(3) as u8);
-                    if cloud.intensity == 0 {
-                        row.remove(&FieldKind::Electricity);
-                    }
+                let previous = cloud.intensity;
+                cloud.advance(seconds, life);
+                changed |= previous != cloud.intensity;
+                if cloud.intensity == 0 {
+                    row.remove(&FieldKind::Electricity);
                 }
             }
             !row.is_empty()

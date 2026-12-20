@@ -455,6 +455,35 @@ fn native_fields_and_storage_are_live_after_reload() {
     assert_eq!(continued.grid(), resumed.grid());
 }
 
+/// Native sparks can predate the start of decay. Import the old numeric id
+/// without the spell or hazard rules and resume while the age is negative.
+#[test]
+fn native_sparks_keep_their_delay_without_a_spell_pack() {
+    use crt_core::FieldKind::Electricity;
+    let f = Files::new();
+    let mut input = map();
+    input[0]["version"] = json!(29);
+    input[0]["fields"] = json!([7, 5, [19, 1, -2]]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    drop(f);
+    let mut w = in_atmosphere(&save);
+    let at = Point { x: 67, y: 65 };
+    assert_eq!(w.signed_field_age_at(at, Electricity), Some(-2));
+    w.advance_time(100).unwrap();
+    assert_eq!(w.signed_field_age_at(at, Electricity), Some(-1));
+    let mut restored = in_atmosphere(&save);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for world in [&mut w, &mut restored] {
+        world.advance_time(299).unwrap();
+        assert_eq!(world.signed_field_age_at(at, Electricity), Some(1));
+        world.advance_time(1).unwrap();
+        assert_eq!(world.field_at(at, Electricity), 0);
+    }
+}
+
 /// Version 29 submaps use numeric field ids. Resolve the local catalog
 /// before saving and keep even a mature cloud until its first live update.
 #[test]
