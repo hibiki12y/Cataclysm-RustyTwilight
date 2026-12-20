@@ -1304,6 +1304,10 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husba
     const auto tied = efftype_id("tied");
     const auto shorn = efftype_id("sheared");
     REQUIRE(sheep->ammo.at(milk) == 5);
+    // Leave room for the serving so "Consume it" needs no extra
+    // confirmation about wasting food or drink.
+    who.set_stored_kcal(who.max_stored_kcal() / 2);
+    who.set_thirst(50);
     REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
     auto& bottle = who.i_add(item::spawn("bottle_plastic"));
     auto& tool = who.i_add(item::spawn("elec_shears"));
@@ -1367,12 +1371,13 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husba
             REQUIRE_FALSE(sheep->has_effect(tied));
             REQUIRE(bottle.contents.empty());
         };
-        const auto ground = [&]() {
-            const auto stack = get_map().i_at(who.bub_pos() + point_south);
-            REQUIRE(stack.size() == 1);
-            const auto* const portion = *stack.begin();
-            REQUIRE(portion->typeId() == milk);
-            return portion->charges;
+        const auto destination = who.bub_pos() + point_south;
+        const auto puddle = field_type_id("fd_milk");
+        auto& here = get_map();
+        REQUIRE(here.get_field_intensity(destination, puddle) == 0);
+        const auto check_puddle = [&](int intensity) {
+            REQUIRE(here.i_at(destination).empty());
+            REQUIRE(here.get_field_intensity(destination, puddle) == intensity);
         };
         SECTION("drink a serving") {
             const auto roll = rng_scope{42};
@@ -1384,23 +1389,33 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husba
         SECTION("empty the udder") {
             queue_responses({"g", "j"});
             finish(100);
-            REQUIRE(ground() == 5);
+            check_puddle(2);
             REQUIRE(sheep->ammo.at(milk) == 0);
             capture("poured");
         }
         SECTION("pour two") {
-            queue_responses({"G"});
-            // The amount prompt starts with the whole yield selected.
-            auto erase = SDL_Event{};
-            erase.key.type = SDL_EVENT_KEY_DOWN;
-            erase.key.key = SDLK_BACKSPACE;
-            erase.key.down = true;
-            REQUIRE(SDL_PushEvent(&erase));
-            queue_responses({"2", "\n", "j"});
+            // The amount starts at the full yield. Ctrl+U clears the
+            // input before the digit is entered through the text popup.
+            queue_responses({"G", "\x15", "2", "\n", "j"});
             finish(100);
-            REQUIRE(ground() == 2);
             REQUIRE(sheep->ammo.at(milk) == 3);
+            check_puddle(1);
             capture("poured_some");
+        }
+        SECTION("pour into a bathtub") {
+            here.furn_set(destination, furn_id("f_bathtub"));
+            REQUIRE(here.has_flag("LIQUIDCONT", destination));
+            capture("basin_ready");
+            queue_responses({"g", "j"});
+            finish(100);
+            const auto stack = here.i_at(destination);
+            REQUIRE(stack.size() == 1);
+            const auto* const portion = *stack.begin();
+            REQUIRE(portion->typeId() == milk);
+            REQUIRE(portion->charges == 5);
+            REQUIRE(here.get_field_intensity(destination, puddle) == 0);
+            REQUIRE(sheep->ammo.at(milk) == 0);
+            capture("basin_milk");
         }
         SECTION("cancel the liquid prompt") {
             queue_responses({"\x1b"});
@@ -1605,6 +1620,10 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") 
         const auto contact = first + point_east;
         auto* const target = g->place_critter_at(mtype_id("mon_zombie_hulk"), first);
         REQUIRE(target != nullptr);
+        // Keep the impacted bodies in place while the imported pilot
+        // makes the three regular attacks before the hydraulic swing.
+        target->set_speed_base(1);
+        target->set_moves(0);
         const auto speed = 3 * mech.type->melee_dice * mech.type->melee_sides;
         REQUIRE(speed == 96);
         const auto health = target->get_hp();
@@ -1624,6 +1643,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") 
             auto* const other = g->place_critter_at(mtype_id("mon_zombie_hulk"), contact);
             REQUIRE(other != nullptr);
             REQUIRE(other->get_hp() == health);
+            other->set_speed_base(1);
+            other->set_moves(0);
             capture("collision_ready");
             g->fling_creature(target, 0_degrees, speed);
             REQUIRE(target->bub_pos() == first);

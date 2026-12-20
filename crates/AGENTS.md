@@ -708,6 +708,18 @@
 - Check terminal and SDL shortcuts before assigning a new submenu key.
   Both clients reserve P to save, even when replay accepts it as an
   ordinary letter. Exercise the chosen key through both input paths.
+  When a list opens a directional submenu, use a real arrow key to
+  choose a square in each client and compare it with a keypad replay.
+  Keep amount changes and destination changes independent.
+- Check the resolved BN `spill_field` and `item::on_drop` before treating
+  a poured liquid as an item. Compare the field intensity on a floor
+  with loose charges in a `LIQUIDCONT` bathtub. Only containers expose
+  `contents`. Leave room for a serving in the drinking fixture to avoid
+  a nutrition prompt. Clear the prefilled pour amount with Ctrl+U and
+  verify both the remaining yield and the actual destination.
+  Also import the BN save written after the pour. The ground importer
+  packs a containerless liquid in its default vessel unless the square
+  is a basin in a new revision, so check `contents` on the imported item.
 - Native spawn slots are local to each floor. Load two mechs in slot
   zero on different floors, cross a stair and check their distinct
   physical batteries and full charge counts after a reload.
@@ -723,7 +735,10 @@
   restore with the same seed, including the timed symptom stream.
 - When adding a native-world revision, update the shared legacy
   fixture in `tests/bn_world.rs` and validate it with `build_nearby`.
-  Deserialization alone does not check revision dependencies.
+  Deserialization alone does not check revision dependencies. When adding
+  a field, check every loop over `climate.fields`, including fungicide
+  absorption. Load a previous release's ordinary campaign as well as a
+  native world before declaring the new fingerprint compatible.
 - Kill a ridden frame with nonempty death drops. Initial map placement
   forbids the player's square, but a mount has to leave its gear right
   there. Verify the capped loss, drop counts and rider's kill total.
@@ -732,10 +747,18 @@
   that a larger yield cannot start as a zero-cost import.
 - A native world's first combat roll can stay fixed across CLI seeds.
   Schedule two attackers one wait apart and save between them to exercise
-  both defenders through ordinary play.
+  both defenders through ordinary play. In the seed 42 lifter examples,
+  save after three regular swings and check the fourth swing for a
+  five-charge hydraulic impact. Compare HP with that intermediate save.
 - For timed relics, distinguish an unprocessed item from one that has
   already been carried. Check a floor item and an installed pack one move
   before the same global tick, then check that a full pack keeps its clock.
+  Import a carried cell with its inventory flag already set. A world
+  needs its native revision flags when validating that clock. Check sap
+  on the player too, since the generic stat modifier uses the same ID.
+- In a single imported submap, count the 12×12 saved tiles separately
+  from the surrounding rock. For a miss through the aimed square, target
+  the smaller rider. A horse fills the entire square.
 - An immobile monster can fire. Check range on a diagonal using the world's
   distance option and shoot through a creature with a lower spawn slot.
   A miss passing through the aimed square must never reroll against it.

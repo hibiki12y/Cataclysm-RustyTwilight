@@ -1,6 +1,8 @@
 //! Sparse, finite plumes. Diffusion transfers existing intensity. A closed
 //! door prevents spread, and a fire must find flammable fuel to ignite.
 
+mod spill;
+
 use super::{
     ensure, index, point, BTreeMap, Deserialize, Environment, FieldKind, Point, Random, Result,
     Serialize, Weather, World,
@@ -117,7 +119,7 @@ impl Fields {
         hazards: bool,
         sprinklers: bool,
         fungus: bool,
-        projectiles: bool,
+        companion_fields: bool,
     ) -> Result<()> {
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
             if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
@@ -138,7 +140,7 @@ impl Fields {
                 };
                 ensure!(
                     (*k != FieldKind::Water || sprinklers)
-                        && (*k != FieldKind::Bile || projectiles)
+                        && (!k.companion_field() || companion_fields)
                         && (*k != FieldKind::FungicidalGas || fungus)
                         && (hazards
                             || !k.requires_arcana()
@@ -380,7 +382,7 @@ impl World<'_> {
                 && self.map.at(p).is_some()
                 && (1..=3).contains(&intensity)
                 && (kind != FieldKind::Water || self.trap_scripts_enabled())
-                && (kind != FieldKind::Bile || self.native_companion_actions_enabled())
+                && (!kind.companion_field() || self.native_companion_actions_enabled())
                 && (kind != FieldKind::FungicidalGas || self.fungal_monsters_enabled())
                 && (self.hazard_fields_enabled()
                     || !kind.requires_arcana()

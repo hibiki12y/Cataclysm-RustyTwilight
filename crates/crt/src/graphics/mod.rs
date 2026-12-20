@@ -261,12 +261,12 @@ impl Client {
             (Mode::Homestead, Keycode::LEFT) => '4',
             (Mode::Homestead, Keycode::RIGHT) => '6',
             (Mode::Mobility, Keycode::UP | Keycode::LEFT)
-                if session.mobility.stash.is_some() || session.mobility.companion.is_some() =>
+                if session.mobility.arrows_cycle_rows() =>
             {
                 '['
             }
             (Mode::Mobility, Keycode::DOWN | Keycode::RIGHT)
-                if session.mobility.stash.is_some() || session.mobility.companion.is_some() =>
+                if session.mobility.arrows_cycle_rows() =>
             {
                 ']'
             }

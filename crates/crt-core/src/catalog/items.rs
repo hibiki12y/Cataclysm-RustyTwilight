@@ -164,6 +164,9 @@ pub struct ItemDefinition {
     pub(crate) max_damage: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
+    /// An inherited fd_milk spill turns a pour into a field on ordinary ground.
+    #[serde(skip)]
+    pub(crate) spills_milk: bool,
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
     #[serde(skip)]
     pub conductive: bool,
@@ -1080,6 +1083,9 @@ impl Loaded {
         }
         if let Some(ml) = assigned(record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
+        }
+        if let Some(spill) = record.get("spill_field") {
+            def.spills_milk = spill == "fd_milk";
         }
         if let Some(phase) = record.get("phase") {
             def.liquid = match phase.as_str() {

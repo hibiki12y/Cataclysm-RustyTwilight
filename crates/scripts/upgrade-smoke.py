@@ -767,7 +767,7 @@ def examples(minor):
         # behavior after a save upgrade, even at a new charging boundary.
         yield "old_cell", ["--import-bn-world", "demo/mech_charge/test.sav"], "_", "_._"
         yield "old_spray", ["--import-bn-world", "demo/horse_bile/test.sav"], "", ".?"
-        yield "old_fling", ["--import-bn-world", "demo/mech_wall/test.sav"], "", "l?"
+        yield "old_fling", ["--import-bn-world", "demo/mech_wall/test.sav"], "lll", "l?"
         yield "old_shot", ["--import-bn-world", "demo/horse_acid/test.sav"], ".?", "?.?"
         yield "milking", ["--import-bn-world", "demo/milk/test.sav"], "_6,]x_", "."
         yield "shearing", ["--import-bn-world", "demo/shear/test.sav"], "_x_", "."

@@ -88,8 +88,8 @@ fn unassigned_milk_rejects_bad_amounts_and_distant_pours_atomically() {
     }
 }
 
-/// Verify physical ground portions, their age and the remaining yield
-/// both for a partial pour and for emptying the animal at the player's feet.
+/// Check the spill depth and remaining yield after a partial pour and
+/// after emptying the animal at the player's feet. Neither creates loot.
 #[test]
 fn pouring_milk_charges_one_transfer_and_never_creates_a_container() {
     let s = native(dairy(5, false)).unwrap();
@@ -123,17 +123,166 @@ fn pouring_milk_charges_one_transfer_and_never_creates_a_container() {
         assert!(!tied(&w));
         assert_eq!(w.livestock(East).unwrap().charges, 5 - charges);
         assert!(ids(&w, "bottle_plastic").is_empty());
-        let portions = ids(&w, "milk_raw")
-            .iter()
-            .map(|&id| {
-                assert_eq!(w.instance(id).unwrap().position, Some(at));
-                assert!(w.contents(id).is_none());
-                assert!(w.food(id).unwrap().age_seconds <= 2);
-                w.pack_charges(id).unwrap()
-            })
-            .sum::<u16>();
-        assert_eq!(portions, charges);
+        assert!(ids(&w, "milk_raw").is_empty());
+        assert_eq!(w.field_at(at, FieldKind::Milk), if at_feet { 2 } else { 1 });
+        assert_eq!(
+            w.field_at(w.player(), FieldKind::Milk),
+            if at_feet { 2 } else { 0 }
+        );
     }
+}
+
+/// A real basin retains all five portions after saving. An ordinary
+/// floor uses the inherited spill_field and cannot be picked up for drinking.
+#[test]
+fn a_bathtub_holds_loose_milk_instead_of_a_spill_field() {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav")).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_floor",144]],"furniture":[[4,5,"f_bathtub"]]}]));
+    files.write("test.sav", dairy(5, false));
+    let s = files.load().unwrap();
+    let mut w = current(&s);
+    let at = w.player().neighbor(West).unwrap();
+    w.start_animal_work(East, AnimalProduct::Milk, None)
+        .unwrap();
+    w.finish_milking(MilkUse::Ground { at, charges: 5 })
+        .unwrap();
+    let w = restore(&s, &w);
+    assert_eq!(w.field_at(at, FieldKind::Milk), 0);
+    assert!(ids(&w, "bottle_plastic").is_empty());
+    let portions = ids(&w, "milk_raw")
+        .iter()
+        .map(|&id| {
+            assert_eq!(w.instance(id).unwrap().position, Some(at));
+            assert!(w.contents(id).is_none());
+            assert!(w.food(id).unwrap().age_seconds <= 2);
+            w.pack_charges(id).unwrap()
+        })
+        .sum::<u16>();
+    assert_eq!(portions, 5);
+}
+
+/// BN keeps loose milk in a bathtub. Import it loose with its saved rot
+/// and check a reload. Milk on the floor beside it, and the same tub in a
+/// save from before v0.199.0, still use the default jug as before.
+#[test]
+fn imported_bathtub_milk_stays_loose_only_in_the_new_revision() {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav")).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    let milk = |n: u16| json!([{"typeid":"milk_raw","charges":n,"rot":600,"active":true}]);
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_floor",144]],"furniture":[[4,5,"f_bathtub"]],
+        "items":[4,5,milk(5),5,6,milk(2)]}]));
+    files.write("test.sav", dairy(0, false));
+    let s = files.load().unwrap();
+    let jugs = |w: &World| {
+        ids(w, "jug_plastic")
+            .into_iter()
+            .map(|id| {
+                let stack = w.contents(id).unwrap();
+                assert_eq!(w.item_id(stack.kind), "milk_raw");
+                (w.instance(id).unwrap().position.unwrap(), stack.charges)
+            })
+            .collect::<Vec<_>>()
+    };
+    let w = current(&s);
+    let (basin, floor) = (
+        w.player().neighbor(West).unwrap(),
+        w.player().neighbor(South).unwrap(),
+    );
+    let w = restore(&s, &w);
+    let loose = ids(&w, "milk_raw")
+        .into_iter()
+        .filter(|&id| w.instance(id).unwrap().position == Some(basin))
+        .map(|id| {
+            assert!(w.contents(id).is_none());
+            assert_eq!(w.food(id).unwrap().age_seconds, 600);
+            w.pack_charges(id).unwrap()
+        })
+        .sum::<u16>();
+    assert_eq!(loose, 5);
+    assert_eq!(jugs(&w), [(floor, 2)]);
+    let mut old = serde_json::to_value(&s).unwrap();
+    old.as_object_mut()
+        .unwrap()
+        .remove("native_companion_actions")
+        .unwrap();
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    let mut legacy = jugs(&game(&old));
+    legacy.sort_unstable_by_key(|(p, _)| (p.x, p.y));
+    assert_eq!(legacy, [(basin, 5), (floor, 2)]);
+}
+
+/// A tub can also hold a liquid that BN tagged for a mission. Only plain
+/// charges stay loose, so the tagged milk must still import in its default
+/// jug instead of failing the whole world.
+#[test]
+fn tagged_bathtub_milk_keeps_the_default_vessel() {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav")).unwrap();
+    fs::remove_file(files.0.join("o.-1.-1")).unwrap();
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_floor",144]],"furniture":[[4,5,"f_bathtub"]],
+        "items":[4,5,[{"typeid":"milk_raw","charges":3,"mission_id":7}]]}]));
+    files.write("test.sav", dairy(0, false));
+    let s = files.load().unwrap();
+    let w = current(&s);
+    let basin = w.player().neighbor(West).unwrap();
+    let jugs = ids(&w, "jug_plastic");
+    assert_eq!(jugs.len(), 1);
+    assert_eq!(w.instance(jugs[0]).unwrap().position, Some(basin));
+    assert_eq!(w.contents(jugs[0]).unwrap().charges, 3);
+    assert!(ids(&w, "milk_raw")
+        .into_iter()
+        .all(|id| w.instance(id).unwrap().position.is_none()));
+}
+
+/// Four separate quarter-litre pours deepen one existing patch before
+/// reaching a new square. A full cow yield spreads ten litres over four.
+#[test]
+fn milk_spills_deepen_and_expand_only_over_open_ground() {
+    let s = native(dairy(5, false)).unwrap();
+    let mut w = current(&s);
+    let at = w.player();
+    for n in 1..=4 {
+        w.start_animal_work(East, AnimalProduct::Milk, None)
+            .unwrap();
+        w.finish_milking(MilkUse::Ground { at, charges: 1 })
+            .unwrap();
+        w = restore(&s, &w);
+        assert_eq!(w.field_at(at, FieldKind::Milk), n.min(3));
+        let around: u8 = crt_core::Direction::ALL
+            .into_iter()
+            .map(|dir| w.field_at(at.neighbor(dir).unwrap(), FieldKind::Milk))
+            .sum();
+        assert_eq!(around, u8::from(n == 4));
+    }
+    let mut raw = pen("mon_cow", json!([]));
+    raw["active_monsters"][0]["ammo"] = json!({"milk_raw":40});
+    let s = native(raw).unwrap();
+    let mut w = current(&s);
+    let at = w.player();
+    w.start_animal_work(East, AnimalProduct::Milk, None)
+        .unwrap();
+    w.finish_milking(MilkUse::Ground { at, charges: 40 })
+        .unwrap();
+    let w = restore(&s, &w);
+    let mut depths = std::iter::once(at)
+        .chain(
+            crt_core::Direction::ALL
+                .into_iter()
+                .map(|dir| at.neighbor(dir).unwrap()),
+        )
+        .map(|p| w.field_at(p, FieldKind::Milk))
+        .filter(|n| *n > 0)
+        .collect::<Vec<_>>();
+    depths.sort_unstable();
+    assert_eq!(depths, [1, 3, 3, 3]);
+    assert_eq!(w.field_at(at, FieldKind::Milk), 3);
+    assert!(ids(&w, "milk_raw").is_empty());
 }
 
 /// A powered cell must keep its own position in the global twelve-minute
@@ -343,8 +492,8 @@ fn throw_target(
     panic!("expected a successful hydraulic attack");
 }
 
-/// Trace a diagonal flight to the map edge and compare the last tile
-/// with a hard stop and a glass wall that gives way during the impact.
+/// Compare a bulkhead and a breakable window with a diagonal fling.
+/// The imported submap ends before the edge of the surrounding rock.
 #[test]
 fn hydraulic_landings_respect_walls_breakage_and_diagonal_edges() {
     use crt_core::Direction::SouthEast;
@@ -375,13 +524,17 @@ fn hydraulic_landings_respect_walls_breakage_and_diagonal_edges() {
             assert_eq!(path.landing, origin);
             assert!(w.map().standing_cost(next).is_none());
         } else {
-            assert_eq!(path.path.last(), Some(&path.landing));
-            assert!(path.path.len() > 1);
+            // The player starts at (5, 5) in the 12×12 saved submap.
+            let edge = Point {
+                x: w.player().x + 6,
+                y: w.player().y + if dir == SouthEast { 6 } else { 0 },
+            };
+            assert_eq!(path.landing, edge);
+            let rock = edge.neighbor(dir).unwrap();
+            assert_eq!(path.path.last(), Some(&rock));
+            assert!(w.map().standing_cost(rock).is_none());
             assert!(w.map().standing_cost(next).is_some());
-            if dir == SouthEast {
-                assert_eq!(path.landing.x, w.map().width() - 1);
-                assert_eq!(path.landing.y, w.map().height() - 1);
-            } else {
+            if wall == "t_wall_glass" {
                 assert!(report.damage.len() >= 2);
             }
         }
@@ -543,44 +696,64 @@ fn sap_affects_one_defender_and_can_expire_after_resuming() {
 /// A near miss through the aimed square must not reroll as an incidental hit.
 #[test]
 fn acid_misses_splash_at_the_endpoint_and_direct_hits_choose_one_body() {
-    let s = arena(
-        shooter("mon_slug_giant", "mon_horse", false, None),
-        "t_grass",
-    );
-    let base = outside(&s);
     let mut cases = [false; 4];
-    for seed in 0..256 {
-        let mut w = base.clone();
-        w.seed_combat(seed);
-        w.advance_time(50).unwrap();
-        let report = &w.combat_report().unwrap().attacks[0];
-        assert_eq!(report.source, AttackSource::Projectile);
-        assert_eq!(report.aimed_mount.as_deref(), Some("mon_horse"));
-        let trail = report.trajectory.as_ref().unwrap();
-        assert_eq!(trail.aim, Some(w.player()));
-        assert_eq!(w.field_at(trail.landing, FieldKind::Acid), 2);
-        let rider = report.defender == Combatant::Player;
-        let loss = 40 - w.ridden_animal().unwrap().hp;
-        let case = if report.result == HitResult::Hit {
-            assert_eq!(trail.landing, w.player());
-            assert_eq!(loss + w.damage_taken(), report.damage[0].dealt);
-            assert_eq!(if rider { loss } else { w.damage_taken() }, 0);
-            usize::from(rider)
-        } else {
-            assert_eq!(loss + w.damage_taken(), 0);
-            assert!(report.damage.is_empty());
-            if report.result == HitResult::Dodge {
-                continue;
+    // A horse fills its square. A smaller rider can be missed by less
+    // than one square, so the same aimed tile still appears in the path.
+    for aims_at_rider in [false, true] {
+        let s = arena(
+            shooter("mon_slug_giant", "mon_horse", aims_at_rider, None),
+            "t_grass",
+        );
+        let base = outside(&s);
+        for seed in 0..96 {
+            let mut w = base.clone();
+            w.seed_combat(seed);
+            w.advance_time(50).unwrap();
+            let report = &w.combat_report().unwrap().attacks[0];
+            assert_eq!(report.source, AttackSource::Projectile);
+            assert_eq!(
+                report.aimed_mount.as_deref(),
+                (!aims_at_rider).then_some("mon_horse")
+            );
+            let trail = report.trajectory.as_ref().unwrap();
+            assert_eq!(trail.aim, Some(w.player()));
+            assert_eq!(w.field_at(trail.landing, FieldKind::Acid), 2);
+            let rider = report.defender == Combatant::Player;
+            let loss = 40 - w.ridden_animal().unwrap().hp;
+            let case = if report.result == HitResult::Hit {
+                assert_eq!(trail.landing, w.player());
+                assert_eq!(loss + w.damage_taken(), report.damage[0].dealt);
+                assert_eq!(if rider { loss } else { w.damage_taken() }, 0);
+                if aims_at_rider {
+                    assert!(rider);
+                    continue;
+                }
+                usize::from(rider)
+            } else {
+                assert_eq!(loss + w.damage_taken(), 0);
+                assert!(report.damage.is_empty());
+                if report.result == HitResult::Dodge {
+                    continue;
+                }
+                assert!(report.dodge_roll >= report.attack_roll);
+                if trail.path.contains(&w.player()) {
+                    assert!(aims_at_rider);
+                    assert_eq!(trail.landing, w.player());
+                    3
+                } else {
+                    2
+                }
+            };
+            if !cases[case] {
+                resume_from(outside(&s), &w);
+                cases[case] = true;
             }
-            assert!(report.dodge_roll >= report.attack_roll);
-            2 + usize::from(trail.path.contains(&w.player()))
-        };
-        if !cases[case] {
-            resume_from(outside(&s), &w);
-            cases[case] = true;
-        }
-        if cases == [true; 4] {
-            return;
+            if cases == [true; 4] {
+                return;
+            }
+            if !aims_at_rider && cases[..3] == [true; 3] {
+                break;
+            }
         }
     }
     panic!("missing acid trajectories {cases:?}");

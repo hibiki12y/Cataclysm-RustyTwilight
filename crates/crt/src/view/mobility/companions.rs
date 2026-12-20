@@ -332,15 +332,13 @@ impl View {
                             AMBER,
                             line(if stock.charges == 0 {
                                 tr("젖이 없습니다.", "The udder is empty.")
+                            } else if w.native_companion_actions_enabled() {
+                                tr("사용 가능한 용기가 없습니다.", "No suitable container.")
                             } else {
-                                if w.native_companion_actions_enabled() {
-                                    tr("사용 가능한 용기가 없습니다.", "No suitable container.")
-                                } else {
-                                    tr(
-                                        "비어 있거나 같은 액체가 든 밀폐 용기가 필요합니다.",
-                                        "A watertight container with room is required.",
-                                    )
-                                }
+                                tr(
+                                    "비어 있거나 같은 액체가 든 밀폐 용기가 필요합니다.",
+                                    "A watertight container with room is required.",
+                                )
                             }),
                         ));
                     }

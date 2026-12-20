@@ -21,33 +21,64 @@ struct Pour {
 }
 
 impl World<'_> {
-    /// Ground liquid has no implicit packaging. Split at the catalog's
-    /// pack size so each loose portion count can round-trip independently.
+    /// Ordinary ground takes a spill field. A basin retains the physical
+    /// liquid without packaging, split into the catalog's pack sizes.
     pub(in crate::world) fn spill_liquid(
         &mut self,
         at: crate::Point,
         kind: Item,
         amount: u16,
     ) -> Result<()> {
-        let size = self
+        let liquid = self
             .item_definition(kind)
-            .filter(|d| d.liquid && d.count_by_charges)
-            .map(|d| d.default_charges)
-            .filter(|&n| n > 0)
+            .filter(|d| d.liquid && d.count_by_charges && d.default_charges > 0)
             .context("invalid liquid")?;
         ensure!(
             amount > 0 && self.can_drop_at(at),
             "cannot pour liquid here"
         );
+        let cell = self.map.at(at).expect("valid drop");
+        if super::has_flag(cell, "DESTROY_ITEM") || super::has_flag(cell, "SWIMMABLE") {
+            return Ok(());
+        }
+        if liquid.spills_milk && !super::has_flag(cell, "LIQUIDCONT") {
+            return self.spill_milk(at, liquid.volume_for(amount));
+        }
+        self.place_loose_liquid(at, kind, amount, None).map(drop)
+    }
+
+    /// Loose charges have no implicit packaging. Split at the catalog's pack
+    /// size so each portion count can round-trip independently. Returns the
+    /// ids of the new packs. A BN import passes the saved age of the liquid.
+    pub(in crate::world) fn place_loose_liquid(
+        &mut self,
+        at: crate::Point,
+        kind: Item,
+        amount: u16,
+        born_at: Option<i128>,
+    ) -> Result<std::ops::RangeInclusive<u64>> {
+        let size = self
+            .item_definition(kind)
+            .filter(|d| d.liquid && d.count_by_charges && d.default_charges > 0)
+            .context("invalid liquid")?
+            .default_charges;
+        ensure!(amount > 0, "empty loose liquid");
         let packs = amount.div_ceil(size);
         let first = self.insert_items(kind, packs, Some(at))?;
+        if let Some(born_at) = born_at {
+            self.items
+                .batches
+                .get_mut(&first)
+                .expect("new liquid")
+                .born_at = born_at;
+        }
+        let last = first + u64::from(packs - 1);
         let remainder = amount % size;
         if remainder > 0 {
-            let last = first + u64::from(packs - 1);
             self.items.isolate(last);
             self.items.portions.insert(last, remainder);
         }
-        Ok(())
+        Ok(first..=last)
     }
 
     pub(in crate::world) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {

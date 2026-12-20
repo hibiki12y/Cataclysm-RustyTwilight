@@ -1918,7 +1918,7 @@ Dogs avoid fire and electrical sparks even when pushed. Sparks in a BN save work
 In `horse_melee` and `horse_acid`, two giant slugs target your horse. Wait with **.** and press **?** to compare **Aimed at** with the defender to the right of the arrow.
 In `horse_melee` the first blow reaches you and the second costs the horse 1 HP.
 In `horse_acid`, compare the shot path, target size and shot error. A missed glob can still leave a pool of acid.
-In `horse_sap` a biollante spits through a crowded lane. Sap slows the creature it hits. A boomer in `horse_bile` sprays along the whole line.
+In `horse_sap`, the biollante’s sap passes one hulk and slows the hulk beside your horse. A boomer in `horse_bile` sprays along the whole line.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
@@ -1947,6 +1947,7 @@ A temporary tie comes off when work ends. A rope you attached yourself stays in 
 To milk without a bottle, open **_**, **6**, **,**. Press **E** to drink one serving or **G** to pour.
 Choose a square with **1–9** (**5** for your feet). The initial amount is the whole yield. Press **]** twice to select two servings, then **.** to confirm.
 You can save at the amount prompt. **Esc** returns to the bottle list. Cancelling work with **N** leaves the milk with the sheep.
+Milk poured on the floor forms a puddle you cannot pick up. A bathtub holds the milk as a liquid instead.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
@@ -1971,12 +1972,12 @@ The last command aims with **\***, selects automatic fire with **M** and fires e
 Recon and combat cockpits protect you from hits aimed at the frame. In the open lifting mech, a hit can divert to you.
 
 Press **_** to check the next charge. The atomic pack gains 200 every 12 minutes up to 100,000. In `mech_charge` one wait raises it from 99,701 to 99,901. Only 99 more will fit.
-A hydraulic strike costs five charges. Press **?** to check the landing and damage after the target hits a bulkhead or another creature.
+With seed 42, press **L** four times. The fourth attack is a hydraulic strike and costs five charges. Press **?** to check the landing and damage after the target hits a bulkhead or another creature.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
-cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
-cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'llll?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
 ```
 
 ## Continue a trip from a BN world

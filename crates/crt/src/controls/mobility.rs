@@ -56,6 +56,14 @@ impl MobilityMenu {
             || self.feed.is_some()
     }
 
+    /// Arrow keys select a tile while pouring. Brackets still change the quantity.
+    pub(crate) fn arrows_cycle_rows(&self) -> bool {
+        self.stash.is_some()
+            || self
+                .companion
+                .is_some_and(|choice| !matches!(choice, CompanionChoice::PourMilk { .. }))
+    }
+
     pub(crate) fn submenu(&self) -> bool {
         self.stash_activity || self.play || self.train || self.choosing_item_or_name()
     }

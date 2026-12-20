@@ -47,7 +47,7 @@ impl World<'_> {
                 _ => 10,
             }
         };
-        let mut damage = |kind, raw: u32, divisor| {
+        let mut damage = |kind, raw: u32, divisor: u32| {
             let armor = defense.as_ref().map_or(0, |d| d.resistance(kind)) / divisor;
             let raw = raw.min(u32::from(u16::MAX)) as u16;
             let blocked = armor.min(u32::from(raw)) as u16;

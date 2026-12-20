@@ -802,9 +802,13 @@ impl BnSave {
         Self::parse(&text, data).with_context(|| path.display().to_string())
     }
     pub fn parse(text: &str, data: &Catalog) -> Result<Self> {
-        Self::parse_source(text, data, false)
+        let save = Self::parse_source(text, data, false)?;
+        save.validate()?;
+        Ok(save)
     }
 
+    /// World imports validate in load_world, once the native inventory,
+    /// cages and actor records can be checked against the loaded areas.
     fn parse_source(text: &str, data: &Catalog, native_world: bool) -> Result<Self> {
         ensure!(text.len() <= LIMIT, "BN save exceeds 32 MiB");
         let (header, body) = text
@@ -1023,22 +1027,22 @@ impl BnSave {
         {
             warnings.insert("Survival needs limited to CRT ranges.".into());
         }
-        let mut save = Self {
+        Ok(Self {
             version,
-            caged_animals: None,
-            native_pet_leashes: false,
-            native_pet_bags: false,
-            native_pet_armor: false,
-            native_pet_feeding: false,
-            native_pet_play: false,
-            native_pet_training: false,
-            native_mount_fear: false,
-            native_mount_stairs: false,
-            native_pet_stash_activity: false,
-            native_mounted_combat: false,
-            native_pet_push: false,
-            native_companions: false,
-            native_companion_actions: false,
+            caged_animals: native_world.then_some(cages),
+            native_pet_leashes: native_world,
+            native_pet_bags: native_world,
+            native_pet_armor: native_world,
+            native_pet_feeding: native_world,
+            native_pet_play: native_world,
+            native_pet_training: native_world,
+            native_mount_fear: native_world,
+            native_mount_stairs: native_world,
+            native_pet_stash_activity: native_world,
+            native_mounted_combat: native_world,
+            native_pet_push: native_world,
+            native_companions: native_world,
+            native_companion_actions: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1074,25 +1078,7 @@ impl BnSave {
             sleep_deprivation: player.sleep_deprivation.clamp(0, 8640),
             stimulant: player.stim,
             warnings,
-        };
-        save.validate()?;
-        // The saved jobs and their original tags are resolved by load_world.
-        // Do not advertise the new rules on survivor-only imports.
-        save.caged_animals = native_world.then_some(cages);
-        save.native_pet_leashes = native_world;
-        save.native_pet_bags = native_world;
-        save.native_pet_armor = native_world;
-        save.native_pet_feeding = native_world;
-        save.native_pet_play = native_world;
-        save.native_pet_training = native_world;
-        save.native_mount_fear = native_world;
-        save.native_mount_stairs = native_world;
-        save.native_pet_stash_activity = native_world;
-        save.native_mounted_combat = native_world;
-        save.native_pet_push = native_world;
-        save.native_companions = native_world;
-        save.native_companion_actions = native_world;
-        Ok(save)
+        })
     }
 
     pub fn includes_native_companion_actions(&self) -> bool {

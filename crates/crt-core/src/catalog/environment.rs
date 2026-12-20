@@ -40,9 +40,15 @@ pub enum FieldKind {
     FungicidalGas,
     #[serde(rename = "fd_bile")]
     Bile,
+    #[serde(rename = "fd_milk")]
+    Milk,
 }
 
 impl FieldKind {
+    pub(crate) fn companion_field(self) -> bool {
+        matches!(self, Self::Bile | Self::Milk)
+    }
+
     /// Fields gated by the expanded spell rules in the base catalog.
     /// Hazard campaigns and saved BN sparks have separate sources.
     pub fn requires_arcana(self) -> bool {
@@ -96,6 +102,7 @@ impl FieldRules {
             Water => (30, 0, 0, 0, [false; 3]),
             FungicidalGas => (30, 60, 100, 15, [false, false, true]),
             Bile => (1440, 0, 0, 0, [false; 3]),
+            Milk => (45, 0, 0, 0, [false; 3]),
         };
         Self {
             half_life: if kind == Electricity { 2 } else { minutes * 60 },
@@ -105,6 +112,7 @@ impl FieldRules {
                 NuclearGas => 1800,
                 FungicidalGas => 3000,
                 Bile => 1500,
+                Milk => 600,
                 ColdAir => 60,
                 _ => 0,
             },
@@ -113,7 +121,7 @@ impl FieldRules {
                 Fire => [300; 3],
                 _ => [0; 3],
             },
-            dangerous: [!matches!(kind, ColdAir | Fog | Web); 3],
+            dangerous: [!matches!(kind, ColdAir | Fog | Web | Milk | Bile); 3],
             eye_protection: if kind == FungalHaze { 15 } else { 0 },
             gas_absorption: match kind {
                 Smoke => 12,
@@ -255,8 +263,8 @@ fn legacy_fields<S: serde::Serializer>(
                     | FieldKind::FungalHaze
                     | FieldKind::Water
                     | FieldKind::FungicidalGas
-                    | FieldKind::Bile
-            ) && !key.requires_arcana()
+            ) && !key.companion_field()
+                && !key.requires_arcana()
         })
         .collect::<BTreeMap<_, _>>()
         .serialize(serializer)
@@ -284,6 +292,7 @@ impl Default for Climate {
                 Water,
                 FungicidalGas,
                 Bile,
+                Milk,
             ]
             .into_iter()
             .map(|k| (k, FieldRules::defaults(k)))
@@ -342,7 +351,8 @@ impl Catalog {
         let mut hash = Fingerprint::new();
         for (kind, rules) in &self.climate.fields {
             // Fungicidal gas has its own opt-in lifecycle fingerprint.
-            if matches!(kind, FieldKind::Bile | FieldKind::FungicidalGas)
+            if kind.companion_field()
+                || *kind == FieldKind::FungicidalGas
                 || *kind == FieldKind::Water && !include_water
             {
                 continue;

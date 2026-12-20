@@ -2378,7 +2378,7 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 `horse_melee`와 `horse_acid`에서 거대 민달팽이 두 마리가 말을 겨냥합니다. **.** 으로 기다린 뒤 **?** 로 전투 기록을 열어 조준 대상과 화살표 오른쪽의 실제 방어자를 비교하세요.
 `horse_melee`에서 첫 공격은 기수가 맞고 두 번째 공격에는 말의 체력이 1 줄어듭니다.
 `horse_acid`에서는 투사체 경로와 표적 크기, 탄도 오차를 확인하세요. 빗나간 산성액도 떨어진 곳에 웅덩이를 만듭니다.
-`horse_sap`에서는 비올란테가 뱉은 수액을 맞은 생물이 느려집니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
+`horse_sap`에서는 비올란테가 뱉은 수액이 헐크 한 마리를 지나 말 옆의 헐크를 느리게 합니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
@@ -2405,6 +2405,7 @@ cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --
 용기가 없어도 **_**, **6**, **,** 로 착유를 열 수 있습니다. **E**로 한 번 마시거나 **G**로 바닥에 부으세요.
 **1–9**로 위치를 고릅니다. **5**는 발밑입니다. 처음에는 전량이 선택됩니다. **]** 를 두 번 누르면 2회분이 됩니다. **.** 으로 확정하세요.
 수량을 고르다가 저장할 수 있습니다. **Esc**로 용기 목록에 돌아가거나 **N**으로 진행 중인 작업을 취소할 수 있습니다. 취소하면 젖은 양에게 남습니다.
+바닥에 부으면 주울 수 없는 우유 웅덩이가 생깁니다. 욕조처럼 액체를 담을 수 있는 곳에 부으면 그 자리에 우유가 남습니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
@@ -2428,19 +2429,20 @@ cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 
 정찰형과 전투형은 기체를 조준한 공격에서 조종사를 보호합니다. 운반형은 조종석이 열려 있어 조종사도 맞을 수 있습니다.
 
 **_**로 다음 충전 시각과 충전량을 확인하세요. 원자 전지는 12분마다 200씩, 최대 100,000까지 충전됩니다. `mech_charge`에서 한 턴 기다리면 99,701에서 99,901이 되고 다음에는 99만 충전됩니다.
-운반형의 유압 공격에는 전력 5가 듭니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
+시드 42에서 **L** 을 네 번 누르면 네 번째에 운반형의 유압 공격이 발동해 전력 5를 씁니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
-cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
-cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'llll?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
 ```
 
 [기승 중 피격](crt-core/src/world/combat/mounted.rs)은 같은 칸의 기수를 우선합니다. 생존자를 무시하고 탑승한 동물에 적대적인 몬스터가 직접 공격하면 근접 공격은 동물의 회피 뒤, 투사체는 빗나감 판정 뒤 각 대상의 회피 전에 기수에게 전이될 수 있습니다. 확률은 `1 / max(2, 동물 크기 단계 − 기수 크기 단계)`입니다. 전투 기록의 `aimed_mount`에 원래 대상을 남깁니다. [투사체 경로](crt-core/src/world/combat/projectile.rs)는 조준 시 오차를 한 번 정하고 실제 사선을 따라갑니다. 원래 표적을 지나칠 때 다시 명중 판정을 하지 않습니다. 중간 생물이 맞으면 그 생물에서 멈춥니다. 부머는 사선 전체에 담즙을 남깁니다.
 
 전투 기록의 `trajectory`는 시작 위치, 조준 위치, 시도한 칸과 도착 위치를 구분합니다. `SPIT_SAP`은 고정된 비올란테도 발사할 수 있습니다. 피해에 따라 수액이 묻고 속도가 25 감소합니다. 생존자의 민첩은 3 감소합니다. `ACID_ACCURATE`는 공격 정의가 있는 데이터에서만 사용합니다. 기본 데이터에서는 이 공격을 쓰는 몬스터가 없습니다. BN과 난수열이 다르며 회전 차량 모서리의 경로 보정과 사선상의 NPC 피해는 재현하지 않습니다.
 
-[가축 작업](crt-core/src/world/mounts/husbandry.rs)은 BN의 절대 좌표로 동물을 찾고 `ACT_SHEAR.targets[0]`의 참조를 실제 도구에 연결합니다. 착유는 남은 양을 2로 나눈 정수만큼의 분이 걸립니다. 젖은 마지막 보충 시각에서 하루를 넘긴 뒤 다시 차고, 잘 먹은 동물의 생산량은 기본량의 130%를 올림합니다. 털 깎기는 30분을 가위 품질로 나눈 정수만큼 걸립니다. 조명과 생존 기술이 진행 속도에 영향을 줍니다. 마시는 데 250행동점, 용기에 담거나 땅에 붓는 데 100행동점이 듭니다. 병을 지정해 시작한 작업은 재개 후에도 그 병을 사용합니다. BN의 조수 보너스는 적용하지 않습니다.
+[가축 작업](crt-core/src/world/mounts/husbandry.rs)은 BN의 절대 좌표로 동물을 찾고 `ACT_SHEAR.targets[0]`의 참조를 실제 도구에 연결합니다. 착유는 남은 양을 2로 나눈 정수만큼의 분이 걸립니다. 젖은 마지막 보충 시각에서 하루를 넘긴 뒤 다시 차고, 잘 먹은 동물의 생산량은 기본량의 130%를 올림합니다. 털 깎기는 30분을 가위 품질로 나눈 정수만큼 걸립니다. 조명과 생존 기술이 진행 속도에 영향을 줍니다. 마시는 데 250행동점, 용기에 담거나 땅에 붓는 데 100행동점이 듭니다. 병을 지정해 시작한 작업은 재개 후에도 그 병을 사용합니다.
+[바닥에 부은 우유](crt-core/src/world/environment/fields/spill.rs)는 부피를 1L 단위로 올림한 만큼 `fd_milk` 강도를 더합니다. 연결된 웅덩이의 강도를 먼저 높이고 빈 칸으로 넓힙니다. 한 칸당 강도는 최대 3이고 한 번의 확산은 최대 90칸입니다. `LIQUIDCONT`가 있는 욕조에서는 액체가 실물로 남습니다. v0.199.0부터 가져온 BN 월드에서도 욕조 속 액체는 용기 없이 저장된 부패량과 함께 남고, 다른 바닥의 액체는 이전처럼 기본 용기에 담습니다. BN의 조수 보너스는 적용하지 않습니다.
 
 [탑승형 로봇](crt-core/src/world/mounts/mechs.rs)은 이미 우호적인 기체를 대상으로 합니다. 장착된 전지의 실물 번호와 잔량, 내장 무기의 사격 모드를 저장합니다. 내장 무기는 따로 꺼내거나 재장전할 수 없습니다. 일반 근접 공격에는 전력 2, 운반형의 유압 공격에는 5가 듭니다. 투척은 기체의 힘으로 사거리와 피해를 정하고 지구력 대신 전력 3을 씁니다. [유압 공격](crt-core/src/world/combat/fling.rs)은 밀려난 생물의 무게와 크기를 사용해 장애물을 부숩니다. 살아남은 생물 앞에서 멈추고 충돌로 잃은 속도를 빼고 착지 피해를 계산합니다. CRT에서 이동할 수 있는 같은 층의 칸만 처리합니다.
 

@@ -265,6 +265,7 @@ impl Display<'_, '_> {
             FieldKind::Electricity => ("fd_electricity", "9", AMBER),
             FieldKind::Water => ("fd_water", "~", AQUA),
             FieldKind::Bile => ("fd_bile", "%", AMBER),
+            FieldKind::Milk => ("fd_milk", "~", WHITE),
             FieldKind::ColdAir => ("fd_cold_air2", "&", AQUA),
             FieldKind::Fog => ("fd_fog", "~", WHITE),
         };

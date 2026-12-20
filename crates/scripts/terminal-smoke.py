@@ -542,6 +542,9 @@ def companion_actions(press, tr, save, before, *, name):
             )
         return
     if name in ("mech_wall", "mech_collision"):
+        for _ in range(3):
+            press("l")
+        save()
         press("l")
         press("?", tr("밀려난 위치", "Fling landing"))
         return
@@ -576,7 +579,7 @@ def companion_actions(press, tr, save, before, *, name):
                 press("_")
             press("g", tr("바닥에 붓기", "POUR ON GROUND"), tr("5 발밑", "5 at feet"))
             if name == "milk_pour":
-                press("2", tr("부을 위치   2", "Destination   2"))
+                press(DOWN, tr("부을 위치   2", "Destination   2"))
                 press("]", "1/5")
                 press("]", "2/5", tr("동물에 남음 3", "Left on animal 3"))
             else:
@@ -1760,8 +1763,8 @@ def check(binary, data, directory):
         ("milk_spill", "_6,._g5."),
         ("shear", "_x_."),
         ("mech_charge", "__._"),
-        ("mech_wall", "l?"),
-        ("mech_collision", "l?"),
+        ("mech_wall", "llll?"),
+        ("mech_collision", "llll?"),
         ("horse_sap", ".?"),
         ("horse_bile", ".?"),
         ("mech", "_6-._6ml_4d_6-."),

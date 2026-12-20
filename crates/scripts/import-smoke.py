@@ -160,8 +160,8 @@ CASES = {
     "milk_pour": ("_6,g2]]", ".", ["--seed", "42"]),
     "milk_spill": ("_6,._g", "5.", ["--seed", "42"]),
     "mech_charge": ("_", "_._", ["--seed", "42"]),
-    "mech_wall": ("", "l?", ["--seed", "42"]),
-    "mech_collision": ("", "l?", ["--seed", "42"]),
+    "mech_wall": ("lll", "l?", ["--seed", "42"]),
+    "mech_collision": ("lll", "l?", ["--seed", "42"]),
     "horse_sap": ("", ".?", ["--seed", "42"]),
     "horse_bile": ("", ".?", ["--seed", "42"]),
     "shear": ("_x_", ".", ["--seed", "42"]),
@@ -563,27 +563,35 @@ def check_mounted_floors(name, initial, continued):
             raise RuntimeError(f"{name} treated the mount as a pet left behind")
 
 
-def check_milk_use(name, initial, continued):
+def check_milk_use(name, initial, continued, replay, slot):
     before, after = initial["monsters"][0], continued["monsters"][0]
     x, y = continued["player"]
-    spilled, left, dy = {
+    intensity, left, dy = {
         "milk_drink": (0, 4, 0),
-        "milk_pour": (2, 3, 1),
-        "milk_spill": (5, 0, 0),
+        "milk_pour": (1, 3, 1),
+        "milk_spill": (2, 0, 0),
     }[name]
-    loose = [i for i in continued["item_instances"] if i["id"] == "milk_raw"]
+    # The report lists fields under the player. Walk onto the selected
+    # square from the resumed checkpoint to check a non-default direction.
+    there = (
+        replay(["--load", slot], "s", slot.with_suffix(".step")) if dy else continued
+    )
     if not (
         before["livestock"]["charges"] == 5
         and before["leash"]["tied"] == (name != "milk_pour")
         and after["livestock"]["charges"] == left
         and "animal_work" not in continued["movement"]
         and not after["leash"]["tied"]
-        and all(i["id"] != "bottle_plastic" for i in continued["item_instances"])
-        and all(i["position"] == [x, y + dy] and not i["contents"] for i in loose)
-        and sum(i["pack_charges"] for i in loose) == spilled
+        and all(
+            i["id"] not in ("bottle_plastic", "milk_raw")
+            for i in continued["item_instances"]
+        )
+        and there["player"] == [x, y + dy]
+        and there["fields"].get("fd_milk", 0) == intensity
+        and (not dy or "fd_milk" not in continued["fields"])
         and continued["elapsed_moves"] == 12000 + (250 if name == "milk_drink" else 100)
     ):
-        raise RuntimeError(f"{name} lost the milk destination, transfer cost or tether")
+        raise RuntimeError(f"{name} lost the milk spill, transfer cost or tether")
 
 
 def check_hydraulics(name, initial, continued):
@@ -593,8 +601,11 @@ def check_hydraulics(name, initial, continued):
     trail = first.get("trajectory")
     collision = name == "mech_collision"
     creatures = continued["monsters"][1:]
+    impact = 296 if collision else 188
     if not (
         trail
+        and initial["monsters"][1]["hp"] == 444
+        and initial["movement"]["mech"]["charges"] == 69999
         and first["attacker"] == {"monster": "mon_mech_lifter"}
         and first["defender"] == {"monster": "mon_zombie_hulk"}
         and trail["aim"] is None
@@ -603,10 +614,11 @@ def check_hydraulics(name, initial, continued):
         and len(hits) == len(creatures) == (2 if collision else 1)
         and all(
             m["position"] == [x + i, y]
-            and 480 - m["hp"] == sum(d["dealt"] for d in attack["damage"])
+            and initial["monsters"][i]["hp"] - m["hp"] == impact
+            and attack["damage"]
+            == [{"kind": "bash", "raw": impact + 4, "blocked": 4, "dealt": impact}]
             for i, (m, attack) in enumerate(zip(creatures, hits), 1)
         )
-        and (not collision or hits[0]["damage"] == hits[1]["damage"])
         and initial["movement"]["mech"]["charges"]
         - continued["movement"]["mech"]["charges"]
         == 5
@@ -620,8 +632,6 @@ def check_monster_shots(name, initial, continued):
     horse = {"monster": "mon_horse"}
     hulk = {"monster": "mon_zombie_hulk"}
     states = [initial, continued] if name == "horse_acid" else [continued]
-    losses = 0
-    animal_hp = 90
     for i, report in enumerate(states):
         (hit,) = report["combat_report"]["attacks"]
         trail = hit["trajectory"]
@@ -654,31 +664,40 @@ def check_monster_shots(name, initial, continued):
                 hit["attacker"] == {"monster": "mon_biollante"}
                 and hit["defender"] == hulk
                 and hit["result"] == "hit"
-                and len(trail["path"]) == 1
-                and 480 - middle["hp"] == loss > 0
+                and trail["path"] == [{"x": x + 2, "y": y}, {"x": x + 1, "y": y}]
+                and middle["position"] == [x + 1, y]
+                and 480 - middle["hp"] == loss == 1
                 and middle["sap_moves"] == 100 * loss
-                and report["monsters"][2]["special_cooldowns"]["spit_sap"] == 400
+                and report["monsters"][2]["hp"] == 480
+                and "sap_moves" not in report["monsters"][2]
+                and report["monsters"][3]["special_cooldowns"]["spit_sap"] == 400
             ):
                 raise RuntimeError(
                     "a spitter missed an interception, coating or cooldown"
                 )
-        elif hit["result"] == "hit":
+        else:
+            offsets = (
+                [(2, 0), (1, -1), (0, -1), (-1, -2)],
+                [(0, 2), (1, 1), (1, 0)],
+            )[i]
             if not (
-                trail["landing"] == aim
-                and hit["defender"] in ("player", horse)
-                and hit["dodge_roll"] < hit["attack_roll"]
+                hit["attacker"] == {"monster": "mon_slug_giant"}
+                and hit["defender"] == horse
+                and hit["result"] == "miss"
+                and not hit["damage"]
+                and hit["dodge_roll"] >= hit["attack_roll"]
+                and trail["path"] == [{"x": x + dx, "y": y + dy} for dx, dy in offsets]
+                and report["fields"].get("fd_acid", 0) == (0, 2)[i]
             ):
-                raise RuntimeError("acid hit at an impossible position or error")
-            if hit["defender"] == "player":
-                losses += loss
-            else:
-                animal_hp -= loss
-        elif hit["damage"] or hit["dodge_roll"] < hit["attack_roll"]:
-            raise RuntimeError("missed glob did damage or rerolled its target")
+                raise RuntimeError(
+                    "acid miss changed course, hit its target or lost the splash"
+                )
         if not (
-            report["monsters"][0]["hp"] == animal_hp
-            and sum(p["max_hp"] - p["hp"] for p in report["injuries"]["parts"].values())
-            == losses
+            report["monsters"][0]["hp"] == 90
+            and "sap_moves" not in report["monsters"][0]
+            and all(
+                p["max_hp"] == p["hp"] for p in report["injuries"]["parts"].values()
+            )
         ):
             raise RuntimeError(f"{name} damaged the wrong defender")
 
@@ -2497,7 +2516,7 @@ def check_world(binary, data, directory, source):
     if name in {"milk", "shear", "mech", "mech_burst", "horse_melee"}:
         check_companions(name, initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
-        check_milk_use(name, initial, continued)
+        check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:
         check_monster_shots(name, initial, continued)
     if name in {"mech_wall", "mech_collision"}:

@@ -89,8 +89,11 @@ impl World<'_> {
         let mut hash = Fingerprint::new();
         let data = self.map.catalog();
         hash.record(&self.companion_calendar())?;
-        let bile = &data.climate.fields[&crate::FieldKind::Bile];
-        hash.record(&(bile, bile.underwater_age))?;
+        for (kind, rules) in &data.climate.fields {
+            if kind.companion_field() {
+                hash.record(&(kind, rules, rules.underwater_age, rules.gas_absorption))?;
+            }
+        }
         for d in data.monster_definitions() {
             hash.record(&(
                 &d.id,
@@ -105,7 +108,7 @@ impl World<'_> {
             ))?;
             if let Some((id, _)) = d.milk_source() {
                 hash.record(&(
-                    data.item_definition(id),
+                    data.item_definition(id).map(|def| (def, def.spills_milk)),
                     data.item_kind(id).and_then(|kind| data.food_stats(kind)),
                 ))?;
             }

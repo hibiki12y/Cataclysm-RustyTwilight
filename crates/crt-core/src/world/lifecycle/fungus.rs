@@ -134,8 +134,11 @@ impl World<'_> {
             .context("monster lifecycle disabled")?;
         let data = self.map.catalog();
         let mut hash = Fingerprint::new();
+        // Bile and milk absorption belong to the native companion rules.
         for (kind, rules) in &data.climate.fields {
-            hash.record(&(kind, rules.gas_absorption))?;
+            if !kind.companion_field() {
+                hash.record(&(kind, rules.gas_absorption))?;
+            }
         }
         let gas = &data.climate.fields[&FieldKind::FungicidalGas];
         hash.record(&(

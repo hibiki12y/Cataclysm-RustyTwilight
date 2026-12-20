@@ -252,12 +252,9 @@ fn milk_destination_reloads_and_replays_the_shortest_quantity_path() {
     assert!(w.contents(2).is_none() && w.contents(3).is_none());
     assert_eq!(w.livestock(East).unwrap().charges, 3);
     let at = w.player().neighbor(South).unwrap();
-    let poured: u16 = w
-        .instances()
-        .filter(|it| it.position == Some(at) && w.item_id(it.kind) == "milk_raw")
-        .map(|it| w.pack_charges(it.id).unwrap())
-        .sum();
-    assert_eq!(poured, 2);
+    assert_eq!(w.field_at(at, crt_core::FieldKind::Milk), 1);
+    assert_eq!(w.field_at(w.player(), crt_core::FieldKind::Milk), 0);
+    assert!(!w.instances().any(|it| w.item_id(it.kind) == "milk_raw"));
     replay_from(initial, &reload(&s));
 }
 
@@ -305,6 +302,12 @@ fn unbottled_work_keeps_real_tethers_during_cancel_drink_and_pour() {
         assert_eq!(s.mission.world.livestock(East).unwrap().charges, 4);
         s.replay("_6,g.").unwrap();
         shows(&s, &[("바닥에 부은 양 ×4", "Poured on ground ×4")]);
+        assert_eq!(
+            s.mission
+                .world
+                .field_at(s.mission.world.player(), crt_core::FieldKind::Milk),
+            1
+        );
         let w = &s.mission.world;
         assert_eq!(w.livestock(East).unwrap().charges, 0);
         assert_eq!(w.pet_leash(&w.monsters()[0]).unwrap().tied, tether);

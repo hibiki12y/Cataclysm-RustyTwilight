@@ -117,11 +117,7 @@ fn arrow_key(session: &Session, code: KeyCode) -> Option<char> {
         Mode::Community if session.community.field && session.mission.choosing_cat_direction() => {
             ('8', '4', '2', '6')
         }
-        Mode::Mobility
-            if session.mobility.stash.is_some() || session.mobility.companion.is_some() =>
-        {
-            ('[', '[', ']', ']')
-        }
+        Mode::Mobility if session.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
         _ => ('w', 'a', 's', 'd'),

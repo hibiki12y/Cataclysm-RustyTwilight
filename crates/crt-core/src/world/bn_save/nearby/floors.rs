@@ -42,8 +42,10 @@ impl Nearby {
             world.prepare_gun_wear()?;
         }
         world.items.analysis_files = save.includes_native_followups().then(Default::default);
+        // Since v0.199.0 a bathtub keeps its loose liquid, as in BN.
+        let basins = save.includes_native_companion_actions();
         for (pos, items) in &self.ground {
-            world.place_bn_stack(*pos, items)?;
+            world.place_bn_ground(*pos, items, basins)?;
         }
         for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
             let ridden = self

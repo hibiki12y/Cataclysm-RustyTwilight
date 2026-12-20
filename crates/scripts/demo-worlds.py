@@ -2256,14 +2256,17 @@ def companions(dest):
             if name in ("horse_sap", "horse_bile"):
                 sap = name == "horse_sap"
                 attack = "SPIT_SAP" if sap else "BOOMER"
-                actors.append(
-                    dict(
-                        typeid="mon_zombie_hulk",
-                        pos_abs=(2407, 2405, 0),
-                        hp=480,
-                        speed=1,
+                # At seed 42 the sap passes the first hulk and hits the
+                # one beside the horse. Bile sprays past an occupied tile.
+                for dx in [1, 2] if sap else [2]:
+                    actors.append(
+                        dict(
+                            typeid="mon_zombie_hulk",
+                            pos_abs=(origin[0] + dx, origin[1], 0),
+                            hp=480,
+                            speed=1,
+                        )
                     )
-                )
                 actors.append(
                     dict(
                         typeid="mon_biollante" if sap else "mon_boomer",

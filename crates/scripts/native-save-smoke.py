@@ -123,6 +123,8 @@ STAGES = {
         "drank",
         "poured",
         "poured_some",
+        "basin_ready",
+        "basin_milk",
         "cancelled_milk",
         "refill_limit",
         "refilled",
@@ -2385,7 +2387,7 @@ def loose_milk(report):
     x, y = report["player"]
     portions = [i for i in report["item_instances"] if i["id"] == "milk_raw"]
     check(
-        all(i["position"] == [x, y + 1] and not i["contents"] for i in portions),
+        all(i["position"] == [x, y + 1] and "contents" not in i for i in portions),
         "milk moved away from the chosen ground square or acquired a bottle",
     )
     return sum(i.get("pack_charges", i["count"]) for i in portions)
@@ -2412,7 +2414,7 @@ def native_husbandry(stage, report, source):
     tied = stage in {"manual", "kept"} or active
     poured = stage in {"milked", "refill_limit", "refilled"}
     check(
-        loose_milk(report) == {"poured": 5, "poured_some": 2}.get(stage, 0),
+        loose_milk(report) == (5 if stage == "basin_milk" else 0),
         f"{stage} milk spilled or duplicated",
     )
     shorn = stage in {"shorn", "kept"}
@@ -2443,6 +2445,7 @@ def continue_husbandry(play, initial, folder):
         ("ready", "drank", "_6,e"),
         ("ready", "poured", "_6,g2."),
         ("milk_later", "poured_some", "_g2]]."),
+        ("basin_ready", "basin_milk", "_g2."),
         ("milking", "cancelled_milk", "_n"),
         ("ready", "shorn", "_6x."),
         ("shearing", "shorn", "_."),
@@ -2451,6 +2454,16 @@ def continue_husbandry(play, initial, folder):
     ):
         done = play("finish", ["--load", begin], keys)
         expected = initial[reference]
+        if reference in {"poured", "poured_some", "basin_milk"}:
+            intensity = {"poured": 2, "poured_some": 1, "basin_milk": 0}[reference]
+            for origin in (reference, "finish"):
+                floor = play("floor", ["--load", origin], "s")
+                x, y = expected["player"]
+                check(
+                    floor["player"] == [x, y + 1]
+                    and floor["fields"].get("fd_milk", 0) == intensity,
+                    f"{origin} did not preserve the milk field at its destination",
+                )
         check(
             dairy_state(done) == dairy_state(expected)
             and loose_milk(done) == loose_milk(expected)
@@ -2619,6 +2632,52 @@ def continue_mechs(play, initial, folder):
                 >= initial[begin]["survivor"]["stamina"],
                 "frame did not pay for the strike",
             )
+
+    # BN flings the stationary bodies directly. The CRT pilot rolls the
+    # hydraulic strike on swing four. Exclude the first three hits from
+    # the comparison and allow the two engines to roll different forces.
+    def hulks(report):
+        return sorted(
+            (m for m in report["monsters"] if m["id"] == "mon_zombie_hulk"),
+            key=lambda m: m["position"],
+        )
+
+    for case, low, high in (("wall", 116, 248), ("collision", 188, 380)):
+        ready, impact = f"{case}_ready", f"{case}_impact"
+        before = play("aim", ["--load", ready], "lll")
+        after = play("flung", ["--load", "aim"], "l")
+        hits = after["combat_report"]["attacks"]
+        x, y = after["player"]
+        check(
+            len(hits) == len(hulks(after)) == len(hulks(initial[impact]))
+            and charges(before) - charges(after) == 5
+            and hits[0].get("trajectory")
+            == {
+                "aim": None,
+                "origin": {"x": x + 1, "y": y},
+                "path": [{"x": x + 2, "y": y}],
+                "landing": {"x": x + 1, "y": y},
+            },
+            f"{case} incorrect hydraulic trajectory or power cost",
+        )
+        for start, finish in ((initial[ready], initial[impact]), (before, after)):
+            bodies = hulks(finish)
+            losses = [
+                a["hp"] - b["hp"] for a, b in zip(hulks(start), bodies, strict=True)
+            ]
+            check(
+                len(set(losses)) == 1
+                and low <= losses[0] <= high
+                and [m["position"] for m in bodies]
+                == [m["position"] for m in hulks(initial[impact])],
+                f"{case} wrong landing or unequal impact force {losses}",
+            )
+        check(
+            after == play("continuous", ["--load", ready], "llll")
+            and (folder / "continuous").read_bytes() == (folder / "flung").read_bytes()
+            and after == play("reopened", ["--load", "flung"], ""),
+            f"{case} impact changed across a checkpoint",
+        )
     original = single_item(initial["empty"], "huge_atomic_battery_cell")["instance"]
     ride = play("ride", ["--load", "empty"], "_6-._6ml")
     check(

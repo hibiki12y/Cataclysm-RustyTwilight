@@ -79,6 +79,7 @@ fn read_effects(
                                 | "invisibility"
                                 | "fungus"
                                 | "badpoison"
+                                | "sap"
                                 | "corroding"
                                 | "foodpoison"
                                 | "tapeworm"
@@ -167,7 +168,7 @@ impl Actors {
         player: &Player,
         turn: u32,
         data: &Catalog,
-        mount_fear: bool,
+        native_world: bool,
         warnings: &mut BTreeSet<String>,
     ) -> Result<Self> {
         use CombatCondition::*;
@@ -225,7 +226,12 @@ impl Actors {
                 if imported.read(id, bp, seconds, intensity, permanent, warnings)? {
                     return Ok(());
                 }
-                if let Some(rule) = data.modifier_rule(id).filter(|_| !permanent) {
+                // A native sap coating shares its clock with later glob hits.
+                // Survivor-only imports still use the generic stat modifier.
+                if let Some(rule) = data
+                    .modifier_rule(id)
+                    .filter(|_| !(permanent || native_world && id == "sap"))
+                {
                     modifiers.push(id, bp, seconds, intensity);
                     if rule.has_symptoms && rule.symptoms.is_empty() {
                         warnings.insert("Some timed effects have additional behavior outside the supported modifier and symptom rules.".into());
@@ -278,11 +284,11 @@ impl Actors {
                         "venom_weaken" => Some(Weakened),
                         "bouldering" => Some(Unsteady),
                         "boomered" => Some(Blinded),
-                        "sap" if mount_fear => Some(Sapped),
+                        "sap" if native_world => Some(Sapped),
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
-                        let max = condition.max_seconds(data, mount_fear);
+                        let max = condition.max_seconds(data, native_world);
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(

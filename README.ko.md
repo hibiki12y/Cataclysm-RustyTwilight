@@ -1913,7 +1913,7 @@ cargo run --quiet --locked -- --import-bn-world demo/push_wall/test.sav --seed 4
 `horse_melee`와 `horse_acid`에서 거대 민달팽이 두 마리가 말을 겨냥합니다. **.** 으로 기다린 뒤 **?** 로 전투 기록을 열어 조준 대상과 화살표 오른쪽의 실제 방어자를 비교하세요.
 `horse_melee`에서 첫 공격은 기수가 맞고 두 번째 공격에는 말의 체력이 1 줄어듭니다.
 `horse_acid`에서는 투사체 경로와 표적 크기, 탄도 오차를 확인하세요. 빗나간 산성액도 떨어진 곳에 웅덩이를 만듭니다.
-`horse_sap`에서는 비올란테가 뱉은 수액을 맞은 생물이 느려집니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
+`horse_sap`에서는 비올란테가 뱉은 수액이 헐크 한 마리를 지나 말 옆의 헐크를 느리게 합니다. `horse_bile`에서는 부머가 사선 전체에 담즙을 뿌립니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/horse_melee/test.sav --seed 42 --replay '.' --save horse-v199.json
@@ -1940,6 +1940,7 @@ cargo run --quiet --locked -- --import-bn-world demo/shear/test.sav --seed 42 --
 용기가 없어도 **_**, **6**, **,** 로 착유를 열 수 있습니다. **E**로 한 번 마시거나 **G**로 바닥에 부으세요.
 **1–9**로 위치를 고릅니다. **5**는 발밑입니다. 처음에는 전량이 선택됩니다. **]** 를 두 번 누르면 2회분이 됩니다. **.** 으로 확정하세요.
 수량을 고르다가 저장할 수 있습니다. **Esc**로 용기 목록에 돌아가거나 **N**으로 진행 중인 작업을 취소할 수 있습니다. 취소하면 젖은 양에게 남습니다.
+바닥에 부으면 주울 수 없는 우유 웅덩이가 생깁니다. 욕조처럼 액체를 담을 수 있는 곳에 부으면 그 자리에 우유가 남습니다.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/milk_drink/test.sav --seed 42 --replay '_6,x_e'
@@ -1963,12 +1964,12 @@ cargo run --quiet --locked -- --import-bn-world demo/mech_burst/test.sav --seed 
 정찰형과 전투형은 기체를 조준한 공격에서 조종사를 보호합니다. 운반형은 조종석이 열려 있어 조종사도 맞을 수 있습니다.
 
 **_**로 다음 충전 시각과 충전량을 확인하세요. 원자 전지는 12분마다 200씩, 최대 100,000까지 충전됩니다. `mech_charge`에서 한 턴 기다리면 99,701에서 99,901이 되고 다음에는 99만 충전됩니다.
-운반형의 유압 공격에는 전력 5가 듭니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
+시드 42에서 **L** 을 네 번 누르면 네 번째에 운반형의 유압 공격이 발동해 전력 5를 씁니다. **?** 로 격벽이나 다른 생물과 부딪힌 뒤의 착지 위치와 피해를 확인하세요.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/mech_charge/test.sav --seed 42 --replay '._'
-cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'l?'
-cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'l?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_wall/test.sav --seed 42 --replay 'llll?'
+cargo run --quiet --locked -- --import-bn-world demo/mech_collision/test.sav --seed 42 --replay 'llll?'
 ```
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기

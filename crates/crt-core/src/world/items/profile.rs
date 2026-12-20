@@ -21,6 +21,8 @@ struct Outfit {
     origin: Point,
     candidates: Vec<Candidate>,
     issued: StartingEquipment,
+    /// A BN basin such as a bathtub keeps loose liquid without a vessel.
+    basins: bool,
 }
 
 impl World<'_> {
@@ -75,6 +77,7 @@ impl World<'_> {
             origin,
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
+            basins: false,
         };
         for (index, item) in profile.items.iter().enumerate() {
             let first = outfit.candidates.len();
@@ -108,11 +111,23 @@ impl World<'_> {
         origin: Point,
         stack: &[StartingItem],
     ) -> Result<Vec<u64>> {
+        self.place_bn_ground(origin, stack, false)
+    }
+
+    /// With `basins`, loose liquid saved in a `LIQUIDCONT` square stays loose.
+    /// Otherwise it is packaged in the liquid's default container.
+    pub(in crate::world) fn place_bn_ground(
+        &mut self,
+        origin: Point,
+        stack: &[StartingItem],
+        basins: bool,
+    ) -> Result<Vec<u64>> {
         ensure!(self.map.at(origin).is_some(), "BN stack outside the map");
         let mut outfit = Outfit {
             origin,
             candidates: vec![],
             issued: StartingEquipment::default(),
+            basins,
         };
         for gear in stack {
             outfit.place(self, gear, 0)?;
@@ -255,6 +270,70 @@ impl Outfit {
         Ok(id)
     }
 
+    /// BN keeps the charges of a liquid poured into a basin as one loose
+    /// item. Only plain charges qualify. Contaminated water, a mission tag
+    /// or nested data keep the earlier import into the default vessel.
+    fn basin_liquid(&self, world: &World<'_>, gear: &StartingItem, depth: u8) -> bool {
+        let def = world
+            .map
+            .catalog()
+            .item_kind(&gear.id)
+            .and_then(|kind| world.item_definition(kind));
+        self.basins
+            && depth == 0
+            && def.is_some_and(|d| d.liquid && d.count_by_charges && d.default_charges > 0)
+            && gear.container.is_none()
+            && gear.contents.is_empty()
+            && gear.water_poison.is_none()
+            && gear.mission_uid.is_none()
+            && gear.damage.is_none()
+            && gear.ammo.is_none()
+            && gear.magazine.is_none()
+            && gear.gun_mods.is_empty()
+            && gear
+                .charges
+                .map_or(true, |n| (1..=u32::from(u16::MAX)).contains(&n))
+            && world
+                .map
+                .at(self.origin)
+                .is_some_and(|cell| super::has_flag(cell, "LIQUIDCONT"))
+    }
+
+    /// Split a basin's liquid into packs like a pour in CRT and keep its age.
+    fn place_basin_liquid(
+        &mut self,
+        world: &mut World<'_>,
+        kind: Item,
+        gear: &StartingItem,
+    ) -> Result<()> {
+        let born_at = gear
+            .rot_seconds
+            .map(|seconds| -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN));
+        let amount = match gear.charges {
+            Some(n) => u16::try_from(n)?,
+            None => world
+                .item_definition(kind)
+                .map_or(1, |d| d.default_charges.max(1)),
+        };
+        for _ in 0..gear.count {
+            for id in world.place_loose_liquid(self.origin, kind, amount, born_at)? {
+                ensure!(
+                    self.candidates.len() < usize::from(u16::MAX),
+                    "too many starting items"
+                );
+                let item = world.instance(id).expect("new basin liquid");
+                self.candidates.push(Candidate {
+                    item,
+                    wear: false,
+                    wield: false,
+                    prefer: false,
+                    shield_side: None,
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn place(&mut self, world: &mut World<'_>, gear: &StartingItem, depth: u8) -> Result<()> {
         ensure!(
             depth < 32 && (1..=u32::from(u16::MAX)).contains(&gear.count),
@@ -389,6 +468,9 @@ impl Outfit {
                     },
                 "invalid starting magazine or rounds"
             );
+        }
+        if self.basin_liquid(world, gear, depth) {
+            return self.place_basin_liquid(world, kind, gear);
         }
         let package = gear.container.as_deref().or(if def.liquid {
             def.default_container.as_deref()
