@@ -110,6 +110,8 @@ pub struct ItemDefinition {
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
     pub storage_ml: u64,
+    #[serde(skip)]
+    pub(crate) pet_armor: Option<Box<super::protection::PetArmor>>,
     /// The item's own container slot, distinct from its default packaging.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<ContainerStats>,
@@ -650,6 +652,16 @@ impl Sources {
             if loaded.slot["use_action"] == "PURIFY_SMART" {
                 def.smart_shot = loaded.food.smart_shot();
             }
+            if def.flags.contains("IS_PET_ARMOR") {
+                let cloth = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied());
+                def.pet_armor = Some(Box::new(
+                    super::protection::PetArmor::read(&loaded.slot, cloth, def.max_damage)
+                        .with_context(|| format!("{}: {id}", loaded.location))?,
+                ));
+            }
             let mask = if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
                 ArmorStats::respirator(&loaded.slot)?
             } else {
@@ -1173,6 +1185,27 @@ impl Loaded {
             }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
+        if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {
+            let slot = record.get("pet_armor_data").unwrap_or(record);
+            for key in ["min_pet_vol", "max_pet_vol"] {
+                let base = self.slot[key].as_i64().unwrap_or_default();
+                if let Some(n) = assigned(slot, key, base, weapon::volume_ml)? {
+                    ensure!(n >= 0, "negative pet armor volume");
+                    self.slot[key] = n.into();
+                }
+            }
+            if let Some(value) = slot.get("pet_bodytype") {
+                self.slot["pet_bodytype"] = value.clone();
+            }
+            if let Some(nested) = record.get("pet_armor_data") {
+                for key in ["material_thickness", "environmental_protection"] {
+                    let base = self.slot[key].as_i64().unwrap_or_default();
+                    if let Some(n) = assigned(nested, key, base, Value::as_i64)? {
+                        self.slot[key] = n.into();
+                    }
+                }
+            }
+        }
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(ammo) = record.get("ammo_type") {
                 self.battery_ammo = Some(

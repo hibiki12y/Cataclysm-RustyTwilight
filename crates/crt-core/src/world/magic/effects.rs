@@ -299,8 +299,8 @@ impl World<'_> {
                     amount: e.rules(data).damage_per_turn(e.level),
                     penetration: spell.penetration(e.level),
                 };
-                if let Some(def) = self.monster_definition(m.kind) {
-                    def.combat.mitigate(&mut unit);
+                if let Some(defenses) = self.monster_defenses(m) {
+                    defenses.mitigate(&mut unit);
                 }
                 damage = damage.saturating_add(unit.amount);
             }

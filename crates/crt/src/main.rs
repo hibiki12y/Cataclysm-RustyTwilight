@@ -1878,6 +1878,10 @@ fn main() -> Result<()> {
                             .direction
                             .filter(|_| world.native_pet_orders_enabled())
                         {
+                            if world.native_pet_armor_enabled() {
+                                state["mobility"]["armor_actions"] =
+                                    serde_json::to_value(world.pet_armor_actions(dir))?;
+                            }
                             if world.native_pet_bags_enabled() {
                                 state["mobility"]["bag_actions"] =
                                     serde_json::to_value(world.pet_bag_actions(dir))?;
@@ -2903,6 +2907,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
+                }
+                if let Some(armor) = world.pet_armor(m) {
+                    actor["pet_armor"] = json!(armor);
                 }
                 if let Some(bag) = world.pet_bag(m) {
                     actor["bag"] = json!(bag);

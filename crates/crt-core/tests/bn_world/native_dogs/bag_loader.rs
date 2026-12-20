@@ -8,7 +8,7 @@ fn dog() -> Value {
         "effects":{"pet":{"12":{"eff_type":"pet","bp":"num_bp","duration":1,"intensity":1}}}})
 }
 
-fn loaded(raw: Value) -> anyhow::Result<BnSave> {
+pub(super) fn loaded(raw: Value) -> anyhow::Result<BnSave> {
     let save: BnSave = serde_json::from_value(raw)?;
     let mut w = save.build_nearby(data())?;
     w.import_bn_save(&save)?;
@@ -64,6 +64,12 @@ fn pet_bag_loader_rechecks_every_index_and_the_equipped_item() {
         assert!(f.load().is_err());
     }
     let mut previous = raw;
+    previous.as_object_mut().unwrap().remove("native_pet_armor");
+    previous["nearby"]["actors"]["states"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("has_armor")
+        .unwrap();
     previous.as_object_mut().unwrap().remove("native_pet_bags");
     assert!(loaded(previous.clone()).is_err());
     let old = previous["nearby"]["actors"]["states"][0]

@@ -709,8 +709,9 @@ impl<'a> World<'a> {
                         amount: raw,
                         penetration: spell.penetration(cast.level),
                     };
-                    if let Some(d) = self.monster_definition(m.kind) {
-                        d.combat.mitigate(&mut unit);
+                    let defenses = self.monster_defenses(m);
+                    if let Some(d) = &defenses {
+                        d.mitigate(&mut unit);
                     }
                     let damage = DamageReport {
                         kind,
@@ -726,8 +727,8 @@ impl<'a> World<'a> {
                         .filter(|u| u.kind != kind)
                     {
                         let raw = extra.amount;
-                        if let Some(d) = self.monster_definition(m.kind) {
-                            d.combat.mitigate(&mut extra);
+                        if let Some(d) = &defenses {
+                            d.mitigate(&mut extra);
                         }
                         let dealt = extra.amount.min(m.hp.saturating_sub(total));
                         total += dealt;

@@ -481,7 +481,8 @@ impl<'a> World<'a> {
                 .in_range(distance)
                 .then(|| self.melee_weapon(item, Some(profile)));
         }
-        let stats = self.monster_definition(target.kind).map(|d| &d.combat);
+        let profile = self.monster_defenses(target);
+        let stats = profile.as_deref();
         let dodge = if target.disabled_until() > now {
             0.
         } else {
@@ -621,7 +622,8 @@ impl<'a> World<'a> {
         let target = &self.zombies[index];
         let kind = target.kind;
         let def = self.monster_definition(kind);
-        let stats = def.map(|d| &d.combat);
+        let profile = self.monster_defenses(target);
+        let stats = profile.as_deref();
         let penalty = stats.map_or(0, |s| i32::from(s.size_penalty));
         let stationary = def.is_some_and(|d| d.flags.contains("IMMOBILE"));
         let attack = (hit_roll(&mut rolls, accuracy) as i32)

@@ -50,7 +50,10 @@ pub use combat::{
     HitResult, WeaponAttackUse,
 };
 pub use disease::Disease;
-pub use dogs::{LeashAction, LeashState, PetBagAction, PetBagItem, PetBagSlot, PetBagState};
+pub use dogs::{
+    LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
+    PetBagState,
+};
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
     RadiationReading, Scan, ThermalClothing, ThermalPart,
@@ -353,6 +356,7 @@ pub struct World<'a> {
     pet_bags: bool,
     pet_storage: bool,
     pet_stairs: bool,
+    pet_armor: Option<u64>,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -436,6 +440,7 @@ impl<'a> World<'a> {
             pet_bags: false,
             pet_storage: false,
             pet_stairs: false,
+            pet_armor: None,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,

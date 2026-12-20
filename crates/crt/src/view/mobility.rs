@@ -1,5 +1,6 @@
 //! Use the same posture and remaining oxygen on the map and movement panel.
 
+mod armor;
 mod bags;
 
 use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
@@ -27,6 +28,9 @@ impl Language {
         }
         if world.native_pet_bags_enabled() && world.pet_leash(pet).is_some() {
             actions.push(('a', self.text("가방", "Bag")));
+        }
+        if world.native_pet_armor_enabled() && world.pet_armor(pet).is_some() {
+            actions.push(('i', self.text("방어구", "Armor")));
         }
         actions
     }
@@ -82,6 +86,9 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        if menu.armor.is_some() {
+            return self.armor_panel(session, width);
+        }
         if menu.bag.is_some() {
             return self.bag_panel(session, width);
         }

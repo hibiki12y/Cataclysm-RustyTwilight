@@ -8,6 +8,9 @@ impl World<'_> {
     pub fn cargo_item(&self, id: u64) -> Option<ItemInstance> {
         Some(self.items.cargo.get(&id)?.instance(id, false))
     }
+    pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
+        Some(self.items.cargo.get(&id)?.damage)
+    }
     pub(in crate::world) fn cargo_size(&self, id: u64) -> Option<u64> {
         Some(self.cargo_dimensions(id)?.1)
     }

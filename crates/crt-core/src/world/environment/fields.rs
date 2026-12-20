@@ -593,11 +593,11 @@ impl World<'_> {
                     }
                     _ => continue,
                 };
-                let after = def.map_or(amount, |d| {
-                    if d.combat.immune(ty) {
+                let after = self.monster_defenses(actor).map_or(amount, |stats| {
+                    if stats.immune(ty) {
                         0
                     } else {
-                        u32::from(amount).saturating_sub(d.combat.resistance(ty)) as u16
+                        u32::from(amount).saturating_sub(stats.resistance(ty)) as u16
                     }
                 });
                 damage += after;

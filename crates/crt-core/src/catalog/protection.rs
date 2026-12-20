@@ -334,3 +334,92 @@ impl ArmorProfile {
         self.garment_resistance(kind, false)
     }
 }
+
+/// BN loads a separate slot for animal armor. Physical resistance is
+/// rounded after applying the worn thickness to the material average.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct PetArmor {
+    bodytype: String,
+    min_ml: u64,
+    max_ml: u64,
+    thickness: u16,
+    environmental: u16,
+    materials: [u32; RESISTS.len()],
+    count: u32,
+    pub(crate) max_damage: u32,
+}
+
+impl PetArmor {
+    pub(super) fn read(
+        slot: &Value,
+        cloth: impl Iterator<Item = Material>,
+        max_damage: u32,
+    ) -> Result<Self> {
+        let mut materials = [0u32; RESISTS.len()];
+        let mut count = 0;
+        for material in cloth {
+            for (sum, v) in materials.iter_mut().zip(material.values) {
+                *sum = sum
+                    .checked_add(u32::from(v))
+                    .context("pet armor resistance overflow")?;
+            }
+            count += 1;
+        }
+        let number = |key: &str| -> Result<u16> {
+            slot.get(key)
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .with_context(|| format!("invalid {key}"))
+                .map(Option::unwrap_or_default)
+        };
+        Ok(Self {
+            bodytype: slot
+                .get("pet_bodytype")
+                .map(|v| v.as_str().context("invalid pet bodytype"))
+                .transpose()?
+                .unwrap_or("none")
+                .into(),
+            min_ml: slot["min_pet_vol"].as_u64().unwrap_or_default(),
+            max_ml: slot["max_pet_vol"].as_u64().unwrap_or_default(),
+            thickness: number("material_thickness")?,
+            environmental: number("environmental_protection")?,
+            materials,
+            count: count.max(1),
+            max_damage,
+        })
+    }
+
+    pub(crate) fn fits(&self, pet: &super::MonsterDefinition) -> bool {
+        self.bodytype == pet.bodytype && (self.min_ml..self.max_ml).contains(&pet.volume_ml)
+    }
+
+    pub(crate) fn resistance(&self, kind: DamageType, damage: u32) -> u32 {
+        let damage = damage.min(self.max_damage);
+        let average = |i: usize| self.materials[i] as f32 / self.count as f32;
+        match kind {
+            DamageType::Bash | DamageType::Cut | DamageType::Stab | DamageType::Bullet => {
+                let index = match kind {
+                    DamageType::Bash => 0,
+                    DamageType::Bullet => 2,
+                    _ => 1,
+                };
+                let level = super::damage_level(damage, self.max_damage);
+                let thickness = self.thickness.saturating_sub(u16::from(level)).max(1);
+                let base = (average(index) * f32::from(thickness)).round();
+                if kind == DamageType::Stab {
+                    (base * 0.8) as u32
+                } else {
+                    base as u32
+                }
+            }
+            DamageType::Heat | DamageType::Acid => {
+                let index = 3 + usize::from(kind == DamageType::Heat);
+                let max = self.max_damage as f32 * 1000.0 + 1.0;
+                let health = (max - damage as f32 * 1000.0) / max;
+                let env = (f32::from(self.environmental) * health).round().min(10.0);
+                (average(index) * (env / 10.0)).round() as u32
+            }
+            _ => 0,
+        }
+    }
+}

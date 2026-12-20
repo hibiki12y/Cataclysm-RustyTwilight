@@ -185,7 +185,8 @@ impl World<'_> {
     ) {
         let index = contact.actor;
         let actor = &self.zombies[index];
-        let profile = self.monster_definition(actor.kind).map(|def| &def.combat);
+        let defenses = self.monster_defenses(actor);
+        let profile = defenses.as_deref();
         let mut report = AttackReport {
             technique: None,
             weapon_attack: None,

@@ -73,6 +73,7 @@ fn read_effects(
                                 | "pet_wont_follow"
                                 | "docile"
                                 | "has_bag"
+                                | "monster_armor"
                                 | "blind"
                                 | "invisibility"
                                 | "fungus"

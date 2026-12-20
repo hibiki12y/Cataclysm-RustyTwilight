@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "pet_armor": ("_6i]", "._6i.", ["--seed", "42"]),
+    "pet_armored": ("_6i", "._6i.", ["--seed", "42"]),
+    "pet_burdened": ("_6i", "i_", ["--seed", "42"]),
     "led_up": ("]....h....", "h", ["--seed", "42"]),
     "led_down": ("[h", "h", ["--seed", "42"]),
     "led_loose": ("_6e", "]hh....", ["--seed", "42"]),
@@ -1303,6 +1306,60 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name in {"pet_armor", "pet_armored", "pet_burdened"}:
+        pet = initial["monsters"][0]
+        final_pet = continued["monsters"][0]
+        armor = pet["pet_armor"]
+        final_armor = final_pet["pet_armor"]
+        choices = initial["mobility"]
+        leather = "leather_armor_small_quadruped"
+        loose = [i for i in continued["item_instances"] if i["position"] is not None]
+        if not (
+            pet["leash"] == final_pet["leash"]
+            and pet["leash"]["tied"]
+            and pet["bag"] == final_pet["bag"]
+            and initial["elapsed_moves"] == 0
+            and continued["elapsed_moves"] == (0 if name == "pet_burdened" else 400)
+        ):
+            raise RuntimeError(
+                "changing armor affected a different slot or spent the wrong time"
+            )
+        if name == "pet_armor":
+            if not (
+                choices["armor"]["action"] == {"equip": 3}
+                and armor["weight_mg"] == 772000
+                and not final_armor["equipped"]
+                and [(i["id"], i["instance"], i["position"]) for i in loose]
+                == [(leather, 3, pet["position"])]
+                and continued["inventory"]["kevlar_armor_small_quadruped"] == 1
+            ):
+                raise RuntimeError(
+                    "the selected armor must land on the dog's own square"
+                )
+        elif name == "pet_armored":
+            if not (
+                choices["armor"]["action"] == "remove"
+                and armor["native_armor"]
+                and final_armor["equipped"]
+                and not final_armor["native_armor"]
+                and final_armor["kind"] == leather
+                and final_armor["armor"] == 2
+                and final_armor["weight_mg"] == 3772000
+                and not loose
+            ):
+                raise RuntimeError(
+                    "refitting a native suit changed its weight or left an extra copy"
+                )
+        elif not (
+            armor["weight_mg"] == 6000000
+            and armor["capacity_mg"] == 9000000
+            and not choices["armor_actions"]
+            and pet == final_pet
+            and initial["item_instances"] == continued["item_instances"]
+        ):
+            raise RuntimeError(
+                "armor equal to the remaining load must stay in the owner's pack"
+            )
     if name in {"led_up", "led_down"}:
         (pet,) = continued["monsters"]
         x, y = continued["player"]

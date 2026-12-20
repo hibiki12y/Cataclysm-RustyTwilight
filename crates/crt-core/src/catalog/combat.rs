@@ -130,6 +130,13 @@ pub struct MonsterCombat {
 }
 
 impl MonsterCombat {
+    pub(crate) fn add_pet_armor(&mut self, armor: &super::protection::PetArmor, damage: u32) {
+        for kind in DamageType::ALL {
+            let value = &mut self.resistance[kind as usize];
+            *value = value.saturating_add(armor.resistance(kind, damage));
+        }
+    }
+
     pub fn resistance(&self, kind: DamageType) -> u32 {
         self.resistance[kind as usize]
     }
@@ -154,7 +161,7 @@ impl MonsterCombat {
 pub(super) struct MonsterSource {
     combat: MonsterCombat,
     armor: [i32; DamageType::ALL.len()],
-    volume_ml: i64,
+    pub(super) volume_ml: i64,
     materials: BTreeSet<String>,
 }
 

@@ -69,7 +69,9 @@ impl World<'_> {
         let flag = |f: &str| def.is_some_and(|d| d.flags.contains(f));
         let immune = |ty| def.is_some_and(|d| d.combat.immune(ty));
         let resist = |ty, amount: u16| {
-            let armor = def.map_or(0, |d| d.combat.resistance(ty));
+            let armor = self
+                .monster_defenses(actor)
+                .map_or(0, |stats| stats.resistance(ty));
             u32::from(amount).saturating_sub(armor) as u16
         };
         let mut hit = Contact::default();

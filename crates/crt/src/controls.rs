@@ -81,6 +81,7 @@ pub enum Notice {
     DogWhistle { responded: usize },
     PetLeash(crt_core::LeashAction),
     PetBag(crt_core::PetBagAction),
+    PetArmor(crt_core::PetArmorAction),
     PetRenamed,
     PetOrders { docile: bool },
     SectorGate,

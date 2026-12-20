@@ -64,6 +64,10 @@ pub struct MonsterDefinition {
     #[serde(skip)]
     pub weight_mg: i64,
     #[serde(skip)]
+    pub(crate) bodytype: String,
+    #[serde(skip)]
+    pub(crate) volume_ml: u64,
+    #[serde(skip)]
     pub(crate) mount_ratio_millionths: u32,
     #[serde(skip)]
     pub(crate) petfood: PetFood,
@@ -123,6 +127,8 @@ impl MonsterDefinition {
             vision_night: 1,
             vision_day: 40,
             weight_mg: 0,
+            bodytype: String::new(),
+            volume_ml: 0,
             mount_ratio_millionths: 300_000,
             petfood: PetFood::default(),
             tactics: super::Tactics::default(),
@@ -164,6 +170,12 @@ impl MonsterDefinition {
                 .filter(|s| s.width() == 1 && !s.chars().any(char::is_control))
                 .context("expected a one-cell symbol")?;
             symbol.clone_into(&mut self.symbol);
+        }
+        if let Some(bodytype) = record.get("bodytype") {
+            bodytype
+                .as_str()
+                .context("invalid monster bodytype")?
+                .clone_into(&mut self.bodytype);
         }
         if let Some(faction) = record.get("default_faction") {
             faction
@@ -418,6 +430,7 @@ impl Sources {
                 definition.name.clone_from(&id);
             }
             definition.id.clone_from(&id);
+            definition.volume_ml = fields.combat.volume_ml as u64;
             definition.combat = fields.combat.finish(&definition.flags);
             catalog.definitions.insert(id, definition);
         }
@@ -563,6 +576,7 @@ impl super::Catalog {
                     let mut combat = MonsterSource::default();
                     combat.apply(&row)?;
                     def.apply(&row)?;
+                    def.volume_ml = combat.volume_ml as u64;
                     def.combat = combat.finish(&def.flags);
                     def.player_relation = Factions::default().to_player(&def.default_faction)?;
                     def

@@ -85,10 +85,6 @@ impl BagChoices {
 }
 
 impl MobilityMenu {
-    pub(crate) fn submenu(&self) -> bool {
-        self.pet_name.is_some() || self.bag.is_some()
-    }
-
     pub(crate) fn bag_choices(&self, world: &World) -> Option<BagChoices> {
         if !world.native_pet_bags_enabled() || self.pet_name.is_some() {
             return None;

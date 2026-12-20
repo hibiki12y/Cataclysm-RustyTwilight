@@ -470,6 +470,7 @@ impl Outfit {
                             .map_or(0, |(_, p, _)| p.max_damage),
                     )
                     .max(world.additional_damage_limit(kind))
+                    .max(def.pet_armor.as_ref().map_or(0, |a| a.max_damage))
                     .max(if world.advanced_gun_mods_enabled() {
                         def.gun_durability.map_or(0, |d| d.max_damage)
                     } else {

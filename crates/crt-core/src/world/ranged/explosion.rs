@@ -153,7 +153,8 @@ impl World<'_> {
                 index += 1;
                 continue;
             };
-            let profile = self.monster_definition(actor.kind).map(|def| &def.combat);
+            let defenses = self.monster_defenses(actor);
+            let profile = defenses.as_deref();
             let mut report = blast_report(Combatant::Monster(actor.kind.id().to_owned()));
             let mut hit = |kind, raw: u16, fragment: bool| {
                 if raw == 0 {

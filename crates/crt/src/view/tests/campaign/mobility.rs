@@ -1,6 +1,7 @@
 //! Move across real BN obstacles and water using the same keys that are
 //! written to a replay, then interrupt and resume a timed building project.
 
+mod armor;
 mod bags;
 mod leash;
 mod orders;

@@ -138,6 +138,10 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) storage_index: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) has_bag: bool,
+    /// A legacy armor effect can survive without a physical item. It
+    /// occupies the slot but cannot supply protection or drop any gear.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) has_armor: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -236,6 +240,7 @@ impl RawMonster {
             armor_index,
             storage_index,
             has_bag: false,
+            has_armor: false,
             unweighed_attachments: (attachments != 0).then_some(attachments),
             tied_index: slot(&self.tied_item),
             tied: false,
@@ -289,6 +294,13 @@ impl RawMonster {
                         "invalid BN pet effect"
                     );
                     evolution.effect_pet = true;
+                }
+                "monster_armor" => {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && !state.has_armor,
+                        "invalid BN pet armor effect"
+                    );
+                    state.has_armor = true;
                 }
                 "has_bag" => {
                     ensure!(
@@ -384,6 +396,8 @@ impl RawMonster {
         // set_storage_item restores the effect even when the save omitted
         // it. A legacy effect without a bag must not create an item.
         state.has_bag |= storage_index.is_some();
+        // monster::set_armor_item also restores a missing effect.
+        state.has_armor |= armor_index.is_some();
         state.evolution = Some(evolution);
         if friendly == -1 && def.animal_mount() && (!ridden || rider) {
             state.pet = Some(super::super::mounts::Pet { saddled, rider });
@@ -438,6 +452,7 @@ impl RawMonster {
         }
         state.validate_rope(inventory.data)?;
         state.validate_bag(inventory.data)?;
+        state.validate_armor(inventory.data)?;
         Ok(state)
     }
 }
@@ -466,6 +481,26 @@ impl NativeMonster {
             next += 1;
         }
         next == self.carried_items().len() && (self.storage_index.is_none() || self.has_bag)
+    }
+
+    pub(super) fn validate_armor(&self, data: &Catalog) -> Result<()> {
+        if let Some(index) = self.armor_index {
+            // The wearer may have grown or changed species since fitting.
+            // Preserve older saves that attached ordinary clothing as well.
+            let item = self.items.get(index).context("missing BN pet armor")?;
+            ensure!(
+                item.count == 1
+                    && item.container.is_none()
+                    && data.item_definition(&item.id).is_some_and(|d| {
+                        !d.count_by_charges
+                            && (d.pet_armor.is_some()
+                                || matches!(d.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+                                || d.flags.contains("IS_ARMOR"))
+                    }),
+                "invalid BN pet armor"
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn validate_bag(&self, data: &Catalog) -> Result<()> {

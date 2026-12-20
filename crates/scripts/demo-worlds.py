@@ -1079,6 +1079,38 @@ def led_stairs(dest):
         dog_floors(world)
 
 
+def pet_armor(dest):
+    """Keep a bag and tether separate from two suits of quadruped armor."""
+    leather = "leather_armor_small_quadruped"
+    for name in ["pet_armor", "pet_armored", "pet_burdened"]:
+        world = dest / name
+        dog = pet_dog(
+            (2406, 2405, 0), 20, tied=effect("tied", 1), leashed=effect("leashed", 1)
+        )
+        dog.update(unique_name="Cedar", tied_item=item("rope_6_plastic"))
+        carried = [item(leather)]
+        if name == "pet_burdened":
+            dog["inv"] = [item("rock", charges=1) for _ in range(12)]
+        else:
+            dog.update(storage_item=item("fanny"), inv=[item("rock", charges=1)])
+            dog["effects"]["has_bag"] = effect("has_bag", 1)
+            if name == "pet_armored":
+                dog["armor_item"] = item(leather, item_vars={"pet_armor": "true"})
+                dog["effects"]["monster_armor"] = effect("monster_armor", 1)
+                carried = []
+            else:
+                carried.insert(0, item("kevlar_armor_small_quadruped"))
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=[dog],
+            turn=43200,
+            worn=[item("backpack")],
+            inv=carried,
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1902,6 +1934,7 @@ def main():
         pet_bags(dest)
         pet_storage(dest)
         led_stairs(dest)
+        pet_armor(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

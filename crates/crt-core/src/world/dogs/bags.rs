@@ -66,7 +66,8 @@ impl Monster<'_> {
         let Some(n) = self.native.as_ref() else {
             return false;
         };
-        if n.tack_index == Some(i) && self.timers.care.is_some_and(|c| c.tack_removed)
+        if n.armor_index == Some(i) && self.timers.pet_armor.is_some_and(|a| a.removed)
+            || n.tack_index == Some(i) && self.timers.care.is_some_and(|c| c.tack_removed)
             || n.tied_index == Some(i) && !self.leash_state().native_rope
         {
             return false;
@@ -84,6 +85,7 @@ impl Monster<'_> {
             .chain(self.timers.leash.and_then(|l| l.rope))
             .chain(self.timers.bag.as_ref().and_then(|b| b.fitted))
             .chain(self.bag_item_ids())
+            .chain(self.timers.pet_armor.and_then(|a| a.fitted))
     }
 
     fn bag_equipped(&self) -> bool {

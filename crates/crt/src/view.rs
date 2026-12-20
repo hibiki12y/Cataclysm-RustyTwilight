@@ -1458,6 +1458,9 @@ impl View {
                         )
                     },
                 ),
+                Some(Notice::PetArmor(action)) => {
+                    self.paint(MINT, self.language.armor_feedback(action))
+                }
                 Some(Notice::PetBag(action)) => {
                     self.paint(MINT, self.language.bag_feedback(action))
                 }

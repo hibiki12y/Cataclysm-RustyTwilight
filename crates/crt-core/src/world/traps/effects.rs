@@ -99,7 +99,8 @@ impl World<'_> {
         }
         if let Some(i) = actor {
             let kind = self.zombies[i].kind;
-            let profile = self.monster_definition(kind).map(|d| &d.combat);
+            let defenses = self.monster_defenses(&self.zombies[i]);
+            let profile = defenses.as_deref();
             let mut log = report(Combatant::Monster(kind.id().to_owned()));
             for (_, ty, raw) in hits {
                 let mut unit = DamageUnit {

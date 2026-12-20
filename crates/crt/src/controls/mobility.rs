@@ -1,6 +1,7 @@
 //! Posture changes take no time but affect future moves. Record them at
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
+mod armor;
 mod bags;
 mod leash;
 mod orders;
@@ -24,11 +25,17 @@ pub struct MobilityMenu {
     pub pet_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bag: Option<bags::PetBagMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armor: Option<armor::PetArmorMenu>,
     #[serde(skip)]
     pub blocked: bool,
 }
 
 impl MobilityMenu {
+    pub(crate) fn submenu(&self) -> bool {
+        self.pet_name.is_some() || self.bag.is_some() || self.armor.is_some()
+    }
+
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
         if mode != Mode::Mobility {
             return *self == Self::default();
@@ -37,6 +44,7 @@ impl MobilityMenu {
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
             && self.valid_edit(&game.world)
+            && (self.armor.is_none() || self.armor_choices(&game.world).is_some())
             && (self.bag.is_none() || self.bag_choices(&game.world).is_some())
             && (self.rope.is_none()
                 || self
@@ -91,6 +99,11 @@ impl Session<'_> {
         if self.mobility.pet_name.is_some() && !self.mobility.edit_name(key)? {
             return Ok(());
         }
+        if key != '.'
+            && (self.mobility.armor.is_some() || key == 'i' && self.mobility.bag.is_none())
+        {
+            return self.mobility.armor_key(&self.mission.world, key);
+        }
         if key != '.' && (key == 'a' || self.mobility.bag.is_some()) {
             return self.mobility.bag_key(&self.mission.world, key);
         }
@@ -142,6 +155,10 @@ impl Session<'_> {
                 };
                 action.push(step_key(dir));
                 match key {
+                    '.' if self.mobility.armor.is_some() => self
+                        .mobility
+                        .use_armor(world, &mut action)
+                        .map(|choice| feedback = Some(super::Notice::PetArmor(choice))),
                     '.' if self.mobility.bag.is_some() => self
                         .mobility
                         .use_bag(world, &mut action)
