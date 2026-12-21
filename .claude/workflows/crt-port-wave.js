@@ -15,7 +15,7 @@ const a = args
 if (!a || !Array.isArray(a.packages) || !a.packages.length) throw new Error('pass the JSON printed by outputs/crt-port/plan.py args')
 const nn = String(a.wave).padStart(2, '0')
 const TOOL = `python3 ${a.repo}/outputs/crt-port/plan.py`
-const INT = `${a.root}/integration`
+const INT = `${a.root}/${a.integration || 'integration'}`
 const BRANCH = `crt-port/wave-${nn}`
 // Incremental builds halve the time of a rebuild after an edit. The last check of a wave builds without them.
 const target = (dir, incremental = 1) => `CARGO_TARGET_DIR=${dir}-${incremental ? 'target' : 'verify'} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=${incremental} RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
@@ -56,7 +56,7 @@ const prep = await agent(`${COMMON}
 Prepare the wave. Change nothing if a check fails; return ok=false with the reason.
 1. In ${a.repo} (read only): the branch is ${a.branch}, and git status shows no modified or untracked files under crates/, tests/, Cargo.toml or Cargo.lock. Uncommitted work there would be missing from every lane, so stop if there is any.
 2. ${TOOL} check prints ok. If the branch ${BRANCH} already exists, stop and report it.
-3. The commit to start from is the HEAD of ${a.branch}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${a.root}/lane-0 to ${a.root}/lane-${a.lanes - 1}. Stop if a worktree to reuse has uncommitted changes.
+3. The commit to start from is ${a.start ? `${a.start}, not the HEAD of ${a.branch}` : `the HEAD of ${a.branch}`}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${a.root}/lane-0 to ${a.root}/lane-${a.lanes - 1}. Stop if a worktree to reuse has uncommitted changes.
 4. ${a.wave === 0 ? 'Wave 0 builds the gate itself, so open none.' : `In ${INT}, open the gate of this wave as described in world/rules.rs, raise the workspace version by one minor release in Cargo.toml and Cargo.lock, and commit.`}
 5. Run in ${INT}: ${target(INT)} ${TESTS}. It must pass.
 Return the resulting commit of ${BRANCH} as base.`, { label: `prepare:${nn}`, phase: 'Prepare', schema: PREP })
@@ -82,7 +82,7 @@ if (fresh.length) {
 Write the BN capture for package ${p.id} (${p.title}). Read ${TOOL} show ${p.id}, the BN sources it names, and an existing capture such as tests/rusty_twilight/detonation_test.cpp with native_saves.h.
 Add exactly one new file in ${INT}/tests/rusty_twilight/ named after the package. It sets up the situation, runs the real BN code, asserts what BN does and saves the world before and after so that CRT can import it. Measure outcomes that do not depend on the order of random draws, or pin the seed. Give the test a short /// comment. Do not build and do not commit: one agent builds all captures next.`, { label: `capture:${p.id}`, phase: 'Capture', schema: CAP })) }))
   const run = await agent(`${COMMON}
-In ${INT}, build and run the new BN captures: ${JSON.stringify(written.filter(w => w.written))}.
+In ${INT}, build and run the new BN captures (${a.root}/BUILD-NATIVE.md has the exact commands): ${JSON.stringify(written.filter(w => w.written))}.
 Build there, in its own build directory, as the justfile recipe "build tiles --tests" does (just itself is not installed; run the same cmake steps, never in ${a.repo}). Format the new files as the root AGENTS.md asks. Run each capture by its tag with a separate --user-dir below ${a.root}/captures/${nn}, several at once. Fix captures that do not compile or whose setup is wrong. When BN behaves differently from what a capture assumed, BN is right: correct the capture. Commit the passing captures as one test commit. Report the measured values precisely, because the Rust work is written against them.`, { label: `capture:run`, phase: 'Capture', schema: CAPRUN })
   if (run) { base = run.base; captures = run.captures; run.problems.forEach(x => log(`capture: ${x}`)) }
   else log('The capture run failed. Packages with a new capture continue without measured values and must say so.')
@@ -128,6 +128,10 @@ if (!accepted.length) return { wave: a.wave, stopped: 'implement', base, built }
 
 phase('Integrate')
 const merged = [], rejected = []
+// A long wave must not end on an old base: take over what reached the main line meanwhile.
+await agent(`${COMMON}
+In ${INT} on ${BRANCH}: if ${a.branch} has commits that ${BRANCH} lacks (git log ${BRANCH}..${a.branch}), merge ${a.branch} into ${BRANCH} with git merge --no-ff, keep both sides of a conflict, and run cargo check --workspace --all-targets --all-features. Otherwise change nothing. Cargo environment: ${target(INT)}
+If the merge cannot be completed soundly, abort it and say why.`, { label: `sync:${nn}`, phase: 'Integrate' })
 for (const p of a.packages) {   // serial on purpose: every merge is tested against the ones before it
   const b = accepted.find(x => x.id === p.id)
   if (!b) continue
@@ -144,7 +148,7 @@ phase('Verify')
 const ids = merged.map(m => m.id).join(', ')
 const checks = [
   ['tests', `Run all Rust tests from a build without incremental data: ${target(INT, 0)} ${TESTS}, then the doc tests. At the same time run ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua with CARGO_TARGET_DIR=${INT}-features, cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
-  ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release, once for all of your steps. Run crates/scripts/native-save-smoke.py (with the BN tests built in ${INT}; build them there first if they are missing), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
+  ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release, once for all of your steps. Run crates/scripts/native-save-smoke.py (it needs the BN test executable: ${a.root}/BUILD-NATIVE.md describes the existing build in ${a.root}/integration; use that build when its src/, data/ and tests/ equal those of ${BRANCH}, otherwise build in ${INT}), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
   ['client', `Build the client with CARGO_TARGET_DIR=${INT}-client. Use every new screen, command and message of ${ids} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Use a separate save directory.`],
   ['review', `Do not build or edit. Read the whole diff ${base}...${BRANCH} as one change. Look for interactions between packages that no single review could see: order of effects within a turn, two owners of one state, double damage or double time cost, mechanisms built twice, rules outside the wave gate, and fields that the restore check does not cover.`],
 ]
