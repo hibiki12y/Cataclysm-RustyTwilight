@@ -18,15 +18,19 @@ fn crowd(terrain: Value, furniture: Value, items: Value) -> BnSave {
 }
 
 fn crowd_save(raw: Value, terrain: Value, furniture: Value, items: Value) -> BnSave {
+    crowd_row(raw, terrain, furniture, items, json!([]))
+}
+
+/// As crowd_save, with BN submap `traps` rows of `[x, y, id]`.
+fn crowd_row(raw: Value, terrain: Value, furniture: Value, items: Value, traps: Value) -> BnSave {
     let files = Files::new();
     fs::remove_file(files.0.join("master.gsav")).unwrap();
     fs::remove_file(files.0.join("o.-1.-1")).unwrap();
     let mut row = json!({"version":30,"coordinates":[-1,-1,0],"terrain":terrain});
-    if furniture != json!([]) {
-        row["furniture"] = furniture;
-    }
-    if items != json!([]) {
-        row["items"] = items;
+    for (key, value) in [("furniture", furniture), ("items", items), ("traps", traps)] {
+        if value != json!([]) {
+            row[key] = value;
+        }
     }
     files.map(&json!([row]));
     files.write("test.sav", raw);
@@ -147,6 +151,82 @@ fn the_overflow_route_stops_past_eight() {
     }
 }
 
+/// Furniture for the 5x5 box around the turret's plant at (6, 5): the
+/// survivor's square is NOITEM, `open` squares stay bare floor, and every
+/// other square is SEALED rubble, which no ring square may take.
+fn boxed_plant(open: &[(i32, i32)]) -> Value {
+    let rows: Vec<_> = (4..=8)
+        .flat_map(|x| (3..=7).map(move |y| (x, y)))
+        .filter(|p| !open.contains(p))
+        .map(|(x, y)| {
+            let kind = match (x, y) {
+                (6, 5) => "f_indoor_plant",
+                (5, 5) => "f_no_item",
+                _ => "f_rubble",
+            };
+            json!([x, y, kind])
+        })
+        .collect();
+    Value::Array(rows)
+}
+
+/// BN routes the overflow with trap avoidance: a trap that is not benign
+/// adds 500 to the step (legacy_pathfinding.cpp, the trapavoid branch),
+/// which passes the length limit of 8. The 30 L item cannot stay on the
+/// 10 L plant, and east is the only open square. On bare floor, or under
+/// a benign roll mat, the item lands there. Under a bear trap no route
+/// fits, and BN loses the item.
+#[test]
+fn a_hostile_trap_blocks_the_overflow_route() {
+    for (trap, lands) in [
+        (None, true),
+        (Some("tr_rollmat"), true),
+        (Some("tr_beartrap"), false),
+    ] {
+        let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+        let traps = trap.map_or(json!([]), |id| json!([[7, 5, id]]));
+        let s = crowd_row(raw, floor(), boxed_plant(&[(7, 5)]), json!([]), traps);
+        let mut w = reloading(&s);
+        let robot = shut_down(&mut w);
+        let found = on(&w, next(robot, East), "bot_turret_light").len();
+        assert_eq!(found, usize::from(lands), "{trap:?}");
+        assert_eq!(ids(&w, "bot_turret_light").len(), found, "{trap:?}");
+        // The turret was hurt, so its item had state. A lost item takes
+        // its state with it.
+        let kept = (0..10_000).filter(|&id| w.robot_item(id).is_some()).count();
+        assert_eq!(kept, found, "{trap:?}");
+    }
+}
+
+/// A wall has no move cost, so BN closes it in the route instead of
+/// stepping over it for free. With a wall east of the plant and floor
+/// past it at (8, 5), the floor is reachable only through the rubble,
+/// at 1 + 8 > 8, and BN loses the item. With floor in place of the wall,
+/// the item lands east.
+#[test]
+fn a_wall_closes_the_overflow_route() {
+    for (wall, lands) in [(true, false), (false, true)] {
+        let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+        let terrain = if wall {
+            json!([["t_floor", 67], "t_wall", ["t_floor", 76]])
+        } else {
+            floor()
+        };
+        let s = crowd_row(
+            raw,
+            terrain,
+            boxed_plant(&[(7, 5), (8, 5)]),
+            json!([]),
+            json!([]),
+        );
+        let mut w = reloading(&s);
+        let robot = shut_down(&mut w);
+        let found = on(&w, next(robot, East), "bot_turret_light").len();
+        assert_eq!(found, usize::from(lands), "{wall}");
+        assert_eq!(ids(&w, "bot_turret_light").len(), found, "{wall}");
+    }
+}
+
 /// A floor without furniture uses BN's DEFAULT_MAX_VOLUME_IN_SQUARE of
 /// 1000 L. Five 175 L hauler frames leave room for the 30 L turret, so it
 /// stays. Six hold 1050 L, more than the square takes, so it moves east.
@@ -162,6 +242,23 @@ fn a_bare_floor_holds_one_thousand_liters() {
         let at = lands.map_or(robot, |dir| next(robot, dir));
         assert_eq!(on(&w, at, "bot_turret_light").len(), 1, "{frames}");
         assert_eq!(on(&w, robot, "bot_haulerbot").len(), frames);
+    }
+}
+
+/// BN's valid_limits takes an item whose volume is at most the free
+/// volume. The 30 L turret item stays on a pot of exactly 30 L, and moves
+/// east from a pot of 29999 ml.
+#[test]
+fn an_item_that_exactly_fits_stays() {
+    for (name, volume, lands) in [("fit", "30 L", None), ("short", "29999 ml", Some(East))] {
+        let data = tile_catalog(name, json!({"max_volume":volume}), true);
+        with_catalog(data, || {
+            let s = crowd(floor(), json!([[6, 5, "f_test_shelf"]]), json!([]));
+            let mut w = reloading(&s);
+            let robot = shut_down(&mut w);
+            let at = lands.map_or(robot, |dir| next(robot, dir));
+            assert_eq!(on(&w, at, "bot_turret_light").len(), 1, "{volume}");
+        });
     }
 }
 
@@ -744,29 +841,47 @@ fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Re
     })
 }
 
-/// The overflow reads furniture `max_volume`, which the legacy terrain
-/// checksum leaves out, so the robot item rules bind it. Two catalogs that
-/// differ only in one pot's volume refuse each other's snapshot, while the
-/// same catalog accepts it.
+/// The shipped data with a 10 L test pot, changed by `shelf`, and a test
+/// trap that is `benign` or not.
+fn tile_catalog(name: &str, shelf: Value, benign: bool) -> &'static Catalog {
+    let mut pot = json!({"type":"furniture","id":"f_test_shelf","copy-from":"f_indoor_plant",
+        "max_volume":"10 L"});
+    for (key, value) in shelf.as_object().unwrap() {
+        pot[key] = value.clone();
+    }
+    let trap = json!({"type":"trap","id":"tr_test","name":"test mat","color":"blue",
+        "symbol":"#","visibility":-1,"avoidance":0,"difficulty":0,"action":"none",
+        "benign":benign});
+    extended_catalog(&format!("tiles-{name}"), json!([pot, trap]))
+}
+
+/// The overflow reads furniture `max_volume`, flags and move cost, and
+/// whether a trap is benign. The legacy terrain checksum leaves those out,
+/// so the robot item rules bind them. Each catalog below differs from the
+/// first in one of them and refuses its snapshot, while the first accepts
+/// it.
 #[test]
-fn the_robot_item_rules_bind_tile_volumes() {
-    let small = shelf_catalog("small", json!("10 L"));
-    let large = shelf_catalog("large", json!("20 L"));
+fn the_robot_item_rules_bind_tile_rules() {
+    let base = tile_catalog("base", json!({}), true);
     assert_eq!(
-        small.furniture("f_test_shelf").unwrap().max_volume_ml,
+        base.furniture("f_test_shelf").unwrap().max_volume_ml,
         Some(10_000)
     );
-    assert_eq!(
-        large.furniture("f_test_shelf").unwrap().max_volume_ml,
-        Some(20_000)
-    );
-    let snapshot = on_catalog(small, None).unwrap();
-    on_catalog(small, Some(&snapshot)).unwrap();
-    let error = on_catalog(large, Some(&snapshot)).unwrap_err();
-    assert!(
-        format!("{error:#}").contains("changed animal mount rules"),
-        "{error:#}"
-    );
+    let snapshot = on_catalog(base, None).unwrap();
+    on_catalog(base, Some(&snapshot)).unwrap();
+    for (name, shelf, benign) in [
+        ("volume", json!({"max_volume":"20 L"}), true),
+        ("flags", json!({"extend":{"flags":["NOITEM"]}}), true),
+        ("cost", json!({"move_cost_mod":5}), true),
+        ("trap", json!({}), false),
+    ] {
+        let changed = tile_catalog(name, shelf, benign);
+        let error = on_catalog(changed, Some(&snapshot)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("changed animal mount rules"),
+            "{name}: {error:#}"
+        );
+    }
 }
 
 /// BN reads furniture `max_volume` with volume_reader, which sums signed
