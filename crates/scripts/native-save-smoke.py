@@ -37,8 +37,52 @@ DEATH_FIELDS = {
     "haze": ("fd_fungal_haze", "d", 60, 100),
     "bile": ("fd_bile", "d", 14, 16),
 }
+# The case, the keys that land the killing blow and the pressure beside it.
+# The first cut glances off the tank. The chain adds a second blast of 15.
+BLASTS = {
+    "cleaner": ("death_blasts", "d", 30),
+    "raptor": ("death_blasts", "d", 10),
+    "tank": ("death_blasts", "dd", 50),
+    "light": ("death_blasts", "d", 20),
+    "plates": ("death_armor", "d", 30),
+    "siege": ("death_armor", "dd", 50),
+    "chain": ("death_chain", "d", 45),
+    "beam": ("death_beam", "d", 20),
+}
+# The case, the reported fire and the number of bodies that it leaves.
+FLAMES = {
+    "fuel": ("death_fire", "fizzled", 0),
+    "spark": ("death_fire", "ignited", 0),
+    "fuel_lit": ("death_fire", "exploded", 0),
+    "burner": ("death_fire", None, 1),
+    "fizzle": ("death_fire", None, 1),
+    "flash": ("death_fire", "exploded", 0),
+    "ember": ("burning", "exploded", 0),
+}
+BURSTS = ("death_blasts", "death_armor", "death_chain", "death_beam", "death_fire")
 DEATH_SPAWNS = ("worm", "rats", "sealed", "split", "ally", "truce", "glob", "nymphs")
 STAGES = {
+    **{
+        case: tuple(
+            name + suffix
+            for name, (home, *_) in (BLASTS | FLAMES).items()
+            if home == case
+            for suffix in ("_alive", "")
+        )
+        for case in BURSTS
+    },
+    "burning": (
+        "burn_4",
+        "burn_3",
+        "burn_2",
+        "burn_1",
+        "burn_0",
+        "burn_out",
+        "smother_4",
+        "smother_out",
+        "ember_alive",
+        "ember",
+    ),
     "death_spawns": tuple(
         name + suffix for name in DEATH_SPAWNS for suffix in ("_alive", "")
     ),
@@ -408,6 +452,8 @@ def generate(binary, root, case):
         (ROOT / "data").resolve(strict=True), target_is_directory=True
     )
     if case in (
+        *BURSTS,
+        "burning",
         "dog_leash",
         "husbandry",
         "mechs",
@@ -3679,6 +3725,209 @@ def continue_death_spawns(play, initial, say):
     say("Verified eight death spawns before and after the killing blow")
 
 
+def native_burst(stage, report, source, cells, slot):
+    """Compare every victim, the fire on it, the survivor, the fields and the loot."""
+    ox, oy, z = report["bn_import"]["world"]["origin"]
+    expected = []
+    for m in source["active_monsters"]:
+        fire = bn_effect(m, "onfire")
+        # BN removes the effect on the turn after its duration reached zero.
+        moves = 100 * (fire["duration"] + 1) if fire else None
+        expected.append((m["pos_abs"], m["typeid"], m["hp"], moves))
+    actual = [
+        (
+            [ox + m["position"][0], oy + m["position"][1], z],
+            m["id"],
+            m["hp"],
+            m.get("burning_moves"),
+        )
+        for m in report["monsters"]
+    ]
+    check(
+        sorted(actual) == sorted(expected), f"{stage} victims {actual}, BN {expected}"
+    )
+    fields = {}
+    for cell in cells:
+        sx, sy, sz = cell["coordinates"]
+        rows = cell.get("fields", []) if sz == z else []
+        for offset in range(0, len(rows), 3):
+            x, y, entries = rows[offset : offset + 3]
+            for kind, density, age in zip(*[iter(entries)] * 3):
+                # CRT keeps neither blood stains nor the beam of a searchlight.
+                if kind not in ("fd_blood", "fd_spotlight"):
+                    fields[sx * 12 + x, sy * 12 + y, kind] = (density, age)
+    body = source["player"]["body"]
+    x, y, _ = source["player"]["abs_pos"]
+    # `cells` holds the 24x24 tiles around the survivor. Wrecks elsewhere in
+    # the region can shed nails of their own.
+    ground = [
+        row
+        for row in ground_ids(crt_ground(report))
+        if ((x + row[1]) // 24, (y + row[2]) // 24) == (x // 24, y // 24)
+    ]
+    check(
+        saved_fields(slot, report) == fields
+        and ground == ground_ids(bn_ground(source, cells))
+        and all(
+            part["hp"] == body[name]["hp_cur"]
+            for name, part in report["injuries"]["parts"].items()
+        )
+        and report["kills"] == 0,
+        f"{stage} changed a BN field, item or wound during import",
+    )
+    if stage == "beam_alive":
+        # The searchlight keeps its aim in three processors, and one more is
+        # on its square. They must be there to show that its death takes them.
+        state = json.loads(slot.read_bytes())["game"]["compatibility"]["imported"]
+        (light,) = state["nearby"]["actors"]["states"]
+        check(
+            [it["id"] for it in light["items"]]
+            == [it["typeid"] for it in source["active_monsters"][0]["inv"]]
+            == ["processor"] * 3
+            and [row[0] for row in crt_ground(report)] == ["processor"],
+            "the searchlight lost its processors during import",
+        )
+    if stage == "chain":
+        check(
+            source["kill_tracker"]["kills"] == {"mon_hazmatbot": 1},
+            "BN credited the survivor with the second blast",
+        )
+
+
+def continue_bursts(stages, play, initial, folder, say):
+    """Kill the original creature after deleting BN and compare what BN left."""
+
+    def victims(report):
+        return sorted((m["position"], m["id"], m["hp"]) for m in report["monsters"])
+
+    def loot(report):
+        """Rounds are counted, as BN spreads them over two squares. The debris
+        of t_wall comes from an item group that CRT does not resolve."""
+        rows = {}
+        for name, _, _, charges in crt_ground(report):
+            if name not in ("corpse", "nail", "pipe", "splinter", "wood_panel"):
+                rows[name] = rows.get(name, 0) + (charges or 1)
+        return rows
+
+    for stage in stages:
+        source = stage + "_alive"
+        native = initial[stage]
+        # Every victim stands one step east of the survivor.
+        tx, ty = native["player"][0] + 1, native["player"][1]
+        _, keys, damage = BLASTS.get(stage, (None, "d", 0))
+        start = source
+        for n, key in enumerate(keys, 1):
+            slot = f"hit_{n}"
+            result = play(slot, ["--load", start], key)
+            check(
+                result["kills"] == int(n == len(keys)),
+                f"{stage} hit {n} did not go as planned",
+            )
+            start = slot
+        bodies = sum(row[0] == "corpse" for row in crt_ground(native))
+        check(
+            victims(result) == victims(native)
+            and loot(result) == loot(native)
+            and len(result["tactics"]["corpses"]) == bodies,
+            f"{stage} left {victims(result)} and {loot(result)}, "
+            f"BN {victims(native)} and {loot(native)}",
+        )
+        ox, oy, _ = native["bn_import"]["world"]["origin"]
+        released, expected = (
+            {
+                (x - ox - tx, y - oy - ty, kind): density
+                for (x, y, kind), (density, _) in saved_fields(folder / at, r).items()
+            }
+            for at, r in ((start, result), (stage, native))
+        )
+        if stage in FLAMES:
+            _, outcome, dead = FLAMES[stage]
+            check(
+                [f["outcome"] for f in result.get("flame_deaths", [])]
+                == ([outcome] if outcome else [])
+                and bodies == dead
+                and sorted(released.values()) == sorted(expected.values())
+                and released.get((0, 0, "fd_fire")) == expected.get((0, 0, "fd_fire")),
+                f"{stage} fire {released}, BN {expected}",
+            )
+        else:
+            # Both games leave random smoke on the outer half of a blast.
+            def core(cloud):
+                return {p for p in cloud if max(abs(p[0]), abs(p[1])) <= 1}
+
+            reach = {"chain": 5, "raptor": 2, "light": 2, "beam": 2}.get(stage, 3)
+            check(
+                core(released) == core(expected) != set()
+                and {(k, n) for (_, _, k), n in released.items()} == {("fd_smoke", 3)}
+                and all(-3 <= x <= reach and abs(y) <= 3 for x, y, _ in released),
+                f"{stage} smoke {released}, BN {expected}",
+            )
+            for report in (result, native):
+                for name, part in report["injuries"]["parts"].items():
+                    limit = damage if name in ("torso", "head") else damage * 5 // 4
+                    check(
+                        0 < part["max_hp"] - part["hp"] <= limit,
+                        f"{stage} pressure on {name}",
+                    )
+            world = json.loads((folder / start).read_bytes())["game"]["state"]["world"]
+            width, _ = native["bn_import"]["world"]["size"]
+            opened = {
+                (int(i) % width - tx, int(i) // width - ty): edit["current"]["terrain"]
+                for zone in world["settlement"]["zones"].values()
+                for i, edit in zone["changes"].items()
+            }
+            check(
+                opened
+                == ({(0, -1): "t_rock_floor_no_roof"} if stage == "tank" else {}),
+                f"{stage} opened {opened}",
+            )
+        check(
+            play("again", ["--load", start], "") == result
+            and (folder / "again").read_bytes() == (folder / start).read_bytes(),
+            f"{stage} changed on reload",
+        )
+        say(f"Verified the death of {stage} against BN")
+
+
+def continue_burning(play, initial, folder, say):
+    """Burn on from the first BN save and meet each later one on its own turn."""
+
+    def target(report):
+        (monster,) = report["monsters"]
+        return monster["id"], monster["position"], monster.get("burning_moves")
+
+    for fire, stages in (
+        ("burn_4", ("burn_3", "burn_2", "burn_1", "burn_0", "burn_out")),
+        ("smother_4", ("smother_out",)),
+    ):
+        start, before = fire, initial[fire]["monsters"][0]["hp"]
+        for stage in stages:
+            result = play("tick_" + stage, ["--load", start], ".")
+            loss = before - result["monsters"][0]["hp"]
+            check(
+                target(result) == target(initial[stage])
+                and loss in (range(5, 11) if fire == "burn_4" else range(1)),
+                f"{stage} is {target(result)} after losing {loss}",
+            )
+            start, before = "tick_" + stage, result["monsters"][0]["hp"]
+        result = play("cold", ["--load", start], ".")
+        check(result["monsters"][0]["hp"] == before, f"{fire} burned one turn too long")
+        check(
+            play("nonstop", ["--load", fire], "." * (len(stages) + 1)) == result
+            and (folder / "nonstop").read_bytes() == (folder / "cold").read_bytes(),
+            f"{fire} depends on where it was saved",
+        )
+    # The last tick kills the gasoline zombie, which is still alight then.
+    result = play("consumed", ["--load", "ember_alive"], ".")
+    check(
+        not result["monsters"]
+        and result["kills"] == 0
+        and [f["outcome"] for f in result["flame_deaths"]] == ["exploded"],
+        "the last tick must explode the fuel and credit nobody",
+    )
+    say("Verified six ticks of a 4-turn fire and one of a stopped fire")
+
+
 def native_death_fields(stage, report, source, cells, slot):
     """Compare every intensity and age, including tiles outside player sight."""
     actual = saved_fields(slot, report)
@@ -6076,7 +6325,9 @@ def compare(case, args, folder, say):
             closed = hashes(copied)
             # The full-health mission cat evades the first roll and is caught on retry.
             # Seed 2 recovers the same damaged chassis as BN's EMP capture.
+            # Seed 42 loses both coin flips that seed 317 wins.
             seed = {"cat_carrier": "21", "robot_pulses": "2"}.get(case, "317")
+            seed = {"fuel_alive": "42", "fizzle_alive": "42"}.get(stage, seed)
             start = ["--import-bn-world", avatar, "--seed", seed]
             keys = ""
             if case == "claims":
@@ -6146,6 +6397,8 @@ def compare(case, args, folder, say):
                 native_turret(stage, report, source_save)
             elif case == "robot_pulses":
                 native_pulses(stage, report, source_save, cells)
+            elif case in BURSTS or case == "burning":
+                native_burst(stage, report, source_save, cells, folder / stage)
             elif case == "death_fields":
                 native_death_fields(stage, report, source_save, cells, folder / stage)
             elif case == "death_spawns":
@@ -6278,6 +6531,12 @@ def compare(case, args, folder, say):
         continue_turret(play, initial, say)
     if case == "robot_pulses":
         continue_pulses(play, initial, folder, say)
+    if case in BURSTS:
+        stages = [name for name in STAGES[case] if not name.endswith("_alive")]
+        continue_bursts(stages, play, initial, folder, say)
+    if case == "burning":
+        continue_bursts(["ember"], play, initial, folder, say)
+        continue_burning(play, initial, folder, say)
     if case == "death_fields":
         continue_death_fields(play, initial, folder, say)
     if case == "death_spawns":
