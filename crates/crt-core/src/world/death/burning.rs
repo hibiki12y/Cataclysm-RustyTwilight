@@ -35,13 +35,10 @@ impl World<'_> {
         } else {
             (0, Some(self.burning_damage(actor, b"ignite")))
         };
-        // Armor that stops the first tick leaves no fire to burn on.
-        let seconds = if scorch == Some(0) {
-            0
-        } else {
-            left + u64::from(seconds)
-        };
-        self.zombies[index].timers.burning_until = now.saturating_add(burn_moves(seconds));
+        // Armor that stops the first tick does not end the fire yet. The next
+        // tick rolls again, and only then does a stopped flame go out.
+        let clock = burn_moves(left + u64::from(seconds));
+        self.zombies[index].timers.burning_until = now.saturating_add(clock);
         scorch.unwrap_or(0) as u16
     }
 

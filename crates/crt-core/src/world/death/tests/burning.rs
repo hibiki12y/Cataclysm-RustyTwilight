@@ -100,8 +100,8 @@ fn fire_deaths_have_the_six_outcomes_of_the_capture() {
 
 /// BN burns a new fire of D seconds at once and then D + 1 more times, for
 /// 5 to 10 points on flesh and 10 to 20 on plants. Bone takes nothing and
-/// heat armor above the roll stops everything, so both go out after a
-/// second. The monsters are damaged by nothing else.
+/// heat armor above the roll stops everything, so both go out at the second
+/// tick. The monsters are damaged by nothing else.
 #[test]
 fn burn_ticks_depend_on_duration_and_material() {
     for (id, seconds, ticks, damage) in [
@@ -126,6 +126,43 @@ fn burn_ticks_depend_on_duration_and_material() {
         w.advance_time(3 * SECOND).unwrap();
         assert_eq!(w.monsters()[0].hp, hp, "{id}");
     }
+}
+
+/// Heat armor of 5 stops the weakest roll on a smoker. In the native capture
+/// a stopped first tick leaves the whole duration in the save, and only the
+/// next tick can put the fire out. Look for seeds where that tick gets through:
+/// the smoker must burn on instead of being saved by its first lucky roll.
+#[test]
+fn a_stopped_first_tick_does_not_put_the_fire_out() {
+    let (mut resisted, mut burned_on) = (0, 0);
+    for seed in 0..60 {
+        let setup = || {
+            Arena {
+                seed,
+                ..Arena::default()
+            }
+            .with(&[("mon_zombie_smoker", CENTER)])
+        };
+        let mut w = setup();
+        w.advance_time(SECOND).unwrap();
+        if ignite(&mut w, 4) > 0 {
+            continue;
+        }
+        resisted += 1;
+        let left = |w: &World| {
+            w.monsters()[0]
+                .burning_until()
+                .saturating_sub(w.elapsed_moves())
+        };
+        assert_eq!(left(&w), 500);
+        let hp = w.monsters()[0].hp;
+        w = resume(setup(), &w);
+        w.advance_time(SECOND).unwrap();
+        let burns = w.monsters()[0].hp < hp;
+        assert_eq!(left(&w), if burns { 400 } else { 0 }, "seed {seed}");
+        burned_on += u32::from(burns);
+    }
+    assert!(resisted > 0 && burned_on > 0, "{resisted} {burned_on}");
 }
 
 /// More fuel adds to the seconds that are left, without a second first
