@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.204.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.205.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -2069,6 +2069,24 @@ The first command destroys a security robot one square east and saves the game. 
 
 The third example kills an acidic zombie and steps onto its corpse, exposing both feet to acid. The smoker in the fourth example leaves no corpse. The smoke reaches you even if you stay where you attacked. Both examples use **#** to inspect the hazard on your square. The last EMP example leaves a wreck with 3,166 damage and 17 rounds. Use seed 2 in the same scene to recover a reusable turret.
 
+## When one kill leaves several creatures
+
+In a new campaign or a BN world first imported with v0.205.0 or later, worms and blobs can split when they die. Press **@** for tactics and **J** to check the next creature's HP and speed. Fewer creatures appear if there is little room.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/split_worm/test.sav --seed 317 --replay 'd@j'
+cargo run --quiet --locked -- --import-bn-world demo/split_blob/test.sav --seed 317 --replay 'dd' --save split-v205.json
+cargo run --quiet --locked -- --load split-v205.json --replay 'd@'
+cargo run --quiet --locked -- --import-bn-world demo/split_truce/test.sav --seed 317 --replay 'd........' --save truce-v205.json
+cargo run --quiet --locked -- --load truce-v205.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 317 --replay 'd@'
+```
+
+* One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
+* The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
+* The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
+* The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2940,7 +2958,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.204.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.205.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

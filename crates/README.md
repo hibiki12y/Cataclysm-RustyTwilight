@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.204.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.205.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2613,7 +2613,42 @@ cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 3
 
 [BN 원본 저장](../tests/rusty_twilight/salvage_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)에서 `robot_salvage` 7단계와 `death_fields` 10단계를 확인했습니다. BN의 EMP는 손상도 4,000, 예제의 EMP는 3,166을 남겼습니다. 양쪽 모두 17발을 회수했습니다. 동일한 초과 피해를 직접 주면 잔해 손상도도 일치합니다. v0.203.0까지의 저장은 원래 시체 규칙을 유지합니다.
 
-특수 개체 분열과 연쇄 폭발, 균류의 포자 방출과 지형 변화, 담즙의 추가 실명과 방사선 효과는 이 단계에 포함되지 않습니다.
+## 한 마리를 쓰러뜨린 뒤 여러 마리가 나타날 때
+
+v0.205.0부터 새 캠페인과 새로 가져온 BN 월드에서 지렁이와 블롭은 죽을 때 분열합니다. **@** 로 전술 화면을 열고 **J** 로 다음 개체의 체력과 속도를 확인하세요. 빈칸이 부족하면 나타나는 수가 줄어듭니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/split_worm/test.sav --seed 317 --replay 'd@j'
+cargo run --quiet --locked -- --import-bn-world demo/split_blob/test.sav --seed 317 --replay 'dd' --save split-v205.json
+cargo run --quiet --locked -- --load split-v205.json --replay 'd@'
+cargo run --quiet --locked -- --import-bn-world demo/split_truce/test.sav --seed 317 --replay 'd........' --save truce-v205.json
+cargo run --quiet --locked -- --load truce-v205.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 317 --replay 'd@'
+```
+
+* 지렁이를 한 번 공격하면 체력 20, 속도 80인 개체 두 마리가 남습니다. 첫 명령은 그중 두 번째 개체를 선택합니다.
+* 큰 블롭은 체력과 속도가 58인 두 조각으로 나뉩니다. 두 번째 공격으로 한쪽 체력이 24가 된 상태에서 저장합니다. 다시 불러와 한 번 더 공격하면 다친 쪽만 분열합니다. 체력 58인 한 마리와 24인 두 마리, 점액 조각 두 개가 남습니다.
+* 임시 아군 블롭의 두 조각은 우호 시간이 0.27초씩 남은 상태로 저장됩니다. 한 번 더 기다리면 둘 다 적으로 돌아섭니다.
+* 마지막 예제에서는 임신한 거대 바퀴벌레가 죽은 자리에 시체가 남고, 체력 10인 약충 세 마리가 나타납니다.
+
+### 분열과 새 개체의 저장
+
+기본 JSON과 JSONC에서 상속을 푼 몬스터 10종이 [분열 또는 새 개체 생성](crt-core/src/world/lifecycle/offspring.rs)을 사용합니다. 사망한 자리를 먼저 쓰고, 주변 여덟 칸 중 지형과 수심이 맞는 빈칸을 고릅니다. 남은 자리가 부족하면 그만큼만 생깁니다.
+
+| 사망 규칙 | 생성되는 개체 | 시체와 물품 |
+| --- | --- | --- |
+| `WORM` | `mon_halfworm` 최대 2마리 | 시체 없음 |
+| `RATKING` | `mon_sewer_rat` 최대 7마리 | 시체 없음 |
+| `PREG_ROACH` | `mon_giant_cockroach_nymph` 1~3마리 | `NORMAL`로 어미의 시체도 남음 |
+| `BLOBSPLIT`, `BRAINBLOB` | 속도에 따라 블롭 또는 작은 블롭 최대 2마리 | 점액 조각 1개, 완전히 녹으면 3개 |
+
+블롭은 죽기 전의 기본 속도에서 30~50을 한 번 뺍니다. 두 조각은 그 값을 각각 속도와 최대 체력으로 씁니다. 50 미만이면 작은 블롭입니다. 값이 0 이하이면 곧 사라질 개체를 만들지 않고 점액 조각 세 개를 바로 놓습니다. 이때 추가 처치는 기록되지 않습니다. 블롭은 영구 우호나 임시 우호의 종료 시각을 물려받습니다. 이 규칙으로 반려동물 소유권이 생기지는 않습니다.
+
+[생애 기록](crt-core/src/world/lifecycle.rs)에 부모의 생성 번호, 사망 시각과 위치, 분열에 사용한 값과 생성된 칸을 기록합니다. 저장을 열 때는 이 정보와 시드, 데이터 정의에서 개체별 능력치와 전리품을 다시 계산한 다음 [구역 이동](crt-core/tests/migration.rs)을 반영합니다. 범위 공격은 시작할 때의 대상에게 한 번씩만 적용됩니다. 긴 행동 도중 태어난 개체는 태어난 시각 이후부터 행동점을 얻습니다.
+
+[BN 원본 저장](../tests/rusty_twilight/offspring_test.cpp) 16개에서 처치 전후를 비교했습니다. 원본 폴더를 지운 뒤에도 [여덟 장면의 마지막 일격](scripts/native-save-smoke.py)을 재개합니다. BN에서 갈라진 작은 블롭은 종의 기본 체력 40보다 큰 체력 48과 속도 48을 가질 수 있습니다. [가져오기와 복원](crt-core/tests/bn_world/native_spawns.rs)에서 이 개체의 체력 상한은 48입니다. 새로 분열할 때 쓰는 난수는 별도라서 BN과 조각의 크기와 자리가 달라질 수 있습니다.
+
+v0.204.0까지의 저장은 기존 사망 규칙을 유지합니다. BN에서 이미 바닥에 놓인 시체는 일반 물품으로 가져옵니다. 뇌 블롭 사망 시 다른 블롭의 지배를 해제하는 동작, 연쇄 폭발, 균류의 포자 방출과 지형 변화, 담즙의 추가 실명과 방사선 효과는 남아 있습니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3693,7 +3728,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.204.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.203.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.205.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.204.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
