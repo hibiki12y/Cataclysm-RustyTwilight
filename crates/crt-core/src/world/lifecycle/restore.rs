@@ -71,6 +71,10 @@ impl World<'_> {
             z.spores.map_or(true, |release| release.at < now),
             "spore release after zone closed"
         );
+        ensure!(
+            z.deployments.last().map_or(true, |birth| birth.at < now),
+            "robot deployed after zone closed"
+        );
         let present: BTreeSet<_> = live.collect();
         for actor in &mut initial.zombies {
             let slot = actor.spawn_index;

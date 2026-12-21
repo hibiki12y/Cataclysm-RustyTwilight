@@ -8,6 +8,8 @@ use crt_core::{
     RobotShutdown,
 };
 
+#[path = "robot_deploy.rs"]
+mod robot_deploy;
 #[path = "robot_drops.rs"]
 mod robot_drops;
 #[path = "robot_items.rs"]
@@ -1131,8 +1133,8 @@ fn a_rider_cannot_deactivate_an_adjacent_turret() {
 }
 
 /// The robot ammo map is a v0.200.0 import field and the only new field
-/// in this fixture. An older world cannot hold it, and an INTERIOR_AMMO
-/// robot never records it. A deactivated snapshot whose mount rules are
+/// in this fixture. An older world cannot hold it. INTERIOR_AMMO uses
+/// a separate sealed payload in new imports. A snapshot whose mount rules are
 /// rewritten to the v0.199.0 values still fails, on the lifecycle mark.
 #[test]
 fn old_revisions_reject_robot_ammo_and_deactivation() {
@@ -1148,8 +1150,14 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         for key in ["native_robot_items", "native_robot_controls"] {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
+        let payload = kind == "mon_grenade_hack";
+        assert_eq!(source.contains("robot_payload"), payload, "{kind}");
         let old: BnSave = serde_json::from_value(old).unwrap();
-        assert_eq!(old.build_nearby(data()).is_err(), field, "{kind}");
+        assert_eq!(
+            old.build_nearby(data()).is_err(),
+            field || payload,
+            "{kind}"
+        );
     }
     let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
     let mut w = current(&s);
@@ -1187,7 +1195,7 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
 #[test]
 fn robot_items_without_robot_controls_are_refused() {
     let s = native(deployed("mon_turret_light", json!({"9mmfmj":0}))).unwrap();
-    let source = serde_json::to_value(&s).unwrap();
+    let source = serde_json::to_value(s).unwrap();
     assert!(!source.to_string().contains("robot_ammo"));
     let mut mixed = source.clone();
     mixed

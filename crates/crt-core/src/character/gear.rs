@@ -86,6 +86,12 @@ pub struct RobotItemState {
     /// The SPAWN_FRIENDLY item tag of a robot that was a pet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub friendly: bool,
+    /// A forced hostile spawn takes precedence over a pet's mark.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hostile: bool,
+    /// Active, radio-controlled and overridden items need their own use path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unavailable: bool,
 }
 
 fn is_zero(n: &u32) -> bool {

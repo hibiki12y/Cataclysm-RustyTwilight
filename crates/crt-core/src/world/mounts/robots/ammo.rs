@@ -131,6 +131,9 @@ impl Monster<'_> {
         match (&self.native, self.definition) {
             (Some(n), Some(def)) if n.kind() != def.id => starting_ammo(def),
             (Some(n), _) => n.robot_ammo.clone(),
+            (None, Some(def)) if self.deployed_robot() && !def.flags.contains("INTERIOR_AMMO") => {
+                BTreeMap::new()
+            }
             (None, Some(def)) => starting_ammo(def),
             (None, None) => BTreeMap::new(),
         }
@@ -145,7 +148,7 @@ impl Monster<'_> {
     }
 
     /// Keep the timer empty while the base already agrees.
-    fn set_robot_ammo(&mut self, ammo: BTreeMap<String, u32>) {
+    pub(in crate::world) fn set_robot_ammo(&mut self, ammo: BTreeMap<String, u32>) {
         self.timers.robot_ammo = (ammo != self.base_robot_ammo()).then_some(ammo);
     }
 }
@@ -162,6 +165,7 @@ impl World<'_> {
         );
         let mut hash = Fingerprint::new();
         let data = self.map.catalog();
+        data.bind_robot_deployments(&mut hash)?;
         for d in data.monster_definitions() {
             let marked: Vec<_> = AMMO_FLAGS
                 .into_iter()
@@ -274,6 +278,50 @@ impl World<'_> {
         copies
     }
 
+    /// Pick physical copies before spending any of them. A loose pack
+    /// can supply part of the request, a whole tool always supplies one.
+    fn robot_rounds(&self, id: &str, mut limit: u32) -> Result<Vec<(u64, u16)>> {
+        let mut plan = Vec::new();
+        for (copy, n) in self.carried_ammo(id) {
+            if limit == 0 {
+                break;
+            }
+            let spent = n.min(limit);
+            plan.push((copy, u16::try_from(spent)?));
+            limit -= spent;
+        }
+        Ok(plan)
+    }
+
+    /// An internal drone payload is part of its item. For an external
+    /// slot BN starts empty and takes loose compatible rounds, even when
+    /// programming will fail. Overlapping slots share their loaded rounds.
+    pub(in crate::world) fn load_deployed_robot(
+        &mut self,
+        def: &MonsterDefinition,
+    ) -> Result<BTreeMap<String, u32>> {
+        if def.flags.contains("INTERIOR_AMMO") {
+            return Ok(starting_ammo(def));
+        }
+        let mut loaded = BTreeMap::<String, u32>::new();
+        for (slot, &capacity) in &def.starting_ammo {
+            let variants = self.map.catalog().ammo_slot_items(def, slot);
+            let mut room =
+                capacity.saturating_sub(variants.iter().filter_map(|id| loaded.get(id)).sum());
+            for id in variants {
+                if room == 0 {
+                    break;
+                }
+                for (copy, spent) in self.robot_rounds(&id, room)? {
+                    self.spend_carried(copy, spent);
+                    room -= u32::from(spent);
+                    *loaded.entry(id.clone()).or_default() += u32::from(spent);
+                }
+            }
+        }
+        Ok(loaded)
+    }
+
     fn reload_slots(&self, m: &Monster<'_>) -> Vec<RobotAmmoSlot> {
         let Some(def) = m.definition else {
             return Vec::new();
@@ -337,6 +385,22 @@ impl World<'_> {
         })
     }
 
+    /// The sealed contents of a drone. An imported empty payload stays
+    /// empty. Activating an inactive drone supplies its initial payload.
+    pub fn robot_payload(&self, m: &Monster<'_>) -> Option<BTreeMap<String, u32>> {
+        let def = m.definition?;
+        if !self.native_robot_items_enabled()
+            || !def.flags.contains("INTERIOR_AMMO")
+            || def.revert_to_itype.is_none()
+        {
+            return None;
+        }
+        Some(match &m.native {
+            Some(n) if n.kind() == def.id => n.robot_payload.clone(),
+            _ => starting_ammo(def),
+        })
+    }
+
     /// The ammo a robot holds now. INTERIOR_AMMO payloads never drop and
     /// are left out, as are ids the catalog does not know. The v0.200.0
     /// rules keep the saved map even after the robot changed its type.
@@ -384,17 +448,11 @@ impl World<'_> {
         let amount = row.missing().min(held.count);
         let load = self.load();
         let elapsed = self.elapsed_cost(preview.moves);
-        // Plan every copy before spending, so a miscount changes nothing.
-        let mut left = amount;
-        let mut plan = Vec::new();
-        for (copy, n) in self.carried_ammo(id) {
-            let spent = n.min(left);
-            if spent > 0 {
-                plan.push((copy, u16::try_from(spent)?));
-            }
-            left -= spent;
-        }
-        ensure!(left == 0, "the carried ammo does not cover the reload");
+        let plan = self.robot_rounds(id, amount)?;
+        ensure!(
+            plan.iter().map(|&(_, n)| u32::from(n)).sum::<u32>() == amount,
+            "the carried ammo does not cover the reload"
+        );
         for (copy, spent) in plan {
             self.spend_carried(copy, spent);
         }
@@ -510,7 +568,7 @@ impl World<'_> {
         ensure!(
             self.native_robot_items_enabled()
                 && m.summon.is_none()
-                && def.flags.contains("DROPS_AMMO")
+                && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
                 && !def.flags.contains("INTERIOR_AMMO")
                 && def.revert_to_itype.is_some()
                 && *ammo != m.base_robot_ammo()

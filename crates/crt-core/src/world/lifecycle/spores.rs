@@ -24,10 +24,6 @@ impl Population {
         let index = slot.checked_sub(FIRST)?;
         (index < 8 && release.directions & (1 << index) != 0).then_some(release.at)
     }
-
-    pub(super) fn born(&self, slot: usize) -> u64 {
-        self.spore_birth(slot).unwrap_or(self.arrived)
-    }
 }
 
 impl<'a> World<'a> {

@@ -236,6 +236,10 @@ pub(in crate::world) struct NativeMonster {
     /// and INTERIOR_AMMO payloads are left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(in crate::world) robot_ammo: BTreeMap<String, u32>,
+    /// A sealed payload such as the grenade in a grenade hack. It cannot
+    /// be recovered through the reload or shutdown menus.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::world) robot_payload: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
@@ -428,6 +432,14 @@ impl RawMonster {
             pet_duration: None,
             paid_duration: None,
             paid_bot: None,
+            robot_payload: if inventory.native_world
+                && def.revert_to_itype.is_some()
+                && def.flags.contains("INTERIOR_AMMO")
+            {
+                robot_ammo(&self.ammo, def, inventory)?
+            } else {
+                BTreeMap::new()
+            },
             robot_ammo: if inventory.native_world
                 && def.revert_to_itype.is_some()
                 && !def.flags.contains("INTERIOR_AMMO")
@@ -741,15 +753,22 @@ impl NativeMonster {
     }
 
     /// Older revisions discarded the length of the permanent effect.
-    pub(super) fn valid_robot_controls(&self, enabled: bool) -> bool {
+    pub(super) fn valid_robot_controls(&self, enabled: bool, items: bool) -> bool {
         let pet = match self.pet_duration {
             None => true,
             Some(seconds) => enabled && seconds > 1 && self.evolution.is_some_and(|e| e.effect_pet),
         };
-        pet && (enabled
-            || self.paid_duration.is_none()
-                && self.paid_bot.is_none()
-                && self.robot_ammo.is_empty())
+        pet && (self.robot_payload.is_empty()
+            || items
+                && self.robot_ammo.is_empty()
+                && self
+                    .robot_payload
+                    .values()
+                    .all(|&n| (1..=u32::from(u16::MAX)).contains(&n)))
+            && (enabled
+                || self.paid_duration.is_none()
+                    && self.paid_bot.is_none()
+                    && self.robot_ammo.is_empty())
             && self
                 .paid_bot
                 .map_or(true, |c| c.cooldown <= 1 && (c.cooldown > 0 || !c.enabled))
@@ -865,6 +884,16 @@ impl NativeMonster {
         def: &crate::MonsterDefinition,
         data: &Catalog,
     ) -> Result<()> {
+        ensure!(
+            self.robot_payload.is_empty()
+                || def.flags.contains("INTERIOR_AMMO")
+                    && def.revert_to_itype.is_some()
+                    && self
+                        .robot_payload
+                        .keys()
+                        .all(|id| data.item_definition(id).is_some()),
+            "invalid BN robot payload"
+        );
         if let Some(mode) = &self.mech_mode {
             ensure!(
                 self.pet.is_some_and(|p| p.rider)

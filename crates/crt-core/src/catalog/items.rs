@@ -16,6 +16,24 @@ use super::{
 };
 use crate::Item;
 
+/// The placement parameters of an inactive robot, inherited together as
+/// a single item action. Other users of place_monster include cloning vats.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub(crate) struct RobotUse {
+    pub monster_id: String,
+    /// Resolved from the placement item's flags, never from the action JSON.
+    #[serde(skip_deserializing)]
+    pub remote: bool,
+    pub moves: u32,
+    pub difficulty: u16,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub is_pet: bool,
+    #[serde(default)]
+    pub place_randomly: bool,
+}
+
 /// A discrete BN magazine that accepts battery charges. Some vehicle and
 /// atomic cells hold 100,000 charges, beyond the range of a stack count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -134,6 +152,9 @@ pub struct ItemDefinition {
     /// Bound separately so existing item and trap fingerprints remain stable.
     #[serde(skip)]
     pub trap_tool: Option<super::TrapTool>,
+    /// Validate this action only when enabling the new robot item rules.
+    #[serde(skip)]
+    pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
     #[serde(skip)]
@@ -466,6 +487,7 @@ impl Catalog {
 /// Only unresolved references need their original JSON during deferred loading.
 struct Source {
     id: String,
+    obsolete: bool,
     template: bool,
     parent: Option<String>,
     record: Value,
@@ -479,6 +501,9 @@ struct Loaded {
     definition: ItemDefinition,
     has_weight: bool,
     has_volume: bool,
+    // Only a duplicate obsolete record can have different live placement
+    // flags. A mod inheriting that record can still extend or delete them.
+    placement_flags: Option<BTreeSet<String>>,
     // A parent can set rigid before a child introduces the container slot.
     rigid: Option<bool>,
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
@@ -552,6 +577,7 @@ impl Sources {
             .with_context(|| format!("{id} copy-from"))?;
         self.load(Source {
             id,
+            obsolete: !self.overlay && file.parent().is_some_and(|p| p.ends_with("obsoletion")),
             template,
             parent,
             record,
@@ -575,6 +601,7 @@ impl Sources {
         };
         let Source {
             id,
+            obsolete,
             template,
             record,
             location,
@@ -589,6 +616,25 @@ impl Sources {
         loaded
             .apply(&record, &id, kind)
             .with_context(|| format!("{location}: {kind} {id}"))?;
+        // BN uses the live robot action even when an older entry in
+        // obsoletion repeats its id without ALLOWS_REMOTE_USE. Preserve
+        // legacy item fields and their checksums for earlier campaigns.
+        if obsolete && !template {
+            if let Some(live) = self
+                .concrete
+                .get(&id)
+                .filter(|it| it.definition.robot_use.is_some())
+            {
+                loaded.definition.robot_use = live.definition.robot_use.clone();
+                loaded.placement_flags = Some(live.placement_flags().clone());
+            }
+        }
+        if loaded.definition.robot_use.is_some() {
+            let remote = loaded.placement_flags().contains("ALLOWS_REMOTE_USE");
+            if let Some(Ok(action)) = loaded.definition.robot_use.as_deref_mut() {
+                action.remote = remote;
+            }
+        }
         loaded.location = location;
         if template {
             self.templates.insert(id, loaded);
@@ -973,6 +1019,12 @@ impl ItemCatalog {
 }
 
 impl Loaded {
+    fn placement_flags(&self) -> &BTreeSet<String> {
+        self.placement_flags
+            .as_ref()
+            .unwrap_or(&self.definition.flags)
+    }
+
     fn apply(&mut self, record: &Value, id: &str, kind: &str) -> Result<()> {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
@@ -993,9 +1045,14 @@ impl Loaded {
         }
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
-            def.trap_tool = action
+            let actions = action
                 .as_array()
-                .map_or_else(|| std::slice::from_ref(action), Vec::as_slice)
+                .map_or_else(|| std::slice::from_ref(action), Vec::as_slice);
+            def.robot_use = actions
+                .iter()
+                .find(|a| a["type"] == "place_monster")
+                .map(|a| Box::new(RobotUse::deserialize(a).map_err(|e| e.to_string())));
+            def.trap_tool = actions
                 .iter()
                 .find(|a| a["type"] == "place_trap")
                 .map(|a| -> Result<_> {
@@ -1243,6 +1300,9 @@ impl Loaded {
             }
         }
         tags(record, "flags", &mut def.flags)?;
+        if let Some(flags) = &mut self.placement_flags {
+            tags(record, "flags", flags)?;
+        }
         tags(record, "techniques", &mut def.techniques)?;
         tags(record, "weapon_category", &mut def.weapon_categories)?;
         def.edit_attacks(record)?;

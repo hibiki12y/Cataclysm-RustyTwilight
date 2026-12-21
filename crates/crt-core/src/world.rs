@@ -69,7 +69,7 @@ pub use items::{
     GunModOdds, Item, ItemInstance, LiquidStack, RangedWeaponState, WaterPurification,
     WeaponCondition,
 };
-pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
+pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
 pub use magic::{
     PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReport,
     SpellStatus,
@@ -310,6 +310,8 @@ pub struct Monster<'a> {
     spawn_index: usize,
     timers: tactics::Timers,
     native: Option<std::sync::Arc<bn_save::monsters::NativeMonster>>,
+    /// Regenerated from the physical item used on the source map.
+    deployed: Option<Box<lifecycle::RobotOrigin>>,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,
@@ -656,6 +658,7 @@ impl<'a> World<'a> {
         self.zombies.push(Monster {
             timers: Default::default(),
             native: None,
+            deployed: None,
             spell_effects: Vec::new(),
             summon: None,
             mission_pet: None,

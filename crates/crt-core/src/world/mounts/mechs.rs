@@ -43,10 +43,11 @@ impl Monster<'_> {
         self.definition.is_some_and(|d| d.rideable_mech())
             && match self.timers.allegiance {
                 Some(state) => state.friendly && state.pet.is_some(),
-                None => self
-                    .native
-                    .as_ref()
-                    .is_some_and(|n| n.mood.friendly && n.pet.is_some()),
+                None => {
+                    self.bn_friendly()
+                        && (self.deployed.is_some() && self.bn_pet_effect()
+                            || self.native.as_ref().is_some_and(|n| n.pet.is_some()))
+                }
             }
     }
 

@@ -495,6 +495,8 @@ impl<'a> World<'a> {
         generated =
             next.restore_native_hordes(s.community.as_ref(), &mut generated_zones, generated)?;
         generated += next.restore_spores(&mut generated_zones)?;
+        generated +=
+            next.restore_deployments(&mut generated_zones, &mut ids, s.inventory.last_id)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         next.restore_back_bay(s.community.as_ref(), &mut generated_zones)?;
         next.restore_camp_upgrades(s.community.as_ref(), &mut generated_zones)?;

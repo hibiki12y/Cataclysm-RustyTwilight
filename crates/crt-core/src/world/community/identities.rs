@@ -46,7 +46,7 @@ impl CommunityCatalog {
 impl World<'_> {
     /// Resolve an active monster against its regenerated source map.
     pub fn mission_monster_name<'m>(&'m self, monster: &'m Monster<'_>) -> Option<&'m str> {
-        if let Some(name) = monster.native.as_ref().and_then(|m| m.name.as_deref()) {
+        if let Some(name) = monster.original_name() {
             return Some(name);
         }
         if let Some(name) = self.city_monster_name(monster) {

@@ -2,6 +2,9 @@
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
 mod decay;
+mod deployment;
+pub(super) use deployment::RobotOrigin;
+pub use deployment::{DeployedRobot, RobotDeployment};
 mod fungus;
 mod harvest;
 pub(super) use fungus::Conversion;
@@ -86,6 +89,8 @@ struct Population {
         skip_serializing_if = "Option::is_none"
     )]
     spores: Option<spores::Release>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deployments: Vec<deployment::Birth>,
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
@@ -174,6 +179,7 @@ impl<'a> Monster<'a> {
             hp: def.hp.div_ceil(2),
             timers: Default::default(),
             native: None,
+            deployed: None,
             stats: def.stats(),
             credit: 0,
             last_seen: None,
@@ -186,10 +192,17 @@ impl<'a> Monster<'a> {
 }
 
 impl Population {
+    fn born(&self, slot: usize) -> u64 {
+        self.spore_birth(slot)
+            .or_else(|| self.robot_birth(slot))
+            .unwrap_or(self.arrived)
+    }
+
     fn new(arrived: u64) -> Self {
         Self {
             arrived,
             spores: None,
+            deployments: Vec::new(),
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
         }
@@ -460,6 +473,7 @@ impl World<'_> {
         if reenter
             || aged(population.arrived)
             || population.spores.is_some_and(|release| aged(release.at))
+            || population.deployments.iter().any(|birth| aged(birth.at))
             || population.visitors.values().any(|v| aged(v.born))
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");

@@ -118,7 +118,7 @@ pub struct BnSave {
     native_companion_actions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_robot_controls: bool,
-    /// Since v0.201.0, robots can be reloaded and unloaded.
+    /// Since v0.201.0, robots can be deployed, reloaded and unloaded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_robot_items: bool,
     #[serde(
@@ -482,6 +482,10 @@ impl Inventory<'_> {
         );
         if robot_kind {
             robot.friendly = tags.iter().any(|s| s == "SPAWN_FRIENDLY");
+            robot.hostile = tags.iter().any(|s| s == "SPAWN_HOSTILE");
+            robot.unavailable = active
+                || tags.iter().any(|s| s == "RADIO_MOD")
+                || row["item_vars"].get("place_monster_override").is_some();
             if let Some(label) = row["item_vars"].get("item_label") {
                 let label = label.as_str().context("invalid BN item label")?;
                 // BN's rename_pet accepts a blank name. Keep the rest of
@@ -1418,7 +1422,8 @@ impl BnSave {
             (!self.native_robot_controls || self.native_companion_actions)
                 && self
                     .native_monster_records()
-                    .all(|m| m.valid_robot_controls(self.native_robot_controls)),
+                    .all(|m| m
+                        .valid_robot_controls(self.native_robot_controls, self.native_robot_items)),
             "invalid BN robot control revision"
         );
         ensure!(

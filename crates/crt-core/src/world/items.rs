@@ -753,7 +753,7 @@ impl World<'_> {
     pub(super) fn dismiss_item(&mut self, id: u64) {
         if self.instance(id).is_some() {
             if self.items.weapon == Some(id) {
-                self.items.weapon = None;
+                self.items.equip_weapon(None);
                 self.reset_aim();
             }
             self.items.worn.remove(id);

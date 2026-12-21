@@ -117,7 +117,8 @@ impl<'a> World<'a> {
                     .zones
                     .get(&home.zone)
                     .context("unknown migrant origin")?;
-                let spore = source.spore_birth(home.slot).is_some();
+                let spawned = source.spore_birth(home.slot).is_some()
+                    || source.robot_birth(home.slot).is_some();
                 // A mission reward has a high home slot. A led gift can
                 // change levels within a native column even when it is
                 // too small to ride across the surface frontier.
@@ -135,7 +136,7 @@ impl<'a> World<'a> {
                         && home.zone != *dest
                         && (VISITOR..2 * VISITOR).contains(&slot)
                         && (home.slot < VISITOR
-                            || spore
+                            || spawned
                             || stair_pet
                             || (self.mounted_travel_enabled()
                                 && home.slot >= super::super::community::events::PET_SLOT
@@ -166,7 +167,7 @@ impl<'a> World<'a> {
                 ensure!(
                     original.spawn_index == home.slot
                         && (home.slot < VISITOR
-                            || spore
+                            || spawned
                             || original
                                 .mission_pet
                                 .as_ref()

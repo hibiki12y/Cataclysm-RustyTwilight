@@ -101,7 +101,19 @@ pub(in crate::world) struct Ids {
 }
 
 impl Ids {
+    /// A consumed object owns its number even after it leaves the world.
+    pub(in crate::world) fn spent(&mut self, id: u64, last: u64) -> Result<()> {
+        self.claim(id, 1, last)
+    }
+
     pub(in crate::world) fn reserve(&mut self, first: u64, count: u16, last: u64) -> Result<()> {
+        self.claim(first, count, last)?;
+        self.live += u64::from(count);
+        ensure!(self.live <= MAX_OBJECTS, "too many live items");
+        Ok(())
+    }
+
+    fn claim(&mut self, first: u64, count: u16, last: u64) -> Result<()> {
         ensure!(first > 0 && count > 0, "empty item range");
         let end = first
             .checked_add(u64::from(count) - 1)
@@ -115,8 +127,6 @@ impl Ids {
                     .map_or(true, |(_, &prior)| prior < first),
             "overlapping or unallocated item id {first}"
         );
-        self.live += u64::from(count);
-        ensure!(self.live <= MAX_OBJECTS, "too many live items");
         self.ranges.insert(first, end);
         Ok(())
     }

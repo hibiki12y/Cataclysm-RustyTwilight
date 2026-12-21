@@ -24,6 +24,7 @@ impl<'a> World<'a> {
             spawn_index: birth.slot,
             timers: Default::default(),
             native: None,
+            deployed: None,
             held: Vec::new(),
             summon: None,
             mission_pet: None,

@@ -43,6 +43,7 @@ pub use environment::{FieldKind, Weather};
 pub(crate) use food::duration;
 pub use food::{FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
+pub(crate) use items::RobotUse;
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};

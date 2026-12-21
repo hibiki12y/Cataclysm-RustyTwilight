@@ -17,7 +17,7 @@ fn crowd(terrain: Value, furniture: Value, items: Value) -> BnSave {
     crowd_save(raw, terrain, furniture, items)
 }
 
-fn crowd_save(raw: Value, terrain: Value, furniture: Value, items: Value) -> BnSave {
+pub(super) fn crowd_save(raw: Value, terrain: Value, furniture: Value, items: Value) -> BnSave {
     crowd_row(raw, terrain, furniture, items, json!([]))
 }
 
@@ -466,6 +466,7 @@ fn deactivation_keeps_damage_label_and_pet_mark_on_the_item() {
         damage,
         label: Some("Bolt".into()),
         friendly: true,
+        ..Default::default()
     };
     let report = w.deactivate_robot(East).unwrap();
     assert_eq!(
@@ -548,6 +549,7 @@ fn a_loose_bn_robot_item_imports_its_state() {
         damage: 2001,
         label: Some("Bolt".into()),
         friendly: true,
+        ..Default::default()
     };
     assert_eq!(states, [Some(expected.clone()), None, None]);
     let w = reloaded(&s, &w);
@@ -610,13 +612,12 @@ fn a_blank_name_or_excess_damage_drops_only_that_part_of_the_state() {
         .collect();
     let hurt = RobotItemState {
         damage: 100,
-        label: None,
         friendly: true,
+        ..Default::default()
     };
     let named = RobotItemState {
-        damage: 0,
         label: Some("Bolt".into()),
-        friendly: false,
+        ..Default::default()
     };
     assert_eq!(states, [Some(hurt), Some(named)]);
     reloaded(&s, &w);
@@ -650,7 +651,7 @@ fn a_bn_save_keeps_robot_item_state_only_on_a_loose_robot_item() {
         4, 7, [{"typeid":"rock"}]
     ]);
     let s = crowd_save(raw, floor(), json!([]), items);
-    let base = serde_json::to_value(&s).unwrap();
+    let base = serde_json::to_value(s).unwrap();
     let build = |id: &str, robot: bool, edit: &dyn Fn(&mut serde_json::Map<String, Value>)| {
         let mut save = base.clone();
         let mut found = 0;
@@ -822,7 +823,7 @@ fn a_partial_tool_unload_keeps_the_rest_and_takes_no_time() {
 
 /// The shipped data with the `extra` records, in a copy named `name`.
 /// Each copy is leaked, as a world borrows its catalog for good.
-fn extended_catalog(name: &str, extra: Value) -> &'static Catalog {
+pub(super) fn extended_catalog(name: &str, extra: Value) -> &'static Catalog {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = tmp.join(format!("bn-robots-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -842,7 +843,7 @@ fn shelf_catalog(name: &str, volume: Value) -> &'static Catalog {
 }
 
 /// Run `f` with `catalog` as the thread's data.
-fn with_catalog<R>(catalog: &'static Catalog, f: impl FnOnce() -> R) -> R {
+pub(super) fn with_catalog<R>(catalog: &'static Catalog, f: impl FnOnce() -> R) -> R {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

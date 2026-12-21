@@ -82,6 +82,9 @@ pub struct RobotCard {
 
 impl Monster<'_> {
     fn native_allegiance(&self) -> Allegiance {
+        if let Some(origin) = &self.deployed {
+            return origin.allegiance;
+        }
         self.native
             .as_ref()
             .map_or(Allegiance::default(), |n| Allegiance {

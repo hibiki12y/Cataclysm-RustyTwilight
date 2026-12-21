@@ -130,7 +130,7 @@ impl World<'_> {
                 self.pet_orders
                     && (m.companion_menu() || self.lapsed_pay_bot(m))
                     && valid_name(name)
-                    && m.native.as_ref().and_then(|n| n.name.as_deref()) != Some(name)
+                    && m.original_name() != Some(name)
                     && m.pet_name() != Some(name),
                 "invalid saved pet name"
             );

@@ -200,7 +200,7 @@ impl World<'_> {
             label: m
                 .pet_nickname()
                 .map(str::to_owned)
-                .or_else(|| m.native.as_ref().and_then(|n| n.name.clone())),
+                .or_else(|| m.original_name().map(str::to_owned)),
             friendly_spawn: pet,
         })
     }
@@ -366,6 +366,7 @@ impl World<'_> {
                 damage: report.damage,
                 label: report.label.clone(),
                 friendly: report.friendly_spawn,
+                ..Default::default()
             }
             .nonempty();
             let (item, ammo) = drops.split_at(1);
