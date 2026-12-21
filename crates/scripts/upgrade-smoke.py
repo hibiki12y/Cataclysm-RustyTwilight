@@ -4,14 +4,20 @@
 Run with two release binaries and the same BN data directory. The old binary
 creates a checkpoint and plays through each decision. The new binary upgrades
 a copy, reopens it, and must reach the same result as the old client.
+Pass --jobs N (-j N) to check N examples at once; output keeps the example
+order, and --jobs 1 checks them one after another.
 """
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import traceback
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -844,7 +850,11 @@ def mount_cables(world):
     path.write_text(json.dumps([chunk]), encoding="utf-8")
 
 
-def verify(folder, data, old, new, case, options, first, second):
+def flushed(line):
+    print(line, flush=True)
+
+
+def verify(folder, data, old, new, case, options, first, second, log=flushed):
     def replay(app, args, keys, save=None):
         command = [app, "--data-dir", data, *args, "--replay", keys]
         if save:
@@ -897,7 +907,57 @@ def verify(folder, data, old, new, case, options, first, second):
     if final.read_bytes() != direct.read_bytes():
         raise RuntimeError(f"{case} took a different path after the extra save")
     compare(case + " after restart", expected, replay(new, ["--load", final], ""))
-    print(f"Verified {case}", flush=True)
+    log(f"Verified {case}")
+
+
+def verify_all(selected, jobs, data, old, new):
+    """Check examples on `jobs` threads, print their lines in order, return the failures."""
+    stop = threading.Event()
+
+    def check(case):
+        lines = []
+        if stop.is_set():
+            raise CancelledError
+        with TemporaryDirectory() as tmp:
+            verify(Path(tmp), data, old, new, *case, log=lines.append)
+        return lines
+
+    def halt(future):
+        if not future.cancelled() and future.exception() is not None:
+            stop.set()
+            for other in futures:
+                other.cancel()
+
+    failed, skipped = [], []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(check, case) for case in selected]
+        for future in futures:
+            future.add_done_callback(halt)
+        try:
+            for case, future in zip(selected, futures):
+                try:
+                    lines = future.result()
+                except CancelledError:
+                    skipped.append(case[0])
+                except Exception as error:
+                    failed.append(case[0])
+                    message = "".join(traceback.format_exception(error))
+                    print(f"FAILED {case[0]}:\n{message}", file=sys.stderr, flush=True)
+                else:
+                    for line in lines:
+                        print(line, flush=True)
+        except BaseException:
+            # An interrupt must not wait for the queued examples to run.
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+    if skipped:
+        print(
+            f"Skipped {len(skipped)} examples after a failure: {skipped}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return failed
 
 
 def main():
@@ -910,7 +970,16 @@ def main():
     parser.add_argument(
         "--case", action="append", help="limit to a named example, repeatable"
     )
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=int,
+        default=min(os.cpu_count() or 1, 16),
+        help="examples to check at once (default: %(default)s)",
+    )
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     old, new, data = (
         path.resolve(strict=True)
         for path in (args.previous, args.current, args.data_dir)
@@ -926,9 +995,16 @@ def main():
     selected = [case for case in cases if not args.case or case[0] in args.case]
     if not selected or len({case[0] for case in selected}) != len(selected):
         parser.error("expected at least one uniquely named upgrade example")
-    for case in selected:
-        with TemporaryDirectory() as tmp:
-            verify(Path(tmp), data, old, new, *case)
+    if args.jobs == 1:
+        for case in selected:
+            with TemporaryDirectory() as tmp:
+                verify(Path(tmp), data, old, new, *case)
+    else:
+        failed = verify_all(selected, args.jobs, data, old, new)
+        if failed:
+            sys.exit(
+                f"{len(failed)} of {len(selected)} checkpoint upgrades failed: {failed}"
+            )
     print(
         f"Verified {len(selected)} checkpoint upgrades from 0.{before}.0 to 0.{after}.0."
     )
