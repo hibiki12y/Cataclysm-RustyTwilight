@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.201.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.202.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -238,14 +238,15 @@ cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
 cargo run --quiet --locked -- --list-sites --seed 42
 cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
 cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
-cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]!wwwwwwwwwwwwwwwwwwww|7c.www'
 ```
 
 `--list-sites`는 지정한 시드에서 서쪽으로 출입할 수 있는 건물을 보여 줍니다. `--site`로 시작하면 **A**로 계곡에 나가고 **D**로 돌아옵니다.
 일반 캐릭터는 시나리오의 시작 위치에서 고릅니다. `--freeform`에서는 전체 위치 92곳을 고를 수 있습니다.
 물탑 내부에서는 **|**와 숫자판 방향을 누른 뒤 **G**로 레버를 조작하거나 **U**로 철망을 넘습니다.
 **N**은 낙하 높이를 먼저 표시합니다. **.**으로 내려가면 다치거나 사망할 수 있습니다.
-마지막 예제는 연구소 지하에서 출입증을 줍고, 지상 단말기에 **|7C.**로 사용해 문을 열고 포탑을 정지시킵니다.
+마지막 예제는 연구소 지하에서 출입증을 줍습니다. 지상에 올라오자마자 **!**로 달려 터렛이 쏘기 전에 사선을 벗어나세요.
+북쪽 단말기에서 **|7C.**로 출입증을 쓰면 문이 열리고 터렛이 정지합니다.
 
 ## 생존자와 동행하기
 
@@ -2014,6 +2015,19 @@ cargo run --quiet --locked -- --import-bn-world demo/bot_reload/test.sav --seed 
 
 손상된 경량 터렛은 체력 14/30으로 돌아옵니다. 소지한 80발만 장전하고 바닥의 90발은 그대로 둡니다. 360 kg인 운반 로봇 Bolt는 동쪽 바닥에서 집어 들지 않고 남쪽에 놓습니다. 수류탄 드론은 60행동점을 들여 유일하게 빈 동쪽 칸에 놓입니다. 마지막 예제에서는 40발이 든 터렛에 50발을 더 채운 뒤 90발 전부를 소지품으로 돌려받습니다. 기존 캠페인은 이전 로봇 조작 규칙을 유지합니다.
 
+## 터렛의 조준과 사격
+
+v0.202.0부터 새 캠페인과 새로 가져온 BN 월드에서는 터렛과 무장한 몬스터가 사격합니다. **적이 조준 중! 엄폐하세요**가 보이면 벽 뒤로 이동하세요. 이 경고는 보이는 적이 현재 위치를 조준할 때만 나옵니다. 조준 없이 쏘는 적도 있습니다. **?**로 최근 전투에서 사용한 총과 탄종, 탄착점과 피해를 확인하세요. 이전 저장은 당시의 사격 규칙을 유지합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/turret_hostile/test.sav --seed 317 --replay '.' --save aiming-v202.json
+cargo run --quiet --locked -- --load aiming-v202.json --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_friend/test.sav --seed 317 --replay '...?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --seed 317 --replay '...8..?'
+```
+
+첫 두 명령은 적 터렛이 조준할 때 저장하고, 두 턴을 더 기다려 마지막 한 발을 확인합니다. 세 번째 명령에서는 우호 터렛이 헐크에게 네 발을 쏘고 86발을 남깁니다. 마지막 예제에서는 생존자가 사선을 가려 세 턴 동안 쏘지 않습니다. **8**로 북쪽으로 비켜서면 터렛이 조준을 시작합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -2870,7 +2884,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.201.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.202.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

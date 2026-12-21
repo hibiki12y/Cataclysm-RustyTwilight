@@ -28,6 +28,16 @@
   A named monster hunt and an NPC assassination use different predicates.
 - Put indexed BN activity fields such as `ACT_TRAIN.values[0]` in code
   spans. Check the generated Rust documentation with warnings denied.
+- Count both `.json` and `.jsonc` records, including `extend`. State
+  whether a count refers to source declarations or resolved monsters.
+  The feral human gun attacks are in `monsters/feral_humans.jsonc`.
+- For incoming fire, compare the projectile paths and HP at the end of
+  the firing action. `damage_taken` covers only the last action. A wound can
+  still bleed after the weapon is empty. Split a turn across short actions
+  and resume halfway to check the timing independently of input length.
+- In the seed 10 lab escape, switch to running immediately after the
+  stairs. Verify the guard is aiming before the reader. A missing-card
+  test must specifically fail for the card, since combat can end a walk.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so

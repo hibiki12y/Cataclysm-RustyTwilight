@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.201.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.202.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -251,14 +251,15 @@ cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
 cargo run --quiet --locked -- --list-sites --seed 42
 cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
 cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
-cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]!wwwwwwwwwwwwwwwwwwww|7c.www'
 ```
 
 `--list-sites`는 지정한 시드에서 서쪽으로 출입할 수 있는 건물을 보여 줍니다. `--site`로 시작하면 **A**로 계곡에 나가고 **D**로 돌아옵니다.
 일반 캐릭터는 시나리오의 시작 위치에서 고릅니다. `--freeform`에서는 전체 위치 92곳을 고를 수 있습니다.
 물탑 내부에서는 **|**와 숫자판 방향을 누른 뒤 **G**로 레버를 조작하거나 **U**로 철망을 넘습니다.
 **N**은 낙하 높이를 먼저 표시합니다. **.**으로 내려가면 다치거나 사망할 수 있습니다.
-마지막 예제는 연구소 지하에서 출입증을 줍고, 지상 단말기에 **|7C.**로 사용해 문을 열고 포탑을 정지시킵니다.
+마지막 예제는 연구소 지하에서 출입증을 줍습니다. 지상에 올라오자마자 **!**로 달려 터렛이 쏘기 전에 사선을 벗어나세요.
+북쪽 단말기에서 **|7C.**로 출입증을 쓰면 문이 열리고 터렛이 정지합니다.
 
 [다층 지역](crt-core/src/overmap/levels.rs)은 지상 좌표와 층을 함께 기록하며 이웃 지역으로 가는 출구는 지상에 있습니다.
 [건물](crt-core/src/overmap/complex.rs)은 BN 구역의 회전·위치와 층별 원점을 적용해 계단을 연결합니다. 24×24 구역이 빈틈없이 모인 층을 지원합니다.
@@ -2521,7 +2522,30 @@ cargo run --quiet --locked -- --import-bn-world demo/bot_reload/test.sav --seed 
 
 [BN 원본 저장 대조](scripts/native-save-smoke.py)는 `robot_deploy` 12단계, `robot_reload` 6단계, `robot_off_full` 4단계에서 원본 월드를 지운 뒤에도 같은 결과가 나오는지 검사합니다. 적대 터렛이 100발 중 90발을 가져가는 사례도 포함합니다. 탄약 목록은 ID 순서로 정렬하며 낱발 묶음과 개별 물품만 셉니다. 같은 탄이 여러 묶음으로 남을 수 있어 소지 탄은 발수로 비교합니다.
 
-아직 던진 물품의 작동, 활성 상태, `RADIO_MOD`, `place_monster_override`, 배양조와 `revert_to_itype`이 없는 로봇의 장전은 지원하지 않습니다. 넘친 물품을 차량이나 아래층에 놓는 동작과 `on_drop` 훅도 빠져 있습니다. 몬스터의 총기 사격과 EMP에 의한 정지는 다음 이식 대상입니다.
+아직 던진 물품의 작동, 활성 상태, `RADIO_MOD`, `place_monster_override`, 배양조와 `revert_to_itype`이 없는 로봇의 장전은 지원하지 않습니다. 넘친 물품을 차량이나 아래층에 놓는 동작과 `on_drop` 훅도 빠져 있습니다.
+
+## 터렛의 조준과 사격
+
+v0.202.0부터 새 캠페인과 새로 가져온 BN 월드에서는 터렛과 무장한 몬스터가 사격합니다. **적이 조준 중! 엄폐하세요**가 보이면 벽 뒤로 이동하세요. 이 경고는 보이는 적이 현재 위치를 조준할 때만 나옵니다. 조준 없이 쏘는 적도 있습니다. **?**로 최근 전투에서 사용한 총과 탄종, 탄착점과 피해를 확인하세요. 이전 저장은 당시의 사격 규칙을 유지합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/turret_hostile/test.sav --seed 317 --replay '.' --save aiming-v202.json
+cargo run --quiet --locked -- --load aiming-v202.json --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_friend/test.sav --seed 317 --replay '...?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --seed 317 --replay '...8..?'
+```
+
+첫 두 명령은 적 터렛이 조준할 때 저장하고, 두 턴을 더 기다려 마지막 한 발을 확인합니다. 세 번째 명령에서는 우호 터렛이 헐크에게 네 발을 쏘고 86발을 남깁니다. 마지막 예제에서는 생존자가 사선을 가려 세 턴 동안 쏘지 않습니다. **8**로 북쪽으로 비켜서면 터렛이 조준을 시작합니다.
+
+### 몬스터 총기 규칙과 원본 대조
+
+[총기 정의](crt-core/src/catalog/monsters/guns/fire.rs)는 상속을 적용한 뒤 공격별 사거리, 발사 모드, 조준 조건, 사수 능력, 탄종별 탄도와 소리를 한 번 계산합니다. 현재 데이터에서 시작 탄약으로 비폭발 단일 실탄을 발사할 수 있는 몬스터는 27종입니다. 경량 터렛의 9 mm FMJ는 1~16칸에서 최대 4발, 17~32칸에서 1발입니다. 같은 공격의 사거리가 겹치면 유효한 선언 중 앞선 것을 씁니다. 지원하지 않는 모드는 건너뜁니다.
+
+[표적 선택과 발사](crt-core/src/world/monster_guns/action.rs)는 별개입니다. 우호 사수는 시야와 사선이 모두 열린 가까운 적을 고릅니다. 생존자와 우호·중립 개체는 바로 옆에서도 보호하고, NPC를 관통해 쏘지 않습니다. 사격 중 목표가 사라지면 남은 발사를 멈춥니다. 탄약이 없으면 새로 조준하거나 소리를 내지 않습니다. 장전, 탄약 회수와 기체 끄기는 사격 후 실제 남은 탄을 공유합니다. 연사 중에는 탄종을 바꾸지 않습니다.
+
+[원본 저장 13단계](scripts/native-save-smoke.py)에서 경량 터렛은 첫 턴에 조준 비용 200행동점을 쓰고, 둘째 턴에 미지급 100행동점을 갚습니다. 셋째 턴에 사격 비용 150행동점을 써서 50행동점이 남습니다. CRT는 짧은 행동을 나눠 입력해도 같은 세계 시간에 사격합니다. 원본에서 발사 후 `targeted`가 −4초이면 이미 풀린 조준입니다. BN의 9 mm FMJ 한 발은 30~31 피해를 줍니다. CRT는 방어를 계산한 뒤 반올림해 이 예제에서 매번 31 피해를 줍니다. 피격 부위와 출혈 지속 시간은 달라질 수 있습니다.
+
+보이는 사수의 `gun_attacks`에는 공격 ID, 총기, 탄종, 가능한 발수, 활성 여부, 남은 재사용 대기 시간과 조준 시간이 나옵니다. 시간 단위는 행동점이고 100행동점이 1초입니다. `move_debt_hundredths`는 사수가 갚아야 할 행동점의 100분의 1 단위입니다. `combat_report.attacks[].trajectory.gun`에서 각 발의 총기와 탄종을 확인합니다. 현재 규칙에는 산탄 다중 투사체, 폭발탄, 빔, 화살과 투척물, 특수 효과 탄환의 부가 효과, 차량과 NPC를 직접 겨냥하는 공격이 포함되지 않습니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3601,7 +3625,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.201.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.200.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.202.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.201.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

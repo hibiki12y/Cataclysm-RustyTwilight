@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.201.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.202.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -243,14 +243,15 @@ cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
 cargo run --quiet --locked -- --list-sites --seed 42
 cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
 cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
-cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]!wwwwwwwwwwwwwwwwwwww|7c.www'
 ```
 
 `--list-sites` shows buildings with a western entrance for the chosen seed. At a `--site` entrance, press **A** to reach the valley and **D** to return.
 A scenario restricts your starting location. Use `--freeform` to pick any of the 92 locations.
 In the water tower press **|**, a numpad direction and **G** to operate a gate or **U** to climb a fence.
 **N** shows the drop before you descend. Confirming with **.** can injure or kill you.
-The last example retrieves a science ID underground and uses **|7C.** at the surface reader to unlock the lab and disarm its turret.
+In the last example, pick up a science ID underground. Press **!** as soon as you reach the surface and run north before the turret fires.
+Use **|7C.** at the reader to unlock the lab and disarm the turret.
 
 ## Travel with a survivor
 
@@ -2022,6 +2023,19 @@ cargo run --quiet --locked -- --import-bn-world demo/bot_reload/test.sav --seed 
 
 The damaged turret returns with 14 of 30 HP. It loads 80 rounds from your pack and leaves the 90 on the ground. Bolt, the 360 kg hauler, can move from the eastern floor pile to the south without being picked up. The grenade drone uses the only open square for 60 moves. The last example loads 50 rounds into a turret that held 40, then returns all 90 to your inventory. Older campaigns retain their original robot controls.
 
+## Turret targeting and fire
+
+In new campaigns and BN worlds first imported with v0.202.0 or later, turrets and armed monsters can fire. Move behind a wall when you see **Enemy aiming! Take cover**. The warning appears only while a visible enemy has a clear shot at you. Some enemies fire without aiming first. Press **?** to inspect the gun, ammunition, impact point and damage from the last action. Older saves keep their original combat rules.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/turret_hostile/test.sav --seed 317 --replay '.' --save aiming-v202.json
+cargo run --quiet --locked -- --load aiming-v202.json --replay '..?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_friend/test.sav --seed 317 --replay '...?'
+cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --seed 317 --replay '...8..?'
+```
+
+The first two commands save while a hostile turret is aiming, then wait two more turns for its last shot. The third command shows a friendly turret firing four rounds at a hulk with 86 rounds left. In the last example, the survivor blocks the line of fire for three turns. Step north with **8** to let the turret start aiming.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2893,7 +2907,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.201.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.202.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
