@@ -1094,8 +1094,8 @@ fn a_reload_without_rounds_names_the_missing_ammo() {
 
 /// A turret that a BN mission tracks cannot be deactivated, but BN still
 /// lists reload for it. The movement panel then names the reload under
-/// `-`, `-` opens on the reload row, and `.` loads the missing rounds.
-/// The replay records `_6-.`.
+/// `-`, `-` opens on the reload row, the row survives a checkpoint, and
+/// `.` loads the missing rounds. The replay records `_6-.`.
 #[test]
 fn a_mission_turret_names_reload_under_the_robot_key() {
     let mut s = pen_with("turret-mission", Start::default(), |raw| {
@@ -1112,6 +1112,11 @@ fn a_mission_turret_names_reload_under_the_robot_key() {
         Some(CompanionChoice::Reload { pick: Some((0, 0)) })
     );
     shows(&s, &[("[ ] 물품 선택   1/2", "[ ] select item   1/2")]);
+    let mut s = reload(&s);
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: Some((0, 0)) })
+    );
     s.key('.').unwrap();
     assert_eq!(s.commands(), "_6-.");
     let w = &s.mission.world;
