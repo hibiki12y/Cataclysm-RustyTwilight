@@ -10,6 +10,22 @@ use super::{
 use crate::controls::{Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
+/// Preserve exact measurements when a long name and the item state
+/// compete for space. Only use whole kilograms and litres.
+fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
+    let weight = if weight_mg >= 1_000_000 && weight_mg % 1_000_000 == 0 {
+        format!("{}kg", weight_mg / 1_000_000)
+    } else {
+        format!("{}g", grams(weight_mg))
+    };
+    let volume = if volume_ml >= 1000 && volume_ml % 1000 == 0 {
+        format!("{}L", volume_ml / 1000)
+    } else {
+        format!("{volume_ml}ml")
+    };
+    format!("{weight} {volume}")
+}
+
 impl View {
     /// A loose pack and a detached magazine are each one physical object.
     /// Show their actual remaining rounds in both inventory lists.
@@ -297,6 +313,12 @@ impl View {
             let prefix = format!("{marker} #{:<3} ", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
             let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
+            let detail = if prefix.width() + name.width() + detail.width() > width {
+                let sizes = compact_measurements(weight, volume);
+                format!(" {quantity} {location} {sizes}")
+            } else {
+                detail
+            };
             let room = width.saturating_sub(prefix.width() + detail.width());
             let label = fit_name(name, room);
             let gap = " ".repeat(room.saturating_sub(label.width()));
@@ -999,5 +1021,19 @@ impl View {
             shortcuts
         }));
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_measurements;
+
+    /// Exact large units save room. A partial unit must retain every
+    /// milligram and millilitre, including the contents of a container.
+    #[test]
+    fn short_measurements_do_not_round_loaded_items() {
+        assert_eq!(compact_measurements(100_000_000, 65_000), "100kg 65L");
+        assert_eq!(compact_measurements(1_000_001, 1_001), "1000.001g 1001ml");
+        assert_eq!(compact_measurements(100, 0), "0.1g 0ml");
     }
 }

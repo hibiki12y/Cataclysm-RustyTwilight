@@ -1490,3 +1490,65 @@ fn temporary_ally_countdown_yields_to_a_real_threat() {
     });
     replay_from(initial, &s);
 }
+
+/// Show a destroyed chassis and each magazine on the adjacent floor.
+/// Walk over them, then verify the same wear and loads in the pack after reload.
+#[test]
+fn wreck_and_magazines_keep_separate_labels_on_the_floor_and_in_the_pack() {
+    let mut s = pen_with("salvage", Start::default(), |raw| {
+        raw["player"]["inv"] = json!([]);
+        raw["player"]["weapon"] = json!({"typeid":"hammer_sledge"});
+        raw["player"]["skills"] = json!({"melee":7,"bashing":7});
+        raw["player"]["stamina"] = json!(10000);
+        raw["active_monsters"] = json!([{
+            "typeid":"mon_secubot","pos_abs":[3,2,0],"hp":1,"ammo":{"556":61},
+            "anger":100,"morale":100,"aggro_character":true,
+            "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":60,"intensity":1}}}
+        }]);
+    });
+    let initial = s.mission.clone();
+    s.replay("d,").unwrap();
+    assert_eq!(s.mission.world.kills(), 1);
+    let wreck = s
+        .mission
+        .world
+        .instances()
+        .find(|it| s.mission.world.item_id(it.kind) == "broken_secubot")
+        .unwrap();
+    assert_eq!(
+        wreck.position,
+        Some(Point {
+            x: s.mission.world.player().x + 1,
+            y: s.mission.world.player().y
+        })
+    );
+    assert_eq!(s.mission.world.wreck_damage(wreck.id), Some(125));
+    let check = |s: &Session| {
+        shows(
+            s,
+            &[
+                ("보안 로봇 잔해", "broken M16A4 TALON"),
+                ("손상 125", "wear 125"),
+                ("556 ×1", "556 ×1"),
+            ],
+        );
+        screens(s, |lang, frame| {
+            assert_eq!(frame.matches("556 ×30").count(), 2, "{frame}");
+            assert!(
+                !frame.contains(lang.text("A 로봇 배치", "A deploy robot")),
+                "{frame}"
+            );
+        });
+    };
+    check(&s);
+    let mut s = reload(&s);
+    s.replay(",d;").unwrap();
+    let carried = s.mission.world.instance(wreck.id).unwrap();
+    assert_eq!(carried.position, None);
+    assert_eq!(s.mission.world.wreck_damage(carried.id), Some(125));
+    let mut s = reload(&s);
+    check(&s);
+    // The saved menu reopens, while the action log contains only the two steps.
+    s.key(';').unwrap();
+    replay_from(initial, &s);
+}

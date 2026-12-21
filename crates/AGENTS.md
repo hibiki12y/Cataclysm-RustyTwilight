@@ -901,3 +901,10 @@
   the check against installing a magazine in a gun when shooting is off.
 - Pass the temporary BN user directory before `--check-mods`, which
   treats every following argument as a mod ID.
+- Check a 100 kg security robot wreck at 56 columns in both languages.
+  Reserve room for the actual damage, coordinates and both dimensions.
+  Compact units must not round partial kilograms or litres, and separate
+  magazines must still show each remaining load after pickup and reload.
+- An open inventory panel is checkpoint state. The replay log only
+  records committed actions. Verify the restored panel first, then close
+  it before comparing against a fresh replay of Session::commands().
