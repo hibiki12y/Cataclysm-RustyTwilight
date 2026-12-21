@@ -787,7 +787,13 @@ def examples(minor):
     if minor >= 199:
         # An idle robot in an older campaign keeps its old menu: no card row.
         yield "old_card", ["--import-bn-world", "demo/mech_card/test.sav"], "_6", "_."
-    if minor >= 200:
+    if minor == 200:
+        yield (
+            "old_bot_off",
+            ["--import-bn-world", "demo/bot_off/test.sav"],
+            "_6-.",
+            "_2-.",
+        )
         # A turret in an older campaign keeps its single deactivation row,
         # so `]` stays on it, and `.` still turns it off.
         yield (
@@ -872,6 +878,17 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
             )
         return json.loads(result.stdout)
 
+    def refuse(app, slot, keys, output, reason):
+        before = {path: path.read_bytes() for path in {slot, output}}
+        cmd = [app, "--data-dir", data, "--load", slot, "--replay", keys, "--save", output]
+        result = subprocess.run(
+            cmd, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=180
+        )
+        if result.returncode != 1 or reason not in result.stderr:
+            raise RuntimeError(f"{case} expected {reason!r}, got {result.stderr!r}")
+        if any(path.read_bytes() != content for path, content in before.items()):
+            raise RuntimeError(f"{case} modified a protected checkpoint")
+
     source = folder / "source.json"
     migrated = folder / "upgraded.json"
     final = folder / "finished.json"
@@ -886,6 +903,24 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case == "old_bot_off":
+        # Put a named pet back on the map. Even with a valid old slot as
+        # the save destination, the old reader must refuse before writing.
+        fresh = folder / "deployed.json"
+        deployed = replay(
+            new,
+            [*options, "--seed", "42"],
+            first + second + ",/bot_hazmatbot.a2",
+            fresh,
+        )
+        (bot,) = deployed["monsters"]
+        if (bot["id"], bot.get("name"), bot["robot"]["pet_seconds"]) != (
+            "mon_hazmatbot",
+            "Bolt",
+            1,
+        ):
+            raise RuntimeError("missing redeployed pet in the new checkpoint")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
@@ -907,6 +942,10 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if final.read_bytes() != direct.read_bytes():
         raise RuntimeError(f"{case} took a different path after the extra save")
     compare(case + " after restart", expected, replay(new, ["--load", final], ""))
+    if case == "old_bot_off":
+        # The upgraded campaign must still reject activation and leave its
+        # checkpoint untouched, even though the same binary now supports it.
+        refuse(new, final, ",/bot_turret_light.a6", final, b"select a deployable robot")
     log(f"Verified {case}")
 
 

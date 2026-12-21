@@ -595,6 +595,56 @@ def companion_actions(press, tr, save, before, *, name):
         press("5", tr("구매   15분   $1.50", "Buy   15 min   $1.50"))
         press(".", tr("15분 동안 따라옵니다.", "follows you for 15 min."))
         return
+    if name in ("bot_deploy", "bot_hauler"):
+        press("_")
+        press("6")
+        press("-", tr("다시 배치", "To redeploy"))
+        press(".", tr("로봇을 껐습니다", "Robot deactivated"))
+        hint = tr("A 로봇 배치", "A deploy robot")
+        chosen = press(",", hint, "HP 14" if name == "bot_deploy" else "Bolt")
+        if press("\x1b[D") != chosen:
+            raise RuntimeError("left arrow activated a floor robot")
+        press(F1, tr("로봇 배치", "Deploy robot"), menu=True)
+        press(F1)
+        prompt = tr("로봇을 놓을 방향", "Deploy where?")
+        press("a", prompt)
+        save()
+        press("\x1b")
+        press(",", hint)
+        press("a", prompt)
+        if name == "bot_deploy":
+            press("\x1b[D", tr("로봇을 놓을 빈칸이 없습니다", "No free square"))
+            press(",", hint, "HP 14")
+            press("a", prompt)
+            press("\x1b[C", tr("우호 로봇을 배치했습니다", "Friendly robot deployed"), "HP 14")
+        else:
+            press("2", tr("반려 로봇을 배치했습니다", "Pet robot deployed"), "HP 120")
+        return
+    if name == "bot_drone":
+        press(";")
+        chosen = press("2", tr("A 자동 배치", "A auto-deploy"), tr("60행동점", "60 moves"))
+        if press("\x1b[D") != chosen:
+            raise RuntimeError("left arrow activated a carried drone")
+        save()
+        press("a", tr("우호 로봇을 배치했습니다", "Friendly robot deployed"), "HP 10")
+        return
+    if name == "bot_reload":
+        for attempt in range(2):
+            for key in "_6-":
+                press(key)
+            if attempt == 0:
+                press("]", tr("재장전", "RELOAD"), "40/90", "×80")
+                save()
+                press(".", tr("장전:", "Reloaded:"), "×50")
+            else:
+                press("]", tr("이미 가득 찼습니다", "already fully loaded"))
+                press(".", tr("이미 가득 찼습니다", "already fully loaded"))
+        for key in "_6-":
+            press(key)
+        press("[", tr("탄약 빼기", "UNLOAD"), "×90")
+        save()
+        press(".", tr("탄약 회수:", "Unloaded:"), "×90")
+        return
     if name == "bot_off":
         press("_")
         press("6", tr("- 끄기", "- Turn off"))
@@ -2027,6 +2077,10 @@ def check(binary, data, directory, jobs):
         ("grocery_pay", "_6-15."),
         ("grocery_expire", "." * 31),
         ("bot_off", "_6-._2-."),
+        ("bot_deploy", "_6-.,a6"),
+        ("bot_hauler", "_6-.,a2"),
+        ("bot_drone", ";2a"),
+        ("bot_reload", "_6-]._6-]._6-[."),
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:

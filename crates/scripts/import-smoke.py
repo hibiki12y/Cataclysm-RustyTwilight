@@ -180,6 +180,9 @@ CASES = {
     "grocery_expire": ("", "." * 31, ["--seed", "42"]),
     "bot_off": ("_6-.", "_2-.", ["--seed", "42"]),
     "bot_reload": ("_6-]._6", "-]].", ["--seed", "42"]),
+    "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
+    "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
+    "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -805,6 +808,62 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_robot_deployment(name, initial, continued):
+    """Reopen the actual item selection and check the resulting robot and ammo."""
+    x, y = initial["player"]
+    (robot,) = continued["monsters"]
+    if name == "bot_drone":
+        if not (
+            initial["inventory"].get("bot_grenade_hack") == 1
+            and "robot_deployment" not in initial
+            and robot["id"] == "mon_grenade_hack"
+            and robot["position"] == [x + 1, y]
+            and robot["robot_payload"] == {"grenade": 1}
+            and robot["robot"]["friendly"]
+            and "bot_grenade_hack" not in continued["inventory"]
+            and continued["elapsed_moves"] == 60
+        ):
+            raise RuntimeError("automatic deployment lost the drone or its payload")
+        return
+    choice = initial["robot_deployment"]
+    (bot,) = [it for it in initial["item_instances"] if it["instance"] == choice["id"]]
+    if not (
+        bot["position"] == [x + 1, y]
+        and initial["elapsed_moves"] == 100
+        and continued["elapsed_moves"] == 200
+        and not initial["monsters"]
+        and robot["robot"]["friendly"]
+        and robot["hp"] == choice["plan"]["hp"]
+        and robot["id"] == choice["plan"]["monster"]
+        and all(i["instance"] != choice["id"] for i in continued["item_instances"])
+    ):
+        raise RuntimeError("the saved direction prompt activated the wrong robot")
+    if name == "bot_hauler":
+        if not (
+            bot["robot"] == {"friendly": True, "label": "Bolt"}
+            and robot["name"] == "Bolt"
+            and robot["robot"]["pet_seconds"] == 1
+            and robot["position"] == [x, y + 1]
+            and robot["hp"] == 120
+        ):
+            raise RuntimeError("the hauler lost its name, health or pet mark")
+    else:
+        stacks = [
+            (i["position"], i["pack_charges"])
+            for i in continued["item_instances"] if i["id"] == "9mmfmj"
+        ]
+        if not (
+            bot["robot"] == {"damage": 2001}
+            and choice["plan"]["skill"] == 12
+            and robot["robot"]["pet_seconds"] is None
+            and robot["hp"] == 14
+            and robot["position"] == [x + 1, y]
+            and robot["robot_ammo"] == {"9mmfmj": 80}
+            and stacks == [([x + 1, y], 90)]
+        ):
+            raise RuntimeError("the turret used the wrong damage or ammunition")
 
 
 def check_robot_reload(initial, continued):
@@ -2670,6 +2729,8 @@ def check_world(binary, data, directory, source, log=print):
         check_robot_shutdown(initial, continued)
     if name == "bot_reload":
         check_robot_reload(initial, continued)
+    if name in {"bot_deploy", "bot_hauler", "bot_drone"}:
+        check_robot_deployment(name, initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
         check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:

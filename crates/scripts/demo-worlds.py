@@ -2171,6 +2171,9 @@ def companions(dest):
         "grocery_expire",
         "bot_off",
         "bot_reload",
+        "bot_deploy",
+        "bot_drone",
+        "bot_hauler",
     ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
@@ -2255,6 +2258,23 @@ def companions(dest):
                     tied_item=item("rope_6"),
                 )
             )
+        elif name == "bot_deploy":
+            # Shutdown leaves the turret and 90 rounds east. The western
+            # wall makes a free refusal possible before reactivating it.
+            pet.update(typeid="mon_turret_light", hp=15, ammo={"9mmfmj": 90})
+            del pet["effects"]
+            actor.update(
+                skills={"electronics": 6, "computer": 6},
+                inv=[item("9mmfmj", charges=80)],
+            )
+        elif name == "bot_drone":
+            actors = []
+            actor.update(
+                skills={"electronics": 6, "computer": 6},
+                inv=[item("bot_grenade_hack")],
+            )
+        elif name == "bot_hauler":
+            pet.update(typeid="mon_haulerbot", hp=120, unique_name="Bolt")
         elif name == "bot_reload":
             # A friendly light turret east holds 40 of its 90 rounds. The
             # survivor carries 80 loose rounds of the same ammo.
@@ -2381,6 +2401,11 @@ def companions(dest):
         terrain = [["t_grass" if grass else "t_floor", 144]]
         if name == "mech_wall":
             terrain = [["t_floor", 67], "t_wall_bulkhead", ["t_floor", 76]]
+        elif name == "bot_deploy":
+            terrain = [["t_floor", 64], "t_wall", ["t_floor", 79]]
+        elif name == "bot_drone":
+            # The drone chooses the only available neighbor, due east.
+            terrain = [["t_wall", 65], ["t_floor", 2], ["t_wall", 77]]
         submap(world, terrain=terrain)
 
 
