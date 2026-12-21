@@ -29,7 +29,18 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 EVOLUTION = {"age_fresh": 0, "age_aged": 91, "age_year": 365, "age_paused": 365}
+DEATH_FIELDS = {
+    # The first hit on the grub or smoker misses at seed 317.
+    "acid": ("fd_acid", "dd", 3, 3),
+    "smoke": ("fd_smoke", "dd", 150, 175),
+    "gas": ("fd_toxic_gas", "d", 150, 175),
+    "haze": ("fd_fungal_haze", "d", 60, 100),
+    "bile": ("fd_bile", "d", 14, 16),
+}
 STAGES = {
+    "death_fields": tuple(
+        name + suffix for name in DEATH_FIELDS for suffix in ("_alive", "")
+    ),
     "doctor": ("before", "offered", "active", "completed"),
     "horde": ("offer", "assigned", "nearby", "decoy", "slain", "reported"),
     "horde_linked": ("offer", "assigned"),
@@ -405,6 +416,7 @@ def generate(binary, root, case):
         "turret_fire",
         "robot_pulses",
         "robot_salvage",
+        "death_fields",
         "pet_orders",
         "pet_push",
         "pet_bag",
@@ -3540,6 +3552,95 @@ def native_turret(stage, report, source):
     )
 
 
+def saved_fields(slot, report):
+    """Index the simulated cells by BN's absolute tile coordinates."""
+    layout = report["bn_import"]["world"]
+    ox, oy, _ = layout["origin"]
+    width, _ = layout["size"]
+    world = json.loads(slot.read_bytes())["game"]["state"]["world"]
+    return {
+        (ox + int(index) % width, oy + int(index) // width, kind): (
+            cloud["intensity"],
+            cloud["age"],
+        )
+        for index, fields in world["environment"]["here"].items()
+        for kind, cloud in fields.items()
+    }
+
+
+def native_death_fields(stage, report, source, cells, slot):
+    """Compare every intensity and age, including tiles outside player sight."""
+    actual = saved_fields(slot, report)
+    if stage.endswith("_alive"):
+        (native,) = source["active_monsters"]
+        (target,) = report["monsters"]
+        check(
+            not actual
+            and native["typeid"] == target["id"]
+            and target["hp"] == native["hp"] == 1,
+            f"{stage} expected an injured creature on clear ground",
+        )
+        return
+    expected = {}
+    for cell in cells:
+        sx, sy, z = cell["coordinates"]
+        if z != source["player"]["abs_pos"][2]:
+            continue
+        rows = cell.get("fields", [])
+        for offset in range(0, len(rows), 3):
+            x, y, entries = rows[offset : offset + 3]
+            # Each capture has a single material on an initially clear map.
+            kind, density, age = entries
+            expected[sx * 12 + x, sy * 12 + y, kind] = (density, age)
+    check(
+        expected
+        and expected == actual
+        and not report["monsters"]
+        and not source["active_monsters"]
+        and not bn_ground(source, cells)
+        and not crt_ground(report),
+        f"{stage} failed to preserve a native death field",
+    )
+
+
+def continue_death_fields(play, initial, folder, say):
+    """Hit the original creature after removing the BN saves, then reload."""
+    for stage, (kind, keys, low, high) in DEATH_FIELDS.items():
+        source = stage + "_alive"
+        start = ["--load", source]
+        if len(keys) == 2:
+            missed = play("missed", start, keys[0])
+            check(
+                not missed["kills"] and len(missed["monsters"]) == 1,
+                f"{stage} expected a dodge before the killing blow",
+            )
+            start = ["--load", "missed"]
+        result = play("killed", start, keys[-1])
+        released = saved_fields(folder / "killed", result)
+        native = saved_fields(folder / stage, initial[stage])
+        x, y, _ = initial[source]["bn_import"]["current_position"]
+        center = (x + 1, y, kind)
+        amount = sum(n for n, _ in released.values())
+        check(
+            result["kills"] == 1
+            and not result["monsters"]
+            and not crt_ground(result)
+            and center in native
+            and released.get(center) == native[center]
+            and all(f == kind and px <= x + 1 for px, _, f in released)
+            and low <= amount <= high
+            and result["fields"] == initial[stage]["fields"],
+            f"{stage} wrong death yield, source or wall crossing",
+        )
+        resumed = play("reopened", ["--load", "killed"], "")
+        check(
+            resumed == result
+            and (folder / "reopened").read_bytes() == (folder / "killed").read_bytes(),
+            f"{stage} changed a cloud or corpse on reload",
+        )
+    say("Verified five death fields on both sides of the killing blow")
+
+
 def native_salvage(stage, report, source, cells):
     """Compare physical wrecks, loose rounds, nested loads and unloaded tools."""
     expected = []
@@ -5933,6 +6034,8 @@ def compare(case, args, folder, say):
                 native_turret(stage, report, source_save)
             elif case == "robot_pulses":
                 native_pulses(stage, report, source_save, cells)
+            elif case == "death_fields":
+                native_death_fields(stage, report, source_save, cells, folder / stage)
             elif case == "robot_salvage":
                 native_salvage(stage, report, source_save, cells)
             elif case == "mount_fear":
@@ -6061,6 +6164,8 @@ def compare(case, args, folder, say):
         continue_turret(play, initial, say)
     if case == "robot_pulses":
         continue_pulses(play, initial, folder, say)
+    if case == "death_fields":
+        continue_death_fields(play, initial, folder, say)
     if case == "robot_salvage":
         continue_salvage(play, initial, say)
     if case == "mount_fear":
