@@ -4,6 +4,7 @@
 Build with just build tiles --tests and cargo build --release --locked --features bn-sqlite.
 On Linux, run python3 crates/scripts/native-save-smoke.py --bn-tests
 out/build/linux-full/tests/cata_test-tiles. Repeat --case to select several scenarios.
+Use --jobs N (-j N) to run N scenarios at once; the default fits CPUs and memory.
 The spells case loads MagicalNights in BN and --magical-nights
 in CRT. All worlds and checkpoints live in fresh temporary directories.
 """
@@ -16,7 +17,11 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
+import threading
+import traceback
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import cache
 from pathlib import Path
@@ -296,6 +301,10 @@ STAGES["spells"] = ("spell_before",) + tuple(
 )
 ROBOT_CASES = ("robot_card", "pay_bot", "robot_off", "robot_off_full")
 STATUS = {"yet_to_start": "offered", "in_progress": "active", "success": "completed"}
+
+
+def say(text):
+    print(text, flush=True)
 
 
 def check(condition, message):
@@ -3031,7 +3040,7 @@ def checkpoint_bot(folder, slot):
     return record, live
 
 
-def continue_pay_bot(play, initial, expected, folder):
+def continue_pay_bot(play, initial, expected, folder, say):
     def state(report):
         actor = robot_actor(report)
         bag = actor.get("bag")
@@ -3124,7 +3133,7 @@ def continue_pay_bot(play, initial, expected, folder):
             f"{stage} imported PAID_BOT clock, bag or paid time",
         )
     checked = [stage for stage in initial if expected[stage]["preview"]]
-    print(f"Verified the payment preview at {', '.join(checked)}", flush=True)
+    say(f"Verified the payment preview at {', '.join(checked)}")
 
 
 def robot_off_cost(source):
@@ -3269,7 +3278,7 @@ def native_robot_off_full(stage, report, source, cells):
     return {"moves": source["player"]["moves"]}
 
 
-def continue_robot_off_full(play, initial, expected):
+def continue_robot_off_full(play, initial, expected, say):
     """Deactivate in CRT from crowded and lava and compare with BN's result."""
     for begin in ("crowded", "lava"):
         end = f"{begin}_off"
@@ -3289,7 +3298,7 @@ def continue_robot_off_full(play, initial, expected):
             after == play("again", ["--load", "action"], ""),
             f"{end} changed on restore",
         )
-    print("Verified BN overflow after CRT deactivation", flush=True)
+    say("Verified BN overflow after CRT deactivation")
 
 
 DEPLOYED = {
@@ -3315,7 +3324,7 @@ def native_robot_deploy(stage, report, source, cells):
         )
 
 
-def continue_robot_deploy(play, initial):
+def continue_robot_deploy(play, initial, say):
     """Deactivate the hurt turret and the named pet hauler in CRT and compare
     the item and its state with the item BN made from the same robot."""
     for begin, end in (("turret_hurt", "turret_item"), ("hauler_named", "hauler_item")):
@@ -3332,7 +3341,7 @@ def continue_robot_deploy(play, initial):
             after == play("again", ["--load", "action"], ""),
             f"{end} changed on restore",
         )
-    print("Verified CRT robot items against BN's deactivation", flush=True)
+    say("Verified CRT robot items against BN's deactivation")
 
 
 def continue_robot_off(play, initial, expected):
@@ -5292,7 +5301,7 @@ def continue_tank(play, initial):
     check(play("again", ["--load", "drained"], "") == drained, "tank reload")
 
 
-def compare(case, args, folder):
+def compare(case, args, folder, say):
     def play(slot, start, keys):
         command = [args.crt, "--data-dir", ROOT / "data/json", *start]
         return json.loads(run([*command, "--replay", keys, "--save", slot], folder))
@@ -5301,7 +5310,7 @@ def compare(case, args, folder):
     expected = {}
     with TemporaryDirectory(dir=folder) as tmp:
         root = Path(tmp)
-        print(f"Generating BN {case} saves", flush=True)
+        say(f"Generating BN {case} saves")
         raw = generate(args.bn_tests, root, case)
         for stage in STAGES[case]:
             source, copied = raw / stage, root / stage
@@ -5444,7 +5453,7 @@ def compare(case, args, folder):
             elif case == "vehicles":
                 vehicle(stage, report, player, people, cells)
             initial[stage] = report
-            print(f"Verified {stage} against BN", flush=True)
+            say(f"Verified {stage} against BN")
 
     # All source files have now been removed, including the original WAL copies.
     # A stage can be called "resumed" and a subsequent command may
@@ -5493,13 +5502,13 @@ def compare(case, args, folder):
     if case == "robot_card":
         continue_robot_card(play, initial, expected)
     if case == "pay_bot":
-        continue_pay_bot(play, initial, expected, folder)
+        continue_pay_bot(play, initial, expected, folder, say)
     if case == "robot_off":
         continue_robot_off(play, initial, expected)
     if case == "robot_off_full":
-        continue_robot_off_full(play, initial, expected)
+        continue_robot_off_full(play, initial, expected, say)
     if case == "robot_deploy":
-        continue_robot_deploy(play, initial)
+        continue_robot_deploy(play, initial, say)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":
@@ -5561,7 +5570,77 @@ def compare(case, args, folder):
         version = json.loads((folder / "before").read_bytes())["game"]["version"]
         carried = tuple(map(int, version.split(".")[:2])) >= (0, 138)
         compare_chain(play, expected, initial["before"], carried)
-    print(f"Verified {case} resumes after deleting all BN inputs", flush=True)
+    say(f"Verified {case} resumes after deleting all BN inputs")
+
+
+def default_jobs():
+    """Use up to 16 CPUs, with about 3 GB of available memory per BN generator."""
+    jobs = min(os.cpu_count() or 1, 16)
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return max(1, min(jobs, int(line.split()[1]) // (3 * 1024**2)))
+    except (OSError, ValueError):
+        pass
+    return jobs
+
+
+def positive(text):
+    jobs = int(text)
+    if jobs < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return jobs
+
+
+def compare_all(cases, args, jobs):
+    """Run cases concurrently, each in its own folder, and print them in case order.
+
+    After a failure, cases that have not started are skipped; running cases finish
+    and every failure is reported.
+    """
+    stop = threading.Event()
+
+    def job(case):
+        if stop.is_set():
+            return None
+        lines = []
+        try:
+            with TemporaryDirectory(prefix="crt-native-") as tmp:
+                compare(case, args, Path(tmp).resolve(), lines.append)
+        except Exception:
+            stop.set()
+            return lines, traceback.format_exc()
+        return lines, None
+
+    failed = []
+    skipped = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(job, case) for case in cases]
+        try:
+            for case, future in zip(cases, futures):
+                outcome = future.result()
+                if outcome is None:
+                    skipped.append(case)
+                    continue
+                lines, error = outcome
+                for line in lines:
+                    print(line, flush=True)
+                if error:
+                    failed.append(case)
+                    print(f"{case} failed:\n{error}", file=sys.stderr, flush=True)
+        except BaseException:
+            stop.set()
+            raise
+    if failed:
+        message = (
+            f"Failed {len(failed)} of {len(cases)} BN scenarios: {', '.join(failed)}"
+        )
+        if skipped:
+            message += (
+                f"\nSkipped {len(skipped)} after the failure: {', '.join(skipped)}"
+            )
+        sys.exit(message)
 
 
 def main():
@@ -5569,13 +5648,18 @@ def main():
     parser.add_argument("--bn-tests", type=Path, required=True)
     parser.add_argument("--crt", type=Path, default=ROOT / "target/release/crt")
     parser.add_argument("--case", action="append", choices=STAGES)
+    parser.add_argument("-j", "--jobs", type=positive, default=default_jobs())
     args = parser.parse_args()
     args.bn_tests = args.bn_tests.resolve(strict=True)
     args.crt = args.crt.resolve(strict=True)
     cases = args.case or list(STAGES)
-    for case in cases:
-        with TemporaryDirectory(prefix="crt-native-") as tmp:
-            compare(case, args, Path(tmp).resolve())
+    jobs = min(args.jobs, len(cases))
+    if jobs == 1:
+        for case in cases:
+            with TemporaryDirectory(prefix="crt-native-") as tmp:
+                compare(case, args, Path(tmp).resolve(), say)
+    else:
+        compare_all(cases, args, jobs)
     stages = sum(len(STAGES[case]) for case in cases)
     print(f"Verified {len(cases)} BN scenarios and {stages} save stages.")
 
