@@ -101,6 +101,16 @@ pub enum Notice {
     RobotShutdown {
         item: crt_core::Item,
     },
+    /// The ammo that moved into or out of a robot.
+    RobotAmmo {
+        item: crt_core::Item,
+        count: u32,
+        unloaded: bool,
+    },
+    /// BN's reason when nothing can be loaded.
+    RobotAmmoRefused {
+        full: bool,
+    },
     PetArmor(crt_core::PetArmorAction),
     PetMeal(crt_core::PetFeedingOutcome),
     PetPlay(crt_core::PetPlayReport),

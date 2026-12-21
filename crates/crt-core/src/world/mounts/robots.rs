@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 mod ammo;
 mod shutdown;
+pub use ammo::{RobotAmmo, RobotAmmoChange, RobotAmmoSlot, RobotReload};
 pub use shutdown::RobotShutdown;
 
 /// The flags that select a monexamine branch before mfriend_menu.

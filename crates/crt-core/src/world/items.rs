@@ -723,6 +723,17 @@ impl World<'_> {
         self.invalidate_visibility();
     }
 
+    /// BN use_charges and use_amount: spend `count` charges of a carried
+    /// count-by-charges pack, or one whole item. A used-up wielded item
+    /// leaves the hand empty.
+    pub(super) fn spend_carried(&mut self, id: u64, count: u16) {
+        if self.items.weapon == Some(id) && self.pack_charges(id).map_or(true, |n| n <= count) {
+            self.items.equip_weapon(None);
+        }
+        self.consume_material(id, count);
+        self.invalidate_visibility();
+    }
+
     /// Temporary objects keep their physical id across drops, equipment and
     /// parked maps. Remove them from the same indexes as ordinary consumption.
     pub(super) fn dismiss_item(&mut self, id: u64) {

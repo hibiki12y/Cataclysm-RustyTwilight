@@ -358,6 +358,7 @@ impl Area {
             world.validate_pet_training(&restored)?;
             world.validate_mount_wait(&restored)?;
             world.validate_allegiance(&restored)?;
+            world.validate_robot_ammo(&restored)?;
             monsters.push(restored);
             previous = Some(actor.slot);
         }

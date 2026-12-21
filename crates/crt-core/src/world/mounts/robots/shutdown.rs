@@ -124,6 +124,21 @@ impl Monster<'_> {
 }
 
 impl World<'_> {
+    /// A summon, a mission reward, a Hub turret or a robot that a site or
+    /// BN mission tracks must stay as it is.
+    pub(super) fn protected_robot(&self, m: &Monster<'_>) -> bool {
+        let site = self
+            .map
+            .assignment
+            .as_ref()
+            .is_some_and(|s| s.targets.contains(&m.spawn_index));
+        m.summon.is_some()
+            || m.mission_pet.is_some()
+            || m.hub_turret
+            || site
+            || m.native.as_ref().is_some_and(|n| n.mission.is_some())
+    }
+
     /// game::examine sends a `pet` robot to pet_menu and any other friendly
     /// robot to mfriend_menu. Both offer deactivation, but never while
     /// riding, for a grocery bot, or before a mech or utility robot took
@@ -138,16 +153,7 @@ impl World<'_> {
         let card = ["RIDEABLE_MECH", "CARD_OVERRIDE"]
             .iter()
             .any(|f| def.flags.contains(*f));
-        let site = self
-            .map
-            .assignment
-            .as_ref()
-            .is_some_and(|s| s.targets.contains(&m.spawn_index));
-        (m.summon.is_none()
-            && m.mission_pet.is_none()
-            && !m.hub_turret
-            && !site
-            && !m.native.as_ref().is_some_and(|n| n.mission.is_some())
+        (!self.protected_robot(m)
             && !def.flags.contains("PAY_BOT")
             && def
                 .revert_to_itype
@@ -155,26 +161,6 @@ impl World<'_> {
                 .is_some_and(|id| self.map.catalog().item_definition(id).is_some())
             && (m.bn_pet_effect() || m.bn_friendly() && !card))
             .then_some(index)
-    }
-
-    fn robot_ammo(&self, m: &Monster<'_>) -> BTreeMap<String, u32> {
-        let Some(def) = m.definition else {
-            return BTreeMap::new();
-        };
-        if def.flags.contains("INTERIOR_AMMO") {
-            return BTreeMap::new();
-        }
-        // A robot that never came from a save starts with full ammo.
-        let ammo = match &m.native {
-            Some(n) => n.robot_ammo.clone(),
-            None => def.starting_ammo.clone(),
-        };
-        let data = self.map.catalog();
-        ammo.into_iter()
-            .filter(|(id, n)| {
-                *n > 0 && *n <= u32::from(u16::MAX) && data.item_definition(id).is_some()
-            })
-            .collect()
     }
 
     /// Preview the deactivation of the robot in `dir`.

@@ -840,3 +840,146 @@ fn every_dropped_ammo_kind_has_its_own_row() {
         ],
     );
 }
+
+/// A friendly light turret with 40 of 90 rounds, beside a survivor who
+/// carries 80 loose 9x19mm FMJ rounds.
+fn half_turret(name: &str, start: Start<'_>) -> Session<'static> {
+    pen_with(name, start, |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"ammo":{"9mmfmj":40}}]);
+        raw["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    })
+}
+
+/// BN #9909 adds reload and unload to the friendly robot menu. CRT lists
+/// them after deactivation, so `_6-.` still turns the turret off. Step
+/// with `]` to the reload row, check both languages at both sizes, save,
+/// and commit: 50 rounds load for 100 moves and the replay records
+/// `_6-].`. The unload row follows reload, and a full turret's reload
+/// row only says why, records nothing and spends no time.
+#[test]
+fn a_turret_lists_reload_and_unload_after_deactivation() {
+    let mut s = half_turret("turret-reload", Start::default());
+    let initial = s.mission.clone();
+    s.replay("_6-").unwrap();
+    assert_eq!(s.mobility.companion, Some(CompanionChoice::Deactivate));
+    s.key(']').unwrap();
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: Some((0, 0)) })
+    );
+    shows(
+        &s,
+        &[
+            ("재장전", "RELOAD"),
+            ("9x19mm FMJ 40/90", "9x19mm FMJ 40/90"),
+            ("휴대   9x19mm FMJ ×80", "Carried   9x19mm FMJ ×80"),
+            ("장전량   50", "Loads   50"),
+            (
+                ". / Enter 장전   100 행동력",
+                ". / Enter reload   100 moves",
+            ),
+            ("2/3", "2/3"),
+        ],
+    );
+    s.key(']').unwrap();
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Unload { pick: (0, 0) })
+    );
+    shows(
+        &s,
+        &[
+            ("탄약 빼기", "UNLOAD"),
+            ("9x19mm FMJ ×40 → 소지품", "9x19mm FMJ ×40 → inventory"),
+            (
+                ". / Enter 탄약 빼기   100 행동력",
+                ". / Enter unload   100 moves",
+            ),
+        ],
+    );
+    s.key('[').unwrap();
+    let mut s = reload(&s);
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(&s, &[("장전: 9x19mm FMJ ×50", "Reloaded: 9x19mm FMJ ×50")]);
+    assert_eq!(s.commands(), "_6-].");
+    assert_eq!(s.mission.world.elapsed_moves() - before, 100);
+    replay_from(initial.clone(), &reload(&s));
+
+    s.replay("_6-]").unwrap();
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: None })
+    );
+    shows(
+        &s,
+        &[(
+            "무기가 이미 가득 찼습니다.",
+            "The weapons are already fully loaded.",
+        )],
+    );
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(
+        &s,
+        &[(
+            "로봇의 무기가 이미 가득 찼습니다.",
+            "The robot's weapons are already fully loaded.",
+        )],
+    );
+    assert_eq!(s.commands(), "_6-].");
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+
+    let mut off = Session::new(initial);
+    off.replay("_6-.").unwrap();
+    assert!(off.mission.world.monsters().is_empty());
+}
+
+/// Unload from a saved selection, which must name a row the menu shows:
+/// all 40 rounds go to the inventory for
+/// 100 moves. The replay records the shorter path back, `_6-[.`, as for
+/// every other cursor. A v0.200.0 campaign keeps
+/// a single deactivation row, so `]` stays on it.
+#[test]
+fn a_turret_unloads_after_a_save_and_old_campaigns_have_no_rows() {
+    let mut s = half_turret("turret-unload", Start::default());
+    let initial = s.mission.clone();
+    s.replay("_6-]]").unwrap();
+    let mut s = reload(&s);
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Unload { pick: (0, 0) })
+    );
+    // A checkpoint can only name a row the menu shows now.
+    for row in [
+        CompanionChoice::Unload { pick: (0, 1) },
+        CompanionChoice::Unload { pick: (1, 0) },
+        CompanionChoice::Reload { pick: None },
+        CompanionChoice::Reload { pick: Some((0, 1)) },
+    ] {
+        let mut invalid = s.mobility.clone();
+        invalid.companion = Some(row);
+        assert!(!invalid.valid(&s.mission, s.mode), "{row:?}");
+    }
+    s.key('.').unwrap();
+    shows(
+        &s,
+        &[("탄약 회수: 9x19mm FMJ ×40", "Unloaded: 9x19mm FMJ ×40")],
+    );
+    assert_eq!(s.commands(), "_6-[.");
+    let w = &s.mission.world;
+    assert!(w.robot_ammo(&w.monsters()[0]).is_empty());
+    replay_from(initial, &reload(&s));
+
+    let mut old = half_turret(
+        "turret-old",
+        Start {
+            campaign_rules: CampaignRules::NativeRobotControls,
+            ..Start::default()
+        },
+    );
+    old.replay("_6-]").unwrap();
+    assert_eq!(old.mobility.companion, Some(CompanionChoice::Deactivate));
+    assert!(old.mission.world.robot_reload(Direction::East).is_none());
+}

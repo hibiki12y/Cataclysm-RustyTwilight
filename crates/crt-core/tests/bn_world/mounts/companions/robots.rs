@@ -4,7 +4,8 @@ use super::*;
 use crt_core::{
     BotPayment,
     Direction::{North, NorthWest, West},
-    MonsterAttitude, PetBagAction, Point, RobotCard, RobotShutdown,
+    MonsterAttitude, PetBagAction, Point, RobotAmmo, RobotAmmoSlot, RobotCard, RobotReload,
+    RobotShutdown,
 };
 
 fn current(s: &BnSave) -> World<'static> {
@@ -1223,4 +1224,262 @@ fn robot_ammo_slots_follow_the_gun_attack() {
     rest.retain(|id| !["9mmfmj", "9mm"].contains(id));
     assert!(rest.len() >= 3, "{rest:?}");
     assert_eq!(light[2..], rest);
+}
+
+/// The v0.201.0 rules on top of the robot controls.
+fn reloading(s: &BnSave) -> World<'static> {
+    let mut w = current(s);
+    w.enable_native_robot_items().unwrap();
+    w
+}
+
+fn reloaded(s: &BnSave, w: &World) -> World<'static> {
+    resume_from(reloading(s), w)
+}
+
+/// A friendly light turret east of a survivor who carries loose rounds.
+fn armed_turret(ammo: Value, rounds: u32) -> BnSave {
+    let mut raw = deployed("mon_turret_light", ammo);
+    raw["player"]["inv"] = if rounds == 0 {
+        json!([])
+    } else {
+        json!([{"typeid":"9mmfmj","charges":rounds}])
+    };
+    native(raw).unwrap()
+}
+
+/// The loose rounds of `kind` the survivor carries.
+fn carried_rounds(w: &World, kind: &str) -> u32 {
+    w.instances()
+        .filter(|it| it.position.is_none() && w.item_id(it.kind) == kind)
+        .map(|it| u32::from(w.pack_charges(it.id).unwrap()))
+        .sum()
+}
+
+/// The robot's live ammo map.
+fn turret_ammo(w: &World) -> Vec<(String, u32)> {
+    w.robot_ammo(&w.monsters()[0]).into_iter().collect()
+}
+
+/// BN #9909's `half` to `reloaded` case: a light turret holds 40 of 90
+/// rounds and the survivor carries 80. Reload loads the missing 50 and
+/// leaves 30 for 100 moves. A full turret refuses without spending time.
+/// Unload returns all 90 rounds for 100 moves. Each step is resumed in a
+/// fresh world, where the loaded rounds are the only state of the actor,
+/// and deactivation then drops what the turret holds at that moment.
+#[test]
+fn a_half_turret_reloads_to_full_and_unloads_every_round() {
+    let s = armed_turret(json!({"9mmfmj":40}), 80);
+    let mut w = reloading(&s);
+    let preview = w.robot_reload(East).unwrap();
+    assert_eq!(
+        preview,
+        RobotReload {
+            slots: vec![RobotAmmoSlot {
+                slot: "9mmfmj".into(),
+                capacity: 90,
+                loaded: 40,
+                shown: "9mmfmj".into(),
+                ammo: vec![RobotAmmo {
+                    id: "9mmfmj".into(),
+                    count: 40,
+                }],
+                carried: vec![RobotAmmo {
+                    id: "9mmfmj".into(),
+                    count: 80,
+                }],
+            }],
+            moves: 100,
+        }
+    );
+    assert_eq!(preview.reload_options().collect::<Vec<_>>(), [(0, 0)]);
+    let (before, cost) = (w.elapsed_moves(), w.elapsed_cost(100));
+    let change = w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(
+        (change.count, change.unloaded, change.moves),
+        (50, false, 100)
+    );
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 30);
+    assert_eq!(turret_ammo(&w), [("9mmfmj".to_owned(), 90)]);
+
+    let mut w = reloaded(&s, &w);
+    let full = w.robot_reload(East).unwrap();
+    assert!(full.full() && full.reload_options().next().is_none());
+    let original = state(&w);
+    assert!(w.reload_robot(East, "9mmfmj", "9mmfmj").is_err());
+    assert_eq!(state(&w), original);
+
+    let (before, cost) = (w.elapsed_moves(), w.elapsed_cost(100));
+    let change = w.unload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!((change.count, change.unloaded), (90, true));
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 120);
+    assert!(turret_ammo(&w).is_empty());
+    let empty = w.robot_reload(East).unwrap();
+    assert!(empty.unload_options().next().is_none());
+    assert!(w.unload_robot(East, "9mmfmj", "9mmfmj").is_err());
+
+    let mut w = reloaded(&s, &w);
+    w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 30);
+    let mut w = reloaded(&s, &w);
+    let robot = w.monsters()[0].position;
+    assert_eq!(
+        w.robot_shutdown(East)
+            .unwrap()
+            .ammo
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [("9mmfmj".to_owned(), 90)]
+    );
+    w.deactivate_robot(East).unwrap();
+    assert_eq!(units(&w, robot, "9mmfmj"), 90);
+    reloaded(&s, &w);
+}
+
+/// An unloaded turret drops nothing when it is deactivated. BN reads the
+/// live ammo map, not `starting_ammo`, at that moment.
+#[test]
+fn an_unloaded_turret_drops_no_rounds() {
+    let s = armed_turret(json!({"9mmfmj":90}), 0);
+    let mut w = reloading(&s);
+    w.unload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    let mut w = reloaded(&s, &w);
+    let robot = w.monsters()[0].position;
+    assert!(w.robot_shutdown(East).unwrap().ammo.is_empty());
+    w.deactivate_robot(East).unwrap();
+    assert_eq!(units(&w, robot, "9mmfmj"), 0);
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 90);
+}
+
+/// BN's i_add_or_drop leaves what the survivor cannot carry at their
+/// feet. Without a pack and with a hammer in hand, the unloaded rounds
+/// stay on the survivor's square in manual pickup, still for 100 moves.
+#[test]
+fn unloaded_rounds_without_room_land_at_the_survivors_feet() {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    raw["player"]["worn"] = json!([]);
+    raw["player"]["weapon"] = json!({"typeid":"hammer"});
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    w.set_manual_pickup(true);
+    let (player, before, cost) = (w.player(), w.elapsed_moves(), w.elapsed_cost(100));
+    w.unload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    assert_eq!(units(&w, player, "9mmfmj"), 90);
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 0);
+    let mut next = reloading(&s);
+    next.set_manual_pickup(true);
+    resume_from(next, &w);
+}
+
+/// BN offers reload only through pet_menu and mfriend_menu, on a
+/// DROPS_AMMO robot with `starting_ammo`. Without compatible rounds the
+/// entry stays and says so, but loading is refused for free. A hostile
+/// turret, an INTERIOR_AMMO drone, a mission robot and a robot-controls
+/// campaign have no entry. The armed turret under the new rules is the
+/// accepted control.
+#[test]
+fn reload_refusals_change_nothing() {
+    let s = armed_turret(json!({"9mmfmj":40}), 0);
+    let mut w = reloading(&s);
+    let preview = w.robot_reload(East).unwrap();
+    assert!(!preview.full() && preview.slots[0].carried.is_empty());
+    let original = state(&w);
+    assert!(w.reload_robot(East, "9mmfmj", "9mmfmj").is_err());
+    assert_eq!(state(&w), original);
+
+    let mut tracked = deployed("mon_turret_light", json!({"9mmfmj":40}));
+    tracked["active_monsters"][0]["mission_id"] = json!(7);
+    tracked["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    let mut idle_turret = idle("mon_turret_light", json!([]));
+    idle_turret["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    for (i, s) in [
+        native(idle_turret).unwrap(),
+        native(deployed("mon_grenade_hack", json!({"grenade":1}))).unwrap(),
+        native(tracked).unwrap(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut w = reloading(s);
+        let original = state(&w);
+        assert_eq!(w.robot_reload(East), None, "{i}");
+        assert!(w.reload_robot(East, "9mmfmj", "9mmfmj").is_err(), "{i}");
+        assert_eq!(state(&w), original, "{i}");
+    }
+    let s = armed_turret(json!({"9mmfmj":40}), 80);
+    let mut old = current(&s);
+    assert_eq!(old.robot_reload(East), None);
+    assert!(old.reload_robot(East, "9mmfmj", "9mmfmj").is_err());
+    assert!(reloading(&s).reload_robot(East, "9mmfmj", "9mmfmj").is_ok());
+}
+
+/// A saved ammo map must fit the turret. Edit the reloaded snapshot to
+/// hold 91 rounds, or a 5.56 round that the light turret's gun does not
+/// take, or a zero count: each restore is refused on the ammo check. The
+/// unedited snapshot is the accepted control.
+#[test]
+fn edited_robot_ammo_is_refused() {
+    let s = armed_turret(json!({"9mmfmj":40}), 80);
+    let mut w = reloading(&s);
+    w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    let original = state(&w);
+    for edit in [
+        json!({"9mmfmj":91}),
+        json!({"9mmfmj":80,"556":5}),
+        json!({"9mmfmj":90,"9mm":0}),
+    ] {
+        let mut edited = original.clone();
+        let mut seen = 0;
+        visit(&mut edited, "robot_ammo", &mut |m| {
+            if m.contains_key("ready") {
+                m.insert("robot_ammo".into(), edit.clone());
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 1, "{edit}");
+        let mut copy = reloading(&s);
+        let before = state(&copy);
+        let error = copy
+            .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("invalid robot ammo"),
+            "{edit}: {error:#}"
+        );
+        assert_eq!(state(&copy), before, "{edit}");
+    }
+    reloaded(&s, &w);
+}
+
+/// A robot-controls campaign cannot hold a loaded ammo timer. Strip the
+/// new rule hash from a reloaded snapshot so the mount rules match the
+/// v0.200.0 campaign: the actor check still refuses it. The same edit on
+/// a snapshot without a reload restores.
+#[test]
+fn robot_controls_campaigns_refuse_the_ammo_timer() {
+    let s = armed_turret(json!({"9mmfmj":40}), 80);
+    let strip = |w: &World| {
+        let mut snapshot = state(w);
+        visit(&mut snapshot, "robot_items", &mut |m| {
+            m.remove("robot_items");
+        });
+        serde_json::from_value(snapshot).unwrap()
+    };
+    let w = reloading(&s);
+    current(&s)
+        .restore_snapshot(&strip(&w), |_| unreachable!())
+        .unwrap();
+    let mut w = reloading(&s);
+    w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    let mut old = current(&s);
+    let error = old
+        .restore_snapshot(&strip(&w), |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid robot ammo"),
+        "{error:#}"
+    );
 }

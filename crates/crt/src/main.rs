@@ -98,7 +98,8 @@ const HELP: &str =
                    On a grocery bot, - opens its friendship menu. Type the minutes
                    (10 cash-card cents each) and press . to pay.
                    On a friendly robot, - and . deactivate it into its item (a pet
-                   mech lists the battery first; press ] to reach it).
+                   mech lists the battery first; press ] to reach it). Press ] past
+                   deactivation to reload or unload its gun with . (100 moves).
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1911,6 +1912,9 @@ fn main() -> Result<()> {
                             if let Some(off) = world.robot_shutdown(dir) {
                                 state["mobility"]["robot_shutdown"] = serde_json::to_value(off)?;
                             }
+                            if let Some(reload) = world.robot_reload(dir) {
+                                state["mobility"]["robot_reload"] = serde_json::to_value(reload)?;
+                            }
                             if let Some(mech) = session.mobility.selected_mech(world) {
                                 state["mobility"]["mech"] = serde_json::to_value(mech)?;
                                 state["mobility"]["battery_actions"] =
@@ -3103,6 +3107,9 @@ fn report(game: &Mission) -> serde_json::Value {
                         "pet_seconds": m.pet_effect_seconds(),
                         "paid_seconds": world.paid_bot_seconds(m),
                     });
+                    if world.native_robot_items_enabled() {
+                        actor["robot"]["ammo"] = json!(world.robot_ammo(m));
+                    }
                 }
                 if let Some(care) = world.animal_care(m) {
                     actor["animal_care"] = json!(care);

@@ -12,7 +12,9 @@ pub(super) use husbandry::{Udder, Work};
 pub(super) use mechs::MechChange;
 pub use mechs::{MechAction, MechStatus};
 pub(super) use robots::{Allegiance, PaidBotClock, ROBOT_FLAGS};
-pub use robots::{BotPayment, RobotCard, RobotShutdown};
+pub use robots::{
+    BotPayment, RobotAmmo, RobotAmmoChange, RobotAmmoSlot, RobotCard, RobotReload, RobotShutdown,
+};
 mod fear;
 
 pub(in crate::world) const FALL_DOWN_SECONDS: u16 = 5;

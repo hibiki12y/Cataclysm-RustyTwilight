@@ -32,6 +32,16 @@ pub enum CompanionChoice {
     },
     /// Turn a friendly robot back into its item.
     Deactivate,
+    /// Load a robot's gun: the slot and the carried ammo, as indexes into
+    /// `RobotReload::slots` and that slot's `carried`. None is BN's entry
+    /// when nothing can be loaded.
+    Reload {
+        pick: Option<(u8, u8)>,
+    },
+    /// Unload a robot's gun: the slot and the index of a loaded variant.
+    Unload {
+        pick: (u8, u8),
+    },
 }
 
 impl CompanionChoice {
@@ -51,7 +61,12 @@ impl CompanionChoice {
         match self {
             Self::Milk { .. } | Self::PourMilk { .. } => ',',
             Self::Shear => 'x',
-            Self::Battery { .. } | Self::Card | Self::Pay { .. } | Self::Deactivate => '-',
+            Self::Battery { .. }
+            | Self::Card
+            | Self::Pay { .. }
+            | Self::Deactivate
+            | Self::Reload { .. }
+            | Self::Unload { .. } => '-',
         }
     }
 }
@@ -105,6 +120,24 @@ impl MobilityMenu {
             }
             if world.robot_shutdown(dir).is_some() {
                 rows.push(Deactivate);
+            }
+            // BN lists reload, then unload, before deactivation. CRT adds
+            // them after it, so earlier replays keep their rows.
+            if let Some(reload) = world.robot_reload(dir) {
+                let pick = |(slot, ammo): (usize, usize)| {
+                    Some((u8::try_from(slot).ok()?, u8::try_from(ammo).ok()?))
+                };
+                let loads: Vec<_> = reload.reload_options().filter_map(pick).collect();
+                if loads.is_empty() {
+                    rows.push(Reload { pick: None });
+                }
+                rows.extend(loads.into_iter().map(|p| Reload { pick: Some(p) }));
+                rows.extend(
+                    reload
+                        .unload_options()
+                        .filter_map(pick)
+                        .map(|pick| Unload { pick }),
+                );
             }
             if !rows.is_empty() {
                 return rows;
@@ -327,6 +360,12 @@ impl Session<'_> {
         if let CompanionChoice::Pay { minutes } = item {
             return self.pay_bot(key, minutes);
         }
+        if matches!(
+            item,
+            CompanionChoice::Reload { .. } | CompanionChoice::Unload { .. }
+        ) {
+            return self.robot_ammo_key(key, item, (index, len));
+        }
         let mut action = String::from("_");
         let mut next = world.clone();
         let notice = if key == 'n' && pending {
@@ -401,7 +440,10 @@ impl Session<'_> {
                                 .context("unknown robot item")?,
                         }
                     }
-                    CompanionChoice::Card | CompanionChoice::Pay { .. } => unreachable!(),
+                    CompanionChoice::Card
+                    | CompanionChoice::Pay { .. }
+                    | CompanionChoice::Reload { .. }
+                    | CompanionChoice::Unload { .. } => unreachable!(),
                     CompanionChoice::Milk { vessel: None }
                         if !world.native_companion_actions_enabled() =>
                     {
@@ -514,6 +556,79 @@ impl Session<'_> {
         self.commands.extend(['_', step_key(dir), '-']);
         self.commands.push_str(&minutes.to_string());
         self.commands.push('.');
+        self.commit_commands();
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    /// BN reloads and unloads for 100 moves. With nothing to load, BN only
+    /// says why, so the replay records nothing. A commit records the row
+    /// as `_`, the direction, `-`, the cursor steps and `.`.
+    fn robot_ammo_key(
+        &mut self,
+        key: char,
+        item: CompanionChoice,
+        (index, len): (usize, usize),
+    ) -> Result<()> {
+        ensure!(matches!(key, '.' | 'y'), "confirm the robot ammo with .");
+        let dir = self.mobility.direction.context("no selected robot")?;
+        let preview = self
+            .mission
+            .world
+            .robot_reload(dir)
+            .context("no robot to reload")?;
+        let slot = |s: u8| {
+            preview
+                .slots
+                .get(usize::from(s))
+                .context("unknown ammo slot")
+        };
+        let mut next = self.mission.world.clone();
+        let change = match item {
+            CompanionChoice::Reload { pick: None } => {
+                self.cancel();
+                self.notice = Some(Notice::RobotAmmoRefused {
+                    full: preview.full(),
+                });
+                return Ok(());
+            }
+            CompanionChoice::Reload { pick: Some((s, a)) } => {
+                let slot = slot(s)?;
+                let ammo = slot.carried.get(usize::from(a)).context("unknown ammo")?;
+                next.reload_robot(dir, &slot.slot, &ammo.id)?
+            }
+            CompanionChoice::Unload { pick: (s, a) } => {
+                let slot = slot(s)?;
+                let ammo = slot.ammo.get(usize::from(a)).context("unknown ammo")?;
+                next.unload_robot(dir, &slot.slot, &ammo.id)?
+            }
+            _ => bail!("not a robot ammo row"),
+        };
+        let ammo = next
+            .map()
+            .catalog()
+            .item_kind(&change.id)
+            .context("unknown robot ammo")?;
+        if next.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        self.mission.world = next;
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        self.cancel();
+        self.notice = Some(Notice::RobotAmmo {
+            item: ammo,
+            count: change.count,
+            unloaded: change.unloaded,
+        });
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        let mut action = String::from("_");
+        action.extend([step_key(dir), '-']);
+        MobilityMenu::record_choice(&mut action, index, len);
+        action.push('.');
+        self.commands.push_str(&action);
         self.commit_commands();
         Ok(())
     }

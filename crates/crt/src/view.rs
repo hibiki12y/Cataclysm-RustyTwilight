@@ -1537,6 +1537,36 @@ impl View {
                         fit_name(self.item(&session.mission, item).1, 34)
                     ),
                 ),
+                Some(Notice::RobotAmmo {
+                    item,
+                    count,
+                    unloaded,
+                }) => self.paint(
+                    MINT,
+                    format!(
+                        " {}{} ×{count}",
+                        if unloaded {
+                            tr("탄약 회수: ", "Unloaded: ")
+                        } else {
+                            tr("장전: ", "Reloaded: ")
+                        },
+                        fit_name(self.item(&session.mission, item).1, 34)
+                    ),
+                ),
+                Some(Notice::RobotAmmoRefused { full }) => self.paint(
+                    AMBER,
+                    if full {
+                        tr(
+                            " 로봇의 무기가 이미 가득 찼습니다.",
+                            " The robot's weapons are already fully loaded.",
+                        )
+                    } else {
+                        tr(
+                            " 장전할 호환 탄약이 없습니다.",
+                            " You don't have compatible ammo to reload it.",
+                        )
+                    },
+                ),
                 Some(Notice::BotPayment(pay)) if pay.minutes == 0 => self.paint(
                     AMBER,
                     tr(

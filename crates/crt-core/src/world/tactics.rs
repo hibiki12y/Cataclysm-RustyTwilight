@@ -139,6 +139,13 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) allegiance: Option<super::mounts::Allegiance>,
+    /// A reload or unload changed a robot's ammo map at runtime.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) robot_ammo: Option<BTreeMap<String, u32>>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -189,6 +196,7 @@ impl Timers {
             && !self.work_tie
             && self.mech.is_none()
             && self.allegiance.is_none()
+            && self.robot_ammo.is_none()
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now

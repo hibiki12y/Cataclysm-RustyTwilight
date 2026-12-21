@@ -4,7 +4,9 @@ use super::{
     arrow, fit_name, step_key, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
 use crate::controls::CompanionChoice;
-use crt_core::{AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse};
+use crt_core::{
+    AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse, RobotReload,
+};
 
 impl Language {
     /// BN names the card in its prompt and in the missing-card notice.
@@ -30,14 +32,20 @@ impl Language {
     }
 
     /// BN lists deactivation last in both friendly menus. A pet mech names
-    /// it beside its battery in the cockpit panel instead.
+    /// it beside its battery in the cockpit panel instead. A robot that
+    /// can only be reloaded names the reload.
     pub(in crate::view) fn shutdown_command(self, s: &Session) -> Option<(char, &'static str)> {
         let w = &s.mission.world;
         if s.mobility.selected_mech(w).is_some() {
             return None;
         }
-        w.robot_shutdown(s.mobility.direction?)
-            .map(|_| ('-', self.text("끄기", "Turn off")))
+        let dir = s.mobility.direction?;
+        if w.robot_shutdown(dir).is_some() {
+            Some(('-', self.text("끄기", "Turn off")))
+        } else {
+            w.robot_reload(dir)
+                .map(|_| ('-', self.text("재장전", "Reload")))
+        }
     }
 
     /// BN prints the `pet` duration in whole units.
@@ -131,6 +139,15 @@ impl Language {
             }
             Some(CompanionChoice::Deactivate) => {
                 actions.push(('.', tr("로봇 끄기", "Deactivate")));
+            }
+            Some(CompanionChoice::Reload { pick: Some(_) }) => {
+                actions.push(('.', tr("장전", "Reload")));
+            }
+            Some(CompanionChoice::Reload { pick: None }) => {
+                actions.push(('.', tr("확인", "Check")));
+            }
+            Some(CompanionChoice::Unload { .. }) => {
+                actions.push(('.', tr("탄약 빼기", "Unload")));
             }
             Some(CompanionChoice::Battery { action }) => {
                 if let Some(a) = action {
@@ -277,6 +294,8 @@ impl View {
             CompanionChoice::Card => tr("보안 카드", "SECURITY CARD"),
             CompanionChoice::Pay { .. } => tr("친선 관계", "FRIENDSHIP"),
             CompanionChoice::Deactivate => tr("로봇 끄기", "DEACTIVATE"),
+            CompanionChoice::Reload { .. } => tr("재장전", "RELOAD"),
+            CompanionChoice::Unload { .. } => tr("탄약 빼기", "UNLOAD"),
         };
         let mut lines = vec![
             self.paint(RUST, line(&format!("{title}   {name}"))),
@@ -446,6 +465,14 @@ impl View {
                     tr(" 행동력", " moves")
                 )),
             ));
+        } else if matches!(
+            choice,
+            CompanionChoice::Reload { .. } | CompanionChoice::Unload { .. }
+        ) {
+            let reload = direction
+                .and_then(|dir| w.robot_reload(dir))
+                .expect("selected robot");
+            lines.extend(self.robot_ammo_panel(session, choice, &reload, width));
         } else if choice == CompanionChoice::Card {
             let card = direction
                 .and_then(|dir| w.robot_card(dir))
@@ -667,6 +694,102 @@ impl View {
             "Esc 뒤로   P 저장   Q 종료",
             "Esc back   P save   Q quit",
         )));
+        lines
+    }
+
+    /// BN's `%s %d/%d` slot rows, then the chosen ammo and its commit row.
+    fn robot_ammo_panel(
+        &self,
+        session: &Session,
+        choice: CompanionChoice,
+        reload: &RobotReload,
+        width: usize,
+    ) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let mission = &session.mission;
+        let named = |id: &str| {
+            mission
+                .world
+                .map()
+                .catalog()
+                .item_kind(id)
+                .map_or(id.to_owned(), |kind| self.item(mission, kind).1.to_owned())
+        };
+        let (chosen, ammo) = match choice {
+            CompanionChoice::Reload { pick: Some((s, a)) } => (Some(s), Some(a)),
+            CompanionChoice::Unload { pick: (s, a) } => (Some(s), Some(a)),
+            _ => (None, None),
+        };
+        let slot = chosen.and_then(|s| reload.slots.get(usize::from(s)));
+        let mut lines: Vec<_> = reload
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let row = line(&format!("{} {}/{}", named(&s.shown), s.loaded, s.capacity));
+                if chosen.map(usize::from) == Some(i) {
+                    self.paint(WATER, row)
+                } else {
+                    row
+                }
+            })
+            .collect();
+        let commit = |ko: &'static str, en: &'static str| {
+            self.paint(
+                MINT,
+                line(&format!(
+                    "{}   {}{}",
+                    tr(ko, en),
+                    reload.moves,
+                    tr(" 행동력", " moves")
+                )),
+            )
+        };
+        match (choice, slot, ammo) {
+            (CompanionChoice::Reload { .. }, Some(slot), Some(a)) => {
+                let held = &slot.carried[usize::from(a)];
+                lines.push(line(&format!(
+                    "{}   {} ×{}",
+                    tr("휴대", "Carried"),
+                    named(&held.id),
+                    held.count
+                )));
+                lines.push(line(&format!(
+                    "{}   {}",
+                    tr("장전량", "Loads"),
+                    slot.missing().min(held.count)
+                )));
+                lines.push(commit(". / Enter 장전", ". / Enter reload"));
+            }
+            (CompanionChoice::Unload { .. }, Some(slot), Some(a)) => {
+                let held = &slot.ammo[usize::from(a)];
+                lines.push(line(&format!(
+                    "{} ×{} {}",
+                    named(&held.id),
+                    held.count,
+                    tr("→ 소지품", "→ inventory")
+                )));
+                lines.push(commit(". / Enter 탄약 빼기", ". / Enter unload"));
+            }
+            _ => {
+                lines.push(self.paint(
+                    AMBER,
+                    line(if reload.full() {
+                        tr(
+                            "무기가 이미 가득 찼습니다.",
+                            "The weapons are already fully loaded.",
+                        )
+                    } else {
+                        tr("호환 탄약이 없습니다.", "You need compatible ammo.")
+                    }),
+                ));
+                lines.push(line(tr(
+                    ". / Enter 확인   행동력 소모 없음",
+                    ". / Enter check   No move cost",
+                )));
+            }
+        }
         lines
     }
 

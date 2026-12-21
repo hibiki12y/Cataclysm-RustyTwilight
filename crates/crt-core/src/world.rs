@@ -78,7 +78,8 @@ pub use martial::ActiveBuff;
 pub use mobility::Posture;
 pub use mounts::{
     AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport, BotPayment, Livestock, MechAction,
-    MechStatus, MilkUse, MilkVessel, MountFall, MountStairBlock, RobotCard, RobotShutdown,
+    MechStatus, MilkUse, MilkVessel, MountFall, MountStairBlock, RobotAmmo, RobotAmmoChange,
+    RobotAmmoSlot, RobotCard, RobotReload, RobotShutdown,
 };
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
