@@ -4,9 +4,13 @@
 //! The port leaves out what CRT does not model:
 //! - Vehicles neither block the route nor hold the item.
 //! - An item's drop hook (item::on_drop) never runs; no robot drop has one.
-//! - A non-benign trap on a NO_FLOOR tile closes the tile. BN may
-//!   instead explore the floor below, which never reaches a target on the
-//!   same level.
+//! - A non-benign trap on a NO_FLOOR tile closes the tile. BN closes it
+//!   too when mapbuffer::valid_move lets it fly down from there. The
+//!   lower point that BN then queues costs at least 10, so it cannot end
+//!   the search before a target on this level within 8. When the tile
+//!   below is impassable terrain or not loaded, BN cannot move down and
+//!   instead enters the ledge at its plain cost, without the 500. CRT does
+//!   not read the level below.
 //! - Only loose ammunition merges into an existing stack, and only up to
 //!   the CRT pack limit. Other count-by-charges items form a new stack.
 use std::collections::HashMap;
