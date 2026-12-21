@@ -755,6 +755,27 @@ def companion_actions(press, tr, save, before, *, name):
     press(".", tr("배터리를 발밑에 놓았습니다.", "Battery placed at your feet."))
 
 
+def death_effects(press, tr, save, before, *, name):
+    """Compare the floor with the pack and read exposure on the destination."""
+    press("d")
+    if name == "wreck_magazines":
+        wear = tr("손상 125", "wear 125")
+        for key in (",", ";"):
+            page = press(key, wear, "556 ×1")
+            if page.count("556 ×30") != 2 or tr("A 로봇 배치", "A deploy robot") in page:
+                raise RuntimeError(f"wrong wreck or magazine rows\n{page}")
+            save()
+            press(key)
+            if key == ",":
+                press("d")
+    else:
+        save()
+        press("d")
+        symbol = "5" if name == "acid_remains" else "≋"
+        press("#", tr("날씨와 노출", "WEATHER & EXPOSURE"), f"{symbol} 3")
+        press("#")
+
+
 def robot_pulses(press, tr, save, before, *, name):
     """Read the countdown on the real map, then verify the replacement warning."""
     ally = tr("임시 우호", "Temporary ally")
@@ -2150,6 +2171,9 @@ def check(binary, data, directory, jobs):
         ("horse_acid", "..?"),
     ]:
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
+    demo["death_effects"](rides)
+    for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
+        add(take(rides, name), "317", "dd", partial(death_effects, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
         keys = ".." if name == "pulse_expiry" else ";2@7...."

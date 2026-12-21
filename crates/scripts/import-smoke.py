@@ -183,6 +183,9 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
+    "wreck_magazines": ("d", "d", ["--seed", "317"]),
+    "acid_remains": ("d", "d", ["--seed", "317"]),
+    "smoke_burst": ("d", "d", ["--seed", "317"]),
     "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
     "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
@@ -814,6 +817,53 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_death(name, initial, continued):
+    """Check the fatal strike before collecting the loot or entering a field."""
+    corpses = initial["tactics"]["corpses"]
+    x, y = initial["player"]
+    if not (
+        initial["kills"] == continued["kills"] == 1
+        and not initial["monsters"]
+        and not continued["monsters"]
+        and continued["player"] == [x + 1, y]
+        and len(corpses) == int(name == "acid_remains")
+        and len(continued["tactics"]["corpses"]) == len(corpses)
+    ):
+        raise RuntimeError(f"{name} lost a kill or misclassified the body")
+    if name == "acid_remains":
+        if not (
+            corpses[0]["monster"] == "mon_zombie_acidic"
+            and corpses[0]["position"] == {"x": x + 1, "y": y}
+            and not initial["fields"]
+            and continued["fields"] == {"fd_acid": 3}
+            and {part["part"] for part in continued["corrosion"]} == {"foot_l", "foot_r"}
+        ):
+            raise RuntimeError("the acid pool, corpse and foot exposure disagree")
+    elif name == "smoke_burst":
+        if not (
+            initial["fields"] == continued["fields"] == {"fd_smoke": 3}
+            and initial["field_exposure"] == {"fd_smoke": 3}
+        ):
+            raise RuntimeError("smoke did not reach the survivor and the impact tile")
+    else:
+        ground = [it for it in initial["item_instances"] if it["position"]]
+        carried = {i["instance"]: i for i in continued["item_instances"]}
+        (wreck,) = [it for it in ground if it["id"] == "broken_secubot"]
+        loads = [it for it in ground if it["id"] == "stanag30"]
+        if not (
+            len(ground) == 4
+            and all(it["position"] == [x + 1, y] for it in ground)
+            and "robot" not in wreck
+            and wreck["wreck_damage"] == 125
+            and sorted((it["ammo"], it["rounds"]) for it in loads)
+            == [("556", 1), ("556", 30), ("556", 30)]
+            and all(
+                carried[it["instance"]] == dict(it, position=None) for it in ground
+            )
+        ):
+            raise RuntimeError("pickup changed the wreck, magazine ids or round counts")
 
 
 def check_pulse(name, initial, continued):
@@ -2835,6 +2885,8 @@ def check_world(binary, data, directory, source, log=print):
         check_robot_shutdown(initial, continued)
     if name in {"turret_friend", "turret_hostile", "turret_screen"}:
         check_turret(name, initial, continued)
+    if name in {"wreck_magazines", "acid_remains", "smoke_burst"}:
+        check_death(name, initial, continued)
     if name in {"pulse_emp", "pulse_scramble", "pulse_expiry"}:
         check_pulse(name, initial, continued)
     if name == "bot_reload":

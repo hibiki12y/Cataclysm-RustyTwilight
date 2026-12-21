@@ -2471,6 +2471,38 @@ def pulses(dest):
         submap(world, terrain=[["t_grass", 144]])
 
 
+def death_effects(dest):
+    """Strike a damaged enemy on the eastern square and inspect its remains."""
+    for name, kind in (
+        ("wreck_magazines", "mon_secubot"),
+        ("acid_remains", "mon_zombie_acidic"),
+        ("smoke_burst", "mon_zombie_smoker"),
+    ):
+        world = dest / name
+        enemy = dict(
+            typeid=kind,
+            hp=1,
+            pos_abs=(2406, 2405, 0),
+            anger=100,
+            morale=100,
+            aggro_character=True,
+            effects={"stunned": effect("stunned", 60)},
+        )
+        if name == "wreck_magazines":
+            enemy["ammo"] = {"556": 61}
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            [enemy],
+            turn=43200,
+            worn=[item("backpack")],
+            weapon=item("hammer_sledge"),
+            skills={"melee": 7, "bashing": 7},
+            stamina=10000,
+        )
+        submap(world, terrain=[["t_grass", 144]])
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2659,6 +2691,7 @@ def main():
         companions(dest)
         turrets(dest)
         pulses(dest)
+        death_effects(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)
