@@ -183,6 +183,9 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
+    "turret_friend": (".", "..?", ["--seed", "317"]),
+    "turret_hostile": (".", "..?", ["--seed", "317"]),
+    "turret_screen": ("...", "8..?", ["--seed", "317"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -808,6 +811,43 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_turret(name, initial, continued):
+    """Read the targeting clock from one save and every shot from its continuation."""
+    hostile = name == "turret_hostile"
+    screened = name == "turret_screen"
+    before, *targets = initial["monsters"]
+    after, *survivors = continued["monsters"]
+    rounds = 1 if hostile else 4
+    (gun,) = before["gun_attacks"]
+    if not (
+        initial["combat_report"] is None
+        and gun["aimed"] == (0 if screened else 800)
+        and gun["cooldown"] == (0 if screened else 100)
+        and before.get("move_debt_hundredths", 0) == (0 if screened else 10000)
+        and gun["shots"] == (1 if hostile else 90)
+        and before["robot_ammo"] == {"9mmfmj": gun["shots"]}
+        and after["robot_ammo"] == ({} if hostile else {"9mmfmj": 86})
+        and after["move_debt_hundredths"] == 5000
+        and continued["elapsed_moves"] == (600 if screened else 300)
+    ):
+        raise RuntimeError(f"{name} failed to resume aiming and pay for the burst")
+    hits = continued["combat_report"]["attacks"]
+    if not (
+        len(hits) == rounds
+        and all(
+            hit["trajectory"]["gun"]
+            == {"attack": "gun", "weapon": "ksub2000_turret_fake", "ammo": "9mmfmj"}
+            and hit["defender"]
+            == ("player" if hostile else {"monster": "mon_zombie_hulk"})
+            and hit["damage"][0]["dealt"] == 31
+            for hit in hits
+        )
+    ):
+        raise RuntimeError(f"{name} lost a projectile or hit the wrong target")
+    if not hostile and (targets[0]["hp"], survivors[0]["hp"]) != (480, 356):
+        raise RuntimeError(f"{name} hulk took damage before the line was clear")
 
 
 def check_robot_deployment(name, initial, continued):
@@ -2727,6 +2767,8 @@ def check_world(binary, data, directory, source, log=print):
         check_grocery(name, initial, continued)
     if name == "bot_off":
         check_robot_shutdown(initial, continued)
+    if name in {"turret_friend", "turret_hostile", "turret_screen"}:
+        check_turret(name, initial, continued)
     if name == "bot_reload":
         check_robot_reload(initial, continued)
     if name in {"bot_deploy", "bot_hauler", "bot_drone"}:

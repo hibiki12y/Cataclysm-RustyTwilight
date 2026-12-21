@@ -802,6 +802,21 @@ def examples(minor):
             "_6-]",
             ".",
         )
+    if minor == 201:
+        # A pending placement must resume, and a loaded enemy must stay
+        # inert under the rules that were active when the save was made.
+        yield (
+            "old_deploy",
+            ["--import-bn-world", "demo/bot_deploy/test.sav"],
+            "_6-.,/bot_turret_light.a",
+            "6",
+        )
+        yield (
+            "old_gun",
+            ["--import-bn-world", "demo/turret_hostile/test.sav"],
+            ".",
+            "..",
+        )
     if minor >= 39:
         yield (
             "pyro_practice",
@@ -903,6 +918,13 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case == "old_gun":
+        fresh = folder / "aimed.json"
+        aimed = replay(new, [*options, "--seed", "42"], first, fresh)
+        (turret,) = aimed["monsters"]
+        if turret["gun_attacks"][0]["aimed"] != 800:
+            raise RuntimeError("new turret did not aim")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_bot_off":
         # Put a named pet back on the map. Even with a valid old slot as
         # the save destination, the old reader must refuse before writing.
@@ -924,6 +946,10 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "old_gun":
+        (turret,) = expected["monsters"]
+        if expected["combat_report"] or turret["robot_ammo"] != {"9mmfmj": 1}:
+            raise RuntimeError("the previous campaign enabled monster guns")
     compare(case + " on import", opening, replay(new, ["--load", source], "", migrated))
     # Continuing straight from the old format and upgrading first must agree.
     compare(

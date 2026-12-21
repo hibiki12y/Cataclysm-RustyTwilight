@@ -2409,6 +2409,38 @@ def companions(dest):
         submap(world, terrain=terrain)
 
 
+def turrets(dest):
+    """Keep the shooter, target and survivor close enough to see each other."""
+    for name, offset, target in (
+        ("turret_friend", 1, 3),
+        ("turret_hostile", 2, None),
+        ("turret_screen", 1, -2),
+    ):
+        world = dest / name
+        friendly = target is not None
+        actors = [
+            dict(
+                typeid="mon_turret_light",
+                pos_abs=(2405 + offset, 2405, 0),
+                friendly=-1 if friendly else 0,
+                hp=30,
+                ammo={"9mmfmj": 90 if friendly else 1},
+                special_attacks={"gun": dict(enabled=True, cooldown=0)},
+            )
+        ]
+        if friendly:
+            actors.append(
+                dict(
+                    typeid="mon_zombie_hulk",
+                    pos_abs=(2405 + target, 2405, 0),
+                    hp=480,
+                    effects={"stunned": effect("stunned", 60)},
+                )
+            )
+        character(world / "test.sav", (2405, 2405, 0), actors, turn=43200, worn=[])
+        submap(world, terrain=[["t_grass", 144]])
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2595,6 +2627,7 @@ def main():
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
         companions(dest)
+        turrets(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)

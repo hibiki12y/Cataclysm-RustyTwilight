@@ -755,6 +755,34 @@ def companion_actions(press, tr, save, before, *, name):
     press(".", tr("배터리를 발밑에 놓았습니다.", "Battery placed at your feet."))
 
 
+def turret_fire(press, tr, save, before, *, name):
+    """Only an enemy draws the warning. Moving out of a friendly line permits a burst."""
+    warning = tr("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover")
+    hostile = name == "turret_hostile"
+    if name == "turret_screen":
+        for _ in range(3):
+            if warning in press("."):
+                raise RuntimeError("friendly gun aimed through the survivor")
+        save()
+        press("8")
+    else:
+        if (warning in press(".")) != hostile:
+            raise RuntimeError(f"{name} displayed the wrong targeting warning")
+        save()
+    if (warning in press(".")) != hostile:
+        raise RuntimeError(f"{name} lost the targeting warning before firing")
+    if warning in press("."):
+        raise RuntimeError("the targeting warning survived the burst")
+    press(
+        "?",
+        tr("총기", "Gun"),
+        "ksub2000_turret_fake",
+        "9mmfmj",
+        tr("투사체 경로", "Shot path"),
+    )
+    press("?")
+
+
 def mounted_fight(press, tr, save, before, *, name):
     """Read the live dodge penalty and inspect the resulting melee roll."""
     panel = press("_")
@@ -2085,6 +2113,10 @@ def check(binary, data, directory, jobs):
         ("horse_acid", "..?"),
     ]:
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
+    demo["turrets"](rides)
+    for name in ("turret_friend", "turret_hostile", "turret_screen"):
+        keys = "...8.." if name == "turret_screen" else "..."
+        add(take(rides, name), "317", keys, partial(turret_fire, name=name))
     demo["mounted_combat"](rides)
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
         add(
