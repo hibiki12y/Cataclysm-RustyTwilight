@@ -89,15 +89,24 @@ impl World<'_> {
     ) -> Outcome {
         let mut next = self.clone();
         next.combat_state().rolls = rolls;
-        let result = next.fling(index, velocity, report);
+        let mut blasts = Default::default();
+        let result = next.fling(index, velocity, report, &mut blasts);
         if result != Outcome::Blocked {
             next.spend_mech_power(5);
+            blasts.resolve(&mut next);
             *self = next;
         }
         result
     }
 
-    fn fling(&mut self, mut index: usize, velocity: u32, mut report: AttackReport) -> Outcome {
+    fn fling(
+        &mut self,
+        mut index: usize,
+        velocity: u32,
+        mut report: AttackReport,
+        blasts: &mut crate::world::ranged::BlastQueue,
+    ) -> Outcome {
+        let slot = self.zombies[index].spawn_index;
         let origin = self.zombies[index].position;
         let Some(dir) = Direction::ALL
             .into_iter()
@@ -132,10 +141,10 @@ impl World<'_> {
                 let hit = impact_roll(&mut self.combat_state().rolls, force, 6);
                 self.fling_impact(index, p, hit, &mut report);
                 self.fling_impact(other, p, hit, &mut collision);
-                through = match self.damage_monster(other, &mut collision) {
+                through = match self.damage_monster(other, &mut collision, blasts) {
                     Outcome::Blocked => return Outcome::Blocked,
                     Outcome::Killed => {
-                        index -= usize::from(other < index);
+                        index = self.monster_index(slot).expect("moving target");
                         true
                     }
                     _ => false,
@@ -214,7 +223,7 @@ impl World<'_> {
             path,
             landing,
         });
-        let outcome = self.damage_monster(index, &mut report);
+        let outcome = self.damage_monster(index, &mut report, blasts);
         self.combat_state().record(report);
         for collision in secondary {
             self.combat_state().record(collision);

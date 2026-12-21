@@ -2,6 +2,7 @@
 //! All costs here are raw moves. World::apply converts them to elapsed time once.
 
 mod explosion;
+pub(super) use explosion::BlastQueue;
 pub(super) mod flight;
 mod pulse;
 

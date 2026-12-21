@@ -1,6 +1,6 @@
 //! An electronic pulse and blast pressure have independent radii. Resolve
 //! the transform once, after the active tool and all its parents exist.
-use super::{Catalog, DamageType, ExplosionStats, Item, ItemDefinition};
+use super::{Catalog, ExplosionStats, Item, ItemDefinition};
 use crate::fingerprint::Fingerprint;
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -29,15 +29,9 @@ impl PulseTool {
     /// The fuse and outer limit travel in the existing throw journal.
     /// Damage uses the original pressure radius, never the pulse radius.
     pub(crate) fn preview(self) -> ExplosionStats {
-        let stats = self.pressure.unwrap_or(ExplosionStats {
-            damage: 0,
-            radius: 0,
-            fuse: 0,
-            fragment_damage: 0,
-            fragment_range: 0,
-            fragment_type: DamageType::Bullet,
-            fragment_armor_percent: 100,
-        });
+        let stats = self
+            .pressure
+            .unwrap_or_else(|| ExplosionStats::pressure(0, 0));
         ExplosionStats {
             radius: stats
                 .radius

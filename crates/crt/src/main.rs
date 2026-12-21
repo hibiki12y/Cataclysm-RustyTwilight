@@ -3157,6 +3157,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     if blind > 0 {
                         actor["blind_moves"] = blind.into();
                     }
+                    if m.burning_until() > world.elapsed_moves() {
+                        actor["burning_moves"] = (m.burning_until() - world.elapsed_moves()).into();
+                    }
                     if m.sap_until() > world.elapsed_moves() {
                         actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();
                     }

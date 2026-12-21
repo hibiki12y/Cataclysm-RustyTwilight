@@ -679,7 +679,9 @@ impl<'a> World<'a> {
         Ok(success)
     }
 
-    pub(super) fn bash_with_force(&mut self, p: Point, force: u16) -> Result<bool> {
+    /// Resolve a data-defined transition before changing the map or rolling
+    /// any dice. Only pressure can collapse a structural wall to bare floor.
+    fn bash_result(&self, p: Point, collapse: bool) -> Result<(Cell<'a>, &'a crate::Bash)> {
         let mut cell = self.map.at(p).context("outside the map")?;
         let target = cell.furniture.unwrap_or(cell.terrain);
         let bash = target.site.bash.as_ref().context("nothing to bash")?;
@@ -695,17 +697,44 @@ impl<'a> World<'a> {
                 })
                 .transpose()?;
         } else {
-            let id = bash
-                .terrain
-                .as_deref()
-                .filter(|&id| id != "t_null")
-                .context("unsupported terrain collapse")?;
+            let id = match bash.terrain.as_deref() {
+                Some("t_null") if collapse && cell.terrain.flags.contains("WALL") => {
+                    "t_rock_floor_no_roof"
+                }
+                Some("t_null") | None => anyhow::bail!("unsupported terrain collapse"),
+                Some(id) => id,
+            };
             cell.terrain = self
                 .map
                 .catalog()
                 .terrain(id)
                 .context("unknown bash result")?;
         }
+        Ok((cell, bash))
+    }
+
+    /// Pressure tests only solid cover, once per wave. Apply the minimum
+    /// breaking force without spending the survivor's bashing rolls.
+    pub(super) fn breach_cover(&mut self, p: Point, pressure: u16) {
+        if !self
+            .map
+            .resident(p)
+            .is_some_and(|c| c.move_cost().is_none())
+        {
+            return;
+        }
+        let Ok((cell, bash)) = self.bash_result(p, true) else {
+            return;
+        };
+        if pressure >= bash.min {
+            let i = index(&self.map, p);
+            self.site_mut().crops.remove(&i);
+            self.edit_site(p, cell);
+        }
+    }
+
+    pub(super) fn bash_with_force(&mut self, p: Point, force: u16) -> Result<bool> {
+        let (cell, bash) = self.bash_result(p, false)?;
         let mut candidate = self.clone();
         let rolls = &mut candidate.settlement.as_mut().expect("settlement").rolls;
         let threshold = bash.min + rolls.below(1 + u64::from(bash.max - bash.min)) as u16;

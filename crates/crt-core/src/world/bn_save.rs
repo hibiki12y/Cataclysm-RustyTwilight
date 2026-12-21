@@ -130,6 +130,9 @@ pub struct BnSave {
     /// Exact chassis damage can be present before a map starts ticking.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     death_effects: bool,
+    /// Native ignition and ammunition independent of firearm support.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    death_blasts: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -1108,6 +1111,7 @@ impl BnSave {
             monster_guns: native_world,
             robot_pulses: native_world,
             death_effects: native_world,
+            death_blasts: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1148,6 +1152,10 @@ impl BnSave {
 
     pub fn includes_robot_pulses(&self) -> bool {
         self.robot_pulses
+    }
+
+    pub fn includes_death_blasts(&self) -> bool {
+        self.death_blasts
     }
 
     pub fn includes_death_effects(&self) -> bool {
@@ -1450,6 +1458,14 @@ impl BnSave {
         ensure!(
             !self.native_robot_items || self.native_robot_controls,
             "invalid BN robot item revision"
+        );
+        ensure!(
+            if self.death_blasts {
+                self.death_effects
+            } else {
+                self.native_monster_records().all(|m| m.burning.is_none())
+            },
+            "invalid BN death blast revision"
         );
         ensure!(
             !self.death_effects || self.robot_pulses,

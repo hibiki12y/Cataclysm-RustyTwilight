@@ -121,12 +121,14 @@ impl World<'_> {
                 });
             }
             let feedback = (self.last_target, self.damage_dealt);
-            let outcome = self.damage_monster(i, &mut log);
+            let mut blasts = Default::default();
+            let outcome = self.damage_monster(i, &mut log, &mut blasts);
             if seen && outcome != Outcome::Blocked {
                 self.combat_state().record(log);
             } else {
                 (self.last_target, self.damage_dealt) = feedback;
             }
+            blasts.resolve(self);
         } else {
             for (part, kind, amount) in hits {
                 if self.hp == 0 {

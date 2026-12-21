@@ -230,13 +230,13 @@ impl AttackReport {
     }
 
     /// Total after mitigation, before the display is capped at the target's HP.
-    fn impact_damage(&self) -> u32 {
+    pub(super) fn impact_damage(&self) -> u32 {
         self.damage
             .iter()
             .fold(0u32, |n, row| n.saturating_add(u32::from(row.dealt)))
     }
 
-    fn cap_damage(&mut self, mut hp: u16) -> u16 {
+    pub(super) fn cap_damage(&mut self, mut hp: u16) -> u16 {
         let before = hp;
         for unit in &mut self.damage {
             unit.dealt = unit.dealt.min(hp);

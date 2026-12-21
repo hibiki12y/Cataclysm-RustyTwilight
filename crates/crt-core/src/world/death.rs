@@ -1,10 +1,12 @@
 //! Resolve a single health change after armor. Keep the amount that
 //! reached the target separate from HP actually lost and kill credit.
+mod burning;
+mod bursts;
 mod clouds;
 mod salvage;
 #[cfg(test)]
 mod tests;
-use super::{Monster, Outcome, World};
+use super::{ranged::BlastQueue, Monster, Outcome, World};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum KillCredit {
@@ -37,11 +39,23 @@ impl World<'_> {
 
     /// A player strike also updates the attack display and script hooks.
     pub(super) fn finish_strike(&mut self, index: usize, damage: u32) -> Outcome {
+        let mut blasts = BlastQueue::default();
+        let outcome = self.strike_in(index, damage, &mut blasts);
+        blasts.resolve(self);
+        outcome
+    }
+
+    pub(super) fn strike_in(
+        &mut self,
+        index: usize,
+        damage: u32,
+        blasts: &mut BlastQueue,
+    ) -> Outcome {
         let target = self.zombies[index].kind;
         let lost = damage.min(u32::from(self.zombies[index].hp)) as u16;
         #[cfg(feature = "lua")]
         let maximum = self.zombies[index].stats.hp;
-        let outcome = self.apply_monster_hit(index, damage, KillCredit::Survivor);
+        let outcome = self.hit_in(index, damage, KillCredit::Survivor, blasts);
         if outcome == Outcome::Blocked {
             return outcome;
         }
@@ -74,11 +88,26 @@ impl World<'_> {
         damage: u32,
         credit: KillCredit,
     ) -> Outcome {
+        let mut blasts = BlastQueue::default();
+        let outcome = self.hit_in(index, damage, credit, &mut blasts);
+        blasts.resolve(self);
+        outcome
+    }
+
+    /// Keep follow-up waves local to this attack. A whole area can finish
+    /// recording its direct hits before any of the secondary ones start.
+    pub(super) fn hit_in(
+        &mut self,
+        index: usize,
+        damage: u32,
+        credit: KillCredit,
+        blasts: &mut BlastQueue,
+    ) -> Outcome {
         let hp = self.zombies[index].hp;
         if damage < u32::from(hp) {
             self.zombies[index].hp -= damage as u16;
             Outcome::Hit
-        } else if self.remove_slain_monster(index, credit, damage - u32::from(hp)) {
+        } else if self.remove_slain_monster(index, credit, damage - u32::from(hp), blasts) {
             Outcome::Killed
         } else {
             Outcome::Blocked
@@ -87,10 +116,16 @@ impl World<'_> {
 
     /// Scripted deaths have no excess impact.
     pub(super) fn kill_monster(&mut self, index: usize) -> bool {
-        self.remove_slain_monster(index, KillCredit::Survivor, 0)
+        self.hurt_monster(index, self.zombies[index].hp) == Outcome::Killed
     }
 
-    fn remove_slain_monster(&mut self, index: usize, credit: KillCredit, excess: u32) -> bool {
+    fn remove_slain_monster(
+        &mut self,
+        index: usize,
+        credit: KillCredit,
+        excess: u32,
+        blasts: &mut BlastQueue,
+    ) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
         let actor = &self.zombies[index];
@@ -132,7 +167,8 @@ impl World<'_> {
             self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
         }
         let player_kill = credit == KillCredit::Survivor;
-        self.leave_corpse(index, player_kill);
+        let burst = self.death_burst(&self.zombies[index]);
+        self.record_death(index, player_kill, burst.consumes_body());
         let slain = self.zombies.remove(index);
         if self.ridden_slot() == Some(slain.spawn_index) {
             self.release_mount();
@@ -151,6 +187,7 @@ impl World<'_> {
             self.kills += 1;
         }
         self.release_death_fields(&slain);
+        self.release_burst(&slain, burst, blasts);
         self.place_offspring(offspring);
         true
     }

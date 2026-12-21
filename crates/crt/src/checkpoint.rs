@@ -223,6 +223,7 @@ enum Revision {
     RobotPulses,
     DeathEffects,
     DeathSpawns,
+    DeathBlasts,
 }
 
 impl Revision {
@@ -424,6 +425,7 @@ impl Revision {
             "0.203.0" => Self::RobotPulses,
             "0.204.0" => Self::DeathEffects,
             "0.205.0" => Self::DeathSpawns,
+            "0.206.0" => Self::DeathBlasts,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -984,6 +986,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::RobotPulses => Revision::RobotPulses,
             CampaignRules::DeathEffects => Revision::DeathEffects,
             CampaignRules::DeathSpawns => Revision::DeathSpawns,
+            CampaignRules::DeathBlasts => Revision::DeathBlasts,
         };
         ensure!(
             introduced <= revision,

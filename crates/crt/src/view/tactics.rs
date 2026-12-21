@@ -397,6 +397,7 @@ impl View {
                                 details.push(tr("무장 해제", "Disarmed").into());
                             }
                             for (name, until) in [
+                                (tr("불붙음", "On fire"), m.burning_until()),
                                 (tr("기절", "Stunned"), m.stunned_until()),
                                 (tr("넘어짐", "Down"), m.down_until()),
                                 (tr("수액에 덮임", "Sap-coated"), m.sap_until()),

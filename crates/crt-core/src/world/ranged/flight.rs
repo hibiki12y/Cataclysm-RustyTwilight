@@ -234,6 +234,7 @@ impl World<'_> {
             dodge_roll: contact.error,
             damage: Vec::new(),
         };
+        let mut blasts = Default::default();
         if contact.result == HitResult::Hit {
             self.monster_hit_units(
                 index,
@@ -244,13 +245,14 @@ impl World<'_> {
                     shot: stats,
                 },
             );
-            if self.damage_monster(index, &mut report) == Outcome::Blocked {
+            if self.damage_monster(index, &mut report, &mut blasts) == Outcome::Blocked {
                 for row in &mut report.damage {
                     row.dealt = 0;
                 }
             }
         }
         self.combat_state().record(report);
+        blasts.resolve(self);
     }
 
     pub(super) fn fire(&mut self, target: Point) -> Result<(Outcome, u32), Outcome> {

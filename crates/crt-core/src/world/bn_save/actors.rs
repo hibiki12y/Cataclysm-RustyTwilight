@@ -80,6 +80,7 @@ fn read_effects(
                                 | "fungus"
                                 | "badpoison"
                                 | "sap"
+                                | "onfire"
                                 | "corroding"
                                 | "foodpoison"
                                 | "tapeworm"

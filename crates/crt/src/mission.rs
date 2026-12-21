@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_death_blasts()
+                            == (self.campaign_rules >= CampaignRules::DeathBlasts)
                         && save.includes_death_effects()
                             == (self.campaign_rules >= CampaignRules::DeathEffects)
                         && save.includes_robot_pulses()
@@ -681,6 +683,9 @@ impl Start<'_> {
                 }
                 if self.campaign_rules >= CampaignRules::DeathSpawns {
                     game.world.enable_death_spawns()?;
+                }
+                if self.campaign_rules >= CampaignRules::DeathBlasts {
+                    game.world.enable_death_blasts()?;
                 }
                 if self.campaign_rules >= CampaignRules::FungalInfection {
                     game.world.enable_fungal_monsters()?;

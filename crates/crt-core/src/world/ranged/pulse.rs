@@ -166,11 +166,13 @@ impl World<'_> {
             blocked: 0,
             dealt: damage,
         });
-        let outcome = self.damage_monster(index, &mut report);
+        let mut blasts = Default::default();
+        let outcome = self.damage_monster(index, &mut report, &mut blasts);
         if outcome == Outcome::Blocked {
             return false;
         }
         self.combat_state().record(report);
+        blasts.resolve(self);
         if outcome == Outcome::Killed {
             return true;
         }

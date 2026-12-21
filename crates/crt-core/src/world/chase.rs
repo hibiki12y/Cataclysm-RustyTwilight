@@ -97,6 +97,9 @@ impl World<'_> {
                 if self.combat_enabled() {
                     self.advance_monster_bleeding(now / SCALE);
                 }
+                if self.death_blasts_enabled() {
+                    self.advance_burning();
+                }
                 // The game checks the riding animal once per calendar
                 // turn before allowing nearby creatures to act.
                 self.check_mount_spook(now);

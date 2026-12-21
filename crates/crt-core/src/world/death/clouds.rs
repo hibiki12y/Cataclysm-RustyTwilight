@@ -16,15 +16,19 @@ impl World<'_> {
             return;
         };
         for release in def.death_fields() {
-            let kind = release.kind;
-            let mut rolls = self.field_rolls(
-                self.elapsed_moves,
-                kind,
-                actor.spawn_index as u64 ^ 0x6465_6174_6800_0000,
-            );
-            let cells = self.release_cells(actor.position, release, &mut rolls);
-            self.place_field_area(kind, cells);
+            self.release_field(actor, release);
         }
+    }
+
+    pub(super) fn release_field(&mut self, actor: &Monster<'_>, release: FieldRelease) {
+        let kind = release.kind;
+        let mut rolls = self.field_rolls(
+            self.elapsed_moves,
+            kind,
+            actor.spawn_index as u64 ^ 0x6465_6174_6800_0000,
+        );
+        let cells = self.release_cells(actor.position, release, &mut rolls);
+        self.place_field_area(kind, cells);
     }
 
     fn release_cells(

@@ -273,6 +273,19 @@ pub struct ExplosionStats {
 }
 
 impl ExplosionStats {
+    /// Immediate pressure with no projectiles or fuse.
+    pub(crate) fn pressure(damage: u16, radius: u16) -> Self {
+        Self {
+            damage,
+            radius,
+            fuse: 0,
+            fragment_damage: 0,
+            fragment_range: 0,
+            fragment_type: DamageType::Bullet,
+            fragment_armor_percent: 100,
+        }
+    }
+
     pub fn fragment_after_armor(&self, armor: u32) -> u16 {
         let blocked = (u64::from(armor) * u64::from(self.fragment_armor_percent)).div_ceil(100);
         u64::from(self.fragment_damage).saturating_sub(blocked) as u16

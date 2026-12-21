@@ -164,6 +164,7 @@ impl World<'_> {
             let mut check = m.clone();
             check.timers = timers.clone();
             self.validate_pet_orders(&check)?;
+            self.validate_burning(&check, trip.caught_at)?;
             // The cage stores timers only. A positive balance from before
             // capture cannot coexist with a later unpaid step.
             check.credit = 0;

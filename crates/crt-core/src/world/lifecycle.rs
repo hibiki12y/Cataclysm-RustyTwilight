@@ -17,7 +17,7 @@ mod restore;
 mod spores;
 
 use super::{Monster, World, MOVES_PER_TURN};
-use crate::{Map, MonsterDefinition, Point, ZombieKind};
+use crate::{catalog::CorpseRules, Map, MonsterDefinition, Point, ZombieKind};
 use anyhow::{ensure, Context, Result};
 pub use harvest::ButcheryReport;
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,12 @@ pub(super) struct Lifecycle {
         skip_serializing_if = "Option::is_none"
     )]
     offspring_rules: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    blast_rules: Option<u64>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -137,6 +143,20 @@ pub(super) struct Lifecycle {
     pursuits: BTreeMap<String, migration::Pursuit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hordes: Option<migration::Hordes>,
+}
+
+impl Lifecycle {
+    fn corpse_rules(&self) -> CorpseRules {
+        if self.blast_rules.is_some() {
+            CorpseRules::Blasts
+        } else if self.offspring_rules.is_some() {
+            CorpseRules::Offspring
+        } else if self.death_rules.is_some() {
+            CorpseRules::Effects
+        } else {
+            CorpseRules::Original
+        }
+    }
 }
 
 fn distance(a: Point, b: Point) -> u16 {
@@ -156,6 +176,7 @@ impl<'a> Monster<'a> {
         }
         let disarmed = self.disarmed();
         let friendly_until = self.timers.friendly_until;
+        let burning_until = self.timers.burning_until;
         let care = self.timers.care;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
@@ -173,6 +194,9 @@ impl<'a> Monster<'a> {
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
         self.timers.friendly_until = friendly_until;
+        if def.flammable() {
+            self.timers.burning_until = burning_until;
+        }
         self.timers.care = care;
         self.timers.leash = leash;
         self.timers.nickname = nickname;
@@ -319,6 +343,7 @@ impl World<'_> {
             decay_rules: None,
             death_rules: None,
             offspring_rules: None,
+            blast_rules: None,
             fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
@@ -339,6 +364,41 @@ impl World<'_> {
         life.death_rules = Some(self.map.catalog().death_hash()?);
         self.items.exact_wrecks = true;
         Ok(())
+    }
+
+    /// Enable on-death pressure, ignition and burning on a new campaign.
+    pub fn enable_death_blasts(&mut self) -> Result<()> {
+        let life = self.lifecycle.as_mut().context("missing lifecycle")?;
+        ensure!(
+            self.elapsed_moves == 0
+                && self.hp > 0
+                && life.offspring_rules.is_some()
+                && life.blast_rules.is_none(),
+            "death blasts require a new world with death spawns"
+        );
+        life.blast_rules = Some(self.map.catalog().death_blast_hash()?);
+        Ok(())
+    }
+
+    /// A creature event must not shift melee, shooting or drop rolls, or
+    /// depend on the order in which other targets were processed.
+    pub(super) fn lifecycle_rolls(
+        &self,
+        slot: usize,
+        at: u64,
+        event: &[u8],
+    ) -> crate::random::Random {
+        let mut key = crate::fingerprint::Fingerprint::new();
+        let seed = self.lifecycle.as_ref().expect("lifecycle enabled").seed;
+        key.record(&(seed, self.active_zone(), slot, at, event))
+            .expect("event identity");
+        crate::random::Random(key.finish())
+    }
+
+    pub fn death_blasts_enabled(&self) -> bool {
+        self.lifecycle
+            .as_ref()
+            .is_some_and(|s| s.blast_rules.is_some())
     }
 
     pub fn death_effects_enabled(&self) -> bool {
@@ -406,7 +466,7 @@ impl World<'_> {
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
-    pub(super) fn leave_corpse(&mut self, index: usize, player_kill: bool) {
+    pub(super) fn record_death(&mut self, index: usize, player_kill: bool, consumed: bool) {
         let Some(s) = &mut self.lifecycle else {
             return;
         };
@@ -414,6 +474,7 @@ impl World<'_> {
         let actor = &self.zombies[index];
         let slot = actor.spawn_index;
         let name = actor.kind.id();
+        let rules = s.corpse_rules();
         let now = self.elapsed_moves;
         let life = s
             .zones
@@ -425,9 +486,7 @@ impl World<'_> {
         life.dead = true;
         life.non_player_deaths += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
-        if def
-            .is_some_and(|d| !d.leaves_corpse(s.death_rules.is_some(), s.offspring_rules.is_some()))
-        {
+        if consumed || def.is_some_and(|d| !d.can_leave_corpse(rules)) {
             return;
         }
         let revive_at = def

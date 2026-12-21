@@ -669,6 +669,7 @@ impl<'a> World<'a> {
             });
         }
         let mut extra = Vec::new();
+        let mut blasts = Default::default();
         let primary = cost.is_some();
         let outcome = if report.result == HitResult::Hit {
             let crit = critical(
@@ -722,7 +723,7 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report)
+            self.damage_monster(index, &mut report, &mut blasts)
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -788,7 +789,8 @@ impl<'a> World<'a> {
             let state = self.combat_state();
             state.rolls = rolls;
             state.record(report);
-            if !extra.is_empty() {
+            blasts.resolve(self);
+            if !extra.is_empty() && self.hp > 0 {
                 self.additional_strikes(&extra);
             }
         }
@@ -800,10 +802,15 @@ impl<'a> World<'a> {
         &mut self,
         index: usize,
         report: &mut AttackReport,
+        blasts: &mut crate::world::ranged::BlastQueue,
     ) -> Outcome {
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
-        self.damage_monster_rows(index, damage, &report.damage)
+        let result = self.strike_in(index, damage, blasts);
+        if result == Outcome::Hit {
+            self.bleed_from_hit(index, &report.damage);
+        }
+        result
     }
 
     pub(in crate::world) fn damage_monster_rows(
@@ -812,10 +819,12 @@ impl<'a> World<'a> {
         damage: u32,
         rows: &[DamageReport],
     ) -> Outcome {
-        let result = self.finish_strike(index, damage);
+        let mut blasts = Default::default();
+        let result = self.strike_in(index, damage, &mut blasts);
         if result == Outcome::Hit {
             self.bleed_from_hit(index, rows);
         }
+        blasts.resolve(self);
         result
     }
 

@@ -289,7 +289,9 @@ impl View {
                 let result = self.language.hit_result(&attack.result);
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
-                let attacker = if attack.source == AttackSource::Blast {
+                let attacker = if attack.source == AttackSource::Blast
+                    && attack.attacker == Combatant::Player
+                {
                     tr("폭발", "Blast")
                 } else if attack.source == AttackSource::Trap {
                     tr("함정", "Trap")

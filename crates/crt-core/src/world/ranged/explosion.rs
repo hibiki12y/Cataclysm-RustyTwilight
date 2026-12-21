@@ -2,10 +2,67 @@
 //! fragments use separate ranges, damage channels and armor multipliers.
 
 use super::{ActiveExplosive, RangedReport};
+use crate::{random::Random, world::death::KillCredit};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
 };
+use std::collections::VecDeque;
+
+/// A queue belongs to one attack or hazard. Only a committed death can
+/// append a wave, and that actor is gone before the wave can hit anyone.
+#[derive(Default)]
+pub(in crate::world) struct BlastQueue(VecDeque<Blast>);
+
+struct Blast {
+    center: Point,
+    stats: ExplosionStats,
+    source: Source,
+}
+
+enum Source {
+    Survivor,
+    Monster { id: String, rolls: Random },
+}
+
+impl Source {
+    fn report(&self, defender: Combatant) -> AttackReport {
+        let mut report = blast_report(defender);
+        if let Self::Monster { id, .. } = self {
+            report.attacker = Combatant::Monster(id.clone());
+        }
+        report
+    }
+}
+
+impl BlastQueue {
+    pub(in crate::world) fn push(
+        &mut self,
+        id: &str,
+        center: Point,
+        stats: ExplosionStats,
+        rolls: Random,
+    ) {
+        self.0.push_back(Blast {
+            center,
+            stats,
+            source: Source::Monster {
+                id: id.to_owned(),
+                rolls,
+            },
+        });
+    }
+
+    pub(in crate::world) fn resolve(self, world: &mut World<'_>) {
+        self.resolve_at(world, Some(world.player), world.elapsed_moves);
+    }
+
+    fn resolve_at(mut self, world: &mut World<'_>, rider: Option<Point>, now: u64) {
+        while let Some(wave) = self.0.pop_front() {
+            world.apply_blast(wave, now, rider, &mut self);
+        }
+    }
+}
 
 fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
     if stats.radius == 0 || distance > stats.radius {
@@ -155,8 +212,32 @@ impl World<'_> {
         now: u64,
         rider: Option<Point>,
     ) {
+        let mut queue = BlastQueue::default();
+        let blast = Blast {
+            center,
+            stats,
+            source: Source::Survivor,
+        };
+        self.apply_blast(blast, now, rider, &mut queue);
+        queue.resolve_at(self, rider, now);
+    }
+
+    fn apply_blast(
+        &mut self,
+        blast: Blast,
+        now: u64,
+        rider: Option<Point>,
+        queue: &mut BlastQueue,
+    ) {
+        let Blast {
+            center,
+            stats,
+            mut source,
+        } = blast;
         self.noise(center, 150, now);
-        if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
+        if let Source::Monster { rolls, .. } = &mut source {
+            self.pressure_front(center, stats, *rolls);
+        } else if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
             let _ = self.add_field(
                 center,
                 crate::FieldKind::Smoke,
@@ -174,7 +255,7 @@ impl World<'_> {
             };
             let defenses = self.monster_defenses(actor);
             let profile = defenses.as_deref();
-            let mut report = blast_report(Combatant::Monster(actor.kind.id().to_owned()));
+            let mut report = source.report(Combatant::Monster(actor.kind.id().to_owned()));
             let mut hit = |kind, raw: u16, fragment: bool| {
                 if raw == 0 {
                     return;
@@ -203,18 +284,35 @@ impl World<'_> {
                 false,
             );
             if !report.damage.is_empty() {
-                let outcome = self.damage_monster(index, &mut report);
-                if outcome != Outcome::Blocked {
+                let outcome = match source {
+                    Source::Survivor => self.damage_monster(index, &mut report, queue),
+                    Source::Monster { .. } => {
+                        let damage = report.impact_damage();
+                        report.cap_damage(actor.hp);
+                        self.hit_in(index, damage, KillCredit::Other, queue)
+                    }
+                };
+                if self.combat_enabled() && outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }
             }
         }
         if let Some(distance) = rider.and_then(|p| self.exposed(center, p, extent)) {
+            if !self.combat_enabled() {
+                // A simple world has a single health pool and no worn armor.
+                self.receive_damage(
+                    BodyPart::Torso,
+                    wave(stats, distance, 0),
+                    crate::InjuryKind::Bash,
+                );
+                return;
+            }
             // BN applies fragments before pressure and rolls the latter separately
             // for vital parts (50–100%) and limbs (75–125%).
             if distance <= stats.fragment_range && stats.fragment_damage > 0 {
                 for part in BodyPart::MAIN {
                     self.blast_part(
+                        &source,
                         part,
                         stats.fragment_type,
                         stats.fragment_damage,
@@ -230,9 +328,13 @@ impl World<'_> {
                     } else {
                         (base * 3 / 4, base * 5 / 4, 40)
                     };
-                    let damage =
-                        low + self.ranged_state().rolls.below(u64::from(high - low) + 1) as u32;
+                    let rolls = match &mut source {
+                        Source::Survivor => &mut self.ranged_state().rolls,
+                        Source::Monster { rolls, .. } => rolls,
+                    };
+                    let damage = low + rolls.below(u64::from(high - low) + 1) as u32;
                     self.blast_part(
+                        &source,
                         part,
                         DamageType::Bash,
                         damage.min(u32::from(u16::MAX)) as u16,
@@ -243,12 +345,54 @@ impl World<'_> {
         }
     }
 
-    fn blast_part(&mut self, part: BodyPart, kind: DamageType, amount: u16, armor: u16) {
+    /// A breach opens the line to the next ring before exposure is
+    /// evaluated. A wall that holds still shields actors directly behind it.
+    fn pressure_front(&mut self, center: Point, stats: ExplosionStats, mut pattern: Random) {
+        let mut squares: Vec<_> = self
+            .nearby_squares(center, stats.radius)
+            .filter_map(|p| {
+                let d = self.distance_to(center, p);
+                (d <= stats.radius).then_some((d, p.y, p.x))
+            })
+            .collect();
+        squares.sort_unstable();
+        let mut smoke = Vec::new();
+        // Vary the fringe without consuming any of the victim's damage rolls.
+        pattern.0 ^= 0x736d_6f6b_6500_0000;
+        for (d, y, x) in squares {
+            let p = Point { x, y };
+            if self.exposed(center, p, stats.radius).is_none() || self.vehicle_obstacle(p) {
+                continue;
+            }
+            if self.settlement_enabled() {
+                self.breach_cover(p, wave(stats, d, 0));
+            }
+            if self.environment.is_some()
+                && self
+                    .map
+                    .resident(p)
+                    .is_some_and(|c| c.move_cost().is_some())
+                && (d <= 1 || pattern.below(8) == 0)
+            {
+                smoke.push((p, 3));
+            }
+        }
+        self.place_field_area(crate::FieldKind::Smoke, smoke);
+    }
+
+    fn blast_part(
+        &mut self,
+        source: &Source,
+        part: BodyPart,
+        kind: DamageType,
+        amount: u16,
+        armor: u16,
+    ) {
         if amount == 0 {
             return;
         }
         self.resolve_incoming(
-            blast_report(Combatant::Player),
+            source.report(Combatant::Player),
             part,
             vec![DamageUnit {
                 kind,

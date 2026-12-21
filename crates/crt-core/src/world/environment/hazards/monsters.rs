@@ -9,6 +9,7 @@ struct Contact {
     damage: u16,
     moves: u16,
     haze: u16,
+    ignition: u16,
     fungicide: u16,
 }
 
@@ -99,9 +100,17 @@ impl World<'_> {
                     let (lo, hi) = [(2, 6), (6, 12), (10, 20)][usize::from(level - 1)];
                     let heat =
                         roll(&mut rng, lo, hi) as i16 + heat_modifier(def) - 15 * i16::from(fly);
-                    hit.damage += resist(DamageType::Heat, heat.max(0) as u16);
+                    let damage = resist(DamageType::Heat, heat.max(0) as u16);
+                    hit.damage += damage;
                     if !fly || n == 3 && rng.below(3) == 0 {
                         hit.moves += 20 * (n - 1);
+                        if n > 1
+                            && damage > 0
+                            && self.death_blasts_enabled()
+                            && def.is_some_and(MonsterDefinition::flammable)
+                        {
+                            hit.ignition = roll(&mut rng, damage / 2, damage * 2);
+                        }
                     }
                 }
                 FieldKind::Smoke if breathe => {
@@ -182,8 +191,16 @@ impl World<'_> {
                 contact.moves += roll(&mut rng, 10 * n, 30 * n);
                 contact.damage += roll(&mut rng, 4, 7 * n);
             }
-            if self.hurt_monster(i, contact.damage) == crate::Outcome::Hit && contact.moves > 0 {
-                penalties.insert(slot, contact.moves);
+            let previous = self.zombies[i].burning_until();
+            if contact.ignition > 0 {
+                self.ignite_monster(i, contact.ignition);
+            }
+            match self.hurt_monster(i, contact.damage) {
+                crate::Outcome::Blocked => self.zombies[i].timers.burning_until = previous,
+                crate::Outcome::Hit if contact.moves > 0 => {
+                    penalties.insert(slot, contact.moves);
+                }
+                _ => {}
             }
         }
         penalties

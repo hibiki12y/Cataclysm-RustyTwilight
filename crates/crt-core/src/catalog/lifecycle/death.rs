@@ -1,6 +1,6 @@
 //! Data that determines what remains on the ground after a death.
 use super::{Catalog, Fingerprint, MonsterDefinition, Result};
-use crate::{FieldKind, ItemDefinition};
+use crate::{DamageType, ExplosionStats, FieldKind, ItemDefinition};
 use std::collections::BTreeSet;
 
 /// A finite release of one field. Distances use tenths of an orthogonal
@@ -50,7 +50,55 @@ pub(crate) enum DeathSpawn {
     Blobs,
 }
 
+/// Campaigns retain the body policy in effect when they were started.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) enum CorpseRules {
+    Original,
+    Effects,
+    Offspring,
+    Blasts,
+}
+
+/// Pressure and ignition are separate phenomena. Only the latter checks
+/// the creature's burning status at the instant of death.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(crate) enum DeathBurst {
+    Pressure(ExplosionStats),
+    Gasoline,
+    Fireball,
+}
+
 impl MonsterDefinition {
+    pub(crate) fn death_burst(&self) -> Option<DeathBurst> {
+        let deaths = &self.life.death_functions;
+        if deaths.contains("EXPLODE") {
+            let (damage, radius) = match self.combat.size_penalty {
+                30 => (10, 2),
+                15 => (20, 2),
+                -10 => (40, 3),
+                -20 => (50, 3),
+                _ => (30, 3),
+            };
+            Some(DeathBurst::Pressure(ExplosionStats::pressure(
+                damage, radius,
+            )))
+        } else if deaths.contains("FOCUSEDBEAM") {
+            Some(DeathBurst::Pressure(ExplosionStats::pressure(20, 2)))
+        } else if deaths.contains("CONFLAGRATION") {
+            Some(DeathBurst::Gasoline)
+        } else if deaths.contains("FIREBALL") {
+            Some(DeathBurst::Fireball)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn flammable(&self) -> bool {
+        !self.combat.immune(DamageType::Heat)
+            && !self.flags.contains("FIREY")
+            && !self.combat.materials.contains("liquid")
+    }
+
     pub(crate) fn death_spawn(&self) -> Option<DeathSpawn> {
         self.life
             .death_functions
@@ -76,19 +124,30 @@ impl MonsterDefinition {
         deaths.contains("BROKEN") || deaths.contains("BROKEN_AMMO")
     }
 
-    /// Some definitions combine a field or a transformation with NORMAL.
-    /// Unimplemented special deaths keep the earlier corpse behavior.
-    pub(crate) fn leaves_corpse(&self, effects: bool, offspring: bool) -> bool {
+    /// This is eligibility. A successful fireball can still consume the
+    /// body. A separate NORMAL entry preserves a body beside the effect.
+    pub(crate) fn can_leave_corpse(&self, rules: CorpseRules) -> bool {
         let deaths = &self.life.death_functions;
-        !self.flags.contains("NO_CORPSE")
-            && (!effects
-                || deaths.contains("NORMAL")
-                || !self.leaves_wreck()
-                    && self.death_fields().next().is_none()
-                    && (!offspring || self.death_spawn().is_none())
-                    && !["MELT", "DISAPPEAR", "DISINTEGRATE", "FUNGUS"]
-                        .iter()
-                        .any(|id| deaths.contains(*id)))
+        if self.flags.contains("NO_CORPSE") {
+            return false;
+        }
+        if rules == CorpseRules::Original || deaths.contains("NORMAL") {
+            return true;
+        }
+        if rules >= CorpseRules::Blasts
+            && matches!(
+                self.death_burst(),
+                Some(DeathBurst::Pressure(_) | DeathBurst::Gasoline)
+            )
+        {
+            return false;
+        }
+        !self.leaves_wreck()
+            && self.death_fields().next().is_none()
+            && (rules < CorpseRules::Offspring || self.death_spawn().is_none())
+            && !["MELT", "DISAPPEAR", "DISINTEGRATE", "FUNGUS"]
+                .iter()
+                .any(|id| deaths.contains(*id))
     }
 }
 
@@ -129,6 +188,30 @@ impl Catalog {
                 && mag.capacity > 0)
                 .then_some((name, u32::from(mag.capacity)))
         })
+    }
+
+    /// Terrain transitions are bound by the settlement rules. Bind the
+    /// damage and fire inputs even on maps without ordinary ranged combat.
+    pub(crate) fn death_blast_hash(&self) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        for def in self.monster_definitions() {
+            let c = &def.combat;
+            hash.record(&(
+                &def.id,
+                def.death_burst(),
+                c.size_penalty,
+                c.resistance(DamageType::Bash),
+                c.immune(DamageType::Bash),
+                def.flammable(),
+                c.resistance(DamageType::Heat),
+                &c.materials,
+            ))?;
+        }
+        for kind in [FieldKind::Fire, FieldKind::Smoke] {
+            let rules = &self.climate.fields[&kind];
+            hash.record(&(kind, rules, rules.underwater_age, rules.gas_absorption))?;
+        }
+        Ok(hash.finish())
     }
 
     pub(crate) fn death_hash(&self) -> Result<u64> {

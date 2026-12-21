@@ -81,7 +81,7 @@ impl World<'_> {
             .zones
             .get_mut(&id)
             .expect("current population");
-        for (index, actor) in self.zombies.iter_mut().enumerate() {
+        for actor in &mut self.zombies {
             let Some(native) = actor.native.as_ref() else {
                 continue;
             };
@@ -118,7 +118,7 @@ impl World<'_> {
             }
             let before = std::mem::replace(actor, next);
             if actor.hp == 0 {
-                lost.push((index, before));
+                lost.push(before);
             } else if at > 0 {
                 population
                     .changed
@@ -128,10 +128,18 @@ impl World<'_> {
                     .push(at);
             }
         }
-        for (index, before) in lost.into_iter().rev() {
+        let mut blasts = Default::default();
+        for before in lost.into_iter().rev() {
             let slot = before.spawn_index;
+            let index = self.monster_index(slot).expect("pending evolution");
             let body = (at == 0).then(|| self.zombies[index].clone());
-            if !self.kill_monster(index) {
+            if self.hit_in(
+                index,
+                0,
+                crate::world::death::KillCredit::Survivor,
+                &mut blasts,
+            ) == crate::Outcome::Blocked
+            {
                 // An overflowing loot stack cancels the whole change.
                 self.zombies[index] = before;
             } else if let Some(body) = body {
@@ -150,6 +158,7 @@ impl World<'_> {
                     .push(at);
             }
         }
+        blasts.resolve(self);
     }
 }
 

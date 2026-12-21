@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::DeathBlasts {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("death_blasts")
+            .unwrap();
+    }
     if rules < CampaignRules::DeathEffects {
         source
             .as_object_mut()
@@ -205,7 +212,8 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
 #[test]
 fn robot_item_rules_must_match_the_import() {
     use crate::mission::CampaignRules::{
-        DeathEffects, MonsterGuns, NativeRobotControls, NativeRobotItems, RobotPulses,
+        DeathBlasts, DeathEffects, DeathSpawns, MonsterGuns, NativeRobotControls, NativeRobotItems,
+        RobotPulses,
     };
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!("crt-robot-rules-{}", std::process::id()));
@@ -223,7 +231,12 @@ fn robot_item_rules_must_match_the_import() {
     assert!(load().includes_monster_guns());
     assert!(load().includes_robot_pulses());
     assert!(load().includes_death_effects());
+    assert!(load().includes_death_blasts());
     for (save_rules, rules) in [
+        (DeathBlasts, DeathBlasts),
+        (DeathBlasts, DeathSpawns),
+        (DeathSpawns, DeathBlasts),
+        (DeathSpawns, DeathSpawns),
         (DeathEffects, DeathEffects),
         (DeathEffects, RobotPulses),
         (RobotPulses, DeathEffects),

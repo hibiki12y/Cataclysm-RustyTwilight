@@ -188,7 +188,11 @@ impl World<'_> {
             && self.npc_at(p).is_none()
             && !self.zombies.iter().any(|z| z.position == p)
     }
-    pub(super) fn nearby_squares(&self, center: Point, radius: u16) -> impl Iterator<Item = Point> {
+    pub(in crate::world) fn nearby_squares(
+        &self,
+        center: Point,
+        radius: u16,
+    ) -> impl Iterator<Item = Point> {
         let end_x = center.x.saturating_add(radius).min(self.map.width() - 1);
         let end_y = center.y.saturating_add(radius).min(self.map.height() - 1);
         (center.y.saturating_sub(radius)..=end_y).flat_map(move |y| {

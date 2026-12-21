@@ -569,6 +569,7 @@ fn a_loose_bn_robot_item_imports_its_state() {
     for (save, accepted) in [(&s, false), (&plain, true)] {
         let mut old = serde_json::to_value(save).unwrap();
         for key in [
+            "death_blasts",
             "death_effects",
             "robot_pulses",
             "monster_guns",

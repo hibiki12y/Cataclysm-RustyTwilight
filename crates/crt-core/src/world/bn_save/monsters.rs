@@ -256,6 +256,13 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
     bleed_seconds: u32,
+    /// Remaining seconds of whole-body fire on the original actor.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) burning: Option<u8>,
     stunned: u8,
     downed: u8,
     #[serde(default, skip_serializing_if = "untrained")]
@@ -463,7 +470,9 @@ impl RawMonster {
             temporary_friendship: (friendly > 0).then_some(friendly as u32),
             guns: BTreeMap::new(),
             robot_ammo: if inventory.native_world
-                && (def.revert_to_itype.is_some() || !guns.is_empty())
+                && (def.revert_to_itype.is_some()
+                    || !guns.is_empty()
+                    || def.flags.contains("DROPS_AMMO"))
                 && !def.flags.contains("INTERIOR_AMMO")
             {
                 robot_ammo(&self.ammo, def, inventory)?
@@ -473,6 +482,7 @@ impl RawMonster {
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
+            burning: None,
             stunned: 0,
             downed: 0,
             sap: 0,
@@ -612,6 +622,18 @@ impl RawMonster {
                     ensure!(state.bleeding == 0, "duplicate BN monster bleeding");
                     state.bleeding = intensity;
                     state.bleed_seconds = seconds;
+                }
+                "onfire" if !permanent && inventory.native_world => {
+                    ensure!(
+                        bp == "num_bp"
+                            && (1..=3).contains(&intensity)
+                            && (1..=50).contains(&seconds)
+                            && state.burning.is_none(),
+                        "invalid BN monster fire"
+                    );
+                    if def.flammable() {
+                        state.burning = Some(seconds as u8);
+                    }
                 }
                 "sap" if !permanent => {
                     ensure!(
@@ -945,6 +967,7 @@ impl NativeMonster {
             self.robot_ammo.is_empty()
                 || !def.flags.contains("INTERIOR_AMMO")
                     && (def.revert_to_itype.is_some()
+                        || def.flags.contains("DROPS_AMMO")
                         || !data.monster_guns()?.for_kind(&def.id).is_empty())
                     && self.robot_ammo.iter().all(|(id, &count)| {
                         (1..=u32::from(u16::MAX)).contains(&count)
@@ -1175,6 +1198,13 @@ impl NativeMonster {
         for (&kind, &seconds) in &self.cooldowns {
             actor.timers.start_cooldown(kind, seconds);
         }
+        ensure!(
+            self.burning
+                .map_or(true, |t| (1..=50).contains(&t) && def.flammable()),
+            "invalid BN monster fire"
+        );
+        actor.timers.burning_until =
+            u64::from(self.burning.unwrap_or(0)) * u64::from(MOVES_PER_TURN);
         actor.timers.stunned_until = u64::from(self.stunned) * u64::from(MOVES_PER_TURN);
         actor.timers.down_until = u64::from(self.downed) * u64::from(MOVES_PER_TURN);
         actor.timers.sap_until = u64::from(self.sap) * u64::from(MOVES_PER_TURN);

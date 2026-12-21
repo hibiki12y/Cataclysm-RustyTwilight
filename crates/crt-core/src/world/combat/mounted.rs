@@ -102,7 +102,13 @@ impl World<'_> {
         self.monster_hit_units(index, &mut report, impact);
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
-        match self.apply_monster_hit(index, damage, crate::world::death::KillCredit::Other) {
+        let mut blasts = Default::default();
+        match self.hit_in(
+            index,
+            damage,
+            crate::world::death::KillCredit::Other,
+            &mut blasts,
+        ) {
             Outcome::Hit if impact.shot.is_some() => self.bleed_from_hit(index, &report.damage),
             Outcome::Blocked => {
                 // A full ground stack leaves both gear and health intact.
@@ -111,6 +117,7 @@ impl World<'_> {
             _ => {}
         }
         self.combat_state().record(report);
+        blasts.resolve(self);
     }
 
     pub(in crate::world) fn mech_melee_damage(&self) -> Option<u16> {
@@ -172,6 +179,7 @@ impl World<'_> {
         } else {
             self.roll_melee_dice(stats)
         };
+        let mut blasts = Default::default();
         let result = if report.result != HitResult::Hit || smash && stationary {
             if smash && stationary {
                 report.result = HitResult::Miss;
@@ -209,7 +217,7 @@ impl World<'_> {
                 let units = creature_damage(Some(def), bash, disarmed);
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
-            self.damage_monster(index, &mut report)
+            self.damage_monster(index, &mut report, &mut blasts)
         };
         if result == Outcome::Blocked {
             self.combat = before;
@@ -237,6 +245,7 @@ impl World<'_> {
         self.spend_mech_power(if smash { 5 } else { 2 });
         self.combat_state().rolls = rolls;
         self.combat_state().record(report);
+        blasts.resolve(self);
         result
     }
 }

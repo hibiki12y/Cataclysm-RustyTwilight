@@ -34,6 +34,8 @@ pub(super) struct Timers {
     holding_until: u64,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) sap_until: u64,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) burning_until: u64,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lua: Option<Box<crate::mods::AiState>>,
@@ -215,6 +217,7 @@ impl Timers {
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.sap_until <= now
+            && self.burning_until <= now
             && self.down_until <= now
             && self.ready.values().all(|deadline| *deadline <= now)
     }

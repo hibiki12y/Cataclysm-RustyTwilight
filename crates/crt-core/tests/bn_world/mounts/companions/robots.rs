@@ -294,6 +294,7 @@ fn pet_duration_imports_only_with_the_robot_revision() {
         assert_eq!(source.to_string().contains("pet_duration"), seconds != 1);
         let mut old = source.clone();
         for key in [
+            "death_blasts",
             "death_effects",
             "robot_pulses",
             "monster_guns",
@@ -661,6 +662,7 @@ fn old_revisions_reject_paid_fields_and_payments() {
         }
         let mut old: Value = serde_json::from_str(&source).unwrap();
         for key in [
+            "death_blasts",
             "death_effects",
             "robot_pulses",
             "monster_guns",
@@ -1164,6 +1166,7 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         assert_eq!(source.contains("robot_ammo"), field, "{kind}");
         let mut old: Value = serde_json::from_str(&source).unwrap();
         for key in [
+            "death_blasts",
             "death_effects",
             "robot_pulses",
             "monster_guns",
@@ -1233,6 +1236,7 @@ fn robot_items_without_robot_controls_are_refused() {
     );
     let mut old = source;
     for key in [
+        "death_blasts",
         "death_effects",
         "robot_pulses",
         "monster_guns",
