@@ -17,8 +17,10 @@ const nn = String(a.wave).padStart(2, '0')
 const TOOL = `python3 ${a.repo}/outputs/crt-port/plan.py`
 const INT = `${a.root}/integration`
 const BRANCH = `crt-port/wave-${nn}`
-const target = dir => `CARGO_TARGET_DIR=${dir}-target CARGO_BUILD_JOBS=${a.jobs} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=0 RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
+// Incremental builds halve the time of a rebuild after an edit. The last check of a wave builds without them.
+const target = (dir, incremental = 1) => `CARGO_TARGET_DIR=${dir}-${incremental ? 'target' : 'verify'} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=${incremental} RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
 const TESTS = `python3 ${a.repo}/outputs/crt-port/run-tests.py`
+const JOBS = `python3 ${a.repo}/outputs/crt-port/jobs.py`
 
 const COMMON = `You work on CRT, the idiomatic Rust rewrite of Cataclysm: Bright Nights (BN; C++ in src/, data in data/json; Rust in crates/). This is wave ${nn} of a parallel port. Several agents work at the same time, each in its own checkout.
 Read crates/AGENTS.md of your checkout before you change Rust code, and docs/ or the root AGENTS.md rules for C++.
@@ -29,8 +31,10 @@ Rules for everyone:
 - No git log -S or -G: this partial clone would download history.
 - Prefix every cargo command with the environment given in your task. Use ${TESTS} [cargo test selection] instead of plain cargo test: it runs every selected test in parallel processes (the whole workspace takes about 6 minutes to build and 2 to run). Run only the tests that your change can affect, unless your task says otherwise.
 - cargo fmt and clippy live in ${a.root}/tools, not in the system: ${a.root}/tools/root/usr/bin (1.75, matches the installed rustc) and ${a.root}/tools/stable/bin (the stable toolchain that CI uses). Put one of them first in PATH for these commands only. Use CARGO_TARGET_DIR=<checkout>-clippy for clippy. Final checks of a package are cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings with 1.75. Do not install anything.
-- Never change RUSTFLAGS between commands with the same target directory: that rebuilds everything.
-- In a lane, pass -j ${Math.max(4, Math.floor(a.jobs / 2))} to the test runner, because other lanes share this computer.
+- Never change RUSTFLAGS or CARGO_INCREMENTAL between commands with the same target directory: that rebuilds everything.
+- All lanes share this computer through one pool of jobs. ${TESTS} takes its share by itself: pass no -j. Start every other build, clippy run, cmake build and smoke script with ${JOBS} in front (env VAR=... ${JOBS} cargo clippy ...). It sets CARGO_BUILD_JOBS, CMAKE_BUILD_PARALLEL_LEVEL and CRT_JOBS to the share; give scripts with a --jobs option the value of CRT_JOBS (${JOBS} sh -c 'script --jobs $CRT_JOBS'). Never set a number of jobs yourself. It may wait up to 3 minutes for a share, so run a build of the whole workspace in the background and wait for it to end.
+- Run independent slow steps (tests, clippy, a second build with other features) at the same time, each with its own target directory. A rebuild after an edit in crt-core takes about 90 seconds whatever the number of jobs, so collect several edits before you build, and use cargo check -p for quick feedback.
+- Code in crates/crt follows ${a.repo}/outputs/crt-port/client-boundary.md: a web front end will use the same boundary later. Read it before you change the client.
 - Never weaken, skip or delete a test to make it pass. Report failures as they are, with the output.
 - Commit messages: Conventional Commits in English without a body, ending with the line "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>".
 - A campaign or save from an earlier release must replay unchanged. New rules apply only from this wave's gate (see world/rules.rs once wave 0 is merged).
@@ -54,7 +58,7 @@ Prepare the wave. Change nothing if a check fails; return ok=false with the reas
 2. ${TOOL} check prints ok. If the branch ${BRANCH} already exists, stop and report it.
 3. The commit to start from is the HEAD of ${a.branch}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${a.root}/lane-0 to ${a.root}/lane-${a.lanes - 1}. Stop if a worktree to reuse has uncommitted changes.
 4. ${a.wave === 0 ? 'Wave 0 builds the gate itself, so open none.' : `In ${INT}, open the gate of this wave as described in world/rules.rs, raise the workspace version by one minor release in Cargo.toml and Cargo.lock, and commit.`}
-5. Run in ${INT}: ${target(INT)} ${TESTS} -j 12. It must pass.
+5. Run in ${INT}: ${target(INT)} ${TESTS}. It must pass.
 Return the resulting commit of ${BRANCH} as base.`, { label: `prepare:${nn}`, phase: 'Prepare', schema: PREP })
 if (!prep || !prep.ok) return { wave: a.wave, stopped: 'prepare', reason: prep ? prep.reason : 'the prepare agent failed' }
 
@@ -130,7 +134,7 @@ for (const p of a.packages) {   // serial on purpose: every merge is tested agai
   const m = await agent(`${COMMON}
 Merge the accepted branch ${b.branch} of package ${p.id} into ${BRANCH} in ${INT} (git merge --no-ff). Cargo environment: ${target(INT)}
 Already merged in this wave: ${merged.map(x => x.id).join(', ') || 'none'}. Conflicts should occur only where packages added registration lines: keep both sides. For a real conflict of behaviour, or a failing test that a small adjustment does not solve, abort or undo your merge so that ${BRANCH} is exactly as before, and return merged=false with the reason.
-After merging, run cargo clippy and the tests affected by this package and by the packages already merged. Package report: ${JSON.stringify({ summary: b.summary, tests: b.tests, unplanned_files: b.unplanned_files })}`, { label: `merge:${p.id}`, phase: 'Integrate', schema: MERGE })
+After merging, run cargo clippy (also with the stable toolchain and --all-features when crates/crt changed) and the tests affected by this package and by the packages already merged. Package report: ${JSON.stringify({ summary: b.summary, tests: b.tests, unplanned_files: b.unplanned_files })}`, { label: `merge:${p.id}`, phase: 'Integrate', schema: MERGE })
   if (m && m.merged) merged.push({ id: p.id, commit: m.commit, conflicts: m.conflicts })
   else { rejected.push({ id: p.id, reason: m ? m.reason : 'the merging agent failed; check the state of the integration branch' }); if (!m) break }
 }
@@ -139,8 +143,8 @@ if (!merged.length) return { wave: a.wave, stopped: 'integrate', base, built, re
 phase('Verify')
 const ids = merged.map(m => m.id).join(', ')
 const checks = [
-  ['tests', `Run all Rust tests: ${target(INT)} ${TESTS} -j 12, then the doc tests. At the same time run cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
-  ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release CARGO_BUILD_JOBS=${a.jobs}, once for all of your steps. Run crates/scripts/native-save-smoke.py (with the BN tests built in ${INT}; build them there first if they are missing), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
+  ['tests', `Run all Rust tests from a build without incremental data: ${target(INT, 0)} ${TESTS}, then the doc tests. At the same time run ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua with CARGO_TARGET_DIR=${INT}-features, cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
+  ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release, once for all of your steps. Run crates/scripts/native-save-smoke.py (with the BN tests built in ${INT}; build them there first if they are missing), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
   ['client', `Build the client with CARGO_TARGET_DIR=${INT}-client. Use every new screen, command and message of ${ids} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Use a separate save directory.`],
   ['review', `Do not build or edit. Read the whole diff ${base}...${BRANCH} as one change. Look for interactions between packages that no single review could see: order of effects within a turn, two owners of one state, double damage or double time cost, mechanisms built twice, rules outside the wave gate, and fields that the restore check does not cover.`],
 ]
