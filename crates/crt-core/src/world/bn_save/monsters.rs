@@ -692,14 +692,16 @@ fn robot_ammo(
     let rows: BTreeMap<String, i64> = match raw {
         Value::Null => BTreeMap::new(),
         Value::Number(n) => {
-            let old = n.as_i64().context("invalid BN robot ammo")?;
-            let total: i64 = def.starting_ammo.values().map(|&n| i64::from(n)).sum();
+            let old = i128::from(n.as_i64().context("invalid BN robot ammo")?);
+            let total: i128 = def.starting_ammo.values().map(|&n| i128::from(n)).sum();
             if total == 0 {
                 BTreeMap::new()
             } else {
                 def.starting_ammo
                     .iter()
-                    .map(|(id, &n)| (id.clone(), old * i64::from(n) / (100 * total)))
+                    // Each share is at most one hundredth of the original
+                    // i64. Only the product can exceed that type.
+                    .map(|(id, &n)| (id.clone(), (old * i128::from(n) / (100 * total)) as i64))
                     .collect()
             }
         }

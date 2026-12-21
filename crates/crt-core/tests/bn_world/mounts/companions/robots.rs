@@ -1003,6 +1003,19 @@ fn legacy_and_unknown_robot_ammo_import_as_bn_reads_it() {
     }
 }
 
+/// Legacy values arrive as hundredths of a round. Multiplying before
+/// splitting among slots must not wrap a huge input into a valid load.
+#[test]
+fn legacy_robot_ammo_is_bounded_after_scaling() {
+    for n in [6_553_600_i64, i64::MAX] {
+        let err = native(deployed("mon_turret_light", json!(n))).unwrap_err();
+        assert!(format!("{err:#}").contains("invalid BN robot ammo"));
+    }
+    let s = native(deployed("mon_turret_light", json!(6_553_599))).unwrap();
+    let w = reloading(&s);
+    assert_eq!(turret_ammo(&w), [("9mmfmj".to_owned(), 65_535)]);
+}
+
 /// A carded mech has no bag, armor or leash. Its battery keeps its charge
 /// and drops on the survivor's square, and the frame becomes its item.
 #[test]
