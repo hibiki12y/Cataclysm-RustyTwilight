@@ -2995,6 +2995,9 @@ fn report(game: &Mission) -> serde_json::Value {
         if world.combat_enabled() {
             result["combat"] = true.into();
             result["combat_report"] = json!(world.combat_report());
+            if !world.flame_deaths().is_empty() {
+                result["flame_deaths"] = json!(world.flame_deaths());
+            }
             result["equipment"]["worn"] = world
                 .worn_armor_ids()
                 .map(serde_json::Value::from)
