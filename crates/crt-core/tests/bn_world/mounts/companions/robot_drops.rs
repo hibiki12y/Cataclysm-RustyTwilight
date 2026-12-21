@@ -567,29 +567,29 @@ fn a_partial_tool_unload_keeps_the_rest_and_takes_no_time() {
     assert!(error.contains("can't unload"), "{error}");
 }
 
-/// The shipped data with one more furniture, a plant pot of `volume`.
+/// The shipped data with the `extra` records, in a copy named `name`.
 /// Each copy is leaked, as a world borrows its catalog for good.
-fn shelf_catalog(volume: &str) -> &'static Catalog {
+fn extended_catalog(name: &str, extra: Value) -> &'static Catalog {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let root = tmp.join(format!(
-        "bn-robots-shelf-{}-{}",
-        std::process::id(),
-        volume.replace(' ', "")
-    ));
+    let root = tmp.join(format!("bn-robots-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     super::robot_items::link_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
         &root,
     );
-    let shelf = json!([{"type":"furniture","id":"f_test_shelf","copy-from":"f_indoor_plant",
-        "max_volume":volume}]);
-    fs::write(root.join("test_shelf.json"), shelf.to_string()).unwrap();
+    fs::write(root.join("test_extra.json"), extra.to_string()).unwrap();
     Box::leak(Box::new(Catalog::load(&root).unwrap()))
 }
 
-/// Build a world with the robot item rules from the turret save under
-/// `catalog`, and restore `snapshot` into it, if given.
-fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Result<Value> {
+/// The shipped data with one more furniture, a plant pot of `volume`.
+fn shelf_catalog(name: &str, volume: Value) -> &'static Catalog {
+    let shelf = json!([{"type":"furniture","id":"f_test_shelf","copy-from":"f_indoor_plant",
+        "max_volume":volume}]);
+    extended_catalog(&format!("shelf-{name}"), shelf)
+}
+
+/// Run `f` with `catalog` as the thread's data.
+fn with_catalog<R>(catalog: &'static Catalog, f: impl FnOnce() -> R) -> R {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -598,12 +598,20 @@ fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Re
     }
     CATALOG.with(|c| c.set(Some(catalog)));
     let _reset = Reset;
-    let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
-    let mut w = reloading(&s);
-    if let Some(snap) = snapshot {
-        w.restore_snapshot(&serde_json::from_value(snap.clone())?, |_| unreachable!())?;
-    }
-    Ok(state(&w))
+    f()
+}
+
+/// Build a world with the robot item rules from the turret save under
+/// `catalog`, and restore `snapshot` into it, if given.
+fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Result<Value> {
+    with_catalog(catalog, || {
+        let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+        let mut w = reloading(&s);
+        if let Some(snap) = snapshot {
+            w.restore_snapshot(&serde_json::from_value(snap.clone())?, |_| unreachable!())?;
+        }
+        Ok(state(&w))
+    })
 }
 
 /// The overflow reads furniture `max_volume`, which the legacy terrain
@@ -612,15 +620,15 @@ fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Re
 /// same catalog accepts it.
 #[test]
 fn the_robot_item_rules_bind_tile_volumes() {
-    let small = shelf_catalog("10 L");
-    let large = shelf_catalog("20 L");
+    let small = shelf_catalog("small", json!("10 L"));
+    let large = shelf_catalog("large", json!("20 L"));
     assert_eq!(
         small.furniture("f_test_shelf").unwrap().max_volume_ml,
-        10_000
+        Some(10_000)
     );
     assert_eq!(
         large.furniture("f_test_shelf").unwrap().max_volume_ml,
-        20_000
+        Some(20_000)
     );
     let snapshot = on_catalog(small, None).unwrap();
     on_catalog(small, Some(&snapshot)).unwrap();
@@ -629,4 +637,49 @@ fn the_robot_item_rules_bind_tile_volumes() {
         format!("{error:#}").contains("changed animal mount rules"),
         "{error:#}"
     );
+}
+
+/// BN reads furniture `max_volume` with volume_reader, which sums signed
+/// terms, so "1 L 500 ml", "2L -500ml" and the legacy 6 (250 ml units)
+/// are all 1500 ml. A value CRT cannot read, or a negative one, leaves the
+/// volume unknown instead of failing the catalog: a v0.200.0 campaign
+/// still starts, and only the robot item rules, which read the volume,
+/// refuse it. The readable catalog is the control.
+#[test]
+fn furniture_volumes_sum_their_terms_and_only_the_rules_refuse_a_bad_one() {
+    let catalogs: Vec<_> = [
+        ("sum", json!("1 L 500 ml"), Some(1500)),
+        ("signed", json!("2L -500ml"), Some(1500)),
+        ("legacy", json!(6), Some(1500)),
+        ("bad", json!("1.5 L"), None),
+        ("negative", json!("-1 L"), None),
+    ]
+    .into_iter()
+    .map(|(name, volume, ml)| {
+        let data = shelf_catalog(name, volume);
+        let shelf = data.furniture("f_test_shelf").unwrap();
+        assert_eq!(shelf.max_volume_ml, ml, "{name}");
+        data
+    })
+    .collect();
+    for (data, accepted) in [
+        (catalogs[0], true),
+        (catalogs[3], false),
+        (catalogs[4], false),
+    ] {
+        with_catalog(data, || {
+            let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+            let mut w = current(&s);
+            w.snapshot().unwrap();
+            let result = w.enable_native_robot_items();
+            assert_eq!(result.is_ok(), accepted);
+            assert_eq!(w.native_robot_items_enabled(), accepted);
+            if let Err(error) = result {
+                assert!(
+                    format!("{error:#}").contains("f_test_shelf: invalid max_volume"),
+                    "{error:#}"
+                );
+            }
+        });
+    }
 }

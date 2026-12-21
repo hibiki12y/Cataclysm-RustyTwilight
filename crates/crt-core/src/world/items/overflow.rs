@@ -278,7 +278,10 @@ impl World<'_> {
         {
             return false;
         }
-        let max = cell.furniture.unwrap_or(cell.terrain).max_volume_ml;
+        // The rules refuse a catalog with an unknown volume.
+        let Some(max) = cell.furniture.unwrap_or(cell.terrain).max_volume_ml else {
+            return false;
+        };
         let (stored, count) = self.square_load(at, ids);
         stored <= max && volume <= max - stored && count < MAX_ITEMS_IN_SQUARE
     }

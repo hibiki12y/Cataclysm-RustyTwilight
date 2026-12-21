@@ -196,8 +196,9 @@ pub struct Definition {
     pub diggable: bool,
     /// BN map_data_common_t::max_volume in ml, read by add_item_or_charges.
     /// Bound by the native robot item rules, outside the legacy checksum.
+    /// None for a value CRT cannot read; only those rules refuse it.
     #[serde(skip)]
-    pub max_volume_ml: u64,
+    pub max_volume_ml: Option<u64>,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -957,6 +958,46 @@ enum Layer {
 }
 
 /// Templates may omit fields that are required on a placeable tile.
+/// BN's volume_reader (units_serde.h): a legacy integer in 250 ml units,
+/// or a sum of signed whole terms in `ml` or `L`, such as "1 L 500 ml".
+/// Spaces may separate the terms, the numbers and the units.
+fn volume_sum_ml(value: &serde_json::Value) -> Option<i64> {
+    if let Some(units) = value.as_i64() {
+        return units.checked_mul(250);
+    }
+    let text = value.as_str()?;
+    let mut rest = text.trim_start_matches(' ');
+    if rest.is_empty() {
+        return None;
+    }
+    let mut total = 0i64;
+    while !rest.is_empty() {
+        let (sign, unsigned) = match rest.as_bytes()[0] {
+            b'-' => (-1, &rest[1..]),
+            b'+' => (1, &rest[1..]),
+            _ => (1, rest),
+        };
+        let digits = unsigned.len()
+            - unsigned
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .len();
+        let number: i64 = unsigned
+            .get(..digits)
+            .filter(|d| !d.is_empty())?
+            .parse()
+            .ok()?;
+        let unit = unsigned[digits..].trim_start_matches(' ');
+        let (scale, after) = if let Some(after) = unit.strip_prefix("ml") {
+            (1, after)
+        } else {
+            (1000, unit.strip_prefix('L')?)
+        };
+        total = total.checked_add(number.checked_mul(scale)?.checked_mul(sign)?)?;
+        rest = after.trim_start_matches(' ');
+    }
+    Some(total)
+}
+
 #[derive(Default, Clone)]
 struct Fields {
     name: Option<String>,
@@ -1041,12 +1082,15 @@ impl Fields {
                 && (self.flags.contains("WALL") || self.flags.contains("CONNECT_TO_WALL")))
             .then(|| "WALL".to_owned())
         });
-        // DEFAULT_MAX_VOLUME_IN_SQUARE is 1000 L.
+        // DEFAULT_MAX_VOLUME_IN_SQUARE is 1000 L. Terrain reads one term
+        // with assign, and furniture a sum of terms with volume_reader.
         let max_volume_ml = match &self.max_volume {
-            None => 1_000_000,
-            Some(value) => crate::catalog::weapon::volume_ml(value)
-                .and_then(|ml| u64::try_from(ml).ok())
-                .context("invalid max_volume")?,
+            None => Some(1_000_000),
+            Some(value) => match layer {
+                Layer::Terrain => crate::catalog::weapon::volume_ml(value),
+                Layer::Furniture => volume_sum_ml(value),
+            }
+            .and_then(|ml| u64::try_from(ml).ok()),
         };
         Ok(Definition {
             id: id.to_owned(),

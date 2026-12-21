@@ -202,7 +202,10 @@ impl World<'_> {
                 .into_iter()
                 .filter(|f| d.flags.contains(*f))
                 .collect();
-            hash.record(&(layer, &d.id, d.cost, d.max_volume_ml, flags, &d.trap))?;
+            let max_volume_ml = d
+                .max_volume_ml
+                .with_context(|| format!("{}: invalid max_volume", d.id))?;
+            hash.record(&(layer, &d.id, d.cost, max_volume_ml, flags, &d.trap))?;
         }
         for t in data.traps() {
             hash.record(&("trap", &t.id, t.benign))?;
