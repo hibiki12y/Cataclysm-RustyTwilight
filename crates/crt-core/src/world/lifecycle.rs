@@ -164,7 +164,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.kind = ZombieKind::Dynamic(&def.id);
         self.definition = Some(def);
