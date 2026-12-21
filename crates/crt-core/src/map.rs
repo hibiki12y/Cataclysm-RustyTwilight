@@ -150,6 +150,8 @@ pub struct Map<'a> {
     pub(crate) lab: Option<LabFloor>,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
+    /// Tiles as they were before the first terrain spell still in force.
+    altered: std::collections::BTreeMap<usize, Cell<'a>>,
 }
 
 impl<'a> Map<'a> {
@@ -182,6 +184,7 @@ impl<'a> Map<'a> {
             native: None,
             lab: None,
             originals: Default::default(),
+            altered: Default::default(),
         }
     }
 
@@ -408,11 +411,14 @@ impl<'a> Map<'a> {
     }
 
     /// A permanent edit becomes the new starting cell for door changes.
-    /// The settlement snapshot records what was here before the edit.
+    /// The settlement snapshot records what was here before the edit. It
+    /// is replayed before any spell, so an edit also absorbs the spells
+    /// already cast on this tile and starts from the tile they changed.
     pub(crate) fn rebuild_tile(&mut self, point: Point, tile: Cell<'a>) -> Cell<'a> {
         let i = self.index(point).expect("validated building site");
         let prior = std::mem::replace(&mut self.cells[i], tile);
-        self.originals.remove(&i).unwrap_or(prior)
+        let door = self.originals.remove(&i);
+        self.altered.remove(&i).or(door).unwrap_or(prior)
     }
 
     /// Replacing only furniture must not turn an opened terrain door into
@@ -427,6 +433,9 @@ impl<'a> Map<'a> {
                 base.furniture = furniture;
             }
         }
+        if let Some(base) = self.altered.get_mut(&i) {
+            base.furniture = furniture;
+        }
     }
 
     /// Spell changes are replayed before the ordinary sparse door delta. A
@@ -438,7 +447,13 @@ impl<'a> Map<'a> {
 
     pub(crate) fn apply_spell_cell(&mut self, p: Point, cell: Cell<'a>) {
         let i = self.index(p).expect("validated spell tile");
-        self.cells[i] = cell;
+        let before = std::mem::replace(&mut self.cells[i], cell);
+        self.altered.entry(i).or_insert(before);
+    }
+
+    /// False once a permanent edit has replaced the result of a spell.
+    pub(crate) fn spell_changed(&self, p: Point) -> bool {
+        self.index(p).is_some_and(|i| self.altered.contains_key(&i))
     }
 
     /// Regular door transitions on the current floor. Terrain has priority over furniture.

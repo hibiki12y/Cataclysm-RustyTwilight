@@ -56,6 +56,7 @@ pub use combat::{
     ArmorDamage, AttackPath, AttackReport, AttackSource, CombatReport, Combatant, DamageReport,
     EquipmentBlock, Gunshot, HitResult, WeaponAttackUse,
 };
+pub use death::{FlameDeath, FlameOutcome};
 pub use disease::Disease;
 pub use dogs::{
     LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
@@ -714,6 +715,9 @@ impl<'a> World<'a> {
         }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
+        }
+        if let Some(life) = &mut self.lifecycle {
+            life.clear_flames();
         }
         if let Some(state) = &mut self.ranged {
             state.report = None;

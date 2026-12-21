@@ -136,6 +136,9 @@ pub(super) struct Lifecycle {
         skip_serializing_if = "Option::is_none"
     )]
     blast_rules: Option<u64>,
+    /// Feedback of the last action, like the combat log in the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flames: Vec<super::FlameDeath>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -146,6 +149,18 @@ pub(super) struct Lifecycle {
 }
 
 impl Lifecycle {
+    pub(super) fn flames(&self) -> &[super::FlameDeath] {
+        &self.flames
+    }
+
+    pub(super) fn record_flames(&mut self, death: super::FlameDeath) {
+        self.flames.push(death);
+    }
+
+    pub(super) fn clear_flames(&mut self) {
+        self.flames.clear();
+    }
+
     fn corpse_rules(&self) -> CorpseRules {
         if self.blast_rules.is_some() {
             CorpseRules::Blasts
@@ -164,7 +179,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.kind = ZombieKind::Dynamic(&def.id);
         self.definition = Some(def);
@@ -344,6 +359,7 @@ impl World<'_> {
             death_rules: None,
             offspring_rules: None,
             blast_rules: None,
+            flames: Vec::new(),
             fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),

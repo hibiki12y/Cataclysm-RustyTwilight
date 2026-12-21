@@ -479,6 +479,18 @@ impl BnSave {
         )
     }
 
+    fn validate_dropped_ammo(&self, data: &Catalog) -> Result<()> {
+        if !self.includes_death_blasts() {
+            for actor in self.native_monster_records() {
+                ensure!(
+                    !actor.has_dropped_ammo(data)?,
+                    "invalid BN monster ammunition"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Load connected saved neighborhoods without writing to BN.
     pub fn load_world(path: &Path, data: &Catalog) -> Result<Self> {
         let mut source = Source::open(path)?;
@@ -696,6 +708,7 @@ impl BnSave {
     /// Reconstruct the immutable starting map before applying CRT deltas.
     pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
+        self.validate_dropped_ammo(data)?;
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)
@@ -705,6 +718,7 @@ impl BnSave {
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
+        self.validate_dropped_ammo(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
         if let Some(clock) = self.native_evolution() {

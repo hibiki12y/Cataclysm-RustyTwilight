@@ -1,4 +1,7 @@
 //! A single hit of known strength isolates the death rules from attack rolls.
+mod breach;
+mod burning;
+mod bursts;
 mod fields;
 mod offspring;
 use super::*;

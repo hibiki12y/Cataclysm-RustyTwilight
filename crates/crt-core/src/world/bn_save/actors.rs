@@ -96,10 +96,13 @@ fn read_effects(
                         )),
                 "invalid BN effect duration"
             );
-            // BN keeps a poison row through its zero-duration turn.
-            // A missing row means the effect has already been removed.
+            // BN keeps a row through its zero-duration turn, in which poison
+            // and fire act once more. A missing row means the effect has
+            // already been removed.
             if row.duration > 0
-                || (survivor && !row.permanent && matches!(id.as_str(), "poison" | "badpoison"))
+                || (!row.permanent
+                    && (id == "onfire"
+                        || survivor && matches!(id.as_str(), "poison" | "badpoison")))
             {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");
                 visit(id, name, row.duration as u32, row.intensity, row.permanent)?;

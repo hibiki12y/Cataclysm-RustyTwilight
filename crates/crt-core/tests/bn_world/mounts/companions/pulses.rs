@@ -2,6 +2,8 @@
 //! clock. Exercise the public throw, import, targeting and resume paths.
 use super::*;
 
+#[path = "bursts.rs"]
+mod bursts;
 #[path = "pulse_tools.rs"]
 mod pulse_tools;
 #[path = "salvage.rs"]
