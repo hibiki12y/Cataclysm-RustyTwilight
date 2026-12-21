@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_robot_items()
+                            == (self.campaign_rules >= CampaignRules::NativeRobotItems)
                         && save.includes_native_robot_controls()
                             == (self.campaign_rules >= CampaignRules::NativeRobotControls)
                         && save.includes_native_companion_actions()
@@ -951,6 +953,9 @@ impl Start<'_> {
                             game.world.enable_native_companion_actions()?;
                             if self.campaign_rules >= CampaignRules::NativeRobotControls {
                                 game.world.enable_native_robot_controls()?;
+                                if self.campaign_rules >= CampaignRules::NativeRobotItems {
+                                    game.world.enable_native_robot_items()?;
+                                }
                             }
                         }
                     }

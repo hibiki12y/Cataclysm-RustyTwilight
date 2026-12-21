@@ -318,6 +318,20 @@ impl Catalog {
         self.items.ranged.ammo.get(&item)
     }
 
+    /// The AMMO item ids of one caliber (BN `ammunition_type`), sorted.
+    pub fn caliber_ammo(&self, caliber: &str) -> Vec<&str> {
+        let mut ids: Vec<_> = self
+            .items
+            .ranged
+            .ammo
+            .iter()
+            .filter(|(_, stats)| stats.ammo_type == caliber)
+            .map(|(&item, _)| self.item_id(item))
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     pub fn magazine_stats(&self, item: Item) -> Option<&MagazineStats> {
         self.items.ranged.magazines.get(&item)
     }

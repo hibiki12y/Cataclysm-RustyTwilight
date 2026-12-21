@@ -213,8 +213,9 @@ pub enum CampaignRules {
     NativePetPush,
     NativeCompanions,
     NativeCompanionActions,
-    #[default]
     NativeRobotControls,
+    #[default]
+    NativeRobotItems,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

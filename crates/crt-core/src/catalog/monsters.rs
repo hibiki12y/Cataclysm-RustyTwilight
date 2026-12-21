@@ -9,6 +9,9 @@ use serde::Serialize;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+mod guns;
+pub(crate) use guns::GunAttack;
+
 use super::combat::MonsterSource;
 use super::items::{assigned, tags};
 use super::{MonsterCombat, ZombieKind, ZombieStats};
@@ -177,6 +180,10 @@ pub struct MonsterDefinition {
     /// control revision fingerprints it.
     #[serde(skip)]
     pub(crate) revert_to_itype: Option<String>,
+    /// BN gun_actor special attacks in `special_attacks` order. Only the
+    /// robot item revision fingerprints them.
+    #[serde(skip)]
+    pub(crate) guns: Vec<GunAttack>,
     #[serde(skip)]
     pub(crate) pet_training: Option<PetTraining>,
     /// PLAYER_CLOSE is BN's serialized name for the HOSTILE_CLOSE trigger.
@@ -247,6 +254,7 @@ impl MonsterDefinition {
             mech_weapon: None,
             mech_str_bonus: 0,
             revert_to_itype: None,
+            guns: Vec::new(),
             pet_training: None,
             fear_triggers: BTreeSet::new(),
             tactics: super::Tactics::default(),
@@ -359,6 +367,7 @@ impl MonsterDefinition {
         if let Some(profile) = record.get("pet_training") {
             self.pet_training = Some(PetTraining::read(profile)?);
         }
+        guns::gun_attacks(record, &mut self.guns)?;
         self.tactics.apply(record)?;
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);

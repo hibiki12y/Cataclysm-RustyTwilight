@@ -42,20 +42,23 @@ fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'stati
     let (data, maps) = populated_catalog();
     // Older BN worlds predate the corresponding equipment markers.
     let save = if save.has_world()
-        && start.campaign_rules < crate::mission::CampaignRules::NativeRobotControls
+        && start.campaign_rules < crate::mission::CampaignRules::NativeRobotItems
     {
         let mut source = serde_json::to_value(save).unwrap();
         let fields = source.as_object_mut().unwrap();
-        fields.remove("native_robot_controls").unwrap();
-        if let Some(actors) = fields
-            .get_mut("nearby")
-            .and_then(|area| area.pointer_mut("/actors/states"))
-            .and_then(|rows| rows.as_array_mut())
-        {
-            for actor in actors {
-                let row = actor.as_object_mut().unwrap();
-                for key in ["pet_duration", "paid_duration", "paid_bot", "robot_ammo"] {
-                    row.remove(key);
+        fields.remove("native_robot_items").unwrap();
+        if start.campaign_rules < crate::mission::CampaignRules::NativeRobotControls {
+            fields.remove("native_robot_controls").unwrap();
+            if let Some(actors) = fields
+                .get_mut("nearby")
+                .and_then(|area| area.pointer_mut("/actors/states"))
+                .and_then(|rows| rows.as_array_mut())
+            {
+                for actor in actors {
+                    let row = actor.as_object_mut().unwrap();
+                    for key in ["pet_duration", "paid_duration", "paid_bot", "robot_ammo"] {
+                        row.remove(key);
+                    }
                 }
             }
         }

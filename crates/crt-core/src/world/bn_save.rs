@@ -118,6 +118,9 @@ pub struct BnSave {
     native_companion_actions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_robot_controls: bool,
+    /// Since v0.201.0, robots can be reloaded and unloaded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_robot_items: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -1046,6 +1049,7 @@ impl BnSave {
             native_companions: native_world,
             native_companion_actions: native_world,
             native_robot_controls: native_world,
+            native_robot_items: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1082,6 +1086,10 @@ impl BnSave {
             stimulant: player.stim,
             warnings,
         })
+    }
+
+    pub fn includes_native_robot_items(&self) -> bool {
+        self.native_robot_items
     }
 
     pub fn includes_native_robot_controls(&self) -> bool {
@@ -1362,6 +1370,10 @@ impl BnSave {
                 self.native_monster_records().all(|m| m.move_debt == 0)
             },
             "invalid BN pet push revision"
+        );
+        ensure!(
+            !self.native_robot_items || self.native_robot_controls,
+            "invalid BN robot item revision"
         );
         ensure!(
             (!self.native_robot_controls || self.native_companion_actions)

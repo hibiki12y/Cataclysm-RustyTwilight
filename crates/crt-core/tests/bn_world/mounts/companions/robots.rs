@@ -281,10 +281,9 @@ fn pet_duration_imports_only_with_the_robot_revision() {
         let source = serde_json::to_value(&s).unwrap();
         assert_eq!(source.to_string().contains("pet_duration"), seconds != 1);
         let mut old = source.clone();
-        old.as_object_mut()
-            .unwrap()
-            .remove("native_robot_controls")
-            .unwrap();
+        for key in ["native_robot_items", "native_robot_controls"] {
+            old.as_object_mut().unwrap().remove(key).unwrap();
+        }
         let old: BnSave = serde_json::from_value(old).unwrap();
         assert_eq!(old.build_nearby(data()).is_ok(), seconds == 1);
     }
@@ -643,10 +642,9 @@ fn old_revisions_reject_paid_fields_and_payments() {
             assert_eq!(source.contains(name), field == Some(name), "{name}");
         }
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        old.as_object_mut()
-            .unwrap()
-            .remove("native_robot_controls")
-            .unwrap();
+        for key in ["native_robot_items", "native_robot_controls"] {
+            old.as_object_mut().unwrap().remove(key).unwrap();
+        }
         let old: BnSave = serde_json::from_value(old).unwrap();
         assert_eq!(
             old.build_nearby(data()).is_err(),
@@ -1127,10 +1125,9 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         let source = serde_json::to_value(&s).unwrap().to_string();
         assert_eq!(source.contains("robot_ammo"), field, "{kind}");
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        old.as_object_mut()
-            .unwrap()
-            .remove("native_robot_controls")
-            .unwrap();
+        for key in ["native_robot_items", "native_robot_controls"] {
+            old.as_object_mut().unwrap().remove(key).unwrap();
+        }
         let old: BnSave = serde_json::from_value(old).unwrap();
         assert_eq!(old.build_nearby(data()).is_err(), field, "{kind}");
     }
@@ -1205,4 +1202,25 @@ fn a_forged_deactivation_record_is_rejected() {
         );
     }
     restore(&s, &w);
+}
+
+/// BN's monster::ammo_slot_items widens a slot with the robot's `gun`
+/// attack. An explicit `ammo_type` list is kept as it is. A fake turret
+/// gun gives its default round first, then every round of its caliber,
+/// which CRT sorts by id. A robot without a gun attack only takes the
+/// slot id itself.
+#[test]
+fn robot_ammo_slots_follow_the_gun_attack() {
+    let data = data();
+    let slots = |monster: &str, slot: &str| {
+        data.ammo_slot_items(data.monster_definition(monster).unwrap(), slot)
+    };
+    assert_eq!(slots("mon_secubot", "556"), ["556"]);
+    assert_eq!(slots("mon_chickenbot", "40x46mm_m433"), ["40x46mm_m433"]);
+    let light = slots("mon_turret_light", "9mmfmj");
+    assert_eq!(light[..2], ["9mmfmj", "9mm"]);
+    let mut rest = data.caliber_ammo("9mm");
+    rest.retain(|id| !["9mmfmj", "9mm"].contains(id));
+    assert!(rest.len() >= 3, "{rest:?}");
+    assert_eq!(light[2..], rest);
 }

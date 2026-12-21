@@ -5,6 +5,7 @@ use super::{Fingerprint, Monster, World};
 use crate::{Direction, MonsterAttitude, Outcome, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+mod ammo;
 mod shutdown;
 pub use shutdown::RobotShutdown;
 

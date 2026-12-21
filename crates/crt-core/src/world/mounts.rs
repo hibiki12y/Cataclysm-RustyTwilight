@@ -85,6 +85,12 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     robot_controls: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    robot_items: Option<u64>,
     /// Whether the survivor was riding at the last Character::reset_stats.
     #[serde(
         default,
@@ -217,6 +223,7 @@ impl<'a> World<'a> {
             companions: None,
             companion_actions: None,
             robot_controls: None,
+            robot_items: None,
             rider_dodge: None,
             initial_rider_dodge: false,
             slot,
@@ -339,6 +346,7 @@ impl<'a> World<'a> {
                 state.companions,
                 state.companion_actions,
                 state.robot_controls,
+                state.robot_items,
             )
         };
         ensure!(
