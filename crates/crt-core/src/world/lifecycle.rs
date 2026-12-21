@@ -522,6 +522,17 @@ impl World<'_> {
         });
     }
 
+    /// Every death on record, including those that nobody is credited with.
+    /// A mission target counts as dead no matter who or what killed it.
+    pub(super) fn creature_deaths(&self) -> u64 {
+        let zones = self.lifecycle.iter().flat_map(|s| s.zones.values());
+        u64::from(self.kills)
+            + zones
+                .flat_map(|zone| zone.changed.values())
+                .map(|fate| u64::from(fate.non_player_deaths))
+                .sum::<u64>()
+    }
+
     /// Record a robot that left the map as an item, never as a body.
     pub(super) fn record_deactivation(&mut self, index: usize) {
         let Some(s) = &mut self.lifecycle else {
