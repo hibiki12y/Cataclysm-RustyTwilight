@@ -179,6 +179,55 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
     })
 }
 
+/// The robot item revision of a native import must match the campaign
+/// rules both ways. A fresh one-submap import carries it, so the v0.200.0
+/// rules refuse it, and the same import without it is refused under the
+/// v0.201.0 rules. Each matching pair is the accepted control.
+#[test]
+fn robot_item_rules_must_match_the_import() {
+    use crate::mission::CampaignRules::{NativeRobotControls, NativeRobotItems};
+    let (data, maps) = checkout();
+    let root = std::env::temp_dir().join(format!("crt-robot-rules-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    let character = serde_json::json!({"turn":0,"player":{
+        "id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+        "per_max":8,"stamina":8000}});
+    let map = serde_json::json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]]}]);
+    let path = root.join("test.sav");
+    std::fs::write(&path, format!("# version 30\n{character}")).unwrap();
+    std::fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let load = || crt_core::BnSave::load_world(&path, data).unwrap();
+    assert!(load().includes_native_robot_items());
+    for (save_rules, rules) in [
+        (NativeRobotItems, NativeRobotItems),
+        (NativeRobotControls, NativeRobotControls),
+        (NativeRobotItems, NativeRobotControls),
+        (NativeRobotControls, NativeRobotItems),
+    ] {
+        let save = imported_for_rules(load(), save_rules);
+        let built = Start {
+            campaign: true,
+            seed: Some(42),
+            campaign_rules: rules,
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps));
+        match built {
+            Ok(_) => assert_eq!(save_rules, rules),
+            Err(error) => {
+                assert_ne!(save_rules, rules);
+                assert!(
+                    format!("{error:#}").contains("invalid BN world start"),
+                    "{error:#}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn start(seed: u64) -> Session<'static> {
     let (data, maps) = checkout();
     let game = Start {

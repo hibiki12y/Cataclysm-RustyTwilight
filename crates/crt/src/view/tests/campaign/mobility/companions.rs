@@ -815,7 +815,8 @@ fn a_fully_equipped_pet_robot_lists_every_destination() {
 
 /// A military dispatch drops five kinds of hack drones. Each one gets its
 /// own row, so the 52-column panel at 56×21 cuts none of them, and the
-/// commit row with the cost still shows below the list in both languages.
+/// commit row with the cost and the key hints for all seven rows still
+/// show below the list in both languages.
 #[test]
 fn every_dropped_ammo_kind_has_its_own_row() {
     let mut s = pen_with("dispatch-off", Start::default(), |raw| {
@@ -837,6 +838,8 @@ fn every_dropped_ammo_kind_has_its_own_row() {
                 ". / Enter 끄기   100 행동력",
                 ". / Enter deactivate   100 moves",
             ),
+            ("[ ] 물품 선택   1/7", "[ ] select item   1/7"),
+            ("Esc 뒤로", "Esc back"),
         ],
     );
 }
@@ -855,8 +858,9 @@ fn half_turret(name: &str, start: Start<'_>) -> Session<'static> {
 /// them after deactivation, so `_6-.` still turns the turret off. Step
 /// with `]` to the reload row, check both languages at both sizes, save,
 /// and commit: 50 rounds load for 100 moves and the replay records
-/// `_6-].`. The unload row follows reload, and a full turret's reload
-/// row only says why, records nothing and spends no time.
+/// `_6-].`. `x` on the reload row changes nothing. The unload row follows
+/// reload, and a full turret's reload row only says why, records nothing
+/// and spends no time.
 #[test]
 fn a_turret_lists_reload_and_unload_after_deactivation() {
     let mut s = half_turret("turret-reload", Start::default());
@@ -882,6 +886,12 @@ fn a_turret_lists_reload_and_unload_after_deactivation() {
             ("2/3", "2/3"),
         ],
     );
+    // Only `.` or `y` commits. Another key changes nothing.
+    let (data, _) = populated_catalog();
+    let saved = checkpoint::encode(data, &s).unwrap();
+    assert!(s.key('x').is_err());
+    assert_eq!(checkpoint::encode(data, &s).unwrap(), saved);
+    assert!(s.commands().is_empty());
     s.key(']').unwrap();
     assert_eq!(
         s.mobility.companion,
@@ -986,8 +996,9 @@ fn a_turret_unloads_after_a_save_and_old_campaigns_have_no_rows() {
 
 /// A military dispatch lists five slots of whole hack drones, the
 /// tallest reload panel. Each slot keeps its own `name n/max` row, and the
-/// carried line, the amount and the commit row with the cost still fit
-/// 56×21 in both languages. Reload takes the two missing drones.
+/// carried line, the amount, the commit row with the cost and the key
+/// hints still fit 56×21 in both languages. Reload takes the two missing
+/// drones, and the replay matches the live session.
 #[test]
 fn a_dispatch_reload_panel_fits_every_slot() {
     let mut s = pen_with("dispatch-reload", Start::default(), |raw| {
@@ -997,6 +1008,7 @@ fn a_dispatch_reload_panel_fits_every_slot() {
         raw["player"]["inv"] = json!([{"typeid":"bot_grenade_hack"},
             {"typeid":"bot_grenade_hack"},{"typeid":"bot_grenade_hack"}]);
     });
+    let initial = s.mission.clone();
     s.replay("_6-]").unwrap();
     assert_eq!(
         s.mobility.companion,
@@ -1025,6 +1037,8 @@ fn a_dispatch_reload_panel_fits_every_slot() {
                 ". / Enter 장전   100 행동력",
                 ". / Enter reload   100 moves",
             ),
+            ("[ ] 물품 선택   2/7", "[ ] select item   2/7"),
+            ("Esc 뒤로", "Esc back"),
         ],
     );
     s.key('.').unwrap();
@@ -1036,4 +1050,72 @@ fn a_dispatch_reload_panel_fits_every_slot() {
             "Reloaded: inactive grenade hack ×2",
         )],
     );
+    replay_from(initial, &reload(&s));
+}
+
+/// The same turret with no rounds on the survivor. Its reload row says
+/// that compatible ammo is missing, not that the weapons are full, and
+/// keeps that row through a checkpoint. Confirming shows BN's notice,
+/// records nothing and spends no time.
+#[test]
+fn a_reload_without_rounds_names_the_missing_ammo() {
+    let mut s = pen_with("turret-dry", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"ammo":{"9mmfmj":40}}]);
+        raw["player"]["inv"] = json!([]);
+    });
+    s.replay("_6-]").unwrap();
+    let mut s = reload(&s);
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: None })
+    );
+    shows(
+        &s,
+        &[
+            ("재장전", "RELOAD"),
+            ("9x19mm FMJ 40/90", "9x19mm FMJ 40/90"),
+            ("호환 탄약이 없습니다.", "You need compatible ammo."),
+            ("[ ] 물품 선택   2/3", "[ ] select item   2/3"),
+        ],
+    );
+    let before = s.mission.world.elapsed_moves();
+    s.key('.').unwrap();
+    shows(
+        &s,
+        &[(
+            "장전할 호환 탄약이 없습니다.",
+            "You don't have compatible ammo to reload it.",
+        )],
+    );
+    assert!(s.commands().is_empty());
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+}
+
+/// A turret that a BN mission tracks cannot be deactivated, but BN still
+/// lists reload for it. The movement panel then names the reload under
+/// `-`, `-` opens on the reload row, and `.` loads the missing rounds.
+/// The replay records `_6-.`.
+#[test]
+fn a_mission_turret_names_reload_under_the_robot_key() {
+    let mut s = pen_with("turret-mission", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"ammo":{"9mmfmj":40},"mission_id":7}]);
+        raw["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    });
+    let initial = s.mission.clone();
+    s.replay("_6").unwrap();
+    shows(&s, &[("- 재장전", "- Reload")]);
+    s.key('-').unwrap();
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: Some((0, 0)) })
+    );
+    shows(&s, &[("[ ] 물품 선택   1/2", "[ ] select item   1/2")]);
+    s.key('.').unwrap();
+    assert_eq!(s.commands(), "_6-.");
+    let w = &s.mission.world;
+    let loaded: Vec<_> = w.robot_ammo(&w.monsters()[0]).into_iter().collect();
+    assert_eq!(loaded, [("9mmfmj".to_owned(), 90)]);
+    replay_from(initial, &reload(&s));
 }
