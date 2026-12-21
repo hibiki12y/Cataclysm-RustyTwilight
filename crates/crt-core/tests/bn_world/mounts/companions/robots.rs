@@ -874,8 +874,9 @@ fn deactivation_returns_each_piece_to_its_bn_square() {
     let mut w = current(&s);
     w.rename_pet(East, "Bolt").unwrap();
     let (player, robot) = (w.player(), w.monsters()[0].position);
-    let (hp, max) = (w.monsters()[0].hp, w.monsters()[0].max_hp());
-    let damage = 4001 - (4001 * u32::from(hp) / u32::from(max)).max(1);
+    // monster::to_item: 4001 - max(1, 4001 * 30 / 120) = 3001.
+    assert_eq!((w.monsters()[0].hp, w.monsters()[0].max_hp()), (30, 120));
+    let damage = 3001;
     let preview = w.robot_shutdown(East).unwrap();
     assert_eq!(
         preview,

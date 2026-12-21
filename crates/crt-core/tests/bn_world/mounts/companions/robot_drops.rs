@@ -425,7 +425,8 @@ fn wounded_pet() -> BnSave {
 }
 
 /// monster::to_item gives the item damage 4001 - max(1, 4001 * hp / max),
-/// the unique name as `item_label`, and SPAWN_FRIENDLY for a pet. The new
+/// which BN's own capture pins at 2001 for this turret, the unique name as
+/// `item_label`, and SPAWN_FRIENDLY for a pet. The new
 /// rules keep all three on the dropped item through a restore, a pickup
 /// and a drop. A v0.200.0 campaign still drops a plain item.
 #[test]
@@ -433,9 +434,10 @@ fn deactivation_keeps_damage_label_and_pet_mark_on_the_item() {
     let s = wounded_pet();
     let mut w = reloading(&s);
     w.rename_pet(East, "Bolt").unwrap();
-    let (hp, max) = (w.monsters()[0].hp, w.monsters()[0].max_hp());
-    let damage = 4001 - (4001 * u32::from(hp) / u32::from(max)).max(1);
-    assert!(damage > 0);
+    // BN's turret_item capture (rusty_twilight_robot_deploy) gives 2001
+    // for a light turret at 15 of its 30 HP.
+    assert_eq!((w.monsters()[0].hp, w.monsters()[0].max_hp()), (15, 30));
+    let damage = 2001;
     let expected = RobotItemState {
         damage,
         label: Some("Bolt".into()),

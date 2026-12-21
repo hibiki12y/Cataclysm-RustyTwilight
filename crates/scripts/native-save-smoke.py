@@ -191,7 +191,7 @@ STAGES = {
         "drone_off",
     ),
     "robot_off_full": ("crowded", "crowded_off", "lava", "lava_off"),
-    "robot_deploy": ("turret_item", "hauler_item"),
+    "robot_deploy": ("turret_hurt", "turret_item", "hauler_named", "hauler_item"),
     "mount_fear": (
         "far",
         "limit",
@@ -3292,15 +3292,47 @@ def continue_robot_off_full(play, initial, expected):
     print("Verified BN overflow after CRT deactivation", flush=True)
 
 
+DEPLOYED = {
+    "turret_item": [("bot_turret_light", 1, 0, {"damage": 2001})],
+    "hauler_item": [("bot_haulerbot", 1, 0, {"label": "Bolt", "friendly": True})],
+}
+
+
 def native_robot_deploy(stage, report, source, cells):
     """monster::to_item state on BN's own deactivated turret and hauler."""
     bn = bn_robot_items(source, cells)
-    want = {
-        "turret_item": [("bot_turret_light", 1, 0, {"damage": 2001})],
-        "hauler_item": [("bot_haulerbot", 1, 0, {"label": "Bolt", "friendly": True})],
-    }[stage]
-    check(bn == want, f"{stage} BN robot item {bn}")
+    check(bn == DEPLOYED.get(stage, []), f"{stage} BN robot item {bn}")
     check(robot_items(report) == bn, f"{stage} robot item state {robot_items(report)}")
+    robot = bn_robot(source)
+    actor = robot_actor(report)
+    check((robot is None) == (stage in DEPLOYED), f"{stage} BN robot presence")
+    if robot is not None:
+        check(
+            actor is not None
+            and actor["id"] == robot["typeid"]
+            and actor["hp"] == robot["hp"],
+            f"{stage} robot",
+        )
+
+
+def continue_robot_deploy(play, initial):
+    """Deactivate the hurt turret and the named pet hauler in CRT and compare
+    the item and its state with the item BN made from the same robot."""
+    for begin, end in (("turret_hurt", "turret_item"), ("hauler_named", "hauler_item")):
+        after = play("action", ["--load", begin], "_6-.")
+        target = initial[end]
+        check(
+            robot_actor(after) is None
+            and robot_items(after) == robot_items(target) == DEPLOYED[end]
+            and crt_ground(after) == crt_ground(target)
+            and after["elapsed_moves"] - initial[begin]["elapsed_moves"] == 100,
+            f"{begin} did not match {end}: {robot_items(after)} {crt_ground(after)}",
+        )
+        check(
+            after == play("again", ["--load", "action"], ""),
+            f"{end} changed on restore",
+        )
+    print("Verified CRT robot items against BN's deactivation", flush=True)
 
 
 def continue_robot_off(play, initial, expected):
@@ -5466,6 +5498,8 @@ def compare(case, args, folder):
         continue_robot_off(play, initial, expected)
     if case == "robot_off_full":
         continue_robot_off_full(play, initial, expected)
+    if case == "robot_deploy":
+        continue_robot_deploy(play, initial)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":

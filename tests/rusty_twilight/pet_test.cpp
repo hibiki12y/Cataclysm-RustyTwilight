@@ -2045,6 +2045,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_ro
         auto& hauler = place("mon_haulerbot");
         hauler.make_pet();
         hauler.unique_name = "Bolt";
+        capture("hauler_named");
         pet_choice(hauler, {"D", "Y"}, 100);
         auto* const bot = floor_item(east, "bot_haulerbot");
         REQUIRE(bot != nullptr);
