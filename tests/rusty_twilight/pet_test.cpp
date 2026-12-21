@@ -8,6 +8,7 @@
 #    include "cursesdef.h"
 #    include "dispersion.h"
 #    include "effect.h"
+#    include "explosion.h"
 #    include "flag.h"
 #    include "game.h"
 #    include "game/damage.h"
@@ -31,6 +32,7 @@
 #    include "ranged.h"
 #    include "relic.h"
 #    include "type_id.h"
+#    include "units_energy.h"
 
 #    include <SDL3/SDL_events.h>
 #    include <algorithm>
@@ -2306,6 +2308,122 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_turret_fire", "[.][crt_native_tur
         REQUIRE(hulk.get_hp() <= 360);
         REQUIRE(who.get_hp() == hp);
         capture("adjacent_fired");
+    }
+}
+
+/// Process the active tools at the landing square with a real BN clock.
+/// Keep an exact damaged chassis, remaining rounds, bionic reserve and
+/// positive friendly value for separate import and resumed-play checks.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_pulses", "[.][crt_native_robot_pulses]") {
+    prepare("CRT Pulses", point(6, 6));
+    set_time(calendar::turn_zero + 12_hours);
+    disable_mapgen = false;
+    auto& who = get_avatar();
+    who.add_bionic(bionic_id("bio_power_storage"));
+    who.set_power_level(units::from_kilojoule(50));
+    const auto origin = who.bub_pos();
+    const auto at = origin + point_east;
+    const auto nine = itype_id("9mmfmj");
+    const auto place = [&](const char* id) -> monster& {
+        auto* const actor = g->place_critter_at(mtype_id(id), at);
+        REQUIRE(actor != nullptr);
+        actor->set_moves(0);
+        return *actor;
+    };
+    const auto detonate = [&](const std::string& id) -> void {
+        auto& grenade = who.i_add(item::spawn(id));
+        get_map().build_map_cache(0);
+        capture(id + "_before");
+        auto live = grenade.detach();
+        live->convert(itype_id(id + "_act"));
+        live->charges = 3;
+        live->activate();
+        const auto roll = rng_scope{0U};
+        for (auto left = 3; left >= 0; --left) {
+            set_time(calendar::turn + 1_turns);
+            live = item::process(std::move(live), nullptr, origin + point_north, false, 1);
+            if (left > 0) {
+                REQUIRE(live);
+                REQUIRE(live->charges == left);
+            }
+        }
+        REQUIRE_FALSE(live);
+    };
+    SECTION("EMP returns only the original body and rounds") {
+        auto& turret = place("mon_turret_light");
+        turret.set_hp(15);
+        turret.ammo[nine] = 17;
+        turret.set_special_attack_enabled("gun", false);
+        detonate("grenade_emp");
+        REQUIRE(g->critter_at<monster>(at) == nullptr);
+        const auto* const body = floor_item(at, "bot_turret_light");
+        REQUIRE(body != nullptr);
+        REQUIRE(body->damage() == 2001);
+        const auto* const ammo = floor_item(at, "9mmfmj");
+        REQUIRE(ammo != nullptr);
+        REQUIRE(ammo->charges == 17);
+        REQUIRE(units::to_joule(who.get_power_level()) == 33000);
+        capture("emp_off");
+    }
+    SECTION("scrambled control expires without granting pet status") {
+        auto& turret = place("mon_turret_light");
+        turret.set_hp(15);
+        turret.ammo[nine] = 17;
+        turret.set_special_attack_enabled("gun", false);
+        detonate("scrambler");
+        REQUIRE(turret.friendly == 7);
+        REQUIRE_FALSE(turret.has_effect(efftype_id("pet")));
+        REQUIRE(turret.ammo.at(nine) == 17);
+        REQUIRE(units::to_joule(who.get_power_level()) == 50000);
+        capture("scrambled");
+        run_turns(turret, 7);
+        REQUIRE(turret.friendly == 0);
+        capture("expired");
+        turret.friendly = -1;
+        explosion_handler::scrambler_blast(at);
+        REQUIRE(turret.friendly == -1);
+        capture("permanent");
+    }
+    SECTION("a larger robot can survive an EMP as a temporary ally") {
+        auto& bot = place("mon_haulerbot");
+        REQUIRE(bot.get_hp() == 120);
+        capture("hauler_before");
+        const auto roll = rng_scope{1013904226U};
+        explosion_handler::emp_blast(at);
+        REQUIRE(bot.get_hp() == 86);
+        REQUIRE(bot.friendly == 24);
+        capture("hauler_after");
+    }
+    SECTION("a temporarily friendly manhack closes on an enemy") {
+        auto& here = get_map();
+        for (auto y = -3; y <= 3; ++y) {
+            for (auto x = -3; x <= 3; ++x) { here.ter_set(origin + point(x, y), ter_id("t_dirt")); }
+        }
+        here.build_map_cache(0);
+        const auto roll = rng_scope{2654435761U};
+        auto& drone = place("mon_manhack");
+        drone.friendly = 60;
+        auto* const enemy = g->place_critter_at(mtype_id("mon_zombie"), at + point(2, 0));
+        REQUIRE(enemy != nullptr);
+        enemy->set_moves(0);
+        enemy->add_effect(efftype_id("stunned"), 60_turns);
+        REQUIRE(enemy->get_hp() == 80);
+        const auto survivor_hp = who.get_hp();
+        capture("drone_ready");
+        run_turns(drone, 1);
+        REQUIRE(drone.bub_pos() == at + point_east);
+        REQUIRE(drone.friendly > 0);
+        REQUIRE(enemy->get_hp() < 80);
+        REQUIRE(who.get_hp() == survivor_hp);
+        capture("drone_hit");
+    }
+    SECTION("neither pulse converts an ordinary zombie") {
+        auto& hulk = place("mon_zombie_hulk");
+        explosion_handler::emp_blast(at);
+        explosion_handler::scrambler_blast(at);
+        REQUIRE(hulk.get_hp() == 480);
+        REQUIRE(hulk.friendly == 0);
+        capture("unaffected");
     }
 }
 
