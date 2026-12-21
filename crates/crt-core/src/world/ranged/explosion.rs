@@ -164,11 +164,12 @@ impl World<'_> {
             );
         }
         let extent = stats.radius.max(stats.fragment_range);
-        let mut index = 0;
-        while index < self.zombies.len() {
+        for slot in self.monster_slots() {
+            let Some(index) = self.monster_index(slot) else {
+                continue;
+            };
             let actor = &self.zombies[index];
             let Some(distance) = self.exposed(center, actor.position, extent) else {
-                index += 1;
                 continue;
             };
             let defenses = self.monster_defenses(actor);
@@ -206,11 +207,7 @@ impl World<'_> {
                 if outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }
-                if outcome == Outcome::Killed {
-                    continue;
-                }
             }
-            index += 1;
         }
         if let Some(distance) = rider.and_then(|p| self.exposed(center, p, extent)) {
             // BN applies fragments before pressure and rolls the latter separately

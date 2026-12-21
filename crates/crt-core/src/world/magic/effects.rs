@@ -284,11 +284,12 @@ impl World<'_> {
     }
     pub(in crate::world) fn tick_monster_spells(&mut self) {
         let data = self.map.catalog();
-        for index in (0..self.zombies.len()).rev() {
-            let m = &self.zombies[index];
-            if m.spell_effects.is_empty() {
+        let affected = self.affected_monsters(|m| !m.spell_effects.is_empty());
+        for slot in affected.into_iter().rev() {
+            let Some(index) = self.monster_index(slot) else {
                 continue;
-            }
+            };
+            let m = &self.zombies[index];
             let mut damage = 0_u16;
             for e in &m.spell_effects {
                 let spell = data.spell(&e.spell).expect("validated spell");

@@ -60,7 +60,7 @@ impl OriginalCat {
         let def = data
             .monster_definition("mon_cat")
             .context("missing cat definition")?;
-        let mut cat = Monster::revived(self.slot, at, def);
+        let mut cat = Monster::from_definition(self.slot, at, def);
         cat.stats = self.stats;
         cat.native = Some(self.native.clone());
         cat.loot.clone_from(&self.loot);

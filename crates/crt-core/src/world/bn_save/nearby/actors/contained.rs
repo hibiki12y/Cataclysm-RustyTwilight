@@ -96,12 +96,11 @@ impl ContainedCat {
                 && def.attack_cost > 0,
             "invalid contained BN health"
         );
-        let mut actor = Actor::revived(0, at, def);
+        let mut actor = match seed {
+            Some(seed) => Actor::spawned(0, at, def, data, seed)?,
+            None => Actor::from_definition(0, at, def),
+        };
         actor.hp = self.hp;
-        if let Some(seed) = seed {
-            actor.loot = data.monster_loot(CAT, seed)?;
-            actor.held = data.held_loot(def, seed)?;
-        }
         self.state.apply(&mut actor, data)?;
         ensure!(
             actor.bleeding == 0 && actor.bleed_seconds == 0,

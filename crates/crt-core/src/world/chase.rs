@@ -15,7 +15,14 @@ fn range(a: Point, b: Point) -> u16 {
 
 impl World<'_> {
     /// A slow step can let several actors act more than once. Resolve each second in spawn order.
-    pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
+    pub(super) fn advance_zombies(&mut self, remaining: u32) {
+        let end = self.elapsed_moves;
+        self.advance_creature_turns(remaining, end);
+        // A fatal attack can return early, but the action has already been paid for.
+        self.elapsed_moves = end;
+    }
+
+    fn advance_creature_turns(&mut self, mut remaining: u32, end: u64) {
         let first_second = (self.elapsed_moves - u64::from(remaining)) / SCALE;
         if self.zombies.is_empty()
             && self.active_explosives().is_empty()
@@ -34,10 +41,14 @@ impl World<'_> {
         // of how many short player actions crossed that turn boundary.
         let gunners = self.monster_guns_enabled()
             && self.zombies.iter().any(|m| !self.firearms(m).is_empty());
+        let timed_deaths = self.death_spawns_enabled();
         let mut expiry = self.next_friendship_expiry();
         while remaining != 0 {
-            let start = self.elapsed_moves - u64::from(remaining);
-            let period = if gunners {
+            let start = end - u64::from(remaining);
+            // A wall-clock deadline must not overtake a bleed or field
+            // tick. Otherwise keep the usual movement decision interval.
+            let deadline = expiry.is_some() || !self.active_explosives().is_empty();
+            let period = if gunners || timed_deaths && deadline {
                 MOVES_PER_TURN - (start % SCALE) as u32
             } else {
                 MOVES_PER_TURN
@@ -47,7 +58,12 @@ impl World<'_> {
                 t.saturating_sub(start).clamp(1, u64::from(slice)) as u32
             });
             remaining -= slice;
-            let now = self.elapsed_moves - u64::from(remaining);
+            let now = end - u64::from(remaining);
+            // In an older campaign all deaths used the end of the action.
+            // New births, corpses and drops belong to the tick of the hit.
+            if timed_deaths {
+                self.elapsed_moves = now;
+            }
             if expiry.is_some_and(|t| t <= now) {
                 for actor in &mut self.zombies {
                     actor.expire_friendship(now);
@@ -70,11 +86,17 @@ impl World<'_> {
                     return;
                 }
             }
-            if self.combat_enabled() && now / SCALE != (now - u64::from(slice)) / SCALE {
-                self.advance_monster_bleeding(now / SCALE);
-            }
+            let new_turn = now / SCALE != start / SCALE;
             let mut field_penalties = std::collections::BTreeMap::new();
-            if now / SCALE != (now - u64::from(slice)) / SCALE {
+            if new_turn {
+                // Calendar effects happen on the second, even when the
+                // next movement decision falls partway into that second.
+                if timed_deaths {
+                    self.elapsed_moves = now / SCALE * SCALE;
+                }
+                if self.combat_enabled() {
+                    self.advance_monster_bleeding(now / SCALE);
+                }
                 // The game checks the riding animal once per calendar
                 // turn before allowing nearby creatures to act.
                 self.check_mount_spook(now);
@@ -93,6 +115,9 @@ impl World<'_> {
                 if self.hp == 0 {
                     return;
                 }
+                if timed_deaths {
+                    self.elapsed_moves = now;
+                }
             }
             #[cfg(feature = "lua")]
             let civilians = if now / (10 * SCALE) != (now - u64::from(slice)) / (10 * SCALE) {
@@ -110,7 +135,14 @@ impl World<'_> {
                     continue;
                 }
                 let actor = &self.zombies[index];
-                let mut speed = actor.active_speed(self.map.catalog(), start);
+                let eligible = actor
+                    .offspring
+                    .map_or(start, |birth| start.max(birth.born_at));
+                if eligible >= now {
+                    index += 1;
+                    continue;
+                }
+                let mut speed = actor.active_speed(self.map.catalog(), eligible);
                 let web = self.field_at(actor.position, crate::FieldKind::Web);
                 if !self.web_fields_enabled()
                     && web > 0
@@ -127,11 +159,11 @@ impl World<'_> {
                     continue;
                 }
                 let until = self.zombies[index].disabled_until();
-                if until > start {
+                if until > eligible {
                     self.zombies[index].credit = 0;
                 }
                 if until < now {
-                    self.zombies[index].earn_moves((now - start.max(until)) * u64::from(speed));
+                    self.zombies[index].earn_moves((now - eligible.max(until)) * u64::from(speed));
                     if let Some(&cost) = field_penalties.get(&slot) {
                         self.zombies[index].credit = self.zombies[index]
                             .credit
@@ -157,14 +189,14 @@ impl World<'_> {
                     return;
                 }
             }
-            if self.spell_progression() && now / SCALE != (now - u64::from(slice)) / SCALE {
+            if self.spell_progression() && new_turn {
                 self.tick_monster_spells();
             }
             self.advance_pursuits(now);
             if self.hp > 0 && self.pet_stairs {
                 self.advance_pet_stairs(start, now);
             }
-            if start / SCALE != now / SCALE {
+            if new_turn {
                 self.refresh_mounted_dodge();
             }
             if self.hp == 0 {

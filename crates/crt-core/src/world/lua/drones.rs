@@ -4,7 +4,7 @@ use super::World;
 use crate::{
     fingerprint::Fingerprint,
     mods::{DroneBirth, DroneOrder, LuaMenu, Session, Storage},
-    Direction, Monster, Point, SpawnKind, ZombieKind,
+    Direction, Monster, Point, SpawnKind,
 };
 use anyhow::{ensure, Context, Result};
 const DRONE: &str = "mon_lua_ai_debug";
@@ -21,26 +21,8 @@ impl<'a> World<'a> {
         let mut seed = Fingerprint::new();
         seed.record(&(zone, birth))?;
         Ok(Monster {
-            spawn_index: birth.slot,
-            timers: Default::default(),
-            native: None,
-            deployed: None,
-            held: Vec::new(),
-            summon: None,
-            mission_pet: None,
-            hub_turret: false,
-            rescue_dog: false,
-            spell_effects: vec![],
-            kind: ZombieKind::Dynamic(&def.id),
-            definition: Some(def),
             loot: data.monster_loot(DRONE, seed.finish())?,
-            position: birth.at,
-            hp: def.hp,
-            bleeding: 0,
-            bleed_seconds: 0,
-            stats: def.stats(),
-            credit: 0,
-            last_seen: None,
+            ..Monster::from_definition(birth.slot, birth.at, def)
         })
     }
     pub(in crate::world) fn rebuild_drones(

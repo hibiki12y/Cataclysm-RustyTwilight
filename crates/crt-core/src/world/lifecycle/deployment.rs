@@ -178,7 +178,7 @@ impl Birth {
                     .state
                     .as_ref()
                     .map_or(true, |s| s.valid() && !s.unavailable)
-                && slot < crate::world::community::events::PET_SLOT,
+                && slot < super::offspring::FIRST,
             "invalid robot deployment"
         );
         let state = self.state.clone().unwrap_or_default();
@@ -193,10 +193,8 @@ impl Birth {
             let programming = rolls.below(u64::from(self.intelligence) + 1) + u64::from(self.skill);
             programming >= rolls.below(2 * u64::from(rule.difficulty) + 1)
         });
-        let mut actor = Monster::revived(slot, self.position, def);
+        let mut actor = Monster::spawned(slot, self.position, def, data, roll_seed)?;
         actor.hp = initial_hp(def, &state);
-        actor.loot = data.monster_loot(&def.id, roll_seed)?;
-        actor.held = data.held_loot(def, roll_seed)?;
         actor.deployed = Some(Box::new(RobotOrigin {
             allegiance: Allegiance {
                 friendly,

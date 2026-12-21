@@ -4,7 +4,7 @@ mod clouds;
 mod salvage;
 #[cfg(test)]
 mod tests;
-use super::{Outcome, World};
+use super::{Monster, Outcome, World};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum KillCredit {
@@ -13,6 +13,28 @@ pub(super) enum KillCredit {
 }
 
 impl World<'_> {
+    /// A hit can remove several actors or spawn new ones. Resolve area
+    /// effects in the original order and never target a newborn twice.
+    pub(super) fn monster_slots(&self) -> Vec<usize> {
+        self.affected_monsters(|_| true)
+    }
+
+    /// The common case for periodic damage is no affected creatures.
+    /// Collect only active slots so an uneventful tick needs no allocation.
+    pub(super) fn affected_monsters(&self, applies: impl Fn(&Monster<'_>) -> bool) -> Vec<usize> {
+        self.zombies
+            .iter()
+            .filter(|actor| applies(actor))
+            .map(|actor| actor.spawn_index)
+            .collect()
+    }
+
+    pub(super) fn monster_index(&self, slot: usize) -> Option<usize> {
+        self.zombies
+            .binary_search_by_key(&slot, |m| m.spawn_index)
+            .ok()
+    }
+
     /// A player strike also updates the attack display and script hooks.
     pub(super) fn finish_strike(&mut self, index: usize, damage: u32) -> Outcome {
         let target = self.zombies[index].kind;
@@ -32,7 +54,7 @@ impl World<'_> {
                     .catalog()
                     .monster_definition(id)
                     .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
-                session.notify_death(crate::mods::Event::Killed(id, difficulty, base));
+                session.notify_committed(crate::mods::Event::Killed(id, difficulty, base));
             }
             self.lua_rpg_kill(maximum, None);
         }
@@ -76,6 +98,9 @@ impl World<'_> {
             self.zombies.remove(index);
             return true;
         }
+        let Ok(offspring) = self.prepare_offspring(actor) else {
+            return false;
+        };
         let salvage = self.wreck_drops(actor, excess);
         let armed = self.advanced_tactics_enabled() && actor.armed();
         let stored = actor.stored_pet_items().collect::<Vec<_>>();
@@ -92,6 +117,7 @@ impl World<'_> {
             })
             .unwrap_or_default();
         let mut loot = actor.loot.clone();
+        loot.extend(offspring.scrap);
         if armed {
             loot.extend_from_slice(&actor.held);
         }
@@ -125,6 +151,7 @@ impl World<'_> {
             self.kills += 1;
         }
         self.release_death_fields(&slain);
+        self.place_offspring(offspring);
         true
     }
 }

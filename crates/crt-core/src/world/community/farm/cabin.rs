@@ -107,10 +107,7 @@ impl World<'_> {
             self.zombies.first().map_or(true, |m| m.spawn_index != 0),
             "occupied cabin spawn slot"
         );
-        let mut horse = Monster::revived(0, at, def);
-        horse.hp = def.hp;
-        horse.loot = data.monster_loot("mon_horse", seed)?;
-        horse.held = data.held_loot(def, seed)?;
+        let horse = Monster::spawned(0, at, def, data, seed)?;
         self.zombies.insert(0, horse);
         Ok(())
     }

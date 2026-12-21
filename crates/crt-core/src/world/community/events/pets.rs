@@ -59,10 +59,7 @@ impl<'a> World<'a> {
         let mut hash = Fingerprint::new();
         hash.record(&(index, &pet))?;
         let seed = hash.finish();
-        let mut m = Monster::revived(PET_SLOT + index, at, def);
-        m.hp = def.hp;
-        m.loot = data.monster_loot(&def.id, seed)?;
-        m.held = data.held_loot(def, seed)?;
+        let mut m = Monster::spawned(PET_SLOT + index, at, def, data, seed)?;
         m.mission_pet = Some(Box::new(pet));
         Ok(m)
     }

@@ -31,6 +31,8 @@ fn catalog() -> &'static Catalog {
         {"type":"item_group","id":"pocket","subtype":"collection","entries":[{"item":"coin"}]},
         {"type":"MONSTER","id":"hunter","hp":1,"speed":100,"vision_night":20,"vision_day":20,"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES","GROUP_BASH","REVIVES"],"death_drops":"pocket","monster_weapon":"gear"},
         {"type":"MONSTER","id":"sentry","copy-from":"hunter","flags":["SEES","IMMOBILE"]},
+        {"type":"MONSTER","id":"burrower","copy-from":"hunter","flags":["SEES"],"death_function":["WORM"]},
+        {"type":"MONSTER","id":"mon_halfworm","copy-from":"hunter","flags":["SEES"]},
         {"type":"MONSTER","id":"listener","copy-from":"hunter","flags":["HEARS"]},
         {"type":"MONSTER","id":"juvenile","copy-from":"hunter","upgrades":{"age_grow":1,"into":"hunter"}}
     ]).to_string()).unwrap())
@@ -98,6 +100,92 @@ fn valley() -> World<'static> {
 fn travel(w: &mut World<'_>) {
     w.enter_zone_at(EAST, Some(other(EAST)), p(0)).unwrap();
     assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+}
+
+fn burrower(x: u16) -> World<'static> {
+    let mut w = start(".......", 6, &[(x, "burrower")], true);
+    w.enable_death_effects().unwrap();
+    w.enable_death_spawns().unwrap();
+    w
+}
+
+/// A child chasing the survivor through a gate keeps its own creation
+/// date and loot. A visitor cannot claim the dead parent's ordinary slot.
+#[test]
+fn offspring_keep_their_birth_and_loot_across_a_border() {
+    let mut w = burrower(5);
+    w.advance_time(8).unwrap();
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Killed);
+    assert_eq!(w.monsters().len(), 2);
+    let born = saved(&w)["lifecycle"]["zones"]["valley"]["broods"][0]["at"].clone();
+    assert_eq!(born, 8);
+    let slots = w
+        .monsters()
+        .iter()
+        .map(|m| w.monster_origin(m).1)
+        .collect::<Vec<_>>();
+    travel(&mut w);
+    let mut w = reload(&w, burrower(5));
+    w.advance_time(450).unwrap();
+    let mut w = reload(&w, burrower(5));
+    let child = w.monsters().iter().find(|m| m.position == p(0)).unwrap();
+    assert_eq!(child.kind.id(), "mon_halfworm");
+    let (zone, slot) = w.monster_origin(child);
+    assert_eq!(zone, "valley");
+    assert!(slots.contains(&slot));
+    assert!(child.armed());
+    let state = saved(&w);
+    for (key, value) in [("born", 0), ("slot", 0)] {
+        let mut altered = state.clone();
+        let visits = altered["lifecycle"]["zones"][EAST]["visitors"]
+            .as_object_mut()
+            .unwrap();
+        let row = visits.values_mut().find(|v| v["slot"] == slot).unwrap();
+        assert_eq!(row["born"], born);
+        row[key] = json!(value);
+        let mut fresh = burrower(5);
+        let err = fresh
+            .restore_snapshot(&serde_json::from_value(altered).unwrap(), |id| {
+                Ok(other(id))
+            })
+            .unwrap_err();
+        assert_eq!(
+            err.root_cause().to_string(),
+            "invalid or duplicate migrant origin"
+        );
+    }
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Killed);
+    let w = reload(&w, burrower(5));
+    assert_eq!(w.kills(), 2);
+    assert_eq!(w.items_at(p(0)).len(), 2);
+    assert_eq!(w.corpses().count(), 1);
+}
+
+/// When the parent first crosses the border, the new family belongs to
+/// the destination. Restore once there and again after parking the map.
+#[test]
+fn a_visiting_parent_leaves_local_offspring() {
+    let mut w = burrower(4);
+    travel(&mut w);
+    w.advance_time(300 - w.elapsed_moves() as u32).unwrap();
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Killed);
+    let mut w = reload(&w, burrower(4));
+    assert_eq!(w.monsters().len(), 3);
+    assert!(w.monsters().iter().all(|m| w.monster_origin(m).0 == EAST));
+    assert_eq!(w.corpses().count(), 0);
+    w.enter_zone("rest", Some(other("rest"))).unwrap();
+    let mut w = reload(&w, burrower(4));
+    w.enter_zone(EAST, None).unwrap();
+    assert_eq!(
+        w.monsters()
+            .iter()
+            .filter(|m| m.offspring_speed().is_some())
+            .count(),
+        2
+    );
+    assert_eq!(w.kills(), 1);
+    reload(&w, burrower(4));
 }
 
 /// Two paid steps and the crossing take three seconds. The first arrival

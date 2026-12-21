@@ -3184,6 +3184,11 @@ fn report(game: &Mission) -> serde_json::Value {
                                 actor["evolution"]=json!({"upgrade_time":day, "upgrades":m.native_upgrades_enabled()});
                             }
                         }
+                        if let Some(speed) = m.offspring_speed() {
+                            actor["base_speed"] = speed.into();
+                            actor["max_hp"] = m.max_hp().into();
+                            actor["offspring"] = true.into();
+                        }
                         if let Some(speed) = m.native_speed() {
                             actor["base_speed"] = speed.into();
                             actor["disabled_attacks"] = json!(cooldowns

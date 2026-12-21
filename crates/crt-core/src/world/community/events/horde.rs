@@ -260,12 +260,9 @@ impl Site {
                     .context("missing horde monster")?;
                 let slot = self.slots.first + index * self.slots.stride + i;
                 let seed = self.seed ^ 0x686f_7264_655f_6c74 ^ slot as u64;
-                let mut actor = Monster::revived(slot, birth.at, def);
-                actor.hp = def.hp;
+                let mut actor = Monster::spawned(slot, birth.at, def, data, seed)?;
                 actor.rescue_dog =
                     matches!(self.proof, NativeTarget::Animal(_)) && birth.kind == "mon_dog";
-                actor.loot = data.monster_loot(&birth.kind, seed)?;
-                actor.held = data.held_loot(def, seed)?;
                 Ok(actor)
             })
             .collect()

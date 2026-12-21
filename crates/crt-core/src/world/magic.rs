@@ -685,8 +685,10 @@ impl<'a> World<'a> {
                 self.displace(spell, cast, power, result)?
             }
             SpellEffect::Attack(kind) => {
-                let mut index = 0;
-                while index < self.zombies.len() {
+                for slot in self.monster_slots() {
+                    let Some(index) = self.monster_index(slot) else {
+                        continue;
+                    };
                     let m = &self.zombies[index];
                     let pos = m.position;
                     let hostile = m.attitude(self.player) == MonsterAttitude::Attack;
@@ -699,7 +701,6 @@ impl<'a> World<'a> {
                             && spell.targets.contains("ally"))
                         || !self.spell_hits(spell, cast, pos)
                     {
-                        index += 1;
                         continue;
                     }
                     let monster = m.kind.id().to_owned();
@@ -755,7 +756,6 @@ impl<'a> World<'a> {
                     });
                     if !killed {
                         self.timed_spell(spell, cast.level, Some(index));
-                        index += 1;
                     }
                 }
                 if spell.rules.is_some()

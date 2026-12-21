@@ -94,8 +94,7 @@ impl<'a> World<'a> {
                     && (FIRST..FIRST + MAX).contains(&slot),
                 "invalid hatch defender"
             );
-            let mut actor = Monster::revived(slot, p, def);
-            actor.hp = actor.stats.hp;
+            let mut actor = Monster::from_definition(slot, p, def);
             actor.summon = Some(s.clone());
             return Ok(actor);
         }
@@ -134,8 +133,7 @@ impl<'a> World<'a> {
                     || s.friendly != spell.flags.contains("HOSTILE_SUMMON")),
             "invalid summon"
         );
-        let mut actor = Monster::revived(slot, p, def);
-        actor.hp = actor.stats.hp;
+        let mut actor = Monster::from_definition(slot, p, def);
         actor.summon = Some(s.clone());
         if let Some(turn) = s.fungus {
             ensure!(

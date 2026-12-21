@@ -377,7 +377,7 @@ impl View {
                                 m.webbed()
                             ));
                         }
-                        if let Some(speed) = m.native_speed() {
+                        if let Some(speed) = m.native_speed().or_else(|| m.offspring_speed()) {
                             let mut summary = format!("{} {speed}", tr("속도", "Speed"));
                             if m.bleed_seconds > 0 {
                                 summary.push_str(&format!(

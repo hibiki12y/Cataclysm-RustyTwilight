@@ -1,5 +1,6 @@
 //! A single hit of known strength isolates the death rules from attack rolls.
 mod fields;
+mod offspring;
 use super::*;
 use crate::{Catalog, Cell, ItemInstance, Map, Point, WorldSnapshot};
 use serde_json::{json, Value};

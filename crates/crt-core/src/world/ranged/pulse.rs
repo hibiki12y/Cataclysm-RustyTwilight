@@ -85,7 +85,8 @@ impl World<'_> {
             .native
             .as_ref()
             .and_then(|m| m.temporary_friendship)
-            .map(|n| u64::from(n) * SECOND);
+            .map(|n| u64::from(n) * SECOND)
+            .or_else(|| actor.offspring.and_then(|o| o.truce()));
         let permanent = actor.bn_friendly() || actor.tamed_by_feeding();
         if let Some(until) = actor.timers.friendly_until {
             let refreshed = self.robot_pulses_enabled()
@@ -189,11 +190,12 @@ impl World<'_> {
     }
 
     pub(super) fn apply_pulses(&mut self, center: Point, radii: PulseRadii, now: u64) {
-        let mut index = 0;
-        while index < self.zombies.len() {
+        for slot in self.monster_slots() {
+            let Some(index) = self.monster_index(slot) else {
+                continue;
+            };
             let m = &self.zombies[index];
             if !m.electronic() {
-                index += 1;
                 continue;
             }
             let at = m.position;
@@ -210,7 +212,6 @@ impl World<'_> {
             {
                 self.scramble(index, now);
             }
-            index += 1;
         }
         if let Some(radius) = radii.emp {
             if self.exposed(center, self.player, radius).is_some() {

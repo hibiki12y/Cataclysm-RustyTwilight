@@ -112,7 +112,7 @@ impl Hordes {
         let def = data
             .monster_definition(&record.id)
             .context("missing horde actor")?;
-        let mut actor = Monster::revived(slot, Point { x: 0, y: 0 }, def);
+        let mut actor = Monster::from_definition(slot, Point { x: 0, y: 0 }, def);
         actor.hp = record.hp;
         actor.loot = record.loot.clone();
         actor.held = record.held.clone();

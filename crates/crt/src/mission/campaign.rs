@@ -217,8 +217,9 @@ pub enum CampaignRules {
     NativeRobotItems,
     MonsterGuns,
     RobotPulses,
-    #[default]
     DeathEffects,
+    #[default]
+    DeathSpawns,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

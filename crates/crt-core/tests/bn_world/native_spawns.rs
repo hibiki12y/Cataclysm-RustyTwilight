@@ -229,3 +229,102 @@ fn small_blob_health_is_bound_to_the_saved_split_speed() {
         );
     }
 }
+
+/// Strike the original creature and replay from both sides of the hit.
+/// A split shares the original deadline, while an ordinary brood is wild.
+#[test]
+fn split_allegiance_is_inherited_without_pet_ownership() {
+    use crt_core::{Action, Direction, MonsterAttitude, Outcome};
+    for (kind, side) in [
+        ("mon_blob", -1),
+        ("mon_blob", 9),
+        ("mon_worm", -1),
+        ("mon_worm", 9),
+    ] {
+        let files = Files::new();
+        edit_native(&files, "test.sav", |row| {
+            row["player"]["weapon"] = json!({"typeid":"katana"});
+            row["active_monsters"] = json!([{"typeid":kind, "hp":1, "pos_abs":[-6,-7,0],
+                "friendly":side, "no_extra_death_drops":true, "effects":{"stunned":{
+                "12":{"bp":"num_bp","eff_type":"stunned","duration":60,"intensity":1}}}}]);
+        });
+        let save = files.load().unwrap();
+        drop(files);
+        let setup = || {
+            let mut w = tactical(&save);
+            w.enable_death_effects().unwrap();
+            w.enable_death_spawns().unwrap();
+            w
+        };
+        let mut w = setup();
+        let mut copy = setup();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let strike = Action::Step(Direction::East);
+        for _ in 0..3 {
+            let result = w.apply(strike);
+            assert_eq!(copy.apply(strike), result);
+            if result == Outcome::Killed {
+                break;
+            }
+        }
+        assert_eq!(w.kills(), 1, "{kind}, side {side}");
+        assert_eq!(w.monsters(), copy.monsters());
+        assert_eq!(w.monsters().len(), 2);
+        let split = kind == "mon_blob";
+        let until = (split && side > 0).then_some(900 - w.elapsed_moves());
+        for m in w.monsters() {
+            assert_eq!(m.bn_friendly(), split && side < 0);
+            assert_eq!(m.attitude(w.player()) == MonsterAttitude::Friend, split);
+            assert_eq!(w.temporary_friendship_moves(m), until);
+            assert!(!m.bn_pet_effect());
+            assert!(m.native_speed().is_none());
+            assert!(m.offspring_speed().is_some());
+        }
+        let mut resumed = setup();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(resumed.monsters(), w.monsters());
+        if let Some(left) = until {
+            for deadline in [None, Some(899), Some(901)] {
+                let mut altered = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+                let timers = altered["zones"][0]["monsters"][0]["timers"]
+                    .as_object_mut()
+                    .unwrap();
+                assert_eq!(timers.remove("friendly_until").unwrap(), 900);
+                if let Some(t) = deadline {
+                    timers.insert("friendly_until".into(), json!(t));
+                }
+                let bad = serde_json::from_value(altered).unwrap();
+                let err = setup()
+                    .restore_snapshot(&bad, |_| unreachable!())
+                    .unwrap_err();
+                assert_eq!(
+                    err.root_cause().to_string(),
+                    if deadline.is_some() {
+                        "invalid temporary allegiance"
+                    } else {
+                        "missing temporary allegiance"
+                    }
+                );
+            }
+            resumed.advance_time(left as u32 - 1).unwrap();
+            let mut last = setup();
+            last.restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert!(last
+                .monsters()
+                .iter()
+                .all(|m| last.temporary_friendship_moves(m) == Some(1)));
+            last.advance_time(1).unwrap();
+            assert!(last
+                .monsters()
+                .iter()
+                .all(|m| m.attitude(last.player()) != MonsterAttitude::Friend));
+            setup()
+                .restore_snapshot(&last.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+        }
+    }
+}

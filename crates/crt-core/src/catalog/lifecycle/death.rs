@@ -40,7 +40,30 @@ impl FieldRelease {
     }
 }
 
+/// Each shipped death has at most one replacement family. Multiple
+/// spellings of the same family still describe a single split.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DeathSpawn {
+    Worms,
+    Rats,
+    Nymphs,
+    Blobs,
+}
+
 impl MonsterDefinition {
+    pub(crate) fn death_spawn(&self) -> Option<DeathSpawn> {
+        self.life
+            .death_functions
+            .iter()
+            .find_map(|s| match s.as_str() {
+                "WORM" => Some(DeathSpawn::Worms),
+                "RATKING" => Some(DeathSpawn::Rats),
+                "PREG_ROACH" => Some(DeathSpawn::Nymphs),
+                "BLOBSPLIT" | "BRAINBLOB" => Some(DeathSpawn::Blobs),
+                _ => None,
+            })
+    }
+
     pub(crate) fn death_fields(&self) -> impl Iterator<Item = FieldRelease> + '_ {
         self.life
             .death_functions
@@ -55,13 +78,14 @@ impl MonsterDefinition {
 
     /// Some definitions combine a field or a transformation with NORMAL.
     /// Unimplemented special deaths keep the earlier corpse behavior.
-    pub(crate) fn leaves_corpse(&self, effects: bool) -> bool {
+    pub(crate) fn leaves_corpse(&self, effects: bool, offspring: bool) -> bool {
         let deaths = &self.life.death_functions;
         !self.flags.contains("NO_CORPSE")
             && (!effects
                 || deaths.contains("NORMAL")
                 || !self.leaves_wreck()
                     && self.death_fields().next().is_none()
+                    && (!offspring || self.death_spawn().is_none())
                     && !["MELT", "DISAPPEAR", "DISINTEGRATE", "FUNGUS"]
                         .iter()
                         .any(|id| deaths.contains(*id)))

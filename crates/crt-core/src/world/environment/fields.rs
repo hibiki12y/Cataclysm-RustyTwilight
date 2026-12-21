@@ -571,7 +571,7 @@ impl World<'_> {
     }
 
     /// Moving through a burning or toxic square damages monsters too.
-    /// Process from the back so successful deaths never shift a pending actor.
+    /// Preserve reverse spawn order even if deaths change the population.
     pub(in crate::world) fn field_damage_to_monsters(&mut self, second: u64, first_second: u64) {
         if self
             .environment
@@ -580,7 +580,10 @@ impl World<'_> {
         {
             return;
         }
-        for i in (0..self.zombies.len()).rev() {
+        for slot in self.monster_slots().into_iter().rev() {
+            let Some(i) = self.monster_index(slot) else {
+                continue;
+            };
             let actor = &self.zombies[i];
             let p = actor.position;
             let def = actor

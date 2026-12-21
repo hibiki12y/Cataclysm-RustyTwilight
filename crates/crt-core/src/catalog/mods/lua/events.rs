@@ -203,9 +203,9 @@ impl Session {
         }
         self.messages.push_back(line);
     }
-    /// A monster has already left the simulation when its death hook runs.
-    /// Keep the kill, report hook failures, and discard the rejected edits.
-    pub(crate) fn notify_death(&mut self, event: Event<'_>) {
+    /// A death or replacement is already committed when these hooks run.
+    /// Keep the outcome, report hook failures and discard rejected edits.
+    pub(crate) fn notify_committed(&mut self, event: Event<'_>) {
         if let Err(e) = self.emit(event) {
             self.report_error(e);
         }

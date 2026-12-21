@@ -679,6 +679,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::DeathEffects {
                     game.world.enable_death_effects()?;
                 }
+                if self.campaign_rules >= CampaignRules::DeathSpawns {
+                    game.world.enable_death_spawns()?;
+                }
                 if self.campaign_rules >= CampaignRules::FungalInfection {
                     game.world.enable_fungal_monsters()?;
                 }

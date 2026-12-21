@@ -11,6 +11,8 @@ pub(super) use fungus::Conversion;
 mod migration;
 pub use migration::HordeSighting;
 mod native;
+mod offspring;
+pub(super) use offspring::Offspring;
 mod restore;
 mod spores;
 
@@ -92,6 +94,8 @@ struct Population {
     spores: Option<spores::Release>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     deployments: Vec<deployment::Birth>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    broods: Vec<offspring::Birth>,
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
@@ -120,6 +124,12 @@ pub(super) struct Lifecycle {
         skip_serializing_if = "Option::is_none"
     )]
     death_rules: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    offspring_rules: Option<u64>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -174,36 +184,13 @@ impl<'a> Monster<'a> {
         self.last_seen = None;
         self.credit = 0;
     }
-    pub(super) fn revived(slot: usize, position: Point, def: &'a MonsterDefinition) -> Self {
-        Self {
-            spawn_index: slot,
-            spell_effects: Vec::new(),
-            summon: None,
-            mission_pet: None,
-            hub_turret: false,
-            rescue_dog: false,
-            position,
-            kind: ZombieKind::Dynamic(&def.id),
-            definition: Some(def),
-            hp: def.hp.div_ceil(2),
-            timers: Default::default(),
-            native: None,
-            deployed: None,
-            stats: def.stats(),
-            credit: 0,
-            last_seen: None,
-            bleeding: 0,
-            bleed_seconds: 0,
-            loot: Vec::new(),
-            held: Vec::new(),
-        }
-    }
 }
 
 impl Population {
     fn born(&self, slot: usize) -> u64 {
         self.spore_birth(slot)
             .or_else(|| self.robot_birth(slot))
+            .or_else(|| self.offspring_birth(slot))
             .unwrap_or(self.arrived)
     }
 
@@ -212,6 +199,7 @@ impl Population {
             arrived,
             spores: None,
             deployments: Vec::new(),
+            broods: Vec::new(),
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
         }
@@ -306,7 +294,9 @@ impl Population {
             }
             let monsters = &mut world.zombies;
             let at = monsters.partition_point(|m| m.spawn_index < slot);
-            monsters.insert(at, Monster::revived(slot, pos, def));
+            let mut revived = Monster::from_definition(slot, pos, def);
+            revived.hp = def.hp.div_ceil(2);
+            monsters.insert(at, revived);
             fate.remains = None;
             fate.dead = false;
             fate.revivals += 1;
@@ -328,6 +318,7 @@ impl World<'_> {
             native_evolution: None,
             decay_rules: None,
             death_rules: None,
+            offspring_rules: None,
             fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
@@ -434,7 +425,9 @@ impl World<'_> {
         life.dead = true;
         life.non_player_deaths += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
-        if def.is_some_and(|d| !d.leaves_corpse(s.death_rules.is_some())) {
+        if def
+            .is_some_and(|d| !d.leaves_corpse(s.death_rules.is_some(), s.offspring_rules.is_some()))
+        {
             return;
         }
         let revive_at = def
@@ -503,6 +496,7 @@ impl World<'_> {
             || aged(population.arrived)
             || population.spores.is_some_and(|release| aged(release.at))
             || population.deployments.iter().any(|birth| aged(birth.at))
+            || population.broods.iter().any(|birth| aged(birth.at))
             || population.visitors.values().any(|v| aged(v.born))
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");

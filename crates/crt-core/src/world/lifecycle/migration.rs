@@ -118,7 +118,8 @@ impl<'a> World<'a> {
                     .get(&home.zone)
                     .context("unknown migrant origin")?;
                 let spawned = source.spore_birth(home.slot).is_some()
-                    || source.robot_birth(home.slot).is_some();
+                    || source.robot_birth(home.slot).is_some()
+                    || source.offspring_birth(home.slot).is_some();
                 // A mission reward has a high home slot. A led gift can
                 // change levels within a native column even when it is
                 // too small to ride across the surface frontier.

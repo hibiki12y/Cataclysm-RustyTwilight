@@ -317,6 +317,8 @@ pub struct Monster<'a> {
     native: Option<std::sync::Arc<bn_save::monsters::NativeMonster>>,
     /// Regenerated from the physical item used on the source map.
     deployed: Option<Box<lifecycle::RobotOrigin>>,
+    /// Rebuilt from the source population, independent of the current zone and slot.
+    offspring: Option<lifecycle::Offspring>,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,
@@ -628,18 +630,13 @@ impl<'a> World<'a> {
 
     fn spawn(&mut self, position: Point, kind: ZombieKind<'a>, stats: ZombieStats) -> Result<()> {
         stats.validate()?;
-        self.insert_monster(position, kind, stats, None, Vec::new(), false)
+        let actor = Monster::new(self.next_monster_slot(), position, kind, stats);
+        self.insert_monster(actor, false).map(drop)
     }
 
-    fn insert_monster(
-        &mut self,
-        position: Point,
-        kind: ZombieKind<'a>,
-        stats: ZombieStats,
-        definition: Option<&'a crate::MonsterDefinition>,
-        loot: Vec<(Item, u16)>,
-        ridden: bool,
-    ) -> Result<()> {
+    fn insert_monster(&mut self, actor: Monster<'a>, ridden: bool) -> Result<usize> {
+        let position = actor.position;
+        let kind = actor.kind;
         ensure!(
             self.map
                 .catalog()
@@ -660,29 +657,13 @@ impl<'a> World<'a> {
         );
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Monster(kind.id(), false))?;
-        self.zombies.push(Monster {
-            timers: Default::default(),
-            native: None,
-            deployed: None,
-            spell_effects: Vec::new(),
-            summon: None,
-            mission_pet: None,
-            hub_turret: false,
-            rescue_dog: false,
-            spawn_index: self.next_monster_slot(),
-            kind,
-            definition,
-            loot,
-            held: Vec::new(),
-            position,
-            hp: stats.hp,
-            bleeding: 0,
-            bleed_seconds: 0,
-            stats,
-            credit: 0,
-            last_seen: None,
-        });
-        Ok(())
+        // Ordinary spawns can arrive after a high-slot pet, deployment
+        // or split. Keep turn order stable for every lookup by spawn id.
+        let index = self
+            .zombies
+            .partition_point(|m| m.spawn_index < actor.spawn_index);
+        self.zombies.insert(index, actor);
+        Ok(index)
     }
 
     /// Simulate a terrain-only route without fighting or moving enemies in the live world.
@@ -1051,7 +1032,10 @@ impl<'a> World<'a> {
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         self.advance_mech_cells(start);
         self.advance_food_temperature(start);
-        self.advance_corpse_decay(start);
+        let timed_deaths = self.death_spawns_enabled();
+        if !timed_deaths {
+            self.advance_corpse_decay(start);
+        }
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
@@ -1078,6 +1062,10 @@ impl<'a> World<'a> {
                 || self.has_parked_lead())
         {
             self.advance_zombies(elapsed);
+        }
+        if timed_deaths {
+            // A body created during the action ages only since the fatal hit.
+            self.advance_corpse_decay(start);
         }
         self.retire_buffs();
         self.use_oxygen(turns);

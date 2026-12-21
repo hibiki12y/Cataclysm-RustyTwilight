@@ -56,8 +56,8 @@ impl Nearby {
                 .get(i)
                 .and_then(|m| m.pet)
                 .is_some_and(|pet| pet.rider);
-            world.spawn_native_monster(*pos, id, ridden)?;
-            let actor = world.zombies.last_mut().context("missing BN monster")?;
+            let index = world.spawn_native_monster(*pos, id, ridden)?;
+            let actor = &mut world.zombies[index];
             if let Some(state) = self.actors.states.get(i) {
                 state.apply(actor, world.map.catalog())?;
                 if *hp > actor.max_hp() {

@@ -112,11 +112,7 @@ impl<'a> World<'a> {
             slot,
         ))?;
         let seed = hash.finish();
-        let mut actor = Monster::revived(slot, position, def);
-        actor.hp = def.hp;
-        actor.loot = data.monster_loot(ID, seed)?;
-        actor.held = data.held_loot(def, seed)?;
-        Ok(actor)
+        Monster::spawned(slot, position, def, data, seed)
     }
 
     /// Resolve each candidate against current occupants and terrain. On

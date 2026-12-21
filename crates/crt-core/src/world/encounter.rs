@@ -21,6 +21,68 @@ impl MonsterDefinition {
     }
 }
 
+impl<'a> Monster<'a> {
+    /// Construct a full-health actor without rolling equipment. Fixed
+    /// valley creatures, summons and revivals all start without loot.
+    pub(super) fn new(
+        slot: usize,
+        position: Point,
+        kind: ZombieKind<'a>,
+        stats: crate::ZombieStats,
+    ) -> Self {
+        Self {
+            spawn_index: slot,
+            spell_effects: Vec::new(),
+            summon: None,
+            mission_pet: None,
+            hub_turret: false,
+            rescue_dog: false,
+            position,
+            kind,
+            definition: None,
+            hp: stats.hp,
+            timers: Default::default(),
+            native: None,
+            deployed: None,
+            offspring: None,
+            stats,
+            credit: 0,
+            last_seen: None,
+            bleeding: 0,
+            bleed_seconds: 0,
+            loot: Vec::new(),
+            held: Vec::new(),
+        }
+    }
+
+    pub(super) fn from_definition(
+        slot: usize,
+        position: Point,
+        def: &'a MonsterDefinition,
+    ) -> Self {
+        Self {
+            definition: Some(def),
+            ..Self::new(slot, position, ZombieKind::Dynamic(&def.id), def.stats())
+        }
+    }
+
+    /// Bind inventory and held gear to one spawn draw. Rebuilding the
+    /// original actor must use the same draw without advancing the world RNG.
+    pub(super) fn spawned(
+        slot: usize,
+        position: Point,
+        def: &'a MonsterDefinition,
+        data: &Catalog,
+        seed: u64,
+    ) -> Result<Self> {
+        Ok(Self {
+            loot: data.monster_loot(&def.id, seed)?,
+            held: data.held_loot(def, seed)?,
+            ..Self::from_definition(slot, position, def)
+        })
+    }
+}
+
 impl Monster<'_> {
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
@@ -76,6 +138,12 @@ impl Monster<'_> {
     /// The saved base speed of a native creature, excluding temporary modifiers.
     pub fn native_speed(&self) -> Option<u16> {
         self.native.as_ref().map(|_| self.stats.speed)
+    }
+
+    /// The creature's individual speed after a death spawn. A split
+    /// fragment can differ from both its parent and its species template.
+    pub fn offspring_speed(&self) -> Option<u16> {
+        self.offspring.map(|_| self.stats.speed)
     }
 
     /// The spawn-time draw is part of the checkpoint's rules, even before a kill.
@@ -152,7 +220,7 @@ impl<'a> World<'a> {
     /// Resolve the id from this map's catalog, including zero-dice and stationary species.
     /// A rejected spawn must not consume a loot roll.
     pub fn spawn_monster(&mut self, position: Point, id: &str) -> Result<()> {
-        self.spawn_native_monster(position, id, false)
+        self.spawn_native_monster(position, id, false).map(drop)
     }
 
     pub(super) fn spawn_native_monster(
@@ -160,7 +228,7 @@ impl<'a> World<'a> {
         position: Point,
         id: &str,
         ridden: bool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         self.spawn_defined(position, combat_definition(self.map.catalog(), id)?, ridden)
     }
 
@@ -169,7 +237,7 @@ impl<'a> World<'a> {
         position: Point,
         def: &'a MonsterDefinition,
         ridden: bool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         ensure!(
             self.map
                 .at(position)
@@ -180,19 +248,10 @@ impl<'a> World<'a> {
         let mut rolls = self.drop_rolls;
         let seed = rolls.next();
         let data = self.map.catalog();
-        let loot = data.monster_loot(&def.id, seed)?;
-        let held = data.held_loot(def, seed)?;
-        self.insert_monster(
-            position,
-            ZombieKind::Dynamic(&def.id),
-            def.stats(),
-            Some(def),
-            loot,
-            ridden,
-        )?;
-        self.zombies.last_mut().expect("inserted monster").held = held;
+        let actor = Monster::spawned(self.next_monster_slot(), position, def, data, seed)?;
+        let index = self.insert_monster(actor, ridden)?;
         self.drop_rolls = rolls;
-        Ok(())
+        Ok(index)
     }
 
     /// Keep the first occupant of each marked square in place. Additional

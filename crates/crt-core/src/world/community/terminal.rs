@@ -243,10 +243,7 @@ impl<'a> World<'a> {
             "invalid lab guard"
         );
         let slot = ANALYZER_GUARD + n;
-        let mut actor = Monster::revived(slot, at, def);
-        actor.hp = def.hp;
-        actor.loot = data.monster_loot(ROBOT, seed ^ slot as u64)?;
-        actor.held = data.held_loot(def, seed ^ slot as u64)?;
+        let actor = Monster::spawned(slot, at, def, data, seed ^ slot as u64)?;
         let i = self.zombies.partition_point(|m| m.spawn_index < slot);
         ensure!(
             !self.zombies.get(i).is_some_and(|m| m.spawn_index == slot),

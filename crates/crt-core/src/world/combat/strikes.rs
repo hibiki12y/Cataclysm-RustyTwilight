@@ -844,24 +844,22 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Monsters lose three HP per successful bleed check. Process the current
-    /// index again after a death, since removing it shifts the next actor left.
+    /// Only actors bleeding at the start of this turn take a check.
     pub(in crate::world) fn advance_monster_bleeding(&mut self, turn: u64) {
         let rules = self.map.catalog().injury_rules();
-        let mut index = 0;
-        while index < self.zombies.len() {
+        for slot in self.affected_monsters(|m| m.bleeding > 0) {
+            let Some(index) = self.monster_index(slot) else {
+                continue;
+            };
             let actor = &mut self.zombies[index];
-            if actor.bleeding > 0 {
-                let lose_hp = self
-                    .injury_rolls
-                    .below((9 / u64::from(actor.bleeding)).max(1))
-                    == 0;
-                rules.decay_bleed(&mut actor.bleeding, &mut actor.bleed_seconds, turn);
-                if lose_hp && self.hurt_monster(index, 3) == Outcome::Killed {
-                    continue;
-                }
+            let lose_hp = self
+                .injury_rolls
+                .below((9 / u64::from(actor.bleeding)).max(1))
+                == 0;
+            rules.decay_bleed(&mut actor.bleeding, &mut actor.bleed_seconds, turn);
+            if lose_hp {
+                self.hurt_monster(index, 3);
             }
-            index += 1;
         }
     }
 

@@ -154,10 +154,12 @@ impl World<'_> {
         {
             return penalties;
         }
-        for i in (0..self.zombies.len()).rev() {
+        for slot in self.monster_slots().into_iter().rev() {
+            let Some(i) = self.monster_index(slot) else {
+                continue;
+            };
             self.enter_monster_web(i);
             let mut contact = self.monster_contact(i, second, second - first_second - 1);
-            let slot = self.zombies[i].spawn_index;
             if contact.haze > 0 {
                 let n = contact.haze;
                 if !self.convert_monster(i, second * u64::from(crate::MOVES_PER_TURN)) {

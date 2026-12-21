@@ -912,3 +912,7 @@
   actor health at `BnSave::load_world` and separately at checkpoint
   restore. A native small blob can have 48 HP at speed 48 even though
   its definition has 40 HP. Keep a non-blob control in the same test.
+- Check a long action from both whole and partial seconds against split
+  waits and a reload at the fatal tick. New creatures earn moves only
+  after birth. Keep ordinary movement decisions independent of calendar
+  ticks and replay the seed 42 shore errand through the return trip.
