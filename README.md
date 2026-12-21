@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.202.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.203.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -2036,6 +2036,23 @@ cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --se
 
 The first two commands save while a hostile turret is aiming, then wait two more turns for its last shot. The third command shows a friendly turret firing four rounds at a hulk with 86 rounds left. In the last example, the survivor blocks the line of fire for three turns. Step north with **8** to let the turret start aiming.
 
+## EMP and scrambler grenades
+
+In a new campaign or a BN world first imported with v0.203.0 or later, press **`;`** to open your inventory, select a grenade, aim with **@** and throw with **.**. An **EMP** can shut down a robot for recovery or deal electric damage. It can also drain your bionic reserve and battery-powered tools on the ground. A **scrambler** makes electronic enemies fight on your side for a short time. Both grenades have a three-second fuse and a four-square radius.
+
+Watch the **Temporary ally** countdown. The robot can fight enemies it sees, but you cannot reload or dismantle it. Find cover before its original behavior returns.
+
+```sh
+cargo run --quiet --locked -- --ranged --item-info EMPbomb
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay ';2@7...' --save emp-v203.json
+cargo run --quiet --locked -- --load emp-v203.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_expiry/test.sav --seed 317 --replay '.' --save ally-v203.json
+cargo run --quiet --locked -- --load ally-v203.json --replay '.'
+```
+
+The first command shows the EMP bomb's ten-square pulse and seven-square pressure wave under `pulse`. The next two commands save with 0.19 seconds left on the grenade, then show a light turret with 2,001 damage and 17 rounds of 9 mm ammunition on the ground. The scrambler example leaves 18.17 seconds of protection. The last two commands save one second before the imported truce ends, then show the turret aiming at you.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2907,7 +2924,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.202.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.203.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

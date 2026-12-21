@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.202.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.203.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2547,6 +2547,37 @@ cargo run --quiet --locked -- --import-bn-world demo/turret_screen/test.sav --se
 
 보이는 사수의 `gun_attacks`에는 공격 ID, 총기, 탄종, 가능한 발수, 활성 여부, 남은 재사용 대기 시간과 조준 시간이 나옵니다. 시간 단위는 행동점이고 100행동점이 1초입니다. `move_debt_hundredths`는 사수가 갚아야 할 행동점의 100분의 1 단위입니다. `combat_report.attacks[].trajectory.gun`에서 각 발의 총기와 탄종을 확인합니다. 현재 규칙에는 산탄 다중 투사체, 폭발탄, 빔, 화살과 투척물, 특수 효과 탄환의 부가 효과, 차량과 NPC를 직접 겨냥하는 공격이 포함되지 않습니다.
 
+## EMP와 스크램블러
+
+v0.203.0부터 새 캠페인과 새로 가져온 BN 월드에서 **`;`** 로 소지품을 열고 수류탄을 고른 뒤 **@** 로 조준하고 **.** 으로 던지세요. **EMP**는 로봇을 꺼서 회수하거나 전기 피해를 줍니다. 생존자의 생체 전력과 바닥에 놓인 전기 도구도 방전될 수 있습니다. **스크램블러**는 전자 장치를 갖춘 적을 잠시 아군으로 만듭니다. 두 수류탄의 신관은 3초, 반경은 4칸입니다.
+
+**임시 우호** 옆의 시간이 끝나면 원래 태도로 돌아갑니다. 임시 아군은 보이는 적과 싸울 수 있지만 소유권은 생기지 않습니다. 그동안 장전하거나 해체할 수 없습니다. 남은 시간이 적으면 엄폐할 곳을 먼저 찾으세요.
+
+```sh
+cargo run --quiet --locked -- --ranged --item-info EMPbomb
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 2 --replay ';2@7...' --save emp-v203.json
+cargo run --quiet --locked -- --load emp-v203.json --replay '.'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_scramble/test.sav --seed 317 --replay ';2@7....'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_expiry/test.sav --seed 317 --replay '.' --save ally-v203.json
+cargo run --quiet --locked -- --load ally-v203.json --replay '.'
+```
+
+첫 명령의 `pulse`에서 EMP 폭탄의 전자기파 반경 10칸과 폭압 반경 7칸을 확인하세요. 다음 두 명령은 EMP 수류탄이 터지기 0.19초 전에 저장하고, 재개하면 손상도 2,001의 경량 터렛과 9 mm 탄약 17발이 바닥에 놓입니다. 네 번째 명령은 스크램블러가 작동한 뒤 18.17초의 우호 시간이 남습니다. 마지막 두 명령은 우호 시간이 1초 남은 원본 터렛을 불러와 조준 경고가 나타날 때까지 기다립니다.
+
+### 전자기파와 임시 우호 규칙
+
+[도구 정의](crt-core/src/catalog/ranged/pulses.rs)에서 비활성 도구와 작동형을 상속 처리 뒤 연결합니다. `grenade_emp`와 `scrambler`는 `target_charges`를 읽습니다. 시간을 직접 정하는 `EMPbomb`은 한 번에 던지는 조작에 맞춰 작동형의 최대 시간인 10초를 씁니다. 작동 중인 BN 폭발물은 남은 신관을 임의로 바꾸지 않도록 가져오기를 거부합니다.
+
+[전자기파](crt-core/src/world/ranged/pulse.rs)는 폭압과 별도로 거리를 재며, 사이에 통과할 수 없는 장애물이 있으면 차단됩니다. 아주 작은 전자 로봇은 1/6, 작은 로봇은 1/3의 확률로 꺼질 수 있습니다. [수동 정지](crt-core/src/world/mounts/robots/shutdown.rs)와 동일한 손상도와 잔탄을 쓰고 장비는 기체 위치에 놓습니다. 탑승 중이거나 임무가 추적하는 기체는 물건으로 바꾸지 않습니다. 정지하지 않은 전자 개체에는 10면체 주사위 10개를 굴린 만큼 전기 피해를 줍니다. 살아남으면 1/6 확률로 임시 우호가 됩니다.
+
+생체 전력은 보유량 중 최대 1,000 kJ까지를 기준으로 1/3을 넘는 정수 kJ부터 해당 양까지 잃습니다. 1 kJ 미만의 나머지는 유지됩니다. 바닥의 일체형 배터리 도구는 방전되고 소지품, 분리형 전지와 벽 뒤의 도구는 유지됩니다. 전자기파 난수는 투척 오차와 분리해 저장합니다.
+
+BN의 양수 `friendly`는 남은 초로, 음수는 지속적인 우호 관계로 읽습니다. [임시 아군](crt-core/src/world/allies.rs)은 근처의 보이는 적에게 접근해 싸우고, 무장한 사수는 아군 사선을 보호합니다. 임시 아군이 올린 처치는 생존자의 개인 처치에 포함하지 않습니다. 우호 상태가 바뀌면 조준, 붙잡기와 이전 추적 목표를 지웁니다. 탄약, 재사용 대기 시간과 이미 지출한 행동 비용은 유지합니다.
+
+[BN 저장 대조](scripts/native-save-smoke.py)의 `robot_pulses`는 11단계입니다. 원본과 CRT에서 손상도 2,001의 기체와 17발이 같은 칸에 남았습니다. 같은 50 kJ에서 시작해 BN은 33 kJ, 예제 시드 2는 7 kJ가 남았습니다. BN에서 포착한 우호 7초와 24초는 각각 700과 2,400행동점으로 가져옵니다. 보이는 아군은 `temporary_friendship_moves`에 남은 시간을 표시합니다.
+
+BN에서는 공격 드론이 한 턴에 우호 시간을 여러 번 소모하기도 합니다. CRT는 이동 속도나 명령 수와 관계없이 1초에 100행동점씩 줄이고, 다른 층에서도 시간이 흐릅니다. 새 교란은 5~50초 동안 지속되며 기존 우호 시간을 줄이지 않습니다. 정식 계약이나 반려 관계도 그대로 유지합니다. [검사](crt-core/tests/bn_world/mounts/companions/pulses.rs)는 투척과 만료 직전의 재개, 두 층 사이의 이동, 권한과 난수 상태를 확인합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3625,7 +3656,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.202.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.201.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.203.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.202.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -3929,6 +3960,7 @@ just crt-check-saves
 
 ```sh
 python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
+python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case robot_pulses
 ```
 
 [이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 현재 버전으로 올리기 직전의 커밋을 빌드하므로 이전 릴리스에 나중에 들어간 수정도 포함됩니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
