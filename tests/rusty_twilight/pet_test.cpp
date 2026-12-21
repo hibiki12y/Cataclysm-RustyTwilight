@@ -2202,5 +2202,112 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off_full", "[.][crt_native_
     }
 }
 
+/// A friendly turret and a hostile one both need two turns before the first
+/// shot. Capture the remaining moves and the expiry of the targeting
+/// effect. Compare a full burst with a single round and two firing lines.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_turret_fire", "[.][crt_native_turret_fire]") {
+    prepare("CRT Gunner", point(6, 6));
+    set_time(calendar::turn_zero + 12_hours);
+    auto& who = get_avatar();
+    const auto origin = who.bub_pos();
+    const auto nine = itype_id("9mmfmj");
+    const auto targeted = efftype_id("targeted");
+    disable_mapgen = false;
+    const auto place = [&](const auto& offset) -> monster& {
+        auto* const turret = g->place_critter_at(mtype_id("mon_turret_light"), origin + offset);
+        REQUIRE(turret != nullptr);
+        turret->set_moves(0);
+        turret->set_special_attack_cooldown("gun", 0);
+        return *turret;
+    };
+    const auto target = [&](const auto& offset) -> monster& {
+        auto* const hulk = g->place_critter_at(mtype_id("mon_zombie_hulk"), origin + offset);
+        REQUIRE(hulk != nullptr);
+        // Only the turret acts. The hulk is also unable to move in a CRT replay.
+        hulk->add_effect(efftype_id("stunned"), 60_turns);
+        REQUIRE(hulk->get_hp() == 480);
+        return *hulk;
+    };
+    const auto shoot = [&](monster& turret, const std::string& prefix, int shots) -> void {
+        get_map().build_map_cache(0);
+        const auto rounds = turret.ammo.at(nine);
+        capture(prefix + "_start");
+        run_turns(turret, 1);
+        REQUIRE(turret.moves == -100);
+        REQUIRE(turret.get_effect_dur(targeted) == 8_turns);
+        REQUIRE(turret.get_special_attack_cooldown("gun") == 1);
+        REQUIRE(turret.ammo.at(nine) == rounds);
+        capture(prefix + "_aim");
+        run_turns(turret, 1);
+        REQUIRE(turret.moves == 0);
+        REQUIRE(turret.get_effect_dur(targeted) == 7_turns);
+        REQUIRE(turret.get_special_attack_cooldown("gun") == 0);
+        REQUIRE(turret.ammo.at(nine) == rounds);
+        capture(prefix + "_ready");
+        const auto roll = rng_scope{42};
+        run_turns(turret, 1);
+        REQUIRE(turret.moves == -50);
+        REQUIRE(turret.ammo.at(nine) == rounds - shots);
+        REQUIRE(turret.get_special_attack_cooldown("gun") == 1);
+        REQUIRE(turret.has_effect(targeted));
+        REQUIRE(to_turns<int>(turret.get_effect_dur(targeted)) == -4);
+        capture(prefix + "_fired");
+    };
+    const auto hp = who.get_hp();
+    SECTION("friendly burst") {
+        auto& turret = place(point_east);
+        turret.friendly = -1;
+        auto& hulk = target(point(3, 0));
+        shoot(turret, "friendly", 4);
+        // Per-round rounding varies between 30 and 31 damage.
+        REQUIRE(hulk.get_hp() >= 356);
+        REQUIRE(hulk.get_hp() <= 360);
+        REQUIRE(who.get_hp() == hp);
+    }
+    SECTION("hostile last round") {
+        auto& turret = place(point(2, 0));
+        turret.ammo[nine] = 1;
+        shoot(turret, "hostile", 1);
+        REQUIRE(who.get_hp() >= hp - 31);
+        REQUIRE(who.get_hp() <= hp - 30);
+        // BN tries to target again even after the last round.
+        const auto after = who.get_hp();
+        run_turns(turret, 1);
+        REQUIRE(turret.get_effect_dur(targeted) == 8_turns);
+        REQUIRE(turret.moves == -150);
+        REQUIRE(who.get_hp() == after);
+        capture("empty_aim");
+    }
+    SECTION("survivor in the line of fire") {
+        auto& turret = place(point(2, 0));
+        turret.friendly = -1;
+        const auto& hulk = target(point_west);
+        get_map().build_map_cache(0);
+        capture("screened");
+        run_turns(turret, 3);
+        REQUIRE(!turret.has_effect(targeted));
+        REQUIRE(turret.ammo.at(nine) == 90);
+        REQUIRE(hulk.get_hp() == 480);
+        REQUIRE(who.get_hp() == hp);
+        capture("screened_wait");
+    }
+    SECTION("adjacent survivor") {
+        auto& turret = place(point_east);
+        turret.friendly = -1;
+        // BN exempts the adjacent survivor from the friendly fire check.
+        const auto& hulk = target(point(-2, 0));
+        get_map().build_map_cache(0);
+        capture("adjacent");
+        const auto roll = rng_scope{42};
+        run_turns(turret, 3);
+        REQUIRE(turret.ammo.at(nine) == 86);
+        // Per-round rounding varies between 30 and 31 damage.
+        REQUIRE(hulk.get_hp() >= 356);
+        REQUIRE(hulk.get_hp() <= 360);
+        REQUIRE(who.get_hp() == hp);
+        capture("adjacent_fired");
+    }
+}
+
 } // namespace
 #endif
