@@ -67,7 +67,7 @@ impl World<'_> {
                 };
                 self.drain_sprinkler(p, n);
                 let cells = square(&self.map, p, 1).map(|at| (at, 2)).collect();
-                self.place_spell_field(kind, cells);
+                self.place_field_area(kind, cells);
                 Some(TrapEffect::Spray {
                     acid: kind == FieldKind::Acid,
                     charges: n,

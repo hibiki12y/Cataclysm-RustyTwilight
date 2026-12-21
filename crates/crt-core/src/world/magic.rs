@@ -665,7 +665,7 @@ impl<'a> World<'a> {
             }
         }
         for (kind, cells) in staged.fields {
-            next.place_spell_field(kind, cells);
+            next.place_field_area(kind, cells);
         }
         *self = next;
         Ok(result)

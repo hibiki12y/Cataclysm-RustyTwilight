@@ -324,24 +324,9 @@ impl World<'_> {
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"
         );
-        let abilities = self.mutation_powers_enabled() || e.hazards.is_some();
-        saved.here.validate(
-            &self.map,
-            abilities,
-            e.hazards.is_some(),
-            self.trap_scripts_enabled(),
-            self.fungal_monsters_enabled(),
-            self.native_companion_actions_enabled(),
-        )?;
+        saved.here.validate(&self.map, self)?;
         for (id, fields) in &saved.parked {
-            fields.validate(
-                self.zone_map(id).context("missing field zone")?,
-                abilities,
-                e.hazards.is_some(),
-                self.trap_scripts_enabled(),
-                self.fungal_monsters_enabled(),
-                self.native_companion_actions_enabled(),
-            )?;
+            fields.validate(self.zone_map(id).context("missing field zone")?, self)?;
         }
         self.environment = Some(Environment {
             calendar: e.calendar,

@@ -1,8 +1,53 @@
 //! Data that determines what remains on the ground after a death.
 use super::{Catalog, Fingerprint, MonsterDefinition, Result};
-use crate::ItemDefinition;
+use crate::{FieldKind, ItemDefinition};
+use std::collections::BTreeSet;
+
+/// A finite release of one field. Distances use tenths of an orthogonal
+/// step to keep the shortest routes stable for diagonal neighbors.
+#[derive(Clone, Copy)]
+pub(crate) struct FieldRelease {
+    pub kind: FieldKind,
+    pub minimum: u16,
+    pub maximum: u16,
+    pub intensity: u8,
+    pub dense: u16,
+    pub reach: u16,
+}
+
+impl FieldRelease {
+    /// The observed sizes vary between deaths. Conserve the rolled
+    /// quantity and allow a plume to spread farther around a blocked side.
+    fn read(name: &str) -> Option<Self> {
+        use FieldKind::*;
+        let (kind, minimum, maximum, intensity, dense, reach) = match name {
+            "ACID" => (Acid, 3, 3, 3, 0, 0),
+            "GAS" => (ToxicGas, 150, 175, 3, 30, 80),
+            "SMOKEBURST" => (Smoke, 150, 175, 3, 30, 80),
+            "FUNGALBURST" => (FungalHaze, 60, 100, 1, 0, 80),
+            "BOOMER" => (Bile, 14, 16, 1, 0, 30),
+            "BOOMER_GLOW" => (Bile, 28, 32, 2, 14, 40),
+            _ => return None,
+        };
+        Some(Self {
+            kind,
+            minimum,
+            maximum,
+            intensity,
+            dense,
+            reach,
+        })
+    }
+}
 
 impl MonsterDefinition {
+    pub(crate) fn death_fields(&self) -> impl Iterator<Item = FieldRelease> + '_ {
+        self.life
+            .death_functions
+            .iter()
+            .filter_map(|id| FieldRelease::read(id))
+    }
+
     pub(crate) fn leaves_wreck(&self) -> bool {
         let deaths = &self.life.death_functions;
         deaths.contains("BROKEN") || deaths.contains("BROKEN_AMMO")
@@ -16,7 +61,8 @@ impl MonsterDefinition {
             && (!effects
                 || deaths.contains("NORMAL")
                 || !self.leaves_wreck()
-                    && !["MELT", "DISAPPEAR", "DISINTEGRATE", "ACID"]
+                    && self.death_fields().next().is_none()
+                    && !["MELT", "DISAPPEAR", "DISINTEGRATE", "FUNGUS"]
                         .iter()
                         .any(|id| deaths.contains(*id)))
     }
@@ -64,7 +110,9 @@ impl Catalog {
     pub(crate) fn death_hash(&self) -> Result<u64> {
         let mut hash = Fingerprint::new();
         self.bind_drop_sites(&mut hash)?;
+        let mut fields = BTreeSet::new();
         for def in self.monster_definitions() {
+            fields.extend(def.death_fields().map(|f| f.kind));
             hash.record(&(&def.id, &def.life.death_functions))?;
             if !def.leaves_wreck() && !def.flags.contains("DROPS_AMMO") {
                 continue;
@@ -80,6 +128,10 @@ impl Catalog {
                     ))?;
                 }
             }
+        }
+        for kind in fields {
+            let rules = &self.climate.fields[&kind];
+            hash.record(&(kind, rules, rules.underwater_age, rules.gas_absorption))?;
         }
         Ok(hash.finish())
     }

@@ -112,17 +112,16 @@ impl Fields {
         cloud.age = 0;
     }
 
-    pub(super) fn validate(
-        &self,
-        map: &Map<'_>,
-        abilities: bool,
-        hazards: bool,
-        sprinklers: bool,
-        fungus: bool,
-        companion_fields: bool,
-    ) -> Result<()> {
+    pub(super) fn validate(&self, map: &Map<'_>, world: &World<'_>) -> Result<()> {
+        let hazards = world.hazard_fields_enabled();
+        let abilities = world.mutation_powers_enabled() || hazards;
+        let sprinklers = world.trap_scripts_enabled();
+        let deaths = world.death_effects_enabled();
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
-            if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
+            if !(abilities
+                || deaths && kind == FieldKind::FungalHaze
+                || map.conditions.as_ref().is_some_and(|s| s.allows(kind)))
+            {
                 ensure!(
                     !self.cells.values().any(|cell| cell.contains_key(&kind)),
                     "mutation fields require active mutation rules or an imported source"
@@ -140,13 +139,15 @@ impl Fields {
                 };
                 ensure!(
                     (*k != FieldKind::Water || sprinklers)
-                        && (!k.companion_field() || companion_fields)
-                        && (*k != FieldKind::FungicidalGas || fungus)
+                        && (!k.companion_field()
+                            || world.native_companion_actions_enabled()
+                            || deaths && *k == FieldKind::Bile)
+                        && (*k != FieldKind::FungicidalGas || world.fungal_monsters_enabled())
                         && (hazards
                             || !k.requires_arcana()
                             || map.catalog().arcana_enabled()
                             || *k == FieldKind::Electricity && source().is_some()
-                            || *k == FieldKind::Acid && sprinklers)
+                            || *k == FieldKind::Acid && (sprinklers || deaths))
                         && (1..=3).contains(&c.intensity)
                         && ((0..i64::from(map.catalog().climate.fields[k].half_life))
                             .contains(&c.age)
@@ -406,12 +407,15 @@ impl World<'_> {
         self.observe();
         Ok(())
     }
-    /// Place an entire spell at once so fog never blocks its own far edge.
-    pub(in crate::world) fn place_spell_field(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
+    /// Place a whole area at once so fog never blocks its own far edge.
+    pub(in crate::world) fn place_field_area(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
         if cells.is_empty() {
             return;
         }
-        let e = self.environment.as_mut().expect("checked in preview");
+        let e = self
+            .environment
+            .as_mut()
+            .expect("fields require an environment");
         for (p, intensity) in cells {
             e.here.add(index(&self.map, p), kind, intensity);
         }

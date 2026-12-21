@@ -1,5 +1,6 @@
 //! Resolve a single health change after armor. Keep the amount that
 //! reached the target separate from HP actually lost and kill credit.
+mod clouds;
 mod salvage;
 #[cfg(test)]
 mod tests;
@@ -123,6 +124,7 @@ impl World<'_> {
             self.record_quest_kill(slain.kind);
             self.kills += 1;
         }
+        self.release_death_fields(&slain);
         true
     }
 }

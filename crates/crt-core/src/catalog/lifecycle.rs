@@ -1,6 +1,7 @@
 //! Growth and mass-based harvest entries from BN's monster and harvest tables.
 
 mod death;
+pub(crate) use death::FieldRelease;
 
 use super::{Catalog, MonsterDefinition};
 use crate::{fingerprint::Fingerprint, random::Random};

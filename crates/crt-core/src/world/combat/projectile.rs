@@ -345,7 +345,7 @@ impl World<'_> {
             path.path.push(p);
             let solid = self.map.standing_cost(p).is_none() || self.vehicle_obstacle(p);
             if kind == Some(Boomer) && self.environment.is_some() {
-                self.place_spell_field(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
+                self.place_field_area(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
             }
             if solid || self.npc_at(p).is_some() {
                 break;
@@ -548,6 +548,6 @@ impl World<'_> {
             }
         }
         self.combat_state().rolls = rng;
-        self.place_spell_field(FieldKind::Acid, fields);
+        self.place_field_area(FieldKind::Acid, fields);
     }
 }
