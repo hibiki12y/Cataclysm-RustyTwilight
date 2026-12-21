@@ -1,5 +1,12 @@
 # Rusty Twilight development
 
+- CRT rewrites BN's C++ in idiomatic Rust; it is not a transliteration.
+  Read BN for what happens (behaviour, numbers, save contents), then put
+  the rule in the right `crt-core` domain module. Do not copy BN's
+  function shapes, flags, globals or control flow, and do not add layers
+  named after work packages. Match accidental BN behaviour only where
+  saves depend on it; otherwise pick the clean rule and list it under
+  todo.md "의도적으로 다르게 두는 규칙" and in `crates/README.md`.
 - When planning a walk for a swimmer who will sink, verify both a dry
   detour and an unavoidable crossing. Follow the eastern guide on seed
   212 with full shelter supplies, escapes from grabs and a return trip.
