@@ -101,42 +101,7 @@ fn native_tracker_offers_retain_their_original_eligibility_checks() {
 fn native_tracker_legacy_offer_cannot_be_unlocked_by_changing_its_status() {
     let f = offer();
     let mut raw = serde_json::to_value(f.load().unwrap()).unwrap();
-    before_evolution(&mut raw);
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_carriers")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_dogs")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_city")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_packs")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_animals")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_horde")
-        .unwrap();
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_tracker")
-        .unwrap();
+    rewind(&mut raw, "0.171.0");
     let changed: BnSave = serde_json::from_value(raw.clone()).unwrap();
     let mut w = changed.build_nearby(data()).unwrap();
     w.enable_vehicles(data().vehicle_catalog().unwrap(), changed.calendar())

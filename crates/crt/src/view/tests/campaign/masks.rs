@@ -261,6 +261,7 @@ fn gas_mask_state_requires_the_new_campaign_rules() {
         worn["active"] = active.into();
         worn["item_vars"] = serde_json::json!({"gas_absorbed":absorbed.to_string()});
         let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let save = checkpoint::imported_by(save, CampaignRules::BookPractice);
         assert!(save.has_gas_mask_state());
         let start = Start {
             campaign: true,

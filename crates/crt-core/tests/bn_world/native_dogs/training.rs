@@ -242,13 +242,7 @@ fn pet_training_restores_adjusted_health_and_grants_combat_mount() {
         assert!(m.has_monster_flag("CANT_TRAIN") && !p.can_train);
         assert_eq!(p.combat_mount, id == "mon_moose");
         let mut raw = serde_json::to_value(s).unwrap();
-        before_mounted_combat(&mut raw);
-        raw.as_object_mut()
-            .unwrap()
-            .remove("native_pet_stash_activity");
-        raw.as_object_mut().unwrap().remove("native_mount_stairs");
-        raw.as_object_mut().unwrap().remove("native_mount_fear");
-        raw.as_object_mut().unwrap().remove("native_pet_training");
+        rewind(&mut raw, "0.190.0");
         assert!(bag_loader::loaded(raw).is_err());
         let f = Files::new();
         animal["hp"] = json!(hp + 1);

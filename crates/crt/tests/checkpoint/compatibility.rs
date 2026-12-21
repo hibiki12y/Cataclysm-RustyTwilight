@@ -3212,3 +3212,38 @@ fn native_mission_world_tracks_the_current_farm_after_source_deletion() {
     assert_eq!(done["npcs"][0]["credit"], 60000);
     assert_eq!(done, crt.replay(&["--load", "done.json", "--replay", ""]));
 }
+
+/// A genuine v0.206 save of an imported world, two seconds into a fire. That
+/// client burned the gasoline zombie eleven turns later and left the other
+/// one with 17 health. Resaving may only change the version, and the resaved
+/// game must end like the original.
+#[test]
+fn the_last_save_before_the_waves_burns_as_it_did() {
+    let crt = Sandbox::new("");
+    let original = include_bytes!("fixtures/blaze-206.json");
+    fs::write(crt.dir.join(SAVE), original).unwrap();
+    crt.replay(&["--load", SAVE, "--replay", "", "--save", "new.json"]);
+    let mut prior: Value = serde_json::from_slice(original).unwrap();
+    let current: Value =
+        serde_json::from_slice(&fs::read(crt.dir.join("new.json")).unwrap()).unwrap();
+    prior["game"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+    assert_eq!(current["game"], prior["game"]);
+    assert_eq!(current["game"]["campaign_rules"], "death_blasts");
+    assert!(current["game"]["state"]["world"].get("wave").is_none());
+
+    let turns = ".".repeat(11);
+    let end = crt.replay(&["--load", SAVE, "--replay", &turns]);
+    assert_eq!(end["elapsed_moves"], 1300);
+    assert_eq!(end["hp"], 100);
+    assert_eq!(
+        end["flame_deaths"],
+        json!([{"monster":"mon_gas_zombie","outcome":"exploded"}])
+    );
+    let actors = end["monsters"].as_array().unwrap();
+    assert_eq!(actors.len(), 1);
+    assert_eq!(actors[0]["id"], "mon_zombie");
+    assert_eq!(actors[0]["hp"], 17);
+    assert_eq!(actors[0]["burning_moves"], 2700);
+    assert_eq!(end, crt.replay(&["--load", "new.json", "--replay", &turns]));
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+}
