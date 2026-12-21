@@ -2441,6 +2441,36 @@ def turrets(dest):
         submap(world, terrain=[["t_grass", 144]])
 
 
+def pulses(dest):
+    """Aim one square north of the survivor, clear of the damaged turret."""
+    for name, tool in (
+        ("pulse_emp", "grenade_emp"),
+        ("pulse_scramble", "scrambler"),
+        ("pulse_expiry", None),
+    ):
+        world = dest / name
+        turret = dict(
+            typeid="mon_turret_light",
+            pos_abs=(2406, 2405, 0),
+            friendly=0 if tool else 2,
+            hp=15,
+            ammo={"9mmfmj": 17 if tool else 1},
+            special_attacks={"gun": dict(enabled=tool is None, cooldown=0)},
+        )
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            [turret],
+            turn=43200,
+            worn=[item("jacket_leather")],
+            inv=[item(tool)] if tool else [],
+            my_bionics=[dict(id="bio_power_storage")],
+            power_level="50 kJ",
+            max_power_level="100 kJ",
+        )
+        submap(world, terrain=[["t_grass", 144]])
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2628,6 +2658,7 @@ def main():
         mounts(dest / "mounts")
         companions(dest)
         turrets(dest)
+        pulses(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)

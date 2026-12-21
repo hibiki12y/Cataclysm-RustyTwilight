@@ -183,6 +183,9 @@ CASES = {
     "bot_deploy": ("_6-.,/bot_turret_light.a", "6", ["--seed", "42"]),
     "bot_drone": (";/bot_grenade_hack.", "a", ["--seed", "42"]),
     "bot_hauler": ("_6-.,/bot_haulerbot.a", "2", ["--seed", "42"]),
+    "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
+    "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
+    "pulse_expiry": (".", ".", ["--seed", "317"]),
     "turret_friend": (".", "..?", ["--seed", "317"]),
     "turret_hostile": (".", "..?", ["--seed", "317"]),
     "turret_screen": ("...", "8..?", ["--seed", "317"]),
@@ -811,6 +814,69 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_pulse(name, initial, continued):
+    """Compare a saved fuse or the final second of the imported truce."""
+    (before,) = initial["monsters"]
+    if name == "pulse_expiry":
+        (after,) = continued["monsters"]
+        if not (
+            before["attitude"] == "friend"
+            and before["temporary_friendship_moves"] == 100
+            and not before["robot"]["friendly"]
+            and before["gun_attacks"][0]["aimed"] == 0
+            and after["attitude"] == "attack"
+            and "temporary_friendship_moves" not in after
+            and after["gun_attacks"][0]["aimed"] == 800
+            and after["robot_ammo"] == {"9mmfmj": 1}
+            and continued["elapsed_moves"] == 200
+        ):
+            raise RuntimeError("the expired ally did not start aiming at the survivor")
+        return
+
+    emp = name == "pulse_emp"
+    tool = "grenade_emp" if emp else "scrambler"
+    x, y = initial["player"]
+    (bomb,) = initial["active_explosives"]
+    if not (
+        bomb["item_id"] == tool
+        and bomb["detonate_at"] == 300
+        and bomb["position"] == {"x": x, "y": y - 1}
+        and bomb["stats"]["radius"] == 4
+        and initial["powers"]["power_j"] == 50_000
+        and initial["elapsed_moves"] == (281 if emp else 283)
+        and before["attitude"] == "attack"
+        and before["hp"] == 15
+        and before["robot_ammo"] == {"9mmfmj": 17}
+        and tool not in initial["inventory"]
+        and not continued["active_explosives"]
+        and continued["elapsed_moves"] == initial["elapsed_moves"] + 100
+        and continued["kills"] == 0
+    ):
+        raise RuntimeError(f"{name} lost the armed tool's timing or its target")
+    if emp:
+        ground = {i["id"]: i for i in continued["item_instances"] if i["position"]}
+        if not (
+            not continued["monsters"]
+            and continued["powers"]["power_j"] == 7000
+            and ground.keys() == {"bot_turret_light", "9mmfmj"}
+            and all(i["position"] == [x + 1, y] for i in ground.values())
+            and ground["bot_turret_light"]["robot"] == {"damage": 2001}
+            and ground["9mmfmj"]["pack_charges"] == 17
+        ):
+            raise RuntimeError("EMP did not recover the damaged turret and its ammo")
+    else:
+        (after,) = continued["monsters"]
+        if not (
+            after["attitude"] == "friend"
+            and after["temporary_friendship_moves"] == 1817
+            and after["robot"] == before["robot"]
+            and after["robot_ammo"] == before["robot_ammo"]
+            and after["hp"] == before["hp"]
+            and continued["powers"]["power_j"] == 50_000
+        ):
+            raise RuntimeError("scrambling changed health, ownership, ammo or power")
 
 
 def check_turret(name, initial, continued):
@@ -2769,6 +2835,8 @@ def check_world(binary, data, directory, source, log=print):
         check_robot_shutdown(initial, continued)
     if name in {"turret_friend", "turret_hostile", "turret_screen"}:
         check_turret(name, initial, continued)
+    if name in {"pulse_emp", "pulse_scramble", "pulse_expiry"}:
+        check_pulse(name, initial, continued)
     if name == "bot_reload":
         check_robot_reload(initial, continued)
     if name in {"bot_deploy", "bot_hauler", "bot_drone"}:

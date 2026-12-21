@@ -877,7 +877,18 @@
 - In both item lists, test Left before and after pressing A. A navigation
   key must not activate an item. Reopen the direction prompt and match its
   physical id, action cost and remaining ammo against a direct replay.
+- Test restore failures on a freshly constructed world. A played world
+  rejects even valid snapshots before checking their contents. For a
+  multi-floor fixture enable senses before populating the parked floors.
+- A detonated tool can still show its name and radius on the impact line.
+  Check the caret and time for a live fuse and the landing coordinates
+  and item id for the result in both languages.
 - Check the live placement flags again after a mod inherits an item from
   a duplicate record. Test both extending an unrelated flag and deleting
   remote use. Scale legacy ammo before checking its range, with a wide
   enough intermediate for the largest signed count and the slot weight.
+- For EMP tests, space native RNG seeds widely. Consecutive small seeds
+  can all select shutdown. Pin separate CRT seeds for damage and recovery
+  and verify equipment, ammo and kills after reloading each outcome.
+  A native world already initializes implants. Set `my_bionics`,
+  `power_level` and `max_power_level` in the saved player before import.

@@ -817,6 +817,15 @@ def examples(minor):
             ".",
             "..",
         )
+    if minor == 202:
+        # Before pulse tools were active the throw dropped an inert grenade.
+        yield (
+            "old_emp",
+            ["--import-bn-world", "demo/pulse_emp/test.sav"],
+            ";2@7",
+            "....",
+        )
+        yield "old_truce", ["--import-bn-world", "demo/pulse_expiry/test.sav"], ".", "."
     if minor >= 39:
         yield (
             "pyro_practice",
@@ -918,6 +927,19 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case in ("old_emp", "old_truce"):
+        fresh = folder / "pulse.json"
+        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        if case == "old_emp":
+            thrown = replay(new, ["--load", fresh], ".")
+            (live,) = thrown["active_explosives"]
+            if live["item_id"] != "grenade_emp" or live["detonate_at"] != 300:
+                raise RuntimeError("new EMP did not arm on release")
+        else:
+            (ally,) = updated["monsters"]
+            if ally["temporary_friendship_moves"] != 100:
+                raise RuntimeError("new import lost temporary allegiance")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_gun":
         fresh = folder / "aimed.json"
         aimed = replay(new, [*options, "--seed", "42"], first, fresh)
@@ -946,6 +968,20 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "old_truce" and (opening["monsters"] or expected["monsters"]):
+        raise RuntimeError("the older import unexpectedly kept the temporary ally")
+    if case == "old_emp":
+        (turret,) = expected["monsters"]
+        (grenade,) = (
+            it for it in expected["item_instances"] if it["id"] == "grenade_emp"
+        )
+        if (
+            expected["active_explosives"]
+            or expected["powers"]["power_j"] != 50_000
+            or turret["hp"] != 15
+            or grenade["position"] != [expected["player"][0], expected["player"][1] - 1]
+        ):
+            raise RuntimeError("old EMP was not an inert item")
     if case == "old_gun":
         (turret,) = expected["monsters"]
         if expected["combat_report"] or turret["robot_ammo"] != {"9mmfmj": 1}:

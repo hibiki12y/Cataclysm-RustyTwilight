@@ -755,6 +755,43 @@ def companion_actions(press, tr, save, before, *, name):
     press(".", tr("배터리를 발밑에 놓았습니다.", "Battery placed at your feet."))
 
 
+def robot_pulses(press, tr, save, before, *, name):
+    """Read the countdown on the real map, then verify the replacement warning."""
+    ally = tr("임시 우호", "Temporary ally")
+    if name == "pulse_expiry":
+        press(".", ally, "1.00s")
+        save()
+        page = press(".", tr("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover"))
+        if ally in page:
+            raise RuntimeError("expired alliance still on screen")
+        return
+    emp = name == "pulse_emp"
+    tool = "EMP" if emp else tr("스크램블러", "Scrambler")
+    fuse = tr("신관 3s", "Fuse 3s")
+    radius = tr("반경 4", "Radius 4")
+    press(";")
+    press("2", tool, fuse, radius)
+    press("@")
+    press(
+        "7",
+        fuse,
+        tr("로봇 피해", "Robot damage")
+        if emp
+        else tr("로봇 일시 우호", "Temporary robot ally"),
+    )
+    press(".", tool, radius, "2.19s" if emp else "2.17s")
+    press(".", tool, radius)
+    press(".", tool, radius, "0.19s" if emp else "0.17s")
+    save()
+    page = press(".")
+    if not emp and (ally not in page or "18.17s" not in page):
+        raise RuntimeError(f"missing shortened alliance countdown\n{page}")
+    if f"^ {tool} " in page:
+        raise RuntimeError("spent pulse still has a fuse")
+    if emp and ("EMP (53,52)" not in page or "grenade_emp" not in page):
+        raise RuntimeError(f"missing EMP impact report\n{page}")
+
+
 def turret_fire(press, tr, save, before, *, name):
     """Only an enemy draws the warning. Moving out of a friendly line permits a burst."""
     warning = tr("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover")
@@ -2113,6 +2150,11 @@ def check(binary, data, directory, jobs):
         ("horse_acid", "..?"),
     ]:
         add(take(rides, name), "42", keys, partial(companion_actions, name=name))
+    demo["pulses"](rides)
+    for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
+        keys = ".." if name == "pulse_expiry" else ";2@7...."
+        seed = "2" if name == "pulse_emp" else "317"
+        add(take(rides, name), seed, keys, partial(robot_pulses, name=name))
     demo["turrets"](rides)
     for name in ("turret_friend", "turret_hostile", "turret_screen"):
         keys = "...8.." if name == "turret_screen" else "..."
