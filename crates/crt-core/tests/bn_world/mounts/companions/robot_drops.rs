@@ -350,6 +350,9 @@ fn unloaded_rounds_overflow_from_a_noitem_square() {
 /// the survivor stands on a NOITEM square. A carded lifter's battery then
 /// overflows to the first ring square, east, which is the mech's own
 /// square, with its charge. A v0.200.0 campaign leaves it at the feet.
+/// When SEALED rubble fills the other squares within two, the mech's
+/// square included, and the diagonal pianos cost 1 + 8 > 8 to reach, no
+/// square takes the battery and BN loses it.
 #[test]
 fn a_mech_battery_overflows_from_a_noitem_square() {
     let mut items = json!([{"typeid":"id_industrial"}]);
@@ -357,9 +360,25 @@ fn a_mech_battery_overflows_from_a_noitem_square() {
         .as_array_mut()
         .unwrap()
         .push(json!({"typeid":CELL,"charges":500}));
-    let raw = idle("mon_mech_lifter", items);
-    let s = crowd_save(raw, floor(), json!([[5, 5, "f_no_item"]]), json!([]));
-    for rules in [true, false] {
+    let noitem = json!([[5, 5, "f_no_item"]]);
+    let boxed: Vec<_> = (3..=7)
+        .flat_map(|x| (3..=7).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            let kind = match (x, y) {
+                (5, 5) => "f_no_item",
+                (4 | 6, 4 | 6) => "f_piano",
+                _ => "f_rubble",
+            };
+            json!([x, y, kind])
+        })
+        .collect();
+    for (rules, furniture, lands) in [
+        (true, noitem.clone(), Some(true)),
+        (false, noitem, Some(false)),
+        (true, Value::Array(boxed), None),
+    ] {
+        let raw = idle("mon_mech_lifter", items.clone());
+        let s = crowd_save(raw, floor(), furniture, json!([]));
         let mut w = if rules { reloading(&s) } else { current(&s) };
         w.swipe_robot_card(East).unwrap();
         let cell = ids(&w, CELL)[0];
@@ -368,10 +387,15 @@ fn a_mech_battery_overflows_from_a_noitem_square() {
         let (player, robot) = (w.player(), w.monsters()[0].position);
         assert_eq!(next(player, East), robot);
         assert!(w.deactivate_robot(East).unwrap().battery);
-        let lands = if rules { robot } else { player };
-        assert_eq!(on(&w, lands, CELL), [cell], "{rules}");
-        assert_eq!(w.battery(cell).unwrap().charges, 500);
         assert_eq!(on(&w, robot, "bot_mech_lifter").len(), 1);
+        match lands {
+            Some(east) => {
+                let at = if east { robot } else { player };
+                assert_eq!(on(&w, at, CELL), [cell], "{rules}");
+                assert_eq!(w.battery(cell).unwrap().charges, 500);
+            }
+            None => assert!(ids(&w, CELL).is_empty()),
+        }
         if rules {
             reloaded(&s, &w);
         }
