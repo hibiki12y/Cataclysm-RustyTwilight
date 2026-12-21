@@ -2,8 +2,9 @@
 """Check the real terminal client in English and Korean on Linux.
 
 Build with cargo build --release --locked --bin crt, then run
-python3 crates/scripts/terminal-smoke.py from the checkout. All worlds,
-checkpoints and settings stay in a temporary directory.
+python3 crates/scripts/terminal-smoke.py [--jobs N] from the checkout. All
+worlds, checkpoints and settings stay in a temporary directory. --jobs (-j)
+sets how many cases play at once (default: usable CPUs, at most 16).
 """
 
 import argparse
@@ -15,9 +16,13 @@ import runpy
 import select
 import struct
 import subprocess
+import sys
 import termios
+import threading
 import time
+import traceback
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1451,9 +1456,59 @@ def play(fd, slot, lang, cols, rows, scenario):
     return before, after
 
 
-def terminal(command, directory, lang, cols, rows, scenario):
+class Children:
+    """Track the live CRT processes of every case so an interrupt stops them all.
+
+    Each case starts its children in its own session, so Ctrl-C reaches only
+    this script. After stop(), every live child is killed and no case can start
+    another one.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.live = set()
+        self.stopped = False
+
+    def add(self, process):
+        with self.lock:
+            if not self.stopped:
+                self.live.add(process)
+                return
+        process.kill()
+        raise RuntimeError("stopped by an interrupt")
+
+    def discard(self, process):
+        with self.lock:
+            self.live.discard(process)
+
+    def stop(self):
+        with self.lock:
+            self.stopped = True
+            live = list(self.live)
+        for process in live:
+            process.kill()
+
+
+def run(children, command, directory, timeout):
+    """Run like subprocess.run(capture_output=True), but let children kill it."""
+    with subprocess.Popen(
+        command, cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
+        children.add(process)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            children.discard(process)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def terminal(command, directory, lang, cols, rows, scenario, log, children):
     """Set the PTY size before startup and reap the child on every error path."""
-    print(f"Checking {lang} {cols}x{rows} {directory.name}", flush=True)
+    log(f"Checking {lang} {cols}x{rows} {directory.name}")
     slot = directory / f"{lang}-{cols}.crt"
     env = dict(os.environ, TERM="xterm-256color", XDG_DATA_HOME=str(directory))
     if cols == 56:
@@ -1474,11 +1529,13 @@ def terminal(command, directory, lang, cols, rows, scenario):
         ) as process:
             os.close(slave)
             slave = None
+            children.add(process)
             try:
                 before, after = play(master, slot, lang, cols, rows, scenario)
                 if process.wait(timeout=10):
                     raise RuntimeError(f"terminal exited with {process.returncode}")
             finally:
+                children.discard(process)
                 if process.poll() is None:
                     process.kill()
     finally:
@@ -1490,16 +1547,13 @@ def terminal(command, directory, lang, cols, rows, scenario):
     return before, after
 
 
-def check_case(base, directory, seed, keys, scenario):
+def check_case(base, directory, seed, keys, scenario, log, children):
     """Compare each live save with replay, then resume without the BN files."""
     folder = directory / "world"
     start = [*base, "--import-bn-world", folder / "test.sav", "--seed", seed]
     direct = directory / "direct.crt"
-    replay = subprocess.run(
-        [*start, "--replay", keys, "--save", direct],
-        cwd=directory,
-        capture_output=True,
-        timeout=120,
+    replay = run(
+        children, [*start, "--replay", keys, "--save", direct], directory, 120
     )
     if replay.returncode:
         raise RuntimeError(replay.stderr.decode(errors="replace"))
@@ -1508,7 +1562,9 @@ def check_case(base, directory, seed, keys, scenario):
     first = directory / "first.crt"
     for cols, rows in [(56, 21), (80, 24)]:
         for lang in ["ko", "en"]:
-            before, after = terminal(start, directory, lang, cols, rows, scenario)
+            before, after = terminal(
+                start, directory, lang, cols, rows, scenario, log, children
+            )
             if not first.exists():
                 first.write_bytes(before)
                 folder.rename(directory / "offline")
@@ -1520,62 +1576,150 @@ def check_case(base, directory, seed, keys, scenario):
     return report, expected
 
 
-def check(binary, data, directory):
+def run_case(base, case, log, children):
+    """Play one prepared world, then run its own checks on the replay report."""
+    directory, seed, keys, scenario, verify = case
+    report, expected = check_case(
+        base, directory, seed, keys, scenario, log, children
+    )
+    if verify is not None:
+        verify(report, expected)
+
+
+def run_cases(base, cases, jobs):
+    """Run cases on threads and print their lines in case order.
+
+    Each case uses only its own directory. With one job, lines print at once;
+    otherwise each case's lines print when it and all earlier cases are done.
+    A failure cancels the cases that have not started, and every failure is
+    reported. Return the names of the failed and the cancelled cases.
+
+    An interrupt (Ctrl-C) cancels the cases that have not started, kills the
+    running CRT processes, prints the lines already captured and re-raises.
+    """
+    children = Children()
+    runs = []
+
+    def show(lines):
+        while lines:
+            print(lines.pop(0), flush=True)
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        try:
+            for case in cases:
+                lines = []
+                log = partial(print, flush=True) if jobs == 1 else lines.append
+                future = pool.submit(run_case, base, case, log, children)
+                runs.append((case[0].name, lines, future))
+
+            def stop(future):
+                if not future.cancelled() and future.exception() is not None:
+                    for _, _, other in runs:
+                        other.cancel()
+
+            for _, _, future in runs:
+                future.add_done_callback(stop)
+            failed, skipped = [], []
+            for name, lines, future in runs:
+                wait([future])
+                if future.cancelled():
+                    skipped.append(name)
+                    continue
+                show(lines)
+                error = future.exception()
+                if error is not None:
+                    failed.append(name)
+                    message = "".join(traceback.format_exception(error))
+                    print(f"{name} failed:\n{message}", file=sys.stderr, flush=True)
+        except BaseException:
+            for _, _, future in runs:
+                future.cancel()
+            children.stop()
+            wait([future for _, _, future in runs])
+            for _, lines, _ in runs:
+                show(lines)
+            raise
+    return failed, skipped
+
+
+def check(binary, data, directory, jobs):
+    """Prepare every world in the original order, then play them concurrently.
+
+    Several generators write many worlds into one shared folder, and some write
+    into a folder that an earlier generator used. Generating and moving every
+    world before any case starts keeps those folders exactly as the serial run
+    had them. After that, each case reads and writes only its own directory.
+    """
     demo = runpy.run_path(str(Path(__file__).with_name("demo-worlds.py")))
     base = [binary, "--data-dir", data]
+    cases = []
+
+    def add(case, seed, keys, scenario, verify=None):
+        cases.append((case, seed, keys, scenario, verify))
+
     truck(demo, directory / "truck" / "world")
-    report, expected = check_case(
-        base, directory / "truck", "42", ";3!;4a", drive_truck
-    )
-    if report["training"]["morale"] != 0 or report["elapsed_moves"] != 250:
-        raise RuntimeError("unexpected morale or time after the first dose")
-    mask = next(item for item in report["item_instances"] if item["instance"] == 4)
-    if not (
-        mask["id"] == "mask_gas"
-        and mask["gas_mask"] == {"active": True, "absorbed": 0}
-        and mask["tool_charges"] == 5
-        and not mask["equipped"]
-    ):
-        raise RuntimeError("preparing the mask should leave it charged in the pack")
-    if json.loads(expected)["game"]["state"]["world"]["bionics"]["power"] != 1:
-        raise RuntimeError("the first dose should leave one joule")
+
+    def verify(report, expected):
+        if report["training"]["morale"] != 0 or report["elapsed_moves"] != 250:
+            raise RuntimeError("unexpected morale or time after the first dose")
+        mask = next(item for item in report["item_instances"] if item["instance"] == 4)
+        if not (
+            mask["id"] == "mask_gas"
+            and mask["gas_mask"] == {"active": True, "absorbed": 0}
+            and mask["tool_charges"] == 5
+            and not mask["equipped"]
+        ):
+            raise RuntimeError("preparing the mask should leave it charged in the pack")
+        if json.loads(expected)["game"]["state"]["world"]["bionics"]["power"] != 1:
+            raise RuntimeError("the first dose should leave one joule")
+
+    add(directory / "truck", "42", ";3!;4a", drive_truck, verify)
     demo["unfinished_hunt"](directory / "hunt" / "world")
-    report, _ = check_case(base, directory / "hunt", "3", '"!."l', report_hunt)
-    if not (
-        report["elapsed_moves"] == 100
-        and report["community"]["dialogue"]["topic"] == "success_lie"
-        and report["community"]["quest"]["kills"] == 99
-        and report["npcs"][0]["credit"] == 97
-    ):
-        raise RuntimeError("the exposed claim changed the kill count, reward or time")
+
+    def verify(report, _):
+        if not (
+            report["elapsed_moves"] == 100
+            and report["community"]["dialogue"]["topic"] == "success_lie"
+            and report["community"]["quest"]["kills"] == 99
+            and report["npcs"][0]["credit"] == 97
+        ):
+            raise RuntimeError(
+                "the exposed claim changed the kill count, reward or time"
+            )
+
+    add(directory / "hunt", "3", '"!."l', report_hunt, verify)
     demo["tracker"](directory / "tracker" / "world")
-    report, _ = check_case(
-        base, directory / "tracker", "42", '"a."]a."m', recruit_tracker
-    )
-    slot = report["community"]
-    if not (
-        report["elapsed_moves"] == 200
-        and slot["quest"]["native_uid"] == 3
-        and slot["native_objective"] == "ready"
-        and "tracker_target" not in slot
-        and report["npcs"][1]["duty"] == "follow"
-    ):
-        raise RuntimeError("the badge assignment did not recruit the tracker")
+
+    def verify(report, _):
+        slot = report["community"]
+        if not (
+            report["elapsed_moves"] == 200
+            and slot["quest"]["native_uid"] == 3
+            and slot["native_objective"] == "ready"
+            and "tracker_target" not in slot
+            and report["npcs"][1]["duty"] == "follow"
+        ):
+            raise RuntimeError("the badge assignment did not recruit the tracker")
+
+    add(directory / "tracker", "42", '"a."]a."m', recruit_tracker, verify)
     marked_animals(demo, directory / "animals" / "world")
-    report, _ = check_case(base, directory / "animals", "42", ';2ad"n', hunt_wolf)
-    slot = report["community"]
-    if not (
-        slot["quest"]["native_uid"] == 8
-        and slot["native_objective"] == "ready"
-        and "animal_target" not in slot
-        and "horde_target" not in slot
-    ):
-        raise RuntimeError("the wrong mission received the wolf kill")
-    docile = [m["id"] for m in report["monsters"] if m.get("docile")]
-    if docile != ["mon_dog"] or report["inventory"]["dog_whistle_wood"] != 1:
-        raise RuntimeError(
-            "the wooden whistle changed the wrong animal or was consumed"
-        )
+
+    def verify(report, _):
+        slot = report["community"]
+        if not (
+            slot["quest"]["native_uid"] == 8
+            and slot["native_objective"] == "ready"
+            and "animal_target" not in slot
+            and "horde_target" not in slot
+        ):
+            raise RuntimeError("the wrong mission received the wolf kill")
+        docile = [m["id"] for m in report["monsters"] if m.get("docile")]
+        if docile != ["mon_dog"] or report["inventory"]["dog_whistle_wood"] != 1:
+            raise RuntimeError(
+                "the wooden whistle changed the wrong animal or was consumed"
+            )
+
+    add(directory / "animals", "42", ';2ad"n', hunt_wolf, verify)
     demo["road_job"](
         directory / "dog" / "world",
         "RESCUE_DOG",
@@ -1583,26 +1727,42 @@ def check(binary, data, directory):
         [["field", 18116], ["house_01_north", 1], ["field", 14283]],
         cities=[dict(x=113, y=100, size=3, name="Garden")],
     )
-    report, _ = check_case(base, directory / "dog", "42", '"a.;2a"m', accept_dog)
-    slot = report["community"]
-    if not (
-        slot["city_target"] == slot["animal_target"] == [116, 100, 0]
-        and slot["native_objective"] == "animal"
-        and report["inventory"]["dog_whistle"] == 1
-        and report["elapsed_moves"] == 100
-    ):
-        raise RuntimeError("the lost dog offer did not issue one whistle and a house")
+
+    def verify(report, _):
+        slot = report["community"]
+        if not (
+            slot["city_target"] == slot["animal_target"] == [116, 100, 0]
+            and slot["native_objective"] == "animal"
+            and report["inventory"]["dog_whistle"] == 1
+            and report["elapsed_moves"] == 100
+        ):
+            raise RuntimeError(
+                "the lost dog offer did not issue one whistle and a house"
+            )
+
+    add(directory / "dog", "42", '"a.;2a"m', accept_dog, verify)
     escort = directory / "escort"
     demo["city_jobs"](escort)
     (escort / "city_dog").rename(escort / "world")
     keys = '"a.' + TO_DOG + WITH_DOG + '"c.'
-    report, _ = check_case(base, escort, "42", keys, lead_dog)
-    if not (
-        report["community_report"]["completed"] == "MISSION_RESCUE_DOG"
-        and report["inventory"]["dog_whistle"] == 1
-        and [m["id"] for m in report["monsters"]] == ["mon_dog"]
-    ):
-        raise RuntimeError("the dog did not return with the survivor")
+
+    def verify(report, _):
+        if not (
+            report["community_report"]["completed"] == "MISSION_RESCUE_DOG"
+            and report["inventory"]["dog_whistle"] == 1
+            and [m["id"] for m in report["monsters"]] == ["mon_dog"]
+        ):
+            raise RuntimeError("the dog did not return with the survivor")
+
+    add(escort, "42", keys, lead_dog, verify)
+
+    def take(folder, name):
+        """Move one generated world out of a shared folder into its case."""
+        case = directory / name
+        case.mkdir()
+        (folder / name).rename(case / "world")
+        return case
+
     stairs = directory / "stairs"
     demo["animal_jobs"](stairs)
     demo["stair_dogs"](stairs)
@@ -1610,18 +1770,18 @@ def check(binary, data, directory):
         ("dog_stairs", '];2a....["u.', whistle_upstairs, 700, 2),
         ("dog_landing", "];2a[]", clear_landing, 300, 1),
     ]:
-        case = directory / name
-        case.mkdir()
-        (stairs / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        dogs = report["monsters"]
-        if not (
-            report["elapsed_moves"] == moves
-            and report["stairs"]["animals_staying"] == len(dogs) == count
-            and all(d["docile"] and d["following"] for d in dogs)
-            and report["inventory"]["dog_whistle"] == 1
-        ):
-            raise RuntimeError(f"{name} changed the whistle, dogs or stair cost")
+
+        def verify(report, _, name=name, moves=moves, count=count):
+            dogs = report["monsters"]
+            if not (
+                report["elapsed_moves"] == moves
+                and report["stairs"]["animals_staying"] == len(dogs) == count
+                and all(d["docile"] and d["following"] for d in dogs)
+                and report["inventory"]["dog_whistle"] == 1
+            ):
+                raise RuntimeError(f"{name} changed the whistle, dogs or stair cost")
+
+        add(take(stairs, name), "42", keys, scenario, verify)
     leashes = directory / "leashes"
     demo["leash_dogs"](leashes)
     for name, keys, scenario in [
@@ -1629,113 +1789,125 @@ def check(binary, data, directory):
         ("dog_tied", "_7e_7e_7j_7j_7k", existing_leash),
         ("dog_no_rope", "", no_leash),
     ]:
-        case = directory / name
-        case.mkdir()
-        (leashes / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        state = report["monsters"][0]["leash"]
-        if not (
-            report["elapsed_moves"] == 0
-            and state["leashed"] == state["tied"] == (name == "dog_tied")
-            and not state["leading"]
-        ):
-            raise RuntimeError(f"{name} changed time or the pet's final order")
+
+        def verify(report, _, name=name):
+            state = report["monsters"][0]["leash"]
+            if not (
+                report["elapsed_moves"] == 0
+                and state["leashed"] == state["tied"] == (name == "dog_tied")
+                and not state["leading"]
+            ):
+                raise RuntimeError(f"{name} changed time or the pet's final order")
+
+        add(take(leashes, name), "42", keys, scenario, verify)
     orders = directory / "orders"
     demo["pet_pushes"](orders)
     for name in ["push_dog", "push_wall", "push_occupied", "push_tied", "push_drone"]:
-        case = directory / name
-        case.mkdir()
-        (orders / name).rename(case / "world")
         keys = "_3>" if name == "push_drone" else "_6>"
-        report, _ = check_case(
-            base, case, "42", keys, partial(push_companion, name=name)
+
+        def verify(report, _, name=name):
+            if report["elapsed_moves"] != 30:
+                raise RuntimeError(f"{name} did not spend 30 moves")
+
+        add(
+            take(orders, name),
+            "42",
+            keys,
+            partial(push_companion, name=name),
+            verify,
         )
-        if report["elapsed_moves"] != 30:
-            raise RuntimeError(f"{name} did not spend 30 moves")
     demo["pet_orders"](orders)
     for name, keys, scenario in [
         ("pet_orders", "_6nQR 온빛._8nWillow._4o_4nQuartz._4", individual_orders),
         ("pet_docile", "_4o", resume_combat),
     ]:
-        case = directory / name
-        case.mkdir()
-        (orders / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        quiet = [m["name"] for m in report["monsters"] if m.get("docile")]
-        if report["elapsed_moves"] != 0 or quiet != (
-            ["Quartz"] if name == "pet_orders" else []
-        ):
-            raise RuntimeError(f"{name} changed time or the wrong drone")
+
+        def verify(report, _, name=name):
+            quiet = [m["name"] for m in report["monsters"] if m.get("docile")]
+            if report["elapsed_moves"] != 0 or quiet != (
+                ["Quartz"] if name == "pet_orders" else []
+            ):
+                raise RuntimeError(f"{name} changed time or the wrong drone")
+
+        add(take(orders, name), "42", keys, scenario, verify)
     bags = directory / "bags"
     demo["pet_bags"](bags)
     for name, keys, scenario, items in [
         ("pet_bag", "_6a[._6a.", fit_pet_bag, ["purse"]),
         ("pet_packed", "_6a].", remove_pet_bag, ["fanny", "rock", "rope_6"]),
     ]:
-        case = directory / name
-        case.mkdir()
-        (bags / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        ground = sorted(
-            i["id"]
-            for i in report["item_instances"]
-            if i["position"] == report["player"]
-        )
-        pet = report["monsters"][0]
-        if not (
-            report["elapsed_moves"] == 400
-            and ground == items
-            and pet["leash"]["tied"]
-            and not pet["bag"]["equipped"]
-        ):
-            raise RuntimeError(
-                f"{name} changed the dropped items, leash or removal time"
+
+        def verify(report, _, name=name, items=items):
+            ground = sorted(
+                i["id"]
+                for i in report["item_instances"]
+                if i["position"] == report["player"]
             )
+            pet = report["monsters"][0]
+            if not (
+                report["elapsed_moves"] == 400
+                and ground == items
+                and pet["leash"]["tied"]
+                and not pet["bag"]["equipped"]
+            ):
+                raise RuntimeError(
+                    f"{name} changed the dropped items, leash or removal time"
+                )
+
+        add(take(bags, name), "42", keys, scenario, verify)
     storage = directory / "storage"
     demo["pet_storage"](storage)
     for name, keys, scenario, moves, count in [
         ("pet_stash", "_6as._6as._6at]._6as._6ad.", stash_items, 548, 0),
         ("pet_full", "_6at[._6a", take_last_slot, 0, 11),
     ]:
-        case = directory / name
-        case.mkdir()
-        (storage / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        pet = report["monsters"][0]
-        if not (
-            report["elapsed_moves"] == moves
-            and len(pet["bag"]["contents"]) == count
-            and pet["leash"]["tied"]
-            and pet["bag"]["native_bag"]
-        ):
-            raise RuntimeError(f"{name} changed a slot, time, or pet equipment")
+
+        def verify(report, _, name=name, moves=moves, count=count):
+            pet = report["monsters"][0]
+            if not (
+                report["elapsed_moves"] == moves
+                and len(pet["bag"]["contents"]) == count
+                and pet["leash"]["tied"]
+                and pet["bag"]["native_bag"]
+            ):
+                raise RuntimeError(f"{name} changed a slot, time, or pet equipment")
+
+        add(take(storage, name), "42", keys, scenario, verify)
     demo["pet_stash_activities"](storage)
     for name, keys in [
         ("pet_pending", "_x_."),
         ("pet_cancel", "_n"),
         ("pet_spill", "_x_y"),
     ]:
-        case = directory / name
-        case.mkdir()
-        (storage / name).rename(case / "world")
-        report, _ = check_case(
-            base, case, "42", keys, partial(finish_pet_stash, name=name)
+
+        def verify(report, _, name=name):
+            if "pet_stash_activity" in report["movement"]:
+                raise RuntimeError(f"{name} left an active transfer")
+
+        add(
+            take(storage, name),
+            "42",
+            keys,
+            partial(finish_pet_stash, name=name),
+            verify,
         )
-        if "pet_stash_activity" in report["movement"]:
-            raise RuntimeError(f"{name} left an active transfer")
     demo["pet_stacks"](storage)
     for name, keys, moves in [
         ("pet_multi", "_6am2]12]x.", 317),
         ("pet_limited", "_6am2]x.", 102),
     ]:
-        case = directory / name
-        case.mkdir()
-        (storage / name).rename(case / "world")
-        report, _ = check_case(
-            base, case, "42", keys, partial(stash_stacks, limited=name == "pet_limited")
+
+        def verify(report, _, name=name, moves=moves):
+            if report["elapsed_moves"] != moves:
+                raise RuntimeError(f"{name} paid for the wrong items")
+
+        add(
+            take(storage, name),
+            "42",
+            keys,
+            partial(stash_stacks, limited=name == "pet_limited"),
+            verify,
         )
-        if report["elapsed_moves"] != moves:
-            raise RuntimeError(f"{name} paid for the wrong items")
     leads = directory / "leads"
     demo["led_stairs"](leads)
     for name, keys, moves in [
@@ -1743,9 +1915,6 @@ def check(binary, data, directory):
         ("led_down", "[hh", 300),
         ("led_loose", "_6e]hh....", 700),
     ]:
-        case = directory / name
-        case.mkdir()
-        (leads / name).rename(case / "world")
         if name == "led_loose":
             scenario = release_before_climbing
         else:
@@ -1753,14 +1922,16 @@ def check(binary, data, directory):
             def scenario(press, tr, save, before, up=name == "led_up"):
                 cross_with_lead(press, tr, save, before, up=up)
 
-        report, _ = check_case(base, case, "42", keys, scenario)
-        dogs = report["monsters"]
-        if report["elapsed_moves"] != moves or [m["name"] for m in dogs] != (
-            [] if name == "led_loose" else ["Cedar"]
-        ):
-            raise RuntimeError(
-                f"{name} changed the time or number of dogs on the new floor"
-            )
+        def verify(report, _, name=name, moves=moves):
+            dogs = report["monsters"]
+            if report["elapsed_moves"] != moves or [m["name"] for m in dogs] != (
+                [] if name == "led_loose" else ["Cedar"]
+            ):
+                raise RuntimeError(
+                    f"{name} changed the time or number of dogs on the new floor"
+                )
+
+        add(take(leads, name), "42", keys, scenario, verify)
     armor = directory / "armor"
     demo["pet_armor"](armor)
     for name, keys, scenario, moves in [
@@ -1768,17 +1939,17 @@ def check(binary, data, directory):
         ("pet_armored", "_6i._6i.", refit_armor, 400),
         ("pet_burdened", "", heavy_armor, 0),
     ]:
-        case = directory / name
-        case.mkdir()
-        (armor / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        pet = report["monsters"][0]
-        if not (
-            report["elapsed_moves"] == moves
-            and pet["leash"]["tied"]
-            and pet["pet_armor"]["equipped"] == (name == "pet_armored")
-        ):
-            raise RuntimeError(f"{name} changed the time, leash or armor slot")
+
+        def verify(report, _, name=name, moves=moves):
+            pet = report["monsters"][0]
+            if not (
+                report["elapsed_moves"] == moves
+                and pet["leash"]["tied"]
+                and pet["pet_armor"]["equipped"] == (name == "pet_armored")
+            ):
+                raise RuntimeError(f"{name} changed the time, leash or armor slot")
+
+        add(take(armor, name), "42", keys, scenario, verify)
     meals = directory / "meals"
     demo["pet_meals"](meals)
     for name, keys, scenario, moves in [
@@ -1786,16 +1957,16 @@ def check(binary, data, directory):
         ("pet_fed", "_6w].n_6w]..", second_helping, 200),
         ("pet_diet", "_6w.", wrong_diet, 100),
     ]:
-        case = directory / name
-        case.mkdir()
-        (meals / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        if not (
-            report["elapsed_moves"] == moves
-            and report["inventory"]["catfood"] == 1
-            and report["inventory"].get("dogfood", 0) == int(name != "pet_diet")
-        ):
-            raise RuntimeError(f"{name} consumed the wrong food or time")
+
+        def verify(report, _, name=name, moves=moves):
+            if not (
+                report["elapsed_moves"] == moves
+                and report["inventory"]["catfood"] == 1
+                and report["inventory"].get("dogfood", 0) == int(name != "pet_diet")
+            ):
+                raise RuntimeError(f"{name} consumed the wrong food or time")
+
+        add(take(meals, name), "42", keys, scenario, verify)
     games = directory / "games"
     demo["pet_games"](games)
     for name, keys, scenario in [
@@ -1803,16 +1974,18 @@ def check(binary, data, directory):
         ("pet_playing", "_6y.", resume_play),
         ("pet_paused", "_6y.", resume_play),
     ]:
-        case = directory / name
-        case.mkdir()
-        (games / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        elapsed = report["elapsed_moves"]
-        if not (
-            3 <= report["training"]["pet_play_morale"] <= 10
-            and (5000 <= elapsed <= 12500 if name == "pet_play" else elapsed == 4000)
-        ):
-            raise RuntimeError(f"{name} changed play duration or morale")
+
+        def verify(report, _, name=name):
+            elapsed = report["elapsed_moves"]
+            if not (
+                3 <= report["training"]["pet_play_morale"] <= 10
+                and (
+                    5000 <= elapsed <= 12500 if name == "pet_play" else elapsed == 4000
+                )
+            ):
+                raise RuntimeError(f"{name} changed play duration or morale")
+
+        add(take(games, name), "42", keys, scenario, verify)
     lessons = directory / "lessons"
     demo["pet_lessons"](lessons)
     for name, keys, scenario in [
@@ -1820,20 +1993,20 @@ def check(binary, data, directory):
         ("pet_lesson", "_6+._6+", finish_training),
         ("pet_bonded", "_6+._6+", finish_bonded_training),
     ]:
-        case = directory / name
-        case.mkdir()
-        (lessons / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        preview = report["mobility"]["training_preview"]
-        if not (
-            report["elapsed_moves"] == (1000 if name == "pet_train" else 100)
-            and preview["level"]
-            == {"pet_train": 0, "pet_lesson": 1, "pet_bonded": 3}[name]
-            and report["monsters"][0]["hp"] == 30
-        ):
-            raise RuntimeError(
-                f"{name} changed the elapsed time, training level or health"
-            )
+
+        def verify(report, _, name=name):
+            preview = report["mobility"]["training_preview"]
+            if not (
+                report["elapsed_moves"] == (1000 if name == "pet_train" else 100)
+                and preview["level"]
+                == {"pet_train": 0, "pet_lesson": 1, "pet_bonded": 3}[name]
+                and report["monsters"][0]["hp"] == 30
+            ):
+                raise RuntimeError(
+                    f"{name} changed the elapsed time, training level or health"
+                )
+
+        add(take(lessons, name), "42", keys, scenario, verify)
     rides = directory / "rides"
     demo["companions"](rides)
     for name, keys in [
@@ -1857,18 +2030,11 @@ def check(binary, data, directory):
         ("horse_melee", "..?"),
         ("horse_acid", "..?"),
     ]:
-        case = directory / name
-        case.mkdir()
-        (rides / name).rename(case / "world")
-        check_case(base, case, "42", keys, partial(companion_actions, name=name))
+        add(take(rides, name), "42", keys, partial(companion_actions, name=name))
     demo["mounted_combat"](rides)
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
-        case = directory / name
-        case.mkdir()
-        (rides / name).rename(case / "world")
-        check_case(
-            base,
-            case,
+        add(
+            take(rides, name),
             "42",
             "l" if name == "mount_strike" else ".",
             partial(mounted_fight, name=name),
@@ -1879,42 +2045,48 @@ def check(binary, data, directory):
         ("mount_trained", "l", trained_ride),
         ("mount_spooked", "......", spooked_ride),
     ]:
-        case = directory / name
-        case.mkdir()
-        (rides / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        movement = report["movement"]
-        if not (
-            movement["mount_refusal"] == (name == "mount_refusal")
-            and ("mount_fall" in movement) == (name == "mount_spooked")
-            and report["monsters"][0]["ridden"] == (name != "mount_spooked")
-        ):
-            raise RuntimeError(f"{name} lost the last riding action")
+
+        def verify(report, _, name=name):
+            movement = report["movement"]
+            if not (
+                movement["mount_refusal"] == (name == "mount_refusal")
+                and ("mount_fall" in movement) == (name == "mount_spooked")
+                and report["monsters"][0]["ridden"] == (name != "mount_spooked")
+            ):
+                raise RuntimeError(f"{name} lost the last riding action")
+
+        add(take(rides, name), "42", keys, scenario, verify)
     demo["mounted_floors"](rides)
-    aligned = directory / "mount_aligned"
-    aligned.mkdir()
-    (rides / "mount_aligned").rename(aligned / "world")
-    report, _ = check_case(base, aligned, "42", "]", bypass_upstairs)
-    if report["elapsed_moves"] != 14 or report["bn_import"]["current_position"][2] != 1:
-        raise RuntimeError("the aligned crossing did not reach the upper floor")
-    crossing = directory / "mount_push"
-    crossing.mkdir()
-    (rides / "mount_push").rename(crossing / "world")
-    report, _ = check_case(base, crossing, "42", "]y", push_upstairs)
-    if report["elapsed_moves"] != 14 or report["bn_import"]["current_position"][2] != 1:
-        raise RuntimeError("the confirmed crossing did not reach the upper floor")
+
+    def verify(report, _):
+        if (
+            report["elapsed_moves"] != 14
+            or report["bn_import"]["current_position"][2] != 1
+        ):
+            raise RuntimeError("the aligned crossing did not reach the upper floor")
+
+    add(take(rides, "mount_aligned"), "42", "]", bypass_upstairs, verify)
+
+    def verify(report, _):
+        if (
+            report["elapsed_moves"] != 14
+            or report["bn_import"]["current_position"][2] != 1
+        ):
+            raise RuntimeError("the confirmed crossing did not reach the upper floor")
+
+    add(take(rides, "mount_push"), "42", "]y", push_upstairs, verify)
     for name, keys, scenario in [
         ("mount_stairs", "][", ride_upstairs),
         ("mount_ladder", "][", ride_upstairs),
         ("mount_horse_block", "", partial(blocked_ride, ladder=False)),
         ("mount_dog_block", "", partial(blocked_ride, ladder=True)),
     ]:
-        case = directory / name
-        case.mkdir()
-        (rides / name).rename(case / "world")
-        report, _ = check_case(base, case, "42", keys, scenario)
-        if report["elapsed_moves"] or not report["monsters"][0]["ridden"]:
-            raise RuntimeError(f"{name} spent time or lost the rider")
+
+        def verify(report, _, name=name):
+            if report["elapsed_moves"] or not report["monsters"][0]["ridden"]:
+                raise RuntimeError(f"{name} spent time or lost the rider")
+
+        add(take(rides, name), "42", keys, scenario, verify)
     roads = directory / "roads"
     demo["pack_jobs"](roads)
     cabin = TO_CABIN + TO_CAT
@@ -1923,21 +2095,39 @@ def check(binary, data, directory):
         ("cats_assigned", rescue_cat, cabin + '"en.', 56700),
         ("cats_caged", bring_cat, "", 28400),
     ]:
-        cats = directory / folder
-        cats.mkdir()
-        (roads / folder).rename(cats / "world")
         keys = outbound + FROM_CABIN + '"eh."el."c.'
-        report, _ = check_case(base, cats, "42", keys, scenario)
-        if not (
-            report["community_report"]["completed"] == "MISSION_ISHERWOOD_CLAIRE_3"
-            and report["inventory"]["isherwood_herbal_remedies"] == 1
-            and report["inventory"]["chicken_cage"] == 1
-            and report["elapsed_moves"] == elapsed
-        ):
-            raise RuntimeError(f"{folder} changed its turn cost, cage, or reward")
+
+        def verify(report, _, folder=folder, elapsed=elapsed):
+            if not (
+                report["community_report"]["completed"] == "MISSION_ISHERWOOD_CLAIRE_3"
+                and report["inventory"]["isherwood_herbal_remedies"] == 1
+                and report["inventory"]["chicken_cage"] == 1
+                and report["elapsed_moves"] == elapsed
+            ):
+                raise RuntimeError(f"{folder} changed its turn cost, cage, or reward")
+
+        add(take(roads, folder), "42", keys, scenario, verify)
+    failed, skipped = run_cases(base, cases, jobs)
+    if failed:
+        message = f"{len(failed)} of {len(cases)} cases failed: {', '.join(failed)}"
+        if skipped:
+            message += f"; {len(skipped)} did not start: {', '.join(skipped)}"
+        sys.exit(message)
     print(
         "Both languages and sizes matched CLI replay for vehicles, supplies and missions."
     )
+
+
+def default_jobs():
+    """Use one thread per usable core, at most 16; each case runs one CRT process."""
+    return min(len(os.sched_getaffinity(0)) or 1, 16)
+
+
+def positive(text):
+    jobs = int(text)
+    if jobs < 1:
+        raise argparse.ArgumentTypeError("--jobs must be at least 1")
+    return jobs
 
 
 def main():
@@ -1946,10 +2136,20 @@ def main():
         "binary", nargs="?", type=Path, default=Path("target/release/crt")
     )
     parser.add_argument("data", nargs="?", type=Path, default=Path("data/json"))
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=positive,
+        default=default_jobs(),
+        help="cases to run at once (default: %(default)s)",
+    )
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         check(
-            args.binary.resolve(strict=True), args.data.resolve(strict=True), Path(tmp)
+            args.binary.resolve(strict=True),
+            args.data.resolve(strict=True),
+            Path(tmp),
+            args.jobs,
         )
 
 
