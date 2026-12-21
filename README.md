@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.200.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.201.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1997,13 +1997,30 @@ The first command pays $1.50 of $17.34 for 15 minutes, then buys 158 more minute
 
 ## Turn off a friendly robot
 
-Select a friendly robot and press **-** to open its deactivation panel. The panel shows the item the robot becomes, where each piece of gear goes, the ammo that drops and the cost in moves. Press **.** to turn it off. A pet mech with a battery shows the battery row first, so press **]** to go to the deactivation row. You cannot deploy the item again in CRT.
+Select a friendly robot and press **-** to open its deactivation panel. The panel shows the item the robot becomes, where each piece of gear goes, the ammo that drops and the cost in moves. Press **.** to turn it off. A pet mech with a battery shows the battery row first, so press **]** to go to the deactivation row.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/bot_off/test.sav --seed 42 --replay '_6-._2-.'
 ```
 
 The friendly light turret to the east becomes a `bot_turret_light` for 100 moves, and its 90 rounds of 9mm drop on the same square. The pet cleaner bot to the south takes 500 moves. Its rock and backpack drop at your feet, the leash goes into your inventory, and the `bot_hazmatbot` stays on its square.
+
+## Deploy a robot and manage its ammo
+
+In a BN world first imported with v0.201.0 or later, press **,** for nearby items or **`;`** for carried items. Choose an inactive robot and press **A**. Pick an empty adjacent square with a direction key. Drones that place themselves skip this prompt. A blocked square costs no time or items. You can save with **P** while choosing a direction.
+
+**A robot can wake up hostile.** It takes compatible loose ammo from your inventory before this check. Set aside the rounds you want to keep. A pet keeps its friendly mark and name when you switch it off. Other robots can require a new programming check each time.
+
+For a friendly turret, press **_** and its direction, then **-**. Use **]** to move from deactivation to reload or unload, then **.** to confirm. Each transfer costs 100 moves. Trying to reload a full weapon costs nothing.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/bot_deploy/test.sav --seed 42 --replay '_6-.,/bot_turret_light.a6'
+cargo run --quiet --locked -- --import-bn-world demo/bot_hauler/test.sav --seed 42 --replay '_6-.,/bot_haulerbot.a2'
+cargo run --quiet --locked -- --import-bn-world demo/bot_drone/test.sav --seed 42 --replay ';/bot_grenade_hack.a'
+cargo run --quiet --locked -- --import-bn-world demo/bot_reload/test.sav --seed 42 --replay '_6-]._6-[.'
+```
+
+The damaged turret returns with 14 of 30 HP. It loads 80 rounds from your pack and leaves the 90 on the ground. Bolt, the 360 kg hauler, can move from the eastern floor pile to the south without being picked up. The grenade drone uses the only open square for 60 moves. The last example loads 50 rounds into a turret that held 40, then returns all 90 to your inventory. Older campaigns retain their original robot controls.
 
 ## Continue a trip from a BN world
 
@@ -2876,7 +2893,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.200.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.201.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

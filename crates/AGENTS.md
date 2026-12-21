@@ -859,3 +859,15 @@
 - Run SDL-window comparisons under `xvfb-run`. Send replay digits such
   as `4` as literal keys. While a companion panel stays open after `-.`,
   arrow keys cycle its rows (`arrows_cycle_rows`), so `Left` is not `4`.
+- Check duplicate BN item definitions against the flags in a running BN
+  test. The chicken walker and tripod in obsoletion omit remote use, but
+  the live items allow it. Preserve older item checksums when resolving
+  placement rules. Use a bag that actually fits a carried robot, then
+  verify the physical copy is still in the pack after import.
+- In both item lists, test Left before and after pressing A. A navigation
+  key must not activate an item. Reopen the direction prompt and match its
+  physical id, action cost and remaining ammo against a direct replay.
+- Check the live placement flags again after a mod inherits an item from
+  a duplicate record. Test both extending an unrelated flag and deleting
+  remote use. Scale legacy ammo before checking its range, with a wide
+  enough intermediate for the largest signed count and the slot weight.
