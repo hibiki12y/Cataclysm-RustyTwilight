@@ -908,3 +908,7 @@
 - An open inventory panel is checkpoint state. The replay log only
   records committed actions. Verify the restored panel first, then close
   it before comparing against a fresh replay of Session::commands().
+- BN world import builds a preview before returning. Check malformed
+  actor health at `BnSave::load_world` and separately at checkpoint
+  restore. A native small blob can have 48 HP at speed 48 even though
+  its definition has 40 HP. Keep a non-blob control in the same test.

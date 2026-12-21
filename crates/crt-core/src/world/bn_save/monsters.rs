@@ -1058,6 +1058,16 @@ impl NativeMonster {
         self.position == point && self.spawn_center.is_none()
     }
 
+    /// BN assigns both speed and HP to fragments of a blob. A small
+    /// fragment can exceed the species' 40 HP but must be slower than a
+    /// regular blob. Never infer this exception from a default speed.
+    pub(super) fn fragment_health(&self, actor: &Monster<'_>) -> Option<u16> {
+        let def = actor.definition?;
+        self.speed.filter(|&s| {
+            def.id == "mon_blob_small" && s < 50 && def.life.death_functions.contains("BLOBSPLIT")
+        })
+    }
+
     pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
         self.name.as_ref().map_or(true, |name| {
             !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)

@@ -60,6 +60,11 @@ impl Nearby {
             let actor = world.zombies.last_mut().context("missing BN monster")?;
             if let Some(state) = self.actors.states.get(i) {
                 state.apply(actor, world.map.catalog())?;
+                if *hp > actor.max_hp() {
+                    if let Some(maximum) = state.fragment_health(actor) {
+                        actor.stats.hp = maximum;
+                    }
+                }
             }
             ensure!(
                 (1..=actor.max_hp()).contains(hp),

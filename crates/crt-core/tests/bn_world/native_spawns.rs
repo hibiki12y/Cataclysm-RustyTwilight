@@ -177,3 +177,55 @@ fn native_horde_forest_checks_range_and_all_four_saved_quadrants() {
     fs::write(p, json!(cells).to_string()).unwrap();
     assert_eq!(select(9, "forest"), None);
 }
+
+/// The seeded native split leaves two 48 HP fragments despite the 40 HP
+/// species template. Preserve that ceiling across damage and a second load.
+#[test]
+fn small_blob_health_is_bound_to_the_saved_split_speed() {
+    let files = Files::new();
+    let save = |kind: &str, hp: u16, speed: Option<u16>| {
+        edit_native(&files, "test.sav", |row| {
+            let m = &mut row["active_monsters"][0];
+            m["typeid"] = json!(kind);
+            m["hp"] = json!(hp);
+            m["speed"] = json!(speed);
+        });
+        files.load()
+    };
+    let s = save("mon_blob_small", 48, Some(48)).unwrap();
+    let mut w = start(&s);
+    let m = &w.monsters()[0];
+    assert_eq!((m.hp, m.max_hp(), m.native_speed()), (48, 48, Some(48)));
+    let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    state["zones"][0]["monsters"][0]["hp"] = json!(37);
+    w.restore_snapshot(
+        &serde_json::from_value(state.clone()).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!((w.monsters()[0].hp, w.monsters()[0].max_hp()), (37, 48));
+    state["zones"][0]["monsters"][0]["hp"] = json!(49);
+    assert!(start(&s)
+        .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .is_err());
+    for (id, hp, speed) in [
+        ("mon_blob_small", 41, None),
+        ("mon_blob_small", 49, Some(48)),
+        ("mon_blob_small", 50, Some(50)),
+        ("mon_blob_small", 41, Some(u16::MAX)),
+        ("mon_blob_small", 0, Some(48)),
+        ("mon_halfworm", 48, Some(48)),
+        ("mon_blob", 81, Some(81)),
+    ] {
+        let err = save(id, hp, speed).unwrap_err();
+        assert!(
+            err.root_cause().to_string()
+                == if hp == 0 {
+                    "invalid BN monster"
+                } else {
+                    "invalid BN monster health"
+                },
+            "{id} {hp} {speed:?}: {err:#}"
+        );
+    }
+}
