@@ -1,0 +1,168 @@
+export const meta = {
+  name: 'crt-port-wave',
+  description: 'Implement one wave of the parallel CRT port in separate worktrees, review it, merge it on an integration branch and verify it',
+  whenToUse: 'Only when the user asks to run a wave. Pass the output of outputs/crt-port/plan.py args as args.',
+  phases: [
+    { title: 'Prepare', detail: 'check the base, create the integration branch and lanes, open the wave gate' },
+    { title: 'Capture', detail: 'write and run BN captures before any rule is ported' },
+    { title: 'Implement', detail: 'one package per lane: implement, review, fix' },
+    { title: 'Integrate', detail: 'merge accepted packages one at a time' },
+    { title: 'Verify', detail: 'tests, native saves, upgrades, client screens and a cross-package review' },
+    { title: 'Document', detail: 'todo.md, README files and the release text' },
+  ],
+}
+const a = args
+if (!a || !Array.isArray(a.packages) || !a.packages.length) throw new Error('pass the JSON printed by outputs/crt-port/plan.py args')
+const nn = String(a.wave).padStart(2, '0')
+const TOOL = `python3 ${a.repo}/outputs/crt-port/plan.py`
+const INT = `${a.root}/integration`
+const BRANCH = `crt-port/wave-${nn}`
+const target = dir => `CARGO_TARGET_DIR=${dir}-target CARGO_BUILD_JOBS=${a.jobs} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=0 RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
+const TESTS = `python3 ${a.repo}/outputs/crt-port/run-tests.py`
+
+const COMMON = `You work on CRT, the idiomatic Rust rewrite of Cataclysm: Bright Nights (BN; C++ in src/, data in data/json; Rust in crates/). This is wave ${nn} of a parallel port. Several agents work at the same time, each in its own checkout.
+Read crates/AGENTS.md of your checkout before you change Rust code, and docs/ or the root AGENTS.md rules for C++.
+Rules for everyone:
+- ${a.repo} is the user's own checkout. Never edit, stage, commit, stash, reset or clean anything there. You may run ${TOOL} show ID (package details) and read files.
+- Work only below ${a.root}, in the checkout named in your task. Never push, never touch the branch ${a.branch}, never delete a branch or worktree you did not create.
+- Keep worktrees, build output and temporary files on this disk, below ${a.root}. Do not use /hdd or ~/.cache (it links to /hdd). Never use a build directory of another lane. Stop and report when less than 40 GiB is free.
+- No git log -S or -G: this partial clone would download history.
+- Prefix every cargo command with the environment given in your task. Use ${TESTS} [cargo test selection] instead of plain cargo test: it runs every selected test in parallel processes (the whole workspace takes about 6 minutes to build and 2 to run). Run only the tests that your change can affect, unless your task says otherwise.
+- cargo fmt and clippy live in ${a.root}/tools, not in the system: ${a.root}/tools/root/usr/bin (1.75, matches the installed rustc) and ${a.root}/tools/stable/bin (the stable toolchain that CI uses). Put one of them first in PATH for these commands only. Use CARGO_TARGET_DIR=<checkout>-clippy for clippy. Final checks of a package are cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings with 1.75. Do not install anything.
+- Never change RUSTFLAGS between commands with the same target directory: that rebuilds everything.
+- In a lane, pass -j ${Math.max(4, Math.floor(a.jobs / 2))} to the test runner, because other lanes share this computer.
+- Never weaken, skip or delete a test to make it pass. Report failures as they are, with the output.
+- Commit messages: Conventional Commits in English without a body, ending with the line "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>".
+- A campaign or save from an earlier release must replay unchanged. New rules apply only from this wave's gate (see world/rules.rs once wave 0 is merged).
+`
+const PREP = { type: 'object', required: ['ok', 'reason', 'base'], properties: { ok: { type: 'boolean' }, reason: { type: 'string' }, base: { type: 'string', description: 'commit from which lanes start' } } }
+const CAP = { type: 'object', required: ['written', 'file', 'case', 'expected'], properties: { written: { type: 'boolean' }, file: { type: 'string' }, case: { type: 'string', description: 'Catch tag' }, expected: { type: 'string', description: 'what the capture measures' } } }
+const CAPRUN = { type: 'object', required: ['base', 'captures', 'problems'], properties: { base: { type: 'string' }, problems: { type: 'array', items: { type: 'string' } }, captures: { type: 'array', items: { type: 'object', required: ['package', 'passed', 'path', 'measured'], properties: { package: { type: 'string' }, passed: { type: 'boolean' }, path: { type: 'string' }, measured: { type: 'string', description: 'the measured BN values' } } } } } }
+const DONE = { type: 'object', required: ['status', 'branch', 'commit', 'summary', 'acceptance', 'tests', 'unplanned_files', 'deviations', 'left_out'], properties: {
+  status: { type: 'string', enum: ['complete', 'partial', 'blocked'] }, branch: { type: 'string' }, commit: { type: 'string' }, summary: { type: 'string' },
+  acceptance: { type: 'array', items: { type: 'object', required: ['criterion', 'met', 'evidence'], properties: { criterion: { type: 'string' }, met: { type: 'boolean' }, evidence: { type: 'string', description: 'test name or command with its result' } } } },
+  tests: { type: 'string', description: 'commands and results' }, unplanned_files: { type: 'array', items: { type: 'string' } },
+  deviations: { type: 'array', items: { type: 'string' }, description: 'deliberate differences from BN' }, left_out: { type: 'array', items: { type: 'string' } } } }
+const REVIEW = { type: 'object', required: ['accept', 'problems'], properties: { accept: { type: 'boolean' }, problems: { type: 'array', items: { type: 'object', required: ['severity', 'where', 'problem', 'evidence'], properties: { severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, where: { type: 'string' }, problem: { type: 'string' }, evidence: { type: 'string' } } } } } }
+const MERGE = { type: 'object', required: ['merged', 'commit', 'conflicts', 'tests', 'reason'], properties: { merged: { type: 'boolean' }, commit: { type: 'string' }, conflicts: { type: 'array', items: { type: 'string' } }, tests: { type: 'string' }, reason: { type: 'string' } } }
+const CHECK = { type: 'object', required: ['passed', 'not_run', 'failures'], properties: { passed: { type: 'boolean' }, not_run: { type: 'array', items: { type: 'string' } }, failures: { type: 'array', items: { type: 'object', required: ['what', 'evidence', 'package'], properties: { what: { type: 'string' }, evidence: { type: 'string' }, package: { type: 'string', description: 'likely package id or "unknown"' } } } } } }
+
+phase('Prepare')
+const prep = await agent(`${COMMON}
+Prepare the wave. Change nothing if a check fails; return ok=false with the reason.
+1. In ${a.repo} (read only): the branch is ${a.branch}, and git status shows no modified or untracked files under crates/, tests/, Cargo.toml or Cargo.lock. Uncommitted work there would be missing from every lane, so stop if there is any.
+2. ${TOOL} check prints ok. If the branch ${BRANCH} already exists, stop and report it.
+3. The commit to start from is the HEAD of ${a.branch}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${a.root}/lane-0 to ${a.root}/lane-${a.lanes - 1}. Stop if a worktree to reuse has uncommitted changes.
+4. ${a.wave === 0 ? 'Wave 0 builds the gate itself, so open none.' : `In ${INT}, open the gate of this wave as described in world/rules.rs, raise the workspace version by one minor release in Cargo.toml and Cargo.lock, and commit.`}
+5. Run in ${INT}: ${target(INT)} ${TESTS} -j 12. It must pass.
+Return the resulting commit of ${BRANCH} as base.`, { label: `prepare:${nn}`, phase: 'Prepare', schema: PREP })
+if (!prep || !prep.ok) return { wave: a.wave, stopped: 'prepare', reason: prep ? prep.reason : 'the prepare agent failed' }
+
+// A fixed number of lanes keeps disk and CPU use bounded and reuses each lane's build output.
+const inLanes = async (jobs, work) => {
+  const queue = jobs.slice(), out = []
+  await parallel(Array.from({ length: Math.min(a.lanes, jobs.length) }, (_, lane) => async () => {
+    while (queue.length) {
+      const job = queue.shift()
+      try { out.push(await work(job, lane)) } catch (e) { log(`${job.id}: ${e.message}`); out.push({ id: job.id, error: e.message }) }
+    }
+  }))
+  return out
+}
+
+phase('Capture')
+let base = prep.base, captures = []
+const fresh = a.packages.filter(p => p.native_capture === 'new')
+if (fresh.length) {
+  const written = await inLanes(fresh, async p => ({ id: p.id, ...(await agent(`${COMMON}
+Write the BN capture for package ${p.id} (${p.title}). Read ${TOOL} show ${p.id}, the BN sources it names, and an existing capture such as tests/rusty_twilight/detonation_test.cpp with native_saves.h.
+Add exactly one new file in ${INT}/tests/rusty_twilight/ named after the package. It sets up the situation, runs the real BN code, asserts what BN does and saves the world before and after so that CRT can import it. Measure outcomes that do not depend on the order of random draws, or pin the seed. Give the test a short /// comment. Do not build and do not commit: one agent builds all captures next.`, { label: `capture:${p.id}`, phase: 'Capture', schema: CAP })) }))
+  const run = await agent(`${COMMON}
+In ${INT}, build and run the new BN captures: ${JSON.stringify(written.filter(w => w.written))}.
+Build there, in its own build directory, as the justfile recipe "build tiles --tests" does (just itself is not installed; run the same cmake steps, never in ${a.repo}). Format the new files as the root AGENTS.md asks. Run each capture by its tag with a separate --user-dir below ${a.root}/captures/${nn}, several at once. Fix captures that do not compile or whose setup is wrong. When BN behaves differently from what a capture assumed, BN is right: correct the capture. Commit the passing captures as one test commit. Report the measured values precisely, because the Rust work is written against them.`, { label: `capture:run`, phase: 'Capture', schema: CAPRUN })
+  if (run) { base = run.base; captures = run.captures; run.problems.forEach(x => log(`capture: ${x}`)) }
+  else log('The capture run failed. Packages with a new capture continue without measured values and must say so.')
+}
+
+phase('Implement')
+const built = await inLanes(a.packages, async (p, lane) => {
+  const dir = `${a.root}/lane-${lane}`, branch = `${BRANCH}-${p.id}`
+  const measured = captures.find(c => c.package === p.id && c.passed)
+  const task = `Checkout: ${dir}. Branch: ${branch}. Start commit: ${base}. Cargo environment: ${target(dir)}
+Package ${p.id} (${p.title}): run ${TOOL} show ${p.id}. Its review_notes correct the original plan and take precedence. Items refer to the **ID** marks in todo.md.
+${measured ? `BN measurements to match: ${JSON.stringify(measured)}` : p.native_capture === 'new' ? 'The BN capture for this package is missing. Work from the BN source and list this under left_out.' : ''}`
+  let res = await agent(`${COMMON}
+Implement one package completely. ${task}
+- In ${dir}: make sure the tree is clean, then git switch -c ${branch} ${base}.
+- Read the BN code first and port the behaviour, not the text. Put new rules in new modules. Other packages of this wave edit other files at the same time, so stay in your exclusive_files and new_files. In seam files add registration lines only.${p.owns_integrator_files ? ' This package may also edit the integrator files it needs.' : ' Never edit integrator files. Put text for the README and todo.md into your summary instead.'}
+- Cover rule parsing, world behaviour, save and restore, import where the package asks for it, and the client in Korean and English at 56×21 and 80×24.
+- Add tests that fail without the change, including a save and resume in the middle of the new behaviour and an earlier campaign that must not change. Each new test has a short /// comment.
+- Finish with cargo fmt --all, clippy, the affected tests, atomic commits, and ${TOOL} diff ${p.id} ${base} HEAD (run it inside ${dir}). Explain every UNPLANNED or INTEGRATOR line.
+If the package cannot be finished, commit what is sound, return partial or blocked and say exactly what is missing.`, { label: `build:${p.id}`, phase: 'Implement', schema: DONE })
+  if (!res) return { id: p.id, error: 'the implementing agent failed' }
+  let review = null
+  for (let round = 0; round < 3 && res.status !== 'blocked'; round++) {
+    review = await agent(`${COMMON}
+Review the branch ${branch} (git diff ${base}...${branch}) for package ${p.id}. You did not write it. ${task}
+Do not edit files. You may run tests in ${dir} with its cargo environment; nobody else uses it now. Read the BN source yourself and look for: behaviour that differs from BN without being declared, rules active in earlier campaigns, state lost or accepted without checks on restore, panics or overflow on imported values, acceptance criteria without a real test, tests that would pass without the change, edits outside the write set, duplicated mechanisms.
+The author reports: ${JSON.stringify(res)}
+Accept only without blocker or major problems. Give evidence for each problem.`, { label: `review:${p.id}${round ? `#${round + 1}` : ''}`, phase: 'Implement', schema: REVIEW })
+    if (!review || review.accept || round === 2) break
+    const fixed = await agent(`${COMMON}
+Fix the review findings on branch ${branch}. ${task}
+Check each finding against the code and BN first. Fix the ones that are right, and explain the ones that are wrong with evidence. Then repeat the final checks (fmt, clippy, affected tests) and commit.
+Findings: ${JSON.stringify(review.problems)}
+Previous report: ${JSON.stringify(res)}`, { label: `fix:${p.id}`, phase: 'Implement', schema: DONE })
+    if (!fixed) { review = null; break }
+    res = fixed
+  }
+  return { id: p.id, ...res, branch, accepted: Boolean(review && review.accept) && res.status === 'complete', open_problems: review ? review.problems : ['no completed review'] }
+})
+const accepted = built.filter(b => b.accepted)
+log(`${accepted.length}/${a.packages.length} packages accepted; not accepted: ${built.filter(b => !b.accepted).map(b => b.id).join(', ') || 'none'}`)
+if (!accepted.length) return { wave: a.wave, stopped: 'implement', base, built }
+
+phase('Integrate')
+const merged = [], rejected = []
+for (const p of a.packages) {   // serial on purpose: every merge is tested against the ones before it
+  const b = accepted.find(x => x.id === p.id)
+  if (!b) continue
+  const m = await agent(`${COMMON}
+Merge the accepted branch ${b.branch} of package ${p.id} into ${BRANCH} in ${INT} (git merge --no-ff). Cargo environment: ${target(INT)}
+Already merged in this wave: ${merged.map(x => x.id).join(', ') || 'none'}. Conflicts should occur only where packages added registration lines: keep both sides. For a real conflict of behaviour, or a failing test that a small adjustment does not solve, abort or undo your merge so that ${BRANCH} is exactly as before, and return merged=false with the reason.
+After merging, run cargo clippy and the tests affected by this package and by the packages already merged. Package report: ${JSON.stringify({ summary: b.summary, tests: b.tests, unplanned_files: b.unplanned_files })}`, { label: `merge:${p.id}`, phase: 'Integrate', schema: MERGE })
+  if (m && m.merged) merged.push({ id: p.id, commit: m.commit, conflicts: m.conflicts })
+  else { rejected.push({ id: p.id, reason: m ? m.reason : 'the merging agent failed; check the state of the integration branch' }); if (!m) break }
+}
+if (!merged.length) return { wave: a.wave, stopped: 'integrate', base, built, rejected }
+
+phase('Verify')
+const ids = merged.map(m => m.id).join(', ')
+const checks = [
+  ['tests', `Run all Rust tests: ${target(INT)} ${TESTS} -j 12, then the doc tests. At the same time run cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
+  ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release CARGO_BUILD_JOBS=${a.jobs}, once for all of your steps. Run crates/scripts/native-save-smoke.py (with the BN tests built in ${INT}; build them there first if they are missing), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
+  ['client', `Build the client with CARGO_TARGET_DIR=${INT}-client. Use every new screen, command and message of ${ids} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Use a separate save directory.`],
+  ['review', `Do not build or edit. Read the whole diff ${base}...${BRANCH} as one change. Look for interactions between packages that no single review could see: order of effects within a turn, two owners of one state, double damage or double time cost, mechanisms built twice, rules outside the wave gate, and fields that the restore check does not cover.`],
+]
+const verify = round => parallel(checks.map(([k, t]) => () => agent(`${COMMON}
+Verify the integrated wave in ${INT} on ${BRANCH}. Merged packages: ${ids}. Report only; do not fix or commit anything. List every step that you could not run under not_run.
+${t}`, { label: `verify:${k}${round ? `#${round + 1}` : ''}`, phase: 'Verify', schema: CHECK }).then(r => ({ check: k, ...(r || { passed: false, not_run: ['the agent failed'], failures: [] }) }))))
+let results = (await verify(0)).filter(Boolean)
+for (let round = 1; round < 3 && results.some(r => r.failures.length); round++) {
+  await agent(`${COMMON}
+Fix the failures found in the integrated wave in ${INT} on ${BRANCH}. Cargo environment: ${target(INT)}
+Reproduce each failure first. Fix the cause, add a test where one was missing, and commit atomically. Leave a failure that you cannot reproduce or solve, and say so. Failures: ${JSON.stringify(results.flatMap(r => r.failures))}`, { label: `repair#${round}`, phase: 'Verify' })
+  results = (await verify(round)).filter(Boolean)
+}
+const green = results.length === checks.length && results.every(r => r.passed)
+
+phase('Document')
+const reports = built.filter(b => merged.some(m => m.id === b.id)).map(b => ({ id: b.id, summary: b.summary, deviations: b.deviations, left_out: b.left_out }))
+const docs = await agent(`${COMMON}
+Write the documentation of this wave in ${INT} on ${BRANCH} and commit it. You alone edit todo.md, README.md, README.ko.md, crates/README.md and crates/AGENTS.md.
+- todo.md: add a section for this release in the style of the latest ones. Remove an open item only when all of its packages are merged (see ${TOOL} show); for a partly finished item, rewrite its CRT line to say what remains. Put deliberate differences under "의도적으로 다르게 두는 규칙". Keep the **ID** marks of the remaining items and never reuse an ID.
+- State only what the reports and checks below show. Name checks that were not run or failed.
+Reports: ${JSON.stringify(reports)}
+Checks: ${JSON.stringify(results)}
+Return a short Korean summary for the user.`, { label: `document:${nn}`, phase: 'Document' })
+return { wave: a.wave, branch: BRANCH, base, green, merged, rejected, not_accepted: built.filter(b => !b.accepted), checks: results, docs }
