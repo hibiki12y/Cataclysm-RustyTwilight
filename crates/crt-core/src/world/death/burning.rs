@@ -1,11 +1,20 @@
 //! Fire on an actor travels with it. The field at its feet can extend
 //! the clock, but stepping off that field does not put the fire out.
+//!
+//! BN removes the effect on the turn after its duration reaches zero. A
+//! fire of D seconds therefore burns once when it starts and then on each
+//! of the next D + 1 seconds.
 use super::KillCredit;
 use crate::{DamageType, Monster, MonsterDefinition, World, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
-const MAX_FIRE: u64 = 50 * SECOND;
+pub(in crate::world) const MAX_FIRE: u64 = 50;
+
+/// Moves until the last burn tick of a fire with this many seconds left.
+pub(in crate::world) fn burn_moves(seconds: u64) -> u64 {
+    (seconds.min(MAX_FIRE) + 1) * SECOND
+}
 
 impl Monster<'_> {
     /// World move of the last burn tick, or zero when extinguished.
@@ -15,11 +24,25 @@ impl Monster<'_> {
 }
 
 impl World<'_> {
-    pub(in crate::world) fn ignite_monster(&mut self, index: usize, seconds: u16) {
-        let until = &mut self.zombies[index].timers.burning_until;
-        let remaining = until.saturating_sub(self.elapsed_moves);
-        let duration = (remaining + u64::from(seconds) * SECOND).min(MAX_FIRE);
-        *until = self.elapsed_moves.saturating_add(duration);
+    /// Set an actor on fire or feed the fire it already carries. Return
+    /// the damage dealt at once by a new fire.
+    pub(in crate::world) fn ignite_monster(&mut self, index: usize, seconds: u16) -> u16 {
+        let now = self.elapsed_moves;
+        let actor = &self.zombies[index];
+        let until = actor.burning_until();
+        let (left, scorch) = if until > now {
+            ((until - now) / SECOND - 1, None)
+        } else {
+            (0, Some(self.burning_damage(actor, b"ignite")))
+        };
+        // Armor that stops the first tick leaves no fire to burn on.
+        let seconds = if scorch == Some(0) {
+            0
+        } else {
+            left + u64::from(seconds)
+        };
+        self.zombies[index].timers.burning_until = now.saturating_add(burn_moves(seconds));
+        scorch.unwrap_or(0) as u16
     }
 
     pub(in crate::world) fn validate_burning(&self, actor: &Monster<'_>, now: u64) -> Result<()> {
@@ -31,11 +54,11 @@ impl World<'_> {
             .native
             .as_ref()
             .and_then(|m| m.burning)
-            .map(|n| u64::from(n) * SECOND);
+            .map(|n| burn_moves(u64::from(n)));
         let from_field = self.death_blasts_enabled()
             && self.hazard_fields_enabled()
             && now >= SECOND
-            && until <= now.saturating_add(MAX_FIRE);
+            && until <= now.saturating_add(burn_moves(MAX_FIRE));
         ensure!(
             until % SECOND == 0
                 && (Some(until) == original || from_field)
@@ -47,7 +70,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn burning_damage(&self, actor: &Monster<'_>) -> u32 {
+    fn burning_damage(&self, actor: &Monster<'_>, event: &[u8]) -> u32 {
         let Some(profile) = self.monster_defenses(actor) else {
             return 0;
         };
@@ -58,7 +81,7 @@ impl World<'_> {
         } else {
             return 0;
         };
-        let mut rng = self.lifecycle_rolls(actor.spawn_index, self.elapsed_moves, b"burn");
+        let mut rng = self.lifecycle_rolls(actor.spawn_index, self.elapsed_moves, event);
         let amount = base + rng.below(base + 1);
         (amount as u32).saturating_sub(profile.resistance(DamageType::Heat))
     }
@@ -77,7 +100,7 @@ impl World<'_> {
             let damage = if until < now {
                 0
             } else {
-                self.burning_damage(actor)
+                self.burning_damage(actor, b"burn")
             };
             if damage > 0
                 && self.hit_in(i, damage, KillCredit::Other, &mut blasts) == crate::Outcome::Killed

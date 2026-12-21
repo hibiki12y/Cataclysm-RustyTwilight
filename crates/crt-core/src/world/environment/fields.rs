@@ -620,7 +620,7 @@ impl World<'_> {
                 });
                 damage += after;
             }
-            self.hurt_monster(i, damage);
+            self.apply_monster_hit(i, u32::from(damage), self.field_credit());
         }
     }
 }
