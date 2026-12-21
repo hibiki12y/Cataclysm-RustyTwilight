@@ -3625,6 +3625,7 @@ def continue_death_fields(play, initial, folder, say):
             result["kills"] == 1
             and not result["monsters"]
             and not crt_ground(result)
+            and not result["tactics"]["corpses"]
             and center in native
             and released.get(center) == native[center]
             and all(f == kind and px <= x + 1 for px, _, f in released)
