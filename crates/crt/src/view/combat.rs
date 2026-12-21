@@ -105,6 +105,28 @@ impl View {
         Some(self.paint(DANGER, fit_name(&text, usize::from(cols))))
     }
 
+    /// Of the allies the survivor can see, show the one whose protection
+    /// will end first. A live targeting warning takes priority.
+    pub(super) fn temporary_ally(&self, game: &Mission, cols: u16) -> Option<String> {
+        let w = &game.world;
+        if game.phase.finished() || !w.robot_pulses_enabled() {
+            return None;
+        }
+        let (left, m) = w
+            .monsters()
+            .iter()
+            .filter_map(|m| {
+                let moves = w.temporary_friendship_moves(m)?;
+                w.can_see(m.position).then_some((moves, m))
+            })
+            .min_by_key(|(left, _)| *left)?;
+        let label = self.language.text("임시 우호", "Temporary ally");
+        let p = m.position;
+        let name = self.enemy(game, m.kind).2;
+        let text = format!("  {label}  {}s  ({},{}) {name}", seconds(left), p.x, p.y);
+        Some(self.paint(AMBER, fit_name(&text, usize::from(cols))))
+    }
+
     /// A single action can draw multiple counterattacks. Keep the latest
     /// result on the map and leave every strike accessible in the full log.
     pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {

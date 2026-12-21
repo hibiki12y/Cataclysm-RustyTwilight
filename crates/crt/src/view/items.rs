@@ -533,6 +533,16 @@ impl View {
                     .explosion_stats(it.kind)
                     .filter(|_| world.ranged_enabled())
                 {
+                    if let Some(name) = self.pulse_label(world, it.kind) {
+                        let prompt = format!(
+                            "{name}  {} {}s   {} {}",
+                            tr("신관", "Fuse"),
+                            blast.fuse,
+                            tr("반경", "Radius"),
+                            blast.radius
+                        );
+                        return Some(self.paint(AMBER, line(&prompt)));
+                    }
                     let prompt = format!(
                         "{} {}s   {} {}   {} {}",
                         tr("신관", "Fuse"),

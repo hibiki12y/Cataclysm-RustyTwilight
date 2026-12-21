@@ -1466,6 +1466,9 @@ fn main() -> Result<()> {
                 }
                 fields["magazine"] = serde_json::to_value(data.magazine_stats(item))?;
                 fields["explosion"] = serde_json::to_value(data.explosion_stats(item))?;
+                if let Some(pulse) = data.pulse_tool(item) {
+                    fields["pulse"] = serde_json::to_value(pulse)?;
+                }
                 fields["throw_damage"] = serde_json::to_value(data.throw_damage(item, 8))?;
                 fields["throw_range"] =
                     serde_json::to_value(data.definition_for_item(item).map(|d| d.throw_range(8)))?;
@@ -3143,6 +3146,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
+                    if let Some(left) = world.temporary_friendship_moves(m) {
+                        actor["temporary_friendship_moves"] = left.into();
+                    }
                     let guns = world.monster_gun_status(m);
                     if !guns.is_empty() {
                         actor["gun_attacks"] = json!(guns);
@@ -3220,6 +3226,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     "count": it.count,
                     "equipped": it.equipped,
                 });
+                if let Some(radii) = game.world.pulse_radii(it.kind) {
+                    instance["pulse_radii"] = json!(radii);
+                }
                 if let Some(state) = game.world.robot_item(it.id) {
                     instance["robot"] = json!(state);
                 }

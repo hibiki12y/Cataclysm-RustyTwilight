@@ -1417,3 +1417,76 @@ fn a_robot_item_campaign_keeps_the_hostile_turret_inert() {
     assert_eq!(world.robot_ammo(&world.monsters()[0])["9mmfmj"], 1);
     reload(&s);
 }
+
+/// Open the item list, save the throw cursor and resume the fuse. The
+/// pulse type and countdown must fit both map widths in both languages.
+#[test]
+fn electronic_throw_resumes_the_same_fuse_and_temporary_side() {
+    for (id, name, effect) in [
+        (
+            "scrambler",
+            ("스크램블러", "Scrambler"),
+            ("로봇 일시 우호", "Temporary robot ally"),
+        ),
+        ("grenade_emp", ("EMP", "EMP"), ("로봇 피해", "Robot damage")),
+    ] {
+        let mut s = pen_with(id, Start::default(), |raw| {
+            raw["player"]["worn"] = json!([{"typeid":"jacket_leather"}]);
+            raw["player"]["inv"] = json!([{"typeid":id}]);
+            raw["active_monsters"] = json!([{
+                "typeid":"mon_turret_light", "pos_abs":[3,2,0], "hp":15, "ammo":{"9mmfmj":17},
+                "special_attacks":{"gun":{"enabled":false,"cooldown":0}}
+            }]);
+        });
+        let initial = s.mission.clone();
+        s.replay(";2").unwrap();
+        shows(&s, &[name, ("신관 3s", "Fuse 3s"), ("반경 4", "Radius 4")]);
+        s.replay("@7").unwrap();
+        shows(&s, &[effect, ("신관 3s", "Fuse 3s")]);
+        let mut s = reload(&s);
+        assert_eq!(s.aim.unwrap().thrown, Some(2));
+        assert_eq!(s.mission.world.elapsed_moves(), 0);
+        s.key('.').unwrap();
+        let bomb = &s.mission.world.active_explosives()[0];
+        assert_eq!(bomb.detonate_at, 300);
+        shows(&s, &[name, ("반경 4", "Radius 4")]);
+        let mut s = reload(&s);
+        while s.mission.world.elapsed_moves() < 300 {
+            s.key('.').unwrap();
+        }
+        assert!(s.mission.world.active_explosives().is_empty());
+        if id == "scrambler" {
+            shows(&s, &[("임시 우호", "Temporary ally")]);
+            let w = &s.mission.world;
+            assert!(w.temporary_friendship_moves(&w.monsters()[0]).is_some());
+            assert!(!w.monsters()[0].bn_friendly());
+        }
+        let restored = reload(&s);
+        replay_from(initial, &restored);
+    }
+}
+
+/// A positive BN flag is a countdown, not a pet. Resume one second
+/// before expiry and let the map replace it with a new aiming warning.
+#[test]
+fn temporary_ally_countdown_yields_to_a_real_threat() {
+    let mut s = pen_with("temporary-gun", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{
+            "typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":30,"friendly":2,"ammo":{"9mmfmj":1}
+        }]);
+    });
+    let initial = s.mission.clone();
+    shows(&s, &[("임시 우호  2.00s", "Temporary ally  2.00s")]);
+    s.key('.').unwrap();
+    let mut s = reload(&s);
+    shows(&s, &[("임시 우호  1.00s", "Temporary ally  1.00s")]);
+    s.key('.').unwrap();
+    shows(&s, &[("적이 조준 중", "Enemy aiming")]);
+    screens(&s, |lang, frame| {
+        assert!(
+            !frame.contains(lang.text("임시 우호", "Temporary ally")),
+            "{frame}"
+        )
+    });
+    replay_from(initial, &s);
+}

@@ -67,6 +67,15 @@ impl Sight {
 }
 
 impl View {
+    pub(super) fn pulse_label(&self, world: &World, kind: crt_core::Item) -> Option<&'static str> {
+        let pulse = world.pulse_radii(kind)?;
+        Some(match (pulse.emp, pulse.scrambler) {
+            (Some(_), Some(_)) => self.language.text("EMP·교란", "EMP + IFF"),
+            (Some(_), _) => "EMP",
+            _ => self.language.text("스크램블러", "Scrambler"),
+        })
+    }
+
     /// A delayed blast is still ticking while another weapon is in use.
     /// Use absolute world time so walking speed cannot distort the warning.
     pub(super) fn explosive_warning(&self, game: &Mission, cols: u16) -> String {
@@ -83,9 +92,14 @@ impl View {
         } else {
             format!("({},{})", next.position.x, next.position.y)
         };
+        let label = world
+            .map()
+            .catalog()
+            .item_kind(&next.item_id)
+            .and_then(|kind| self.pulse_label(world, kind))
+            .unwrap_or_else(|| tr("폭발까지", "Blast in"));
         let mut warning = format!(
-            " ^ {} {left}s   {location}   {} {}",
-            tr("폭발까지", "Blast in"),
+            " ^ {label} {left}s   {location}   {} {}",
             tr("반경", "Radius"),
             next.stats.radius
         );
@@ -156,9 +170,15 @@ impl View {
             });
         }
         if shot.pellets == 0 && shot.explosion_radius > 0 {
+            let label = game
+                .world
+                .map()
+                .catalog()
+                .item_kind(&shot.projectile)
+                .and_then(|kind| self.pulse_label(&game.world, kind))
+                .unwrap_or_else(|| tr("폭발", "Detonation"));
             let detonation = format!(
-                "  {} ({},{})   {} {}   {}",
-                tr("폭발", "Detonation"),
+                "  {label} ({},{})   {} {}   {}",
                 shot.impact.x,
                 shot.impact.y,
                 tr("반경", "Radius"),
@@ -527,6 +547,14 @@ impl View {
                             blast.radius
                         )),
                     ));
+                    if let Some(pulse) = world.pulse_radii(it.kind) {
+                        let hint = if pulse.emp.is_some() {
+                            tr("로봇 피해 · 전력 손실", "Robot damage · drain")
+                        } else {
+                            tr("로봇 일시 우호", "Temporary robot ally")
+                        };
+                        rows.push(self.paint(AMBER, label(hint)));
+                    }
                     if blast.fragment_range > 0 {
                         rows.push(self.paint(
                             DANGER,

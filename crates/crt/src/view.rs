@@ -241,6 +241,9 @@ impl View {
                     "longbow" => self.language.text("장궁", &def.name),
                     "arrow_wood" => self.language.text("나무 화살", &def.name),
                     "grenade" => self.language.text("수류탄", &def.name),
+                    "grenade_emp" => self.language.text("EMP 수류탄", &def.name),
+                    "EMPbomb" => self.language.text("EMP 폭탄", &def.name),
+                    "scrambler" => self.language.text("스크램블러 수류탄", &def.name),
                     _ => &def.name,
                 };
                 (symbol, name)
@@ -1898,6 +1901,7 @@ impl View {
                 self.aim_hint(sight)
             } else if session.mode == Mode::Move {
                 self.gun_warning(game, cols)
+                    .or_else(|| self.temporary_ally(game, cols))
                     .unwrap_or_else(|| self.pickup_line(game, cols))
             } else {
                 String::new()
