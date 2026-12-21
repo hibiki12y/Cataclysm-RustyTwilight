@@ -38,7 +38,7 @@ pub struct MechStatus {
 impl Monster<'_> {
     /// Native hostile/inactive machines cannot be piloted as pets. A card
     /// swipe makes an imported frame a pet at runtime. From v0.200.0 the
-    /// world also asks for the BN `pet` effect; see [`World::pilotable`].
+    /// world also asks for the BN `pet` effect; see `World::pilotable`.
     pub fn is_mech(&self) -> bool {
         self.definition.is_some_and(|d| d.rideable_mech())
             && match self.timers.allegiance {

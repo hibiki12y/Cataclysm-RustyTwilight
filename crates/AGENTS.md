@@ -822,3 +822,8 @@
   and fail a stage that must have the preview instead of skipping it.
   Assert a 0-second BN effect as present; do not fold it into a missing
   one.
+- Build `target/release/crt` with `--features bn-sqlite,lua,graphics`
+  after `cargo test --release`, which rebuilds the binary without them
+  and makes the import, native-save and SDL checks fail. Do not link a
+  public item's docs to a private one: stable `cargo doc` with
+  `RUSTDOCFLAGS="-D warnings"` rejects it, and Rust 1.75 Clippy does not.
