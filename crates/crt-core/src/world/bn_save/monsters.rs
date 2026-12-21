@@ -1083,6 +1083,12 @@ impl NativeMonster {
         Ok(())
     }
 
+    /// The BN type of the saved record. A later monster::poly changes the
+    /// actor's type, not this record.
+    pub(in crate::world) fn kind(&self) -> &str {
+        &self.kind
+    }
+
     /// monster::poly resets species-dependent mood and attacks, but not
     /// allegiance, faction memory or the physical inventory.
     pub(in crate::world) fn transform(&mut self) {

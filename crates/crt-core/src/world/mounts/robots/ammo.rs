@@ -6,7 +6,7 @@
 //! from a save. Every key is a BN item id with a positive count.
 use crate::{
     character::StartingItem, fingerprint::Fingerprint, world::Monster, world::World, Direction,
-    Outcome, MOVES_PER_TURN,
+    MonsterDefinition, Outcome, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -96,18 +96,32 @@ pub struct RobotAmmoChange {
     pub moves: u32,
 }
 
+impl MonsterDefinition {
+    /// monexamine's has_reloadable_ammo: DROPS_AMMO with `starting_ammo`.
+    pub fn reloadable_ammo(&self) -> bool {
+        self.flags.contains("DROPS_AMMO") && !self.starting_ammo.is_empty()
+    }
+}
+
+/// The positive `starting_ammo` counts of a robot type.
+fn starting_ammo(def: &MonsterDefinition) -> BTreeMap<String, u32> {
+    def.starting_ammo
+        .iter()
+        .filter(|(_, &n)| n > 0)
+        .map(|(id, &n)| (id.clone(), n))
+        .collect()
+}
+
 impl Monster<'_> {
     /// The ammo before any reload: the native record, or the full
-    /// `starting_ammo` of a robot that never came from a save.
+    /// `starting_ammo` of a robot that never came from a save. monster::poly
+    /// also sets `ammo = type->starting_ammo`, so a robot that changed its
+    /// type since the save holds the new type's ammo.
     fn base_robot_ammo(&self) -> BTreeMap<String, u32> {
         match (&self.native, self.definition) {
+            (Some(n), Some(def)) if n.kind() != def.id => starting_ammo(def),
             (Some(n), _) => n.robot_ammo.clone(),
-            (None, Some(def)) => def
-                .starting_ammo
-                .iter()
-                .filter(|(_, &n)| n > 0)
-                .map(|(id, &n)| (id.clone(), n))
-                .collect(),
+            (None, Some(def)) => starting_ammo(def),
             (None, None) => BTreeMap::new(),
         }
     }
@@ -177,9 +191,10 @@ impl World<'_> {
     /// game::examine opens pet_menu for a robot with the `pet` effect and
     /// mfriend_menu for another friendly robot that is not a mech, card
     /// robot or grocery bot. Both list reload for DROPS_AMMO with
-    /// `starting_ammo`. CRT also needs the revert item, since only those
-    /// robots import their ammo map, and leaves out INTERIOR_AMMO payloads
-    /// and the robots that shutdown_target protects.
+    /// `starting_ammo`, whatever mission tracks the robot. CRT also needs
+    /// the revert item, since only those robots import their ammo map, and
+    /// leaves out INTERIOR_AMMO payloads and spell summons, which BN never
+    /// saves with ammo.
     fn reload_target(&self, dir: Direction) -> Option<usize> {
         if !self.native_robot_items_enabled() || self.is_riding() {
             return None;
@@ -190,10 +205,9 @@ impl World<'_> {
         let card = ["RIDEABLE_MECH", "CARD_OVERRIDE", "PAY_BOT"]
             .iter()
             .any(|f| def.flags.contains(*f));
-        (!self.protected_robot(m)
-            && def.flags.contains("DROPS_AMMO")
+        (m.summon.is_none()
+            && def.reloadable_ammo()
             && !def.flags.contains("INTERIOR_AMMO")
-            && !def.starting_ammo.is_empty()
             && def.revert_to_itype.is_some()
             && (m.bn_pet_effect() || m.bn_friendly() && !card))
             .then_some(index)
@@ -294,7 +308,8 @@ impl World<'_> {
     }
 
     /// The ammo a robot holds now. INTERIOR_AMMO payloads never drop and
-    /// are left out, as are ids the catalog does not know.
+    /// are left out, as are ids the catalog does not know. The v0.200.0
+    /// rules keep the saved map even after the robot changed its type.
     pub fn robot_ammo(&self, m: &Monster<'_>) -> BTreeMap<String, u32> {
         let Some(def) = m.definition else {
             return BTreeMap::new();
@@ -302,9 +317,12 @@ impl World<'_> {
         if def.flags.contains("INTERIOR_AMMO") {
             return BTreeMap::new();
         }
+        let ammo = match &m.native {
+            Some(n) if !self.native_robot_items_enabled() => n.robot_ammo.clone(),
+            _ => m.live_robot_ammo(),
+        };
         let data = self.map.catalog();
-        m.live_robot_ammo()
-            .into_iter()
+        ammo.into_iter()
             .filter(|(id, n)| {
                 *n > 0 && *n <= u32::from(u16::MAX) && data.item_definition(id).is_some()
             })
@@ -426,7 +444,9 @@ impl World<'_> {
     /// A saved ammo map exists only under these rules, on a robot that the
     /// menu can reach. It must differ from the base, hold only positive
     /// counts of the robot's slot ids, and fit each slot. A slot that the
-    /// import already filled past capacity may keep that much.
+    /// import already filled past capacity may keep that much. Slots that
+    /// share an id share their rounds, and BN fills each one up to its own
+    /// capacity, so every slot may hold as much as the largest of them.
     pub(in crate::world) fn validate_robot_ammo(&self, m: &Monster<'_>) -> Result<()> {
         let Some(ammo) = &m.timers.robot_ammo else {
             return Ok(());
@@ -444,9 +464,13 @@ impl World<'_> {
         );
         let data = self.map.catalog();
         let base = m.base_robot_ammo();
+        let slots: Vec<_> = def
+            .starting_ammo
+            .iter()
+            .map(|(slot, &capacity)| (data.ammo_slot_items(def, slot), capacity))
+            .collect();
         let mut slotted = std::collections::BTreeSet::new();
-        for (slot, &capacity) in &def.starting_ammo {
-            let items = data.ammo_slot_items(def, slot);
+        for (items, _) in &slots {
             let total = |map: &BTreeMap<String, u32>| -> u64 {
                 items
                     .iter()
@@ -454,11 +478,14 @@ impl World<'_> {
                     .map(|&n| u64::from(n))
                     .sum()
             };
-            ensure!(
-                total(ammo) <= u64::from(capacity).max(total(&base)),
-                "invalid robot ammo"
-            );
-            slotted.extend(items);
+            let room = slots
+                .iter()
+                .filter(|(other, _)| other.iter().any(|id| items.contains(id)))
+                .map(|&(_, capacity)| u64::from(capacity))
+                .max()
+                .unwrap_or_default();
+            ensure!(total(ammo) <= room.max(total(&base)), "invalid robot ammo");
+            slotted.extend(items.iter().cloned());
         }
         // Ids outside every slot can only come from the import, and no
         // menu entry reaches them.

@@ -14,10 +14,18 @@ use std::{
     },
 };
 
+thread_local! {
+    /// A test that needs data BN does not ship swaps the catalog of its
+    /// own thread. Every other test keeps the shipped data.
+    static CATALOG: std::cell::Cell<Option<&'static Catalog>> = const { std::cell::Cell::new(None) };
+}
+
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    CATALOG.with(std::cell::Cell::get).unwrap_or_else(|| {
+        DATA.get_or_init(|| {
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        })
     })
 }
 #[path = "bn_world/boarding.rs"]

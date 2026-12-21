@@ -126,7 +126,7 @@ impl Monster<'_> {
 impl World<'_> {
     /// A summon, a mission reward, a Hub turret or a robot that a site or
     /// BN mission tracks must stay as it is.
-    pub(super) fn protected_robot(&self, m: &Monster<'_>) -> bool {
+    fn protected_robot(&self, m: &Monster<'_>) -> bool {
         let site = self
             .map
             .assignment

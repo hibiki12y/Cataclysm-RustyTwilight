@@ -8,6 +8,9 @@ use crt_core::{
     RobotShutdown,
 };
 
+#[path = "robot_items.rs"]
+mod robot_items;
+
 fn current(s: &BnSave) -> World<'static> {
     let mut w = game(s);
     w.enable_native_companion_actions().unwrap();
@@ -1161,6 +1164,35 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
     assert_eq!(state(&old), original);
 }
 
+/// The robot item revision needs the robot controls under it. Remove
+/// only `native_robot_controls` from an import without robot fields: the
+/// world is refused on the item revision check. Removing both flags is
+/// the accepted control.
+#[test]
+fn robot_items_without_robot_controls_are_refused() {
+    let s = native(deployed("mon_turret_light", json!({"9mmfmj":0}))).unwrap();
+    let source = serde_json::to_value(&s).unwrap();
+    assert!(!source.to_string().contains("robot_ammo"));
+    let mut mixed = source.clone();
+    mixed
+        .as_object_mut()
+        .unwrap()
+        .remove("native_robot_controls")
+        .unwrap();
+    let mixed: BnSave = serde_json::from_value(mixed).unwrap();
+    let error = mixed.build_nearby(data()).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid BN robot item revision"),
+        "{error:#}"
+    );
+    let mut old = source;
+    for key in ["native_robot_items", "native_robot_controls"] {
+        old.as_object_mut().unwrap().remove(key).unwrap();
+    }
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    old.build_nearby(data()).unwrap();
+}
+
 /// The lifecycle keeps the slot of a deactivated robot. Dropping that
 /// record, or moving it to a living robot, leaves the population and the
 /// kill count inconsistent, so the snapshot is rejected unchanged.
@@ -1377,9 +1409,8 @@ fn unloaded_rounds_without_room_land_at_the_survivors_feet() {
 /// BN offers reload only through pet_menu and mfriend_menu, on a
 /// DROPS_AMMO robot with `starting_ammo`. Without compatible rounds the
 /// entry stays and says so, but loading is refused for free. A hostile
-/// turret, an INTERIOR_AMMO drone, a mission robot and a robot-controls
-/// campaign have no entry. The armed turret under the new rules is the
-/// accepted control.
+/// turret, an INTERIOR_AMMO drone and a robot-controls campaign have no
+/// entry. The armed turret under the new rules is the accepted control.
 #[test]
 fn reload_refusals_change_nothing() {
     let s = armed_turret(json!({"9mmfmj":40}), 0);
@@ -1390,15 +1421,11 @@ fn reload_refusals_change_nothing() {
     assert!(w.reload_robot(East, "9mmfmj", "9mmfmj").is_err());
     assert_eq!(state(&w), original);
 
-    let mut tracked = deployed("mon_turret_light", json!({"9mmfmj":40}));
-    tracked["active_monsters"][0]["mission_id"] = json!(7);
-    tracked["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
     let mut idle_turret = idle("mon_turret_light", json!([]));
     idle_turret["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
     for (i, s) in [
         native(idle_turret).unwrap(),
         native(deployed("mon_grenade_hack", json!({"grenade":1}))).unwrap(),
-        native(tracked).unwrap(),
     ]
     .iter()
     .enumerate()
@@ -1414,6 +1441,30 @@ fn reload_refusals_change_nothing() {
     assert_eq!(old.robot_reload(East), None);
     assert!(old.reload_robot(East, "9mmfmj", "9mmfmj").is_err());
     assert!(reloading(&s).reload_robot(East, "9mmfmj", "9mmfmj").is_ok());
+}
+
+/// A light turret that a BN mission tracks. CRT keeps it from being
+/// deactivated, but BN's game::examine checks no mission before it opens
+/// mfriend_menu, so reload and unload stay. The turret loads the missing
+/// 50 rounds, survives a restore, and then still has no Deactivate entry.
+#[test]
+fn a_mission_turret_reloads_but_never_deactivates() {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":40}));
+    raw["active_monsters"][0]["mission_id"] = json!(7);
+    raw["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    assert_eq!(w.robot_shutdown(East), None);
+    assert_eq!(w.robot_reload(East).unwrap().slots[0].loaded, 40);
+    w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(turret_ammo(&w), [("9mmfmj".to_owned(), 90)]);
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 30);
+    let mut w = reloaded(&s, &w);
+    assert_eq!(w.robot_shutdown(East), None);
+    assert!(w.deactivate_robot(East).is_err());
+    w.unload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(carried_rounds(&w, "9mmfmj"), 120);
+    reloaded(&s, &w);
 }
 
 /// A saved ammo map must fit the turret. Edit the reloaded snapshot to
