@@ -34,13 +34,20 @@ for line in build.stdout.splitlines():
         bins.append((row["target"]["name"], row["executable"], str(pathlib.Path(row["manifest_path"]).parent)))
 print(f"build {time.time() - start:.0f}s, {len(bins)} test executables", flush=True)
 
-SHARD = 24
+# Seconds per test of each executable in earlier runs. Slow executables get smaller shards and start first.
+SHARD, SECONDS = 24, 20
+PACE = pathlib.Path(json.loads((jobs.HERE / "packages.json").read_text())["policy"]["root"]) / "jobs" / "pace.json"
+try:
+    pace = json.loads(PACE.read_text())
+except (OSError, ValueError):
+    pace = {}
 
 def shards(item):
     name, exe, cwd = item
     listed = subprocess.run([exe, "--list", "--format", "terse"], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE).stdout
     tests = [l[:-len(": test")] for l in listed.splitlines() if l.endswith(": test")]
-    parts = max(1, len(tests) // SHARD)
+    size = min(SHARD, max(2, int(SECONDS / pace[name]))) if pace.get(name) else SHARD
+    parts = max(1, -(-len(tests) // size))
     return [(name, exe, cwd, tests[i::parts]) for i in range(parts)] if tests else []
 
 def run(item):
@@ -57,15 +64,21 @@ def run(item):
     except subprocess.TimeoutExpired as e:
         return name, 124, f"timed out after {opt.timeout}s\n{e.stdout or ''}", time.time() - t
 
-t = time.time(); failed = 0; slow = []
+t = time.time(); failed = 0; slow = []; spent = {}
 with cf.ThreadPoolExecutor(opt.j) as pool:
-    work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]))
+    work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]) * pace.get(w[0], 1))
     total = sum(len(w[3]) for w in work)
-    for name, code, out, took in pool.map(run, work):
+    for (name, _, _, tests), (_, code, out, took) in zip(work, pool.map(run, work)):
         slow.append((took, name))
+        if not code:
+            spent.setdefault(name, []).append(took / len(tests))
         if code:
             failed += 1
             print(f"FAILED {name} (exit {code})\n{str(out)[-6000:]}")
 print(f"tests {time.time() - t:.0f}s, {total} tests in {len(work)} processes, failed processes: {failed}; slowest:",
       ", ".join(f"{n} {s:.0f}s" for s, n in sorted(slow, reverse=True)[:5]))
+if spent:
+    new = PACE.with_suffix(f".{os.getpid()}")
+    new.write_text(json.dumps(pace | {k: round(sum(v) / len(v), 3) for k, v in spent.items()}))
+    new.replace(PACE)  # atomic, because other lanes read it
 sys.exit(bool(failed))
