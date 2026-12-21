@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(in crate::world) struct DeathCounts {
     pub(in crate::world) revivals: u64,
-    pub(in crate::world) mount_losses: u64,
+    pub(in crate::world) non_player_deaths: u64,
     pub(in crate::world) deactivations: u64,
 }
 
@@ -35,7 +35,7 @@ impl World<'_> {
         let mut counts = DeathCounts::default();
         for fate in saved.zones.values().flat_map(|z| z.changed.values()) {
             counts.revivals += u64::from(fate.revivals);
-            counts.mount_losses += u64::from(fate.mount_losses);
+            counts.non_player_deaths += u64::from(fate.non_player_deaths);
             counts.deactivations += u64::from(fate.deactivated);
         }
         let hordes = saved.restored_hordes(
@@ -183,13 +183,15 @@ impl World<'_> {
             }
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
-            if f.mount_losses > 0 {
+            if f.non_player_deaths > 0 {
                 ensure!(
-                    self.native_companions_enabled()
-                        && u64::from(f.mount_losses) <= u64::from(f.revivals) + u64::from(f.dead)
-                        && def.is_some_and(|d| self.native_companion_actions_enabled()
-                            || d.animal_mount()
-                            || d.rideable_mech()),
+                    u64::from(f.non_player_deaths) <= u64::from(f.revivals) + u64::from(f.dead)
+                        && (self.monster_guns_enabled()
+                            || self.robot_pulses_enabled()
+                            || self.native_companions_enabled()
+                                && def.is_some_and(|d| self.native_companion_actions_enabled()
+                                    || d.animal_mount()
+                                    || d.rideable_mech())),
                     "invalid creature death history"
                 );
             }
@@ -203,7 +205,7 @@ impl World<'_> {
                         && f.dead
                         && f.remains.is_none()
                         && f.revivals == 0
-                        && f.mount_losses == 0
+                        && f.non_player_deaths == 0
                         && def.is_some_and(
                             |d| d.revert_to_itype.is_some() && !d.flags.contains("PAY_BOT")
                         ),

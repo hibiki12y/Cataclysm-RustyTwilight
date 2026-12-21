@@ -892,3 +892,6 @@
   and verify equipment, ammo and kills after reloading each outcome.
   A native world already initializes implants. Set `my_bionics`,
   `power_level` and `max_power_level` in the saved player before import.
+- Reload deaths caused by other creatures on a generated map as well as
+  a native import. A temporary ally or stray bullet can kill an enemy
+  even when the campaign has no BN companion or mount rules.

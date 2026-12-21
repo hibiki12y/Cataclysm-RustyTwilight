@@ -685,3 +685,43 @@ fn burst_fire_stops_on_a_lethal_first_blast() {
     assert_eq!(w.wielded_ranged().unwrap().rounds, 3);
     assert_eq!(w.aim_target(), None);
 }
+
+/// An ally's kill is possible even without a BN import or a mount.
+/// Restore a freshly generated map and check that the survivor gets
+/// no personal kill and that the original enemy does not come back.
+#[test]
+fn a_scrambled_robots_kill_survives_a_generated_world_reload() {
+    let data = fixture(vec![
+        json!({"type":"TOOL","id":"jammer","weight":"50 g","volume":"50 ml",
+            "use_action":{"type":"explosion","scrambler_blast_radius":1}}),
+        json!({"type":"MONSTER","id":"drone","hp":10,"speed":100,
+            "melee_skill":50,"melee_dice":1,"melee_dice_sides":4,
+            "flags":["SEES","ELECTRONIC"]}),
+        json!({"type":"MONSTER","id":"target","copy-from":"dummy","hp":1}),
+    ]);
+    let prepare = || {
+        let mut w = world(&data, ".....");
+        w.enable_lifecycle(6).unwrap();
+        w.enable_robot_pulses(317).unwrap();
+        w.spawn_monster(p(2), "drone").unwrap();
+        w.spawn_monster(p(3), "target").unwrap();
+        let item = w.place_single_by_id(p(1), "jammer").unwrap();
+        (w, item)
+    };
+    let (mut w, id) = prepare();
+    assert!(!w.native_companions_enabled());
+    assert!(matches!(w.apply(Pickup(id)), Outcome::PickedUp(_)));
+    assert_eq!(w.apply(Throw { id, target: p(1) }), Outcome::Thrown);
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monsters()[0].kind.id(), "drone");
+    assert_eq!(w.kills(), 0);
+    assert_eq!(w.corpses().count(), 1);
+    let snap = w.snapshot().unwrap();
+    let (mut other, _) = prepare();
+    other.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        serde_json::to_value(other.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(snap).unwrap()
+    );
+}

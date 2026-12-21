@@ -65,8 +65,9 @@ struct Fate {
     fungus: Option<Conversion>,
     revivals: u32,
     /// Deaths from a direct attack by another creature carry no player credit.
-    #[serde(default, skip_serializing_if = "crate::world::lifecycle::no_losses")]
-    mount_losses: u32,
+    // The first saves could only record losses of an animal or mech.
+    #[serde(default, rename = "mount_losses", skip_serializing_if = "no_losses")]
+    non_player_deaths: u32,
     /// monexamine::deactivate_pet turned the robot into its item. It left
     /// no corpse and gave no kill credit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -405,7 +406,7 @@ impl World<'_> {
             .entry(slot)
             .or_default();
         life.dead = true;
-        life.mount_losses += u32::from(!player_kill);
+        life.non_player_deaths += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
         if def.is_some_and(|d| d.flags.contains("NO_CORPSE")) {
             return;
