@@ -17,6 +17,7 @@
 #    include "iuse.h"
 #    include "map/field_type.h"
 #    include "map/map.h"
+#    include "map/mapbuffer.h"
 #    include "math/rng_scope.h"
 #    include "monexamine.h"
 #    include "monster.h"
@@ -1705,6 +1706,262 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") 
         direct_projectiles(mech, *foe);
         REQUIRE(cell.ammo_remaining() == 70005);
         capture("exposed");
+    }
+}
+
+/// Answer BN's own card prompt for a neutral robot. pet_choice cannot
+/// reach it, because only game::examine opens mech_hack.
+auto swipe_card(monster& robot, std::initializer_list<const char*> keys) -> bool {
+    const auto restore = restore_on_out_of_scope<bool>(test_mode);
+    test_mode = false;
+    queue_responses(keys);
+    return monexamine::mech_hack(robot);
+}
+
+/// Swipe a military card into a recon mech and an industrial card into a
+/// cleaner bot through the real prompt. Save a refusal without the card,
+/// each swipe, then a battery and a pilot, so CRT can compare the moves,
+/// the cards left, `friendly` and the stored `pet` effect.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_card", "[.][crt_native_robot_card]") {
+    prepare("CRT Card", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    const auto origin = who.bub_pos();
+    const auto pet = efftype_id("pet");
+    const auto military = itype_id("id_military");
+    const auto industrial = itype_id("id_industrial");
+    const auto place = [&](const char* type) -> monster& {
+        auto* const robot = g->place_critter_at(mtype_id(type), origin + point_east);
+        REQUIRE(robot != nullptr);
+        REQUIRE(robot->friendly == 0);
+        REQUIRE_FALSE(robot->has_effect(pet));
+        REQUIRE(robot->attitude_to(who) != Attitude::A_HOSTILE);
+        return *robot;
+    };
+    who.set_moves(100);
+    disable_mapgen = false;
+    SECTION("military mech") {
+        auto& mech = place("mon_mech_recon");
+        who.i_add(item::spawn("id_industrial"));
+        auto& cell = who.i_add(item::spawn("huge_atomic_battery_cell"));
+        cell.ammo_set(itype_id("battery"), 90001);
+        REQUIRE_FALSE(swipe_card(mech, {}));
+        REQUIRE(who.get_moves() == 100);
+        REQUIRE(mech.friendly == 0);
+        capture("refused");
+        who.i_add(item::spawn("id_military"));
+        who.i_add(item::spawn("id_military"));
+        capture("ready");
+        REQUIRE(swipe_card(mech, {"Y"}));
+        REQUIRE(who.get_moves() == 0);
+        REQUIRE(who.amount_of(military) == 1);
+        REQUIRE(who.amount_of(industrial) == 1);
+        REQUIRE(mech.has_effect(pet));
+        REQUIRE(mech.friendly == -1);
+        REQUIRE(mech.get_battery_item() == nullptr);
+        capture("swiped");
+        who.set_moves(100);
+        pet_choice(mech, {"x", "2"});
+        REQUIRE(mech.get_battery_item() == &cell);
+        capture("installed");
+        who.mount_creature(mech);
+        REQUIRE(who.is_mounted());
+        who.process_turn();
+        capture("pilot");
+    }
+    SECTION("industrial bot") {
+        auto& bot = place("mon_hazmatbot");
+        who.i_add(item::spawn("id_industrial"));
+        capture("bot_ready");
+        REQUIRE(swipe_card(bot, {"Y"}));
+        REQUIRE(who.get_moves() == 0);
+        REQUIRE(who.amount_of(industrial) == 0);
+        REQUIRE(bot.has_effect(pet));
+        REQUIRE(bot.friendly == -1);
+        capture("bot_swiped");
+    }
+}
+
+/// Run whole turns for one monster in game::monmove's order: items, then
+/// process_turn with the effect decay (src/game.cpp:6589-6595), then
+/// actions while moves last (6898-6935). monster::move plans, decides and
+/// executes one action with its special attack (src/monmove.cpp:1902-1917).
+/// This order decides the turn on which paid friendship ends. pay_bot and
+/// check_money_left change `friendly` without refiling the bot in the
+/// creature tracker's faction map, so planning would log a missing faction
+/// until a reload. Refile it before each action; no saved state changes.
+auto run_turns(monster& z, int turns) -> void {
+    auto& tracker = z.get_mapbuffer().creature_tracker();
+    for (auto n = 0; n < turns; ++n) {
+        calendar::turn += 1_turns;
+        z.process_items();
+        z.process_turn();
+        while (z.moves > 0 && !z.is_dead()) {
+            tracker.update_faction(z);
+            z.move();
+        }
+    }
+}
+
+/// Buy grocery-bot friendship through BN's own menus, then let the real
+/// monster loop count it down. Save one turn before and one turn after
+/// the paid time ends, with and without bag contents, so CRT can compare
+/// the cash left, the `pet` total, the paid time and the dropped items.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_pay_bot", "[.][crt_native_pay_bot]") {
+    prepare("CRT Shopper", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    auto& small = who.i_add(item::spawn("cash_card", calendar::turn, 15));
+    auto& large = who.i_add(item::spawn("cash_card", calendar::turn, 1000));
+    REQUIRE(small.ammo_remaining() == 15);
+    REQUIRE(large.ammo_remaining() == 1000);
+    auto* const bot = g->place_critter_at(mtype_id("mon_grocerybot"), who.bub_pos() + point_east);
+    REQUIRE(bot != nullptr);
+    REQUIRE(bot->friendly == 0);
+    const auto pet = efftype_id("pet");
+    const auto paid = efftype_id("paid");
+    who.set_moves(100);
+    disable_mapgen = false;
+    /// The first payment opens pay_bot directly, as game::examine does
+    /// for a PAY_BOT without the `pet` effect. Ctrl+U clears the prefill.
+    const auto first_payment = [&](const char* minutes) {
+        const auto restore = restore_on_out_of_scope<bool>(test_mode);
+        test_mode = false;
+        queue_responses({"b", "\x15", minutes, "\n", "\n"});
+        REQUIRE(monexamine::pay_bot(*bot));
+        REQUIRE(who.get_moves() == 100);
+    };
+    SECTION("countdown") {
+        capture("neutral");
+        first_payment("2");
+        REQUIRE(bot->friendly == -1);
+        REQUIRE(bot->get_effect_dur(pet) == 2_minutes);
+        REQUIRE(bot->get_effect_dur(paid) == 2_minutes);
+        REQUIRE(small.ammo_remaining() + large.ammo_remaining() == 995);
+        capture("paid");
+        run_turns(*bot, 30);
+        REQUIRE(bot->get_effect_dur(paid) == 90_turns);
+        capture("paid_later");
+        // A pet bot opens the pet menu, whose `f` row is pay_bot again.
+        pet_choice(*bot, {"f", "b", "\x15", "1", "\n", "\n"});
+        REQUIRE(bot->get_effect_dur(pet) == 3_minutes);
+        REQUIRE(bot->get_effect_dur(paid) == 150_turns);
+        REQUIRE(small.ammo_remaining() + large.ammo_remaining() == 985);
+        capture("extended");
+        run_turns(*bot, 150);
+        REQUIRE(bot->friendly == -1);
+        REQUIRE(bot->has_effect(pet));
+        capture("last_turn");
+        run_turns(*bot, 1);
+        REQUIRE(bot->friendly == 0);
+        REQUIRE_FALSE(bot->has_effect(pet));
+        REQUIRE_FALSE(bot->has_effect(paid));
+        capture("expired");
+    }
+    SECTION("bag") {
+        REQUIRE_FALSE(static_cast<bool>(bot->set_storage_item(item::spawn("backpack"))));
+        bot->add_item(item::spawn("rock"));
+        bot->add_item(item::spawn("hammer"));
+        REQUIRE(bot->has_effect(efftype_id("has_bag")));
+        first_payment("1");
+        capture("bag_paid");
+        run_turns(*bot, 60);
+        REQUIRE(bot->friendly == -1);
+        capture("bag_last");
+        const auto at = bot->bub_pos();
+        run_turns(*bot, 1);
+        REQUIRE(bot->friendly == 0);
+        REQUIRE(bot->get_items().empty());
+        REQUIRE(bot->get_storage_item() != nullptr);
+        REQUIRE_FALSE(bot->has_effect(efftype_id("has_bag")));
+        REQUIRE(bot->bub_pos() == at);
+        REQUIRE(get_map().i_at(at).size() == 2);
+        capture("bag_expired");
+    }
+}
+
+/// Deactivate pets and friendly robots through BN's menus. Save each one
+/// before and after, so CRT can compare every item on each square, the
+/// inventory, the moves spent and that the robot is gone.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off", "[.][crt_native_robot_off]") {
+    prepare("CRT Mechanic", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    const auto origin = who.bub_pos();
+    const auto place = [&](const char* type) -> monster& {
+        auto* const robot = g->place_critter_at(mtype_id(type), origin + point_east);
+        REQUIRE(robot != nullptr);
+        return *robot;
+    };
+    auto& here = get_map();
+    const auto floor = [&](const tripoint_bub_ms& at, const char* type) {
+        return std::ranges::count_if(here.i_at(at), [&](const auto* it) {
+            return it->typeId() == itype_id(type);
+        });
+    };
+    who.set_moves(1000);
+    disable_mapgen = false;
+    SECTION("hauler") {
+        auto& hauler = place("mon_haulerbot");
+        hauler.make_pet();
+        REQUIRE(hauler.get_hp() == hauler.get_hp_max());
+        REQUIRE_FALSE(static_cast<bool>(hauler.set_storage_item(item::spawn("backpack"))));
+        hauler.add_item(item::spawn("rock"));
+        hauler.add_item(item::spawn("hammer"));
+        REQUIRE_FALSE(static_cast<bool>(hauler.set_armor_item(item::spawn("jacket_leather"))));
+        REQUIRE_FALSE(static_cast<bool>(hauler.set_tied_item(item::spawn("rope_6"))));
+        hauler.add_effect(efftype_id("leashed"), 1_turns);
+        REQUIRE_FALSE(static_cast<bool>(hauler.set_tack_item(item::spawn("horse_tack"))));
+        capture("hauler");
+        pet_choice(hauler, {"D", "Y"}, 700);
+        REQUIRE(g->critter_at<monster>(origin + point_east) == nullptr);
+        REQUIRE(floor(origin, "rock") == 1);
+        REQUIRE(floor(origin, "hammer") == 1);
+        REQUIRE(floor(origin, "backpack") == 1);
+        REQUIRE(floor(origin + point_east, "jacket_leather") == 1);
+        REQUIRE(floor(origin + point_east, "bot_haulerbot") == 1);
+        REQUIRE(who.amount_of(itype_id("rope_6")) == 1);
+        REQUIRE(who.amount_of(itype_id("horse_tack")) == 1);
+        capture("hauler_off");
+    }
+    SECTION("mech") {
+        auto& mech = place("mon_mech_lifter");
+        mech.make_pet();
+        auto& cell = who.i_add(item::spawn("huge_atomic_battery_cell"));
+        cell.ammo_set(itype_id("battery"), 70005);
+        pet_choice(mech, {"x", "2"});
+        REQUIRE(mech.get_battery_item() == &cell);
+        capture("mech");
+        pet_choice(mech, {"D", "Y"}, 100);
+        REQUIRE(floor(origin, "huge_atomic_battery_cell") == 1);
+        REQUIRE(floor(origin + point_east, "bot_mech_lifter") == 1);
+        capture("mech_off");
+    }
+    SECTION("turret") {
+        auto& turret = place("mon_turret_light");
+        turret.friendly = -1;
+        REQUIRE(turret.ammo.at(itype_id("9mmfmj")) == 90);
+        capture("turret");
+        pet_choice(turret, {"D", "Y"}, 100);
+        REQUIRE(floor(origin + point_east, "bot_turret_light") == 1);
+        REQUIRE(floor(origin + point_east, "9mmfmj") == 1);
+        capture("turret_off");
+    }
+    SECTION("drone") {
+        auto& drone = place("mon_grenade_hack");
+        drone.friendly = -1;
+        REQUIRE(drone.ammo.at(itype_id("grenade")) == 1);
+        capture("drone");
+        pet_choice(drone, {"D", "Y"}, 100);
+        REQUIRE(floor(origin + point_east, "bot_grenade_hack") == 1);
+        REQUIRE(floor(origin + point_east, "grenade") == 0);
+        capture("drone_off");
     }
 }
 

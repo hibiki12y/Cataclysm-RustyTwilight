@@ -806,3 +806,11 @@
   survivor onto the horse, so query the target relative to the saddle.
   Pin a rejected restore to its error text, since an earlier rule check
   can refuse the snapshot first. Give each refusal an accepted control.
+- To settle a BN turn order in a native case, step the monster as
+  `game::monmove` does: `process_items`, `process_turn`, then `move()`
+  while it has moves. `monmove` is private. BN's `pay_bot` and
+  `check_money_left` change `friendly` without refiling the monster in
+  the tracker's faction map, so refile it with `update_faction` before
+  each action, or planning logs an error that fails the test. A native
+  case imported with `_6` keeps the mobility menu open in its checkpoint:
+  continue with `-.`, not `_6-.`, and close it with `_` before waiting.

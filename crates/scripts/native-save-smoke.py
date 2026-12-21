@@ -160,6 +160,36 @@ STAGES = {
         "collision_impact",
         "intercepted",
     ),
+    "robot_card": (
+        "refused",
+        "ready",
+        "swiped",
+        "installed",
+        "pilot",
+        "bot_ready",
+        "bot_swiped",
+    ),
+    "pay_bot": (
+        "neutral",
+        "paid",
+        "paid_later",
+        "extended",
+        "last_turn",
+        "expired",
+        "bag_paid",
+        "bag_last",
+        "bag_expired",
+    ),
+    "robot_off": (
+        "hauler",
+        "hauler_off",
+        "mech",
+        "mech_off",
+        "turret",
+        "turret_off",
+        "drone",
+        "drone_off",
+    ),
     "mount_fear": (
         "far",
         "limit",
@@ -262,6 +292,7 @@ STAGES["spells"] = ("spell_before",) + tuple(
     for lesson in ("new", "known")
     for phase in ("start", "paused", "resumed", "last", "done")
 )
+ROBOT_CASES = ("robot_card", "pay_bot", "robot_off")
 STATUS = {"yet_to_start": "offered", "in_progress": "active", "success": "completed"}
 
 
@@ -296,6 +327,9 @@ def generate(binary, root, case):
         "dog_leash",
         "husbandry",
         "mechs",
+        "robot_card",
+        "pay_bot",
+        "robot_off",
         "pet_orders",
         "pet_push",
         "pet_bag",
@@ -2697,6 +2731,391 @@ def continue_mechs(play, initial, folder):
     )
 
 
+def robot_actor(report):
+    """The robot in a native case, or None once it is deactivated."""
+    rows = [m for m in report["monsters"] if "robot" in m]
+    check(len(rows) <= 1, "more than one robot")
+    return rows[0] if rows else None
+
+
+def bn_robot(source):
+    rows = source["active_monsters"]
+    check(len(rows) <= 1, "more than one BN robot")
+    return rows[0] if rows else None
+
+
+def bn_effect(robot, effect):
+    """The single num_bp row of a BN effect, which BN keys by the token 12."""
+    rows = robot.get("effects", {}).get(effect)
+    if not rows:
+        return None
+    check(
+        list(rows) == ["12"] and rows["12"]["bp"] == "num_bp",
+        f"{effect} body-part key {list(rows)}",
+    )
+    return rows["12"]
+
+
+def robot_allegiance(report):
+    actor = robot_actor(report)
+    return actor and actor["robot"]
+
+
+def bn_allegiance(robot):
+    pet = bn_effect(robot, "pet")
+    paid = bn_effect(robot, "paid")
+    return {
+        "friendly": robot["friendly"] != 0,
+        "pet_seconds": pet["duration"] if pet else None,
+        "paid_seconds": paid["duration"] if paid and paid["duration"] > 0 else None,
+    }
+
+
+def carried(source):
+    """BN carried and worn item counts, as CRT reports its inventory."""
+    player = source["player"]
+    rows = player.get("inv", []) + player.get("worn", [])
+    if player.get("weapon"):
+        rows.append(player["weapon"])
+    counts = {}
+    for row in rows:
+        counts[row["typeid"]] = counts.get(row["typeid"], 0) + 1
+    return counts
+
+
+def bn_ground(source, cells):
+    """Every BN floor item as (id, dx, dy, charges) around the survivor."""
+    x, y, z = source["player"]["abs_pos"]
+    ground = []
+    for cell in cells:
+        sx, sy, sz = cell["coordinates"]
+        pile = cell.get("items", [])
+        for i in range(0, len(pile), 3):
+            dx, dy, items = pile[i : i + 3]
+            ground.extend(
+                (it["typeid"], sx * 12 + dx - x, sy * 12 + dy - y, it.get("charges"))
+                for it in items
+                if sz == z
+            )
+    return sorted(ground, key=str)
+
+
+def crt_ground(report):
+    x, y = report["player"]
+    return sorted(
+        (
+            i["id"],
+            i["position"][0] - x,
+            i["position"][1] - y,
+            i.get("pack_charges"),
+        )
+        for i in report["item_instances"]
+        if i["position"] is not None
+    )
+
+
+def ground_ids(rows):
+    return sorted(row[:3] for row in rows)
+
+
+def cash(report):
+    """Cash-card charges in physical id order, which is BN's carried order."""
+    return [
+        i["tool_charges"]
+        for i in sorted(report["item_instances"], key=lambda i: i["instance"])
+        if i["id"] == "cash_card"
+    ]
+
+
+def bn_cash(source):
+    return [
+        row.get("charges", 0)
+        for row in source["player"]["inv"]
+        if row["typeid"] == "cash_card"
+    ]
+
+
+def neighbor_key(report, actor):
+    """The numpad key that selects the robot from the survivor's square."""
+    x, y = report["player"]
+    dx, dy = actor["position"][0] - x, actor["position"][1] - y
+    keys = {(-1, 1): "1", (0, 1): "2", (1, 1): "3", (-1, 0): "4"}
+    keys |= {(1, 0): "6", (-1, -1): "7", (0, -1): "8", (1, -1): "9"}
+    check((dx, dy) in keys, f"robot not adjacent: {dx},{dy}")
+    return keys[(dx, dy)]
+
+
+def native_robot_card(stage, report, source):
+    robot = bn_robot(source)
+    actor = robot_actor(report)
+    pet = bn_effect(robot, "pet")
+    check(
+        actor["id"] == robot["typeid"]
+        and actor["hp"] == robot["hp"]
+        and actor["robot"] == bn_allegiance(robot)
+        and (pet is None or pet["duration"] == 1),
+        f"{stage} robot allegiance or card-made pet effect",
+    )
+    owned = carried(source)
+    check(
+        all(
+            report["inventory"].get(card, 0) == owned.get(card, 0)
+            for card in ("id_military", "id_industrial")
+        ),
+        f"{stage} cards left",
+    )
+    card = report["mobility"].get("robot_card")
+    if pet is None:
+        military = robot["typeid"] == "mon_mech_recon"
+        check(
+            card is not None
+            and card["card"] == ("id_military" if military else "id_industrial")
+            and card["mech"] == military
+            and (card["item"] is None) == (owned.get(card["card"], 0) == 0),
+            f"{stage} card preview",
+        )
+    else:
+        check(card is None, f"{stage} card offered for a pet")
+    piloting = "riding" in source["player"]["effects"]
+    if "mech" in actor:
+        cell = robot.get("battery_item")
+        charge = cell["contents"]["items"][0]["charges"] if cell else None
+        check(
+            actor["mech"]["charges"] == charge and actor["ridden"] == piloting,
+            f"{stage} battery or pilot",
+        )
+    else:
+        check(not piloting, f"{stage} pilot without a frame")
+    return {"moves": source["player"]["moves"], "state": robot_allegiance(report)}
+
+
+def continue_robot_card(play, initial, expected):
+    for begin, keys, end in (
+        ("refused", "-.", "refused"),
+        ("ready", "-.", "swiped"),
+        ("swiped", "-.", "installed"),
+        ("installed", "m", "pilot"),
+        ("bot_ready", "-.", "bot_swiped"),
+    ):
+        after = play("action", ["--load", begin], keys)
+        target = initial[end]
+        spent = after["elapsed_moves"] - initial[begin]["elapsed_moves"]
+        # The BN test refills the survivor's moves between its steps, so
+        # only the swipe's own 100 moves compare. The pilot gets a new
+        # turn before BN saves it, which hides the boarding cost.
+        bn_spent = expected[begin]["moves"] - expected[end]["moves"]
+        check(
+            robot_allegiance(after) == robot_allegiance(target)
+            and (end == "pilot" or spent == max(bn_spent, 0))
+            and all(
+                after["inventory"].get(card, 0) == target["inventory"].get(card, 0)
+                for card in ("id_military", "id_industrial")
+            ),
+            f"{begin} {keys} did not match {end}: {spent} vs {bn_spent}",
+        )
+        actor = robot_actor(after)
+        if "mech" in actor:
+            check(
+                actor["mech"]["charges"] == robot_actor(target)["mech"]["charges"]
+                and actor["ridden"] == robot_actor(target)["ridden"],
+                f"{begin} {keys} battery or pilot",
+            )
+        check(
+            after == play("again", ["--load", "action"], ""),
+            f"{end} changed on restore",
+        )
+
+
+def native_pay_bot(stage, report, source, cells):
+    robot = bn_robot(source)
+    actor = robot_actor(report)
+    clock = robot["special_attacks"]["PAID_BOT"]
+    x, y = report["player"]
+    bx, by, _ = source["player"]["abs_pos"]
+    check(
+        actor["id"] == robot["typeid"]
+        and actor["position"]
+        == [robot["pos_abs"][0] - bx + x, robot["pos_abs"][1] - by + y]
+        and actor["robot"] == bn_allegiance(robot)
+        # check_money_left resets the cooldown only when friendship ends.
+        # CRT keeps an imported clock but never needs it after a lapse,
+        # because a new payment lasts at least one minute.
+        and clock == {"cooldown": int(stage.endswith("expired")), "enabled": True},
+        f"{stage} paid friendship, position or PAID_BOT clock",
+    )
+    check(cash(report) == bn_cash(source), f"{stage} cash-card debit order")
+    bag = robot.get("storage_item")
+    contents = sorted(it["typeid"] for it in robot.get("inv", []))
+    # CRT reports a bag only for a pet. A lapsed bot keeps it attached,
+    # which the floor check below confirms: only the contents dropped.
+    check(("bag" in actor) == actor["robot"]["friendly"], f"{stage} bag report")
+    if bag and "bag" in actor:
+        state = actor["bag"]
+        check(
+            state["kind"] == bag["typeid"]
+            and sorted(it["kind"] for it in state["contents"]) == contents
+            and state["native_bag"] == ("has_bag" in robot["effects"]),
+            f"{stage} bag, contents or has_bag",
+        )
+    check(
+        ground_ids(crt_ground(report)) == ground_ids(bn_ground(source, cells)),
+        f"{stage} floor items",
+    )
+    preview = report["mobility"].get("bot_payment")
+    east = [report["player"][0] + 1, report["player"][1]] == actor["position"]
+    check(east == (preview is not None), f"{stage} payment preview offered")
+    if preview:
+        cents = sum(bn_cash(source))
+        check(
+            preview["cents"] == cents
+            and preview["max_minutes"] == cents // 10
+            and preview["pet_seconds"] == actor["robot"]["pet_seconds"]
+            and preview["paid_seconds"] == actor["robot"]["paid_seconds"],
+            f"{stage} payment preview",
+        )
+
+
+def continue_pay_bot(play, initial):
+    def state(report):
+        actor = robot_actor(report)
+        bag = actor.get("bag")
+        return (
+            actor["robot"],
+            cash(report),
+            bag and (bag["kind"], bag["native_bag"], len(bag["contents"])),
+        )
+
+    def dropped(report):
+        """Floor items relative to the bot, which wanders in both engines."""
+        actor = robot_actor(report)
+        x, y = actor["position"]
+        return sorted(
+            (i["id"], i["position"][0] - x, i["position"][1] - y)
+            for i in report["item_instances"]
+            if i["position"] is not None
+        )
+
+    def wait(turns):
+        return "_" + "." * turns
+
+    for begin, keys, end in (
+        ("neutral", "-2.", "paid"),
+        ("paid", wait(30), "paid_later"),
+        ("paid_later", None, "extended"),
+        ("extended", wait(150), "last_turn"),
+        ("last_turn", wait(1), "expired"),
+        ("extended", wait(151), "expired"),
+        ("bag_paid", wait(60), "bag_last"),
+        ("bag_last", wait(1), "bag_expired"),
+        ("bag_paid", wait(61), "bag_expired"),
+    ):
+        if keys is None:
+            # BN's bot wandered off the east square, so select it where it is.
+            keys = neighbor_key(initial[begin], robot_actor(initial[begin])) + "-1."
+        after = play("action", ["--load", begin], keys)
+        target = initial[end]
+        # A payment takes no time. Each wait is one 100-move turn.
+        turns = keys.count(".") if keys.startswith("_") else 0
+        check(
+            state(after) == state(target)
+            and after["elapsed_moves"] - initial[begin]["elapsed_moves"] == 100 * turns
+            and dropped(after) == dropped(target),
+            f"{begin} {keys!r} did not match {end}",
+        )
+        check(
+            after == play("again", ["--load", "action"], ""),
+            f"{end} changed on restore",
+        )
+
+
+def robot_off_cost(source):
+    return {"hauler": 700}.get(source, 100)
+
+
+def native_robot_off(stage, report, source, cells):
+    robot = bn_robot(source)
+    actor = robot_actor(report)
+    check((robot is None) == (actor is None), f"{stage} robot presence")
+    check(report["inventory"] == carried(source), f"{stage} inventory")
+    bn = bn_ground(source, cells)
+    crt = crt_ground(report)
+    check(ground_ids(crt) == ground_ids(bn), f"{stage} floor items {crt} {bn}")
+    for row in bn:
+        if row[0] == "9mmfmj":
+            check([r[3] for r in crt if r[0] == row[0]] == [row[3]], "ammo stack")
+    floor = [
+        it for cell in cells for pile in cell.get("items", [])[2::3] for it in pile
+    ]
+    for it in floor:
+        if it["typeid"] == "huge_atomic_battery_cell":
+            charge = it["contents"]["items"][0]["charges"]
+            check(
+                single_item(report, it["typeid"])["battery"]["charges"] == charge,
+                f"{stage} dropped battery charge",
+            )
+        if it["typeid"].startswith("bot_"):
+            # monster::to_item marks a pet's item and damages it only below
+            # full HP. CRT carries both in the preview checked before.
+            pet = stage in ("hauler_off", "mech_off")
+            check(
+                ("SPAWN_FRIENDLY" in it.get("item_tags", [])) == pet
+                and "damage" not in it,
+                f"{stage} BN revert item marker or damage",
+            )
+    if robot is None:
+        return {"moves": source["player"]["moves"]}
+    check(
+        actor["id"] == robot["typeid"]
+        and actor["hp"] == robot["hp"]
+        and actor["robot"] == bn_allegiance(robot),
+        f"{stage} robot",
+    )
+    preview = report["mobility"]["robot_shutdown"]
+    revert = {
+        "hauler": "bot_haulerbot",
+        "mech": "bot_mech_lifter",
+        "turret": "bot_turret_light",
+        "drone": "bot_grenade_hack",
+    }[stage]
+    ammo = {} if stage == "drone" else robot.get("ammo", {})
+    check(
+        preview["item"] == revert
+        and preview["moves"] == robot_off_cost(stage)
+        and preview["ammo"] == ammo
+        and preview["battery"] == ("battery_item" in robot)
+        and preview["friendly_spawn"] == (bn_effect(robot, "pet") is not None)
+        and preview["damage"] == 0
+        and preview["label"] is None,
+        f"{stage} deactivation preview {preview}",
+    )
+    return {"moves": source["player"]["moves"]}
+
+
+def continue_robot_off(play, initial, expected):
+    for begin, keys in (
+        ("hauler", "-."),
+        ("mech", "-]."),
+        ("turret", "-."),
+        ("drone", "-."),
+    ):
+        end = f"{begin}_off"
+        after = play("action", ["--load", begin], keys)
+        target = initial[end]
+        check(
+            robot_actor(after) is None
+            and after["inventory"] == target["inventory"]
+            and crt_ground(after) == crt_ground(target)
+            and after["elapsed_moves"] - initial[begin]["elapsed_moves"]
+            == expected[begin]["moves"] - expected[end]["moves"]
+            == robot_off_cost(begin),
+            f"{begin} {keys} did not match {end}",
+        )
+        check(
+            after == play("again", ["--load", "action"], ""),
+            f"{end} changed on restore",
+        )
+
+
 def native_mount_melee(stage, report, source):
     """Compare both sides of a turn boundary, including the saved rider bonus."""
     rider = source["player"]
@@ -4661,6 +5080,9 @@ def compare(case, args, folder):
                 keys = "_6+"
             if case == "pet_play":
                 keys = "_6y"
+            if case in ROBOT_CASES:
+                # Select the east square so the report holds BN's previews.
+                keys = "_6"
             report = play(stage, start, keys)
             check(
                 before == hashes(source) and closed == hashes(copied),
@@ -4697,6 +5119,12 @@ def compare(case, args, folder):
                 native_husbandry(stage, report, source_save)
             elif case == "mechs":
                 native_mechs(stage, report, source_save)
+            elif case == "robot_card":
+                expected[stage] = native_robot_card(stage, report, source_save)
+            elif case == "pay_bot":
+                native_pay_bot(stage, report, source_save, cells)
+            elif case == "robot_off":
+                expected[stage] = native_robot_off(stage, report, source_save, cells)
             elif case == "mount_fear":
                 native_mount_fear(stage, report, source_save)
             elif case == "pet_horse":
@@ -4809,6 +5237,12 @@ def compare(case, args, folder):
         continue_husbandry(play, initial, folder)
     if case == "mechs":
         continue_mechs(play, initial, folder)
+    if case == "robot_card":
+        continue_robot_card(play, initial, expected)
+    if case == "pay_bot":
+        continue_pay_bot(play, initial)
+    if case == "robot_off":
+        continue_robot_off(play, initial, expected)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":
