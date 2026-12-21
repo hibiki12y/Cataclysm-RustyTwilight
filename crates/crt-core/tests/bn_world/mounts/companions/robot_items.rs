@@ -37,7 +37,7 @@ fn test_robots() -> Value {
 }
 
 /// Hard-link every shipped data file into Cargo's test directory.
-fn link_tree(from: &Path, to: &Path) {
+pub(super) fn link_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();

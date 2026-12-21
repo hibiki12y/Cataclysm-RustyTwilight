@@ -360,9 +360,10 @@ impl Inventory<'_> {
         }
         // monster::to_item writes damage, a label and SPAWN_FRIENDLY on a
         // robot's item. The native robot item rules keep them on one loose
-        // item; a nested one loses them as before.
+        // item without contents; any other loses them as before.
         let robot_kind = self.native_world
             && depth == 0
+            && children(row)?.is_empty()
             && self
                 .data
                 .monster_definitions()

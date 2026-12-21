@@ -336,15 +336,17 @@ fn tagged_bot() -> Value {
 
 /// A native import maps `damaged`, SPAWN_FRIENDLY and `item_label` of a
 /// loose robot item into its state, which a restore keeps. A robot item
-/// inside a bag keeps the old import: the wear is left out with a warning
-/// and the rest is dropped. A world without the robot item rules cannot
+/// inside a bag, or one that holds something, keeps the old import: the
+/// wear is left out with a warning and the rest is dropped. A world without the robot item rules cannot
 /// save that state, and a v0.200.0 save revision cannot hold it.
 #[test]
 fn a_loose_bn_robot_item_imports_its_state() {
     let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
     let items = json!([
         4, 5, [tagged_bot()],
-        4, 6, [{"typeid":"backpack","contents":{"items":[tagged_bot()]}}]
+        4, 6, [{"typeid":"backpack","contents":{"items":[tagged_bot()]}}],
+        4, 7, [{"typeid":"bot_turret_light","damaged":2001,"item_vars":{"item_label":"Full"},
+            "contents":{"items":[{"typeid":"rock"}]}}]
     ]);
     let s = crowd_save(raw.clone(), floor(), json!([]), items);
     assert!(s
@@ -361,7 +363,7 @@ fn a_loose_bn_robot_item_imports_its_state() {
         label: Some("Bolt".into()),
         friendly: true,
     };
-    assert_eq!(states, [Some(expected.clone()), None]);
+    assert_eq!(states, [Some(expected.clone()), None, None]);
     let w = reloaded(&s, &w);
     assert_eq!(
         w.robot_item(ids(&w, "bot_turret_light")[0]),
@@ -450,4 +452,118 @@ fn a_restore_refuses_bad_robot_item_state() {
             assert!(error.contains("invalid robot item state"), "{error}");
         }
     }
+}
+
+/// BN unloads tools such as a science bot's manhacks one item at a time
+/// and stops at the first that fits nowhere. The survivor cannot carry
+/// them, the feet are NOITEM, and only the robot's 10 L plant, which
+/// already holds eleven 750 ml manhacks, has room: two more fit. The
+/// robot keeps the other three, and BN charges no moves for a partial
+/// unload. The world then resumes with that state.
+#[test]
+fn a_partial_tool_unload_keeps_the_rest_and_takes_no_time() {
+    let boxed: Vec<_> = (3..=7)
+        .flat_map(|x| (3..=7).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            let kind = match (x, y) {
+                (5, 5) => "f_no_item",
+                (6, 5) => "f_indoor_plant",
+                (4 | 6, 4 | 6) => "f_piano",
+                _ => "f_rubble",
+            };
+            json!([x, y, kind])
+        })
+        .collect();
+    let pile: Vec<_> = (0..11).map(|_| json!({"typeid":"bot_manhack"})).collect();
+    let mut raw = deployed("mon_science_bot", json!({"bot_manhack":5}));
+    raw["player"]["worn"] = json!([]);
+    raw["player"]["weapon"] = json!({"typeid":"hammer"});
+    let s = crowd_save(raw, floor(), Value::Array(boxed), json!([6, 5, pile]));
+    let mut w = reloading(&s);
+    w.set_manual_pickup(true);
+    let robot = w.monsters()[0].position;
+    let before = w.elapsed_moves();
+    let change = w.unload_robot(East, "bot_manhack", "bot_manhack").unwrap();
+    assert_eq!((change.count, change.moves), (2, 0));
+    assert_eq!(w.elapsed_moves(), before);
+    assert_eq!(on(&w, robot, "bot_manhack").len(), 13);
+    assert_eq!(
+        w.robot_ammo(&w.monsters()[0])
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [("bot_manhack".to_owned(), 3)]
+    );
+    let mut copy = reloading(&s);
+    copy.set_manual_pickup(true);
+    let mut w = resume_from(copy, &w);
+    let error = format!(
+        "{:#}",
+        w.unload_robot(East, "bot_manhack", "bot_manhack")
+            .unwrap_err()
+    );
+    assert!(error.contains("can't unload"), "{error}");
+}
+
+/// The shipped data with one more furniture, a plant pot of `volume`.
+/// Each copy is leaked, as a world borrows its catalog for good.
+fn shelf_catalog(volume: &str) -> &'static Catalog {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = tmp.join(format!(
+        "bn-robots-shelf-{}-{}",
+        std::process::id(),
+        volume.replace(' ', "")
+    ));
+    let _ = fs::remove_dir_all(&root);
+    super::robot_items::link_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        &root,
+    );
+    let shelf = json!([{"type":"furniture","id":"f_test_shelf","copy-from":"f_indoor_plant",
+        "max_volume":volume}]);
+    fs::write(root.join("test_shelf.json"), shelf.to_string()).unwrap();
+    Box::leak(Box::new(Catalog::load(&root).unwrap()))
+}
+
+/// Build a world with the robot item rules from the turret save under
+/// `catalog`, and restore `snapshot` into it, if given.
+fn on_catalog(catalog: &'static Catalog, snapshot: Option<&Value>) -> anyhow::Result<Value> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CATALOG.with(|c| c.set(None));
+        }
+    }
+    CATALOG.with(|c| c.set(Some(catalog)));
+    let _reset = Reset;
+    let s = native(deployed("mon_turret_light", json!({"9mmfmj":90}))).unwrap();
+    let mut w = reloading(&s);
+    if let Some(snap) = snapshot {
+        w.restore_snapshot(&serde_json::from_value(snap.clone())?, |_| unreachable!())?;
+    }
+    Ok(state(&w))
+}
+
+/// The overflow reads furniture `max_volume`, which the legacy terrain
+/// checksum leaves out, so the robot item rules bind it. Two catalogs that
+/// differ only in one pot's volume refuse each other's snapshot, while the
+/// same catalog accepts it.
+#[test]
+fn the_robot_item_rules_bind_tile_volumes() {
+    let small = shelf_catalog("10 L");
+    let large = shelf_catalog("20 L");
+    assert_eq!(
+        small.furniture("f_test_shelf").unwrap().max_volume_ml,
+        10_000
+    );
+    assert_eq!(
+        large.furniture("f_test_shelf").unwrap().max_volume_ml,
+        20_000
+    );
+    let snapshot = on_catalog(small, None).unwrap();
+    on_catalog(small, Some(&snapshot)).unwrap();
+    let error = on_catalog(large, Some(&snapshot)).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("changed animal mount rules"),
+        "{error:#}"
+    );
 }
