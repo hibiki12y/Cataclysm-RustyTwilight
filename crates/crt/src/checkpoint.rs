@@ -1321,7 +1321,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             && (game.vehicle.is_none() || vehicles),
         "invalid vehicle menu"
     );
-    ensure!(game.menu.valid(game.mode), "invalid saved item menu");
+    ensure!(
+        game.menu.valid(game.mode)
+            && (!game.menu.deploying
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::NativeRobotItems)),
+        "invalid saved item menu"
+    );
     // In particular, reject restart commands before replaying any untrusted input.
     let keys = if vehicles {
         vehicle_keys(&game.actions)
@@ -1535,7 +1542,8 @@ pub fn restore_authorized<'a>(
         "cannot change battery charge after the mission has ended"
     );
     ensure!(
-        saved.menu.valid_source(&session.mission.world, saved.mode),
+        (!saved.menu.deploying || !session.mission.phase.finished())
+            && saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );
     ensure!(

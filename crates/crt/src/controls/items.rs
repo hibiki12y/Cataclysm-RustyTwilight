@@ -56,6 +56,9 @@ pub struct ItemMenu {
     typing_id: bool,
     pub count: Option<u16>,
     pub aiming: bool,
+    /// The selected robot is waiting for a deployment direction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deploying: bool,
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
@@ -71,25 +74,26 @@ pub struct ItemMenu {
 }
 
 impl ItemMenu {
-    /// In the carried list, only a drop direction and a maintenance
-    /// requirement use A for navigation. Preparing a mask needs a real A.
-    pub(crate) fn carried_left_arrow(&self) -> Option<char> {
-        (self.aiming || self.maintenance.is_some()).then_some('a')
+    /// Left is a direction only after entering a prompt. Selecting an
+    /// item and pressing Left must never activate it.
+    pub(crate) fn item_left_arrow(&self) -> Option<char> {
+        (self.aiming || self.deploying || self.maintenance.is_some()).then_some('a')
     }
 
     pub fn valid(&self, mode: Mode) -> bool {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        (self.maintenance.is_none()
-            || (!self.gun_mods
-                && self.id.is_some()
-                && !self.typing_id
-                && self.count.is_none()
-                && !self.editing
-                && !self.aiming
-                && self.power.is_none()
-                && self.pour_from.is_none()))
+        !(self.deploying && self.maintenance.is_some())
+            && (self.maintenance.is_none() && !self.deploying
+                || (!self.gun_mods
+                    && self.id.is_some()
+                    && !self.typing_id
+                    && self.count.is_none()
+                    && !self.editing
+                    && !self.aiming
+                    && self.power.is_none()
+                    && self.pour_from.is_none()))
             && (!self.gun_mods
                 || (mode == Mode::Carried
                     && !self.editing
@@ -135,6 +139,12 @@ impl ItemMenu {
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
+        if self.deploying {
+            return self.id.is_some_and(|id| {
+                self.index(&self.rows(world, mode)).is_some()
+                    && world.robot_deployment(id).is_some_and(|p| !p.random)
+            });
+        }
         if let Some(menu) = self.maintenance {
             return self.id.is_some_and(|id| {
                 self.index(&self.rows(world, mode)).is_some()
@@ -171,6 +181,7 @@ impl ItemMenu {
     pub fn pending_callback(&self, world: &World, mode: Mode) -> Option<(Action, String, bool)> {
         let key = self.callback_key?;
         if self.gun_mods
+            || self.deploying
             || self.maintenance.is_some()
             || !mode.item_list()
             || self.pour_from.is_some()
@@ -387,6 +398,26 @@ impl Session<'_> {
         self.commit_commands();
     }
 
+    fn place_robot(&mut self, id: u64, direction: Option<crt_core::Direction>) -> Result<()> {
+        let Some(robot) = self.mission.world.deploy_robot(id, direction)? else {
+            self.cancel();
+            self.notice = Some(super::Notice::RobotBlocked);
+            return Ok(());
+        };
+        self.mission.clear_work_reports();
+        self.mission.last = None;
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = crate::mission::Phase::Dead;
+        }
+        let mut keys = String::from("a");
+        if let Some(dir) = direction {
+            keys.push(step_key(dir));
+        }
+        self.record_item_work(id, &keys);
+        self.notice = Some(super::Notice::RobotDeployed(robot));
+        Ok(())
+    }
+
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
         let carried = self.mode == Mode::Carried;
         if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
@@ -434,6 +465,10 @@ impl Session<'_> {
                 .map(|i| rows[i])
                 .context("no matching item in this list")
         };
+        if self.menu.deploying {
+            let direction = direction_for_key(key).context("expected a robot direction")?;
+            return self.place_robot(selected()?.id, Some(direction));
+        }
         if self.menu.aiming {
             let direction = direction_for_key(key).context("expected a drop direction")?;
             let position = world.player().neighbor(direction).context("outside map")?;
@@ -590,8 +625,19 @@ impl Session<'_> {
                 }
                 self.record_item_work(id, &key.to_string());
             }
-            ('a', None) if carried && !self.mission.phase.finished() => {
+            ('a', None) if !self.mission.phase.finished() => {
                 let it = selected()?;
+                if let Some(plan) = world.robot_deployment(it.id) {
+                    if plan.random {
+                        return self.place_robot(it.id, None);
+                    }
+                    self.menu.id = Some(it.id);
+                    self.menu.typing_id = false;
+                    self.menu.count = None;
+                    self.menu.deploying = true;
+                    return Ok(());
+                }
+                ensure!(carried, "select a deployable robot");
                 let notice = if world.can_blow_dog_whistle(it.id) {
                     let responded = self.mission.world.blow_dog_whistle(it.id)?;
                     super::Notice::DogWhistle { responded }

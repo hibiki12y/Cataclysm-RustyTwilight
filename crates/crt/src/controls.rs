@@ -97,6 +97,8 @@ pub enum Notice {
     MechBattery(crt_core::MechAction),
     RobotCard(crt_core::RobotCard),
     BotPayment(crt_core::BotPayment),
+    RobotDeployed(crt_core::DeployedRobot),
+    RobotBlocked,
     /// The revert item left on the robot's square.
     RobotShutdown {
         item: crt_core::Item,

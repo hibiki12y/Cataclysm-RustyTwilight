@@ -102,8 +102,8 @@ impl Actions {
 /// Site directions are keypad inputs. WASD would select wiring, sowing
 /// or construction details instead of moving the target cursor.
 fn arrow_key(session: &Session, code: KeyCode) -> Option<char> {
-    if session.mode == Mode::Carried && code == KeyCode::Left {
-        return session.menu.carried_left_arrow();
+    if session.mode.item_list() && code == KeyCode::Left {
+        return session.menu.item_left_arrow();
     }
     // Only vehicle lists use J/K for navigation. On the drive screen K
     // switches every freezer and advances the clock.

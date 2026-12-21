@@ -142,6 +142,28 @@ impl View {
         if let Some(menu) = menu.maintenance {
             return self.maintenance_panel(session, menu.method, menu.offset, width, rows);
         }
+        let deploy = selected
+            .filter(|_| !session.mission.phase.finished())
+            .and_then(|it| world.robot_deployment(it.id));
+        let deploy_line = |plan: crt_core::RobotDeployment<'_>| {
+            let label = if plan.random {
+                tr("A 자동 배치", "A auto-deploy")
+            } else {
+                tr("A 로봇 배치", "A deploy robot")
+            };
+            let mood = match plan.guaranteed_friendly {
+                Some(true) if plan.is_pet => tr("반려", "pet"),
+                Some(true) => tr("우호", "friendly"),
+                Some(false) => tr("적대", "hostile"),
+                None => tr("적대 가능", "may turn hostile"),
+            };
+            format!(
+                "{label}  HP {}  {}{}  {mood}",
+                plan.hp,
+                plan.moves,
+                tr("행동점", " moves")
+            )
+        };
         let title = if menu.gun_mods {
             tr("총기 부착물", "GUN MODS")
         } else if let Some(mode) = menu.power {
@@ -230,6 +252,7 @@ impl View {
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
                     || world.caged_cat(it.id).is_some()
+                    || world.robot_deployment(it.id).is_some()
                     || (!nearby && world.can_blow_dog_whistle(it.id))
             });
         // Keep the page stable when moving between a meal, a drink and
@@ -288,6 +311,24 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        if let Some(plan) = deploy.filter(|_| menu.deploying) {
+            lines.push(self.paint(WATER, line(&deploy_line(plan))));
+            lines.push(self.paint(
+                AMBER,
+                line(tr(
+                    "로봇을 놓을 방향을 고르세요.  1~9 또는 방향키",
+                    "Deploy where?  Numpad direction or arrows",
+                )),
+            ));
+            if plan.loads_ammo {
+                lines.push(line(tr(
+                    "적대로 깨어나도 소지한 호환 탄약을 가져갑니다.",
+                    "Takes compatible ammo even if it turns hostile.",
+                )));
+            }
+            lines.push(line(shortcuts));
+            return lines;
+        }
         if menu.gun_mods {
             let preview = selected.map_or_else(
                 || tr("부착물을 선택하세요.", "Select an attachment.").to_owned(),
@@ -548,7 +589,9 @@ impl View {
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
                 .unwrap_or_default();
             if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
-                if let Some((uid, hp)) = selected.and_then(|it| world.caged_cat(it.id)) {
+                if let Some(plan) = deploy {
+                    contents = deploy_line(plan);
+                } else if let Some((uid, hp)) = selected.and_then(|it| world.caged_cat(it.id)) {
                     contents = format!(
                         "{} · HP {hp} · {} #{uid}",
                         tr("닭장에 고양이 있음", "Cat in cage"),

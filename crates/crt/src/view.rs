@@ -1538,6 +1538,27 @@ impl View {
                         ),
                     ),
                 },
+                Some(Notice::RobotDeployed(robot)) => self.paint(
+                    if robot.friendly { MINT } else { DANGER },
+                    format!(
+                        " {} · HP {}",
+                        if robot.pet {
+                            tr("반려 로봇을 배치했습니다", "Pet robot deployed")
+                        } else if robot.friendly {
+                            tr("우호 로봇을 배치했습니다", "Friendly robot deployed")
+                        } else {
+                            tr("로봇이 적대로 깨어났습니다!", "The robot turned hostile!")
+                        },
+                        robot.hp
+                    ),
+                ),
+                Some(Notice::RobotBlocked) => self.paint(
+                    AMBER,
+                    tr(
+                        " 로봇을 놓을 빈칸이 없습니다.",
+                        " No free square for the robot.",
+                    ),
+                ),
                 Some(Notice::RobotShutdown { item }) => self.paint(
                     MINT,
                     format!(

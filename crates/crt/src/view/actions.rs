@@ -263,6 +263,7 @@ impl Language {
                 ('s', tr("다음 부착물", "Next mod")),
                 ('g', tr("분리", "Remove mod")),
             ],
+            Mode::Carried | Mode::Nearby if game.menu.deploying => directions(),
             Mode::Carried if game.menu.aiming => directions(),
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
@@ -292,6 +293,11 @@ impl Language {
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
                 if carried && world.ranged_enabled() {
                     actions.push(('@', tr("던지기", "Throw")));
+                }
+                if !mission.phase.finished()
+                    && selected.is_some_and(|it| world.robot_deployment(it.id).is_some())
+                {
+                    actions.insert(0, ('a', tr("로봇 배치", "Deploy robot")));
                 }
                 if carried && !mission.phase.finished() {
                     if selected.is_some_and(|it| world.can_prepare_gas_mask(it.id)) {

@@ -452,10 +452,17 @@ impl View {
                     .iter()
                     .map(|(id, n)| line(&format!("{}   {} ×{n}", tr("탄약", "Ammo"), named(id)))),
             );
-            lines.push(line(tr(
-                "CRT에서는 다시 배치할 수 없습니다.",
-                "CRT cannot deploy it again.",
-            )));
+            lines.push(line(if w.native_robot_items_enabled() {
+                tr(
+                    "다시 배치하려면 , 에서 로봇 선택 후 A",
+                    "To redeploy, select it in , and press A.",
+                )
+            } else {
+                tr(
+                    "이 캠페인에서는 다시 배치할 수 없습니다.",
+                    "This campaign cannot deploy it again.",
+                )
+            }));
             lines.push(self.paint(
                 MINT,
                 line(&format!(

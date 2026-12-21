@@ -1166,3 +1166,180 @@ fn a_mission_turret_names_reload_under_the_robot_key() {
     assert_eq!(loaded, [("9mmfmj".to_owned(), 90)]);
     replay_from(initial, &reload(&s));
 }
+
+/// Select the damaged turret on the floor by its BN id. A saved direction
+/// prompt must still refer to that copy. The canonical replay needs only
+/// its number and the two keys, even when the user filtered the list.
+#[test]
+fn robot_deployment_resumes_at_the_direction_prompt() {
+    let mut s = pen_with("turret-place", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],
+            "hp":15,"friendly":-1,"ammo":{"9mmfmj":90}}]);
+        raw["player"]["skills"] = json!({"electronics":6,"computer":6});
+        raw["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":80}]);
+    });
+    let initial = s.mission.clone();
+    s.replay("_6-").unwrap();
+    shows(&s, &[("다시 배치", "To redeploy")]);
+    s.replay(".,/bot_turret_light.").unwrap();
+    shows(
+        &s,
+        &[
+            ("A 로봇 배치", "A deploy robot"),
+            ("HP 14", "HP 14"),
+            ("우호", "friendly"),
+        ],
+    );
+    screens(&s, |lang, _| {
+        assert!(lang
+            .actions(&s)
+            .1
+            .contains(&('a', lang.text("로봇 배치", "Deploy robot"))));
+    });
+    s.key('a').unwrap();
+    let id = s.menu.id.unwrap();
+    assert!(s.menu.deploying);
+    assert_eq!(s.commands(), "_6-.");
+    let mut s = reload(&s);
+    shows(
+        &s,
+        &[
+            ("로봇을 놓을 방향", "Deploy where?"),
+            ("방향키", "arrows"),
+            ("100행동점", "100 moves"),
+        ],
+    );
+    let before = s.mission.world.elapsed_moves();
+    assert!(s.key('.').is_err());
+    assert!(s.menu.deploying);
+    s.key(',').unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+    assert!(s.mission.world.instance(id).is_some());
+    s.replay(&format!(",{id}a")).unwrap();
+    let mut s = reload(&s);
+    s.key('d').unwrap();
+    shows(
+        &s,
+        &[
+            ("우호 로봇을 배치했습니다", "Friendly robot deployed"),
+            ("HP 14", "HP 14"),
+        ],
+    );
+    assert_eq!(s.commands(), format!("_6-.,{id}a6"));
+    let world = &s.mission.world;
+    assert!(world.instance(id).is_none());
+    assert_eq!(world.elapsed_moves() - before, 100);
+    assert_eq!(world.robot_ammo(&world.monsters()[0])["9mmfmj"], 80);
+    replay_from(initial, &reload(&s));
+}
+
+/// A nearby pet can block a manual deployment without taking ammo or a
+/// turn. A carried drone deploys immediately. Selecting the forced hostile
+/// turret again on a free tile consumes it and displays a warning.
+#[test]
+fn robot_deployment_handles_occupied_squares_and_automatic_drones() {
+    let mut s = pen_with("carried-bots", Start::default(), |raw| {
+        raw["active_monsters"].as_array_mut().unwrap().truncate(1);
+        raw["player"]["worn"] = json!([{"typeid":"backpack_hiking"}]);
+        raw["player"]["inv"] = json!([
+            {"typeid":"bot_turret_light","item_tags":["SPAWN_HOSTILE"]},
+            {"typeid":"bot_grenade_hack","item_tags":["SPAWN_FRIENDLY"]}
+        ]);
+    });
+    let initial = s.mission.clone();
+    s.replay(";/bot_turret_light.").unwrap();
+    shows(&s, &[("적대", "hostile")]);
+    s.replay("a6").unwrap();
+    shows(&s, &[("로봇을 놓을 빈칸이 없습니다", "No free square")]);
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    assert!(s.commands().is_empty());
+    s.replay(";/bot_grenade_hack.").unwrap();
+    shows(
+        &s,
+        &[("A 자동 배치", "A auto-deploy"), ("60행동점", "60 moves")],
+    );
+    let before = s.mission.world.elapsed_cost(60);
+    s.key('a').unwrap();
+    assert_eq!(s.mode, crate::controls::Mode::Move);
+    assert_eq!(s.mission.world.elapsed_moves(), u64::from(before));
+    let mut s = reload(&s);
+    let w = &s.mission.world;
+    let key = [Direction::South, Direction::West, Direction::North]
+        .into_iter()
+        .find(|&d| {
+            !w.monsters()
+                .iter()
+                .any(|m| Some(m.position) == w.player().neighbor(d))
+        })
+        .unwrap();
+    s.replay(&format!(
+        ";/bot_turret_light.a{}",
+        crate::controls::step_key(key)
+    ))
+    .unwrap();
+    shows(&s, &[("적대로 깨어났습니다", "turned hostile")]);
+    replay_from(initial, &reload(&s));
+}
+
+/// v0.200.0 keeps the old deactivation-only menu, even after upgrading
+/// the checkpoint. A forged direction selection must also be refused.
+#[test]
+fn robot_deployment_is_unavailable_in_a_robot_controls_campaign() {
+    let mut old = deployed_turret(
+        "turret-old-place",
+        Start {
+            campaign_rules: CampaignRules::NativeRobotControls,
+            ..Start::default()
+        },
+    );
+    old.replay("_6-").unwrap();
+    shows(
+        &old,
+        &[("다시 배치할 수 없습니다", "cannot deploy it again")],
+    );
+    old.replay(".,/bot_turret_light.").unwrap();
+    let mut old = reload(&old);
+    assert!(old.key('a').is_err());
+    let id = old.menu.rows(&old.mission.world, old.mode)[0].id;
+    old.menu.id = Some(id);
+    old.menu.deploying = true;
+    assert!(!old.menu.valid_source(&old.mission.world, old.mode));
+    let (data, maps) = populated_catalog();
+    let bytes = checkpoint::encode(data, &old).unwrap();
+    assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_err());
+}
+
+/// Re-encode each invalid direction prompt with a valid checksum, so the
+/// loader must catch a changed physical item, filter, list or subcommand.
+#[test]
+fn robot_deployment_rejects_inconsistent_menu_state() {
+    let mut s = deployed_turret("turret-menu", Start::default());
+    s.replay("_6-.,/bot_turret_light.a").unwrap();
+    let (data, maps) = populated_catalog();
+    let ammo = s
+        .mission
+        .world
+        .instances()
+        .find(|it| s.mission.world.item_id(it.kind) == "9mmfmj")
+        .unwrap()
+        .id;
+    let original = s.menu.clone();
+    for change in 0..8 {
+        s.menu = original.clone();
+        match change {
+            0 => s.menu.count = Some(1),
+            1 => s.menu.aiming = true,
+            2 => s.menu.filter = "hammer".into(),
+            3 => s.menu.id = None,
+            4 => s.menu.id = Some(ammo),
+            5 => s.menu.editing = true,
+            6 => s.menu.pour_from = Some(ammo),
+            _ => s.mode = crate::controls::Mode::Carried,
+        }
+        let bytes = checkpoint::encode(data, &s).unwrap();
+        assert!(
+            checkpoint::decode_with_maps(&bytes, data, maps).is_err(),
+            "{change}"
+        );
+    }
+}

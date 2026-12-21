@@ -100,6 +100,10 @@ const HELP: &str =
                    On a friendly robot, - and . deactivate it into its item (a pet
                    mech lists the battery first; press ] to reach it). Press ] past
                    deactivation to reload or unload its gun with . (100 moves).
+                   In a new BN world import, select an inactive robot with , or ;
+                   and press A to deploy. Choose a free adjacent square. Drones
+                   place themselves. Robots take compatible loose ammo even if
+                   they turn hostile. Blocked placements cost nothing.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -1853,6 +1857,15 @@ fn main() -> Result<()> {
             autosave.save(&session)?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
+                if session.menu.deploying {
+                    let id = session.menu.id.context("missing deployment item")?;
+                    let plan = session
+                        .mission
+                        .world
+                        .robot_deployment(id)
+                        .context("missing deployment plan")?;
+                    state["robot_deployment"] = serde_json::json!({"id":id, "plan":plan});
+                }
                 #[cfg(feature = "lua")]
                 if let Some((_, q, yes)) = session
                     .menu
@@ -3101,18 +3114,20 @@ fn report(game: &Mission) -> serde_json::Value {
                 if m.is_docile() {
                     actor["docile"] = true.into();
                 }
-                if world.native_robot_controls_enabled() && m.native_speed().is_some() {
+                if world.native_robot_controls_enabled() && (m.native_speed().is_some() || m.deployed_robot()) {
                     actor["robot"] = json!({
                         "friendly": m.bn_friendly(),
                         "pet_seconds": m.pet_effect_seconds(),
                         "paid_seconds": world.paid_bot_seconds(m),
                     });
-                    // Only a robot whose menu BN can list reload on holds
-                    // ammo the survivor can change.
-                    if world.native_robot_items_enabled()
-                        && m.definition.is_some_and(|d| d.reloadable_ammo())
-                    {
-                        actor["robot_ammo"] = json!(world.robot_ammo(m));
+                    if let Some(payload) = world.robot_payload(m) {
+                        actor["robot_payload"] = json!(payload);
+                    }
+                    if world.native_robot_items_enabled() {
+                        let ammo = world.robot_ammo(m);
+                        if m.definition.is_some_and(|d| d.reloadable_ammo()) || !ammo.is_empty() {
+                            actor["robot_ammo"] = json!(ammo);
+                        }
                     }
                 }
                 if let Some(care) = world.animal_care(m) {

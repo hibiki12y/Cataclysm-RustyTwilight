@@ -38,7 +38,7 @@ pub(super) fn map_mode(game: &Session) -> bool {
 
 pub(super) fn scrollable(game: &Session) -> bool {
     if game.mode.item_list() {
-        return game.menu.power.is_none() && !game.menu.aiming;
+        return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying;
     }
     match game.mode {
         Mode::Character | Mode::Homestead => true,
@@ -525,7 +525,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     && game.vehicle.input == crate::controls::VehicleInput::Drive
                     && (game.mission.world.boarded_vehicle().is_none()
                         || game.mission.world.passenger_only());
-                if !game.menu.aiming && !cannot_coast && !empty_transfer {
+                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
                     commands.push(('.', label));
                 }
             }
