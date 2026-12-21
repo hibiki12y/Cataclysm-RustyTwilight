@@ -459,6 +459,124 @@ fn a_loose_bn_robot_item_imports_its_state() {
     }
 }
 
+/// BN's rename_pet accepts a blank name, and an edited save can hold
+/// damage past BN's 4000. Neither blocks the import, as neither did in
+/// v0.200.0. A label CRT cannot show is left out with a warning, and the
+/// damage and pet mark stay. Damage past the limit is left out with the
+/// old wear warning, and the label stays.
+#[test]
+fn a_blank_name_or_excess_damage_drops_only_that_part_of_the_state() {
+    let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    let items = json!([
+        4, 5, [{"typeid":"bot_turret_light","damaged":100,"item_tags":["SPAWN_FRIENDLY"],
+            "item_vars":{"item_label":"   "}}],
+        4, 6, [{"typeid":"bot_turret_light","damaged":4001,
+            "item_vars":{"item_label":"Bolt"}}]
+    ]);
+    let s = crowd_save(raw, floor(), json!([]), items);
+    for warning in [
+        "A robot item name CRT cannot show was omitted.",
+        "Unsupported item wear or reinforcement was omitted.",
+    ] {
+        assert!(s.warnings().iter().any(|w| w == warning), "{warning}");
+    }
+    let w = reloading(&s);
+    let states: Vec<_> = ids(&w, "bot_turret_light")
+        .into_iter()
+        .map(|id| w.robot_item(id).cloned())
+        .collect();
+    let hurt = RobotItemState {
+        damage: 100,
+        label: None,
+        friendly: true,
+    };
+    let named = RobotItemState {
+        damage: 0,
+        label: Some("Bolt".into()),
+        friendly: false,
+    };
+    assert_eq!(states, [Some(hurt), Some(named)]);
+    reloaded(&s, &w);
+}
+
+/// Apply `edit` to each item object named `id` in a serialized BnSave.
+fn edit_items(
+    save: &mut Value,
+    id: &str,
+    edit: &mut impl FnMut(&mut serde_json::Map<String, Value>),
+) {
+    visit(save, "contents", &mut |m| {
+        if m["id"] == id && m.contains_key("count") {
+            edit(m);
+        }
+    });
+}
+
+/// BnSave::validate rechecks a normalized import before a new start. The
+/// state must sit on a loose item without damage, container or contents,
+/// with damage up to 4000. Each edit is refused. A container without the
+/// state is accepted; damage without it is refused later as item wear. A
+/// state on an item that no robot reverts to
+/// passes that shape check, but placing the stack refuses it.
+#[test]
+fn a_bn_save_keeps_robot_item_state_only_on_a_loose_robot_item() {
+    let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    let items = json!([
+        4, 5, [tagged_bot()],
+        4, 6, [{"typeid":"backpack","contents":{"items":[{"typeid":"bot_turret_light"}]}}],
+        4, 7, [{"typeid":"rock"}]
+    ]);
+    let s = crowd_save(raw, floor(), json!([]), items);
+    let base = serde_json::to_value(&s).unwrap();
+    let build = |id: &str, robot: bool, edit: &dyn Fn(&mut serde_json::Map<String, Value>)| {
+        let mut save = base.clone();
+        let mut found = 0;
+        edit_items(&mut save, id, &mut |m| {
+            if m.contains_key("robot") == robot || id == "rock" {
+                edit(m);
+                found += 1;
+            }
+        });
+        assert_eq!(found, 1, "{id} {robot}");
+        let save: BnSave = serde_json::from_value(save).unwrap();
+        save.build_nearby(data()).err().map(|e| format!("{e:#}"))
+    };
+    let set = |key: &'static str, value: Value| {
+        move |m: &mut serde_json::Map<String, Value>| {
+            m.insert(key.into(), value.clone());
+        }
+    };
+    let bot = "bot_turret_light";
+    assert_eq!(build(bot, true, &|_| ()), None);
+    let equipment = "invalid imported BN equipment";
+    let refused = [
+        build(bot, true, &set("robot", json!({"damage":4001}))),
+        build(bot, true, &set("damage", json!(5))),
+        build(bot, true, &set("container", json!("bag_plastic"))),
+        build(
+            bot,
+            true,
+            &set(
+                "contents",
+                json!([{"id":"rock","count":1,"charges":null,
+            "ammo":null,"container":null,"contents":[],"flags":[]}]),
+            ),
+        ),
+        build(bot, false, &set("robot", json!({"damage":5}))),
+    ];
+    for (i, error) in refused.into_iter().enumerate() {
+        let error = error.unwrap_or_default();
+        assert!(error.contains(equipment), "{i}: {error}");
+    }
+    let bare = |m: &mut serde_json::Map<String, Value>| {
+        m.remove("robot");
+        m.insert("container".into(), json!("bag_plastic"));
+    };
+    assert_eq!(build(bot, true, &bare), None);
+    let error = build("rock", false, &set("robot", json!({"friendly":true}))).unwrap_or_default();
+    assert!(error.contains("invalid robot item state"), "{error}");
+}
+
 /// Restore a snapshot of `w` with `edit` applied to every saved item of
 /// `kind`, in a world with the robot item rules. Return the error, if any.
 fn restore_items(
@@ -488,7 +606,8 @@ fn restore_items(
 }
 
 /// A restore checks the saved state: damage up to BN's 4000, a label
-/// that is not blank, and an item that some robot reverts to. Each bad
+/// that is not blank, at most 256 bytes and free of control characters,
+/// one unit, and an item that some robot reverts to. Each bad
 /// value is refused without changes, and the matching good value on the
 /// same item is accepted.
 #[test]
@@ -507,6 +626,9 @@ fn a_restore_refuses_bad_robot_item_state() {
         ("bot_turret_light", json!({"label":"Bolt"}), true),
         ("bot_turret_light", json!({"label":" "}), false),
         ("bot_turret_light", json!({}), false),
+        ("bot_turret_light", json!({"label":"a".repeat(256)}), true),
+        ("bot_turret_light", json!({"label":"a".repeat(257)}), false),
+        ("bot_turret_light", json!({"label":"a\u{7}"}), false),
         ("9mmfmj", json!({"friendly":true}), false),
     ] {
         let error = restore_items(&s, &w, kind, robot(state.clone()));
@@ -515,6 +637,14 @@ fn a_restore_refuses_bad_robot_item_state() {
             assert!(error.contains("invalid robot item state"), "{error}");
         }
     }
+    // The state on two units is refused before the id check that would
+    // refuse a plain count of 2; the rows above are its count-1 control.
+    let two = |m: &mut serde_json::Map<String, Value>| {
+        m.insert("count".into(), json!(2));
+        m.insert("robot".into(), json!({"damage":5}));
+    };
+    let error = restore_items(&s, &w, "bot_turret_light", two).unwrap_or_default();
+    assert!(error.contains("invalid robot item state"), "{error}");
 }
 
 /// BN unloads tools such as a science bot's manhacks one item at a time

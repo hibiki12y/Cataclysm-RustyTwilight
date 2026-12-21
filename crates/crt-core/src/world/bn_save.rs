@@ -360,7 +360,8 @@ impl Inventory<'_> {
         }
         // monster::to_item writes damage, a label and SPAWN_FRIENDLY on a
         // robot's item. The native robot item rules keep them on one loose
-        // item without contents; any other loses them as before.
+        // item without contents; any other loses them as before. Damage
+        // past BN's limit, or a label CRT cannot show, is left out alone.
         let robot_kind = self.native_world
             && depth == 0
             && children(row)?.is_empty()
@@ -371,7 +372,7 @@ impl Inventory<'_> {
         let mut robot = crate::character::RobotItemState::default();
         if let Some(raw) = row.get("damaged").or_else(|| row.get("damage")) {
             let n = serde_json::from_value::<i32>(raw.clone()).context("invalid BN item damage")?;
-            if robot_kind && n > 0 {
+            if robot_kind && n > 0 && n as u32 <= crate::character::RobotItemState::MAX_DAMAGE {
                 robot.damage = n as u32;
             } else if n != 0 {
                 let kind = self.data.item_kind(name).context("missing BN item")?;
@@ -483,13 +484,20 @@ impl Inventory<'_> {
             robot.friendly = tags.iter().any(|s| s == "SPAWN_FRIENDLY");
             if let Some(label) = row["item_vars"].get("item_label") {
                 let label = label.as_str().context("invalid BN item label")?;
-                robot.label = Some(label.to_owned());
+                // BN's rename_pet accepts a blank name. Keep the rest of
+                // the state, as damage past the limit keeps the rest too.
+                let named = crate::character::RobotItemState {
+                    label: Some(label.to_owned()),
+                    ..Default::default()
+                };
+                if named.valid() {
+                    robot.label = named.label;
+                } else {
+                    self.warnings
+                        .insert("A robot item name CRT cannot show was omitted.".into());
+                }
             }
             gear.robot = robot.nonempty();
-            ensure!(
-                gear.robot.as_ref().map_or(true, |r| r.valid()),
-                "invalid BN robot item damage or label"
-            );
         }
         if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") && !def.count_by_charges {
             use crate::crafting::{Alterations, GarmentSize};
