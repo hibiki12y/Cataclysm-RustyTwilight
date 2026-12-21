@@ -234,7 +234,13 @@ impl World<'_> {
             stats,
             mut source,
         } = blast;
-        self.noise(center, 150, now);
+        // The loudness of a death follows its own pressure. Tools and shells
+        // keep the volume earlier campaigns were played with.
+        let volume = match source {
+            Source::Survivor => 150,
+            Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
+        };
+        self.noise(center, volume, now);
         if let Source::Monster { rolls, .. } = &mut source {
             self.pressure_front(center, stats, *rolls);
         } else if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
@@ -245,6 +251,10 @@ impl World<'_> {
             );
         }
         let extent = stats.radius.max(stats.fragment_range);
+        // BN lets pressure penetrate 0.4 points of a monster's armor and
+        // truncates the result, so whole points stop in full. Earlier rules
+        // applied the 40% armor of the survivor's limbs instead.
+        let full_armor = self.death_blasts_enabled();
         for slot in self.monster_slots() {
             let Some(index) = self.monster_index(slot) else {
                 continue;
@@ -266,7 +276,12 @@ impl World<'_> {
                 } else if fragment {
                     stats.fragment_after_armor(armor)
                 } else {
-                    u64::from(raw).saturating_sub((u64::from(armor) * 4).div_ceil(10)) as u16
+                    let stopped = if full_armor {
+                        u64::from(armor)
+                    } else {
+                        (u64::from(armor) * 4).div_ceil(10)
+                    };
+                    u64::from(raw).saturating_sub(stopped) as u16
                 };
                 report.damage.push(DamageReport {
                     kind,
@@ -357,7 +372,9 @@ impl World<'_> {
             .collect();
         squares.sort_unstable();
         let mut smoke = Vec::new();
-        // Vary the fringe without consuming any of the victim's damage rolls.
+        // Vary the fringe and the debris without consuming any of the
+        // victim's damage rolls.
+        let mut debris = Random(pattern.0 ^ 0x6465_6272_6973_0000);
         pattern.0 ^= 0x736d_6f6b_6500_0000;
         for (d, y, x) in squares {
             let p = Point { x, y };
@@ -365,7 +382,7 @@ impl World<'_> {
                 continue;
             }
             if self.settlement_enabled() {
-                self.breach_cover(p, wave(stats, d, 0));
+                self.breach_cover(p, wave(stats, d, 0), &mut debris);
             }
             if self.environment.is_some()
                 && self

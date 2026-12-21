@@ -188,6 +188,7 @@ impl World<'_> {
             self.kills += 1;
         }
         self.release_death_fields(&slain);
+        self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);
         self.place_offspring(offspring);
         true

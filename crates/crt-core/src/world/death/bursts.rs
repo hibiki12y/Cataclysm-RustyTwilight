@@ -41,6 +41,26 @@ impl World<'_> {
         }
     }
 
+    /// BN keeps the aim of a searchlight in up to three processors. They
+    /// are not loot, so its death removes every processor on its square.
+    pub(super) fn discard_processors(&mut self, actor: &Monster<'_>) {
+        let beam = actor
+            .definition
+            .is_some_and(|def| def.life.death_functions.contains("FOCUSEDBEAM"));
+        if !beam || !self.death_blasts_enabled() {
+            return;
+        }
+        let found: Vec<_> = self
+            .instances()
+            .filter(|it| it.position == Some(actor.position))
+            .filter(|it| self.item_id(it.kind) == "processor")
+            .map(|it| it.id)
+            .collect();
+        for id in found {
+            self.dismiss_item(id);
+        }
+    }
+
     pub(super) fn release_burst(
         &mut self,
         actor: &Monster<'_>,
