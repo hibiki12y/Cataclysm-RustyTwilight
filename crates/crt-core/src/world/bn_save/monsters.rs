@@ -960,6 +960,16 @@ impl NativeMonster {
         })
     }
 
+    /// Ammunition that only a destroyed chassis gives back. Imports before
+    /// v0.206 accepted rounds for a firearm or an item form alone.
+    pub(super) fn has_dropped_ammo(&self, data: &Catalog) -> Result<bool> {
+        Ok(!self.robot_ammo.is_empty()
+            && data
+                .monster_definition(&self.kind)
+                .is_some_and(|def| def.revert_to_itype.is_none())
+            && data.monster_guns()?.for_kind(&self.kind).is_empty())
+    }
+
     pub(super) fn validate_companion_gear(
         &self,
         def: &crate::MonsterDefinition,
