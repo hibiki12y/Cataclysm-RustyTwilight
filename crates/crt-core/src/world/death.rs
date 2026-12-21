@@ -4,10 +4,12 @@ mod burning;
 pub(super) use burning::{burn_moves, MAX_FIRE};
 mod bursts;
 mod clouds;
+mod flames;
 mod salvage;
 #[cfg(test)]
 mod tests;
 use super::{ranged::BlastQueue, Monster, Outcome, World};
+pub use flames::{FlameDeath, FlameOutcome};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum KillCredit {

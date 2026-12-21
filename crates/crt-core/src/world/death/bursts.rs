@@ -9,6 +9,8 @@ use crate::{
 
 pub(super) enum Burst {
     None,
+    /// Gasoline that failed to catch. It changes nothing on the map.
+    Fizzle,
     Pressure(ExplosionStats, Random),
     Spark,
     Fireball,
@@ -36,6 +38,7 @@ impl World<'_> {
             DeathBurst::Pressure(stats) => Burst::Pressure(stats, rolls),
             DeathBurst::Gasoline if lit => Burst::Conflagration,
             DeathBurst::Gasoline if rolls.below(2) == 0 => Burst::Spark,
+            DeathBurst::Gasoline => Burst::Fizzle,
             DeathBurst::Fireball if lit && rolls.below(2) == 0 => Burst::Fireball,
             _ => Burst::None,
         }
@@ -67,8 +70,9 @@ impl World<'_> {
         burst: Burst,
         blasts: &mut BlastQueue,
     ) {
+        self.witness_flames(actor, &burst);
         let (amount, dense, reach, noise) = match burst {
-            Burst::None => return,
+            Burst::None | Burst::Fizzle => return,
             Burst::Pressure(stats, rolls) => {
                 blasts.push(actor.kind.id(), actor.position, stats, rolls);
                 return;

@@ -7,6 +7,7 @@ mod combat;
 mod community;
 mod crafting;
 mod encounter;
+mod flames;
 #[cfg(feature = "graphics")]
 pub(crate) mod graphical;
 mod hands;
@@ -40,6 +41,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
+use flames::on_fire;
 use ranged::Sight;
 
 const RUST: u8 = 209;
@@ -1414,7 +1416,11 @@ impl View {
                     row.push_str(&self.memory_tile(&game.world, pos));
                 } else if let Some(monster) = monster {
                     let (symbol, color, _) = self.live_monster(game, monster);
-                    row.push_str(&self.paint(color, symbol));
+                    row.push_str(&if on_fire(&game.world, monster) {
+                        self.burning(color, symbol)
+                    } else {
+                        self.paint(color, symbol)
+                    });
                 } else if pos != player
                     && game
                         .world
@@ -1446,8 +1452,12 @@ impl View {
                 } else {
                     row.push_str(&self.tile(game, pos, cell, guided, in_sight));
                 }
+                let blazing = marker.is_none()
+                    && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
                 if wide {
-                    if !hidden
+                    if blazing {
+                        row.push('▲');
+                    } else if !hidden
                         && cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
                         && (!game.world.senses_enabled()
@@ -1907,6 +1917,7 @@ impl View {
                 self.aim_hint(sight)
             } else if session.mode == Mode::Move {
                 self.gun_warning(game, cols)
+                    .or_else(|| self.flame_line(game, cols))
                     .or_else(|| self.temporary_ally(game, cols))
                     .unwrap_or_else(|| self.pickup_line(game, cols))
             } else {

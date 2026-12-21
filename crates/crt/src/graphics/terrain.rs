@@ -1,7 +1,7 @@
 //! The map and the mouse share one transform, including camera easing.
 //! Terrain memory contains symbols only. Never resolve unseen live objects.
 
-use crate::view::graphical::hazard;
+use crate::view::graphical::{hazard, on_fire};
 use anyhow::Result;
 use crt_core::{Direction, FieldKind, Point, World};
 use sdl2::{pixels::Color, rect::Rect};
@@ -80,7 +80,7 @@ enum Layer<'a> {
     Objects,
     Body(&'a crt_core::Corpse),
     Npc(&'a crt_core::community::Npc),
-    Monster(&'a str),
+    Monster { id: &'a str, burning: bool },
     Player,
 }
 
@@ -384,7 +384,11 @@ impl Display<'_, '_> {
         for monster in world.monsters() {
             let dst = view.square(monster.position);
             if bounds.has_intersection(dst) && world.can_see(monster.position) {
-                layers.push((monster.position, dst, Layer::Monster(monster.kind.id())));
+                let actor = Layer::Monster {
+                    id: monster.kind.id(),
+                    burning: on_fire(world, monster),
+                };
+                layers.push((monster.position, dst, actor));
             }
         }
         let mut player = view.square(world.player());
@@ -491,11 +495,30 @@ impl Display<'_, '_> {
                     }
                     self.brackets(dst, color)?;
                 }
-                Layer::Monster(id) => {
+                Layer::Monster { id, burning } => {
                     if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
                         self.center(dst, 1, "Z", RED)?;
                     }
                     self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
+                    if burning {
+                        // Few packs draw the effect itself. A half-size
+                        // flame cannot be mistaken for a field on the tile.
+                        let half = dst.width() / 2;
+                        let corner = Rect::new(dst.right() - half as i32, dst.top(), half, half);
+                        let seed = variant(pos);
+                        if !self.atlas.draw(
+                            &mut self.canvas,
+                            "overlay_effect_onfire",
+                            dst,
+                            seed,
+                            0,
+                        )? && !self
+                            .atlas
+                            .draw(&mut self.canvas, "fd_fire", corner, seed, 0)?
+                        {
+                            self.center(corner, 1, "▲", AMBER)?;
+                        }
+                    }
                 }
                 Layer::Player => self.player(game, dst)?,
             }

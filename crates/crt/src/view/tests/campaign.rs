@@ -3,6 +3,7 @@
 mod character;
 mod community;
 mod crafting;
+mod flames;
 mod homestead;
 mod levels;
 mod masks;

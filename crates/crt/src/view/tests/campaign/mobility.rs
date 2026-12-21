@@ -5,7 +5,7 @@ mod armor;
 mod bags;
 mod companions;
 mod feed;
-mod leash;
+pub(super) mod leash;
 mod orders;
 mod play;
 mod push;

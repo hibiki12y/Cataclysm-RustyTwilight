@@ -3,8 +3,8 @@ use crt_core::{Item, Monster, MonsterAttitude, ZombieKind};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    fit_name, grams, seconds, valley::offset, Guide, View, AMBER, DANGER, DIM, MINT, PALE, RUST,
-    SIDEBAR_COLS, WATER,
+    fit_name, flames::on_fire, grams, seconds, valley::offset, Guide, View, AMBER, DANGER, DIM,
+    MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
 use crate::controls::Session;
 use crate::mission::{Mission, Phase};
@@ -207,7 +207,18 @@ impl View {
             }
             labels.extend([
                 self.paint(color, format!("{glyph} {name}")),
-                self.paint(color, format!("{mood}   HP {}", monster.hp)),
+                self.paint(
+                    color,
+                    if on_fire(world, monster) {
+                        let fire = tr("불붙음", "On fire");
+                        fit_name(
+                            &format!("{mood}  HP {}  {fire}", monster.hp),
+                            usize::from(SIDEBAR_COLS),
+                        )
+                    } else {
+                        format!("{mood}   HP {}", monster.hp)
+                    },
+                ),
                 format!(
                     "{direction}  ({},{})",
                     monster.position.x, monster.position.y
