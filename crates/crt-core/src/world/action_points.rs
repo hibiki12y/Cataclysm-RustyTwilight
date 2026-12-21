@@ -1,0 +1,58 @@
+//! Actor time is measured in hundredths of a move. At most one of
+//! available credit and outstanding cost may be positive. Keeping them
+//! separate lets a stun discard unused credit without forgiving a debt.
+use super::{Monster, World, MOVES_PER_TURN};
+use anyhow::{ensure, Result};
+
+const SCALE: u64 = MOVES_PER_TURN as u64;
+
+impl Monster<'_> {
+    /// Cost still to earn back, in hundredths of a move.
+    pub fn move_debt_hundredths(&self) -> u64 {
+        self.timers.move_debt
+    }
+
+    /// Pay outstanding costs before allowing the actor to act again.
+    pub(super) fn earn_moves(&mut self, credit: u64) {
+        let paid = credit.min(self.timers.move_debt);
+        self.timers.move_debt -= paid;
+        self.credit = self.credit.saturating_add(credit - paid);
+    }
+
+    /// Ordinary movement and melee wait until the full cost is available.
+    pub(super) fn spend(&mut self, moves: u32) -> bool {
+        let Some(remaining) = self.credit.checked_sub(u64::from(moves) * SCALE) else {
+            return false;
+        };
+        self.credit = remaining;
+        true
+    }
+
+    /// An action already in progress, such as a forced step, must finish
+    /// even when the actor owes part of its cost at the end of the turn.
+    pub(super) fn charge_moves(&mut self, moves: u32) {
+        let cost = u64::from(moves) * SCALE;
+        let paid = self.credit.min(cost);
+        self.credit -= paid;
+        self.timers.move_debt = self.timers.move_debt.saturating_add(cost - paid);
+    }
+}
+
+impl World<'_> {
+    pub(super) fn validate_move_balance(&self, m: &Monster<'_>) -> Result<()> {
+        let debt = m.move_debt_hundredths();
+        let initial = m.native.as_ref().map_or(0, |n| n.move_debt);
+        // A swimming step costs at most twice 50 times a u16 endpoint.
+        // Each push advances the clock by at least one unit.
+        let maximum = u64::from(u16::MAX) * 100 * SCALE;
+        ensure!(
+            (debt == 0 || self.pet_push && m.friendly_animal() && m.credit == 0)
+                && debt <= initial.saturating_add(self.elapsed_moves.saturating_mul(maximum))
+                && debt
+                    >= initial
+                        .saturating_sub(self.elapsed_moves.saturating_mul(u64::from(u16::MAX))),
+            "invalid saved monster move balance"
+        );
+        Ok(())
+    }
+}

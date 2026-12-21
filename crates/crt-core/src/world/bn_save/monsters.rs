@@ -1098,7 +1098,7 @@ impl NativeMonster {
             actor.stats.speed = speed;
         }
         actor.credit = u64::from(self.credit);
-        actor.timers.pet_push_debt = self.move_debt;
+        actor.timers.move_debt = self.move_debt;
         ensure!(
             !self.docile || (self.mood.friendly && accepts_docile(def)),
             "invalid native docile order"

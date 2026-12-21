@@ -167,7 +167,7 @@ impl World<'_> {
             // The cage stores timers only. A positive balance from before
             // capture cannot coexist with a later unpaid step.
             check.credit = 0;
-            self.validate_pet_push(&check)?;
+            self.validate_move_balance(&check)?;
             check.clear_pursuit();
             ensure!(&check.timers == timers, "invalid captured pursuit");
             let def = m.definition.context("missing cat definition")?;

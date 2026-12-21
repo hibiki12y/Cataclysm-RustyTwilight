@@ -109,9 +109,9 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) stash_wait: Option<u64>,
-    /// Unpaid movement after a direct pet push, in hundredths of a move.
-    #[serde(default, skip_serializing_if = "zero")]
-    pub(super) pet_push_debt: u64,
+    /// Keep the on-disk key used before other actions could overdraw moves.
+    #[serde(default, rename = "pet_push_debt", skip_serializing_if = "zero")]
+    pub(super) move_debt: u64,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -190,7 +190,7 @@ impl Timers {
             && self.pet_training.is_none()
             && self.mount_wait.is_none()
             && self.stash_wait.is_none()
-            && self.pet_push_debt == 0
+            && self.move_debt == 0
             && self.udder.is_none()
             && self.sheared_until.is_none()
             && !self.work_tie

@@ -355,7 +355,7 @@ impl Area {
                 }
             }
             world.validate_pet_orders(&restored)?;
-            world.validate_pet_push(&restored)?;
+            world.validate_move_balance(&restored)?;
             world.validate_pet_bond(&restored)?;
             world.validate_pet_play(&restored)?;
             world.validate_pet_training(&restored)?;

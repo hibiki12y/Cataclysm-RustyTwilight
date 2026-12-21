@@ -504,14 +504,3 @@ impl World<'_> {
         (next != origin).then_some((next, spent[index(next)]))
     }
 }
-
-impl Zombie<'_> {
-    pub(super) fn spend(&mut self, moves: u32) -> bool {
-        let price = u64::from(moves) * SCALE;
-        if self.credit < price {
-            return false;
-        }
-        self.credit -= price;
-        true
-    }
-}
