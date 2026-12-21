@@ -1483,3 +1483,143 @@ fn robot_controls_campaigns_refuse_the_ammo_timer() {
         "{error:#}"
     );
 }
+
+/// BN's examine refuses every creature while mounted, reload included.
+/// From the saddle the turret northwest has no reload entry and the
+/// command changes nothing. After dismounting west the same turret, now
+/// north, offers it.
+#[test]
+fn a_rider_cannot_reload_an_adjacent_turret() {
+    let mut raw = rider();
+    raw["active_monsters"].as_array_mut().unwrap().push(
+        json!({"typeid":"mon_turret_light","friendly":-1,"hp":30,"pos_abs":[-7,-8,0],
+            "ammo":{"9mmfmj":40}}),
+    );
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    w.mount_animal(East).unwrap();
+    let original = state(&w);
+    assert_eq!(w.robot_reload(NorthWest), None);
+    assert!(w.unload_robot(NorthWest, "9mmfmj", "9mmfmj").is_err());
+    assert_eq!(state(&w), original);
+    w.dismount_animal(West).unwrap();
+    assert!(w.robot_reload(North).is_some());
+    w.unload_robot(North, "9mmfmj", "9mmfmj").unwrap();
+    reloaded(&s, &w);
+}
+
+/// A military dispatch keeps five slots of whole hack drones, sorted by
+/// id. With 18 of 20 grenade hacks and three carried, reload takes two
+/// whole items and leaves one. Unloading ten C-4 hacks returns ten whole
+/// items, carried or at the survivor's feet. Both cost 100 moves.
+#[test]
+fn a_dispatch_reloads_and_unloads_whole_drones() {
+    let mut raw = deployed(
+        "mon_dispatch_military",
+        json!({"bot_c4_hack":10,"bot_flashbang_hack":10,"bot_gasbomb_hack":10,
+            "bot_grenade_hack":18,"bot_mininuke_hack":1}),
+    );
+    raw["player"]["inv"] = carried(&["bot_grenade_hack"; 3]);
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    let preview = w.robot_reload(East).unwrap();
+    let slots: Vec<_> = preview.slots.iter().map(|s| s.slot.as_str()).collect();
+    assert_eq!(
+        slots,
+        [
+            "bot_c4_hack",
+            "bot_flashbang_hack",
+            "bot_gasbomb_hack",
+            "bot_grenade_hack",
+            "bot_mininuke_hack"
+        ]
+    );
+    assert_eq!(preview.reload_options().collect::<Vec<_>>(), [(3, 0)]);
+    assert_eq!(preview.slots[3].carried[0].count, 3);
+    assert_eq!(preview.unload_options().count(), 5);
+    let (before, cost) = (w.elapsed_moves(), w.elapsed_cost(100));
+    let change = w
+        .reload_robot(East, "bot_grenade_hack", "bot_grenade_hack")
+        .unwrap();
+    assert_eq!(change.count, 2);
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    let w2 = &w;
+    let carried_hacks = |kind: &str| {
+        w2.instances()
+            .filter(|it| it.position.is_none() && w2.item_id(it.kind) == kind)
+            .count()
+    };
+    assert_eq!(carried_hacks("bot_grenade_hack"), 1);
+    assert_eq!(w.robot_ammo(&w.monsters()[0])["bot_grenade_hack"], 20);
+
+    let mut w = reloaded(&s, &w);
+    let (before, cost) = (w.elapsed_moves(), w.elapsed_cost(100));
+    let change = w.unload_robot(East, "bot_c4_hack", "bot_c4_hack").unwrap();
+    assert_eq!(change.count, 10);
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    let c4 = ids(&w, "bot_c4_hack");
+    assert_eq!(c4.len(), 10);
+    let player = w.player();
+    assert!(c4.iter().all(|&id| {
+        let at = w.instance(id).unwrap().position;
+        at.is_none() || at == Some(player)
+    }));
+    assert!(!w.robot_ammo(&w.monsters()[0]).contains_key("bot_c4_hack"));
+    reloaded(&s, &w);
+}
+
+/// Reload spends the carried pack with the lowest id first. BN walks its
+/// inventory in its own order, which CRT has no copy of. Carry 30 and 50
+/// rounds: loading 50 empties the 30-round pack and leaves 30 in the
+/// other. (A wielded copy would go first, but CRT cannot wield ammo.)
+#[test]
+fn reload_spends_the_lowest_id_pack_first() {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":40}));
+    raw["player"]["inv"] = json!([{"typeid":"9mmfmj","charges":30},
+        {"typeid":"9mmfmj","charges":50}]);
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    let packs = |w: &World| -> Vec<(u64, u16)> {
+        let mut ids = ids(w, "9mmfmj");
+        ids.sort_unstable();
+        ids.into_iter()
+            .map(|id| (id, w.pack_charges(id).unwrap()))
+            .collect()
+    };
+    let before = packs(&w);
+    assert_eq!(before.iter().map(|p| p.1).collect::<Vec<_>>(), [30, 50]);
+    w.reload_robot(East, "9mmfmj", "9mmfmj").unwrap();
+    assert_eq!(packs(&w), [(before[1].0, 30)]);
+    reloaded(&s, &w);
+}
+
+/// An INTERIOR_AMMO drone keeps its payload inside, and BN offers no
+/// reload for it. A grenade hack's snapshot edited to carry the ammo
+/// timer is refused on the ammo check.
+#[test]
+fn an_interior_ammo_drone_cannot_hold_the_ammo_timer() {
+    let s = native(deployed("mon_grenade_hack", json!({"grenade":1}))).unwrap();
+    let w = reloading(&s);
+    let mut edited = state(&w);
+    let mut seen = 0;
+    // An idle drone saves no timers, so add the whole record.
+    assert_eq!(w.monsters()[0].definition.unwrap().id, "mon_grenade_hack");
+    visit(&mut edited, "slot", &mut |m| {
+        if m["slot"] == json!(0) && !m.contains_key("timers") {
+            m.insert(
+                "timers".into(),
+                json!({"ready":{},"holding_until":0,"robot_ammo":{"grenade":1}}),
+            );
+            seen += 1;
+        }
+    });
+    assert_eq!(seen, 1);
+    let mut copy = reloading(&s);
+    let error = copy
+        .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid robot ammo"),
+        "{error:#}"
+    );
+}

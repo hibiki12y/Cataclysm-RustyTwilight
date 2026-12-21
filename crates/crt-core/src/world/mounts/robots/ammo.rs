@@ -217,10 +217,11 @@ impl World<'_> {
                     && self.item_id(it.kind) == id
             })
             .filter_map(|it| {
+                // A whole item counts once, as BN's amount_of does.
                 let n = if counted {
                     self.pack_charges(it.id)?
                 } else {
-                    it.count
+                    1
                 };
                 (n > 0).then_some((it.id, u32::from(n)))
             })
@@ -335,19 +336,19 @@ impl World<'_> {
         let amount = row.missing().min(held.count);
         let load = self.load();
         let elapsed = self.elapsed_cost(preview.moves);
+        // Plan every copy before spending, so a miscount changes nothing.
         let mut left = amount;
+        let mut plan = Vec::new();
         for (copy, n) in self.carried_ammo(id) {
-            if left == 0 {
-                break;
+            let spent = n.min(left);
+            if spent > 0 {
+                plan.push((copy, u16::try_from(spent)?));
             }
-            let counted = self.item_definition(self.instance(copy).context("ammo")?.kind);
-            let spent = if counted.is_some_and(|d| d.count_by_charges) {
-                n.min(left)
-            } else {
-                1
-            };
-            self.spend_carried(copy, u16::try_from(spent)?);
             left -= spent;
+        }
+        ensure!(left == 0, "the carried ammo does not cover the reload");
+        for (copy, spent) in plan {
+            self.spend_carried(copy, spent);
         }
         let m = &mut self.zombies[index];
         let mut ammo = m.live_robot_ammo();

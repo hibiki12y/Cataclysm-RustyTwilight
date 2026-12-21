@@ -983,3 +983,57 @@ fn a_turret_unloads_after_a_save_and_old_campaigns_have_no_rows() {
     assert_eq!(old.mobility.companion, Some(CompanionChoice::Deactivate));
     assert!(old.mission.world.robot_reload(Direction::East).is_none());
 }
+
+/// A military dispatch lists five slots of whole hack drones, the
+/// tallest reload panel. Each slot keeps its own `name n/max` row, and the
+/// carried line, the amount and the commit row with the cost still fit
+/// 56×21 in both languages. Reload takes the two missing drones.
+#[test]
+fn a_dispatch_reload_panel_fits_every_slot() {
+    let mut s = pen_with("dispatch-reload", Start::default(), |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_dispatch_military","pos_abs":[3,2,0],
+            "hp":5,"friendly":-1,"ammo":{"bot_c4_hack":10,"bot_flashbang_hack":10,
+            "bot_gasbomb_hack":10,"bot_grenade_hack":18,"bot_mininuke_hack":1}}]);
+        raw["player"]["inv"] = json!([{"typeid":"bot_grenade_hack"},
+            {"typeid":"bot_grenade_hack"},{"typeid":"bot_grenade_hack"}]);
+    });
+    s.replay("_6-]").unwrap();
+    assert_eq!(
+        s.mobility.companion,
+        Some(CompanionChoice::Reload { pick: Some((3, 0)) })
+    );
+    shows(
+        &s,
+        &[
+            ("inactive C-4 hack 10/10", "inactive C-4 hack 10/10"),
+            (
+                "inactive flashbang hack 10/10",
+                "inactive flashbang hack 10/10",
+            ),
+            (
+                "inactive tear gas hack 10/10",
+                "inactive tear gas hack 10/10",
+            ),
+            ("inactive grenade hack 18/20", "inactive grenade hack 18/20"),
+            ("inactive mininuke hack 1/1", "inactive mininuke hack 1/1"),
+            (
+                "휴대   inactive grenade hack ×3",
+                "Carried   inactive grenade hack ×3",
+            ),
+            ("장전량   2", "Loads   2"),
+            (
+                ". / Enter 장전   100 행동력",
+                ". / Enter reload   100 moves",
+            ),
+        ],
+    );
+    s.key('.').unwrap();
+    assert_eq!(s.commands(), "_6-].");
+    shows(
+        &s,
+        &[(
+            "장전: inactive grenade hack ×2",
+            "Reloaded: inactive grenade hack ×2",
+        )],
+    );
+}
