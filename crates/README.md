@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.205.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.206.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2648,7 +2648,61 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 
 [BN 원본 저장](../tests/rusty_twilight/offspring_test.cpp) 16개에서 처치 전후를 비교했습니다. 원본 폴더를 지운 뒤에도 [여덟 장면의 마지막 일격](scripts/native-save-smoke.py)을 재개합니다. BN에서 갈라진 작은 블롭은 종의 기본 체력 40보다 큰 체력 48과 속도 48을 가질 수 있습니다. [가져오기와 복원](crt-core/tests/bn_world/native_spawns.rs)에서 이 개체의 체력 상한은 48입니다. 새로 분열할 때 쓰는 난수는 별도라서 BN과 조각의 크기와 자리가 달라질 수 있습니다.
 
-v0.204.0까지의 저장은 기존 사망 규칙을 유지합니다. BN에서 이미 바닥에 놓인 시체는 일반 물품으로 가져옵니다. 뇌 블롭 사망 시 다른 블롭의 지배를 해제하는 동작, 연쇄 폭발, 균류의 포자 방출과 지형 변화, 담즙의 추가 실명과 방사선 효과는 남아 있습니다.
+v0.204.0까지의 저장은 기존 사망 규칙을 유지합니다. BN에서 이미 바닥에 놓인 시체는 일반 물품으로 가져옵니다. 뇌 블롭 사망 시 다른 블롭의 지배를 해제하는 동작, 균류의 포자 방출과 지형 변화, 담즙의 추가 실명과 방사선 효과는 남아 있습니다.
+
+## 죽는 몬스터가 폭발하거나 불을 낼 때
+
+v0.206.0부터 새 캠페인과 새로 가져온 BN 월드에서 일부 몬스터는 죽을 때 폭발하거나 불을 번지게 합니다. 멀리서 쏘거나 벽을 사이에 두세요. 불이 붙은 대상은 옆 정보 칸에 `불붙음`으로 나옵니다. 터미널 지도에서는 빨간 배경으로 표시하고, 색을 끈 화면에서는 오른쪽에 ▲를 붙입니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'dd' --save breach-v206.json
+cargo run --quiet --locked -- --load breach-v206.json --replay 'dw'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_fire/test.sav --seed 317 --replay 'd#'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_spark/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/burning_zombie/test.sav --seed 317 --replay '..' --save burning-v206.json
+cargo run --quiet --locked -- --load burning-v206.json --replay '...'
+```
+
+* 첫 방호복 로봇을 쓰러뜨리면 뒤에 있는 두 번째 로봇도 터집니다. 첫 폭발이 여섯 부위에 피해를 주고, 두 번째 폭발이 다시 여섯 부위에 피해를 줍니다. 옆에 있던 군인 좀비는 체력 62, 더 멀리 있던 좀비는 65가 남습니다. 처치 수는 둘이 아니라 하나입니다.
+* 두 번째 공격에 소형 전차가 파괴됩니다. 폭발이 옆 벽 한 칸을 뚫고 반대편 좀비의 체력을 25 줄입니다. 저장을 불러와 잔해가 있는 칸으로 간 다음 뚫린 곳으로 나가 보세요.
+* 휘발유 좀비는 이미 불타고 있어 폭발하면서 주변 칸에 불을 퍼뜨립니다. **#** 으로 현재 칸의 불을 확인합니다.
+* 다음 휘발유 좀비는 불이 붙지 않은 상태입니다. 죽을 때 불길에 휩싸이지만 폭발하지 않습니다. 시드가 다르면 불이 붙지 않고 끝날 수도 있습니다.
+* 마지막 좀비는 불에서 나온 뒤에도 계속 탑니다. 저장할 때 체력이 67이고, 3초 뒤 불이 꺼질 때 50입니다. 불에 타 죽은 몬스터는 처치 수에 넣지 않습니다.
+
+### 사망 시 폭발과 화재의 규칙
+
+[폭발](crt-core/src/world/death/bursts.rs)은 죽은 몬스터의 전리품과 잔해를 놓은 뒤에 일어납니다. 네 가지 사망 함수를 처리합니다.
+
+| 사망 함수 | 몬스터 | 결과 |
+| --- | --- | --- |
+| `EXPLODE` | `mon_hazmatbot` | 피해 30, 반경 3 |
+| `EXPLODE` | `mon_spawn_raptor_unstable` | 피해 10, 반경 2 |
+| `EXPLODE` | `mon_uafv_xm246e1` | 피해 50, 반경 3. 잔해와 남은 포탄도 남김 |
+| `FOCUSEDBEAM` | `mon_turret_searchlight` | 피해 20, 반경 2 |
+| `CONFLAGRATION` | `mon_gas_zombie` | 불타고 있으면 화재 83단계, 아니면 절반 확률로 1단계 |
+| `FIREBALL` | `mon_zombie_flamer` | 불타고 있으면 절반 확률로 화재 15단계를 남기고 시체는 사라짐. 아니면 시체만 남음 |
+
+폭압은 거리에 따라 줄어듭니다. 방호복 로봇은 1칸에서 30, 2칸과 3칸에서 15입니다. 전차는 각각 50과 25입니다. 생존자는 여섯 부위에 한 번씩 피해를 받습니다. 몸통과 머리는 50~100%, 팔다리는 75~125%입니다. 방어구가 폭압을 줄이며 단단한 벽은 바로 뒤를 가립니다.
+
+폭발에 휘말린 몬스터도 폭발하면 [대기열](crt-core/src/world/ranged/explosion.rs)에 들어갑니다. 진행 중인 폭발의 모든 피해를 먼저 처리하고, 죽은 순서대로 다음 폭발을 하나씩 처리합니다. 앞에서 죽은 몬스터는 다음 폭발의 대상이 아닙니다. 생존자가 폭발로 죽으면 연사의 남은 탄이나 무술의 추가 타격은 나가지 않습니다. 대기열에 있던 폭발은 계속됩니다.
+
+사망 시 폭발은 [길을 막은 벽과 가구를 부숩니다](crt-core/src/world/settlement.rs). 폭압이 BN `bash`의 `str_min` 이상이면 뚫립니다. 일반 벽 `t_wall`은 40이므로 전차가 바로 옆에 있을 때만 부서집니다. 뚫린 칸 너머의 대상은 같은 폭발에 노출됩니다. 투척 폭발물과 폭발탄은 아직 벽을 부수지 못합니다.
+
+[몬스터에게 붙은 불](crt-core/src/world/death/burning.rs)은 강도 2 이상의 불에서 옮고 자리를 떠나도 이어집니다. 붙는 순간과 그 뒤 매초 피해를 줍니다. 살로 된 몬스터는 5~10, 식물은 10~20입니다. 열 방어로 피해를 모두 막으면 다음 초에 꺼지고, 남은 시간은 50초까지 쌓입니다. 액체이거나 불에 강한 몬스터에게는 붙지 않습니다.
+
+폭발과 불에 죽은 몬스터는 누구의 처치로도 세지 않습니다. 의뢰 대상이 그렇게 죽어도 의뢰는 진행되고 [저장도 다시 열립니다](crt-core/src/world/community/field/tests.rs). v0.205.0까지 시작한 캠페인에서는 종전대로 필드에서 죽은 몬스터를 생존자의 처치로 셉니다.
+
+BN과 다르게 둔 점은 다음과 같습니다.
+
+* BN은 폭발 도중 죽은 몬스터의 폭발을 그 자리에서 먼저 처리합니다. CRT는 진행 중인 폭발이 끝난 뒤에 처리합니다.
+* BN은 약해지는 힘으로 같은 칸을 여러 번 때리고 난수를 더합니다. CRT는 폭발마다 한 번, `str_min`과 비교합니다.
+* BN의 `conflagration`은 아홉 칸에서 불을 퍼뜨려 겹치는 정도에 따라 총량이 달라집니다. CRT는 [BN 측정](../tests/rusty_twilight/detonation_test.cpp)에서 나온 83단계로 고정합니다. 막힌 곳에서는 그보다 적게 놓입니다.
+* BN의 `focused_beam`에는 조준한 방향으로 `fd_dazzling`을 놓는 코드가 있습니다. 측정에서는 조준값을 담은 `processor`가 먼저 떨어져 광선이 생기지 않았습니다. CRT는 광선을 만들지 않고 그 칸의 `processor`를 없앱니다.
+
+부서진 가구와 물품이 직접 적힌 지형은 잔해를 남깁니다. `t_wall`처럼 물품 그룹 `wall_bash_results`를 쓰는 벽은 아직 바닥만 남기고 잔해를 놓지 않습니다. 사망 시 폭발이 바닥 물품과 차량을 부수거나 생물을 날려 보내는 효과도 없습니다.
+
+[BN 원본 저장](../tests/rusty_twilight/detonation_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)는 폭발, 방어구, 연쇄 폭발, 탐조등, 사망 시 화재와 불타는 몬스터의 여섯 시나리오를 다룹니다. [폭발](crt-core/src/world/death/tests/bursts.rs), [벽 붕괴](crt-core/src/world/death/tests/breach.rs)와 [불](crt-core/src/world/death/tests/burning.rs)의 회귀 검사는 생존자가 폭발로 죽은 저장까지 다시 엽니다. v0.205.0까지의 저장은 폭발과 새 불 규칙 없이 기존 사망 규칙을 유지합니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3728,7 +3782,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.205.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.204.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.206.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.205.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

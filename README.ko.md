@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.205.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.206.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -2079,6 +2079,26 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 * 임시 아군 블롭의 두 조각은 우호 시간이 0.27초씩 남은 상태로 저장됩니다. 한 번 더 기다리면 둘 다 적으로 돌아섭니다.
 * 마지막 예제에서는 임신한 거대 바퀴벌레가 죽은 자리에 시체가 남고, 체력 10인 약충 세 마리가 나타납니다.
 
+## 죽는 몬스터가 폭발하거나 불을 낼 때
+
+v0.206.0부터 새 캠페인과 새로 가져온 BN 월드에서 일부 몬스터는 죽을 때 폭발하거나 불을 번지게 합니다. 멀리서 쏘거나 벽을 사이에 두세요. 불이 붙은 대상은 옆 정보 칸에 `불붙음`으로 나옵니다. 터미널 지도에서는 빨간 배경으로 표시하고, 색을 끈 화면에서는 오른쪽에 ▲를 붙입니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'dd' --save breach-v206.json
+cargo run --quiet --locked -- --load breach-v206.json --replay 'dw'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_fire/test.sav --seed 317 --replay 'd#'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_spark/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/burning_zombie/test.sav --seed 317 --replay '..' --save burning-v206.json
+cargo run --quiet --locked -- --load burning-v206.json --replay '...'
+```
+
+* 첫 방호복 로봇을 쓰러뜨리면 뒤에 있는 두 번째 로봇도 터집니다. 첫 폭발이 여섯 부위에 피해를 주고, 두 번째 폭발이 다시 여섯 부위에 피해를 줍니다. 옆에 있던 군인 좀비는 체력 62, 더 멀리 있던 좀비는 65가 남습니다. 처치 수는 둘이 아니라 하나입니다.
+* 두 번째 공격에 소형 전차가 파괴됩니다. 폭발이 옆 벽 한 칸을 뚫고 반대편 좀비의 체력을 25 줄입니다. 저장을 불러와 잔해가 있는 칸으로 간 다음 뚫린 곳으로 나가 보세요.
+* 휘발유 좀비는 이미 불타고 있어 폭발하면서 주변 칸에 불을 퍼뜨립니다. **#** 으로 현재 칸의 불을 확인합니다.
+* 다음 휘발유 좀비는 불이 붙지 않은 상태입니다. 죽을 때 불길에 휩싸이지만 폭발하지 않습니다. 시드가 다르면 불이 붙지 않고 끝날 수도 있습니다.
+* 마지막 좀비는 불에서 나온 뒤에도 계속 탑니다. 저장할 때 체력이 67이고, 3초 뒤 불이 꺼질 때 50입니다. 불에 타 죽은 몬스터는 처치 수에 넣지 않습니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -2935,7 +2955,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.205.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.206.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.
