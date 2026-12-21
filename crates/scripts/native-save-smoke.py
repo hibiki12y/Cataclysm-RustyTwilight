@@ -233,6 +233,15 @@ STAGES = {
         "adjacent",
         "adjacent_fired",
     ),
+    "robot_salvage": (
+        "emp_ready",
+        "emp_destroyed",
+        "loose",
+        "magazines",
+        "empty",
+        "sealed",
+        "tools",
+    ),
     "robot_pulses": (
         "grenade_emp_before",
         "emp_off",
@@ -395,6 +404,7 @@ def generate(binary, root, case):
         "robot_reload",
         "turret_fire",
         "robot_pulses",
+        "robot_salvage",
         "pet_orders",
         "pet_push",
         "pet_bag",
@@ -2848,21 +2858,26 @@ def carried(source):
     return counts
 
 
-def bn_ground(source, cells):
-    """Every BN floor item as (id, dx, dy, charges) around the survivor."""
+def floor_items(source, cells):
+    """Yield individual BN items with positions relative to the survivor."""
     x, y, z = source["player"]["abs_pos"]
-    ground = []
     for cell in cells:
         sx, sy, sz = cell["coordinates"]
+        if sz != z:
+            continue
         pile = cell.get("items", [])
         for i in range(0, len(pile), 3):
             dx, dy, items = pile[i : i + 3]
-            ground.extend(
-                (it["typeid"], sx * 12 + dx - x, sy * 12 + dy - y, it.get("charges"))
-                for it in items
-                if sz == z
-            )
-    return sorted(ground, key=str)
+            for it in items:
+                yield it, sx * 12 + dx - x, sy * 12 + dy - y
+
+
+def bn_ground(source, cells):
+    """Every BN floor item as (id, dx, dy, charges) around the survivor."""
+    return sorted(
+        ((it["typeid"], x, y, it.get("charges")) for it, x, y in floor_items(source, cells)),
+        key=str,
+    )
 
 
 def crt_ground(report):
@@ -3277,19 +3292,14 @@ def bn_robot_state(it):
 
 def bn_robot_items(source, cells):
     """Each loose BN robot item as (id, dx, dy, state) around the survivor."""
-    x, y, z = source["player"]["abs_pos"]
-    rows = []
-    for cell in cells:
-        sx, sy, sz = cell["coordinates"]
-        pile = cell.get("items", [])
-        for i in range(0, len(pile), 3):
-            dx, dy, items = pile[i : i + 3]
-            rows.extend(
-                (it["typeid"], sx * 12 + dx - x, sy * 12 + dy - y, bn_robot_state(it))
-                for it in items
-                if sz == z and it["typeid"].startswith("bot_")
-            )
-    return sorted(rows, key=str)
+    return sorted(
+        (
+            (it["typeid"], x, y, bn_robot_state(it))
+            for it, x, y in floor_items(source, cells)
+            if it["typeid"].startswith("bot_")
+        ),
+        key=str,
+    )
 
 
 def robot_items(report):
@@ -3528,6 +3538,87 @@ def native_turret(stage, report, source):
         ),
         f"{stage} survivor health",
     )
+
+
+def native_salvage(stage, report, source, cells):
+    """Compare physical wrecks, loose rounds, nested loads and unloaded tools."""
+    expected = []
+    for it, dx, dy in floor_items(source, cells):
+        name = it["typeid"]
+        damage = it.get("damaged", 0) if name.startswith("broken_") else None
+        ammo, rounds = None, it.get("charges")
+        if contents := it.get("contents", {}).get("items"):
+            (load,) = contents
+            ammo, rounds = load["typeid"], load["charges"]
+        expected.append((name, dx, dy, damage, ammo, rounds))
+    x, y = report["player"]
+    actual = [
+        (
+            it["id"],
+            it["position"][0] - x,
+            it["position"][1] - y,
+            it.get("wreck_damage"),
+            it.get("ammo"),
+            it.get("rounds"),
+        )
+        for it in report["item_instances"]
+        if it["position"] is not None
+    ]
+    check(
+        sorted(expected, key=str) == sorted(actual, key=str)
+        and report["inventory"] == carried(source)
+        and not any(
+            "robot" in it for it in report["item_instances"] if "wreck_damage" in it
+        ),
+        f"{stage} changed BN wreck damage, equipment or remaining ammunition",
+    )
+    if stage == "emp_ready":
+        (saved,) = source["active_monsters"]
+        (turret,) = report["monsters"]
+        check(
+            turret["hp"] == saved["hp"] == 15
+            and turret["robot_ammo"] == saved["ammo"] == {"9mmfmj": 17},
+            "wrong pre-blast turret",
+        )
+    else:
+        check(not report["monsters"], f"{stage} revived a destroyed robot")
+
+
+def continue_salvage(play, initial, say):
+    """Check the same physical item after pickup and an EMP split across a save."""
+    for stage, kind, damage in (
+        ("loose", "broken_turret_light", 583),
+        ("sealed", "broken_grenade_hack", 1750),
+        ("empty", "broken_secubot", 0),
+    ):
+        (floor,) = (it for it in initial[stage]["item_instances"] if it["id"] == kind)
+        result = play("picked", ["--load", stage], f",/{kind}..")
+        (carried_item,) = (it for it in result["item_instances"] if it["id"] == kind)
+        check(
+            floor["instance"] == carried_item["instance"]
+            and carried_item["position"] is None
+            and carried_item["wreck_damage"] == damage
+            and result == play("retained", ["--load", "picked"], ""),
+            f"{stage} changed physical wreck during pickup or reload",
+        )
+    start = ["--load", "emp_ready"]
+    armed = play("armed", start, ";2@7...")
+    after = play("after", ["--load", "armed"], ".")
+    (row,) = after["combat_report"]["attacks"][0]["damage"]
+    (wreck,) = (it for it in after["item_instances"] if "wreck_damage" in it)
+    check(
+        len(armed["active_explosives"]) == 1
+        and not after["active_explosives"]
+        and not after["monsters"]
+        and after["kills"] == 1
+        and crt_ground(after) == crt_ground(initial["emp_destroyed"])
+        and row["dealt"] == 15
+        and wreck["wreck_damage"] == min(4000, 2500 * (row["raw"] - 15) // 30)
+        and after == play("direct", start, ";2@7....")
+        and after == play("again", ["--load", "after"], ""),
+        "EMP lost rounds, changed wear, or counted excess damage as HP",
+    )
+    say("Verified wrecks and ammunition after deleting all BN inputs")
 
 
 def native_pulses(stage, report, source, cells):
@@ -5842,6 +5933,8 @@ def compare(case, args, folder, say):
                 native_turret(stage, report, source_save)
             elif case == "robot_pulses":
                 native_pulses(stage, report, source_save, cells)
+            elif case == "robot_salvage":
+                native_salvage(stage, report, source_save, cells)
             elif case == "mount_fear":
                 native_mount_fear(stage, report, source_save)
             elif case == "pet_horse":
@@ -5968,6 +6061,8 @@ def compare(case, args, folder, say):
         continue_turret(play, initial, say)
     if case == "robot_pulses":
         continue_pulses(play, initial, folder, say)
+    if case == "robot_salvage":
+        continue_salvage(play, initial, say)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":

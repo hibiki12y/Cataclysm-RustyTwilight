@@ -817,6 +817,15 @@ def examples(minor):
             ".",
             "..",
         )
+    if minor == 203:
+        # This live fuse originally left an ordinary corpse. Loading
+        # a pre-salvage checkpoint must retain that outcome.
+        yield (
+            "old_robot_corpse",
+            ["--import-bn-world", "demo/pulse_emp/test.sav"],
+            ";2@7...",
+            ".",
+        )
     if minor == 202:
         # Before pulse tools were active the throw dropped an inert grenade.
         yield (
@@ -927,6 +936,22 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case == "old_robot_corpse":
+        fresh = folder / "salvage.json"
+        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        floor = {
+            it["id"]: it
+            for it in updated["item_instances"]
+            if it["position"] is not None
+        }
+        if (
+            updated["kills"] != 1
+            or updated["tactics"]["corpses"]
+            or floor["broken_turret_light"]["wreck_damage"] != 2583
+            or floor["9mmfmj"]["rounds"] != 17
+        ):
+            raise RuntimeError("new EMP did not leave the damaged wreck and 17 rounds")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case in ("old_emp", "old_truce"):
         fresh = folder / "pulse.json"
         updated = replay(new, [*options, "--seed", "42"], first, fresh)
@@ -968,6 +993,14 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "old_robot_corpse":
+        (body,) = expected["tactics"]["corpses"]
+        if (
+            body["monster"] != "mon_turret_light"
+            or expected["kills"] != 1
+            or any(it["position"] is not None for it in expected["item_instances"])
+        ):
+            raise RuntimeError("old EMP lost its original corpse rule")
     if case == "old_truce" and (opening["monsters"] or expected["monsters"]):
         raise RuntimeError("the older import unexpectedly kept the temporary ally")
     if case == "old_emp":
