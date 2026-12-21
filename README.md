@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.203.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.204.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -2053,6 +2053,22 @@ cargo run --quiet --locked -- --load ally-v203.json --replay '.'
 
 The first command shows the EMP bomb's ten-square pulse and seven-square pressure wave under `pulse`. The next two commands save with 0.19 seconds left on the grenade, then show a light turret with 2,001 damage and 17 rounds of 9 mm ammunition on the ground. The scrambler example leaves 18.17 seconds of protection. The last two commands save one second before the imported truce ends, then show the turret aiming at you.
 
+## Robot wrecks and hazards after a kill
+
+In a new campaign or a BN world first imported with v0.204.0 or later, press **,** to inspect a destroyed robot's wreck and remaining ammunition. The list shows the wear on the wreck and the rounds in each magazine. You cannot deploy a wreck. To reuse a robot, switch off a friendly unit or recover one that an EMP shuts down.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 317 --replay 'd' --save wreck-v204.json
+cargo run --quiet --locked -- --load wreck-v204.json --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
+cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay ';2@7....'
+```
+
+The first command destroys a security robot one square east and saves the game. The second walks onto that square with automatic pickup enabled. In `item_instances`, look for a `wreck_damage` of 125 and three magazines with 30, 30 and 1 `rounds`. The wreck alone weighs 100 kg. Check your carrying limit if you use manual pickup.
+
+The third example kills an acidic zombie and steps onto its corpse, exposing both feet to acid. The smoker in the fourth example leaves no corpse. The smoke reaches you even if you stay where you attacked. Both examples use **#** to inspect the hazard on your square. The last EMP example leaves a wreck with 3,166 damage and 17 rounds. Use seed 2 in the same scene to recover a reusable turret.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2924,7 +2940,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.203.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.204.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

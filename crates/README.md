@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.203.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.204.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2578,6 +2578,43 @@ BN의 양수 `friendly`는 남은 초로, 음수는 지속적인 우호 관계�
 
 BN에서는 공격 드론이 한 턴에 우호 시간을 여러 번 소모하기도 합니다. CRT는 이동 속도나 명령 수와 관계없이 1초에 100행동점씩 줄이고, 다른 층에서도 시간이 흐릅니다. 새 교란은 5~50초 동안 지속되며 기존 우호 시간을 줄이지 않습니다. 정식 계약이나 반려 관계도 그대로 유지합니다. [검사](crt-core/tests/bn_world/mounts/companions/pulses.rs)는 투척과 만료 직전의 재개, 두 층 사이의 이동, 권한과 난수 상태를 확인합니다.
 
+## 로봇 잔해와 사망 지점의 위험
+
+v0.204.0부터 새 캠페인과 새로 가져온 BN 월드에서는 파괴한 로봇의 잔해와 남은 탄약을 회수할 수 있습니다. **,** 로 주변 물건을 열어 잔해의 손상도와 탄창별 잔탄을 확인하세요. 잔해는 다시 배치할 수 없습니다. 로봇을 재사용하려면 우호 로봇을 끄거나 EMP로 정지시켜야 합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/wreck_magazines/test.sav --seed 317 --replay 'd' --save wreck-v204.json
+cargo run --quiet --locked -- --load wreck-v204.json --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/acid_remains/test.sav --seed 317 --replay 'dd#'
+cargo run --quiet --locked -- --import-bn-world demo/smoke_burst/test.sav --seed 317 --replay 'd#'
+cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 317 --replay ';2@7....'
+```
+
+첫 명령으로 동쪽의 보안 로봇을 쓰러뜨리면 손상도 125인 잔해와 탄창 세 개가 남습니다. 두 번째 명령은 같은 칸으로 걸어가 자동으로 줍습니다. `item_instances`에서 잔해의 `wreck_damage`와 세 탄창의 `rounds`가 각각 30, 30, 1로 유지되는지 보세요. 잔해만 100 kg이므로 수동 습득에서는 운반 한도에 주의하세요.
+
+세 번째 예제에서는 산성 좀비를 처치한 뒤 시체가 있는 칸으로 들어가 양발이 산에 노출됩니다. 네 번째 예제의 연기 좀비는 시체를 남기지 않습니다. 공격한 자리까지 연기가 번집니다. 두 예제 모두 **#** 으로 현재 칸의 위험을 확인합니다. 마지막 예제의 EMP는 터렛을 파괴해 손상도 3,166의 잔해와 17발을 남깁니다. 같은 장면에서 시드 2를 쓰면 터렛이 꺼져 재사용할 수 있습니다.
+
+### 사망 처리와 원본 대조
+
+[사망 처리](crt-core/src/world/death.rs)는 방어구를 통과한 피해량과 실제로 잃은 HP를 분리합니다. 처치 기록과 피해 표시에는 남아 있던 HP까지만 계산합니다. [잔해](crt-core/src/world/death/salvage.rs)의 손상도는 초과 피해에 2,500을 곱해 원래 최대 HP로 나눈 몫입니다. 잔해별 최대 손상도를 넘지 않습니다. 최대 HP가 30인 경량 터렛에 초과 피해 7을 주면 583입니다. 공격 전 HP가 1이어도 계산 기준은 30입니다.
+
+기본 JSON과 JSONC의 상속을 푼 뒤 `BROKEN` 또는 `BROKEN_AMMO`가 있는 45종에 대응하는 잔해가 있습니다. `DROPS_AMMO`가 있고 `INTERIOR_AMMO`가 없을 때만 남은 탄약을 회수합니다. 사격 규칙과 맞는 분리형 탄창이 있으면 용량별로 나누고, 나머지는 낱탄 또는 개별 도구로 놓습니다. [배치](crt-core/src/world/items/overflow.rs)는 칸의 적재 한도와 넘친 물건의 이동 경로를 확인합니다. 장비와 탄약을 놓는 도중 내부 오류가 나면 같은 처치로 놓은 물건과 발급한 물품 번호까지 되돌립니다.
+
+[사망 규칙](crt-core/src/catalog/lifecycle/death.rs)에서 `NORMAL`과 필드가 함께 있으면 목록의 순서와 관계없이 시체도 생깁니다. `NO_CORPSE`는 시체를 남기지 않습니다. `ACID`는 사망 칸에 강도 3의 산을 놓습니다. [구름](crt-core/src/world/death/clouds.rs)은 사망 시점과 개체 번호로 전용 난수를 만들어 통과 가능한 가까운 칸부터 퍼집니다. 벽, 닫힌 가구와 차량 장애물, 두 장벽이 만나는 대각선 틈을 통과하지 않습니다. 한 칸의 강도는 3까지입니다. 도달할 공간이 부족하면 남은 양은 버립니다.
+
+| 사망 규칙 | 새로 더할 강도의 합 | 가장 긴 확산 경로 |
+| --- | ---: | ---: |
+| `GAS`, `SMOKEBURST` | 150~175 | 8칸 |
+| `FUNGALBURST` | 60~100 | 8칸 |
+| `BOOMER` | 14~16 | 3칸 |
+| `BOOMER_GLOW` | 28~32 | 4칸 |
+
+대각선 한 걸음은 1.4칸입니다. BN에서 이미 생성된 필드는 각 칸의 위치, 강도와 나이를 보존합니다. CRT에서 새로 생기는 구름은 전투와 기상 난수를 소비하지 않도록 독립적으로 계산하므로 외곽의 모양과 총량이 달라질 수 있습니다. 이후에는 기존 대기 시뮬레이션이 노출, 확산과 소멸을 맡습니다.
+
+[BN 원본 저장](../tests/rusty_twilight/salvage_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)에서 `robot_salvage` 7단계와 `death_fields` 10단계를 확인했습니다. BN의 EMP는 손상도 4,000, 예제의 EMP는 3,166을 남겼습니다. 양쪽 모두 17발을 회수했습니다. 동일한 초과 피해를 직접 주면 잔해 손상도도 일치합니다. v0.203.0까지의 저장은 원래 시체 규칙을 유지합니다.
+
+특수 개체 분열과 연쇄 폭발, 균류의 포자 방출과 지형 변화, 담즙의 추가 실명과 방사선 효과는 이 단계에 포함되지 않습니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3656,7 +3693,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.203.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.202.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.204.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.203.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
