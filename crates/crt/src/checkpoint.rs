@@ -221,6 +221,7 @@ enum Revision {
     NativeRobotItems,
     MonsterGuns,
     RobotPulses,
+    DeathEffects,
 }
 
 impl Revision {
@@ -420,6 +421,7 @@ impl Revision {
             "0.201.0" => Self::NativeRobotItems,
             "0.202.0" => Self::MonsterGuns,
             "0.203.0" => Self::RobotPulses,
+            "0.204.0" => Self::DeathEffects,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -978,6 +980,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeRobotItems => Revision::NativeRobotItems,
             CampaignRules::MonsterGuns => Revision::MonsterGuns,
             CampaignRules::RobotPulses => Revision::RobotPulses,
+            CampaignRules::DeathEffects => Revision::DeathEffects,
         };
         ensure!(
             introduced <= revision,

@@ -42,11 +42,14 @@ fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'stati
     let (data, maps) = populated_catalog();
     // Older BN worlds predate the corresponding equipment markers.
     let old_world =
-        save.has_world() && start.campaign_rules < crate::mission::CampaignRules::RobotPulses;
+        save.has_world() && start.campaign_rules < crate::mission::CampaignRules::DeathEffects;
     let save = if old_world {
         let mut source = serde_json::to_value(save).unwrap();
         let fields = source.as_object_mut().unwrap();
-        fields.remove("robot_pulses").unwrap();
+        fields.remove("death_effects").unwrap();
+        if start.campaign_rules < crate::mission::CampaignRules::RobotPulses {
+            fields.remove("robot_pulses").unwrap();
+        }
         if start.campaign_rules < crate::mission::CampaignRules::MonsterGuns {
             fields.remove("monster_guns").unwrap();
         }

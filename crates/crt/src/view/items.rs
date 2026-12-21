@@ -16,6 +16,9 @@ impl View {
     /// Label a caged cat only on the carrier that currently holds it.
     pub(super) fn item_quantity(&self, game: &Mission, it: ItemInstance) -> String {
         let world = &game.world;
+        if let Some(damage) = world.wreck_damage(it.id) {
+            return format!("{} {damage}", self.language.text("손상", "wear"));
+        }
         if world.caged_cat(it.id).is_some() {
             return self.language.text("고양이 1마리", "1 cat").into();
         }

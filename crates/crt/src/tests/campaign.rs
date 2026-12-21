@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::DeathEffects {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("death_effects")
+            .unwrap();
+    }
     if rules < CampaignRules::RobotPulses {
         source
             .as_object_mut()
@@ -193,12 +200,12 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
     })
 }
 
-/// Match native robot controls, deployment, firearm and pulse revisions in both
+/// Match native robot controls, deployment, firearm, pulse and death revisions in both
 /// directions. Each matching pair is the accepted control for the same map.
 #[test]
 fn robot_item_rules_must_match_the_import() {
     use crate::mission::CampaignRules::{
-        MonsterGuns, NativeRobotControls, NativeRobotItems, RobotPulses,
+        DeathEffects, MonsterGuns, NativeRobotControls, NativeRobotItems, RobotPulses,
     };
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!("crt-robot-rules-{}", std::process::id()));
@@ -215,7 +222,11 @@ fn robot_item_rules_must_match_the_import() {
     assert!(load().includes_native_robot_items());
     assert!(load().includes_monster_guns());
     assert!(load().includes_robot_pulses());
+    assert!(load().includes_death_effects());
     for (save_rules, rules) in [
+        (DeathEffects, DeathEffects),
+        (DeathEffects, RobotPulses),
+        (RobotPulses, DeathEffects),
         (RobotPulses, RobotPulses),
         (MonsterGuns, RobotPulses),
         (RobotPulses, MonsterGuns),

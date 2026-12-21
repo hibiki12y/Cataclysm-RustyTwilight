@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_death_effects()
+                            == (self.campaign_rules >= CampaignRules::DeathEffects)
                         && save.includes_robot_pulses()
                             == (self.campaign_rules >= CampaignRules::RobotPulses)
                         && save.includes_monster_guns()
@@ -674,6 +676,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_lifecycle(seed)?;
+                if self.campaign_rules >= CampaignRules::DeathEffects {
+                    game.world.enable_death_effects()?;
+                }
                 if self.campaign_rules >= CampaignRules::FungalInfection {
                     game.world.enable_fungal_monsters()?;
                 }
