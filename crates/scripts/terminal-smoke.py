@@ -776,6 +776,37 @@ def death_effects(press, tr, save, before, *, name):
         press("#")
 
 
+def death_spawns(press, tr, save, before, *, name):
+    """Inspect both siblings before resuming a second split or an expiry."""
+    speed, hp, count = {
+        "split_worm": (80, 20, 2),
+        "split_blob": (58, 58, 2),
+        "split_truce": (38, 38, 2),
+        "roach_nest": (50, 10, 3),
+    }[name]
+    press("d")
+    label = tr(f"속도 {speed}", f"Speed {speed}")
+    press("@", label, f"{hp} HP", f"1/{count}")
+    press("j", label, f"2/{count}")
+    save()
+    press("@")
+    if name == "split_truce":
+        for _ in range(7):
+            press(".")
+        ally = tr("임시 우호", "Temporary ally")
+        press(".", ally, "0.27s")
+        save()
+        if ally in press("."):
+            raise RuntimeError("offspring kept an expired truce")
+        return
+    press("d")
+    if name == "split_blob":
+        save()
+        press("d")
+        press("@", "1/3", "24 HP", "58 HP")
+        press("@")
+
+
 def robot_pulses(press, tr, save, before, *, name):
     """Read the countdown on the real map, then verify the replacement warning."""
     ally = tr("임시 우호", "Temporary ally")
@@ -2174,6 +2205,14 @@ def check(binary, data, directory, jobs):
     demo["death_effects"](rides)
     for name in ("wreck_magazines", "acid_remains", "smoke_burst"):
         add(take(rides, name), "317", "dd", partial(death_effects, name=name))
+    demo["death_spawns"](rides)
+    for name, keys in [
+        ("split_worm", "dd"),
+        ("split_blob", "ddd"),
+        ("split_truce", "d........."),
+        ("roach_nest", "dd"),
+    ]:
+        add(take(rides, name), "317", keys, partial(death_spawns, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
         keys = ".." if name == "pulse_expiry" else ";2@7...."

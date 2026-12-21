@@ -26,6 +26,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_spawns", "[.][crt_native_de
     set_time(calendar::turn_zero + 12_hours);
     disable_mapgen = false;
     auto& who = get_avatar();
+    // A cut can finish even the armored parent when CRT resumes this save.
+    REQUIRE_FALSE(who.wield(item::spawn("katana")));
     auto& here = get_map();
     const auto at = who.bub_pos() + point_east;
     struct sample {

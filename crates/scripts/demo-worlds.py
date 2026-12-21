@@ -2503,6 +2503,36 @@ def death_effects(dest):
         submap(world, terrain=[["t_grass", 144]])
 
 
+def death_spawns(dest):
+    """A single cut reveals a brood, a second generation or a shared truce."""
+    for name, kind in (
+        ("split_worm", "mon_worm"),
+        ("split_blob", "mon_blob_large"),
+        ("split_truce", "mon_blob"),
+        ("roach_nest", "mon_pregnant_giant_cockroach"),
+    ):
+        world = dest / name
+        parent = dict(
+            typeid=kind,
+            hp=1,
+            pos_abs=(2406, 2405, 0),
+            friendly=9 if name == "split_truce" else 0,
+            effects={"stunned": effect("stunned", 60)},
+            no_extra_death_drops=True,
+        )
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            [parent],
+            turn=43200,
+            worn=[item("backpack")],
+            weapon=item("katana"),
+            skills={"melee": 7, "cutting": 7},
+            stamina=10000,
+        )
+        submap(world, terrain=[["t_grass", 144]])
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2692,6 +2722,7 @@ def main():
         turrets(dest)
         pulses(dest)
         death_effects(dest)
+        death_spawns(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)

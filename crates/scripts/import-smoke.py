@@ -186,6 +186,10 @@ CASES = {
     "wreck_magazines": ("d", "d", ["--seed", "317"]),
     "acid_remains": ("d", "d", ["--seed", "317"]),
     "smoke_burst": ("d", "d", ["--seed", "317"]),
+    "split_worm": ("d", "d", ["--seed", "317"]),
+    "split_blob": ("dd", "d", ["--seed", "317"]),
+    "split_truce": ("d........", ".", ["--seed", "317"]),
+    "roach_nest": ("d", "d", ["--seed", "317"]),
     "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
     "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
@@ -817,6 +821,81 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_offspring(name, initial, continued):
+    """Identify a surviving sibling by origin even if it moves during the hit."""
+
+    def family(report):
+        actors = report["monsters"]
+        rows = {
+            tuple(m["combat_status"]["origin"]): (m["id"], m["hp"], m["base_speed"])
+            for m in actors
+        }
+        if len(rows) != len(actors) or not all(m["offspring"] for m in actors):
+            raise RuntimeError(f"{name} lost a new spawn id")
+        return rows
+
+    first, last = family(initial), family(continued)
+    if initial["kills"] != 1 or continued["kills"] != (
+        1 if name == "split_truce" else 2
+    ):
+        raise RuntimeError(f"{name} counted a birth as a kill")
+    if name == "split_truce":
+        if not (
+            len(first) == 2
+            and first == last
+            and all(
+                m["attitude"] == "friend" and m["temporary_friendship_moves"] == 27
+                for m in initial["monsters"]
+            )
+            and all(
+                m["attitude"] == "attack" and "temporary_friendship_moves" not in m
+                for m in continued["monsters"]
+            )
+        ):
+            raise RuntimeError("the siblings disagreed on their inherited deadline")
+        return
+    if name == "split_blob":
+
+        def scraps(report):
+            return {
+                i["instance"]
+                for i in report["item_instances"]
+                if i["id"] == "slime_scrap" and i["position"] == [54, 53]
+            }
+
+        if not (
+            sorted(first.values()) == [("mon_blob", 24, 58), ("mon_blob", 58, 58)]
+            and sorted(last.values())
+            == [
+                ("mon_blob", 58, 58),
+                ("mon_blob_small", 24, 24),
+                ("mon_blob_small", 24, 24),
+            ]
+            and len(first.items() & last.items()) == 1
+            and not continued["tactics"]["corpses"]
+            and len(scraps(initial)) == 1
+            and len(scraps(continued)) == 2
+            and scraps(initial) < scraps(continued)
+        ):
+            raise RuntimeError("second split changed a sibling, mass or slime scrap")
+        return
+    roach = name == "roach_nest"
+    child = ("mon_giant_cockroach_nymph", 10, 50) if roach else ("mon_halfworm", 20, 80)
+
+    def bodies(report):
+        return sorted(c["monster"] for c in report["tactics"]["corpses"])
+
+    parent = ["mon_pregnant_giant_cockroach"] if roach else []
+    if not (
+        list(first.values()) == [child] * (3 if roach else 2)
+        and len(last) == len(first) - 1
+        and last.items() < first.items()
+        and bodies(initial) == parent
+        and bodies(continued) == sorted([*parent, child[0]])
+    ):
+        raise RuntimeError(f"{name} changed a body or replaced a sibling")
 
 
 def check_death(name, initial, continued):
@@ -2887,6 +2966,8 @@ def check_world(binary, data, directory, source, log=print):
         check_turret(name, initial, continued)
     if name in {"wreck_magazines", "acid_remains", "smoke_burst"}:
         check_death(name, initial, continued)
+    if name in {"split_worm", "split_blob", "split_truce", "roach_nest"}:
+        check_offspring(name, initial, continued)
     if name in {"pulse_emp", "pulse_scramble", "pulse_expiry"}:
         check_pulse(name, initial, continued)
     if name == "bot_reload":

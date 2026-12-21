@@ -817,6 +817,10 @@ def examples(minor):
             ".",
             "..",
         )
+    if minor == 204:
+        # Reload just before the killing blow. A v0.204 campaign left a
+        # worm corpse even after conversion to a newer checkpoint format.
+        yield "old_worm", ["--import-bn-world", "demo/split_worm/test.sav"], "", "d"
     if minor == 203:
         # This live fuse originally left an ordinary corpse. Loading
         # a pre-salvage checkpoint must retain that outcome.
@@ -936,6 +940,16 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case == "old_worm":
+        fresh = folder / "split.json"
+        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        if (
+            updated["kills"] != 1
+            or updated["tactics"]["corpses"]
+            or [m["id"] for m in updated["monsters"]] != ["mon_halfworm"] * 2
+        ):
+            raise RuntimeError("new campaign did not split the worm")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_robot_corpse":
         fresh = folder / "salvage.json"
         updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
@@ -993,6 +1007,14 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "old_worm":
+        (body,) = expected["tactics"]["corpses"]
+        if (
+            body["monster"] != "mon_worm"
+            or expected["kills"] != 1
+            or expected["monsters"]
+        ):
+            raise RuntimeError("old worm death lost its original corpse")
     if case == "old_robot_corpse":
         (body,) = expected["tactics"]["corpses"]
         if (
