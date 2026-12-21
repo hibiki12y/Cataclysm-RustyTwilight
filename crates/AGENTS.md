@@ -835,6 +835,10 @@
   deviations. Read a new data field with BN's own reader (furniture
   `max_volume` sums terms), and refuse a bad value where the rule is
   enabled, not while the catalog loads for every older rule.
+- An expected value that a test computes with the ported formula, or a
+  smoke comparison where both sides are empty, proves nothing about BN.
+  Pin the number from a BN capture, and give each compared stage a
+  non-empty value on the BN side.
 - Build `target/release/crt` with `--features bn-sqlite,lua,graphics`
   after `cargo test --release`, which rebuilds the binary without them
   and makes the import, native-save and SDL checks fail. Do not link a
