@@ -1766,9 +1766,11 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_card", "[.][crt_native_robo
         pet_choice(mech, {"x", "2"});
         REQUIRE(mech.get_battery_item() == &cell);
         capture("installed");
+        // Capture before the next turn, whose move credit would hide the
+        // boarding cost of mount_creature.
         who.mount_creature(mech);
         REQUIRE(who.is_mounted());
-        who.process_turn();
+        REQUIRE(who.get_moves() == 0);
         capture("pilot");
     }
     SECTION("industrial bot") {
@@ -1855,6 +1857,8 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pay_bot", "[.][crt_native_pay_bot
         run_turns(*bot, 150);
         REQUIRE(bot->friendly == -1);
         REQUIRE(bot->has_effect(pet));
+        REQUIRE(bot->has_effect(paid));
+        REQUIRE(bot->get_effect_dur(paid) == 0_turns);
         capture("last_turn");
         run_turns(*bot, 1);
         REQUIRE(bot->friendly == 0);
@@ -1871,6 +1875,9 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pay_bot", "[.][crt_native_pay_bot
         capture("bag_paid");
         run_turns(*bot, 60);
         REQUIRE(bot->friendly == -1);
+        REQUIRE(bot->has_effect(pet));
+        REQUIRE(bot->has_effect(paid));
+        REQUIRE(bot->get_effect_dur(paid) == 0_turns);
         capture("bag_last");
         const auto at = bot->bub_pos();
         run_turns(*bot, 1);

@@ -2835,14 +2835,24 @@ def bn_cash(source):
     ]
 
 
+NUMPAD = {(-1, 1): "1", (0, 1): "2", (1, 1): "3", (-1, 0): "4"}
+NUMPAD |= {(1, 0): "6", (-1, -1): "7", (0, -1): "8", (1, -1): "9"}
+
+
 def neighbor_key(report, actor):
     """The numpad key that selects the robot from the survivor's square."""
     x, y = report["player"]
     dx, dy = actor["position"][0] - x, actor["position"][1] - y
-    keys = {(-1, 1): "1", (0, 1): "2", (1, 1): "3", (-1, 0): "4"}
-    keys |= {(1, 0): "6", (-1, -1): "7", (0, -1): "8", (1, -1): "9"}
-    check((dx, dy) in keys, f"robot not adjacent: {dx},{dy}")
-    return keys[(dx, dy)]
+    check((dx, dy) in NUMPAD, f"robot not adjacent: {dx},{dy}")
+    return NUMPAD[(dx, dy)]
+
+
+def bn_neighbor_key(source):
+    """The numpad key for BN's robot, or None when it is not adjacent."""
+    robot = bn_robot(source)
+    x, y, z = source["player"]["abs_pos"]
+    rx, ry, rz = robot["pos_abs"]
+    return NUMPAD.get((rx - x, ry - y)) if rz == z else None
 
 
 def native_robot_card(stage, report, source):
@@ -2886,7 +2896,12 @@ def native_robot_card(stage, report, source):
         )
     else:
         check(not piloting, f"{stage} pilot without a frame")
-    return {"moves": source["player"]["moves"], "state": robot_allegiance(report)}
+    # A pilot acts at the frame's speed, which BN saves with the monster.
+    return {
+        "moves": source["player"]["moves"],
+        "speed": robot["speed"] if piloting else 100,
+        "state": robot_allegiance(report),
+    }
 
 
 def continue_robot_card(play, initial, expected):
@@ -2901,12 +2916,14 @@ def continue_robot_card(play, initial, expected):
         target = initial[end]
         spent = after["elapsed_moves"] - initial[begin]["elapsed_moves"]
         # The BN test refills the survivor's moves between its steps, so
-        # only the swipe's own 100 moves compare. The pilot gets a new
-        # turn before BN saves it, which hides the boarding cost.
-        bn_spent = expected[begin]["moves"] - expected[end]["moves"]
+        # only the swipe's and the boarding's own 100 moves compare. CRT
+        # counts world time, where a 150-speed pilot's 100 moves take 67.
+        bn_spent = max(expected[begin]["moves"] - expected[end]["moves"], 0)
+        speed = expected[end]["speed"]
         check(
             robot_allegiance(after) == robot_allegiance(target)
-            and (end == "pilot" or spent == max(bn_spent, 0))
+            and spent == (bn_spent * 100 + speed - 1) // speed
+            and (end not in ("swiped", "pilot", "bot_swiped") or bn_spent == 100)
             and all(
                 after["inventory"].get(card, 0) == target["inventory"].get(card, 0)
                 for card in ("id_military", "id_industrial")
@@ -2961,9 +2978,27 @@ def native_pay_bot(stage, report, source, cells):
         ground_ids(crt_ground(report)) == ground_ids(bn_ground(source, cells)),
         f"{stage} floor items",
     )
+    # compare() selects BN's robot wherever it stands next to the survivor.
+    # The bot has not moved yet before the first turns run.
     preview = report["mobility"].get("bot_payment")
-    east = [report["player"][0] + 1, report["player"][1]] == actor["position"]
-    check(east == (preview is not None), f"{stage} payment preview offered")
+    adjacent = bn_neighbor_key(source) is not None
+    check(
+        adjacent == (preview is not None)
+        and (adjacent or stage not in ("neutral", "paid", "bag_paid")),
+        f"{stage} payment preview offered",
+    )
+    # BN keeps a `paid` effect at 0 for one turn. That friendly save has
+    # no paid time left, so bn_allegiance reports it like a missing effect.
+    paid = bn_effect(robot, "paid")
+    seconds = paid and paid["duration"]
+    check(
+        seconds is None
+        if stage == "neutral" or stage.endswith("expired")
+        else seconds == 0
+        if stage in ("last_turn", "bag_last")
+        else seconds > 0,
+        f"{stage} BN paid effect {seconds}",
+    )
     if preview:
         cents = sum(bn_cash(source))
         check(
@@ -2973,6 +3008,7 @@ def native_pay_bot(stage, report, source, cells):
             and preview["paid_seconds"] == actor["robot"]["paid_seconds"],
             f"{stage} payment preview",
         )
+    return {"paid_seconds": seconds, "preview": preview is not None}
 
 
 def checkpoint_bot(folder, slot):
@@ -2988,7 +3024,7 @@ def checkpoint_bot(folder, slot):
     return record, live
 
 
-def continue_pay_bot(play, initial, folder):
+def continue_pay_bot(play, initial, expected, folder):
     def state(report):
         actor = robot_actor(report)
         bag = actor.get("bag")
@@ -3035,6 +3071,17 @@ def continue_pay_bot(play, initial, folder):
             and dropped(after) == dropped(target),
             f"{begin} {keys!r} did not match {end}",
         )
+        if end in ("last_turn", "bag_last"):
+            # The paid time ends on this very move, yet the bot stays
+            # friendly until its next turn, as with BN's 0-second effect.
+            record, live = checkpoint_bot(folder, "action")
+            allegiance = live.get("timers", {}).get("allegiance")
+            until = (
+                allegiance["paid_until"]
+                if allegiance
+                else 100 * record["paid_duration"]
+            )
+            check(until == after["elapsed_moves"], f"{begin} paid time left {until}")
         if end == "bag_expired":
             # The lapse empties the bag and clears has_bag, but the bag
             # itself stays attached to the bot, as in BN.
@@ -3061,9 +3108,16 @@ def continue_pay_bot(play, initial, folder):
         check(
             record.get("paid_bot")
             == ({"cooldown": 1, "enabled": True} if lapsed else None)
-            and bool(record["items"]) == stage.startswith("bag_"),
-            f"{stage} imported PAID_BOT clock or bag",
+            and bool(record["items"]) == stage.startswith("bag_")
+            # CRT skips every 0-second monster effect on import. BN removes
+            # such a `paid` row before the bot's next PAID_BOT check, so
+            # both engines end the friendship on that turn.
+            and record.get("paid_duration")
+            == (expected[stage]["paid_seconds"] or None),
+            f"{stage} imported PAID_BOT clock, bag or paid time",
         )
+    checked = [stage for stage in initial if expected[stage]["preview"]]
+    print(f"Verified the payment preview at {', '.join(checked)}", flush=True)
 
 
 def robot_off_cost(source):
@@ -5119,8 +5173,10 @@ def compare(case, args, folder):
             if case == "pet_play":
                 keys = "_6y"
             if case in ROBOT_CASES:
-                # Select the east square so the report holds BN's previews.
-                keys = "_6"
+                # Select the robot's square so the report holds BN's previews.
+                # Only the grocery bot moves between the stages.
+                key = bn_neighbor_key(source_save) if case == "pay_bot" else "6"
+                keys = "_" + (key or "")
             report = play(stage, start, keys)
             check(
                 before == hashes(source) and closed == hashes(copied),
@@ -5160,7 +5216,7 @@ def compare(case, args, folder):
             elif case == "robot_card":
                 expected[stage] = native_robot_card(stage, report, source_save)
             elif case == "pay_bot":
-                native_pay_bot(stage, report, source_save, cells)
+                expected[stage] = native_pay_bot(stage, report, source_save, cells)
             elif case == "robot_off":
                 expected[stage] = native_robot_off(stage, report, source_save, cells)
             elif case == "mount_fear":
@@ -5278,7 +5334,7 @@ def compare(case, args, folder):
     if case == "robot_card":
         continue_robot_card(play, initial, expected)
     if case == "pay_bot":
-        continue_pay_bot(play, initial, folder)
+        continue_pay_bot(play, initial, expected, folder)
     if case == "robot_off":
         continue_robot_off(play, initial, expected)
     if case == "mount_fear":

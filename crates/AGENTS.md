@@ -814,3 +814,10 @@
   each action, or planning logs an error that fails the test. A native
   case imported with `_6` keeps the mobility menu open in its checkpoint:
   continue with `-.`, not `_6-.`, and close it with `_` before waiting.
+- In a native case, capture a stage before anything that refunds the
+  cost you compare. `process_turn` gives the survivor its next moves and
+  hid the 100 moves of `mount_creature`. CRT counts world time, so scale
+  BN moves by the actor's speed: a 150-speed pilot spends 67. Select a
+  wandering monster on its own square, never on a fixed one, and fail a
+  stage that must have the preview instead of skipping it. Assert a
+  0-second BN effect as present; do not fold it into a missing one.
