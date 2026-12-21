@@ -727,6 +727,48 @@ fn a_friendly_turret_deactivates_into_its_item_and_replays() {
     replay_from(initial, &reload(&s));
 }
 
+/// BN's item::tname shows an inactive robot's name in place of its type.
+/// A named turret turns off into an item that keeps the name. The nearby
+/// list shows it, and once it is picked up so do the inventory and the
+/// carried list, in both languages and at both terminal sizes. The
+/// 60-column Hangul name shows whole where it fits and is cut with …
+/// where it does not, as the fit counts double-width glyphs.
+#[test]
+fn a_named_turret_item_shows_its_name_in_every_item_list() {
+    let name = "볼트".repeat(15);
+    let label = name.clone();
+    let mut s = pen_with("turret-named", Start::default(), move |raw| {
+        raw["active_monsters"] = json!([{"typeid":"mon_turret_light","pos_abs":[3,2,0],"hp":5,
+            "friendly":-1,"ammo":{"9mmfmj":90},"unique_name":label}]);
+    });
+    s.replay("_6-.").unwrap();
+    let w = &s.mission.world;
+    let id = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "bot_turret_light")
+        .unwrap()
+        .id;
+    let state = w.robot_item(id).unwrap();
+    assert_eq!(state.label.as_deref(), Some(name.as_str()));
+    let named = |s: &Session| {
+        screens(s, |_, screen| {
+            let row = screen
+                .lines()
+                .find(|row| row.contains("볼트볼트볼트"))
+                .unwrap_or_else(|| panic!("{screen}"));
+            assert!(row.contains(&name) != row.contains('…'), "{screen}");
+        });
+    };
+    s.replay(&format!(",{id}")).unwrap();
+    named(&s);
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.instance(id).unwrap().position, None);
+    s.key('i').unwrap();
+    named(&s);
+    s.key(';').unwrap();
+    named(&s);
+}
+
 /// A pet mech lists its battery first and deactivation second. Step to
 /// the second row with `]`, commit, and find the battery at your feet.
 /// A v0.199.0 campaign offers no deactivation for the same turret.
