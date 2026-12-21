@@ -1972,5 +1972,209 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off", "[.][crt_native_robot
     }
 }
 
+/// Use an inactive robot item through BN's own use path, as the `a`
+/// command does once an item is chosen. A placed robot asks for a
+/// direction, so queue its key; a `place_randomly` drone asks nothing.
+auto deploy(item& bot, std::initializer_list<const char*> keys) -> void {
+    const auto restore = restore_on_out_of_scope<bool>(test_mode);
+    test_mode = false;
+    queue_responses(keys);
+    avatar_action::use_item(get_avatar(), &bot);
+}
+
+/// The only copy of `type` on a square, or null.
+auto floor_item(const tripoint_bub_ms& at, const char* type) -> item* {
+    auto stack = get_map().i_at(at);
+    const auto found = std::ranges::find_if(stack, [&](const auto* it) {
+        return it->typeId() == itype_id(type);
+    });
+    return found == stack.end() ? nullptr : *found;
+}
+
+/// Turn robots off and use their items again through BN's own menus.
+/// A hurt turret keeps its damage on the item and comes back with less
+/// HP, a pet keeps SPAWN_FRIENDLY and its name, a wall refuses the robot
+/// without spending time, and a drone finds the only free square itself.
+/// Electronics 6 and computer 6 beat every difficulty roll used here.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_robot_deploy]") {
+    prepare("CRT Deployer", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    who.set_skill_level(skill_id("electronics"), 6);
+    who.set_skill_level(skill_id("computer"), 6);
+    const auto origin = who.bub_pos();
+    const auto east = origin + point_east;
+    const auto pet = efftype_id("pet");
+    const auto nine = itype_id("9mmfmj");
+    const auto place = [&](const char* type) -> monster& {
+        auto* const robot = g->place_critter_at(mtype_id(type), east);
+        REQUIRE(robot != nullptr);
+        return *robot;
+    };
+    who.set_moves(1000);
+    disable_mapgen = false;
+    SECTION("turret") {
+        auto& turret = place("mon_turret_light");
+        turret.friendly = -1;
+        turret.set_hp(15);
+        capture("turret_hurt");
+        pet_choice(turret, {"D", "Y"}, 100);
+        auto* const bot = floor_item(east, "bot_turret_light");
+        REQUIRE(bot != nullptr);
+        REQUIRE(bot->damage() == 2001);
+        REQUIRE_FALSE(bot->has_flag(flag_SPAWN_FRIENDLY));
+        REQUIRE(floor_item(east, "9mmfmj")->charges == 90);
+        who.i_add(item::spawn("9mmfmj", calendar::turn, 80));
+        capture("turret_item");
+        deploy(*bot, {"6"});
+        auto* const back = g->critter_at<monster>(east);
+        REQUIRE(back != nullptr);
+        REQUIRE(back->get_hp() == 14);
+        REQUIRE(back->friendly == -1);
+        REQUIRE_FALSE(back->has_effect(pet));
+        REQUIRE(back->ammo.at(nine) == 80);
+        REQUIRE(who.charges_of(nine) == 0);
+        REQUIRE(who.get_moves() == 800);
+        REQUIRE(floor_item(east, "bot_turret_light") == nullptr);
+        REQUIRE(floor_item(east, "9mmfmj")->charges == 90);
+        capture("turret_back");
+    }
+    SECTION("hauler") {
+        auto& hauler = place("mon_haulerbot");
+        hauler.make_pet();
+        hauler.unique_name = "Bolt";
+        pet_choice(hauler, {"D", "Y"}, 100);
+        auto* const bot = floor_item(east, "bot_haulerbot");
+        REQUIRE(bot != nullptr);
+        REQUIRE(bot->damage() == 0);
+        REQUIRE(bot->has_flag(flag_SPAWN_FRIENDLY));
+        REQUIRE(bot->get_var("item_label", "") == "Bolt");
+        capture("hauler_item");
+        deploy(*bot, {"6"});
+        auto* const back = g->critter_at<monster>(east);
+        REQUIRE(back != nullptr);
+        REQUIRE(back->get_hp() == back->get_hp_max());
+        REQUIRE(back->friendly == -1);
+        REQUIRE(back->has_effect(pet));
+        REQUIRE(back->unique_name == "Bolt");
+        REQUIRE(who.get_moves() == 800);
+        capture("hauler_back");
+    }
+    SECTION("blocked") {
+        auto& turret = place("mon_turret_light");
+        turret.friendly = -1;
+        pet_choice(turret, {"D", "Y"}, 100);
+        get_map().ter_set(origin + point_west, ter_id("t_wall"));
+        auto* const bot = floor_item(east, "bot_turret_light");
+        REQUIRE(bot != nullptr);
+        capture("blocked");
+        deploy(*bot, {"4"});
+        REQUIRE(g->critter_at<monster>(origin + point_west) == nullptr);
+        REQUIRE(floor_item(east, "bot_turret_light") != nullptr);
+        REQUIRE(who.get_moves() == 900);
+        capture("blocked_after");
+    }
+    SECTION("drone") {
+        for (const auto& d :
+             {point_north, point_north_east, point_south_east, point_south, point_south_west,
+              point_west, point_north_west}) {
+            get_map().ter_set(origin + d, ter_id("t_wall"));
+        }
+        auto& bot = who.i_add(item::spawn("bot_grenade_hack"));
+        capture("drone");
+        deploy(bot, {});
+        auto* const back = g->critter_at<monster>(east);
+        REQUIRE(back != nullptr);
+        REQUIRE(back->type->id == mtype_id("mon_grenade_hack"));
+        REQUIRE(back->friendly == -1);
+        REQUIRE(who.amount_of(itype_id("bot_grenade_hack")) == 0);
+        REQUIRE(who.get_moves() == 940);
+        capture("drone_back");
+    }
+}
+
+/// Reload and unload a friendly turret's gun through BN's own menu. Save
+/// a partial fill, a refusal when full, a full unload and a reload that
+/// is then turned off, so CRT can compare the rounds on both sides.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_reload", "[.][crt_native_robot_reload]") {
+    prepare("CRT Loader", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    const auto origin = who.bub_pos();
+    const auto east = origin + point_east;
+    const auto nine = itype_id("9mmfmj");
+    auto* const turret = g->place_critter_at(mtype_id("mon_turret_light"), east);
+    REQUIRE(turret != nullptr);
+    turret->friendly = -1;
+    turret->ammo[nine] = 40;
+    who.i_add(item::spawn("9mmfmj", calendar::turn, 80));
+    who.set_moves(1000);
+    disable_mapgen = false;
+    capture("half");
+    pet_choice(*turret, {"R"}, 100);
+    REQUIRE(turret->ammo.at(nine) == 90);
+    REQUIRE(who.charges_of(nine) == 30);
+    capture("reloaded");
+    pet_choice(*turret, {"R"}, 0);
+    REQUIRE(turret->ammo.at(nine) == 90);
+    capture("full");
+    pet_choice(*turret, {"U"}, 100);
+    REQUIRE_FALSE(turret->ammo.contains(nine));
+    REQUIRE(who.charges_of(nine) == 120);
+    capture("unloaded");
+    pet_choice(*turret, {"R"}, 100);
+    REQUIRE(turret->ammo.at(nine) == 90);
+    REQUIRE(who.charges_of(nine) == 30);
+    capture("reloaded_again");
+    pet_choice(*turret, {"D", "Y"}, 100);
+    REQUIRE(floor_item(east, "9mmfmj")->charges == 90);
+    capture("reloaded_off");
+}
+
+/// Turn a turret off where its square cannot take the robot item. A
+/// 10 L plant pot holds the rounds, which merge into the stack already
+/// there, while the 30 L item goes to the first free square of BN's
+/// spiral that is not NOITEM or SEALED. On lava, the item moves on and
+/// the rounds are destroyed.
+TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off_full", "[.][crt_native_robot_off_full]") {
+    prepare("CRT Crowd", point(6, 6));
+    const auto window = pet_menu_window{};
+    auto& who = get_avatar();
+    set_time(calendar::turn_zero + 12_hours);
+    const auto at = who.bub_pos() + point_east;
+    auto& here = get_map();
+    auto* const turret = g->place_critter_at(mtype_id("mon_turret_light"), at);
+    REQUIRE(turret != nullptr);
+    turret->friendly = -1;
+    who.set_moves(1000);
+    disable_mapgen = false;
+    SECTION("crowded") {
+        here.furn_set(at, furn_id("f_indoor_plant"));
+        here.furn_set(at + point_east, furn_id("f_no_item"));
+        here.furn_set(at + point_south_east, furn_id("f_rubble"));
+        here.add_item(at, item::spawn("9mmfmj", calendar::turn, 10));
+        capture("crowded");
+        pet_choice(*turret, {"D", "Y"}, 100);
+        REQUIRE(floor_item(at, "bot_turret_light") == nullptr);
+        REQUIRE(floor_item(at, "9mmfmj")->charges == 100);
+        REQUIRE(here.i_at(at).size() == 1);
+        REQUIRE(floor_item(at + point_south, "bot_turret_light") != nullptr);
+        capture("crowded_off");
+    }
+    SECTION("lava") {
+        here.ter_set(at, ter_id("t_lava"));
+        capture("lava");
+        pet_choice(*turret, {"D", "Y"}, 100);
+        REQUIRE(here.i_at(at).empty());
+        REQUIRE(floor_item(at + point_east, "bot_turret_light") != nullptr);
+        REQUIRE(floor_item(at + point_east, "9mmfmj") == nullptr);
+        capture("lava_off");
+    }
+}
+
 } // namespace
 #endif
