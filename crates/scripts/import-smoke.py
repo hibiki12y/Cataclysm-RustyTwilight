@@ -172,6 +172,7 @@ CASES = {
     "grocery_pay": ("_6-5.", "_6-.", ["--seed", "42"]),
     "grocery_expire": ("", "." * 31, ["--seed", "42"]),
     "bot_off": ("_6-.", "_2-.", ["--seed", "42"]),
+    "bot_reload": ("_6-]._6", "-]].", ["--seed", "42"]),
     "horse_melee": (".", ".?", ["--seed", "42"]),
     "horse_acid": (".", ".?", ["--seed", "42"]),
     "mount_strike": ("l?", "?l", ["--seed", "42"]),
@@ -797,6 +798,48 @@ def check_robot_shutdown(initial, continued):
         and continued["kills"] == 0
     ):
         raise RuntimeError("the cleaner bot dropped its gear on the wrong squares")
+
+
+def check_robot_reload(initial, continued):
+    """Reload fills the turret from carried rounds. Unload returns every round."""
+
+    def rounds(report):
+        return sorted(
+            i["pack_charges"]
+            for i in report["item_instances"]
+            if i["id"] == "9mmfmj" and i["position"] is None
+        )
+
+    (turret,) = initial["monsters"]
+    full = {
+        "moves": 100,
+        "slots": [
+            {
+                "slot": "9mmfmj",
+                "capacity": 90,
+                "loaded": 90,
+                "shown": "9mmfmj",
+                "ammo": [{"id": "9mmfmj", "count": 90}],
+                "carried": [{"id": "9mmfmj", "count": 30}],
+            }
+        ],
+    }
+    if not (
+        initial["elapsed_moves"] == 100
+        and turret["robot"]
+        == {"friendly": True, "pet_seconds": None, "paid_seconds": None}
+        and turret["robot_ammo"] == {"9mmfmj": 90}
+        and initial["mobility"]["robot_reload"] == full
+        and rounds(initial) == [30]
+    ):
+        raise RuntimeError("the turret did not load the 50 missing rounds")
+    (turret,) = continued["monsters"]
+    if not (
+        continued["elapsed_moves"] == 200
+        and turret["robot_ammo"] == {}
+        and rounds(continued) == [30, 90]
+    ):
+        raise RuntimeError("the turret did not unload every round")
 
 
 def check_companions(name, initial, continued):
@@ -2618,6 +2661,8 @@ def check_world(binary, data, directory, source):
         check_grocery(name, initial, continued)
     if name == "bot_off":
         check_robot_shutdown(initial, continued)
+    if name == "bot_reload":
+        check_robot_reload(initial, continued)
     if name in {"milk_drink", "milk_pour", "milk_spill"}:
         check_milk_use(name, initial, continued, replay, resumed)
     if name in {"horse_acid", "horse_sap", "horse_bile"}:

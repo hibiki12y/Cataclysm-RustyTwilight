@@ -3159,10 +3159,14 @@ def native_robot_off(stage, report, source, cells):
             )
     if robot is None:
         return {"moves": source["player"]["moves"]}
+    # Only the turret has BN's has_reloadable_ammo. The drone's payload is
+    # INTERIOR_AMMO without DROPS_AMMO.
+    loaded = {k: v for k, v in robot.get("ammo", {}).items() if v > 0}
     check(
         actor["id"] == robot["typeid"]
         and actor["hp"] == robot["hp"]
-        and actor["robot"] == bn_allegiance(robot),
+        and actor["robot"] == bn_allegiance(robot)
+        and actor.get("robot_ammo") == (loaded if stage == "turret" else None),
         f"{stage} robot",
     )
     preview = report["mobility"]["robot_shutdown"]

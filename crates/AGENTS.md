@@ -822,6 +822,14 @@
   and fail a stage that must have the preview instead of skipping it.
   Assert a 0-second BN effect as present; do not fold it into a missing
   one.
+- A new `--replay` report key can break a smoke script that compares a
+  whole dict, such as `actor["robot"]` in `import-smoke.py` and
+  `native-save-smoke.py`. Grep the scripts for the parent key and run the
+  cases that read it before committing. Give a new value its own key.
+- Monster data that BN does not ship, such as two `starting_ammo` slots
+  that share rounds, still needs a test. In `bn_world`, load a hard-linked
+  copy of `data/json` with extra records and set it as the thread's
+  `CATALOG`, as `robot_items.rs` does.
 - Build `target/release/crt` with `--features bn-sqlite,lua,graphics`
   after `cargo test --release`, which rebuilds the binary without them
   and makes the import, native-save and SDL checks fail. Do not link a

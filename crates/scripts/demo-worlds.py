@@ -2170,6 +2170,7 @@ def companions(dest):
         "grocery_pay",
         "grocery_expire",
         "bot_off",
+        "bot_reload",
     ):
         world = dest / name
         actor = dict(worn=[item("backpack")])
@@ -2254,6 +2255,12 @@ def companions(dest):
                     tied_item=item("rope_6"),
                 )
             )
+        elif name == "bot_reload":
+            # A friendly light turret east holds 40 of its 90 rounds. The
+            # survivor carries 80 loose rounds of the same ammo.
+            pet.update(typeid="mon_turret_light", hp=30, ammo={"9mmfmj": 40})
+            del pet["effects"]
+            actor["inv"] = [item("9mmfmj", charges=80)]
         elif name in ("mech_charge", "mech_wall", "mech_collision"):
             charge = name == "mech_charge"
             cell = item(

@@ -781,6 +781,15 @@ def examples(minor):
     if minor >= 199:
         # An idle robot in an older campaign keeps its old menu: no card row.
         yield "old_card", ["--import-bn-world", "demo/mech_card/test.sav"], "_6", "_."
+    if minor >= 200:
+        # A turret in an older campaign keeps its single deactivation row,
+        # so `]` stays on it, and `.` still turns it off.
+        yield (
+            "old_reload",
+            ["--import-bn-world", "demo/bot_reload/test.sav"],
+            "_6-]",
+            ".",
+        )
     if minor >= 39:
         yield (
             "pyro_practice",

@@ -3107,8 +3107,12 @@ fn report(game: &Mission) -> serde_json::Value {
                         "pet_seconds": m.pet_effect_seconds(),
                         "paid_seconds": world.paid_bot_seconds(m),
                     });
-                    if world.native_robot_items_enabled() {
-                        actor["robot"]["ammo"] = json!(world.robot_ammo(m));
+                    // Only a robot whose menu BN can list reload on holds
+                    // ammo the survivor can change.
+                    if world.native_robot_items_enabled()
+                        && m.definition.is_some_and(|d| d.reloadable_ammo())
+                    {
+                        actor["robot_ammo"] = json!(world.robot_ammo(m));
                     }
                 }
                 if let Some(care) = world.animal_care(m) {
