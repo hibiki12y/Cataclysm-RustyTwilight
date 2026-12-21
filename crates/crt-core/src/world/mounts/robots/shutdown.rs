@@ -24,6 +24,8 @@ pub struct RobotShutdown {
     /// the robot has a bag, armor, a leash, tack or a battery.
     pub gear: bool,
     /// The bag contents drop on the survivor's square for 200 moves.
+    /// Under the native robot item rules each piece of gear that drops
+    /// overflows from its square as BN's add_item_or_charges does.
     pub bag_contents: bool,
     /// The bag drops on the survivor's square for 200 moves.
     pub bag: bool,
@@ -226,6 +228,39 @@ impl World<'_> {
         }
     }
 
+    /// Drop `piece` on `at` with map::add_item_or_charges. With `overflow`
+    /// it moves as BN's overflow moves it, or is lost where no square
+    /// takes it; BN's callers ignore a refused item.
+    fn drop_detached(
+        &mut self,
+        m: &Monster<'_>,
+        piece: Detached,
+        at: crate::Point,
+        overflow: bool,
+    ) -> Result<Vec<u64>> {
+        if let Detached::Cargo(id) = piece {
+            self.drop_cargo(at, &[id], overflow);
+            return Ok(vec![id]);
+        }
+        let ids = self.place_detached(m, piece, at)?;
+        if overflow {
+            self.settle_overflowing(at, &ids, false);
+        }
+        Ok(ids)
+    }
+
+    /// Drop stored pieces on `at` one by one, so that each one that
+    /// overflows sees the pieces placed before it.
+    fn drop_cargo(&mut self, at: crate::Point, ids: &[u64], overflow: bool) {
+        let zone = self.active_zone().to_owned();
+        for &id in ids {
+            self.drop_stored_items(&zone, at, std::iter::once(id));
+            if overflow {
+                self.settle_dropped(at, id);
+            }
+        }
+    }
+
     /// BN's i_add never refuses. CRT leaves a piece it cannot carry at the
     /// survivor's feet.
     fn carry_detached(&mut self, m: &Monster<'_>, piece: Detached) -> Result<()> {
@@ -251,12 +286,13 @@ impl World<'_> {
         state.valid() && self.robot_item_kind(kind)
     }
 
-    /// monexamine::deactivate_pet. Every piece lands where BN puts it, the
+    /// monexamine::deactivate_pet. Every piece starts where BN puts it, the
     /// revert item and the ammo on the robot's square, and the robot leaves
-    /// the map as an item. Under the native robot item rules the revert
-    /// item and the ammo overflow as BN's add_item_or_charges does, and an
-    /// item that no square takes is lost. Nothing changes if any placement
-    /// fails.
+    /// the map as an item. Under the native robot item rules every piece
+    /// that BN drops with add_item_or_charges overflows as it does, in
+    /// BN's order: bag contents, bag, armor, battery, revert item, ammo.
+    /// An item that no square takes is lost. Before those rules every
+    /// piece stays on its square. Nothing changes if any placement fails.
     pub fn deactivate_robot(&mut self, dir: Direction) -> Result<RobotShutdown> {
         let report = self.robot_shutdown(dir).context("no robot to deactivate")?;
         let index = self.shutdown_target(dir).context("missing robot")?;
@@ -266,6 +302,7 @@ impl World<'_> {
         let load = self.load();
         let elapsed = self.elapsed_cost(report.moves);
         let mut next = self.clone();
+        let overflow = next.native_robot_items_enabled();
         let mut handled = BTreeSet::new();
         if let Some(bag) = plan.bag {
             for &i in &plan.contents {
@@ -274,15 +311,19 @@ impl World<'_> {
                     .as_ref()
                     .map(|n| n.items[i].clone())
                     .context("missing bag item")?;
-                next.place_bn_stack(next.player, &[item])?;
+                if overflow {
+                    // monster::drop_items adds each item with overflow.
+                    next.place_overflowing(next.player, &[item], false)?;
+                } else {
+                    next.place_bn_stack(next.player, &[item])?;
+                }
             }
-            let zone = next.active_zone().to_owned();
-            next.drop_stored_items(&zone, next.player, plan.stored.iter().copied());
+            next.drop_cargo(next.player, &plan.stored, overflow);
             handled.extend(plan.stored.iter().copied());
-            handled.extend(next.place_detached(&m, bag, next.player)?);
+            handled.extend(next.drop_detached(&m, bag, next.player, overflow)?);
         }
         if let Some(armor) = plan.armor {
-            handled.extend(next.place_detached(&m, armor, at)?);
+            handled.extend(next.drop_detached(&m, armor, at, overflow)?);
         }
         for piece in [plan.rope, plan.tack].into_iter().flatten() {
             if let Detached::Cargo(id) = piece {
@@ -291,8 +332,7 @@ impl World<'_> {
             next.carry_detached(&m, piece)?;
         }
         if let Some(cell) = plan.cell {
-            let zone = next.active_zone().to_owned();
-            next.drop_stored_items(&zone, next.player, std::iter::once(cell));
+            next.drop_cargo(next.player, &[cell], overflow);
             handled.insert(cell);
         }
         // Defensive: no robot that can be deactivated holds gear outside the
@@ -302,10 +342,7 @@ impl World<'_> {
             .stored_pet_items()
             .filter(|id| !handled.contains(id))
             .collect();
-        if !rest.is_empty() {
-            let zone = next.active_zone().to_owned();
-            next.drop_stored_items(&zone, at, rest.into_iter());
-        }
+        next.drop_cargo(at, &rest, overflow);
         let mut drops = vec![StartingItem {
             id: report.item.clone(),
             count: 1,
@@ -321,7 +358,7 @@ impl World<'_> {
                 ..Default::default()
             });
         }
-        if next.native_robot_items_enabled() {
+        if overflow {
             // BN places the item with add_item_or_charges and ignores a
             // refusal, so an item that fits nowhere is lost. Each ammo
             // entry then goes through spawn_an_item.

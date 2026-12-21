@@ -248,6 +248,69 @@ fn unloaded_rounds_overflow_from_a_noitem_square() {
     }
 }
 
+/// BN's deactivate_pet drops the battery, the bag contents, the bag and
+/// the armor with add_item_or_charges too, before the revert item. Here
+/// the survivor stands on a NOITEM square. A carded lifter's battery then
+/// overflows to the first ring square, east, which is the mech's own
+/// square, with its charge. A v0.200.0 campaign leaves it at the feet.
+#[test]
+fn a_mech_battery_overflows_from_a_noitem_square() {
+    let mut items = json!([{"typeid":"id_industrial"}]);
+    items
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"typeid":CELL,"charges":500}));
+    let raw = idle("mon_mech_lifter", items);
+    let s = crowd_save(raw, floor(), json!([[5, 5, "f_no_item"]]), json!([]));
+    for rules in [true, false] {
+        let mut w = if rules { reloading(&s) } else { current(&s) };
+        w.swipe_robot_card(East).unwrap();
+        let cell = ids(&w, CELL)[0];
+        w.change_mech_battery(East, MechAction::Insert(cell))
+            .unwrap();
+        let (player, robot) = (w.player(), w.monsters()[0].position);
+        assert_eq!(next(player, East), robot);
+        assert!(w.deactivate_robot(East).unwrap().battery);
+        let lands = if rules { robot } else { player };
+        assert_eq!(on(&w, lands, CELL), [cell], "{rules}");
+        assert_eq!(w.battery(cell).unwrap().charges, 500);
+        assert_eq!(on(&w, robot, "bot_mech_lifter").len(), 1);
+        if rules {
+            reloaded(&s, &w);
+        }
+    }
+}
+
+/// The bag contents and the bag also overflow from the survivor's NOITEM
+/// square to the hauler's square east, where the armor and the revert
+/// item land as before. A v0.200.0 campaign leaves the bag and its
+/// contents at the survivor's feet.
+#[test]
+fn bag_contents_and_the_bag_overflow_from_a_noitem_square() {
+    let mut raw = pen("mon_haulerbot", json!([]));
+    let m = &mut raw["active_monsters"][0];
+    m["storage_item"] = json!({"typeid":"backpack"});
+    m["inv"] = json!([{"typeid":"hammer"},{"typeid":"rock"}]);
+    m["armor_item"] = json!({"typeid":"jacket_leather"});
+    let s = crowd_save(raw, floor(), json!([[5, 5, "f_no_item"]]), json!([]));
+    for rules in [true, false] {
+        let mut w = if rules { reloading(&s) } else { current(&s) };
+        let (player, robot) = (w.player(), w.monsters()[0].position);
+        let report = w.deactivate_robot(East).unwrap();
+        assert!(report.bag_contents && report.bag && report.armor);
+        let lands = if rules { robot } else { player };
+        for kind in ["hammer", "rock", "backpack"] {
+            assert_eq!(on(&w, lands, kind).len(), 1, "{kind} {rules}");
+        }
+        for kind in ["jacket_leather", "bot_haulerbot"] {
+            assert_eq!(on(&w, robot, kind).len(), 1, "{kind} {rules}");
+        }
+        if rules {
+            reloaded(&s, &w);
+        }
+    }
+}
+
 /// The one inactive light turret item in the world.
 fn bot(w: &World) -> u64 {
     let found = ids(w, "bot_turret_light");

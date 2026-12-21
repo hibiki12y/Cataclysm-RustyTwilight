@@ -384,6 +384,18 @@ impl World<'_> {
         }
     }
 
+    /// Settle each physical item of the batch that starts at `id`, just
+    /// dropped on `origin`, as its own BN item without spawn_an_item.
+    pub(in crate::world) fn settle_dropped(&mut self, origin: Point, id: u64) {
+        let end = self
+            .items
+            .batch(id)
+            .map_or(id, |(first, b)| first + u64::from(b.units()));
+        for unit in id..end {
+            self.settle_overflowing(origin, &[unit], false);
+        }
+    }
+
     /// map::add_item_or_charges for each physical item of `items`, in
     /// order. A count-by-charges entry is one item; any other entry is
     /// `count` items. With `spawn`, each goes through map::spawn_an_item.
