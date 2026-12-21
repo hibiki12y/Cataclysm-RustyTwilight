@@ -807,6 +807,37 @@ def death_spawns(press, tr, save, before, *, name):
         press("@")
 
 
+def death_bursts(press, tr, save, before, *, name):
+    """Read the fire before and after the killing blow, then resume past it."""
+    fire = tr("불붙음", "On fire")
+    if name == "burning_zombie":
+        for _ in range(4):
+            press(".", fire)
+        save()
+        if fire in press("."):
+            raise RuntimeError("the zombie still burns after its last tick")
+        return
+    if name == "blast_wall":
+        press("d", "XM246E1", "HP 1")
+        page = press("d", "≋")
+    elif name == "blast_chain":
+        page = press("d", "≋")
+    else:
+        message = {
+            "fuel_spark": tr("불길에 휩싸였습니다!", "bursts into flames as it dies!"),
+            "fuel_fire": tr("폭발하며 불길이 번집니다!", "explodes and spreads fire!"),
+        }[name]
+        page = press("d", message)
+    save()
+    if name == "blast_wall":
+        press("d")
+        press("w")
+        return
+    after = press(".")
+    if name.startswith("fuel_") and message in after:
+        raise RuntimeError(f"the next action repeated the report\n{page}")
+
+
 def robot_pulses(press, tr, save, before, *, name):
     """Read the countdown on the real map, then verify the replacement warning."""
     ally = tr("임시 우호", "Temporary ally")
@@ -2213,6 +2244,15 @@ def check(binary, data, directory, jobs):
         ("roach_nest", "dd"),
     ]:
         add(take(rides, name), "317", keys, partial(death_spawns, name=name))
+    demo["death_bursts"](rides)
+    for name, keys in [
+        ("blast_chain", "d."),
+        ("blast_wall", "dddw"),
+        ("fuel_spark", "d."),
+        ("fuel_fire", "d."),
+        ("burning_zombie", "....."),
+    ]:
+        add(take(rides, name), "317", keys, partial(death_bursts, name=name))
     demo["pulses"](rides)
     for name in ("pulse_emp", "pulse_scramble", "pulse_expiry"):
         keys = ".." if name == "pulse_expiry" else ";2@7...."

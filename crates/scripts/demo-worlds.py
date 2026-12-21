@@ -2533,6 +2533,63 @@ def death_spawns(dest):
         submap(world, terrain=[["t_grass", 144]])
 
 
+def death_bursts(dest):
+    """Kill a robot or a fuel carrier, or watch a zombie burn beside the survivor."""
+
+    def target(kind, x, y=2405, hp=1, **effects):
+        effects["stunned"] = effect("stunned", 60)
+        return dict(
+            typeid=kind,
+            hp=hp,
+            pos_abs=(x, y, 0),
+            effects=effects,
+            no_extra_death_drops=True,
+        )
+
+    lit = effect("onfire", 4)
+    for name, actors, walls in (
+        # The first blast kills the second robot, whose own blast reaches the
+        # last zombie. Armor stops 11 of the 60 points on the soldier twice.
+        (
+            "blast_chain",
+            [
+                target("mon_hazmatbot", 2406),
+                target("mon_zombie_soldier", 2407, hp=100),
+                target("mon_hazmatbot", 2408, hp=5),
+                target("mon_zombie", 2411, hp=80),
+            ],
+            (),
+        ),
+        # Only a tank breaks the wall in front of the northern zombie.
+        (
+            "blast_wall",
+            [
+                target("mon_uafv_xm246e1", 2406),
+                target("mon_zombie", 2406, 2403, hp=80),
+            ],
+            [(6, 4)],
+        ),
+        ("fuel_spark", [target("mon_gas_zombie", 2406)], ()),
+        ("fuel_fire", [target("mon_gas_zombie", 2406, onfire=lit)], ()),
+        ("burning_zombie", [target("mon_zombie", 2407, hp=80, onfire=lit)], ()),
+    ):
+        world = dest / name
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            actors,
+            turn=43200,
+            worn=[item("backpack")],
+            weapon=item("nodachi"),
+            skills={"melee": 10, "cutting": 10},
+            stamina=10000,
+        )
+        terrain = [["t_dirt", 1] for _ in range(144)]
+        for x, y in walls:
+            terrain[12 * y + x] = ["t_wall", 1]
+        submap(world, terrain=terrain)
+
+
 def mounted_combat(dest):
     """Face one adjacent enemy with the same rider stats, in and out of the saddle."""
     for name in ["mount_strike", "mount_guard", "foot_guard"]:
@@ -2723,6 +2780,7 @@ def main():
         pulses(dest)
         death_effects(dest)
         death_spawns(dest)
+        death_bursts(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)
