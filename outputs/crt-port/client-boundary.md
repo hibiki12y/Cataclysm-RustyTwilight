@@ -15,7 +15,7 @@ The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client
 - Everything clickable carries the Command to send back. Rows use physical or stored ids, never positions. A choice whose row no longer exists is refused and changes nothing.
 - The physical keys P, Q and R belong to save, quit and restart. An action list may use 'p' as its session key, because it sends Key and not Press. 'r' may never be a session key: outside text input it reaches the restart code in every menu, and client::apply refuses it. 'q' has no use as a session key.
 - Record a new action only through the shared record form. Never change the spelling of an existing recorded action. Test it by doing the action, saving, loading and saving to the same file again.
-- Arrow keys and other navigation spend no game time and confirm nothing.
+- Arrow keys and other navigation in lists and menus spend no game time and confirm nothing. On the map and on the vehicle drive screen the arrows are the movement and driving keys.
 - Anything new on the map goes through Seen in view/sight.rs and then into Scene. Each new kind needs a test with a hidden object that must be absent from the JSON and a visible one that must be present.
 - A new sign on the map is a Mark with shape, tone and glyph. The look of a new field, trap or creature is id, glyph and colour in the view tables. Neither is a match in graphics/.
 - Marks of a list show only what the player chose or knows. Only the player's own cursor may lie on an unseen square.
@@ -337,5 +337,5 @@ pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 - f-client-status takes one place in wave 2. Therefore about 25 packages start one wave later, among them ui-zones (4 to 5) and ui-safe-mode (15 to 16); items-power-armor moves from 18 to 20. The total stays at 29 waves.
 - Until f-client-status is merged, a front end other than SDL cannot see a route or a pending overwrite, and only a test that reads the source keeps World out of the SDL painter.
 - The strict guarantee covers map data. The text rows are only as strict as today's terminal until the deferred decisions are made and f-targets-reports records who saw an attacker. A web server should not go public before that.
-- Two SDL keys change on purpose: arrows in the vehicle menu no longer drive, and Enter on the map no longer waits. The release text must say so, and the user can veto it before the wave starts.
+- Two keys change on purpose: Enter on the map no longer waits in SDL, and the arrows on the vehicle drive screen now drive in the terminal as they already do in SDL (decided by the user). The release text must say so.
 - Scene covers the whole known map. With senses off, that is every square. Time and JSON size are not measured yet; the package must report them.
