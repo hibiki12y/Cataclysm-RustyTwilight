@@ -209,6 +209,7 @@ impl<'a> World<'a> {
         let away = self.elapsed_moves.saturating_sub(next.paused_at);
         let layered = self.layered_floors_enabled();
         for actor in &mut next.monsters {
+            actor.expire_friendship(self.elapsed_moves);
             if let Some((_, deadline)) = &mut actor.last_seen {
                 if !layered {
                     *deadline = deadline.saturating_add(away);

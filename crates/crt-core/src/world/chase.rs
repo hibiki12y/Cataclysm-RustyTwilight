@@ -34,6 +34,7 @@ impl World<'_> {
         // of how many short player actions crossed that turn boundary.
         let gunners = self.monster_guns_enabled()
             && self.zombies.iter().any(|m| !self.firearms(m).is_empty());
+        let mut expiry = self.next_friendship_expiry();
         while remaining != 0 {
             let start = self.elapsed_moves - u64::from(remaining);
             let period = if gunners {
@@ -42,15 +43,29 @@ impl World<'_> {
                 MOVES_PER_TURN
             };
             let slice = self.until_detonation(start, remaining.min(period));
+            let slice = expiry.map_or(slice, |t| {
+                t.saturating_sub(start).clamp(1, u64::from(slice)) as u32
+            });
             remaining -= slice;
             let now = self.elapsed_moves - u64::from(remaining);
+            if expiry.is_some_and(|t| t <= now) {
+                for actor in &mut self.zombies {
+                    actor.expire_friendship(now);
+                }
+                expiry = self.next_friendship_expiry();
+            }
             self.advance_injuries(slice, now);
             self.advance_poison(slice, now);
             if self.hp == 0 {
                 return;
             }
-            if !self.active_explosives().is_empty() {
+            if self
+                .active_explosives()
+                .first()
+                .is_some_and(|bomb| bomb.detonate_at <= now)
+            {
                 self.advance_explosives(now);
+                expiry = self.next_friendship_expiry();
                 if self.hp == 0 {
                     return;
                 }
@@ -194,12 +209,18 @@ impl World<'_> {
             if self.try_firearm(index, now) {
                 continue;
             }
+            if self.zombies[index].timers.friendly_until.is_some() {
+                if self.advance_ally(index, now) {
+                    continue;
+                }
+                return;
+            }
             if let Some(follow) = self.animal_follows_at(&self.zombies[index], now) {
                 if !follow {
                     self.zombies[index].credit = 0;
                     return;
                 }
-                let moved = self.advance_rescue_dog(index, now);
+                let moved = self.advance_ally(index, now);
                 if self
                     .zombies
                     .get(index)
@@ -216,7 +237,7 @@ impl World<'_> {
                 if let Some(uid) = self.rescue_dog_uid_in(self.active_zone(), &self.zombies[index])
                 {
                     if self.rescue_dog_follows(uid, &self.zombies[index]) {
-                        if self.advance_rescue_dog(index, now) {
+                        if self.advance_ally(index, now) {
                             continue;
                         }
                         return;

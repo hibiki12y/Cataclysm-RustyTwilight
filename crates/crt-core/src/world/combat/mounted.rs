@@ -1,8 +1,8 @@
 //! Attacks against the animal and against the rider share a position,
 //! but not a dodge roll. Only a direct attack on the mount can be diverted.
 use super::{
-    combined, strikes::hit_roll, AttackReport, AttackSource, Combatant, DamageReport, HitResult,
-    Impact,
+    strikes::{creature_damage, hit_roll},
+    AttackReport, AttackSource, Combatant, DamageReport, HitResult, Impact,
 };
 use crate::{
     DamageType, DamageUnit, MonsterAttitude, Outcome, SpecialAttack, World, MOVES_PER_TURN,
@@ -56,11 +56,7 @@ impl World<'_> {
         let stats = &mount.definition.expect("ridden creature").combat;
         let id = mount.kind.id().to_owned();
         let projectile = report.source == AttackSource::Projectile;
-        let dodge = if mount.disabled_until() > now {
-            0
-        } else {
-            (5.0 * mount.trained_dodge(stats.dodge)) as i32
-        };
+        let dodge = mount.melee_dodge_roll(Some(stats), now);
         let attack = if projectile {
             report.attack_roll
         } else {
@@ -156,13 +152,7 @@ impl World<'_> {
         let combat = self.monster_defenses(target);
         let penalty = combat.as_ref().map_or(0, |s| i32::from(s.size_penalty));
         let attack = (hit_roll(&mut rolls, accuracy) as i32).saturating_sub(penalty);
-        let dodge = if target.disabled_until() > self.elapsed_moves {
-            0
-        } else {
-            combat
-                .as_ref()
-                .map_or(0, |s| (target.trained_dodge(s.dodge) * 5.0) as i32)
-        };
+        let dodge = target.melee_dodge_roll(combat.as_deref(), self.elapsed_moves);
         let mut report = AttackReport::new(
             Combatant::Monster(def.id.clone()),
             Combatant::Monster(target.kind.id().to_owned()),
@@ -217,10 +207,7 @@ impl World<'_> {
                     dealt: raw - blocked,
                 });
             } else {
-                let mut units = combined(&def.combat.melee_damage, bash);
-                if disarmed {
-                    units.retain(|u| u.kind == DamageType::Bash);
-                }
+                let units = creature_damage(Some(def), bash, disarmed);
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
             self.damage_monster(index, &mut report)

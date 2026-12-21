@@ -7,8 +7,30 @@ use crate::{
     MOVES_PER_TURN,
 };
 
+impl crate::Monster<'_> {
+    pub(super) fn melee_dodge_roll(&self, stats: Option<&MonsterCombat>, now: u64) -> i32 {
+        if self.disabled_until() > now {
+            0
+        } else {
+            stats.map_or(0, |s| (5.0 * self.trained_dodge(s.dodge)) as i32)
+        }
+    }
+}
+
 pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
+}
+
+pub(super) fn creature_damage(
+    def: Option<&crate::MonsterDefinition>,
+    bash: u16,
+    disarmed: bool,
+) -> Vec<crate::DamageUnit> {
+    let mut units = combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash);
+    if disarmed {
+        units.retain(|unit| unit.kind == DamageType::Bash);
+    }
+    units
 }
 
 /// Character::crit_chance with the active survivor's perception.
@@ -629,11 +651,7 @@ impl<'a> World<'a> {
         let attack = (hit_roll(&mut rolls, accuracy) as i32)
             .saturating_sub(penalty)
             .saturating_add(if stationary { 40 } else { 0 });
-        let dodge = if target.disabled_until() > now {
-            0
-        } else {
-            stats.map_or(0, |s| (5. * target.trained_dodge(s.dodge)) as i32)
-        };
+        let dodge = target.melee_dodge_roll(stats, now);
         let mut report = AttackReport::new(
             Combatant::Player,
             Combatant::Monster(kind.id().to_owned()),
@@ -879,6 +897,34 @@ impl<'a> World<'a> {
         (agility - 2.0 * spent as f32).max(0.0)
     }
 
+    /// An ally's blow uses creature armor and dodge. A kill belongs to
+    /// the creature, so it cannot complete the survivor's personal hunt.
+    pub(in crate::world) fn ally_strike(&mut self, index: usize, enemy: usize, now: u64) {
+        let actor = &self.zombies[index];
+        let kind = actor.kind;
+        let def = self.monster_definition(kind);
+        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill));
+        let stats = actor.melee_stats();
+        let disarmed = actor.disarmed();
+        let roll = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
+        let target = &self.zombies[enemy];
+        let defenses = self.monster_defenses(target);
+        let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
+        let report = AttackReport::new(
+            Combatant::Monster(kind.id().to_owned()),
+            Combatant::Monster(target.kind.id().to_owned()),
+            roll.saturating_sub(penalty),
+            target.melee_dodge_roll(defenses.as_deref(), now),
+        );
+        let bash = self.roll_melee_dice(stats);
+        if report.result == HitResult::Hit {
+            let units = creature_damage(def, bash, disarmed);
+            self.resolve_creature_damage(enemy, report, super::Impact::ordinary(&units));
+        } else {
+            self.combat_state().record(report);
+        }
+    }
+
     pub(in crate::world) fn monster_strike(
         &mut self,
         index: usize,
@@ -998,13 +1044,7 @@ impl<'a> World<'a> {
                     amount: bash.max(1),
                     penetration: 0,
                 }],
-                _ if disarmed => {
-                    combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash)
-                        .into_iter()
-                        .filter(|u| u.kind == DamageType::Bash)
-                        .collect()
-                }
-                _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
+                _ => creature_damage(def, bash, disarmed),
             }
         };
         let Some(part) = part else {

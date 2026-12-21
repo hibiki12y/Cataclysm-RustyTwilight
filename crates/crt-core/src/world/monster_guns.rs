@@ -74,6 +74,15 @@ pub struct MonsterGunStatus<'a> {
 }
 
 impl Monster<'_> {
+    /// A side change invalidates the old firing solution. It does not
+    /// refund an action or reset a disabled attack or its cooldown.
+    pub(super) fn lose_gun_target(&mut self) {
+        self.timers.guns.retain(|_, clock| {
+            clock.aimed_until = 0;
+            *clock != GunClock::default()
+        });
+    }
+
     fn gun_clock(&self, id: &str) -> GunClock {
         self.timers.guns.get(id).copied().unwrap_or_default()
     }

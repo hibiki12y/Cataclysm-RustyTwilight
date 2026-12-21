@@ -64,6 +64,7 @@ impl Monster<'_> {
         if let Some(training) = &mut self.timers.pet_training {
             training.consumed_meal = false;
         }
+        self.timers.friendly_until = None;
         self.timers.care.get_or_insert_with(Care::default).fed_until = now.saturating_add(DAY);
         self.last_seen = None;
         self.timers.release_grip();

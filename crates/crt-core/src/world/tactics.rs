@@ -139,6 +139,13 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) allegiance: Option<super::mounts::Allegiance>,
+    /// A temporary ally never receives the owner's permissions.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) friendly_until: Option<u64>,
     /// Weapon clocks are keyed by the attack id, independent of inventory order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) guns: BTreeMap<String, super::monster_guns::GunClock>,
@@ -200,6 +207,7 @@ impl Timers {
             && !self.work_tie
             && self.mech.is_none()
             && self.allegiance.is_none()
+            && self.friendly_until.is_none()
             && self.robot_ammo.is_none()
             && self.guns.values().all(|clock| clock.idle(now))
             && !self.disarmed

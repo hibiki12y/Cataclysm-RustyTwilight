@@ -568,7 +568,7 @@ fn a_loose_bn_robot_item_imports_its_state() {
 
     for (save, accepted) in [(&s, false), (&plain, true)] {
         let mut old = serde_json::to_value(save).unwrap();
-        for key in ["monster_guns", "native_robot_items"] {
+        for key in ["robot_pulses", "monster_guns", "native_robot_items"] {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
         let old: BnSave = serde_json::from_value(old).unwrap();

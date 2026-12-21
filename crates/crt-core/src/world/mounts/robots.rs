@@ -105,7 +105,8 @@ impl Monster<'_> {
             .unwrap_or_else(|| self.native_allegiance())
     }
 
-    /// BN `friendly != 0` for an imported creature, including later changes.
+    /// Lasting BN allegiance (negative friendly value), including a card
+    /// or paid contract. Temporary allies do not grant these permissions.
     pub fn bn_friendly(&self) -> bool {
         self.allegiance().friendly
     }
@@ -122,6 +123,9 @@ impl Monster<'_> {
 
     /// Keep the actor's timers empty when the native record already agrees.
     pub(in crate::world) fn set_allegiance(&mut self, state: Allegiance) {
+        if state.friendly {
+            self.timers.friendly_until = None;
+        }
         self.timers.allegiance = (state != self.native_allegiance()).then_some(state);
     }
 

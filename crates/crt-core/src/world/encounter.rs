@@ -24,6 +24,9 @@ impl MonsterDefinition {
 impl Monster<'_> {
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
+        if self.timers.friendly_until.is_some() {
+            return MonsterAttitude::Friend;
+        }
         if self.hub_turret && self.kind.id() == "mon_robofac_turret_light" {
             return if self.hp < self.stats.hp {
                 MonsterAttitude::Attack

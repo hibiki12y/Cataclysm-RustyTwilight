@@ -10,6 +10,8 @@ use crt_core::{
 
 #[path = "gunfire.rs"]
 mod gunfire;
+#[path = "pulses.rs"]
+mod pulses;
 #[path = "robot_deploy.rs"]
 mod robot_deploy;
 #[path = "robot_drops.rs"]
@@ -292,6 +294,7 @@ fn pet_duration_imports_only_with_the_robot_revision() {
         assert_eq!(source.to_string().contains("pet_duration"), seconds != 1);
         let mut old = source.clone();
         for key in [
+            "robot_pulses",
             "monster_guns",
             "native_robot_items",
             "native_robot_controls",
@@ -657,6 +660,7 @@ fn old_revisions_reject_paid_fields_and_payments() {
         }
         let mut old: Value = serde_json::from_str(&source).unwrap();
         for key in [
+            "robot_pulses",
             "monster_guns",
             "native_robot_items",
             "native_robot_controls",
@@ -1158,6 +1162,7 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         assert_eq!(source.contains("robot_ammo"), field, "{kind}");
         let mut old: Value = serde_json::from_str(&source).unwrap();
         for key in [
+            "robot_pulses",
             "monster_guns",
             "native_robot_items",
             "native_robot_controls",
@@ -1225,6 +1230,7 @@ fn robot_items_without_robot_controls_are_refused() {
     );
     let mut old = source;
     for key in [
+        "robot_pulses",
         "monster_guns",
         "native_robot_items",
         "native_robot_controls",

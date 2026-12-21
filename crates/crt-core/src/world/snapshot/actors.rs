@@ -357,6 +357,7 @@ impl Area {
             world.validate_pet_orders(&restored)?;
             world.validate_move_balance(&restored)?;
             world.validate_gun_clocks(&restored, self.paused_at)?;
+            world.validate_friendship(&restored, self.paused_at)?;
             world.validate_pet_bond(&restored)?;
             world.validate_pet_play(&restored)?;
             world.validate_pet_training(&restored)?;

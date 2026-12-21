@@ -25,10 +25,10 @@ pub use catalog::{
     Injection, InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle, Medicine,
     MeleeAttack, ModifierRule, MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationAction,
     MutationCategory, MutationCost, MutationEffects, MutationModifiers, MutationPower, NeedsRates,
-    Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules,
-    SpellShape, StaminaRules, StatModifier, Tactics, Technique, TechniqueEffects,
-    TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup, TrapTool, Upgrade,
-    VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
+    PulseRadii, PulseTool, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
+    SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
+    TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup,
+    TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};

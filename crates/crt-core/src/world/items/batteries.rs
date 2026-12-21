@@ -58,6 +58,30 @@ impl Batch {
 }
 
 impl World<'_> {
+    /// An EMP empties exposed tools with built-in battery power. Keep
+    /// standalone batteries, detachable magazines and carried tools intact.
+    pub(in crate::world) fn drain_ground_tools(&mut self, center: Point, radius: u16) {
+        let mut drained = Vec::new();
+        for (&first, batch) in &self.items.batches {
+            let Some(at) = batch.position else { continue };
+            let Some(d) = self.item_definition(batch.kind) else {
+                continue;
+            };
+            if d.battery_powered
+                && d.tool_capacity > 0
+                && batch.stored_charges.unwrap_or(d.tool_initial) > 0
+                && self.exposed(center, at, radius).is_some()
+            {
+                drained.push((first, batch.units()));
+            }
+        }
+        for (first, count) in drained {
+            for offset in 0..count {
+                self.items.isolate(first + u64::from(offset)).stored_charges = Some(0);
+            }
+        }
+    }
+
     /// Installed packs share the cargo registry across all floors. Only
     /// loose ground items belong to parked maps. Visit each physical id once.
     pub(in crate::world) fn advance_mech_cells(&mut self, start: u64) {

@@ -387,7 +387,7 @@ impl Outfit {
             // A BN import places its stacks before the campaign enables the
             // rules. BnSave::validate and the snapshot then require them.
             ensure!(
-                (world.native_robot_items_enabled() || world.items.native_inventory)
+                (world.robot_item_state_enabled() || world.items.native_inventory)
                     && depth == 0
                     && gear.count == 1
                     && gear.container.is_none()

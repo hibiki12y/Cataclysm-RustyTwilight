@@ -5,8 +5,10 @@ mod damage;
 mod load;
 mod modes;
 mod modifications;
+mod pulses;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
+pub use pulses::{PulseRadii, PulseTool};
 
 use std::collections::{BTreeMap, BTreeSet};
 

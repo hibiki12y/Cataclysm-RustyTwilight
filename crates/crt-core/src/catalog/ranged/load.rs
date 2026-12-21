@@ -97,8 +97,9 @@ pub(in crate::catalog) struct Items {
     pub(super) ammo: BTreeMap<Item, AmmoStats>,
     pub(super) magazines: BTreeMap<Item, MagazineStats>,
     pub(super) explosions: BTreeMap<Item, ExplosionStats>,
+    pub(super) pulses: super::pulses::Pulses,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
-    transforms: Vec<(Item, String, u16)>,
+    transforms: Vec<(Item, String, Option<u16>)>,
     aliases: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -447,18 +448,21 @@ impl Items {
             "TOOL" => {
                 let action = &data["use_action"];
                 if action["type"] == "explosion" {
-                    if let Some(blast) = ExplosionStats::read(&action["explosion"])? {
+                    let pressure = ExplosionStats::read(&action["explosion"])?;
+                    self.pulses.add(item, def, action, pressure);
+                    if let Some(blast) = pressure {
                         self.explosions.insert(item, blast);
                     }
                 } else if action["type"] == "transform" && action["active"] == true {
-                    if let (Some(target), Some(fuse)) =
-                        (action["target"].as_str(), action["target_charges"].as_u64())
-                    {
-                        self.transforms.push((
-                            item,
-                            target.to_owned(),
-                            u16::try_from(fuse).context("invalid target_charges")?,
-                        ));
+                    if let Some(target) = action["target"].as_str() {
+                        let fuse = action["target_charges"]
+                            .as_u64()
+                            .map(u16::try_from)
+                            .transpose()
+                            .context("invalid target_charges")?;
+                        if fuse.is_some() || action["set_timer"] == true {
+                            self.transforms.push((item, target.to_owned(), fuse));
+                        }
                     }
                 }
             }
@@ -469,10 +473,12 @@ impl Items {
 
     pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>) {
         for (item, id, fuse) in self.transforms.drain(..) {
-            if let Some(&blast) = kinds
-                .get(&id)
-                .and_then(|target| self.explosions.get(target))
-            {
+            let Some(&active) = kinds.get(&id) else {
+                continue;
+            };
+            self.pulses.link(item, active, &id, fuse);
+            // Retain the original explicit-charge behavior for old saves.
+            if let (Some(fuse), Some(&blast)) = (fuse, self.explosions.get(&active)) {
                 self.explosions
                     .insert(item, ExplosionStats { fuse, ..blast });
             }

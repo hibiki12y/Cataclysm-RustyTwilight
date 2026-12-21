@@ -5,7 +5,7 @@ use super::*;
 const LIGHT: &str = "mon_turret_light";
 const HULK: &str = "mon_zombie_hulk";
 
-fn start(s: &BnSave) -> World<'static> {
+pub(super) fn start(s: &BnSave) -> World<'static> {
     let mut w = reloading(s);
     w.enable_senses(s.calendar()).unwrap();
     if !w.weapon_attacks_enabled() {

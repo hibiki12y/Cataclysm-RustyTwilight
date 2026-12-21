@@ -3,6 +3,7 @@
 
 mod explosion;
 pub(super) mod flight;
+mod pulse;
 
 use anyhow::{ensure, Result};
 use serde::Serialize;
@@ -14,6 +15,7 @@ use crate::{
 
 const MAX_RECOIL: f64 = 3000.0;
 const RANGED_SEED: u64 = 0x7261_6e67_6564_726e;
+const PULSE_SEED: u64 = 0x656d_705f_7075_6c73;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct RangedPreview {
@@ -70,6 +72,12 @@ pub struct ActiveExplosive {
 #[serde(deny_unknown_fields)]
 pub(super) struct RangedState {
     pub(super) rolls: Random,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pulses: Option<PulseState>,
     pub(super) aim: Option<Point>,
     #[serde(with = "recoil_bits")]
     pub(super) recoil: f64,
@@ -79,9 +87,24 @@ pub(super) struct RangedState {
     pub(super) gun_event: Option<crate::GunEvent>,
 }
 
+/// Keep a campaign's pulse outcomes independent of projectile dispersion.
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PulseState {
+    pulse_rules: u64,
+    rolls: Random,
+}
+
 impl RangedState {
+    pub(super) fn pulse_rules(&self) -> Option<u64> {
+        self.pulses.map(|s| s.pulse_rules)
+    }
+
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ RANGED_SEED);
+        if let Some(pulses) = &mut self.pulses {
+            pulses.rolls = Random(seed ^ PULSE_SEED);
+        }
     }
 }
 
@@ -123,6 +146,7 @@ impl World<'_> {
         );
         self.ranged = Some(RangedState {
             rolls: Random(self.combat.0 ^ RANGED_SEED),
+            pulses: None,
             aim: None,
             recoil: MAX_RECOIL,
             explosives: Vec::new(),
@@ -138,6 +162,11 @@ impl World<'_> {
 
     /// Only throw-activated tools use a fuse. Explosive cartridges detonate on firing.
     pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
+        if self.robot_pulses_enabled() {
+            if let Some(tool) = self.map.catalog().pulse_tool(item) {
+                return Some(tool.preview());
+            }
+        }
         (self.item_definition(item)?.kind == "TOOL")
             .then(|| self.map.catalog().explosion_stats(item))
             .flatten()

@@ -195,7 +195,11 @@ impl World<'_> {
             }
             if f.deactivated {
                 ensure!(
-                    self.native_robot_controls_enabled()
+                    (self.native_robot_controls_enabled()
+                        || self.robot_pulses_enabled()
+                            && def.is_some_and(
+                                |d| d.flags.contains("ELECTRONIC") && d.combat.size_penalty > 0
+                            ))
                         && f.dead
                         && f.remains.is_none()
                         && f.revivals == 0

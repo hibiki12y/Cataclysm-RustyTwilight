@@ -172,7 +172,10 @@ impl World<'_> {
 
     /// Preview the deactivation of the robot in `dir`.
     pub fn robot_shutdown(&self, dir: Direction) -> Option<RobotShutdown> {
-        let m = &self.zombies[self.shutdown_target(dir)?];
+        self.shutdown_report(&self.zombies[self.shutdown_target(dir)?])
+    }
+
+    fn shutdown_report(&self, m: &Monster<'_>) -> Option<RobotShutdown> {
         let plan = m.shutdown_plan();
         let contents = !plan.contents.is_empty() || !plan.stored.is_empty();
         let pet = m.bn_pet_effect();
@@ -280,8 +283,12 @@ impl World<'_> {
             .any(|d| d.revert_to_itype.as_deref() == Some(id))
     }
 
-    /// Robot item state is accepted only under the native robot item
-    /// rules, on one robot item outside any container.
+    /// Generated worlds can also recover a damaged robot from an EMP.
+    pub(in crate::world) fn robot_item_state_enabled(&self) -> bool {
+        self.native_robot_items_enabled() || self.robot_pulses_enabled()
+    }
+
+    /// Only one robot item outside a container can carry its own state.
     pub(in crate::world) fn valid_robot_item(&self, kind: Item, state: &RobotItemState) -> bool {
         state.valid() && self.robot_item_kind(kind)
     }
@@ -343,12 +350,30 @@ impl World<'_> {
             .filter(|id| !handled.contains(id))
             .collect();
         next.drop_cargo(at, &rest, overflow);
+        next.drop_robot_body(at, &report, overflow)?;
+        next.record_deactivation(index);
+        next.zombies.remove(index);
+        next.clear_action_feedback();
+        next.reset_aim();
+        next.advance_clock(Outcome::Waited, report.moves, elapsed, load);
+        *self = next;
+        Ok(report)
+    }
+
+    /// Return the same body and remaining rounds after a manual shutdown
+    /// or an EMP. The caller decides where detachable possessions go.
+    fn drop_robot_body(
+        &mut self,
+        at: crate::Point,
+        report: &RobotShutdown,
+        overflow: bool,
+    ) -> Result<()> {
         let mut drops = vec![StartingItem {
             id: report.item.clone(),
             count: 1,
             ..Default::default()
         }];
-        let data = next.map.catalog();
+        let data = self.map.catalog();
         for (id, &n) in &report.ammo {
             let stack = data.item_definition(id).is_some_and(|d| d.count_by_charges);
             drops.push(StartingItem {
@@ -370,17 +395,49 @@ impl World<'_> {
             }
             .nonempty();
             let (item, ammo) = drops.split_at(1);
-            next.place_overflowing(at, item, false)?;
-            next.place_overflowing(at, ammo, true)?;
+            self.place_overflowing(at, item, false)?;
+            self.place_overflowing(at, ammo, true)?;
         } else {
-            next.place_bn_stack(at, &drops)?;
+            self.place_bn_stack(at, &drops)?;
+        }
+        Ok(())
+    }
+
+    /// EMP does not open the pet menu, spend player time or put equipment
+    /// in the survivor's inventory. Stage the complete conversion so a
+    /// placement error can fall back to damage without duplicating gear.
+    pub(in crate::world) fn emp_shutdown(&mut self, index: usize) -> bool {
+        let m = &self.zombies[index];
+        if self.lifecycle.is_none()
+            || self.protected_robot(m)
+            || self.ridden_slot() == Some(m.spawn_index)
+            || m.definition.is_some_and(|d| d.flags.contains("PAY_BOT"))
+        {
+            return false;
+        }
+        let Some(report) = self.shutdown_report(m) else {
+            return false;
+        };
+        let at = m.position;
+        let mut next = self.clone();
+        if let Some(native) = &m.native {
+            for (i, piece) in native.items.iter().enumerate() {
+                if m.owns_native_slot(i)
+                    && next
+                        .place_overflowing(at, std::slice::from_ref(piece), false)
+                        .is_err()
+                {
+                    return false;
+                }
+            }
+        }
+        next.drop_cargo(at, &m.stored_pet_items().collect::<Vec<_>>(), true);
+        if next.drop_robot_body(at, &report, true).is_err() {
+            return false;
         }
         next.record_deactivation(index);
         next.zombies.remove(index);
-        next.clear_action_feedback();
-        next.reset_aim();
-        next.advance_clock(Outcome::Waited, report.moves, elapsed, load);
         *self = next;
-        Ok(report)
+        true
     }
 }

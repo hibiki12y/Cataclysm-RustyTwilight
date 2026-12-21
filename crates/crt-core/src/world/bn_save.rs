@@ -124,6 +124,9 @@ pub struct BnSave {
     /// New world imports retain monster firearm clocks and ammunition.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     monster_guns: bool,
+    /// New imports retain positive BN friendliness as a countdown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    robot_pulses: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -454,7 +457,9 @@ impl Inventory<'_> {
         }
         if active || counter != 0 {
             ensure!(
-                !def.flags.contains("BOMB") && self.data.explosion_stats(kind).is_none(),
+                !def.flags.contains("BOMB")
+                    && self.data.explosion_stats(kind).is_none()
+                    && self.data.pulse_tool(kind).is_none(),
                 "a live BN explosive cannot be imported safely: {name}"
             );
             if active && def.use_actions.contains("CABLE_ATTACH") {
@@ -1091,6 +1096,7 @@ impl BnSave {
             native_robot_controls: native_world,
             native_robot_items: native_world,
             monster_guns: native_world,
+            robot_pulses: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1127,6 +1133,10 @@ impl BnSave {
             stimulant: player.stim,
             warnings,
         })
+    }
+
+    pub fn includes_robot_pulses(&self) -> bool {
+        self.robot_pulses
     }
 
     pub fn includes_monster_guns(&self) -> bool {
@@ -1425,6 +1435,15 @@ impl BnSave {
         ensure!(
             !self.native_robot_items || self.native_robot_controls,
             "invalid BN robot item revision"
+        );
+        ensure!(
+            if self.robot_pulses {
+                self.monster_guns
+            } else {
+                self.native_monster_records()
+                    .all(|m| m.temporary_friendship.is_none())
+            },
+            "invalid BN robot pulse revision"
         );
         ensure!(
             if self.monster_guns {

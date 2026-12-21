@@ -140,6 +140,9 @@ pub struct ItemDefinition {
     /// Integrated tools keep a charge level independent of their mass.
     #[serde(skip)]
     pub tool_capacity: u32,
+    /// A built-in battery reservoir is separate from a replaceable cell.
+    #[serde(skip)]
+    pub(crate) battery_powered: bool,
     #[serde(skip)]
     pub tool_initial: u32,
     /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
@@ -1230,6 +1233,12 @@ impl Loaded {
                 .collect();
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(ammo) = record.get("ammo") {
+                def.battery_powered = ammo == "battery"
+                    || ammo
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|id| id == "battery"));
+            }
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
                 def.tool_cells = mags
                     .iter()

@@ -219,7 +219,7 @@ impl<'a> World<'a> {
         self.validate_mount()?;
         self.validate_companion_clocks()?;
         ensure!(
-            self.native_robot_items_enabled() || !self.items.has_robot_items(),
+            self.robot_item_state_enabled() || !self.items.has_robot_items(),
             "robot item state requires the native robot item rules"
         );
         ensure!(
@@ -754,6 +754,11 @@ impl<'a> World<'a> {
                 }
             }
         }
+        ensure!(
+            self.ranged.as_ref().and_then(RangedState::pulse_rules)
+                == s.ranged.as_ref().and_then(RangedState::pulse_rules),
+            "robot pulse rules changed"
+        );
         self.ranged = s.ranged.clone();
         if let Some(state) = &self.ranged {
             combat::validate_ranged(self, state, last)?;

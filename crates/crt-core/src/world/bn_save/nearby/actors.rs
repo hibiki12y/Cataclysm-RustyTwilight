@@ -325,12 +325,6 @@ impl Nearby {
             if m.dead || m.hallucination {
                 continue;
             }
-            if m.friendly > 0 {
-                inventory
-                    .warnings
-                    .insert("Temporarily friendly BN monsters were omitted.".into());
-                continue;
-            }
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;

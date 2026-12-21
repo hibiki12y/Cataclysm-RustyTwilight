@@ -26,7 +26,7 @@ fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
     (f32::from(stats.damage) * size * scale) as u16
 }
 
-fn blast_report(defender: Combatant) -> AttackReport {
+pub(super) fn blast_report(defender: Combatant) -> AttackReport {
     AttackReport {
         attacker: Combatant::Player,
         defender,
@@ -54,7 +54,7 @@ impl World<'_> {
         stats: ExplosionStats,
     ) {
         if stats.fuse == 0 {
-            self.blast(position, stats);
+            self.detonate_tool(&item_id, position, stats, self.elapsed_moves);
             return;
         }
         let detonate_at = self
@@ -91,6 +91,7 @@ impl World<'_> {
             .is_some_and(|bomb| bomb.detonate_at <= now)
         {
             let bomb = self.ranged_state().explosives.remove(0);
+            self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now);
             self.ranged_state().report = Some(RangedReport {
                 projectile: bomb.item_id,
                 target: bomb.position,
@@ -101,7 +102,22 @@ impl World<'_> {
                 thrown: None,
                 burst: None,
             });
-            self.blast_at(bomb.position, bomb.stats, now);
+        }
+    }
+
+    fn detonate_tool(&mut self, id: &str, at: Point, stats: ExplosionStats, now: u64) {
+        let catalog = self.map.catalog();
+        let pulse = catalog
+            .item_kind(id)
+            .filter(|_| self.robot_pulses_enabled())
+            .and_then(|kind| catalog.pulse_tool(kind));
+        if let Some(tool) = pulse {
+            self.apply_pulses(at, tool.radii, now);
+            if let Some(pressure) = tool.pressure {
+                self.blast_at(at, pressure, now);
+            }
+        } else {
+            self.blast_at(at, stats, now);
         }
     }
 

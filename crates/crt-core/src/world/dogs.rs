@@ -23,7 +23,6 @@ pub use play::{PetPlayPreview, PetPlayReport};
 mod stairs;
 mod training;
 use super::{Monster, World, MOVES_PER_TURN};
-use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
 pub use leash::{LeashAction, LeashState};
 pub use training::{PetTrainingPreview, PetTrainingReport};
@@ -118,90 +117,5 @@ impl World<'_> {
             && !dog.definition.is_some_and(|d| {
                 d.flags.contains("PET_WONT_FOLLOW") || d.flags.contains("IMMOBILE")
             })
-    }
-
-    fn dog_threat(&self, index: usize) -> Option<usize> {
-        let dog = &self.zombies[index];
-        if dog.is_docile() {
-            return None;
-        }
-        let from = dog.position;
-        let gap = |p: Point| from.x.abs_diff(p.x).max(from.y.abs_diff(p.y));
-        self.zombies
-            .iter()
-            .enumerate()
-            .filter(|(_, actor)| {
-                actor.attitude(self.player) == MonsterAttitude::Attack
-                    && gap(actor.position) <= 8
-                    && self.sees(from, actor.position)
-            })
-            .min_by_key(|(_, actor)| gap(actor.position))
-            .map(|(i, _)| i)
-    }
-
-    /// Reuse the monster's normal speed, path costs, trap handling and
-    /// short destination memory. Return true if it spent an action.
-    pub(super) fn advance_rescue_dog(&mut self, index: usize, now: u64) -> bool {
-        let dog = &self.zombies[index];
-        let at = dog.position;
-        let dx = u32::from(at.x.abs_diff(self.player.x));
-        let dy = u32::from(at.y.abs_diff(self.player.y));
-        let outside = match self.distance {
-            Distance::Circular => dx * dx + dy * dy >= 7,
-            Distance::Square => dx.max(dy) > 2,
-        };
-        let leading = self.pet_leashes && dog.leash_state().leading;
-        let threat = self.dog_threat(index).filter(|&i| {
-            !leading
-                || self.distance_to(at, self.player) <= 5
-                    && self.distance_to(self.player, self.zombies[i].position) < 2
-        });
-        let goal = if let Some(i) = threat {
-            let enemy = self.zombies[i].position;
-            if at.x.abs_diff(enemy.x).max(at.y.abs_diff(enemy.y)) <= 1 {
-                let stats = dog.melee_stats();
-                if !self.zombies[index].spend(u32::from(stats.attack_cost).max(1)) {
-                    return false;
-                }
-                let damage = self.roll_melee_dice(stats);
-                if self.zombies[i].hp <= damage {
-                    self.kill_monster(i);
-                } else {
-                    self.zombies[i].hp -= damage;
-                }
-                return true;
-            }
-            Some((enemy, now))
-        } else if leading {
-            (self.distance_to(at, self.player) > 1).then_some((self.player, now))
-        } else if outside && self.sees_survivor(dog, now) {
-            Some((
-                self.player,
-                now.saturating_add(5 * u64::from(MOVES_PER_TURN)),
-            ))
-        } else {
-            dog.last_seen.filter(|&(p, until)| {
-                now <= until && p != at && (p != self.player || dx.max(dy) > 1)
-            })
-        };
-        self.zombies[index].last_seen = goal;
-        if let Some((target, _)) = goal {
-            if let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) {
-                let cost = if leading {
-                    self.led_step_cost(&self.zombies[index], next, cost)
-                } else {
-                    cost
-                };
-                if !self.zombies[index].spend(cost) {
-                    return false;
-                }
-                self.zombies[index].position = next;
-                self.on_monster_trap(index, now);
-                return true;
-            }
-        }
-        self.zombies[index].last_seen = None;
-        self.zombies[index].credit = 0;
-        false
     }
 }

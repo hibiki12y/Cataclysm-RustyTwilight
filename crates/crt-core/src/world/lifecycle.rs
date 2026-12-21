@@ -138,6 +138,7 @@ impl<'a> Monster<'a> {
             std::sync::Arc::make_mut(native).transform();
         }
         let disarmed = self.disarmed();
+        let friendly_until = self.timers.friendly_until;
         let care = self.timers.care;
         let leash = self.timers.leash;
         let nickname = self.timers.nickname.take();
@@ -154,6 +155,7 @@ impl<'a> Monster<'a> {
         });
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
+        self.timers.friendly_until = friendly_until;
         self.timers.care = care;
         self.timers.leash = leash;
         self.timers.nickname = nickname;

@@ -582,7 +582,7 @@ impl World<'_> {
         }
         if let Some(state) = &obj.robot {
             ensure!(
-                self.native_robot_items_enabled()
+                self.robot_item_state_enabled()
                     && !installed
                     && batch.units() == 1
                     && batch.contents.is_none()

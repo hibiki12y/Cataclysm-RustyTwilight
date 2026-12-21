@@ -230,7 +230,7 @@ impl World<'_> {
 
     /// BN adjusts only steps toward the survivor. A slow pet keeps pace
     /// on flat ground and gets a further bonus beyond four squares.
-    pub(super) fn led_step_cost(&self, pet: &Monster<'_>, next: Point, cost: u32) -> u32 {
+    pub(in crate::world) fn led_step_cost(&self, pet: &Monster<'_>, next: Point, cost: u32) -> u32 {
         let distance = self.distance_to(pet.position, self.player);
         self.led_approach_cost(pet, distance, self.distance_to(next, self.player), cost)
     }

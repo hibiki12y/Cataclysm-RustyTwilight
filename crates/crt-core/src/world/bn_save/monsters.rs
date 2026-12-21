@@ -232,6 +232,14 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) paid_bot: Option<super::super::mounts::PaidBotClock>,
+    /// Seconds of temporary allegiance. Only negative BN values grant
+    /// lasting control, pet actions or ownership of a mount.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) temporary_friendship: Option<u32>,
     /// Imported firearm clocks, relative to the start of this campaign.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(in crate::world) guns: BTreeMap<String, GunClock>,
@@ -323,7 +331,7 @@ impl RawMonster {
         } else {
             &[]
         };
-        let move_debt = if balance < 0 && (friendly < 0 || !guns.is_empty()) {
+        let move_debt = if balance < 0 && (friendly != 0 || !guns.is_empty()) {
             balance.unsigned_abs()
         } else {
             if balance < 0 {
@@ -452,6 +460,7 @@ impl RawMonster {
             } else {
                 BTreeMap::new()
             },
+            temporary_friendship: (friendly > 0).then_some(friendly as u32),
             guns: BTreeMap::new(),
             robot_ammo: if inventory.native_world
                 && (def.revert_to_itype.is_some() || !guns.is_empty())
@@ -489,6 +498,11 @@ impl RawMonster {
                         "invalid BN firearm targeting effect"
                     );
                     targeted = seconds;
+                }
+                "pet" | "paid" if friendly > 0 => {
+                    inventory.warnings.insert(
+                        "Temporary allies do not acquire pet or payment permissions.".into(),
+                    );
                 }
                 "pet" => {
                     ensure!(
@@ -1075,6 +1089,13 @@ impl NativeMonster {
             && self.effects.map_or(true, Shared::valid)
             && self.position == position
             && self.kind == kind
+            && self.temporary_friendship.map_or(true, |seconds| {
+                (1..=i32::MAX as u32).contains(&seconds)
+                    && !self.mood.friendly
+                    && !self.evolution.is_some_and(|e| e.effect_pet)
+                    && self.pet_duration.is_none()
+                    && self.paid_duration.is_none()
+            })
             && self.credit < (u32::from(u16::MAX) + 1) * MOVES_PER_TURN
             && (self.move_debt == 0
                 || self.credit == 0
@@ -1152,7 +1173,12 @@ impl NativeMonster {
         }
         actor.credit = u64::from(self.credit);
         actor.timers.move_debt = self.move_debt;
-        if !self.guns.is_empty() || (self.move_debt > 0 && !self.mood.friendly) {
+        actor.timers.friendly_until = self
+            .temporary_friendship
+            .map(|n| u64::from(n) * u64::from(MOVES_PER_TURN));
+        if !self.guns.is_empty()
+            || (self.move_debt > 0 && !self.mood.friendly && self.temporary_friendship.is_none())
+        {
             let guns = data.monster_guns()?.for_kind(&def.id);
             ensure!(
                 !guns.is_empty()
