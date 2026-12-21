@@ -232,7 +232,10 @@ impl World<'_> {
 
     /// monexamine::deactivate_pet. Every piece lands where BN puts it, the
     /// revert item and the ammo on the robot's square, and the robot leaves
-    /// the map as an item. Nothing changes if any placement fails.
+    /// the map as an item. Under the native robot item rules the revert
+    /// item and the ammo overflow as BN's add_item_or_charges does, and an
+    /// item that no square takes is lost. Nothing changes if any placement
+    /// fails.
     pub fn deactivate_robot(&mut self, dir: Direction) -> Result<RobotShutdown> {
         let report = self.robot_shutdown(dir).context("no robot to deactivate")?;
         let index = self.shutdown_target(dir).context("missing robot")?;
@@ -297,7 +300,16 @@ impl World<'_> {
                 ..Default::default()
             });
         }
-        next.place_bn_stack(at, &drops)?;
+        if next.native_robot_items_enabled() {
+            // BN places the item with add_item_or_charges and ignores a
+            // refusal, so an item that fits nowhere is lost. Each ammo
+            // entry then goes through spawn_an_item.
+            let (item, ammo) = drops.split_at(1);
+            next.place_overflowing(at, item, false)?;
+            next.place_overflowing(at, ammo, true)?;
+        } else {
+            next.place_bn_stack(at, &drops)?;
+        }
         next.record_deactivation(index);
         next.zombies.remove(index);
         next.clear_action_feedback();

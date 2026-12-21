@@ -13,6 +13,8 @@ mod found;
 mod gas_mask;
 mod liquids;
 mod modifications;
+mod overflow;
+pub(super) use overflow::ItemDrop;
 mod profile;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};

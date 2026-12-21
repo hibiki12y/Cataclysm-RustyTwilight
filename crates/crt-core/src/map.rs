@@ -243,15 +243,18 @@ impl<'a> Map<'a> {
     }
 
     pub fn standing_cost(&self, point: Point) -> Option<u16> {
+        self.resident(point).and_then(|cell| self.walk_cost(cell))
+    }
+
+    /// A square of BN's reality bubble. A native map leaves out the
+    /// submaps that BN never saved.
+    pub(crate) fn resident(&self, point: Point) -> Option<Cell<'a>> {
         let cell = self.at(point)?;
-        if self
+        let unsaved = self
             .native
             .as_ref()
-            .is_some_and(|f| f.saved & (1 << (point.y / 12 * 10 + point.x / 12)) == 0)
-        {
-            return None;
-        }
-        self.walk_cost(cell)
+            .is_some_and(|f| f.saved & (1 << (point.y / 12 * 10 + point.x / 12)) == 0);
+        (!unsaved).then_some(cell)
     }
 
     /// Static blood marks from the original mission map.

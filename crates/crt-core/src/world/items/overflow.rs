@@ -1,0 +1,472 @@
+//! BN mapbuffer::add_item_or_charges with overflow, as the native robot
+//! item rules use it for a robot's shutdown drop and an unload spill.
+//!
+//! The port leaves out what CRT does not model:
+//! - Vehicles neither block the route nor hold the item.
+//! - An item's drop hook (item::on_drop) never runs; no robot drop has one.
+//! - A non-benign trap on a NO_FLOOR tile closes the tile. BN may
+//!   instead explore the floor below, which never reaches a target on the
+//!   same level.
+//! - Only loose ammunition merges into an existing stack, and only up to
+//!   the CRT pack limit. Other count-by-charges items form a new stack.
+use std::collections::HashMap;
+
+use super::{has_flag, World};
+use crate::{character::StartingItem, map::Cell, Point};
+use anyhow::Result;
+
+/// BN mapbuffer.cpp MAX_ITEM_IN_SQUARE.
+const MAX_ITEMS_IN_SQUARE: usize = 4096;
+/// add_item_or_charges searches this far for overflow.
+const OVERFLOW_RADIUS: i32 = 2;
+/// pathfinding_settings max_length: 4 times the radius.
+const ROUTE_LENGTH: i32 = 8;
+
+/// Where one physical BN item went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::world) enum ItemDrop {
+    /// A new item on this square, with its physical ids.
+    Placed { at: Point, ids: Vec<u64> },
+    /// The charges joined the existing stack `into` on this square.
+    Merged { at: Point, into: u64 },
+    /// map::spawn_an_item destroys an item on a DESTROY_ITEM square, and a
+    /// liquid on a SWIMMABLE one, before it is placed.
+    Destroyed,
+    /// No square accepts it. Every BN caller here then loses the item.
+    Refused,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Open,
+    Closed,
+}
+
+struct Node {
+    state: State,
+    g: i32,
+}
+
+/// One square as BN's legacy pathfinder reads it.
+struct Tile {
+    /// map::move_cost_internal. Zero is impassable.
+    cost: i32,
+    trap: bool,
+    sharp: bool,
+    no_floor: bool,
+}
+
+impl Tile {
+    /// PF_SLOW, PF_WALL, PF_TRAP or PF_SHARP. CRT has no PF_VEHICLE.
+    fn non_normal(&self) -> bool {
+        self.cost > 2 || self.cost <= 0 || self.trap || self.sharp
+    }
+}
+
+/// libstdc++'s std::priority_queue with pair_greater_cmp_first. Only the
+/// score is compared, so ties leave in the order that push_heap and
+/// __adjust_heap produce.
+#[derive(Default)]
+struct OpenList(Vec<(i32, Point)>);
+
+impl OpenList {
+    fn push(&mut self, entry: (i32, Point)) {
+        self.0.push(entry);
+        let hole = self.0.len() - 1;
+        self.sift_up(hole, 0, entry);
+    }
+
+    fn sift_up(&mut self, mut hole: usize, top: usize, value: (i32, Point)) {
+        while hole > top {
+            let parent = (hole - 1) / 2;
+            if self.0[parent].0 <= value.0 {
+                break;
+            }
+            self.0[hole] = self.0[parent];
+            hole = parent;
+        }
+        self.0[hole] = value;
+    }
+
+    fn pop(&mut self) -> Option<Point> {
+        let last = self.0.pop()?;
+        if self.0.is_empty() {
+            return Some(last.1);
+        }
+        let top = std::mem::replace(&mut self.0[0], last);
+        let len = self.0.len();
+        let mut hole = 0;
+        let mut child = 0;
+        while child < (len - 1) / 2 {
+            child = 2 * (child + 1);
+            if self.0[child].0 > self.0[child - 1].0 {
+                child -= 1;
+            }
+            self.0[hole] = self.0[child];
+            hole = child;
+        }
+        if len % 2 == 0 && child == (len - 2) / 2 {
+            child = 2 * (child + 1);
+            self.0[hole] = self.0[child - 1];
+            hole = child - 1;
+        }
+        self.sift_up(hole, 0, last);
+        Some(top.1)
+    }
+}
+
+fn offset(p: Point, dx: i32, dy: i32) -> Option<Point> {
+    Some(Point {
+        x: u16::try_from(i32::from(p.x) + dx).ok()?,
+        y: u16::try_from(i32::from(p.y) + dy).ok()?,
+    })
+}
+
+/// closest_points_first(p, 2) without the centre: the first ring from
+/// east clockwise, then the second ring from (2, -1).
+fn overflow_squares(origin: Point) -> impl Iterator<Item = Point> {
+    let side = 2 * OVERFLOW_RADIUS + 1;
+    let (mut x, mut y, mut dx, mut dy) = (1, 0, 1, 0);
+    (1..side * side).filter_map(move |i| {
+        if i > 1 {
+            if x == y || (x < 0 && x == -y) || (x > 0 && x == 1 - y) {
+                (dx, dy) = (-dy, dx);
+            }
+            x += dx;
+            y += dy;
+        }
+        offset(origin, x, y)
+    })
+}
+
+impl World<'_> {
+    fn route_tile(&self, p: Point) -> Option<Tile> {
+        let cell = self.map.resident(p)?;
+        Some(Tile {
+            cost: cell.move_cost().map_or(0, i32::from),
+            trap: self.hostile_trap(p),
+            sharp: has_flag(cell, "SHARP"),
+            no_floor: cell.terrain.flags.contains("NO_FLOOR"),
+        })
+    }
+
+    /// map::route(f, t, pathfinding_settings(0, 2, 8, 0, false, true,
+    /// false, false, false)) is not empty: no bashing, doors, climbing or
+    /// stairs, and a trap costs 500.
+    fn overflow_route(&self, from: Point, to: Point) -> bool {
+        if from == to || self.map.resident(from).is_none() || self.map.resident(to).is_none() {
+            return false;
+        }
+        let normal = |p: Point| self.route_tile(p).is_some_and(|t| !t.non_normal());
+        if normal(from) && from.line_to(to).all(normal) {
+            return true;
+        }
+        let distance = |a: Point, b: Point| i32::from(self.distance_to(a, b));
+        if distance(from, to) > OVERFLOW_RADIUS {
+            return false;
+        }
+        let mut nodes: HashMap<Point, Node> = HashMap::new();
+        let mut open = OpenList::default();
+        nodes.insert(
+            from,
+            Node {
+                state: State::Open,
+                g: 0,
+            },
+        );
+        open.push((0, from));
+        const STEPS: [(i32, i32); 8] = [
+            (-1, 0),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+            (1, 1),
+        ];
+        while let Some(cur) = open.pop() {
+            let node = nodes.get_mut(&cur).expect("queued node");
+            if node.state == State::Closed {
+                continue;
+            }
+            if node.g > ROUTE_LENGTH {
+                return false;
+            }
+            if cur == to {
+                return true;
+            }
+            node.state = State::Closed;
+            let g = node.g;
+            if self.route_tile(cur).is_none() {
+                continue;
+            }
+            for (dx, dy) in STEPS {
+                let Some(p) = offset(cur, dx, dy) else {
+                    continue;
+                };
+                if nodes.get(&p).is_some_and(|n| n.state == State::Closed) {
+                    continue;
+                }
+                let close = |nodes: &mut HashMap<Point, Node>| {
+                    nodes.insert(
+                        p,
+                        Node {
+                            state: State::Closed,
+                            g: 0,
+                        },
+                    );
+                };
+                let Some(tile) = self.route_tile(p) else {
+                    close(&mut nodes);
+                    continue;
+                };
+                let mut new_g = g + i32::from(dx != 0 && dy != 0);
+                if !tile.non_normal() {
+                    new_g += 2;
+                } else {
+                    if tile.cost == 0 {
+                        close(&mut nodes);
+                        continue;
+                    }
+                    new_g += tile.cost;
+                    if tile.trap {
+                        if tile.no_floor {
+                            close(&mut nodes);
+                            continue;
+                        }
+                        new_g += 500;
+                    }
+                }
+                let better = nodes.get(&p).map_or(true, |n| new_g < n.g);
+                if better {
+                    nodes.insert(
+                        p,
+                        Node {
+                            state: State::Open,
+                            g: new_g,
+                        },
+                    );
+                    open.push((new_g + 2 * distance(p, to), p));
+                }
+            }
+        }
+        false
+    }
+
+    /// Volume and item count already on a square, leaving out `moving`.
+    fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
+        self.instances()
+            .filter(|it| it.position == Some(at) && !moving.contains(&it.id))
+            .fold((0, 0), |(volume, count), it| {
+                (volume + self.dimensions(it).1, count + 1)
+            })
+    }
+
+    /// BN's valid_tile with the NOITEM test of try_place and valid_limits.
+    fn accepts(&self, cell: Cell<'_>, at: Point, ids: &[u64], liquid: bool, ring: bool) -> bool {
+        let volume: u64 = ids
+            .iter()
+            .filter_map(|&id| self.instance(id))
+            .map(|it| self.dimensions(it).1)
+            .sum();
+        let noitem = has_flag(cell, "NOITEM");
+        if has_flag(cell, "DESTROY_ITEM")
+            || (liquid && has_flag(cell, "SWIMMABLE"))
+            || (ring && (noitem || has_flag(cell, "SEALED")))
+            || (noitem && !(liquid && has_flag(cell, "LIQUIDCONT")))
+        {
+            return false;
+        }
+        let max = cell.furniture.unwrap_or(cell.terrain).max_volume_ml;
+        let (stored, count) = self.square_load(at, ids);
+        stored <= max && volume <= max - stored && count < MAX_ITEMS_IN_SQUARE
+    }
+
+    /// item::merge_charges into the first stack on the square that BN
+    /// would stack with.
+    fn merge_rounds(&mut self, at: Point, id: u64) -> Option<u64> {
+        let (_, new) = self.items.batch(id)?;
+        self.map.catalog().ammo_stats(new.kind)?;
+        let rounds = self.loose_rounds(id)?;
+        let plain = |w: &Self, other: u64| {
+            !w.items.provenance.contains_key(&other)
+                && !w.items.alterations.contains_key(&other)
+                && !w.items.native_tags.contains_key(&other)
+        };
+        if !plain(self, id) {
+            return None;
+        }
+        let (into, total) = self.items.batches().find_map(|(first, b)| {
+            (first != id
+                && b.position == Some(at)
+                && b.kind == new.kind
+                && b.units() == 1
+                && b.damage == new.damage
+                && b.born_at == new.born_at
+                && b.rot_delta == new.rot_delta
+                && b.stored_charges.is_none()
+                && plain(self, first))
+            .then(|| Some((first, self.loose_rounds(first)?.checked_add(rounds)?)))
+            .flatten()
+        })?;
+        let full = self.item_definition(new.kind)?.default_charges.max(1);
+        if total == full {
+            self.items.portions.remove(&into);
+        } else {
+            self.items.portions.insert(into, total);
+        }
+        self.dismiss_item(id);
+        Some(into)
+    }
+
+    /// Settle items that were just put on `origin` as one BN item. With
+    /// `spawn`, map::spawn_an_item may first destroy it there.
+    pub(in crate::world) fn settle_overflowing(
+        &mut self,
+        origin: Point,
+        ids: &[u64],
+        spawn: bool,
+    ) -> ItemDrop {
+        let Some(first) = ids.first().and_then(|&id| self.instance(id)) else {
+            return ItemDrop::Refused;
+        };
+        let def = self.item_definition(first.kind);
+        let liquid = def.is_some_and(|d| d.liquid);
+        let no_drop = def.is_some_and(|d| d.flags.contains("NO_DROP"));
+        let origin_cell = self.map.at(origin);
+        let destroyed = spawn
+            && origin_cell.is_some_and(|c| {
+                has_flag(c, "DESTROY_ITEM") || (liquid && has_flag(c, "SWIMMABLE"))
+            });
+        let target = if destroyed || no_drop {
+            None
+        } else if origin_cell.is_some_and(|c| self.accepts(c, origin, ids, liquid, false)) {
+            Some(origin)
+        } else {
+            overflow_squares(origin).find(|&p| {
+                self.overflow_route(origin, p)
+                    && self
+                        .map
+                        .resident(p)
+                        .is_some_and(|c| self.accepts(c, p, ids, liquid, true))
+            })
+        };
+        let Some(at) = target else {
+            for &id in ids {
+                self.dismiss_item(id);
+            }
+            return if destroyed {
+                ItemDrop::Destroyed
+            } else {
+                ItemDrop::Refused
+            };
+        };
+        if let [id] = ids {
+            if let Some(into) = self.merge_rounds(at, *id) {
+                return ItemDrop::Merged { at, into };
+            }
+        }
+        if at != origin {
+            for &id in ids {
+                let batch = self.items.isolate(id);
+                let (kind, count) = (batch.kind, batch.count);
+                batch.position = Some(at);
+                self.items.remove_ground(origin, kind, count);
+                self.items.add_ground(at, kind, count);
+            }
+            self.invalidate_visibility();
+        }
+        ItemDrop::Placed {
+            at,
+            ids: ids.to_vec(),
+        }
+    }
+
+    /// map::add_item_or_charges for each physical item of `items`, in
+    /// order. A count-by-charges entry is one item; any other entry is
+    /// `count` items. With `spawn`, each goes through map::spawn_an_item.
+    pub(in crate::world) fn place_overflowing(
+        &mut self,
+        origin: Point,
+        items: &[StartingItem],
+        spawn: bool,
+    ) -> Result<Vec<ItemDrop>> {
+        let mut drops = Vec::new();
+        for item in items {
+            let stack = self
+                .map
+                .catalog()
+                .item_definition(&item.id)
+                .is_some_and(|d| d.count_by_charges);
+            let copies = if stack { 1 } else { item.count };
+            for _ in 0..copies {
+                let copy = StartingItem {
+                    count: if stack { item.count } else { 1 },
+                    ..item.clone()
+                };
+                let ids = self.place_bn_stack(origin, &[copy])?;
+                drops.push(self.settle_overflowing(origin, &ids, spawn));
+            }
+        }
+        Ok(drops)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The overflow ring must follow BN's spiral_generator_impl, which
+    /// starts east and turns clockwise (y grows south). The crowded BN
+    /// case only lands south because east and south-east are tried first.
+    #[test]
+    fn overflow_squares_follow_the_bn_spiral() {
+        let at = Point { x: 10, y: 10 };
+        let order: Vec<_> = overflow_squares(at)
+            .map(|p| (i32::from(p.x) - 10, i32::from(p.y) - 10))
+            .collect();
+        assert_eq!(
+            order[..9],
+            [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (2, -1),
+            ]
+        );
+        assert_eq!(order.len(), 24);
+        let mut unique = order.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 24);
+    }
+
+    /// Ties in BN's open list leave in libstdc++ heap order, which decides
+    /// whether a route over the length limit is noticed first. The expected
+    /// order comes from std::priority_queue<std::pair<int, int>> with
+    /// pair_greater_cmp_first, compiled with g++ 14 for this sequence.
+    #[test]
+    fn open_list_ties_follow_libstdcxx() {
+        let scores = [5, 3, 3, 7, 3, 5, 1, 3, 5, 7, 3, 1];
+        let mut open = OpenList::default();
+        let mut popped = Vec::new();
+        for (i, score) in scores.into_iter().enumerate() {
+            open.push((score, Point { x: i as u16, y: 0 }));
+            if i % 4 == 3 {
+                popped.push(open.pop().unwrap().x);
+            }
+        }
+        while let Some(p) = open.pop() {
+            popped.push(p.x);
+        }
+        assert_eq!(popped, EXPECTED_TIES);
+    }
+
+    const EXPECTED_TIES: [u16; 12] = [1, 6, 11, 7, 2, 4, 10, 8, 0, 5, 9, 3];
+}

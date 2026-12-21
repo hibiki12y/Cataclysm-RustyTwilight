@@ -5,8 +5,8 @@
 //! the native record, or from `starting_ammo` for a robot that never came
 //! from a save. Every key is a BN item id with a positive count.
 use crate::{
-    character::StartingItem, fingerprint::Fingerprint, world::Monster, world::World, Direction,
-    MonsterDefinition, Outcome, MOVES_PER_TURN,
+    character::StartingItem, fingerprint::Fingerprint, world::items::ItemDrop, world::Monster,
+    world::World, Direction, MonsterDefinition, Outcome, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -14,6 +14,16 @@ use std::collections::BTreeMap;
 
 /// The monster flags these rules read.
 const AMMO_FLAGS: [&str; 2] = ["DROPS_AMMO", "INTERIOR_AMMO"];
+/// Tile flags that add_item_or_charges and its overflow route read.
+const DROP_FLAGS: [&str; 7] = [
+    "NOITEM",
+    "SEALED",
+    "DESTROY_ITEM",
+    "LIQUIDCONT",
+    "SWIMMABLE",
+    "NO_FLOOR",
+    "SHARP",
+];
 
 /// One ammo id and an amount: rounds for count-by-charges ammo, otherwise
 /// whole items, as BN counts them.
@@ -179,6 +189,23 @@ impl World<'_> {
                 })
                 .collect();
             hash.record(&(&d.id, marked, slots))?;
+        }
+        // The shutdown drop and the unload spill overflow by these tile
+        // rules. The map checksum covers only tile ids, and max_volume is
+        // outside the legacy definition checksum, so bind them here.
+        let tiles = data
+            .terrains()
+            .map(|d| ("terrain", d))
+            .chain(data.furnishings().map(|d| ("furniture", d)));
+        for (layer, d) in tiles {
+            let flags: Vec<_> = DROP_FLAGS
+                .into_iter()
+                .filter(|f| d.flags.contains(*f))
+                .collect();
+            hash.record(&(layer, &d.id, d.cost, d.max_volume_ml, flags, &d.trap))?;
+        }
+        for t in data.traps() {
+            hash.record(&("trap", &t.id, t.benign))?;
         }
         self.mounts.as_mut().expect("mount rules").robot_items = Some(hash.finish());
         Ok(())
@@ -386,8 +413,11 @@ impl World<'_> {
 
     /// monexamine::unload_monster_weapons. Every loaded round of `id` goes
     /// into the inventory for 100 moves, count-by-charges ammo as one
-    /// stack. What cannot be carried stays at the survivor's feet, where
-    /// BN's i_add_or_drop puts it.
+    /// stack. BN's i_add_or_drop spills what cannot be carried from the
+    /// survivor's square with add_item_or_charges. If no square takes a
+    /// count-by-charges stack, nothing changes. Other ammo moves one item
+    /// at a time and stops at the first that fits nowhere: the robot keeps
+    /// the rest and, as in BN, a partial unload takes no time.
     pub fn unload_robot(
         &mut self,
         dir: Direction,
@@ -415,29 +445,51 @@ impl World<'_> {
         let load = self.load();
         let elapsed = self.elapsed_cost(preview.moves);
         let mut next = self.clone();
-        let drop = StartingItem {
-            id: id.to_owned(),
-            count: if stack { 1 } else { count },
-            charges: stack.then_some(count),
-            ..Default::default()
-        };
-        for copy in next.place_bn_stack(next.player, &[drop])? {
-            let _ = next.pickup(copy);
+        let (copies, each) = if stack { (1, count) } else { (count, 1) };
+        let mut moved = 0;
+        for _ in 0..copies {
+            let drop = StartingItem {
+                id: id.to_owned(),
+                count: 1,
+                charges: stack.then_some(each),
+                ..Default::default()
+            };
+            let spilled: Vec<_> = next
+                .place_bn_stack(next.player, &[drop])?
+                .into_iter()
+                .filter(|&copy| !matches!(next.pickup(copy), Outcome::PickedUp(_)))
+                .collect();
+            if !spilled.is_empty()
+                && next.settle_overflowing(next.player, &spilled, false) == ItemDrop::Refused
+            {
+                break;
+            }
+            moved += each;
         }
+        ensure!(moved > 0, "you can't unload the robot right now");
         let m = &mut next.zombies[index];
         let mut ammo = m.live_robot_ammo();
-        ammo.remove(id);
+        if moved == count {
+            ammo.remove(id);
+        } else {
+            *ammo.get_mut(id).context("missing robot ammo")? -= moved;
+        }
         m.set_robot_ammo(ammo);
         next.clear_action_feedback();
         next.reset_aim();
-        next.advance_clock(Outcome::Waited, preview.moves, elapsed, load);
+        let moves = if moved == count {
+            next.advance_clock(Outcome::Waited, preview.moves, elapsed, load);
+            preview.moves
+        } else {
+            0
+        };
         *self = next;
         Ok(RobotAmmoChange {
             slot: slot.to_owned(),
             id: id.to_owned(),
-            count,
+            count: moved,
             unloaded: true,
-            moves: preview.moves,
+            moves,
         })
     }
 

@@ -8,6 +8,8 @@ use crt_core::{
     RobotShutdown,
 };
 
+#[path = "robot_drops.rs"]
+mod robot_drops;
 #[path = "robot_items.rs"]
 mod robot_items;
 

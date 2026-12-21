@@ -194,6 +194,10 @@ pub struct Definition {
     /// ter_t::is_diggable tests digging_results.result_ter.
     #[serde(skip)]
     pub diggable: bool,
+    /// BN map_data_common_t::max_volume in ml, read by add_item_or_charges.
+    /// Bound by the native robot item rules, outside the legacy checksum.
+    #[serde(skip)]
+    pub max_volume_ml: u64,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -591,6 +595,7 @@ struct Source {
     trap: Option<String>,
     digging_results: Option<serde_json::Value>,
     light_emitted: Option<u16>,
+    max_volume: Option<serde_json::Value>,
     #[serde(flatten)]
     site: settlement::Source,
     move_cost: Option<i16>,
@@ -960,6 +965,7 @@ struct Fields {
     trap: Option<String>,
     diggable: bool,
     light_emitted: u16,
+    max_volume: Option<serde_json::Value>,
     site: SiteRules,
     cost: Option<i16>,
     flags: BTreeSet<String>,
@@ -992,6 +998,9 @@ impl Fields {
         }
         if let Some(level) = source.light_emitted {
             self.light_emitted = level;
+        }
+        if let Some(volume) = &source.max_volume {
+            self.max_volume = Some(volume.clone());
         }
         if let Some(flags) = &source.flags {
             self.flags.clone_from(flags);
@@ -1032,9 +1041,17 @@ impl Fields {
                 && (self.flags.contains("WALL") || self.flags.contains("CONNECT_TO_WALL")))
             .then(|| "WALL".to_owned())
         });
+        // DEFAULT_MAX_VOLUME_IN_SQUARE is 1000 L.
+        let max_volume_ml = match &self.max_volume {
+            None => 1_000_000,
+            Some(value) => crate::catalog::weapon::volume_ml(value)
+                .and_then(|ml| u64::try_from(ml).ok())
+                .context("invalid max_volume")?,
+        };
         Ok(Definition {
             id: id.to_owned(),
             name: self.name.context("missing name")?,
+            max_volume_ml,
             symbol,
             connect_group,
             cost,

@@ -285,6 +285,36 @@ impl<'a> World<'a> {
         trap.is_some_and(|t| !t.benign && t.action != "none")
     }
 
+    /// BN get_pf_special_from_tile sets PF_TRAP when the tile's own trap
+    /// or its terrain trap is not benign. Removed and hidden traps count
+    /// as BN's map sees them.
+    pub(super) fn hostile_trap(&self, p: Point) -> bool {
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        let placed = if let Some(area) = self.trap_area() {
+            let key = index(&self.map, p);
+            area.removed
+                .binary_search(&key)
+                .is_err()
+                .then(|| area.placed.get(&key).map(String::as_str))
+                .flatten()
+        } else {
+            self.map
+                .initial_traps()
+                .iter()
+                .find(|t| t.position == p)
+                .map(|t| t.id)
+        };
+        cell.terrain
+            .trap
+            .as_deref()
+            .into_iter()
+            .chain(placed)
+            .filter_map(|id| self.map.catalog().trap(id))
+            .any(|t| !t.benign)
+    }
+
     pub fn dangerous_trap(&self, p: Point) -> bool {
         self.known_trap(p)
             .is_some_and(|t| !t.benign && t.action != "none")
