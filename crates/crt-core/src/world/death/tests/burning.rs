@@ -19,6 +19,14 @@ fn ignite(w: &mut World, seconds: u16) -> u16 {
     scorch
 }
 
+/// Squares with fire of any level.
+fn ablaze(w: &World) -> usize {
+    (0..23)
+        .flat_map(|y| (0..23).map(move |x| Point { x, y }))
+        .filter(|&p| w.field_at(p, Fire) > 0)
+        .count()
+}
+
 fn heard(w: &World) -> Vec<u8> {
     let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let sounds = state["senses"]["zones"]["valley"]["sounds"]
@@ -67,7 +75,7 @@ fn fire_deaths_have_the_six_outcomes_of_the_capture() {
                     "spark"
                 }
                 ("mon_gas_zombie", true, _) => {
-                    assert!(heat > 60 && peak == 3, "{heat} {peak}");
+                    assert_eq!((heat, peak, ablaze(&w)), (83, 3, 33));
                     assert_eq!(sound, [110]);
                     "fuel_lit"
                 }
@@ -77,7 +85,7 @@ fn fire_deaths_have_the_six_outcomes_of_the_capture() {
                 }
                 (_, true, 0) => "fizzle",
                 _ => {
-                    assert_eq!((heat, peak), (15, 3));
+                    assert_eq!((heat, peak, ablaze(&w)), (15, 3, 13));
                     assert_eq!(sound, [140]);
                     "flash"
                 }
@@ -96,6 +104,48 @@ fn fire_deaths_have_the_six_outcomes_of_the_capture() {
     for coin in ["fuel", "spark", "fizzle", "flash"] {
         assert!(seen[coin] >= 3, "{seen:?}");
     }
+}
+
+/// The fire of a death is shared evenly by the squares of each ring. Around
+/// the burner the capture holds 3, then 1 on all eight neighbors and on four
+/// squares of the second ring. A corridor leaves two neighbors, which take 3
+/// each, and closed walls keep the fire inside.
+#[test]
+fn fire_is_thin_in_the_open_and_dense_between_walls() {
+    let blazing = |tiles: &[(Point, &str, Option<&str>)]| {
+        let mut w = Arena {
+            tiles,
+            ..Arena::default()
+        }
+        .with(&[("mon_zombie_flamer", CENTER)]);
+        let burner = w.zombies[0].clone();
+        w.spread_fire(&burner, 15);
+        w
+    };
+    let level = |w: &World, dx, dy| w.field_at(at(dx, dy), Fire);
+    let open = blazing(&[]);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let expected = if (dx, dy) == (0, 0) { 3 } else { 1 };
+            assert_eq!(level(&open, dx, dy), expected);
+        }
+    }
+    assert_eq!((total(&open, Fire), ablaze(&open)), (15, 13));
+
+    let walls: Vec<_> = (-3..=3)
+        .flat_map(|dx| [(at(dx, -1), "t_wall", None), (at(dx, 1), "t_wall", None)])
+        .collect();
+    let corridor = blazing(&walls);
+    let row: Vec<_> = (-3..=3).map(|dx| level(&corridor, dx, 0)).collect();
+    assert_eq!(row, [0, 3, 3, 3, 3, 3, 0]);
+
+    let cell: Vec<_> = walls
+        .iter()
+        .copied()
+        .chain([(at(-1, 0), "t_wall", None), (at(1, 0), "t_wall", None)])
+        .collect();
+    let closed = blazing(&cell);
+    assert_eq!((total(&closed, Fire), ablaze(&closed)), (3, 1));
 }
 
 /// BN burns a new fire of D seconds at once and then D + 1 more times, for

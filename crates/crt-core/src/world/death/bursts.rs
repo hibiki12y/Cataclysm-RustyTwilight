@@ -1,10 +1,7 @@
 //! Resolve the condition once, after loot placement succeeds. The same
 //! decision controls the body, the fire and any secondary pressure wave.
 use crate::{
-    catalog::{DeathBurst, FieldRelease},
-    random::Random,
-    world::ranged::BlastQueue,
-    ExplosionStats, FieldKind, Monster, World,
+    catalog::DeathBurst, random::Random, world::ranged::BlastQueue, ExplosionStats, Monster, World,
 };
 
 pub(super) enum Burst {
@@ -71,31 +68,21 @@ impl World<'_> {
         blasts: &mut BlastQueue,
     ) {
         self.witness_flames(actor, &burst);
-        let (amount, dense, reach, noise) = match burst {
+        // Nine overlapping bursts of 18 left 83 levels in the native capture
+        // of the conflagration. The others are a single burst.
+        let (amount, noise) = match burst {
             Burst::None | Burst::Fizzle => return,
             Burst::Pressure(stats, rolls) => {
                 blasts.push(actor.kind.id(), actor.position, stats, rolls);
                 return;
             }
-            Burst::Spark => (1, 0, 0, 0),
-            Burst::Fireball => (15, 10, 30, 140),
-            Burst::Conflagration => (80, 20, 60, 110),
+            Burst::Spark => (1, 0),
+            Burst::Fireball => (15, 140),
+            Burst::Conflagration => (83, 110),
         };
         if noise > 0 {
             self.noise(actor.position, noise, self.elapsed_moves);
         }
-        if self.environment.is_some() {
-            self.release_field(
-                actor,
-                FieldRelease {
-                    kind: FieldKind::Fire,
-                    minimum: amount,
-                    maximum: amount,
-                    intensity: 3,
-                    dense,
-                    reach,
-                },
-            );
-        }
+        self.spread_fire(actor, amount);
     }
 }
