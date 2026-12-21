@@ -2946,8 +2946,8 @@ def native_pay_bot(stage, report, source, cells):
     check(cash(report) == bn_cash(source), f"{stage} cash-card debit order")
     bag = robot.get("storage_item")
     contents = sorted(it["typeid"] for it in robot.get("inv", []))
-    # CRT reports a bag only for a pet. A lapsed bot keeps it attached,
-    # which the floor check below confirms: only the contents dropped.
+    # CRT reports a bag only for a pet. The floor check below shows that
+    # only the contents dropped; continue_pay_bot checks the kept bag.
     check(("bag" in actor) == actor["robot"]["friendly"], f"{stage} bag report")
     if bag and "bag" in actor:
         state = actor["bag"]
@@ -2975,7 +2975,20 @@ def native_pay_bot(stage, report, source, cells):
         )
 
 
-def continue_pay_bot(play, initial):
+def checkpoint_bot(folder, slot):
+    """The grocery bot's imported record and its runtime state in a checkpoint."""
+    game = json.loads((folder / slot).read_bytes())["game"]
+    (record,) = game["compatibility"]["imported"]["nearby"]["actors"]["states"]
+    (live,) = [
+        m
+        for zone in game["state"]["world"]["zones"]
+        for m in zone.get("monsters", [])
+        if m["kind"]["id"] == "mon_grocerybot"
+    ]
+    return record, live
+
+
+def continue_pay_bot(play, initial, folder):
     def state(report):
         actor = robot_actor(report)
         bag = actor.get("bag")
@@ -3022,9 +3035,34 @@ def continue_pay_bot(play, initial):
             and dropped(after) == dropped(target),
             f"{begin} {keys!r} did not match {end}",
         )
+        if end == "bag_expired":
+            # The lapse empties the bag and clears has_bag, but the bag
+            # itself stays attached to the bot, as in BN.
+            _, live = checkpoint_bot(folder, "action")
+            check(
+                live["timers"]["bag"]
+                == {
+                    "fitted": None,
+                    "removed": False,
+                    "taken": [0, 1],
+                    "unflagged": True,
+                },
+                f"{begin} lapse detached the bag or kept its contents",
+            )
         check(
             after == play("again", ["--load", "action"], ""),
             f"{end} changed on restore",
+        )
+    for stage in initial:
+        # BN resets the PAID_BOT cooldown to one turn when friendship ends.
+        # CRT keeps that imported clock and the native bag of a lapsed bot.
+        record, _ = checkpoint_bot(folder, stage)
+        lapsed = stage.endswith("expired")
+        check(
+            record.get("paid_bot")
+            == ({"cooldown": 1, "enabled": True} if lapsed else None)
+            and bool(record["items"]) == stage.startswith("bag_"),
+            f"{stage} imported PAID_BOT clock or bag",
         )
 
 
@@ -5240,7 +5278,7 @@ def compare(case, args, folder):
     if case == "robot_card":
         continue_robot_card(play, initial, expected)
     if case == "pay_bot":
-        continue_pay_bot(play, initial)
+        continue_pay_bot(play, initial, folder)
     if case == "robot_off":
         continue_robot_off(play, initial, expected)
     if case == "mount_fear":
