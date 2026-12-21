@@ -816,8 +816,9 @@
   continue with `-.`, not `_6-.`, and close it with `_` before waiting.
 - In a native case, capture a stage before anything that refunds the
   cost you compare. `process_turn` gives the survivor its next moves and
-  hid the 100 moves of `mount_creature`. CRT counts world time, so scale
-  BN moves by the actor's speed: a 150-speed pilot spends 67. Select a
-  wandering monster on its own square, never on a fixed one, and fail a
-  stage that must have the preview instead of skipping it. Assert a
-  0-second BN effect as present; do not fold it into a missing one.
+  hid the 100 moves of `mount_creature`. BN counts moves and CRT counts
+  world time, so state the speed you convert at and whether BN agrees.
+  Select a wandering monster on its own square, never on a fixed one,
+  and fail a stage that must have the preview instead of skipping it.
+  Assert a 0-second BN effect as present; do not fold it into a missing
+  one.

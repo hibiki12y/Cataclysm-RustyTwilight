@@ -2917,7 +2917,10 @@ def continue_robot_card(play, initial, expected):
         spent = after["elapsed_moves"] - initial[begin]["elapsed_moves"]
         # The BN test refills the survivor's moves between its steps, so
         # only the swipe's and the boarding's own 100 moves compare. CRT
-        # counts world time, where a 150-speed pilot's 100 moves take 67.
+        # counts world time and bills mounting at the speed after it
+        # (World::change_riding, shared with horses): BN's 100 moves take
+        # 67 at the frame's 150. BN's pilot instead waits for the next
+        # turn, a whole 100; this check pins CRT's existing conversion.
         bn_spent = max(expected[begin]["moves"] - expected[end]["moves"], 0)
         speed = expected[end]["speed"]
         check(
