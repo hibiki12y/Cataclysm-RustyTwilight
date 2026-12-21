@@ -139,7 +139,7 @@ def main():
             sys.exit("no package is left")
         row = lambda k: {f: pk[k][f] for f in ("title", "size", "native_capture", "risk", "owns_integrator_files")} | {"id": k}
         print(json.dumps({"wave": plan["merged_waves"], "repo": str(REPO), "root": cfg["root"], "branch": cfg["branch"],
-                          "lanes": min(room, len(waves[0])), "jobs": cfg["lane_jobs"], "packages": [row(k) for k in waves[0]]},
+                          "lanes": min(room, len(waves[0])), "packages": [row(k) for k in waves[0]]},
                          ensure_ascii=False))
     elif cmd == "show":
         print(json.dumps(pk[rest[0]], ensure_ascii=False, indent=1))

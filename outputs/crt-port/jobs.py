@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Share the computer between lanes: run a command with as many jobs as are free now.
+
+Usage: jobs.py COMMAND [ARG...]     e.g. jobs.py cargo clippy --workspace, or jobs.py cmake --build DIR
+The command gets its share as CARGO_BUILD_JOBS, CMAKE_BUILD_PARALLEL_LEVEL and CRT_JOBS.
+All lanes draw from the pool "jobs_total" in packages.json. The kernel frees the share when the command ends or is killed.
+"""
+import fcntl, json, os, pathlib, sys, time
+
+HERE = pathlib.Path(__file__).resolve().parent
+STEP = 4            # jobs in one slot
+LEAST, MOST = 8, 48  # one build gains nothing above 48 jobs
+WAIT = 180          # seconds to wait for a share before starting with the least
+
+
+def available_gib():
+    text = pathlib.Path("/proc/meminfo").read_text()
+    return int(text.split("MemAvailable:")[1].split()[0]) / 2**20
+
+
+def take():
+    """Lock slots and return the number of jobs. The locks stay open for this process and its children."""
+    if os.environ.get("CRT_JOBS"):
+        return int(os.environ["CRT_JOBS"])
+    cfg = json.loads((HERE / "packages.json").read_text())["policy"]
+    room = pathlib.Path(cfg["root"]) / "jobs"
+    room.mkdir(parents=True, exist_ok=True)
+    start, told = time.time(), False
+    while True:
+        with open(room / "gate", "w") as gate:  # one process chooses at a time
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            free = []
+            for i in range(cfg["jobs_total"] // STEP):
+                fd = os.open(room / f"slot-{i:02}", os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    free.append(fd)
+                except BlockingIOError:
+                    os.close(fd)
+            # Leave half of the rest for the next lane.
+            want = min(max(len(free) // 2, LEAST // STEP), MOST // STEP)
+            late = time.time() - start > WAIT
+            fits = available_gib() > cfg["memory_reserve_gib"]
+            if (len(free) >= want and fits) or late:
+                for fd in free[want:]:
+                    os.close(fd)
+                for fd in free[:want]:
+                    os.set_inheritable(fd, True)
+                jobs = max(min(len(free), want) * STEP, LEAST) if fits else LEAST
+                break
+            for fd in free:
+                os.close(fd)
+        if not told:
+            print(f"jobs.py: waiting for a share ({len(free) * STEP} jobs, {available_gib():.0f} GiB free)", file=sys.stderr, flush=True)
+            told = True
+        time.sleep(2)
+    os.environ.update(CRT_JOBS=str(jobs), CARGO_BUILD_JOBS=str(jobs), CMAKE_BUILD_PARALLEL_LEVEL=str(jobs))
+    print(f"jobs.py: {jobs} jobs", file=sys.stderr, flush=True)
+    return jobs
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    take()
+    os.nice(5)  # keep the user's own programs responsive
+    os.execvp(sys.argv[1], sys.argv[1:])

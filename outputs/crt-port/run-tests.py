@@ -7,10 +7,16 @@ Run it in the root of a checkout. The exit code is 1 when a build or a test fail
 """
 import argparse, concurrent.futures as cf, json, os, pathlib, re, subprocess, sys, time
 
+sys.dont_write_bytecode = True
+import jobs
+
 ap = argparse.ArgumentParser()
-ap.add_argument("-j", type=int, default=12, help="processes at once, two test threads each")
+ap.add_argument("-j", type=int, help="least number of processes, two test threads each; more run when jobs.py grants a larger share")
 ap.add_argument("--timeout", type=int, default=900)
 opt, select = ap.parse_known_args()
+share = jobs.take()
+os.nice(5)
+opt.j = max(opt.j or 4, share // 2)
 start = time.time()
 build = subprocess.run(
     ["cargo", "test", "--locked", "--no-run", "--message-format=json", *(select or ["--workspace"])],

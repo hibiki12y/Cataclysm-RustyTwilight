@@ -2,14 +2,15 @@
  "policy": {
   "root": "/home/deepsky/workspace/crt-port",
   "branch": "rusty-twilight",
-  "max_lanes": 5,
-  "lane_jobs": 10,
-  "lane_gib": 12,
+  "max_lanes": 12,
+  "lane_gib": 18,
   "integration_gib": 40,
   "reserve_gib": 60,
-  "wave_packages": 10,
-  "wave_load": 22,
-  "seam_users": 6
+  "wave_packages": 14,
+  "wave_load": 32,
+  "seam_users": 8,
+  "jobs_total": 80,
+  "memory_reserve_gib": 20
  },
  "merged_waves": 0,
  "integrator_files": [
@@ -27,32 +28,34 @@
   "crates/crt/tests/checkpoint/compatibility.rs"
  ],
  "seam_files": [
-  "crates/crt-core/src/lib.rs",
-  "crates/crt-core/src/world.rs",
+  "crates/crt-core/examples/compare_bn.rs",
   "crates/crt-core/src/catalog.rs",
-  "crates/crt-core/src/world/snapshot.rs",
-  "crates/crt-core/src/world/items.rs",
-  "crates/crt-core/src/world/bn_save.rs",
-  "crates/crt-core/src/world/settlement.rs",
-  "crates/crt-core/src/mapgen/mod.rs",
   "crates/crt-core/src/crafting/mod.rs",
-  "crates/crt-core/src/world/vehicles/mod.rs",
+  "crates/crt-core/src/lib.rs",
+  "crates/crt-core/src/mapgen/mod.rs",
+  "crates/crt-core/src/world.rs",
+  "crates/crt-core/src/world/bn_save.rs",
   "crates/crt-core/src/world/community/mod.rs",
   "crates/crt-core/src/world/community/save.rs",
+  "crates/crt-core/src/world/items.rs",
   "crates/crt-core/src/world/lifecycle.rs",
+  "crates/crt-core/src/world/settlement.rs",
+  "crates/crt-core/src/world/snapshot.rs",
+  "crates/crt-core/src/world/vehicles/mod.rs",
+  "crates/crt-core/tests/bn_world.rs",
+  "crates/crt/src/checkpoint/state.rs",
+  "crates/crt/src/client.rs",
+  "crates/crt/src/controls.rs",
   "crates/crt/src/main.rs",
   "crates/crt/src/mission.rs",
   "crates/crt/src/view.rs",
-  "crates/crt/src/controls.rs",
-  "crates/crt/src/checkpoint/state.rs",
   "crates/crt/src/view/actions.rs",
-  "crates/crt/src/graphics/draw.rs",
-  "crates/crt/src/graphics/mod.rs",
-  "crates/crt-core/tests/bn_world.rs",
-  "crates/crt-core/examples/compare_bn.rs",
-  "crates/scripts/native-save-smoke.py",
+  "crates/crt/src/view/scene.rs",
+  "crates/crt/src/view/sight.rs",
+  "crates/crt/src/view/snapshot.rs",
+  "crates/scripts/demo-worlds.py",
   "crates/scripts/import-smoke.py",
-  "crates/scripts/demo-worlds.py"
+  "crates/scripts/native-save-smoke.py"
  ],
  "packages": {
   "combat-attack-registry": {
@@ -2711,6 +2714,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-output",
     "f-wave-gate"
    ],
    "exclusive_files": [
@@ -2718,8 +2722,7 @@
     "crates/crt-core/src/world/environment/fields.rs",
     "crates/crt-core/src/world/bn_save/nearby/fixtures.rs",
     "crates/crt-core/src/map/conditions.rs",
-    "crates/crt/src/view/weather.rs",
-    "crates/crt/src/graphics/terrain.rs"
+    "crates/crt/src/view/weather.rs"
    ],
    "seam_files": [
     "crates/crt-core/src/lib.rs",
@@ -2746,7 +2749,9 @@
     "모든 종류에 두 언어의 이름과 화면 기호가 있다.",
     "다른 묶음이 id만으로 필드를 놓을 수 있다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "The sprite id, fallback, glyph and colour of a new kind go into field_look in view/weather.rs. SDL and JSON then show it without an edit in graphics/."
+   ]
   },
   "sm-field-contact": {
    "title": "새 필드의 접촉 효과",
@@ -2853,6 +2858,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
     "f-wave-gate",
     "sm-morale-ledger"
    ],
@@ -2898,6 +2904,7 @@
    "owns_integrator_files": false,
    "needs": [
     "b-world-options",
+    "f-client-panel",
     "f-wave-gate",
     "sm-morale-ledger"
    ],
@@ -3083,6 +3090,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
     "f-wave-gate",
     "sm-timed-effects",
     "sm-trait-data"
@@ -3279,6 +3287,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
     "f-wave-gate",
     "sm-timed-effects"
    ],
@@ -3938,7 +3947,8 @@
    "review_notes": [
     "It adds a second per-item state field to the item Object, next to NativeItemState from b-item-foundation. Both edit items/snapshot.rs and character/gear.rs. → Add its fields to the common state from B22:carrier. The two shared files then need no edit.",
     "It defines per-item state (world/items/state.rs, items/snapshot.rs, character/gear.rs) that b-item-foundation defines again as NativeItemState in the same Object and StartingItem structs. It also defines the use-action registry and client menu that sm-item-use defines again. → Make this the only typed use_action registry and use menu (FND-item-actions). Drop state.rs and leave all per-item state to B22:carrier. A plain transform changes only the item kind. New ItemDefinition fields must be serde(skip), as the existing ones are, so that old fingerprints stay equal.",
-    "공용 기반 역할: One typed use_action registry and one use menu (merge of I01:core and S02:use-action). items-use-core and sm-item-use build the same parser, dispatcher and client command in the same four existing files. Today ItemDefinition keeps only string action names plus special cases such as firestarter and robot_use, so object-form parameters are lost."
+    "공용 기반 역할: One typed use_action registry and one use menu (merge of I01:core and S02:use-action). items-use-core and sm-item-use build the same parser, dispatcher and client command in the same four existing files. Today ItemDefinition keeps only string action names plus special cases such as firestarter and robot_use, so object-form parameters are lost.",
+    "the use menu is a PanelDef without a direct key; view/uses.rs returns ListPanel data, not text rows. Uses that need a neighbouring square ask for it with Step::Square."
    ]
   },
   "items-active-tools": {
@@ -5716,8 +5726,9 @@
    "exclusive_files": [],
    "seam_files": [
     "crates/crt-core/src/catalog.rs",
-    "crates/crt/src/view.rs",
-    "crates/crt/src/mission.rs"
+    "crates/crt/src/controls.rs",
+    "crates/crt/src/mission.rs",
+    "crates/crt/src/view.rs"
    ],
    "new_files": [
     "crates/crt-core/src/catalog/scores.rs",
@@ -5736,7 +5747,9 @@
     "죽으면 사망 원인, 능력치, 기술, 처치 수와 소지품을 담은 추모 기록을 파일로 남긴다.",
     "같은 죽음을 다시 불러와도 기록이 중복되지 않는다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "The memorial file follows the same rule as the diary export: a directory from the launcher, no path in a notice."
+   ]
   },
   "misc-instruments": {
    "title": "측정·관측 도구와 전력망 배선",
@@ -5959,7 +5972,9 @@
     "자유 글을 한글로 입력하고 고칠 수 있다.",
     "일지는 저장·복원한 뒤에도 같고 텍스트 파일로 내보낼 수 있다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "pages are rows of a ListPanel and free text uses Step::Text. A page longer than 2048 bytes is written in several entries. The export goes into a directory that the launcher passes in, next to the save. Never use the current directory or HOME, and never show the path in a notice."
+   ]
   },
   "misc-tutorial": {
    "title": "튜토리얼",
@@ -6026,10 +6041,11 @@
     "crates/crt/src/view/homestead.rs"
    ],
    "seam_files": [
+    "crates/crt-core/src/catalog.rs",
     "crates/crt-core/src/lib.rs",
     "crates/crt-core/src/world.rs",
     "crates/crt-core/src/world/snapshot.rs",
-    "crates/crt-core/src/catalog.rs"
+    "crates/crt/src/controls.rs"
    ],
    "new_files": [
     "crates/crt-core/src/world/worksite.rs",
@@ -6054,7 +6070,8 @@
     "옛 규칙 버전의 캠페인에는 새 메뉴와 상태가 나타나지 않는다"
    ],
    "review_notes": [
-    "It is planned as a homestead sub-menu, but five other areas need the same menu and job engine. Its report and key also need checkpoint/state.rs and the integrator key allowlist, which are not mentioned. → Split it: the menu, registry and job engine become FND-site-work. Logging stays here as the first user."
+    "It is planned as a homestead sub-menu, but five other areas need the same menu and job engine. Its report and key also need checkpoint/state.rs and the integrator key allowlist, which are not mentioned. → Split it: the menu, registry and job engine become FND-site-work. Logging stays here as the first user.",
+    "Its list uses the reserved key '."
    ]
   },
   "w-smash": {
@@ -7319,7 +7336,9 @@
     "crates/crt-core/src/world/senses/passages.rs"
    ],
    "seam_files": [
-    "crates/crt/src/view.rs"
+    "crates/crt/src/view.rs",
+    "crates/crt/src/view/scene.rs",
+    "crates/crt/src/view/sight.rs"
    ],
    "new_files": [
     "crates/crt-core/src/world/senses/openings.rs",
@@ -7339,7 +7358,9 @@
     "멈춘 층의 몬스터는 보이기만 하고 시간이 흐르지 않는다",
     "한 층만 있는 지도의 시야 결과와 속도는 바뀌지 않는다"
    ],
-   "review_notes": []
+   "review_notes": [
+    "squares, monsters and items of the floor below go through Seen into Scene, so that SDL and JSON show them as the terminal does."
+   ]
   },
   "veh-foundation": {
    "title": "차량 확장 지점과 공용 부품 파손",
@@ -8441,6 +8462,7 @@
    ],
    "seam_files": [
     "crates/crt/src/controls.rs",
+    "crates/crt/src/controls/mobility.rs",
     "crates/crt/src/view.rs"
    ],
    "new_files": [
@@ -9130,9 +9152,10 @@
    "seam_files": [
     "crates/crt-core/src/world/community/mod.rs",
     "crates/crt-core/src/world/community/turns.rs",
+    "crates/crt/src/checkpoint/state.rs",
+    "crates/crt/src/controls.rs",
     "crates/crt/src/controls/community.rs",
-    "crates/crt/src/view/community.rs",
-    "crates/crt/src/checkpoint/state.rs"
+    "crates/crt/src/view/community.rs"
    ],
    "new_files": [
     "crates/crt-core/src/world/community/orders.rs",
@@ -9322,7 +9345,8 @@
    "seam_files": [
     "crates/crt-core/src/world/community/mod.rs",
     "crates/crt-core/src/world/community/turns.rs",
-    "crates/crt/src/checkpoint/state.rs"
+    "crates/crt/src/checkpoint/state.rs",
+    "crates/crt/src/controls.rs"
    ],
    "new_files": [
     "crates/crt-core/src/world/community/trade.rs",
@@ -9800,7 +9824,8 @@
     "기록이 체크포인트에서 유지되고, 이전 체크포인트는 빈 기록으로 읽힌다."
    ],
    "review_notes": [
-    "Every package that adds a notice would edit the Notice enum, matched 31 times in view.rs and also in graphics/mod.rs, terminal.rs and controls. If this runs in the same wave as those packages, its shared notice function arrives too late. → Do the shared notice function in FND-client-panel. Keep only the history, search and repeat count here."
+    "Every package that adds a notice would edit the Notice enum, matched 31 times in view.rs and also in graphics/mod.rs, terminal.rs and controls. If this runs in the same wave as those packages, its shared notice function arrives too late. → Do the shared notice function in FND-client-panel. Keep only the history, search and repeat count here.",
+    "the history is a ListPanel, search is the shared filter, and the key is \\. The latest notice stays in Snapshot.screen, and no front end keeps its own copy."
    ]
   },
   "ui-look": {
@@ -9848,7 +9873,9 @@
     "모퉁이를 엿보면 이동하지 않고 그 칸의 시야를 보고 시간이 든다.",
     "시야 안의 물품과 몬스터를 거리순으로 나열하고, 두 물품의 수치를 나란히 비교한다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "PanelDef.open returns Step::Square, so the key ` starts with the cursor on the map, and Enter opens the details. Text about a square comes from View::inspect or from a function beside it. The core module survey.rs returns only visible items and monsters, so the client needs no visibility rule of its own. The package needs no edit in client/keys.rs, client/pointer.rs or graphics/."
+   ]
   },
   "ui-advanced-inventory": {
    "title": "두 장소 사이의 일괄 옮기기와 물품 끌기",
@@ -9895,7 +9922,8 @@
     "끌기를 켜고 걸으면 발밑 물품이 따라온다."
    ],
    "review_notes": [
-    "Hauling moves the items under the player on every step, so it needs a hook in the walking code in world/mobility.rs. That file is not listed. → Add world/mobility.rs as a seam line and keep it out of the ui-pickup-rules wave."
+    "Hauling moves the items under the player on every step, so it needs a hook in the walking code in world/mobility.rs. That file is not listed. → Add world/mobility.rs as a seam line and keep it out of the ui-pickup-rules wave.",
+    "one list with a column for the place, and actions that change source and destination. The key is (."
    ]
   },
   "ui-zones": {
@@ -9943,7 +9971,9 @@
     "물품이 어느 구역에 속하는지 묻는 함수가 BN의 분류 순서를 따른다.",
     "구역이 체크포인트에서 유지된다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "Step::Area selects the rectangle, Step::Text renames a zone, and ListPanel.marks shows the squares of the selected zone. The key is )."
+   ]
   },
   "ui-loot-sorting": {
    "title": "물품 자동 정리와 재료 가져오기",
@@ -10069,7 +10099,9 @@
     "crates/crt-core/src/world.rs",
     "crates/crt-core/src/world/items.rs",
     "crates/crt-core/src/world/snapshot.rs",
-    "crates/crt/src/checkpoint/state.rs"
+    "crates/crt/src/checkpoint/state.rs",
+    "crates/crt/src/controls.rs",
+    "crates/crt/src/view.rs"
    ],
    "new_files": [
     "crates/crt-core/src/world/items/auto_pickup.rs",
@@ -10134,7 +10166,9 @@
     "이름, 태도와 거리 규칙을 더하고 지울 수 있다.",
     "막힌 입력은 턴을 쓰지 않는다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "name rules are typed in the shared text field; the rules are a ListPanel."
+   ]
   },
   "ui-overmap-travel": {
    "title": "지도 메모와 여러 지역 자동 이동",
@@ -10151,16 +10185,18 @@
    "owns_integrator_files": false,
    "needs": [
     "f-client-panel",
+    "f-client-status",
     "f-wave-gate"
    ],
    "exclusive_files": [
     "crates/crt/src/view/campaign.rs",
     "crates/crt/src/controls/campaign.rs",
-    "crates/crt/src/graphics/travel.rs"
+    "crates/crt/src/client/walk.rs"
    ],
    "seam_files": [
+    "crates/crt/src/checkpoint/state.rs",
     "crates/crt/src/controls.rs",
-    "crates/crt/src/checkpoint/state.rs"
+    "crates/crt/src/main.rs"
    ],
    "new_files": [
     "crates/crt/src/map_notes.rs",
@@ -10181,7 +10217,8 @@
     "자동 이동의 걸음마다 직접 걸은 것과 같은 입력 기록이 남는다."
    ],
    "review_notes": [
-    "The dependency on U02:safe is not technical, because automatic travel already stops on hazards and new discoveries. Any edit to mission/campaign.rs is integrator-owned. → Remove the dependency. Keep it in a different wave from w-atlas, which owns the same view/campaign.rs."
+    "The dependency on U02:safe is not technical, because automatic travel already stops on hazards and new discoveries. Any edit to mission/campaign.rs is integrator-owned. → Remove the dependency. Keep it in a different wave from w-atlas, which owns the same view/campaign.rs.",
+    "route and safety checks are shared, and a front end only sends Stride. Extend Status.route for a route over several regions. Notes are written through the shared text field."
    ]
   },
   "ui-translation-loader": {
@@ -10198,6 +10235,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
     "f-wave-gate"
    ],
    "exclusive_files": [],
@@ -10223,7 +10261,9 @@
     "언어 13종을 고를 수 있고, 화면 문구가 없는 언어는 영어 문구를 쓴다.",
     "View::item의 한국어 이름 표를 옮긴 뒤에도 기존 화면 테스트가 통과한다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "The language stays an argument of View and Snapshot, not part of Session."
+   ]
   },
   "ui-translation-apply": {
    "title": "물품, 몬스터, 특성과 대화에 번역 적용",
@@ -10335,6 +10375,8 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
+    "f-client-status",
     "f-wave-gate",
     "ui-messages"
    ],
@@ -10344,11 +10386,13 @@
     "crates/crt/src/graphics/mod.rs"
    ],
    "seam_files": [
-    "crates/crt/src/main.rs"
+    "crates/crt/src/client.rs",
+    "crates/crt/src/main.rs",
+    "crates/crt/src/view/snapshot.rs"
    ],
    "new_files": [
     "crates/crt/src/graphics/soundpack.rs",
-    "crates/crt/src/graphics/sound_events.rs"
+    "crates/crt/src/client/sounds.rs"
    ],
    "native_capture": "none",
    "capture_note": "",
@@ -10360,9 +10404,12 @@
     "BN 형식의 사운드팩 폴더에서 효과음과 재생 목록을 읽는다.",
     "총격, 근접 공격, 발소리, 날씨와 피격에 맞는 소리가 거리와 귀먹음에 따른 음량으로 난다.",
     "사운드팩이나 소리 장치가 없어도 게임이 그대로 돈다.",
-    "소리 재생이 난수와 게임 결과를 바꾸지 않는다."
+    "소리 재생이 난수와 게임 결과를 바꾸지 않는다.",
+    "총을 쏜 뒤 언어를 바꾸고, 저장하고, 목록을 넘겨도 총소리가 다시 나지 않는다. 같은 총을 다시 쏘면 난다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "shared code decides which sounds the survivor heard and stores them as Heard { action, sounds } with the number of the action that caused them. A front end plays them only when the number is higher than the last one it played, and it plays nothing for its first snapshot."
+   ]
   },
   "lua-hook-bus": {
    "title": "모드에 매이지 않는 Lua 훅 등록과 호출",
@@ -11111,6 +11158,7 @@
    "owns_integrator_files": false,
    "needs": [
     "b-item-foundation",
+    "f-client-panel",
     "f-wave-gate"
    ],
    "exclusive_files": [],
@@ -11710,6 +11758,7 @@
    "foundation": false,
    "owns_integrator_files": false,
    "needs": [
+    "f-client-panel",
     "f-wave-gate",
     "sm-timed-effects"
    ],
@@ -11991,6 +12040,7 @@
    "owns_integrator_files": false,
    "needs": [
     "b-map-foundation",
+    "f-client-panel",
     "f-wave-gate"
    ],
    "exclusive_files": [
@@ -12024,7 +12074,9 @@
     "알고 있던 함정은 처음부터 표시되고, 이미 없어진 함정은 무시한다.",
     "기억 파일이 없어도 가져오기가 성공한다."
    ],
-   "review_notes": []
+   "review_notes": [
+    "if memory later keeps an id beside the glyph, extend Cell::Memory. Do not add a second way to show remembered squares."
+   ]
   },
   "b-map-records": {
    "title": "낙서·냄새·라디오·추적 차량",
@@ -12042,6 +12094,7 @@
    "owns_integrator_files": false,
    "needs": [
     "b-map-foundation",
+    "f-client-panel",
     "f-wave-gate"
    ],
    "exclusive_files": [],
@@ -12722,7 +12775,8 @@
     "시험에서 규칙 필드를 이름으로 지우던 코드가 공용 도우미를 쓴다."
    ],
    "review_notes": [
-    "Each release today adds a bool to BnSave (death_blasts at bn_save.rs l.135), an includes_ function, an enable_ call and checks in mission.rs. Eight test files also strip that field by name. With hundreds of packages every wave would edit all of these places. One stored wave number, one World query and one test helper that produces an older save remove that work. The integrator does this once and afterwards only raises the number."
+    "Each release today adds a bool to BnSave (death_blasts at bn_save.rs l.135), an includes_ function, an enable_ call and checks in mission.rs. Eight test files also strip that field by name. With hundreds of packages every wave would edit all of these places. One stored wave number, one World query and one test helper that produces an older save remove that work. The integrator does this once and afterwards only raises the number.",
+    "f-client-input and f-client-output run at the same time and own main.rs and view.rs; nobody edits controls.rs in wave 0. Keep mission::CampaignRules and the uses in main.rs (lines 1275, 1775 and 2383) valid. If main.rs must change, the integrator does it after the merge."
    ]
   },
   "f-actor-slots": {
@@ -12802,7 +12856,8 @@
     "기존 공격 보고의 저장 형식과 화면 문구가 그대로다."
    ],
    "review_notes": [
-    "Combatant knows only Player and Monster, Shot.defender uses None for the player, and strikes and special attacks read self.player. world/snapshot/combat.rs validates each saved report by kind. No package lists that file or view/combat.rs, but every attack on a resident, vehicle or other monster needs both. The change must keep the saved names of the two existing variants."
+    "Combatant knows only Player and Monster, Shot.defender uses None for the player, and strikes and special attacks read self.player. world/snapshot/combat.rs validates each saved report by kind. No package lists that file or view/combat.rs, but every attack on a resident, vehicle or other monster needs both. The change must keep the saved names of the two existing variants.",
+    "the combat log names every attacker (view/combat.rs:232-244), also one the survivor could not see. While changing the reports, store whether the attacker was visible at the time of the attack. Old reports and their text stay the same."
    ]
   },
   "f-client-panel": {
@@ -12817,19 +12872,33 @@
    "foundation": true,
    "owns_integrator_files": true,
    "needs": [
+    "f-client-input",
+    "f-client-output",
     "f-wave-gate"
    ],
    "exclusive_files": [
     "crates/crt/src/controls.rs",
     "crates/crt/src/view.rs",
     "crates/crt/src/view/actions.rs",
+    "crates/crt/src/view/screen.rs",
+    "crates/crt/src/view/marks.rs",
+    "crates/crt/src/view/snapshot.rs",
+    "crates/crt/src/view/graphical.rs",
     "crates/crt/src/graphics/draw.rs",
     "crates/crt/src/graphics/mod.rs",
+    "crates/crt/src/terminal.rs",
+    "crates/crt/src/client.rs",
+    "crates/crt/src/client/keys.rs",
+    "crates/crt/src/client/pointer.rs",
     "crates/crt/src/checkpoint/state.rs"
    ],
-   "seam_files": [],
+   "seam_files": [
+    "crates/crt/src/main.rs"
+   ],
    "new_files": [
     "crates/crt/src/controls/panels.rs",
+    "crates/crt/src/controls/panels/record.rs",
+    "crates/crt/src/controls/panels/tests.rs",
     "crates/crt/src/view/panels.rs",
     "crates/crt/src/messages.rs"
    ],
@@ -12841,10 +12910,23 @@
     "새 목록 화면과 명령을 등록 한 줄로 추가할 수 있다.",
     "보고와 알림, 기록 키를 공용 경로로 저장하고 복원 때 검사한다.",
     "한국어와 영어, 56×21과 80×24에서 기존 화면이 그대로다.",
-    "시험용 목록 하나로 입력, 저장과 재개를 확인한다."
+    "시험용 목록 하나로 입력, 저장과 재개를 확인한다.",
+    "시험용 목록 하나를 controls.rs의 표에 한 항목으로 등록하면 terminal.rs와 graphics/를 고치지 않고 두 클라이언트에서 열리고, 클릭과 키로 같은 항목을 고른다.",
+    "글쇠가 없는 목록도 F1, SDL 옆 단추와 Panel 명령으로 id만 써서 열린다. 목록을 여는 것은 시간을 쓰지 않고 기록되지 않는다.",
+    "시험용 목록의 한글 입력칸에 q, p, r, 마침표, 빗금, 공백, { 와 }가 든 글을 넣고, 입력 도중과 입력 뒤에 저장하고 불러오고 재생한 결과가 같다.",
+    "시험용 목록이 칸 하나와 사각형 구역을 지도에서 고르게 한다. 고르는 동안 지도가 보이고 방향키와 클릭이 커서를 옮기며, 두 클라이언트가 같은 표시를 그린다. 보이지 않는 칸의 글은 내용을 드러내지 않는다.",
+    "목록은 줄 id, 칸, 설명, 선택 여부, 입력칸과 명령을 담은 자료로 JSON에 나오고, 글줄은 공용 함수 하나가 그 자료로 만든다.",
+    "없는 줄 id, 닫힌 목록에 늦게 도착한 선택과 쓸 수 없는 목록은 거부하고 세션을 바꾸지 않는다.",
+    "잘리거나 고친 기록, 모르는 목록과 한도를 넘은 글이 든 저장은 상태를 바꾸기 전에 거부한다.",
+    "행동 번호는 확정된 행동마다 한 번 오른다. 저장, 언어 변경, 목록 넘기기와 거부된 입력에는 오르지 않고, 불러오기와 재시작 뒤에도 줄지 않으며, 체크포인트를 바꾸지 않는다.",
+    "설득을 한 뒤와 Lua 기술을 산 뒤의 저장을 다시 불러오고 같은 파일에 또 저장할 수 있다.",
+    "명령과 Snapshot JSON만으로 시험용 목록을 열고, 고르고, 글을 넣고, 저장한 뒤 이어서 한다."
    ],
    "review_notes": [
-    "Every new screen or command now edits Mode, Notice, Session, the exhaustive matches in view.rs, view/actions.rs, graphics/draw.rs and graphics/mod.rs, MissionState validation, and the recorded-key allowlist in the integrator-owned checkpoint.rs. One panel mode that takes a list of core choices, one recorded command form, one report shape and one notice function lets a feature register from its own file. The integrator reserves the keys once. It takes over the notice function of ui-messages. Existing screens stay unchanged so that old replays still open."
+    "Every new screen or command now edits Mode, Notice, Session, the exhaustive matches in view.rs, view/actions.rs, graphics/draw.rs and graphics/mod.rs, MissionState validation, and the recorded-key allowlist in the integrator-owned checkpoint.rs. One panel mode that takes a list of core choices, one recorded command form, one report shape and one notice function lets a feature register from its own file. The integrator reserves the keys once. It takes over the notice function of ui-messages. Existing screens stay unchanged so that old replays still open.",
+    "Review notes, registration and keys: (1) The PANELS table stays in controls.rs beside the `mod` lines, because packages that register a list already have that file as a seam. Do not build it with a macro: rustfmt would then skip the modules. (2) PanelDef.key is optional. The free printable keys in Mode::Move are ' ` \\ ( ). Fixed owners: ' w-worksite, ` ui-look, \\ ui-messages, ( ui-advanced-inventory, ) ui-zones. All other lists open by id from Language::actions, which F1, the SDL sidebar and a browser already show. A test checks that keys are unique and that no older command uses them. (3) Command gets two variants, Panel { id } and Choose { panel, row, action }. Later packages add none. (4) Action letters inside a list are a-z, 0-9 and '.', without p, q, r and the navigation keys j, k, w, s. '/' opens the shared filter, which is never recorded.",
+    "Review notes, text and map cursor: (1) Handle the open editor in Session::key before the conversion to lower case, as the pet name does (controls.rs:596-600). In this editor '.' and '/' are ordinary characters. Enter reaches the session as '\\n' and submits; Esc cancels. The older editors keep '.' as their end. (2) Session::editing() includes PanelMenu.edit. SDL starts its text input for it as for a pet name (graphics/mod.rs:805-814). (3) Mode::Panel with a MapCursor is a map mode: map_mode, local_map, the arrow table, pointer::click and Place.focus follow the cursor as they follow aim today. A primary click moves the cursor, a click on the cursor or Enter confirms, Esc leaves the cursor first. An area takes two confirmations. (4) Append the panel's marks and the cursor in snapshot.rs. In view.rs, local_map draws the same marks with one generic path. (5) Compile marks.rs and graphical.rs in every build: the terminal shows View::inspect for the cursor square. Scene, Seen and Snapshot keep their cfg, because the terminal does not use them.",
+    "Review notes, recording: (1) One form, {id:row:deed}, written only by Session::choose after choose() returned Changed. A failed attempt leaves nothing in the history: restore_commands allows at most 1024 bytes after the last commit (controls.rs:270-283). (2) Text is lower-case hex of UTF-8, at most 2048 bytes before encoding. (3) replay reads a whole record when it meets '{' outside text input, checks it and calls PanelDef.choose directly. It never sends a decoded character as a key. A record whose result is not Changed is an error. (4) history_offset (controls.rs:184-198) must never cut inside a record. The saved-action check (checkpoint.rs:1355-1398) removes complete, valid records first, as vehicle_keys does for part ids, and then checks the remaining keys. '{' is refused in saves of older versions. (5) That check also lacks 'p' for Persuade (controls/community.rs:59) and '%' for the Lua skill purchase (controls.rs:527-530). The tests must do the real action, save, load and save again. (6) Increase the action number in commit_commands, the one place where actions are committed. client::apply carries it over when Load replaces the session. (7) A notice is one data type that becomes a Line. (8) If the package grows too much, move (5) out first. The registry, editor, map cursor, record and action number must stay."
    ]
   },
   "f-site-work": {
@@ -12919,6 +13001,200 @@
    ],
    "review_notes": [
     "The Npc struct is a fixed record and community/save.rs recomputes hostility, gear, debt, credit and mission history, rejecting any other value. Eight packages would each change that validation and the single loop in turns.rs. A small state container with one restore check and one turn step per feature, like the vehicle foundation, also lets dialogue and trade start without waiting for the large N04 import package."
+   ]
+  },
+  "f-client-input": {
+   "title": "터미널과 SDL이 함께 쓰는 명령 경계",
+   "status": "todo",
+   "area": "foundation",
+   "items": [],
+   "size": "L",
+   "risk": "medium",
+   "value": "high",
+   "priority": false,
+   "foundation": true,
+   "owns_integrator_files": false,
+   "needs": [],
+   "exclusive_files": [
+    "crates/crt/src/main.rs",
+    "crates/crt/src/terminal.rs",
+    "crates/crt/src/checkpoint/slot.rs",
+    "crates/crt/src/graphics/mod.rs",
+    "crates/crt/src/graphics/slots.rs",
+    "crates/crt/src/graphics/travel.rs"
+   ],
+   "seam_files": [],
+   "new_files": [
+    "crates/crt/src/client.rs",
+    "crates/crt/src/client/keys.rs",
+    "crates/crt/src/client/pointer.rs",
+    "crates/crt/src/client/slots.rs",
+    "crates/crt/src/client/walk.rs"
+   ],
+   "native_capture": "none",
+   "capture_note": "",
+   "bn_sources": [],
+   "saved_state": "없음. 저장 형식, 기록 문자열과 재생 결과를 바꾸지 않는다. 자동 이동 경로와 슬롯 확인 상태는 지금처럼 저장하지 않는다.",
+   "acceptance": [
+    "터미널과 SDL이 같은 translate 함수로 문자 키, 방향키, Enter, Esc와 Backspace를 명령으로 바꾼다. 모든 Mode와 하위 메뉴를 표 하나로 시험한다.",
+    "저장, 불러오기, 슬롯 선택, 취소, 재시작, 종료, 행동 선택, 자동 이동과 자동 저장이 client::apply 한 함수를 지난다. terminal.rs와 graphics/mod.rs에 session.key, session.cancel과 슬롯 쓰기를 직접 부르는 코드가 없고, 원본을 읽는 시험이 이를 지킨다.",
+    "화면 없이 명령만으로 캠페인을 진행하고 저장, 불러오기, 재시작과 종료까지 하는 시험이 있다. 같은 키를 --replay로 넣은 체크포인트와 바이트가 같다.",
+    "슬롯을 고르고 덮어쓰기를 확인한 뒤 다시 불러오는 과정을 Slot, Save와 Load 명령만으로 한다. 슬롯을 고르지 않은 Load는 거부한다.",
+    "행동 목록의 '설득'은 Key 'p'로 설득을 실행하고, 글쇠 P는 저장한다.",
+    "입력칸 밖에서 Key 'r'과 Open 'r'은 대문자까지 모든 Mode에서 거부하고 세션을 바꾸지 않는다. 재시작은 Restart로만 된다. 글쇠 R의 결과는 지금과 같다.",
+    "먼 칸, 이웃, 차량, 물품, 함정과 조준 칸을 누른 결과가 같은 키를 입력한 체크포인트와 같다. 자동 이동은 Stride 하나에 한 걸음만 간다.",
+    "모든 명령을 JSON으로 쓰고 읽으면 같은 값이 된다. 모르는 명령을 거부하고, 모든 명령 하나하나에 모르는 필드를 더한 JSON도 거부한다.",
+    "입력 중이 아닐 때 보낸 텍스트와 제어 문자가 든 텍스트는 거부하며 게임 상태는 그대로다.",
+    "q, p, r이 들어 있는 텍스트를 보내도 종료, 저장이나 재시작이 일어나지 않는다. 도중에 입력칸이 닫히면 남은 글자는 버린다.",
+    "거부 응답에서 밖으로 나가는 부분은 종류 코드뿐이고 파일 경로가 없다.",
+    "차량 메뉴의 조작 화면에서 방향키는 시간을 쓰지 않는다. 이동 화면에서 Enter는 시간을 쓰지 않는다. SDL에서 바뀐 이 두 동작을 시험하고 요약에 적는다.",
+    "슬롯, 자동 이동, 조준과 함정 클릭의 기존 시험이 옮긴 파일에서 같은 내용으로 통과한다. 화면 문구를 확인하는 한 줄을 뺀 모든 부분이 graphics 기능 없이도 실행된다.",
+    "기본 기능, graphics, lua와 모든 기능을 켠 구성에서 clippy와 시험이 통과한다."
+   ],
+   "review_notes": [
+    "Runs in wave 0 beside f-wave-gate and f-client-output. Do not edit controls.rs, view.rs, view/*, graphics/draw.rs, graphics/terrain.rs, graphics/title/* or any file of f-wave-gate.",
+    "Frozen names, because draw.rs, terrain.rs and title/* use them while you work: the private Copy enum graphics::Command with its variant names; Client fields prefs, language, camera, cursor, settings, slots{paths, active, selected, pending}, page, walk{target, steps, due}, binding, audio, error; Client::viewport; slots::Action; Storage, Window, with_window and key_char in graphics/mod.rs; draw::map_mode and draw::scrollable; Display::{new, draw, set_tiles, map_tile}; Panel::new(&Session, Language) and Panel.trap. Re-export the moved Slots, Action and Storage from graphics/mod.rs.",
+    "Move, do not rewrite: git mv graphics/slots.rs to client/slots.rs and graphics/travel.rs to client/walk.rs (Walk) and client/pointer.rs (interaction, aim, inspect), with their tests. Walk may keep its Option<Instant>; it is not an SDL type and draw.rs reads it.",
+    "The trap click test calls view::graphical::Panel::new (travel.rs:310), which exists only with the graphics feature on your branch. Put cfg(feature = \"graphics\") on that assertion alone. The result itself is already checked through World::trap_event.",
+    "serde does not refuse unknown fields on a unit variant of an internally tagged enum, even with deny_unknown_fields. Write Save {}, Quit {} and so on. crt_core::Point (geometry.rs:5-9) accepts unknown fields too, so Click has its own x and y.",
+    "Session::key(char) stays the only way into the rules. Command sits above it. The recorded strings (controls.rs:319-416 and the controls modules) do not change.",
+    "'r' passes every menu (the key != 'r' conditions at controls.rs:603-821) and reaches the restart arm at controls.rs:902. Refuse Key and Open with r or R in apply, before cancel() runs, unless Session::editing(). Restart sends Session::key('r'). In the stair prompt the session itself refuses it. translate returns Restart for a pressed r outside text input. SDL resets its camera on Restart as it does for 'r' today.",
+    "SDL's Slots, Select and Cycle become Slot { index }. Command::Save without a selected slot writes the active one, as P does today.",
+    "Rules where the clients differ today. Arrows: use the terminal table (terminal.rs:104-132). SDL has no vehicle Drive case (graphics/mod.rs:292-294), so its arrows drive inside the vehicle menu. crates/AGENTS.md already asks that the up arrow there leaves power, freezer and clock unchanged. Arrow driving on the map (Mode::Move while boarded) stays. Enter in Move: ignored as in the terminal; SDL sends '.', which waits or coasts. '.' and '5' still wait. Backspace: the terminal list (terminal.rs:254-265).",
+    "SDL key remapping stays in SDL. It applies only when translate returns Key for a printable key in Mode::Move, after p, q and r were recognised, as in graphics/mod.rs:296-307.",
+    "Text: feed one character at a time and stop when Session::editing() becomes false. In several fields '.' or '/' ends the input, and the next letter would otherwise act as a command.",
+    "A secondary click with no meaning returns Reply::Ignored. SDL then centres the camera. Buttons, pixels, drag, zoom, tiles, sound and settings stay in SDL.",
+    "Autosave::after_input runs once for each successful Key, as now. aim, inspect and Scroll skip it today; show that calling it there changes nothing, or keep skipping it.",
+    "graphics/mod.rs rebuilds the panel only after listed commands (mod.rs:867-880). Rebuild it after every Reply except Ignored, after a language change and after each Stride. The map will be part of Panel, so a missed rebuild would show an old map.",
+    "Terminal play gets &mut Storage. Terminal P still writes to slot.path (slots.paths[0]), and a refused key still shows nothing. The F1 list keeps its look and sends Key or Open.",
+    "Remove cfg(feature = \"graphics\") from Autosave::check_alternate and reset_interval (checkpoint/slot.rs). If the default build reports dead code, fix the cause; do not add allow attributes.",
+    "main.rs: only declare the module and pass Storage. Launch, resume and the final save stay as they are.",
+    "Also run clippy and tests with --features graphics and with --all-features, and clippy with Rust 1.75. xdotool is not installed here, so graphics-smoke.sh needs CI or another way to send keys. Run terminal-smoke.py."
+   ]
+  },
+  "f-client-output": {
+   "title": "화면, 보이는 지도와 상태를 데이터로 내보내는 경계",
+   "status": "todo",
+   "area": "foundation",
+   "items": [],
+   "size": "L",
+   "risk": "high",
+   "value": "high",
+   "priority": false,
+   "foundation": true,
+   "owns_integrator_files": false,
+   "needs": [],
+   "exclusive_files": [
+    "crates/crt/src/view.rs",
+    "crates/crt/src/view/actions.rs",
+    "crates/crt/src/view/graphical.rs",
+    "crates/crt/src/view/weather.rs",
+    "crates/crt/src/view/tests.rs",
+    "crates/crt/src/graphics/draw.rs",
+    "crates/crt/src/graphics/terrain.rs"
+   ],
+   "seam_files": [],
+   "new_files": [
+    "crates/crt/src/view/screen.rs",
+    "crates/crt/src/view/sight.rs",
+    "crates/crt/src/view/scene.rs",
+    "crates/crt/src/view/marks.rs",
+    "crates/crt/src/view/snapshot.rs",
+    "crates/crt/src/view/tests/screen.rs",
+    "crates/crt/src/view/tests/scene.rs"
+   ],
+   "native_capture": "none",
+   "capture_note": "",
+   "bn_sources": [],
+   "saved_state": "없음. 화면 데이터는 세션에서 매번 새로 만들며 저장하지 않는다.",
+   "acceptance": [
+    "기존 화면 시험을 고치지 않고 모두 통과한다. 모든 Mode와 하위 메뉴에서 한국어와 영어, 56×21과 80×24의 색 없는 화면은 이전과 바이트가 같다. 색 있는 화면은 칸마다 글자, 글자색과 배경색이 같다.",
+    "모든 기존 화면이 색이 붙은 글 조각으로 바뀌고 다시 터미널 화면으로 돌아온다. 화면별 *_panel 함수는 고치지 않는다. 불붙은 몬스터의 배경색도 남는다.",
+    "자료에 제어 문자가 남지 않는다. 모르는 색 코드를 쓰는 화면이 생기면 시험이 실패한다.",
+    "제목, 목표, 알림과 본문을 이름으로 꺼낸다. 누를 수 있는 줄과 선택된 줄은 Screen이 알려 주고, SDL은 줄 번호나 글자 모양으로 찾지 않는다.",
+    "SDL의 지도와 옆 화면은 Snapshot과 Client만 읽고 그린다. 살펴보기 글만 View::inspect로 얻는다. graphics/draw.rs와 graphics/terrain.rs에 World를 읽는 코드가 없고 시험이 이를 지킨다.",
+    "지도 표시는 모양, 색과 기호를 자료로 갖는다. SDL은 표시의 뜻을 몰라도 공용 경로 하나로 그리며, 시험용 표시를 terrain.rs 수정 없이 그린다.",
+    "보이지 않는 칸에 둔 몬스터, 주민, 물품, 시체, 차량, 불, 함정, 폭발물과 안내 경로의 id와 좌표가 장면 JSON에 없다. 같은 것을 보이는 칸에 놓으면 나온다.",
+    "기억한 칸은 기호 하나만 나오고, 본 적 없는 칸은 나오지 않는다. 지형, 가구와 필드의 연결 모양은 가려진 이웃을 드러내지 않는다.",
+    "되살아날 시체는 되살아날 수 있다는 표시만 나오고 남은 시간은 나오지 않는다.",
+    "장면은 Seen의 공개 함수로만 만든다. 장면 코드에서 World를 직접 읽으면 컴파일되지 않는다.",
+    "행동과 이동 단추마다 되돌려 보낼 명령이 JSON에 들어 있다. Snapshot JSON에 파일 경로가 없다.",
+    "입력 없이 두 번 만든 Snapshot은 같고, 만들어도 체크포인트가 바뀌지 않는다.",
+    "정해 둔 저장 여러 개를 SDL로 그린 그림이 변경 전과 픽셀까지 같다. 사각 타일과 등각 타일, 실내, 차량, 필드, 불붙은 몬스터, 조준, 출구와 경로 안내를 포함한다.",
+    "장면과 Snapshot 시험은 graphics 기능 없이도 실행된다. 가장 큰 캠페인 지도에서 만드는 시간과 JSON 크기를 보고한다."
+   ],
+   "review_notes": [
+    "Runs in wave 0 beside f-wave-gate and f-client-input. Do not edit terminal.rs, main.rs, controls.rs, graphics/mod.rs, graphics/travel.rs, graphics/slots.rs, graphics/title/* or any file of f-wave-gate (it owns view/tests/campaign.rs).",
+    "Keep these callable as they are: Panel::new(&Session, Language), Panel.trap, Display::{new, draw(session, client, &panel), set_tiles, map_tile(session, pixel)}, draw::map_mode, draw::scrollable, Client::viewport, View::frame, View::inspect, View { language, color } and Language::actions(&Session). Panel becomes an alias of Snapshot. draw may use its session only for View::inspect. map_tile may use the size of the last drawn Scene. f-client-status removes these leftovers.",
+    "Start from a commit that contains 0.206.0. It adds view/flames.rs, Panel.flames and burning monsters in terrain.rs. View::burning is a second colour writer beside View::paint and sets a background (38;5;N;48;5;88).",
+    "Before you change frame_content, write a throwaway program that dumps frames for every Mode, both languages, both sizes, with and without colour, on several campaign states. Run it on the base commit and on the branch. Commit only property tests and a few pinned frames.",
+    "Convert at one place: frame_content stays the raw builder, Screen::parse reads its result, and frame() is screen().render(self.color). The terminal then cannot show anything that the data lacks.",
+    "Paint calls nest (view.rs:1922 around view.rs:793-802). Every reset returns to the default colour, as on a terminal today. Coloured bytes may lose a redundant reset, so compare cells for colour and bytes for the plain frame. Do not change message.width() at view.rs:1918; it decides whether the F1 hint appears.",
+    "SDL builds its text with color: false today. Snapshot needs colours, so it uses color: true at 84x24 without the map. Check that the text is equal in both cases for every Mode; some widths are measured with colour codes inside. SDL keeps its own row colours so that the picture stays the same.",
+    "The Lua start menu keeps only the title and then its rows (view.rs:1792-1803). Model it with objective and notice as None.",
+    "Move row_delta and the row rules of modal() (draw.rs:55-74, 403-440) with their test into screen.rs, and the button list (draw.rs:463-532) into view/actions.rs. Move map_mode and scrollable to screen.rs and re-export them from draw.rs.",
+    "Pick is a small local type because client::Command is written at the same time. Give it the tag and field names from the types section, so that its JSON is valid as a Command. draw.rs maps it to the existing graphics::Command variants.",
+    "ActionItem.key is an Option from the start. In wave 0 it is always Some; f-client-panel adds lists that open by id and have no key.",
+    "Seen lives in its own file, because a private field is visible in the whole module that defines it. Copy the present SDL rules exactly: hidden() for terrain and marks; can_see for contents, bodies, residents and monsters; known_trap needs both. With senses off, terrain and furniture are known everywhere, contents only in sight.",
+    "Marks replace the separate drawing code at terrain.rs:501-575. Seen::marks returns them in today's drawing order: guide route, exits, guide stair, target and sector gate, explosives, projectile path, aim. The aim square is the only mark that may lie on a hidden square, as today. The walk preview still comes from client.walk until f-client-status, and it still hides the guide route. Arrow keeps the direction, because the isometric view uses other arrow characters (terrain.rs:527-531).",
+    "Guide::to returns unseen squares (graphical.rs:37-39). Filter them inside Seen, before they are stored.",
+    "field_look replaces the match in terrain.rs:257-272 with the tear gas fallback. The glyphs and colours of the terminal table (weather.rs) and of SDL may differ; keep both as they are.",
+    "terrain.rs should take &Scene, not Snapshot, so that later packages do not need to edit it. No package owns it in wave 1, where sm-field-kinds adds new kinds.",
+    "Snapshot owns its data, because graphics/mod.rs keeps it while it changes the session. Build it once per change, never on an animation frame.",
+    "Compile sight, scene, marks, snapshot and graphical with cfg(any(test, feature = \"graphics\")). screen.rs is used in every build. A later web feature joins that list. Language needs PartialEq and Serialize.",
+    "Do not change wording that already tells the player something hidden: attacker names (view/combat.rs:232), Pursuers (view/tactics.rs:189), Unplaced (view/encounter.rs:219), unseen charges (view/ranged.rs:81), the stair prompt and the guide time. Frames must stay equal. Keep these values out of Scene and Hud.",
+    "Never build output from the --replay report or a checkpoint. Both contain hidden state.",
+    "Pixel comparison: draw the same saves with the base commit and the branch, with animation off and the software renderer, under xvfb-run or SDL's dummy video driver, and read the canvas back. Report which saves you used."
+   ]
+  },
+  "f-client-status": {
+   "title": "경로, 저장 슬롯과 거부 결과를 화면 자료에 넣고 SDL에서 세션 읽기를 없애기",
+   "status": "todo",
+   "area": "foundation",
+   "items": [],
+   "size": "M",
+   "risk": "medium",
+   "value": "high",
+   "priority": false,
+   "foundation": true,
+   "owns_integrator_files": false,
+   "needs": [
+    "f-client-panel"
+   ],
+   "exclusive_files": [
+    "crates/crt/src/client.rs",
+    "crates/crt/src/client/pointer.rs",
+    "crates/crt/src/view/snapshot.rs",
+    "crates/crt/src/view/graphical.rs",
+    "crates/crt/src/graphics/mod.rs",
+    "crates/crt/src/graphics/draw.rs",
+    "crates/crt/src/graphics/terrain.rs"
+   ],
+   "seam_files": [],
+   "new_files": [
+    "crates/crt/src/client/status.rs"
+   ],
+   "native_capture": "none",
+   "capture_note": "",
+   "bn_sources": [],
+   "saved_state": "없음. 경로, 고른 슬롯, 확인 대기와 마지막 거부는 접속한 화면의 상태이며 저장하지 않는다.",
+   "acceptance": [
+    "먼 칸을 누르면 목표, 남은 칸과 이동 여부가 Snapshot JSON에 나온다. 명령과 JSON만으로 출발하고, 걷고, 멈춘다.",
+    "명령과 JSON만으로 슬롯을 고르고, 덮어쓰기 확인이 필요하다는 것을 읽고, 같은 명령을 다시 보내 저장한다. 불러오기도 같다.",
+    "마지막 명령이 거부되면 종류 코드가 나오고 다음 명령이 성공하면 사라진다. JSON에 파일 이름, 경로와 시각이 없다.",
+    "SDL의 그리기 함수와 칸 찾기 함수는 Session을 받지 않는다. 경로와 슬롯 확인 문구도 Snapshot에서 읽는다.",
+    "Panel 별칭과 파일에 남은 임시 이름이 없다.",
+    "사각 타일과 등각 타일에서 경로 미리보기, 이동 중, 슬롯 화면과 살펴보기의 그림이 이전과 픽셀까지 같다.",
+    "상태 시험은 graphics 기능 없이도 실행된다."
+   ],
+   "review_notes": [
+    "Status is an argument of Snapshot::new, so a snapshot stays a pure function. client::status builds it from Slots, Walk and the last Reply. moving is Walk.due.is_some(); never export the Instant.",
+    "SDL reads client.walk at draw.rs:852 and 897-930 and terrain.rs:505-516, and client.slots.pending at draw.rs:594. Replace these reads. While a route exists the guide route stays hidden (terrain.rs:518). The slot screen may keep the file names from its own Slots, because they are paths and never enter Status.",
+    "Remove the Session argument from Display::draw, map_tile (terrain.rs:89) and Client::viewport (terrain.rs:22). graphics/mod.rs gets the hover text from View::inspect and passes it to draw. The camera uses client::place.",
+    "The trap click test in client/pointer.rs still uses the Panel alias. Change it to Snapshot and remove its cfg.",
+    "used says whether a slot file exists. Read the file system only while the slot screen is open.",
+    "The route contains only squares that Walk::plan accepts as known.",
+    "Same foundation flags as the other two packages. ui-soundpack and ui-overmap-travel wait for this package; nothing else does. If f-client-panel runs late, this package may slip without delaying other areas."
    ]
   }
  }
