@@ -1,6 +1,9 @@
 //! A ranged monster aims once. The intended defender keeps that error
 //! even when a wild shot crosses the original square on its way elsewhere.
-use super::{AttackPath, AttackReport, AttackSource, Combatant, HitResult, Random};
+use super::{
+    AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random,
+};
+use crate::catalog::{Firearm, Round};
 use crate::{
     world::ranged::{
         angle,
@@ -11,26 +14,51 @@ use crate::{
 };
 use SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
 
-struct Shot {
-    kind: SpecialAttack,
+enum Payload<'a> {
+    Special {
+        kind: SpecialAttack,
+        damage: u16,
+    },
+    Bullet {
+        gun: &'a Firearm,
+        round: &'a Round,
+        friendly: bool,
+    },
+}
+
+struct Shot<'a> {
+    payload: Payload<'a>,
     origin: Point,
     aim: Point,
     range: u16,
-    damage: u16,
     delta: f64,
     error: f64,
     size: f64,
-    mount: Option<usize>,
+    defender: Option<usize>,
 }
 
-impl Shot {
+impl Shot<'_> {
+    fn special(&self) -> Option<SpecialAttack> {
+        match self.payload {
+            Payload::Special { kind, .. } => Some(kind),
+            Payload::Bullet { .. } => None,
+        }
+    }
+
+    fn speed(&self) -> u16 {
+        match self.payload {
+            Payload::Special { .. } => 10,
+            Payload::Bullet { round, .. } => round.shot.speed,
+        }
+    }
+
     fn miss(&self) -> f64 {
         (self.error / self.size).min(1.0)
     }
 
     fn squares(&self, w: &World<'_>, rng: &mut Random) -> Vec<Point> {
         let distance = w.distance_to(self.origin, self.aim);
-        let extend = !matches!(self.kind, Acid | Boomer);
+        let extend = !matches!(self.special(), Some(Acid | Boomer));
         let mut path = Vec::new();
         if self.error < 1.0 {
             path.extend(self.origin.line_to(self.aim));
@@ -64,9 +92,15 @@ impl Shot {
             }
             return path;
         }
-        let sign = if rng.below(2) == 0 { 1.0 } else { -1.0 };
+        let sign = if self.special().is_none() {
+            self.delta.signum()
+        } else if rng.below(2) == 0 {
+            1.0
+        } else {
+            -1.0
+        };
         let heading =
-            angle(self.origin, self.aim) + sign * self.delta.min(std::f64::consts::FRAC_PI_6);
+            angle(self.origin, self.aim) + sign * self.delta.abs().min(std::f64::consts::FRAC_PI_6);
         let offset = distance.min(self.error.sqrt() as u16);
         let max = if extend {
             self.range
@@ -151,13 +185,8 @@ impl World<'_> {
             && (kind.companion_projectile() || self.is_riding() && matches!(kind, Acid | Boomer))
     }
 
-    fn aim_projectile(&mut self, index: usize, kind: SpecialAttack, now: u64) -> Shot {
-        let origin = self.zombies[index].position;
-        let aim = self.player;
-        let mount = self
-            .ridden_index()
-            .filter(|_| self.targets_mount(index, now));
-        let size = mount.map_or_else(
+    fn defender_size(&self, defender: Option<usize>) -> f64 {
+        defender.map_or_else(
             || match self.rider_size().0 {
                 30 => 0.10,
                 15 => 0.25,
@@ -166,7 +195,16 @@ impl World<'_> {
                 _ => 0.5,
             },
             |i| self.target_size(i, false),
-        );
+        )
+    }
+
+    fn aim_projectile(&mut self, index: usize, kind: SpecialAttack, now: u64) -> Shot<'static> {
+        let origin = self.zombies[index].position;
+        let aim = self.player;
+        let mount = self
+            .ridden_index()
+            .filter(|_| self.targets_mount(index, now));
+        let size = self.defender_size(mount);
         let distance = f64::from(self.distance_to(origin, aim));
         let rng = &mut self.combat_state().rolls;
         let (range, damage, dispersion) = match kind {
@@ -183,15 +221,14 @@ impl World<'_> {
         };
         let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
         Shot {
-            kind,
+            payload: Payload::Special { kind, damage },
             origin,
             aim,
             range,
-            damage,
             delta,
             error,
             size,
-            mount,
+            defender: mount,
         }
     }
 
@@ -218,13 +255,70 @@ impl World<'_> {
         now: u64,
     ) {
         let shot = self.aim_projectile(index, kind, now);
-        if kind == Acid {
+        self.trace_projectile(index, shot, now);
+    }
+
+    pub(in crate::world) fn fire_cartridge(
+        &mut self,
+        index: usize,
+        defender: Option<usize>,
+        gun: &Firearm,
+        round: &Round,
+        ordinal: u16,
+        now: u64,
+    ) {
+        let actor = &self.zombies[index];
+        let origin = actor.position;
+        let friendly = actor.attitude(self.player) == crate::MonsterAttitude::Friend;
+        let aim = defender.map_or(self.player, |i| self.zombies[i].position);
+        let size = self.defender_size(defender);
+        let weather = self.weather().map_or(0., |w| f64::from(w.ranged_penalty));
+        let delta = crate::world::ranged::flight::gun_deviation(
+            gun,
+            &round.shot,
+            ordinal,
+            weather,
+            &mut self.combat_state().rolls,
+        );
+        let distance = f64::from(self.distance_to(origin, aim));
+        let error = (2.0 * (1.0 - delta.cos())).sqrt() * distance;
+        self.trace_projectile(
+            index,
+            Shot {
+                payload: Payload::Bullet {
+                    gun,
+                    round,
+                    friendly,
+                },
+                origin,
+                aim,
+                range: round.shot.range,
+                delta,
+                error,
+                size,
+                defender,
+            },
+            now,
+        );
+    }
+
+    fn trace_projectile(&mut self, index: usize, shot: Shot<'_>, now: u64) {
+        let kind = shot.special();
+        if kind == Some(Acid) {
             self.noise(shot.origin, 60, now);
         }
         let mut rolls = self.combat_state().rolls;
         let steps = shot.squares(self, &mut rolls);
         self.combat_state().rolls = rolls;
         let mut path = AttackPath {
+            gun: match shot.payload {
+                Payload::Bullet { gun, round, .. } => Some(Gunshot {
+                    attack: gun.id.clone(),
+                    weapon: gun.weapon.clone(),
+                    ammo: round.id.clone(),
+                }),
+                Payload::Special { .. } => None,
+            },
             origin: shot.origin,
             aim: Some(shot.aim),
             path: Vec::new(),
@@ -238,27 +332,36 @@ impl World<'_> {
         );
         report.source = AttackSource::Projectile;
         report.result = HitResult::Miss;
-        if let Some(i) = shot.mount {
+        let mount = shot.defender.filter(|&i| Some(i) == self.ridden_index());
+        if let Some(i) = shot.defender {
             let id = self.zombies[i].kind.id().to_owned();
-            report.aimed_mount = Some(id.clone());
+            if mount.is_some() {
+                report.aimed_mount = Some(id.clone());
+            }
             report.defender = Combatant::Monster(id);
         }
         let mut contact = None;
         for p in steps {
             path.path.push(p);
             let solid = self.map.standing_cost(p).is_none() || self.vehicle_obstacle(p);
-            if kind == Boomer && self.environment.is_some() {
+            if kind == Some(Boomer) && self.environment.is_some() {
                 self.place_spell_field(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
             }
             if solid || self.npc_at(p).is_some() {
                 break;
             }
             path.landing = p;
-            if kind == Boomer && p != shot.aim {
+            // A deflected friendly shot also stops short of a protected actor.
+            if matches!(shot.payload, Payload::Bullet { friendly: true, .. })
+                && self.protected_square(p)
+            {
+                break;
+            }
+            if kind == Some(Boomer) && p != shot.aim {
                 continue;
             }
             let (mut defender, size, miss) = if p == shot.aim {
-                (shot.mount, shot.size, shot.miss())
+                (shot.defender, shot.size, shot.miss())
             } else if let Some(i) = self.zombies.iter().position(|m| m.position == p) {
                 let size = self.target_size(i, false);
                 let random = self.combat_state().rolls.uniform();
@@ -271,8 +374,8 @@ impl World<'_> {
                 continue;
             }
             if p == shot.aim
-                && shot.mount.is_some()
-                && kind != Boomer
+                && mount.is_some()
+                && kind != Some(Boomer)
                 && self
                     .rider_hit_denominator()
                     .is_some_and(|n| self.combat_state().rolls.below(n) == 0)
@@ -281,14 +384,14 @@ impl World<'_> {
             }
             let dodge = self.projectile_dodge(defender, now);
             let rng = &mut self.combat_state().rolls;
-            let total = if kind == Boomer {
+            let total = if kind == Some(Boomer) {
                 if rng.below(11) > dodge as u64 || rng.below((dodge as u64).max(1)) == 0 {
                     0.0
                 } else {
                     1.0
                 }
             } else {
-                miss + partial_dodge(dodge, 10, rng)
+                miss + partial_dodge(dodge, shot.speed(), rng)
             };
             if total >= 1.0 && p != shot.aim {
                 continue;
@@ -313,20 +416,21 @@ impl World<'_> {
         } else {
             self.combat_state().record(report);
         }
-        if kind == Acid && self.hazard_fields_enabled() {
+        if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
         }
     }
 
     fn projectile_contact(
         &mut self,
-        shot: &Shot,
-        report: AttackReport,
+        shot: &Shot<'_>,
+        mut report: AttackReport,
         defender: Option<usize>,
         error: f64,
         now: u64,
     ) {
-        if shot.kind == Boomer {
+        let kind = shot.special();
+        if kind == Some(Boomer) {
             if defender.is_none() && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
             }
@@ -334,33 +438,52 @@ impl World<'_> {
             return;
         }
         let part = hit_location(error, &mut self.combat_state().rolls);
-        let mut scale = if shot.kind == AcidAccurate {
-            1.0
-        } else {
-            severity(error)
+        let mut scale = severity(error);
+        let (mut units, cartridge) = match shot.payload {
+            Payload::Bullet { gun, round, .. } => {
+                if gun.no_crits {
+                    // The 9 mm FMJ captures deal 30–31. Round 28 × 1.1
+                    // once after armor, without a random rounding draw.
+                    scale = scale.min(1.1);
+                } else if error <= 0.1 {
+                    report.result = HitResult::Critical;
+                }
+                (round.shot.damage.clone(), Some(&round.shot))
+            }
+            Payload::Special { damage, .. } => {
+                if kind == Some(AcidAccurate) {
+                    scale = 1.0;
+                }
+                (
+                    vec![DamageUnit {
+                        kind: DamageType::Acid,
+                        amount: damage,
+                        penetration: 0,
+                    }],
+                    None,
+                )
+            }
         };
-        if !matches!(part, BodyPart::Head | BodyPart::Torso) {
+        if report.result != HitResult::Critical && !matches!(part, BodyPart::Head | BodyPart::Torso)
+        {
             scale = scale.min(1.25);
         }
-        // Grazes lose momentum before armor. For a solid hit the
-        // accuracy bonus only multiplies damage that passed protection.
-        let amount = if error > 0.8 {
-            let reduced = (f64::from(shot.damage) * scale).round() as u16;
+        if error > 0.8 {
+            for unit in &mut units {
+                unit.amount = (f64::from(unit.amount) * scale).round() as u16;
+            }
             scale = 1.0;
-            reduced
-        } else {
-            shot.damage
+        }
+        let impact = Impact {
+            units: &units,
+            scale,
+            shot: cartridge,
         };
-        let units = vec![DamageUnit {
-            kind: DamageType::Acid,
-            amount,
-            penetration: 0,
-        }];
         if let Some(i) = defender {
             let slot = self.zombies[i].spawn_index;
             let hp = self.zombies[i].hp;
-            self.resolve_creature_damage(i, report, units, scale);
-            if shot.kind == SpitSap {
+            self.resolve_creature_damage(i, report, impact);
+            if kind == Some(SpitSap) {
                 if let Some(m) = self
                     .zombies
                     .get_mut(i)
@@ -377,12 +500,12 @@ impl World<'_> {
             return;
         }
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let guard = self.incoming_guard(now, part, &units, &buffs, true);
+        let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
         let part = guard.target(part);
         let previous = self.damage_taken;
-        self.resolve_impact(report, part, (units, scale), false, None, guard);
+        self.resolve_impact(report, part, impact, false, None, guard);
         let dealt = self.damage_taken.saturating_sub(previous);
-        if shot.kind == SpitSap {
+        if kind == Some(SpitSap) {
             let protection = self
                 .worn_armor_ids()
                 .filter_map(|id| {
@@ -397,7 +520,7 @@ impl World<'_> {
             if dealt > protection {
                 self.inflict(CombatCondition::Sapped, now, dealt - protection);
             }
-        } else if shot.kind == AcidAccurate && part == BodyPart::Head {
+        } else if kind == Some(AcidAccurate) && part == BodyPart::Head {
             let eyes = self.environmental_protection().map_or(0, |p| p.eyes);
             let duration = if dealt > eyes {
                 3 + self.combat_state().rolls.below(8)

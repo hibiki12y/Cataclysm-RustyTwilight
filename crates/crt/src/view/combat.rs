@@ -89,6 +89,22 @@ impl View {
         format!("{label}  {}", self.actor(game, &attack.defender))
     }
 
+    /// Keep the warning on screen across a wait or reload, while the
+    /// source remains visible and has a clear shot.
+    pub(super) fn gun_warning(&self, game: &Mission, cols: u16) -> Option<String> {
+        if game.phase.finished() {
+            return None;
+        }
+        let gunner = game.world.gun_aiming_at_survivor()?;
+        let pos = gunner.position;
+        let warning = self
+            .language
+            .text("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover");
+        let who = self.enemy(game, gunner.kind).2;
+        let text = format!("  {warning}  ({},{}) {who}", pos.x, pos.y);
+        Some(self.paint(DANGER, fit_name(&text, usize::from(cols))))
+    }
+
     /// A single action can draw multiple counterattacks. Keep the latest
     /// result on the map and leave every strike accessible in the full log.
     pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {
@@ -279,6 +295,14 @@ impl View {
                     )));
                 }
                 if let Some(trail) = &attack.trajectory {
+                    if let Some(gun) = &trail.gun {
+                        lines.push(line(&format!(
+                            "{}  {}  ·  {}",
+                            tr("총기", "Gun"),
+                            gun.weapon,
+                            gun.ammo
+                        )));
+                    }
                     let from = trail.origin;
                     let end = trail.landing;
                     let label = if trail.aim.is_some() {

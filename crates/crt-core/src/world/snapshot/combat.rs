@@ -124,7 +124,10 @@ impl Combat {
                                         || attack.trajectory.as_ref().is_some_and(|p| p
                                             .aim
                                             .is_some_and(|aim| aim != p.landing)
-                                            && attack.result == crate::HitResult::Hit))
+                                            && matches!(
+                                                attack.result,
+                                                crate::HitResult::Hit | crate::HitResult::Critical
+                                            )))
                                         && attack.part.is_none()
                                         && attack.block.is_none(),
                             },
@@ -220,8 +223,11 @@ fn validate_path(
         .monster_definition(id)
         .context("unknown trajectory source")?;
     ensure!(
-        world.native_companion_actions_enabled()
-            && attack.spell.is_none()
+        (if trail.gun.is_some() {
+            world.monster_guns_enabled() && trail.aim.is_some()
+        } else {
+            world.native_companion_actions_enabled()
+        }) && attack.spell.is_none()
             && !attack.retaliation
             && attack.weapon_attack.is_none()
             && attack.technique.is_none()
@@ -245,11 +251,50 @@ fn validate_path(
     );
     if let Some(aim) = trail.aim {
         use crate::SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
-        let range = [(SpitSap, 12), (Acid, 10), (AcidAccurate, 10), (Boomer, 3)]
-            .into_iter()
-            .find_map(|(kind, range)| def.tactics.timing(kind, true, true).map(|_| range))
-            .context("attacker has no projectile")?;
         let origin = trail.origin;
+        let range = if let Some(shot) = &trail.gun {
+            let gun = world
+                .map
+                .catalog()
+                .monster_guns()?
+                .for_kind(id)
+                .iter()
+                .find(|gun| gun.id == shot.attack && gun.weapon == shot.weapon)
+                .context("unknown projectile weapon")?;
+            let round = gun
+                .rounds
+                .iter()
+                .find(|r| r.id == shot.ammo)
+                .context("unknown projectile ammunition")?;
+            let hit = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+            let target_ok = match &attack.defender {
+                Combatant::Player => attack.part.is_some() == hit,
+                Combatant::Monster(_) => attack.part.is_none() && attack.block.is_none(),
+            };
+            ensure!(
+                gun.shots_at(world.distance_to(origin, aim)).is_some()
+                    && target_ok
+                    && (!hit || attack.damage.len() == round.shot.damage.len())
+                    && (attack.result != HitResult::Critical || !gun.no_crits)
+                    && attack
+                        .damage
+                        .iter()
+                        .zip(&round.shot.damage)
+                        .all(|(row, u)| {
+                            // severity() peaks at 1.5, and noncritical weapons cap at 1.1.
+                            let cap = if gun.no_crits { 1.1 } else { 1.5 };
+                            row.kind == u.kind
+                                && row.raw <= (f64::from(u.amount) * cap).round() as u16
+                        }),
+                "invalid firearm projectile"
+            );
+            round.shot.range
+        } else {
+            [(SpitSap, 12), (Acid, 10), (AcidAccurate, 10), (Boomer, 3)]
+                .into_iter()
+                .find_map(|(kind, range)| def.tactics.timing(kind, true, true).map(|_| range))
+                .context("attacker has no projectile")?
+        };
         let edge = origin.x == 0
             || origin.y == 0
             || origin.x + 1 == world.map.width()
@@ -267,12 +312,12 @@ fn validate_path(
                 ) == i + 1
                     && world.distance_to(origin, p) <= range)
                 && match attack.result {
-                    HitResult::Hit =>
-                        previous == trail.landing
+                    HitResult::Hit | HitResult::Critical =>
+                        (attack.result != HitResult::Critical || trail.gun.is_some())
+                            && previous == trail.landing
                             && (attack.defender != Combatant::Player || trail.landing == aim),
                     HitResult::Miss => attack.damage.is_empty(),
                     HitResult::Dodge => attack.damage.is_empty() && trail.path.contains(&aim),
-                    HitResult::Critical => false,
                 },
             "invalid projectile path"
         );

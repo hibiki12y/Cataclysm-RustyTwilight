@@ -128,6 +128,7 @@ fn map() -> Value {
 fn before_mounted_combat(save: &mut Value) {
     let fields = save.as_object_mut().unwrap();
     for key in [
+        "monster_guns",
         "native_robot_items",
         "native_robot_controls",
         "native_companion_actions",

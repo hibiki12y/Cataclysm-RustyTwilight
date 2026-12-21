@@ -208,6 +208,7 @@ impl World<'_> {
             }
         }
         report.trajectory = Some(AttackPath {
+            gun: None,
             origin,
             aim: None,
             path,

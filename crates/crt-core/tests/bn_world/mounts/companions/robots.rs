@@ -8,6 +8,8 @@ use crt_core::{
     RobotShutdown,
 };
 
+#[path = "gunfire.rs"]
+mod gunfire;
 #[path = "robot_deploy.rs"]
 mod robot_deploy;
 #[path = "robot_drops.rs"]
@@ -289,7 +291,11 @@ fn pet_duration_imports_only_with_the_robot_revision() {
         let source = serde_json::to_value(&s).unwrap();
         assert_eq!(source.to_string().contains("pet_duration"), seconds != 1);
         let mut old = source.clone();
-        for key in ["native_robot_items", "native_robot_controls"] {
+        for key in [
+            "monster_guns",
+            "native_robot_items",
+            "native_robot_controls",
+        ] {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
         let old: BnSave = serde_json::from_value(old).unwrap();
@@ -650,7 +656,11 @@ fn old_revisions_reject_paid_fields_and_payments() {
             assert_eq!(source.contains(name), field == Some(name), "{name}");
         }
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        for key in ["native_robot_items", "native_robot_controls"] {
+        for key in [
+            "monster_guns",
+            "native_robot_items",
+            "native_robot_controls",
+        ] {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
         let old: BnSave = serde_json::from_value(old).unwrap();
@@ -1147,7 +1157,11 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         let source = serde_json::to_value(&s).unwrap().to_string();
         assert_eq!(source.contains("robot_ammo"), field, "{kind}");
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        for key in ["native_robot_items", "native_robot_controls"] {
+        for key in [
+            "monster_guns",
+            "native_robot_items",
+            "native_robot_controls",
+        ] {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
         let payload = kind == "mon_grenade_hack";
@@ -1210,7 +1224,11 @@ fn robot_items_without_robot_controls_are_refused() {
         "{error:#}"
     );
     let mut old = source;
-    for key in ["native_robot_items", "native_robot_controls"] {
+    for key in [
+        "monster_guns",
+        "native_robot_items",
+        "native_robot_controls",
+    ] {
         old.as_object_mut().unwrap().remove(key).unwrap();
     }
     let old: BnSave = serde_json::from_value(old).unwrap();

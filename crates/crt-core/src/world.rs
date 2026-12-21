@@ -20,6 +20,8 @@ mod lua;
 mod magic;
 mod martial;
 mod mobility;
+mod monster_guns;
+pub use monster_guns::MonsterGunStatus;
 mod mounts;
 mod movement;
 mod mutations;
@@ -50,7 +52,7 @@ pub use bn_save::{
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackPath, AttackReport, AttackSource, CombatReport, Combatant, DamageReport,
-    EquipmentBlock, HitResult, WeaponAttackUse,
+    EquipmentBlock, Gunshot, HitResult, WeaponAttackUse,
 };
 pub use disease::Disease;
 pub use dogs::{

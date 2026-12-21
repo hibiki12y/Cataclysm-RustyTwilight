@@ -207,8 +207,8 @@ fn town_hall_upper_story_is_a_distinct_map() {
     );
 }
 
-/// Pick up the generated card and save at the reader. The swipe spends exactly
-/// one card and disarms a turret without changing the combat kill counter.
+/// Run past the aiming turret to reach the reader alive. Check that the
+/// swipe requires a card, consumes just one and disarms without a kill.
 #[test]
 fn the_science_card_is_spent_only_by_a_successful_swipe() {
     let crt = Sandbox::new("");
@@ -222,10 +222,24 @@ fn the_science_card_is_spent_only_by_a_successful_swipe() {
         "10",
         "--replay",
     ];
-    let no_card = "]wwwwwwwwwwwwwwwwwwww|7c.";
-    crt.reject(&[&args[..], &[no_card]].concat());
-    let at_reader = "ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c";
-    let ready = crt.replay(&[&args[..], &[at_reader, "--save", SAVE]].concat());
+    let no_card = "]!wwwwwwwwwwwwwwwwwwww|7c.";
+    let refused = crt.run(&[&args[..], &[no_card]].concat());
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("no science ID card"));
+    let run = "ddddu,/id_science..aaaab]!wwwwwwwwwwwwwww";
+    let crossing = crt.replay(&[&args[..], &[run, "--save", SAVE]].concat());
+    let guard = crossing["monsters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "mon_turret_light" && m["visible"] == true)
+        .unwrap();
+    assert_eq!(guard["gun_attacks"][0]["shots"], 90);
+    assert!(guard["gun_attacks"][0]["aimed"].as_u64().unwrap() > 0);
+    let approach = "wwwww|7c";
+    let at_reader = format!("{run}{approach}");
+    let ready = crt.replay(&["--load", SAVE, "--replay", approach, "--save", SAVE]);
+    assert_eq!(ready["hp"], 100);
     assert_eq!(ready["homestead"]["terrain"], "t_card_science");
     let card = ready["item_instances"]
         .as_array()

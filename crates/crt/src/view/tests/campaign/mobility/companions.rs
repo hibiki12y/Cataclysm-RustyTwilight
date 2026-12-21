@@ -1343,3 +1343,77 @@ fn robot_deployment_rejects_inconsistent_menu_state() {
         );
     }
 }
+
+/// Keeping a warning on screen gives the player time to step behind cover.
+/// Save while aimed at, then inspect the spent cartridge on both clients.
+#[test]
+fn an_enemy_gun_warns_before_firing_and_identifies_the_last_round() {
+    let mut s = pen_with("hostile-gun", Start::default(), |raw| {
+        raw["player"]["worn"] = json!([]);
+        raw["active_monsters"] = json!([{
+            "typeid":"mon_turret_light", "pos_abs":[3,2,0], "hp":30, "ammo":{"9mmfmj":1}
+        }]);
+    });
+    let initial = s.mission.clone();
+    let warning = ("적이 조준 중! 엄폐하세요", "Enemy aiming! Take cover");
+    let quiet = |s: &Session| {
+        screens(s, |lang, screen| {
+            assert!(
+                !screen.contains(lang.text(warning.0, warning.1)),
+                "{screen}"
+            );
+        })
+    };
+    quiet(&s);
+    s.key('.').unwrap();
+    shows(&s, &[warning]);
+    let mut s = reload(&s);
+    shows(&s, &[warning]);
+    s.key('.').unwrap();
+    shows(&s, &[warning]);
+    s.key('.').unwrap();
+    quiet(&s);
+    assert_eq!(s.mission.world.combat_report().unwrap().attacks.len(), 1);
+    s.key('?').unwrap();
+    let mut s = reload(&s);
+    shows(
+        &s,
+        &[
+            ("총기", "Gun"),
+            ("ksub2000_turret_fake", "ksub2000_turret_fake"),
+            ("9mmfmj", "9mmfmj"),
+            ("투사체 경로", "Shot path"),
+        ],
+    );
+    s.key('?').unwrap();
+    s.key('.').unwrap();
+    quiet(&s);
+    replay_from(initial, &s);
+}
+
+/// A saved v0.201 world never enables shooting, even if the turret has
+/// ammunition and a line of sight when reopened by a newer executable.
+#[test]
+fn a_robot_item_campaign_keeps_the_hostile_turret_inert() {
+    let mut s = pen_with(
+        "old-gun",
+        Start {
+            campaign_rules: CampaignRules::NativeRobotItems,
+            ..Start::default()
+        },
+        |raw| {
+            raw["active_monsters"] = json!([{
+                "typeid":"mon_turret_light", "pos_abs":[3,2,0], "hp":30, "ammo":{"9mmfmj":1}
+            }]);
+        },
+    );
+    s.key('.').unwrap();
+    let mut s = reload(&s);
+    s.replay("...").unwrap();
+    let world = &s.mission.world;
+    assert!(!world.monster_guns_enabled());
+    assert!(world.gun_aiming_at_survivor().is_none());
+    assert!(world.combat_report().is_none());
+    assert_eq!(world.robot_ammo(&world.monsters()[0])["9mmfmj"], 1);
+    reload(&s);
+}

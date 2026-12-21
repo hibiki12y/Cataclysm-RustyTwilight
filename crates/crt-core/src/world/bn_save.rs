@@ -121,6 +121,9 @@ pub struct BnSave {
     /// Since v0.201.0, robots can be deployed, reloaded and unloaded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_robot_items: bool,
+    /// New world imports retain monster firearm clocks and ammunition.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    monster_guns: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -1087,6 +1090,7 @@ impl BnSave {
             native_companion_actions: native_world,
             native_robot_controls: native_world,
             native_robot_items: native_world,
+            monster_guns: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1123,6 +1127,10 @@ impl BnSave {
             stimulant: player.stim,
             warnings,
         })
+    }
+
+    pub fn includes_monster_guns(&self) -> bool {
+        self.monster_guns
     }
 
     pub fn includes_native_robot_items(&self) -> bool {
@@ -1417,6 +1425,15 @@ impl BnSave {
         ensure!(
             !self.native_robot_items || self.native_robot_controls,
             "invalid BN robot item revision"
+        );
+        ensure!(
+            if self.monster_guns {
+                self.native_robot_items
+            } else {
+                self.native_monster_records()
+                    .all(|m| m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly))
+            },
+            "invalid BN monster gun revision"
         );
         ensure!(
             (!self.native_robot_controls || self.native_companion_actions)

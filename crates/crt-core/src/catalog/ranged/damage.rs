@@ -36,6 +36,12 @@ impl Impact {
         ((self.amount - blocked) * self.damage_multiplier) as u16
     }
 
+    /// DamageUnit already includes the projectile's damage multiplier.
+    /// Translate the resistance still to subtract into the same units.
+    pub(super) fn armor_percent(&self) -> u16 {
+        (100.0 * self.armor_multiplier * self.damage_multiplier).round() as u16
+    }
+
     pub(super) fn apply_wear(&mut self, level: u8) {
         if self.amount > 1.0 {
             self.amount = (self.amount - 2.0 * f32::from(level)).max(1.0);

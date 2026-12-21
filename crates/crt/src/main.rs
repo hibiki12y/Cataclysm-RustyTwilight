@@ -3077,7 +3077,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["training_level"] = m.training_level().into();
                     actor["max_hp"] = m.max_hp().into();
                 }
-                if world.native_pet_push_enabled()
+                if (world.native_pet_push_enabled() || world.monster_guns_enabled())
                     && m.move_debt_hundredths() != 0
                     && world.can_see(m.position)
                 {
@@ -3143,6 +3143,10 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
+                    let guns = world.monster_gun_status(m);
+                    if !guns.is_empty() {
+                        actor["gun_attacks"] = json!(guns);
+                    }
                     let blind = m.native_blind_moves(world.elapsed_moves());
                     if blind > 0 {
                         actor["blind_moves"] = blind.into();

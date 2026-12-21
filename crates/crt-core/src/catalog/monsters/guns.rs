@@ -1,6 +1,8 @@
-//! BN gun_actor special attacks and the robot ammo slots they widen.
-//! Only the robot item rules read them, so nothing here is serialized.
+//! Monster weapons and the ammunition accepted by their reload slots.
+mod fire;
 use anyhow::{Context, Result};
+pub(crate) use fire::{Firearm, MonsterGuns, Round};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::MonsterDefinition;
@@ -17,6 +19,9 @@ pub(crate) struct GunAttack {
     pub(crate) gun_type: String,
     /// Explicit `ammo_type` item ids, not calibers.
     pub(crate) ammo: Vec<String>,
+    /// Parse only the fields used by the simulator. A legacy campaign
+    /// can still use the reload slot if it cannot simulate this attack.
+    firing: Result<fire::Definition, String>,
 }
 
 impl GunAttack {
@@ -51,6 +56,7 @@ impl GunAttack {
             id: entry["id"].as_str().unwrap_or(kind).to_owned(),
             gun_type,
             ammo,
+            firing: fire::Definition::deserialize(entry).map_err(|err| err.to_string()),
         }))
     }
 }

@@ -207,6 +207,7 @@ fn imported_bathtub_milk_stays_loose_only_in_the_new_revision() {
     assert_eq!(jugs(&w), [(floor, 2)]);
     let mut old = serde_json::to_value(&s).unwrap();
     for key in [
+        "monster_guns",
         "native_robot_items",
         "native_robot_controls",
         "native_companion_actions",

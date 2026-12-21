@@ -4,6 +4,7 @@
 //! The loaded ammo lives in the actor's timers only while it differs from
 //! the native record, or from `starting_ammo` for a robot that never came
 //! from a save. Every key is a BN item id with a positive count.
+use crate::world::monster_guns::starting_ammo;
 use crate::{
     character::StartingItem, fingerprint::Fingerprint, world::items::ItemDrop, world::Monster,
     world::World, Direction, MonsterDefinition, Outcome, MOVES_PER_TURN,
@@ -110,46 +111,6 @@ impl MonsterDefinition {
     /// monexamine's has_reloadable_ammo: DROPS_AMMO with `starting_ammo`.
     pub fn reloadable_ammo(&self) -> bool {
         self.flags.contains("DROPS_AMMO") && !self.starting_ammo.is_empty()
-    }
-}
-
-/// The positive `starting_ammo` counts of a robot type.
-fn starting_ammo(def: &MonsterDefinition) -> BTreeMap<String, u32> {
-    def.starting_ammo
-        .iter()
-        .filter(|(_, &n)| n > 0)
-        .map(|(id, &n)| (id.clone(), n))
-        .collect()
-}
-
-impl Monster<'_> {
-    /// The ammo before any reload: the native record, or the full
-    /// `starting_ammo` of a robot that never came from a save. monster::poly
-    /// also sets `ammo = type->starting_ammo`, so a robot that changed its
-    /// type since the save holds the new type's ammo.
-    fn base_robot_ammo(&self) -> BTreeMap<String, u32> {
-        match (&self.native, self.definition) {
-            (Some(n), Some(def)) if n.kind() != def.id => starting_ammo(def),
-            (Some(n), _) => n.robot_ammo.clone(),
-            (None, Some(def)) if self.deployed_robot() && !def.flags.contains("INTERIOR_AMMO") => {
-                BTreeMap::new()
-            }
-            (None, Some(def)) => starting_ammo(def),
-            (None, None) => BTreeMap::new(),
-        }
-    }
-
-    /// The ammo the robot holds now, including reloads and unloads.
-    pub(in crate::world) fn live_robot_ammo(&self) -> BTreeMap<String, u32> {
-        self.timers
-            .robot_ammo
-            .clone()
-            .unwrap_or_else(|| self.base_robot_ammo())
-    }
-
-    /// Keep the timer empty while the base already agrees.
-    pub(in crate::world) fn set_robot_ammo(&mut self, ammo: BTreeMap<String, u32>) {
-        self.timers.robot_ammo = (ammo != self.base_robot_ammo()).then_some(ammo);
     }
 }
 
@@ -301,7 +262,7 @@ impl World<'_> {
         def: &MonsterDefinition,
     ) -> Result<BTreeMap<String, u32>> {
         if def.flags.contains("INTERIOR_AMMO") {
-            return Ok(starting_ammo(def));
+            return Ok(starting_ammo(def).into_owned());
         }
         let mut loaded = BTreeMap::<String, u32>::new();
         for (slot, &capacity) in &def.starting_ammo {
@@ -327,7 +288,7 @@ impl World<'_> {
             return Vec::new();
         };
         let data = self.map.catalog();
-        let live = m.live_robot_ammo();
+        let live = m.ammunition();
         def.starting_ammo
             .iter()
             .map(|(slot, &capacity)| {
@@ -397,7 +358,7 @@ impl World<'_> {
         }
         Some(match &m.native {
             Some(n) if n.kind() == def.id => n.robot_payload.clone(),
-            _ => starting_ammo(def),
+            _ => starting_ammo(def).into_owned(),
         })
     }
 
@@ -413,7 +374,7 @@ impl World<'_> {
         }
         let ammo = match &m.native {
             Some(n) if !self.native_robot_items_enabled() => n.robot_ammo.clone(),
-            _ => m.live_robot_ammo(),
+            _ => m.ammunition().into_owned(),
         };
         let data = self.map.catalog();
         ammo.into_iter()
@@ -457,9 +418,9 @@ impl World<'_> {
             self.spend_carried(copy, spent);
         }
         let m = &mut self.zombies[index];
-        let mut ammo = m.live_robot_ammo();
+        let mut ammo = m.ammunition().into_owned();
         *ammo.entry(id.to_owned()).or_default() += amount;
-        m.set_robot_ammo(ammo);
+        m.set_ammunition(ammo);
         self.clear_action_feedback();
         self.reset_aim();
         self.advance_clock(Outcome::Waited, preview.moves, elapsed, load);
@@ -529,13 +490,13 @@ impl World<'_> {
         }
         ensure!(moved > 0, "you can't unload the robot right now");
         let m = &mut next.zombies[index];
-        let mut ammo = m.live_robot_ammo();
+        let mut ammo = m.ammunition().into_owned();
         if moved == count {
             ammo.remove(id);
         } else {
             *ammo.get_mut(id).context("missing robot ammo")? -= moved;
         }
-        m.set_robot_ammo(ammo);
+        m.set_ammunition(ammo);
         next.clear_action_feedback();
         next.reset_aim();
         let moves = if moved == count {
@@ -565,18 +526,34 @@ impl World<'_> {
             return Ok(());
         };
         let def = m.definition.context("invalid robot ammo")?;
+        let base = m.original_ammo();
         ensure!(
-            self.native_robot_items_enabled()
-                && m.summon.is_none()
-                && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
+            m.summon.is_none()
                 && !def.flags.contains("INTERIOR_AMMO")
-                && def.revert_to_itype.is_some()
-                && *ammo != m.base_robot_ammo()
+                && ammo != base.as_ref()
                 && ammo.values().all(|&n| n > 0),
             "invalid robot ammo"
         );
+        let guns = self.firearms(m);
+        let consumes = |id: &str| guns.iter().any(|gun| gun.rounds.iter().any(|r| r.id == id));
+        let can_reload = self.native_robot_items_enabled()
+            && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
+            && def.revert_to_itype.is_some();
+        if !can_reload {
+            // An armed creature without a reload menu can only have spent
+            // compatible ammunition. Keep unrelated cargo exactly as saved.
+            ensure!(!guns.is_empty(), "invalid robot ammo");
+            ensure!(
+                ammo.iter()
+                    .all(|(id, &n)| base.get(id).is_some_and(|&before| n <= before))
+                    && base
+                        .iter()
+                        .all(|(id, n)| consumes(id) || ammo.get(id) == Some(n)),
+                "invalid monster ammunition"
+            );
+            return Ok(());
+        }
         let data = self.map.catalog();
-        let base = m.base_robot_ammo();
         let slots: Vec<_> = def
             .starting_ammo
             .iter()
@@ -605,13 +582,15 @@ impl World<'_> {
         for (id, n) in ammo {
             ensure!(
                 data.item_definition(id).is_some()
-                    && (slotted.contains(id) || base.get(id) == Some(n)),
+                    && (slotted.contains(id)
+                        || base.get(id) == Some(n)
+                        || consumes(id) && base.get(id).is_some_and(|before| n < before)),
                 "invalid robot ammo"
             );
         }
-        for (id, n) in &base {
+        for (id, n) in base.iter() {
             ensure!(
-                slotted.contains(id) || ammo.get(id) == Some(n),
+                slotted.contains(id) || consumes(id) || ammo.get(id) == Some(n),
                 "invalid robot ammo"
             );
         }

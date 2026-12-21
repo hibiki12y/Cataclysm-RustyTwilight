@@ -327,7 +327,7 @@ impl<'a> World<'a> {
         next.dismiss_item(id);
         let ammo = next.load_deployed_robot(def)?;
         let mut actor = birth.template(data, zone, slot, life.seed)?;
-        actor.set_robot_ammo(ammo);
+        actor.set_ammunition(ammo);
         let result = DeployedRobot {
             position,
             friendly: actor.bn_friendly(),

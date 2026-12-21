@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_monster_guns()
+                            == (self.campaign_rules >= CampaignRules::MonsterGuns)
                         && save.includes_native_robot_items()
                             == (self.campaign_rules >= CampaignRules::NativeRobotItems)
                         && save.includes_native_robot_controls()
@@ -960,6 +962,9 @@ impl Start<'_> {
                         }
                     }
                 }
+            }
+            if self.campaign_rules >= CampaignRules::MonsterGuns {
+                game.world.enable_monster_guns()?;
             }
             return Ok(game);
         }

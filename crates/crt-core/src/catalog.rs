@@ -53,6 +53,7 @@ pub use martial::{
 };
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
+pub(crate) use monsters::{Firearm, MonsterGuns, Round};
 pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
@@ -220,6 +221,7 @@ pub struct Catalog {
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
+    monster_guns: std::sync::OnceLock<MonsterGuns>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
@@ -914,6 +916,7 @@ impl Sources {
             recipes: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
+            monster_guns: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,

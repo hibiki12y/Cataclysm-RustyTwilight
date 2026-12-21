@@ -10,7 +10,7 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
 mod guns;
-pub(crate) use guns::GunAttack;
+pub(crate) use guns::{Firearm, GunAttack, MonsterGuns, Round};
 
 use super::combat::MonsterSource;
 use super::items::{assigned, tags};
@@ -180,8 +180,8 @@ pub struct MonsterDefinition {
     /// control revision fingerprints it.
     #[serde(skip)]
     pub(crate) revert_to_itype: Option<String>,
-    /// BN gun_actor special attacks in `special_attacks` order. Only the
-    /// robot item revision fingerprints them.
+    /// Gun attacks in definition order. Loading and firing rules each
+    /// fingerprint the fields they use.
     #[serde(skip)]
     pub(crate) guns: Vec<GunAttack>,
     #[serde(skip)]

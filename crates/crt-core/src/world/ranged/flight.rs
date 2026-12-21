@@ -3,8 +3,8 @@
 
 use super::{angle, Dispersion, RangedReport, MAX_RECOIL};
 use crate::{
-    random::Random, AttackReport, AttackSource, Combatant, DamageReport, DamageUnit, HitResult,
-    Outcome, Point, ShotStats, Side, World,
+    random::Random, world::combat::Impact, AttackReport, AttackSource, Combatant, DamageUnit,
+    HitResult, Outcome, Point, ShotStats, Side, World,
 };
 
 impl Dispersion {
@@ -21,6 +21,33 @@ impl Dispersion {
         let signed = if rolls.below(2) == 0 { 1.0 } else { -1.0 };
         ((normal + linear) * self.multiplier / 60.0).to_radians() * signed
     }
+}
+
+/// Apply the same angular error model to an unencumbered shooter. Each
+/// subsequent round in the burst adds recoil before the next roll.
+pub(in crate::world) fn gun_deviation(
+    gun: &crate::catalog::Firearm,
+    shot: &ShotStats,
+    ordinal: u16,
+    weather: f64,
+    rng: &mut Random,
+) -> f64 {
+    let weapon = f64::from(shot.dispersion);
+    let untrained = 1.0 - f64::from(gun.skill.min(20)) / 20.0;
+    let sight = (8.0 - f64::from(gun.perception)) * 2.0;
+    let recoil = f64::from(shot.recoil) * f64::from(ordinal) * untrained;
+    Dispersion {
+        weapon,
+        linear: [
+            f64::from(20_u8.saturating_sub(gun.dexterity) / 2),
+            0.0,
+            ((30.0 + 5.0 * weapon) * untrained + sight).max(0.0) + weather,
+            0.0,
+            recoil,
+        ],
+        multiplier: 2.0,
+    }
+    .roll(rng)
 }
 
 pub(in crate::world) fn normal_dispersion(max: f64, rolls: &mut Random) -> f64 {
@@ -190,8 +217,6 @@ impl World<'_> {
     ) {
         let index = contact.actor;
         let actor = &self.zombies[index];
-        let defenses = self.monster_defenses(actor);
-        let profile = defenses.as_deref();
         let mut report = AttackReport {
             technique: None,
             trajectory: None,
@@ -210,26 +235,15 @@ impl World<'_> {
             damage: Vec::new(),
         };
         if contact.result == HitResult::Hit {
-            for unit in damage {
-                let mut applied = *unit;
-                if let Some(monster) = profile {
-                    if let Some(shot) = stats {
-                        applied.amount = if monster.immune(unit.kind) {
-                            0
-                        } else {
-                            shot.damage_after_armor(unit.kind, monster.resistance(unit.kind))
-                        };
-                    } else {
-                        monster.mitigate(&mut applied);
-                    }
-                }
-                report.damage.push(DamageReport {
-                    kind: unit.kind,
-                    raw: unit.amount,
-                    blocked: unit.amount.saturating_sub(applied.amount),
-                    dealt: applied.amount,
-                });
-            }
+            self.monster_hit_units(
+                index,
+                &mut report,
+                Impact {
+                    units: damage,
+                    scale: 1.0,
+                    shot: stats,
+                },
+            );
             if self.damage_monster(index, &mut report) == Outcome::Blocked {
                 for row in &mut report.damage {
                     row.dealt = 0;

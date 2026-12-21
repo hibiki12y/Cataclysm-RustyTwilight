@@ -294,6 +294,13 @@ pub struct ShotStats {
 }
 
 impl ShotStats {
+    pub(crate) fn armor_percent(&self, kind: DamageType) -> u16 {
+        self.impacts
+            .iter()
+            .find(|hit| hit.kind == kind)
+            .map_or(100, Impact::armor_percent)
+    }
+
     /// BN first subtracts penetration from armor, scales that remainder,
     /// then applies the damage multiplier to the damage that got through.
     pub fn damage_after_armor(&self, kind: DamageType, armor: u32) -> u16 {

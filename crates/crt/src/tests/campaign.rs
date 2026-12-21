@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::MonsterGuns {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("monster_guns")
+            .unwrap();
+    }
     if rules < CampaignRules::NativeRobotItems {
         source
             .as_object_mut()
@@ -179,13 +186,11 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
     })
 }
 
-/// The robot item revision of a native import must match the campaign
-/// rules both ways. A fresh one-submap import carries it, so the v0.200.0
-/// rules refuse it, and the same import without it is refused under the
-/// v0.201.0 rules. Each matching pair is the accepted control.
+/// Match native robot controls, deployment and firearm revisions in both
+/// directions. Each matching pair is the accepted control for the same map.
 #[test]
 fn robot_item_rules_must_match_the_import() {
-    use crate::mission::CampaignRules::{NativeRobotControls, NativeRobotItems};
+    use crate::mission::CampaignRules::{MonsterGuns, NativeRobotControls, NativeRobotItems};
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!("crt-robot-rules-{}", std::process::id()));
     std::fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
@@ -199,7 +204,11 @@ fn robot_item_rules_must_match_the_import() {
     std::fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
     let load = || crt_core::BnSave::load_world(&path, data).unwrap();
     assert!(load().includes_native_robot_items());
+    assert!(load().includes_monster_guns());
     for (save_rules, rules) in [
+        (MonsterGuns, MonsterGuns),
+        (NativeRobotItems, MonsterGuns),
+        (MonsterGuns, NativeRobotItems),
         (NativeRobotItems, NativeRobotItems),
         (NativeRobotControls, NativeRobotControls),
         (NativeRobotItems, NativeRobotControls),

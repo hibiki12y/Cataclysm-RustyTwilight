@@ -1,6 +1,8 @@
 //! Outer-to-inner damage mitigation, per-copy armor wear and contact defenses.
 
-use super::{ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport};
+use super::{
+    ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, Impact,
+};
 use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
@@ -30,6 +32,41 @@ fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit, reinforced: b
 }
 
 impl World<'_> {
+    /// Apply the same creature defenses to a survivor's shot, a turret
+    /// burst, or a melee hit on a mount. Subtract each resistance once.
+    pub(in crate::world) fn monster_hit_units(
+        &self,
+        index: usize,
+        report: &mut AttackReport,
+        impact: Impact<'_>,
+    ) {
+        let defenses = self.monster_defenses(&self.zombies[index]);
+        for &unit in impact.units {
+            let mut applied = unit;
+            if let Some(stats) = &defenses {
+                if let Some(shot) = impact.shot {
+                    // Grazing hits have fewer points to spend on the same
+                    // armor. Full hits retain the cartridge's exact curve.
+                    let full = shot.damage_after_armor(unit.kind, 0);
+                    let through = shot.damage_after_armor(unit.kind, stats.resistance(unit.kind));
+                    applied.amount = if stats.immune(unit.kind) {
+                        0
+                    } else {
+                        unit.amount.saturating_sub(full.saturating_sub(through))
+                    };
+                } else {
+                    stats.mitigate(&mut applied);
+                }
+            }
+            report.damage.push(DamageReport::mitigated(
+                unit.kind,
+                unit.amount,
+                applied.amount,
+                impact.scale,
+            ));
+        }
+    }
+
     /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
     /// comes from gloves and shields. Ordinary attacks hit the selected part.
     pub(in crate::world) fn protect(
@@ -134,14 +171,21 @@ impl World<'_> {
         armor_percent: Option<u16>,
         guard: crate::world::martial::Guard,
     ) {
-        self.resolve_impact(report, part, (units, 1.0), bleed_flag, armor_percent, guard);
+        self.resolve_impact(
+            report,
+            part,
+            Impact::ordinary(&units),
+            bleed_flag,
+            armor_percent,
+            guard,
+        );
     }
 
     pub(super) fn resolve_impact(
         &mut self,
         mut report: AttackReport,
         part: BodyPart,
-        (units, scale): (Vec<DamageUnit>, f64),
+        impact: Impact<'_>,
         bleed_flag: bool,
         armor_percent: Option<u16>,
         mut guard: crate::world::martial::Guard,
@@ -149,7 +193,7 @@ impl World<'_> {
         report.part = Some(part);
         let mut blocked = 0_u16;
         let buffs = self.current_bonuses();
-        for mut unit in units {
+        for mut unit in impact.units.iter().copied() {
             let raw = unit.amount;
             let hand = if report.retaliation && unit.kind == DamageType::Acid {
                 Some(if part == BodyPart::ArmL {
@@ -161,6 +205,9 @@ impl World<'_> {
                 None
             };
             let percent = armor_percent.unwrap_or_else(|| {
+                if let Some(shot) = impact.shot {
+                    return shot.armor_percent(unit.kind);
+                }
                 match (&report.attacker, report.source, report.retaliation) {
                     (Combatant::Monster(id), AttackSource::Melee, false) => self
                         .map
@@ -178,7 +225,7 @@ impl World<'_> {
             self.shell_protect(part, &mut unit, percent);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
             unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
-            let damage = DamageReport::mitigated(unit.kind, raw, unit.amount, scale);
+            let damage = DamageReport::mitigated(unit.kind, raw, unit.amount, impact.scale);
             blocked = blocked.saturating_add(damage.blocked);
             report.damage.push(damage);
         }

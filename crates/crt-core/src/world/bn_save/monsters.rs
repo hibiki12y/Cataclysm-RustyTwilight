@@ -3,6 +3,7 @@
 //! creature after it leaves the imported floor.
 mod flags;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
+use crate::world::monster_guns::GunClock;
 use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -231,6 +232,9 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     pub(in crate::world) paid_bot: Option<super::super::mounts::PaidBotClock>,
+    /// Imported firearm clocks, relative to the start of this campaign.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::world) guns: BTreeMap<String, GunClock>,
     /// Since v0.200.0, the rounds and tools left in a robot's BN `ammo`
     /// map. Deactivation drops them beside the revert item. Empty entries
     /// and INTERIOR_AMMO payloads are left out.
@@ -311,7 +315,15 @@ impl RawMonster {
         let balance = i64::from(self.moves) * i64::from(MOVES_PER_TURN)
             + i64::from(self.move_credit_remainder / 100);
         let credit = balance.max(0) as u32;
-        let move_debt = if balance < 0 && friendly < 0 {
+        let guns = if inventory.native_world
+            && !def.guns.is_empty()
+            && !def.flags.contains("INTERIOR_AMMO")
+        {
+            inventory.data.monster_guns()?.for_kind(kind)
+        } else {
+            &[]
+        };
+        let move_debt = if balance < 0 && (friendly < 0 || !guns.is_empty()) {
             balance.unsigned_abs()
         } else {
             if balance < 0 {
@@ -440,8 +452,9 @@ impl RawMonster {
             } else {
                 BTreeMap::new()
             },
+            guns: BTreeMap::new(),
             robot_ammo: if inventory.native_world
-                && def.revert_to_itype.is_some()
+                && (def.revert_to_itype.is_some() || !guns.is_empty())
                 && !def.flags.contains("INTERIOR_AMMO")
             {
                 robot_ammo(&self.ammo, def, inventory)?
@@ -464,11 +477,19 @@ impl RawMonster {
         let mut saddled = self.tack_item.is_some();
         let mut ridden = false;
         let mut imported = Shared::default();
+        let mut targeted = 0;
         effects(&self.effects, |id, bp, seconds, intensity, permanent| {
             if imported.read(id, bp, seconds, intensity, permanent)? {
                 return Ok(());
             }
             match id {
+                "targeted" if !guns.is_empty() => {
+                    ensure!(
+                        bp == "num_bp" && !permanent && intensity == 1 && targeted == 0,
+                        "invalid BN firearm targeting effect"
+                    );
+                    targeted = seconds;
+                }
                 "pet" => {
                     ensure!(
                         bp == "num_bp" && intensity == 1 && !evolution.effect_pet,
@@ -626,8 +647,30 @@ impl RawMonster {
             "invalid BN ridden animal"
         );
         state.effects = Some(imported);
+        // BN has one targeting effect per shooter. Split it only across
+        // attacks that can acquire a target. Expired rows were dropped by
+        // the shared effect reader.
+        let mut attacks = self.special_attacks;
+        for gun in guns {
+            let raw = attacks.remove(&gun.id);
+            let remaining = raw.as_ref().map_or(0, |a| a.cooldown);
+            let aim = if gun.aim.player || gun.aim.monster {
+                targeted
+            } else {
+                0
+            };
+            if remaining > u32::from(gun.cooldown) || aim > u32::from(gun.aim.duration) {
+                inventory.warnings.insert(
+                    "Some firearm timers were shortened to the current weapon limits.".into(),
+                );
+            }
+            let clock = GunClock::imported(gun, remaining, aim, raw.map_or(true, |a| a.enabled));
+            if clock != GunClock::default() {
+                state.guns.insert(gun.id.clone(), clock);
+            }
+        }
         let mut seen = BTreeSet::new();
-        for (id, attack) in self.special_attacks {
+        for (id, attack) in attacks {
             // Only the two grocery bots have PAID_BOT, and both are PAY_BOT.
             // Its shipped period is one turn.
             if id == "PAID_BOT" && inventory.native_world && def.flags.contains("PAY_BOT") {
@@ -885,6 +928,17 @@ impl NativeMonster {
         data: &Catalog,
     ) -> Result<()> {
         ensure!(
+            self.robot_ammo.is_empty()
+                || !def.flags.contains("INTERIOR_AMMO")
+                    && (def.revert_to_itype.is_some()
+                        || !data.monster_guns()?.for_kind(&def.id).is_empty())
+                    && self.robot_ammo.iter().all(|(id, &count)| {
+                        (1..=u32::from(u16::MAX)).contains(&count)
+                            && data.item_definition(id).is_some()
+                    }),
+            "invalid BN monster ammunition"
+        );
+        ensure!(
             self.robot_payload.is_empty()
                 || def.flags.contains("INTERIOR_AMMO")
                     && def.revert_to_itype.is_some()
@@ -1023,8 +1077,7 @@ impl NativeMonster {
             && self.kind == kind
             && self.credit < (u32::from(u16::MAX) + 1) * MOVES_PER_TURN
             && (self.move_debt == 0
-                || self.mood.friendly
-                    && self.credit == 0
+                || self.credit == 0
                     && self.move_debt
                         <= u64::from(i32::MIN.unsigned_abs()) * u64::from(MOVES_PER_TURN))
             && (self.bleeding == 0) == (self.bleed_seconds == 0)
@@ -1099,6 +1152,19 @@ impl NativeMonster {
         }
         actor.credit = u64::from(self.credit);
         actor.timers.move_debt = self.move_debt;
+        if !self.guns.is_empty() || (self.move_debt > 0 && !self.mood.friendly) {
+            let guns = data.monster_guns()?.for_kind(&def.id);
+            ensure!(
+                !guns.is_empty()
+                    && !def.flags.contains("INTERIOR_AMMO")
+                    && self.guns.iter().all(|(id, clock)| {
+                        *clock != GunClock::default()
+                            && guns.iter().any(|gun| gun.id == *id && clock.valid(gun, 0))
+                    }),
+                "invalid imported monster gun clock"
+            );
+            actor.timers.guns.clone_from(&self.guns);
+        }
         ensure!(
             !self.docile || (self.mood.friendly && accepts_docile(def)),
             "invalid native docile order"
@@ -1127,5 +1193,6 @@ impl NativeMonster {
         self.mood.morale = None;
         self.mood.aggro_character = None;
         self.disabled.clear();
+        self.guns.clear();
     }
 }

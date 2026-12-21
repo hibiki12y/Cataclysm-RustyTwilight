@@ -139,7 +139,10 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) allegiance: Option<super::mounts::Allegiance>,
-    /// A reload or unload changed a robot's ammo map at runtime.
+    /// Weapon clocks are keyed by the attack id, independent of inventory order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) guns: BTreeMap<String, super::monster_guns::GunClock>,
+    /// A reload, unload or shot changed the ammo map at runtime.
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -160,6 +163,7 @@ impl Timers {
         projectiles: bool,
     ) {
         self.ready.clear();
+        self.guns.clear();
         for (&attack, timing) in def
             .tactics
             .available_with_projectiles(true, effects, projectiles)
@@ -197,6 +201,7 @@ impl Timers {
             && self.mech.is_none()
             && self.allegiance.is_none()
             && self.robot_ammo.is_none()
+            && self.guns.values().all(|clock| clock.idle(now))
             && !self.disarmed
             && !self.docile
             && self.holding_until <= now
@@ -285,6 +290,12 @@ pub(super) struct TacticsState {
     effects: Option<effects::CombatEffects>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weapon_rules: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) gun_rules: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +361,7 @@ impl<'a> World<'a> {
             advanced: None,
             effects: None,
             weapon_rules: None,
+            gun_rules: None,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
             last: None,
             last_attacker: None,
@@ -692,6 +704,10 @@ impl<'a> World<'a> {
         ensure!(
             self.tactics.as_ref().and_then(|t| t.weapon_rules) == s.and_then(|t| t.weapon_rules),
             "weapon attack rules changed"
+        );
+        ensure!(
+            self.tactics.as_ref().and_then(|t| t.gun_rules) == s.and_then(|t| t.gun_rules),
+            "monster gun rules changed"
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {

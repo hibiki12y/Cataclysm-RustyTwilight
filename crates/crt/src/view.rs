@@ -1897,7 +1897,8 @@ impl View {
             lines.push(if let Some(sight) = &sight {
                 self.aim_hint(sight)
             } else if session.mode == Mode::Move {
-                self.pickup_line(game, cols)
+                self.gun_warning(game, cols)
+                    .unwrap_or_else(|| self.pickup_line(game, cols))
             } else {
                 String::new()
             });

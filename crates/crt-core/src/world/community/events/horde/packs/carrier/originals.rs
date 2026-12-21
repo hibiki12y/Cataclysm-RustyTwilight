@@ -168,6 +168,7 @@ impl World<'_> {
             // capture cannot coexist with a later unpaid step.
             check.credit = 0;
             self.validate_move_balance(&check)?;
+            self.validate_gun_clocks(&check, self.elapsed_moves)?;
             check.clear_pursuit();
             ensure!(&check.timers == timers, "invalid captured pursuit");
             let def = m.definition.context("missing cat definition")?;

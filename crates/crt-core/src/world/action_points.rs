@@ -45,8 +45,18 @@ impl World<'_> {
         // A swimming step costs at most twice 50 times a u16 endpoint.
         // Each push advances the clock by at least one unit.
         let maximum = u64::from(u16::MAX) * 100 * SCALE;
+        let push = self.pet_push && m.friendly_animal();
+        // A gun may start only with positive credit. Its cost cannot
+        // accumulate while the creature is paying for an earlier action.
+        let gun_cost = self
+            .firearms(m)
+            .iter()
+            .map(|gun| u64::from(gun.fire_cost.max(gun.aim.cost)) * SCALE)
+            .max()
+            .unwrap_or(0);
+        let can_owe = push || debt <= initial || debt <= gun_cost;
         ensure!(
-            (debt == 0 || self.pet_push && m.friendly_animal() && m.credit == 0)
+            (debt == 0 || can_owe && m.credit == 0)
                 && debt <= initial.saturating_add(self.elapsed_moves.saturating_mul(maximum))
                 && debt
                     >= initial

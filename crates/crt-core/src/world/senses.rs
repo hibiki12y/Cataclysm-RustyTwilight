@@ -748,36 +748,49 @@ impl World<'_> {
     }
 
     pub(super) fn sees_survivor(&self, actor: &Monster<'_>, now: u64) -> bool {
-        // Creature::sees handles adjacent actors even for a blind monster.
+        if distance(actor.position, self.player) <= 1 {
+            return true;
+        }
+        self.native_invisible_at(now) == 0
+            && !self.has_spell_effect("invisibility")
+            && !self.bionic_active("bio_cloak")
+            && self.sees_actor_at(actor, self.player, self.survivor_visibility(), now)
+    }
+
+    /// Use the light on the target square. Only the survivor has a
+    /// posture or clothing modifier, and adjacent actors sense each other.
+    pub(super) fn sees_actor_at(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        visibility: u32,
+        now: u64,
+    ) -> bool {
         let pos = actor.position;
-        let d = distance(pos, self.player);
+        let d = distance(pos, target);
         if d <= 1 {
             return true;
         }
-        let seen = !actor.blinded(self.map.catalog())
-            && actor.native_blind_moves(now) == 0
-            && self.native_invisible_at(now) == 0
-            && !self.has_spell_effect("invisibility")
-            && !self.bionic_active("bio_cloak");
+        if actor.blinded(self.map.catalog()) || actor.native_blind_moves(now) > 0 {
+            return false;
+        }
         let Some(s) = &self.senses else {
-            return seen
-                && u32::from(d) * 100
-                    <= u32::from(actor.stats.vision_night) * self.survivor_visibility()
+            return u32::from(d) * 100 <= u32::from(actor.stats.vision_night) * visibility
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
-                && self.sees(pos, self.player);
+                && self.sees(pos, target);
         };
         let def = actor
             .definition
             .or_else(|| self.monster_definition(actor.kind));
         let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
-        if seen && (def.is_none() || has("SEES")) {
+        if def.is_none() || has("SEES") {
             let day = def.map_or(actor.stats.vision_night, |d| d.vision_day);
             let light = s
                 .light(
                     &self.map,
-                    self.player,
+                    target,
                     self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
@@ -787,14 +800,14 @@ impl World<'_> {
             let range = (u32::from(light) * u32::from(day)
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
-            let range = range * self.survivor_visibility() / 100;
+            let range = range * visibility / 100;
             let penalty = self.weather().map_or(1., |w| w.sight_penalty);
             if f32::from(d) * penalty <= range as f32
-                && self.sees(pos, self.player)
+                && self.sees(pos, target)
                 && self
                     .environment
                     .as_ref()
-                    .map_or(true, |e| e.unobscured(&self.map, pos, self.player))
+                    .map_or(true, |e| e.unobscured(&self.map, pos, target))
             {
                 return true;
             }

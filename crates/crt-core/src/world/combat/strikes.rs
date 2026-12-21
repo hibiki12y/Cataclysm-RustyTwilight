@@ -794,10 +794,17 @@ impl<'a> World<'a> {
         rows: &[DamageReport],
     ) -> Outcome {
         let result = self.finish_strike(index, damage);
-        if result == Outcome::Hit
-            && self
-                .monster_definition(self.zombies[index].kind)
-                .is_some_and(|def| def.combat.can_bleed)
+        if result == Outcome::Hit {
+            self.bleed_from_hit(index, rows);
+        }
+        result
+    }
+
+    /// Apply bleeding after HP loss, independently of who landed the hit.
+    pub(super) fn bleed_from_hit(&mut self, index: usize, rows: &[DamageReport]) {
+        if self
+            .monster_definition(self.zombies[index].kind)
+            .is_some_and(|def| def.combat.can_bleed)
         {
             let rules = self.map.catalog().injury_rules();
             let target = &mut self.zombies[index];
@@ -816,7 +823,6 @@ impl<'a> World<'a> {
                 }
             }
         }
-        result
     }
 
     /// Monsters lose three HP per successful bleed check. Process the current

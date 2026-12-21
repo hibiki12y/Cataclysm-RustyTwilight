@@ -1,0 +1,203 @@
+//! An attack draws on the same physical cartridges as reload and shutdown.
+//! Weapon definitions live in the catalog. A creature owns only a clock
+//! per attack and the ammunition that changed after it entered the world.
+mod action;
+mod ammo;
+pub(super) use ammo::starting_ammo;
+
+use super::{Monster, World, MOVES_PER_TURN};
+use crate::catalog::Firearm;
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GunClock {
+    ready_at: u64,
+    aimed_until: u64,
+    disabled: bool,
+}
+
+impl GunClock {
+    /// The import starts at time zero. A missing or expired lock needs
+    /// no special sentinel, even when BN saved a negative duration.
+    pub(super) fn imported(gun: &Firearm, cooldown: u32, aim: u32, enabled: bool) -> Self {
+        Self {
+            ready_at: u64::from(cooldown.min(u32::from(gun.cooldown))) * SECOND,
+            aimed_until: u64::from(aim.min(u32::from(gun.aim.duration))) * SECOND,
+            disabled: !enabled,
+        }
+    }
+
+    fn start(&mut self, gun: &Firearm, now: u64, aiming: bool) {
+        self.ready_at = now.saturating_add(u64::from(gun.cooldown) * SECOND);
+        let limit = now.saturating_add(u64::from(gun.aim.duration) * SECOND);
+        self.aimed_until = if aiming {
+            limit
+        } else if self.aimed_until > now {
+            let end = self
+                .aimed_until
+                .saturating_add_signed(i64::from(gun.aim.extend) * i64::from(MOVES_PER_TURN));
+            if end > now {
+                end.min(limit)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+    }
+
+    pub(super) fn idle(&self, now: u64) -> bool {
+        !self.disabled && self.ready_at <= now && self.aimed_until <= now
+    }
+
+    pub(super) fn valid(&self, gun: &Firearm, now: u64) -> bool {
+        self.ready_at <= now.saturating_add(u64::from(gun.cooldown) * SECOND)
+            && self.aimed_until <= now.saturating_add(u64::from(gun.aim.duration) * SECOND)
+            && (self.aimed_until == 0 || gun.aim.player || gun.aim.monster)
+    }
+}
+
+/// Read-only view of an actor's weapon. Both durations are in world moves.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct MonsterGunStatus<'a> {
+    pub attack: &'a str,
+    pub weapon: &'a str,
+    pub ammo: Option<&'a str>,
+    pub shots: u32,
+    pub cooldown: u64,
+    pub aimed: u64,
+    pub enabled: bool,
+}
+
+impl Monster<'_> {
+    fn gun_clock(&self, id: &str) -> GunClock {
+        self.timers.guns.get(id).copied().unwrap_or_default()
+    }
+}
+
+impl<'a> World<'a> {
+    /// Enable firearm tactics only when creating a new campaign. The
+    /// fingerprint covers the resolved modes, aim costs and ballistics.
+    pub fn enable_monster_guns(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.weapon_attacks_enabled()
+                && !self.monster_guns_enabled(),
+            "monster guns require a new campaign with weapon attacks"
+        );
+        let hash = self.map.catalog().monster_guns()?.rules;
+        self.tactics.as_mut().expect("weapon attacks").gun_rules = Some(hash);
+        Ok(())
+    }
+
+    pub fn monster_guns_enabled(&self) -> bool {
+        self.tactics.as_ref().is_some_and(|t| t.gun_rules.is_some())
+    }
+
+    pub(super) fn firearms(&self, m: &Monster<'_>) -> &'a [Firearm] {
+        if !self.monster_guns_enabled()
+            || m.summon.is_some()
+            || !m
+                .definition
+                .is_some_and(|d| !d.guns.is_empty() && !d.flags.contains("INTERIOR_AMMO"))
+        {
+            return &[];
+        }
+        self.map
+            .catalog()
+            .monster_guns()
+            .expect("enabled gun catalog")
+            .for_kind(m.kind.id())
+    }
+
+    /// A visible enemy with a live firing solution. Hide the warning as
+    /// soon as the survivor breaks line of sight or the weapon runs dry.
+    pub fn gun_aiming_at_survivor(&self) -> Option<&Monster<'a>> {
+        let now = self.elapsed_moves;
+        if self.hp == 0 || !self.monster_guns_enabled() {
+            return None;
+        }
+        self.zombies
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                !m.timers.guns.is_empty()
+                    && !m.is_docile()
+                    && m.webbed() == 0
+                    && !m.timers.disarmed
+                    && m.disabled_until() <= now
+                    && m.attitude(self.player) == crate::MonsterAttitude::Attack
+                    && self.can_see(m.position)
+            })
+            .find_map(|(index, m)| self.gun_threat(index, now).then_some(m))
+    }
+
+    /// Previewing a gun never chooses a victim or draws a random number.
+    pub fn monster_gun_status(&self, m: &Monster<'_>) -> Vec<MonsterGunStatus<'a>> {
+        let guns = self.firearms(m);
+        if guns.is_empty() {
+            return Vec::new();
+        }
+        let ammo = m.ammunition();
+        guns.iter()
+            .map(|gun| {
+                let clock = m.gun_clock(&gun.id);
+                let loaded = gun.loaded(&ammo);
+                MonsterGunStatus {
+                    attack: &gun.id,
+                    weapon: &gun.weapon,
+                    ammo: loaded.map(|(r, _)| r.id.as_str()),
+                    shots: loaded.map_or(0, |(_, n)| n),
+                    cooldown: clock.ready_at.saturating_sub(self.elapsed_moves),
+                    aimed: clock.aimed_until.saturating_sub(self.elapsed_moves),
+                    enabled: !clock.disabled,
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn validate_gun_clocks(&self, m: &Monster<'_>, now: u64) -> Result<()> {
+        let native = m.native.as_ref().filter(|n| n.kind() == m.kind.id());
+        // A core caller may choose to import the actor without enabling
+        // gun tactics. In that case only the untouched source clocks fit.
+        if !self.monster_guns_enabled() {
+            ensure!(
+                native.map_or_else(|| m.timers.guns.is_empty(), |n| m.timers.guns == n.guns),
+                "unexpected monster gun clocks"
+            );
+            return Ok(());
+        }
+        for (id, clock) in &m.timers.guns {
+            let gun = self
+                .firearms(m)
+                .iter()
+                .find(|gun| gun.id == *id)
+                .context("unknown saved monster gun")?;
+            ensure!(
+                *clock != GunClock::default()
+                    && clock.valid(gun, now)
+                    && clock.disabled
+                        == native
+                            .and_then(|n| n.guns.get(id))
+                            .is_some_and(|c| c.disabled),
+                "invalid saved monster gun clock"
+            );
+        }
+        if let Some(n) = native {
+            for (id, clock) in &n.guns {
+                let live = m.gun_clock(id);
+                ensure!(
+                    (!clock.disabled || live.disabled)
+                        && (clock.ready_at <= now || live.ready_at == clock.ready_at)
+                        && (now > 0 || live == *clock),
+                    "missing saved monster gun clock"
+                );
+            }
+        }
+        Ok(())
+    }
+}

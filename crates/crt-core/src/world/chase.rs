@@ -30,9 +30,18 @@ impl World<'_> {
             }
             return;
         }
+        // An armed actor chooses a shot on a world turn, independently
+        // of how many short player actions crossed that turn boundary.
+        let gunners = self.monster_guns_enabled()
+            && self.zombies.iter().any(|m| !self.firearms(m).is_empty());
         while remaining != 0 {
             let start = self.elapsed_moves - u64::from(remaining);
-            let slice = self.until_detonation(start, remaining.min(MOVES_PER_TURN));
+            let period = if gunners {
+                MOVES_PER_TURN - (start % SCALE) as u32
+            } else {
+                MOVES_PER_TURN
+            };
+            let slice = self.until_detonation(start, remaining.min(period));
             remaining -= slice;
             let now = self.elapsed_moves - u64::from(remaining);
             self.advance_injuries(slice, now);
@@ -174,6 +183,16 @@ impl World<'_> {
             #[cfg(feature = "lua")]
             if self.lua_ai_turn(index, now) {
                 return;
+            }
+            // Keep fractional credit until a gunner's next decision.
+            // In particular, an immobile actor would otherwise discard it.
+            if now % SCALE != 0 && !self.firearms(&self.zombies[index]).is_empty() {
+                return;
+            }
+            // A stationary or commanded robot can use a gun before the
+            // movement rules decide whether it should take a step.
+            if self.try_firearm(index, now) {
+                continue;
             }
             if let Some(follow) = self.animal_follows_at(&self.zombies[index], now) {
                 if !follow {

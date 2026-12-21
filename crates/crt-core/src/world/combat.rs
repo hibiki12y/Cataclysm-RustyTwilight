@@ -12,6 +12,25 @@ use serde::Serialize;
 use super::{Item, World};
 use crate::{random::Random, BodyPart, DamageType, DamageUnit, ZombieKind};
 
+/// A hit can come from a physical cartridge or an ordinary damage roll.
+/// A graze reduces the input units. A direct hit scales the result after armor.
+#[derive(Clone, Copy)]
+pub(super) struct Impact<'a> {
+    pub(super) units: &'a [DamageUnit],
+    pub(super) scale: f64,
+    pub(super) shot: Option<&'a crate::ShotStats>,
+}
+
+impl<'a> Impact<'a> {
+    fn ordinary(units: &'a [DamageUnit]) -> Self {
+        Self {
+            units,
+            scale: 1.0,
+            shot: None,
+        }
+    }
+}
+
 /// These records describe one paid action, including hostile turns and contact defenses.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct CombatReport {
@@ -100,7 +119,23 @@ pub struct EquipmentBlock {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Gunshot {
+    pub attack: String,
+    pub weapon: String,
+    pub ammo: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttackPath {
+    /// One path per projectile. Keep stable weapon and cartridge ids even
+    /// after the last round is gone or the shooter leaves the map.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub gun: Option<Gunshot>,
     pub origin: crate::Point,
     /// The aimed square of a shot. A fling starts at the struck creature.
     pub aim: Option<crate::Point>,
