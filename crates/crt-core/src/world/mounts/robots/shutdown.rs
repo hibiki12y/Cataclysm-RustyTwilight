@@ -360,6 +360,21 @@ impl World<'_> {
         Ok(report)
     }
 
+    /// A round stack and a set of physical payloads use different units.
+    pub(in crate::world) fn loose_robot_ammo(&self, id: &str, n: u32) -> StartingItem {
+        let stack = self
+            .map
+            .catalog()
+            .item_definition(id)
+            .is_some_and(|d| d.count_by_charges);
+        StartingItem {
+            id: id.to_owned(),
+            count: if stack { 1 } else { n },
+            charges: stack.then_some(n),
+            ..Default::default()
+        }
+    }
+
     /// Return the same body and remaining rounds after a manual shutdown
     /// or an EMP. The caller decides where detachable possessions go.
     fn drop_robot_body(
@@ -373,16 +388,12 @@ impl World<'_> {
             count: 1,
             ..Default::default()
         }];
-        let data = self.map.catalog();
-        for (id, &n) in &report.ammo {
-            let stack = data.item_definition(id).is_some_and(|d| d.count_by_charges);
-            drops.push(StartingItem {
-                id: id.clone(),
-                count: if stack { 1 } else { n },
-                charges: stack.then_some(n),
-                ..Default::default()
-            });
-        }
+        drops.extend(
+            report
+                .ammo
+                .iter()
+                .map(|(id, &n)| self.loose_robot_ammo(id, n)),
+        );
         if overflow {
             // BN places the item with add_item_or_charges and ignores a
             // refusal, so an item that fits nowhere is lost. Each ammo

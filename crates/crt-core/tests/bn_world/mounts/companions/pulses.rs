@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "pulse_tools.rs"]
 mod pulse_tools;
+#[path = "salvage.rs"]
+mod salvage;
 
 const LIGHT: &str = "mon_turret_light";
 const EMP: &str = "grenade_emp";
@@ -298,6 +300,10 @@ fn invalid_friendship_and_rule_edits_are_rejected_atomically() {
         reject(&s, saved, reason);
     }
     let mut old = serde_json::to_value(&s).unwrap();
+    old.as_object_mut()
+        .unwrap()
+        .remove("death_effects")
+        .unwrap();
     old.as_object_mut().unwrap().remove("robot_pulses").unwrap();
     let old: BnSave = serde_json::from_value(old).unwrap();
     assert!(old.validate().is_err());

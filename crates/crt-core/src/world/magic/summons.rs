@@ -269,11 +269,7 @@ impl<'a> World<'a> {
                     let stats = m.stats;
                     if stats.melee_dice > 0 && stats.melee_dice_sides > 0 {
                         let damage = self.roll_melee_dice(stats);
-                        if damage >= self.zombies[enemy].hp {
-                            self.kill_monster(enemy);
-                        } else {
-                            self.zombies[enemy].hp -= damage;
-                        }
+                        self.hurt_monster(enemy, damage);
                     }
                 }
                 continue;

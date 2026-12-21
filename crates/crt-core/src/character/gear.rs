@@ -18,7 +18,8 @@ pub struct StartingItem {
     /// The original BN mission instance attached to this particular object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_uid: Option<i32>,
-    /// Whole wear increments for a single item from a native save.
+    /// Wear on a single item. Wrecks and consumable gunmods use BN
+    /// thousandths, other items use whole increments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damage: Option<u32>,
     /// The arm chosen in BN belongs only to this particular worn shield.

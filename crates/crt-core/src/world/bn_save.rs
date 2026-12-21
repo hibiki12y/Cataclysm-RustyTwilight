@@ -127,6 +127,9 @@ pub struct BnSave {
     /// New imports retain positive BN friendliness as a countdown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     robot_pulses: bool,
+    /// Exact chassis damage can be present before a map starts ticking.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    death_effects: bool,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -401,7 +404,14 @@ impl Inventory<'_> {
                             .blocking_armor(kind)
                             .map_or(0, |(_, d)| d.max_damage),
                     );
-                if let Some(part) = self
+                if let Some(limit) = self
+                    .data
+                    .wreck_limit(name)
+                    .filter(|_| self.native_world && n > 0)
+                {
+                    ensure!(n as u32 <= limit, "excessive BN wreck damage");
+                    gear.damage = Some(n as u32);
+                } else if let Some(part) = self
                     .data
                     .gun_mod_stats(kind)
                     .and_then(|p| p.wear)
@@ -1097,6 +1107,7 @@ impl BnSave {
             native_robot_items: native_world,
             monster_guns: native_world,
             robot_pulses: native_world,
+            death_effects: native_world,
             pet_stash_activity: None,
             animal_work: None,
             native_inventory: true,
@@ -1137,6 +1148,10 @@ impl BnSave {
 
     pub fn includes_robot_pulses(&self) -> bool {
         self.robot_pulses
+    }
+
+    pub fn includes_death_effects(&self) -> bool {
+        self.death_effects
     }
 
     pub fn includes_monster_guns(&self) -> bool {
@@ -1437,6 +1452,10 @@ impl BnSave {
             "invalid BN robot item revision"
         );
         ensure!(
+            !self.death_effects || self.robot_pulses,
+            "invalid BN death rules"
+        );
+        ensure!(
             if self.robot_pulses {
                 self.monster_guns
             } else {
@@ -1640,6 +1659,7 @@ impl World<'_> {
             next.native_pet_activity = save.pet_play_activity;
         }
         next.items.native_inventory = save.native_inventory;
+        next.items.exact_wrecks = save.death_effects;
         for state in save.native_monster_records() {
             state.validate_rope(next.map.catalog())?;
             state.validate_bag(next.map.catalog())?;

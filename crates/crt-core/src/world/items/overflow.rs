@@ -17,7 +17,44 @@ use std::collections::HashMap;
 
 use super::{has_flag, World};
 use crate::{character::StartingItem, map::Cell, Point};
-use anyhow::Result;
+use anyhow::{Context, Result};
+
+/// Tile flags that add_item_or_charges and its overflow route read.
+const DROP_FLAGS: [&str; 7] = [
+    "NOITEM",
+    "SEALED",
+    "DESTROY_ITEM",
+    "LIQUIDCONT",
+    "SWIMMABLE",
+    "NO_FLOOR",
+    "SHARP",
+];
+impl crate::Catalog {
+    /// Bind the same map rules for unloading, shutdown and salvage.
+    pub(crate) fn bind_drop_sites(&self, hash: &mut crate::fingerprint::Fingerprint) -> Result<()> {
+        // The shutdown drop and the unload spill overflow by these tile
+        // rules. The map checksum covers only tile ids, and max_volume is
+        // outside the legacy definition checksum, so bind them here.
+        let tiles = self
+            .terrains()
+            .map(|d| ("terrain", d))
+            .chain(self.furnishings().map(|d| ("furniture", d)));
+        for (layer, d) in tiles {
+            let flags: Vec<_> = DROP_FLAGS
+                .into_iter()
+                .filter(|f| d.flags.contains(*f))
+                .collect();
+            let max_volume_ml = d
+                .max_volume_ml
+                .with_context(|| format!("{}: invalid max_volume", d.id))?;
+            hash.record(&(layer, &d.id, d.cost, max_volume_ml, flags, &d.trap))?;
+        }
+        for t in self.traps() {
+            hash.record(&("trap", &t.id, t.benign))?;
+        }
+        Ok(())
+    }
+}
 
 /// BN mapbuffer.cpp MAX_ITEM_IN_SQUARE.
 const MAX_ITEMS_IN_SQUARE: usize = 4096;

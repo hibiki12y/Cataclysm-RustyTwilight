@@ -180,14 +180,8 @@ impl World<'_> {
                 contact.moves += roll(&mut rng, 10 * n, 30 * n);
                 contact.damage += roll(&mut rng, 4, 7 * n);
             }
-            let actor = &mut self.zombies[i];
-            if contact.damage >= actor.hp {
-                self.kill_monster(i);
-            } else {
-                actor.hp -= contact.damage;
-                if contact.moves > 0 {
-                    penalties.insert(actor.spawn_index, contact.moves);
-                }
+            if self.hurt_monster(i, contact.damage) == crate::Outcome::Hit && contact.moves > 0 {
+                penalties.insert(slot, contact.moves);
             }
         }
         penalties

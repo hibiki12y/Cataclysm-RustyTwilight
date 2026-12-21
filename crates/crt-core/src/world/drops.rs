@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 
 use super::{Item, World};
-use crate::{random::Random, Catalog, Point};
+use crate::{character::StartingItem, random::Random, Catalog, Point};
 
 const DROP_SEED: u64 = 0x6472_6f70_7300_0001;
 
@@ -76,7 +76,19 @@ impl World<'_> {
     /// Place all of a slain monster's loot on its final square. A rejected
     /// stack must leave both existing items and the next physical id intact.
     pub fn drop_monster_loot(&mut self, position: Point, loot: &[(Item, u16)]) -> Result<()> {
-        if loot.is_empty() {
+        self.drop_monster_items(position, loot, &[], &[])
+    }
+
+    /// A failed placement must roll back the entire death, including
+    /// gear, salvage and any rounds merged into an existing ground stack.
+    pub(super) fn drop_monster_items(
+        &mut self,
+        position: Point,
+        loot: &[(Item, u16)],
+        gear: &[StartingItem],
+        salvage: &[StartingItem],
+    ) -> Result<()> {
+        if loot.is_empty() && gear.is_empty() && salvage.is_empty() {
             return Ok(());
         }
         let place = if self.native_companions_enabled()
@@ -87,13 +99,20 @@ impl World<'_> {
             Self::place_item
         };
         let previous = self.items.clone();
-        for &(item, count) in loot {
-            if let Err(error) = place(self, position, item, count) {
-                self.items = previous;
-                return Err(error).with_context(|| format!("monster loot at {position:?}"));
+        let result = (|| -> Result<()> {
+            for &(item, count) in loot {
+                place(self, position, item, count)?;
             }
+            if !gear.is_empty() {
+                self.place_bn_stack(position, gear)?;
+            }
+            self.place_overflowing(position, salvage, true)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            self.items = previous;
         }
-        Ok(())
+        result.with_context(|| format!("monster loot at {position:?}"))
     }
 }
 

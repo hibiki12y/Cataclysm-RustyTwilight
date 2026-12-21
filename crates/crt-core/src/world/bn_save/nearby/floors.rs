@@ -31,6 +31,7 @@ impl Nearby {
         // before issuing any items, including those on parked maps.
         if save.native_records {
             world.items.native_inventory = true;
+            world.items.exact_wrecks = save.includes_death_effects();
             world.enable_repair_outcomes(seed)?;
             world.enable_tailoring_adjustments()?;
             world.enable_garment_sizing()?;

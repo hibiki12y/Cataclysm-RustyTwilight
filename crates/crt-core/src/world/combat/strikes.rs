@@ -801,14 +801,15 @@ impl<'a> World<'a> {
         index: usize,
         report: &mut AttackReport,
     ) -> Outcome {
-        let damage = report.cap_damage(self.zombies[index].hp);
+        let damage = report.impact_damage();
+        report.cap_damage(self.zombies[index].hp);
         self.damage_monster_rows(index, damage, &report.damage)
     }
 
     pub(in crate::world) fn damage_monster_rows(
         &mut self,
         index: usize,
-        damage: u16,
+        damage: u32,
         rows: &[DamageReport],
     ) -> Outcome {
         let result = self.finish_strike(index, damage);
@@ -856,12 +857,8 @@ impl<'a> World<'a> {
                     .below((9 / u64::from(actor.bleeding)).max(1))
                     == 0;
                 rules.decay_bleed(&mut actor.bleeding, &mut actor.bleed_seconds, turn);
-                if lose_hp {
-                    if actor.hp > 3 {
-                        actor.hp -= 3;
-                    } else if self.kill_monster(index) {
-                        continue;
-                    }
+                if lose_hp && self.hurt_monster(index, 3) == Outcome::Killed {
+                    continue;
                 }
             }
             index += 1;

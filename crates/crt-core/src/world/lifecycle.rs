@@ -114,6 +114,12 @@ pub(super) struct Lifecycle {
     fungus: Option<fungus::Rules>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decay_rules: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    death_rules: Option<u64>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -321,6 +327,7 @@ impl World<'_> {
             rules: self.map.catalog().life_hash(seed)?,
             native_evolution: None,
             decay_rules: None,
+            death_rules: None,
             fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
@@ -328,6 +335,25 @@ impl World<'_> {
             hordes: None,
         });
         Ok(())
+    }
+
+    /// New campaigns keep concrete death effects separate from periodic
+    /// evolution and decay so earlier snapshots retain their corpse rules.
+    pub fn enable_death_effects(&mut self) -> Result<()> {
+        let life = self.lifecycle.as_mut().context("missing lifecycle")?;
+        ensure!(
+            self.elapsed_moves == 0 && self.hp > 0 && life.death_rules.is_none(),
+            "death effects require a new world"
+        );
+        life.death_rules = Some(self.map.catalog().death_hash()?);
+        self.items.exact_wrecks = true;
+        Ok(())
+    }
+
+    pub fn death_effects_enabled(&self) -> bool {
+        self.lifecycle
+            .as_ref()
+            .is_some_and(|s| s.death_rules.is_some())
     }
 
     #[cfg(feature = "lua")]
@@ -408,7 +434,7 @@ impl World<'_> {
         life.dead = true;
         life.non_player_deaths += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
-        if def.is_some_and(|d| d.flags.contains("NO_CORPSE")) {
+        if def.is_some_and(|d| !d.leaves_corpse(s.death_rules.is_some())) {
             return;
         }
         let revive_at = def

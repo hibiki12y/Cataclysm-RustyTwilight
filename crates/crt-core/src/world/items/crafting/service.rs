@@ -145,6 +145,7 @@ impl World<'_> {
                 && def.kind != "GUN",
             "select a damaged, repairable weapon or garment"
         );
+        let step = self.wear_step(batch.kind);
         for choice in recipes.repairs(def, false) {
             let (skill, moves, needs) = (
                 choice.actor.skill.as_str(),
@@ -165,7 +166,7 @@ impl World<'_> {
                 let copy = self.items.isolate(id);
                 #[cfg(feature = "lua")]
                 let old = copy.damage;
-                copy.damage = copy.damage.saturating_sub(1);
+                copy.damage = copy.damage.saturating_sub(step);
                 #[cfg(feature = "lua")]
                 {
                     let (kind, n) = (copy.kind, copy.damage);

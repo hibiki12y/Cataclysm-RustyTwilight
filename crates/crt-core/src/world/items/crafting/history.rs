@@ -187,9 +187,11 @@ impl World<'_> {
         self.items.provenance.get(&id).map(|h| h.recipe.as_str())
     }
     pub(super) fn repair_limit(&self, kind: Item) -> u32 {
-        self.weapon_durability(kind)
-            .map_or(0, |d| d.max_damage)
-            .max(self.armor_profile(kind).map_or(0, |a| a.max_damage))
+        self.wreck_limit(kind).unwrap_or_else(|| {
+            self.weapon_durability(kind)
+                .map_or(0, |d| d.max_damage)
+                .max(self.armor_profile(kind).map_or(0, |a| a.max_damage))
+        })
     }
     fn keeps_components(&self, recipes: &RecipeCatalog, recipe: &Recipe) -> bool {
         recipes.reversible.contains(&recipe.id)

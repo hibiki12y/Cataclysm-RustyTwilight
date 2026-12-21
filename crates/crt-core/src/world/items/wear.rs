@@ -46,7 +46,33 @@ impl World<'_> {
         self.gun_wear && self.gun_reliability_enabled()
     }
 
+    pub(super) fn wreck_limit(&self, kind: Item) -> Option<u32> {
+        if !self.items.exact_wrecks {
+            return None;
+        }
+        self.map.catalog().wreck_limit(self.item_id(kind))
+    }
+
+    /// Raw BN damage of a wreck, including an undamaged one. A wreck is
+    /// ordinary salvage and cannot be deployed as an inactive robot.
+    pub fn wreck_damage(&self, id: u64) -> Option<u32> {
+        let (_, batch) = self.items.batch(id)?;
+        self.wreck_limit(batch.kind)?;
+        Some(batch.damage)
+    }
+
+    pub(super) fn wear_step(&self, kind: Item) -> u32 {
+        if self.wreck_limit(kind).is_some() {
+            1000
+        } else {
+            1
+        }
+    }
+
     pub(super) fn additional_damage_limit(&self, kind: Item) -> u32 {
+        if let Some(limit) = self.wreck_limit(kind) {
+            return limit;
+        }
         if !self.gun_wear {
             return 0;
         }
@@ -191,7 +217,7 @@ impl World<'_> {
             {
                 1000
             } else {
-                1
+                self.wear_step(batch.kind)
             };
             let max = def.max_damage.saturating_mul(scale);
             if batch.damage.saturating_mul(2) >= max {

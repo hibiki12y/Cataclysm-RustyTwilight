@@ -100,16 +100,15 @@ impl World<'_> {
         impact: Impact<'_>,
     ) {
         self.monster_hit_units(index, &mut report, impact);
-        let hp = self.zombies[index].hp;
-        let lost = report.cap_damage(hp);
-        if lost < hp {
-            self.zombies[index].hp -= lost;
-            if impact.shot.is_some() {
-                self.bleed_from_hit(index, &report.damage);
+        let damage = report.impact_damage();
+        report.cap_damage(self.zombies[index].hp);
+        match self.apply_monster_hit(index, damage, crate::world::death::KillCredit::Other) {
+            Outcome::Hit if impact.shot.is_some() => self.bleed_from_hit(index, &report.damage),
+            Outcome::Blocked => {
+                // A full ground stack leaves both gear and health intact.
+                report.cap_damage(0);
             }
-        } else if !self.remove_slain_monster(index, false) {
-            // A full ground stack must leave both gear and health intact.
-            report.cap_damage(0);
+            _ => {}
         }
         self.combat_state().record(report);
     }

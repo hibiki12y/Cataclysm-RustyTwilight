@@ -15,16 +15,6 @@ use std::collections::BTreeMap;
 
 /// The monster flags these rules read.
 const AMMO_FLAGS: [&str; 2] = ["DROPS_AMMO", "INTERIOR_AMMO"];
-/// Tile flags that add_item_or_charges and its overflow route read.
-const DROP_FLAGS: [&str; 7] = [
-    "NOITEM",
-    "SEALED",
-    "DESTROY_ITEM",
-    "LIQUIDCONT",
-    "SWIMMABLE",
-    "NO_FLOOR",
-    "SHARP",
-];
 
 /// One ammo id and an amount: rounds for count-by-charges ammo, otherwise
 /// whole items, as BN counts them.
@@ -155,26 +145,7 @@ impl World<'_> {
                 .collect();
             hash.record(&(&d.id, marked, slots))?;
         }
-        // The shutdown drop and the unload spill overflow by these tile
-        // rules. The map checksum covers only tile ids, and max_volume is
-        // outside the legacy definition checksum, so bind them here.
-        let tiles = data
-            .terrains()
-            .map(|d| ("terrain", d))
-            .chain(data.furnishings().map(|d| ("furniture", d)));
-        for (layer, d) in tiles {
-            let flags: Vec<_> = DROP_FLAGS
-                .into_iter()
-                .filter(|f| d.flags.contains(*f))
-                .collect();
-            let max_volume_ml = d
-                .max_volume_ml
-                .with_context(|| format!("{}: invalid max_volume", d.id))?;
-            hash.record(&(layer, &d.id, d.cost, max_volume_ml, flags, &d.trap))?;
-        }
-        for t in data.traps() {
-            hash.record(&("trap", &t.id, t.benign))?;
-        }
+        data.bind_drop_sites(&mut hash)?;
         self.mounts.as_mut().expect("mount rules").robot_items = Some(hash.finish());
         Ok(())
     }
@@ -373,7 +344,9 @@ impl World<'_> {
             return BTreeMap::new();
         }
         let ammo = match &m.native {
-            Some(n) if !self.native_robot_items_enabled() => n.robot_ammo.clone(),
+            Some(n) if !self.native_robot_items_enabled() && !self.death_effects_enabled() => {
+                n.robot_ammo.clone()
+            }
             _ => m.ammunition().into_owned(),
         };
         let data = self.map.catalog();

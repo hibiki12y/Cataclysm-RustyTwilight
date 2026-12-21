@@ -170,7 +170,7 @@ impl World<'_> {
                 speed -= force;
             }
             let hp = self.zombies[index].hp;
-            dead = report.cap_damage(hp) == hp;
+            dead = report.impact_damage() >= u32::from(hp);
             if dead
                 || !through
                 || self.map.standing_cost(p).is_none()

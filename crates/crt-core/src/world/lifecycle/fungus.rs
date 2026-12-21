@@ -294,11 +294,7 @@ impl World<'_> {
             .timers
             .stunned_until
             .max(self.elapsed_moves.saturating_add(duration));
-        if damage >= m.hp {
-            self.kill_monster(index);
-        } else {
-            m.hp -= damage;
-        }
+        self.hurt_monster(index, damage);
         true
     }
 

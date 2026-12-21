@@ -190,7 +190,7 @@ impl World<'_> {
                 .definition
                 .map_or(0, |d| d.combat.size_penalty);
             let force = if size > 0 { self.zombies[i].hp } else { damage };
-            self.damage_monster_rows(i, force, &[]);
+            self.damage_monster_rows(i, u32::from(force), &[]);
             if let Some(index) = self.zombies.iter().position(|m| m.position == p) {
                 if size == -20 || !landing.is_some_and(|dest| self.shift_opponent(index, dest)) {
                     return false;

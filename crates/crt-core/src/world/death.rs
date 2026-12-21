@@ -1,0 +1,128 @@
+//! Resolve a single health change after armor. Keep the amount that
+//! reached the target separate from HP actually lost and kill credit.
+mod salvage;
+#[cfg(test)]
+mod tests;
+use super::{Outcome, World};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum KillCredit {
+    Survivor,
+    Other,
+}
+
+impl World<'_> {
+    /// A player strike also updates the attack display and script hooks.
+    pub(super) fn finish_strike(&mut self, index: usize, damage: u32) -> Outcome {
+        let target = self.zombies[index].kind;
+        let lost = damage.min(u32::from(self.zombies[index].hp)) as u16;
+        #[cfg(feature = "lua")]
+        let maximum = self.zombies[index].stats.hp;
+        let outcome = self.apply_monster_hit(index, damage, KillCredit::Survivor);
+        if outcome == Outcome::Blocked {
+            return outcome;
+        }
+        #[cfg(feature = "lua")]
+        if outcome == Outcome::Killed {
+            if let Some(session) = self.lua_session.as_mut() {
+                let id = target.id();
+                let (difficulty, base) = self
+                    .map
+                    .catalog()
+                    .monster_definition(id)
+                    .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
+                session.notify_death(crate::mods::Event::Killed(id, difficulty, base));
+            }
+            self.lua_rpg_kill(maximum, None);
+        }
+        self.last_target = Some(target);
+        self.damage_dealt = self.damage_dealt.saturating_add(lost);
+        outcome
+    }
+
+    /// Damage from hazards, ongoing effects and companions has no strike UI.
+    pub(super) fn hurt_monster(&mut self, index: usize, damage: u16) -> Outcome {
+        self.apply_monster_hit(index, u32::from(damage), KillCredit::Survivor)
+    }
+
+    pub(super) fn apply_monster_hit(
+        &mut self,
+        index: usize,
+        damage: u32,
+        credit: KillCredit,
+    ) -> Outcome {
+        let hp = self.zombies[index].hp;
+        if damage < u32::from(hp) {
+            self.zombies[index].hp -= damage as u16;
+            Outcome::Hit
+        } else if self.remove_slain_monster(index, credit, damage - u32::from(hp)) {
+            Outcome::Killed
+        } else {
+            Outcome::Blocked
+        }
+    }
+
+    /// Scripted deaths have no excess impact.
+    pub(super) fn kill_monster(&mut self, index: usize) -> bool {
+        self.remove_slain_monster(index, KillCredit::Survivor, 0)
+    }
+
+    fn remove_slain_monster(&mut self, index: usize, credit: KillCredit, excess: u32) -> bool {
+        // A failed placement (e.g. a full u16 stack in a constructed world)
+        // must never charge an attack or remove only part of the loot.
+        let actor = &self.zombies[index];
+        if actor.summon.is_some() {
+            self.zombies.remove(index);
+            return true;
+        }
+        let salvage = self.wreck_drops(actor, excess);
+        let armed = self.advanced_tactics_enabled() && actor.armed();
+        let stored = actor.stored_pet_items().collect::<Vec<_>>();
+        let cargo = actor
+            .native
+            .as_ref()
+            .map(|row| {
+                row.items
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| actor.owns_native_slot(*i))
+                    .map(|(_, item)| item.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut loot = actor.loot.clone();
+        if armed {
+            loot.extend_from_slice(&actor.held);
+        }
+        if self
+            .drop_monster_items(actor.position, &loot, &cargo, &salvage)
+            .is_err()
+        {
+            return false;
+        }
+        if !stored.is_empty() {
+            let zone = self.active_zone().to_owned();
+            self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());
+        }
+        let player_kill = credit == KillCredit::Survivor;
+        self.leave_corpse(index, player_kill);
+        let slain = self.zombies.remove(index);
+        if self.ridden_slot() == Some(slain.spawn_index) {
+            self.release_mount();
+            if self.native_companions_enabled() {
+                self.reset_aim();
+                self.running = false;
+            }
+        }
+        if let Some((uid, origin)) = slain.native.as_ref().and_then(|m| m.mission) {
+            self.record_native_kill(uid, origin);
+        }
+        self.record_horde_kill(&slain);
+        self.record_field_kill(slain.spawn_index);
+        if player_kill {
+            self.record_quest_kill(slain.kind);
+            self.kills += 1;
+        }
+        true
+    }
+}

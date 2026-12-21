@@ -606,9 +606,13 @@ impl World<'_> {
         let batch = self.restore_object(&rec.object, ids, false)?;
         let id = rec.object.id;
         let data = self.map.catalog();
+        // A death can place rounds or a detached, loaded magazine even
+        // on a map that has no player shooting or reload actions.
+        let salvaged = self.death_effects_enabled();
         if rec.magazine.is_some() || rec.load.is_some() {
+            let detached = rec.magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
-                self.ranged_enabled() && batch.units() == 1,
+                (self.ranged_enabled() || salvaged && detached) && batch.units() == 1,
                 "unexpected ammunition state"
             );
         }
@@ -616,7 +620,8 @@ impl World<'_> {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && ((self.ranged_enabled() && data.ammo_stats(batch.kind).is_some())
+                    && (((self.ranged_enabled() || salvaged)
+                        && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data
                                 .food_stats(batch.kind)
@@ -774,6 +779,7 @@ impl World<'_> {
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
+            exact_wrecks: self.items.exact_wrecks,
             native_tags: std::mem::take(&mut self.items.native_tags),
             analysis_files: self.items.analysis_files.take(),
             food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),

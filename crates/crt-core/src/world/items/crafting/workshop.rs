@@ -725,6 +725,7 @@ impl World<'_> {
     ) -> Result<()> {
         let id = report.item;
         let kind = self.instance(id).context("missing repair target")?.kind;
+        let step = self.wear_step(kind);
         let roll = rng.uniform() as f32;
         let (outcome, after) = if roll > 1. - m.damage {
             if self.garment_reinforced(id) {
@@ -733,7 +734,10 @@ impl World<'_> {
             } else if m.before == m.limit {
                 (RepairOutcome::Destroyed, None)
             } else {
-                (RepairOutcome::Damaged, Some(m.before + 1))
+                (
+                    RepairOutcome::Damaged,
+                    Some(m.before.saturating_add(step).min(m.limit)),
+                )
             }
         } else if roll < m.success {
             match m.chance.tailoring.map(|t| t.action) {
@@ -741,7 +745,7 @@ impl World<'_> {
                 Some(Adjustment::Downsize) => (RepairOutcome::Downsized, Some(0)),
                 Some(Adjustment::Upsize) => (RepairOutcome::Upsized, Some(0)),
                 Some(Adjustment::Reinforce) => (RepairOutcome::Reinforced, Some(0)),
-                None => (RepairOutcome::Repaired, Some(m.before - 1)),
+                None => (RepairOutcome::Repaired, Some(m.before.saturating_sub(step))),
             }
         } else {
             (RepairOutcome::Unchanged, Some(m.before))

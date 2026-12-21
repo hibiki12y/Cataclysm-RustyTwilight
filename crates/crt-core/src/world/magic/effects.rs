@@ -309,11 +309,7 @@ impl World<'_> {
                 e.seconds -= 1;
                 e.seconds > 0
             });
-            if damage >= self.zombies[index].hp {
-                self.kill_monster(index);
-            } else {
-                self.zombies[index].hp -= damage;
-            }
+            self.hurt_monster(index, damage);
         }
     }
 }

@@ -895,3 +895,9 @@
 - Reload deaths caused by other creatures on a generated map as well as
   a native import. A temporary ally or stray bullet can kill an enemy
   even when the campaign has no BN companion or mount rules.
+- Exercise salvage on a lifecycle-only map too. A recovered magazine
+  can hold rounds without player shooting controls. Reload a loose stack
+  larger than its default pack and a half-full detached magazine. Keep
+  the check against installing a magazine in a gun when shooting is off.
+- Pass the temporary BN user directory before `--check-mods`, which
+  treats every following argument as a mod ID.

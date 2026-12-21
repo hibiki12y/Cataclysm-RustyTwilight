@@ -20,6 +20,8 @@ impl World<'_> {
     ) -> Result<DeathCounts> {
         ensure!(
             self.lifecycle.as_ref().map(Lifecycle::rules) == saved.map(Lifecycle::rules)
+                && self.lifecycle.as_ref().and_then(|s| s.death_rules)
+                    == saved.and_then(|s| s.death_rules)
                 && self.lifecycle.as_ref().and_then(|s| s.native_evolution)
                     == saved.and_then(|s| s.native_evolution),
             "monster lifecycle rules changed"
@@ -231,7 +233,7 @@ impl World<'_> {
                         && initial.map.at(c.position).is_some()
                         && c.died_at >= z.arrived.max(born)
                         && c.died_at <= now
-                        && !def.is_some_and(|d| d.flags.contains("NO_CORPSE")),
+                        && def.map_or(true, |d| d.leaves_corpse(s.death_rules.is_some())),
                     "invalid corpse"
                 );
                 let rots = s.decay_rules.is_some()

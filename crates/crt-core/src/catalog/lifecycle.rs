@@ -1,5 +1,7 @@
 //! Growth and mass-based harvest entries from BN's monster and harvest tables.
 
+mod death;
+
 use super::{Catalog, MonsterDefinition};
 use crate::{fingerprint::Fingerprint, random::Random};
 use anyhow::{ensure, Context, Result};
@@ -8,6 +10,10 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LifeCycle {
+    /// Resolve inheritance with the rest of the monster. Older campaigns
+    /// have their own corpse rules and must keep their original checksum.
+    #[serde(skip)]
+    pub(crate) death_functions: std::collections::BTreeSet<String>,
     /// Kept out of the original growth fingerprint for older campaigns.
     #[serde(skip)]
     pub materials: std::collections::BTreeSet<String>,
@@ -25,6 +31,7 @@ pub struct Upgrade {
 impl Default for LifeCycle {
     fn default() -> Self {
         Self {
+            death_functions: std::collections::BTreeSet::from(["NORMAL".into()]),
             // mtype starts at 81,499 g, including for relative adjustments.
             weight_mg: 81_499_000,
             // The optional flags reader clears the mtype constructor's
@@ -43,6 +50,7 @@ impl LifeCycle {
             self.weight_mg = u64::try_from(n).context("invalid monster weight")?;
         }
         super::items::tags(row, "material", &mut self.materials)?;
+        super::items::tags(row, "death_function", &mut self.death_functions)?;
         if let Some(id) = row["harvest"].as_str() {
             self.harvest = Some(id.into());
         }

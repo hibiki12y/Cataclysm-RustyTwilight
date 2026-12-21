@@ -410,7 +410,7 @@ impl World<'_> {
             if let Some(at) = point {
                 if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
                     ensure!(
-                        self.finish_strike(index, damage * 2) != Outcome::Blocked,
+                        self.finish_strike(index, u32::from(damage) * 2) != Outcome::Blocked,
                         "blocked collision loot"
                     );
                 }

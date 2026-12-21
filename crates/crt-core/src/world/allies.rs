@@ -77,10 +77,14 @@ impl World<'_> {
                     self.ally_strike(index, i, now);
                 } else {
                     let damage = self.roll_melee_dice(stats);
-                    if self.zombies[i].hp <= damage {
-                        self.remove_slain_monster(i, !temporary);
+                    if temporary {
+                        self.apply_monster_hit(
+                            i,
+                            u32::from(damage),
+                            super::death::KillCredit::Other,
+                        );
                     } else {
-                        self.zombies[i].hp -= damage;
+                        self.hurt_monster(i, damage);
                     }
                 }
                 return true;

@@ -252,9 +252,7 @@ impl World<'_> {
                 let damage = strength.saturating_add(2);
                 #[cfg(feature = "lua")]
                 let maximum = self.zombies[index].max_hp();
-                if self.zombies[index].hp > damage {
-                    self.zombies[index].hp -= damage;
-                } else if self.kill_monster(index) {
+                if self.hurt_monster(index, damage) == Outcome::Killed {
                     let n = self.npc_mut(id);
                     n.kills = n.kills.saturating_add(1);
                     #[cfg(feature = "lua")]

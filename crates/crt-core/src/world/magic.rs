@@ -720,7 +720,7 @@ impl<'a> World<'a> {
                         dealt: unit.amount.min(m.hp),
                     };
                     let mut rows = vec![damage];
-                    let mut total = damage.dealt;
+                    let mut total = u32::from(unit.amount);
                     for mut extra in self
                         .spell_weapon_damage(spell)
                         .into_iter()
@@ -730,8 +730,9 @@ impl<'a> World<'a> {
                         if let Some(d) = &defenses {
                             d.mitigate(&mut extra);
                         }
-                        let dealt = extra.amount.min(m.hp.saturating_sub(total));
-                        total += dealt;
+                        let remaining = u32::from(m.hp).saturating_sub(total) as u16;
+                        let dealt = extra.amount.min(remaining);
+                        total = total.saturating_add(u32::from(extra.amount));
                         rows.push(DamageReport {
                             kind: extra.kind,
                             raw,

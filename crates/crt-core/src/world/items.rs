@@ -123,7 +123,7 @@ pub(super) struct Batch {
     /// Change from room-temperature ageing in 1/3600 movement points.
     /// Keep BN's imported rot and the physical creation time untouched.
     rot_delta: i128,
-    /// Whole damage increments except for consumable gunmods, which take
+    /// Whole damage increments except for wrecks and consumable gunmods, which take
     /// fractional damage and preserve BN's native thousandths exactly.
     damage: u32,
 }
@@ -166,6 +166,8 @@ struct Quantities {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    /// Set before issuing imported gear, including on a parked map.
+    pub(super) exact_wrecks: bool,
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,

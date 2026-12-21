@@ -613,11 +613,7 @@ impl World<'_> {
                 });
                 damage += after;
             }
-            if damage >= actor.hp {
-                self.kill_monster(i);
-            } else {
-                self.zombies[i].hp -= damage;
-            }
+            self.hurt_monster(i, damage);
         }
     }
 }
