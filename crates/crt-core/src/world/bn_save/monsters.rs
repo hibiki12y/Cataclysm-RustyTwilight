@@ -3,6 +3,7 @@
 //! creature after it leaves the imported floor.
 mod flags;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
+use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;
 use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -256,7 +257,8 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
     bleed_seconds: u32,
-    /// Remaining seconds of whole-body fire on the original actor.
+    /// Remaining seconds of whole-body fire on the original actor. BN
+    /// still burns it once more after the last of them.
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -627,7 +629,7 @@ impl RawMonster {
                     ensure!(
                         bp == "num_bp"
                             && (1..=3).contains(&intensity)
-                            && (1..=50).contains(&seconds)
+                            && u64::from(seconds) <= MAX_FIRE
                             && state.burning.is_none(),
                         "invalid BN monster fire"
                     );
@@ -958,6 +960,16 @@ impl NativeMonster {
         })
     }
 
+    /// Ammunition that only a destroyed chassis gives back. Imports before
+    /// v0.206 accepted rounds for a firearm or an item form alone.
+    pub(super) fn has_dropped_ammo(&self, data: &Catalog) -> Result<bool> {
+        Ok(!self.robot_ammo.is_empty()
+            && data
+                .monster_definition(&self.kind)
+                .is_some_and(|def| def.revert_to_itype.is_none())
+            && data.monster_guns()?.for_kind(&self.kind).is_empty())
+    }
+
     pub(super) fn validate_companion_gear(
         &self,
         def: &crate::MonsterDefinition,
@@ -1200,11 +1212,10 @@ impl NativeMonster {
         }
         ensure!(
             self.burning
-                .map_or(true, |t| (1..=50).contains(&t) && def.flammable()),
+                .map_or(true, |t| u64::from(t) <= MAX_FIRE && def.flammable()),
             "invalid BN monster fire"
         );
-        actor.timers.burning_until =
-            u64::from(self.burning.unwrap_or(0)) * u64::from(MOVES_PER_TURN);
+        actor.timers.burning_until = self.burning.map_or(0, |t| burn_moves(u64::from(t)));
         actor.timers.stunned_until = u64::from(self.stunned) * u64::from(MOVES_PER_TURN);
         actor.timers.down_until = u64::from(self.downed) * u64::from(MOVES_PER_TURN);
         actor.timers.sap_until = u64::from(self.sap) * u64::from(MOVES_PER_TURN);

@@ -13,7 +13,7 @@ pub(super) struct Alteration {
     spell: String,
     level: u8,
     center: Point,
-    tile: Point,
+    pub(super) tile: Point,
     result: String,
 }
 
@@ -133,22 +133,90 @@ impl<'a> World<'a> {
                     false
                 })
                 .context("missing terrain change")?;
+            let changes = state.terrain.entry(zone.clone()).or_default();
+            // An edit since the last spell already holds its result.
+            if !self.map.spell_changed(p) {
+                changes.retain(|change| change.tile != p);
+            }
             self.map.apply_spell_cell(p, cell);
-            state
-                .terrain
-                .entry(zone.clone())
-                .or_default()
-                .push(Alteration {
-                    spell: spell.id.clone(),
-                    at: self.elapsed_moves,
-                    level: cast.level,
-                    center: cast.target,
-                    tile: p,
-                    result: cell.terrain.id.clone(),
-                });
+            changes.push(Alteration {
+                spell: spell.id.clone(),
+                at: self.elapsed_moves,
+                level: cast.level,
+                center: cast.target,
+                tile: p,
+                result: cell.terrain.id.clone(),
+            });
         }
         self.refresh_senses();
         Ok(())
+    }
+
+    /// Repeat one saved change if the spell can still produce it.
+    fn replay_alteration(&self, change: &Alteration, map: &mut Map<'a>, paused: u64) -> Result<()> {
+        let state = self.magic.as_ref().context("missing magic")?;
+        let spell = map
+            .catalog()
+            .spell(&change.spell)
+            .context("unknown terrain spell")?;
+        ensure!(
+            change.at < paused
+                && spell.effect == Some(SpellEffect::Transform)
+                && state
+                    .known
+                    .get(&change.spell)
+                    .is_some_and(|&lv| lv >= change.level)
+                && map.at(change.center).is_some()
+                && self.distance_to(change.center, change.tile) <= spell.radius(change.level),
+            "invalid terrain spell history"
+        );
+        let (cell, _) = options(map, spell, change.tile)
+            .into_iter()
+            .find(|(cell, _)| cell.terrain.id == change.result)
+            .context("invalid spell terrain result")?;
+        map.apply_spell_cell(change.tile, cell);
+        Ok(())
+    }
+
+    /// Campaigns before v0.206 saved the result of a spell as the original
+    /// tile of a later edit. Find the spells cast before that edit and give
+    /// them to it. The caller passes the tile it expected to regenerate.
+    pub(in crate::world) fn absorb_spells(
+        &mut self,
+        id: &str,
+        map: &mut Map<'a>,
+        paused: u64,
+        at: Point,
+        expected: impl Fn(Cell<'a>) -> bool,
+    ) -> bool {
+        let rows: Vec<_> = self
+            .magic
+            .as_ref()
+            .and_then(|state| state.terrain.get(id))
+            .into_iter()
+            .flatten()
+            .filter(|change| change.tile == at)
+            .cloned()
+            .collect();
+        let Some(base) = map.at(at) else { return false };
+        let absorbed = rows.iter().position(|change| {
+            self.replay_alteration(change, map, paused).is_ok() && map.at(at).is_some_and(&expected)
+        });
+        map.rebuild_tile(at, base);
+        let (Some(last), Some(state)) = (absorbed, self.magic.as_mut()) else {
+            return false;
+        };
+        let changes = state.terrain.get_mut(id).expect("altered zone");
+        let mut left = last + 1;
+        changes.retain(|change| {
+            let drop = change.tile == at && left > 0;
+            left -= usize::from(drop);
+            !drop
+        });
+        if changes.is_empty() {
+            state.terrain.remove(id);
+        }
+        true
     }
 
     pub(in crate::world) fn restore_spell_terrain(
@@ -157,10 +225,7 @@ impl<'a> World<'a> {
         map: &mut Map<'a>,
         paused: u64,
     ) -> Result<()> {
-        let Some(state) = self.magic.as_ref() else {
-            return Ok(());
-        };
-        let Some(changes) = state.terrain.get(id) else {
+        let Some(changes) = self.magic.as_ref().and_then(|s| s.terrain.get(id)) else {
             return Ok(());
         };
         ensure!(
@@ -169,28 +234,12 @@ impl<'a> World<'a> {
         );
         let mut previous = None;
         for change in changes {
-            let spell = map
-                .catalog()
-                .spell(&change.spell)
-                .context("unknown terrain spell")?;
             let key = (change.at, change.tile.y, change.tile.x);
             ensure!(
-                previous.map_or(true, |p| p < key)
-                    && change.at < paused
-                    && spell.effect == Some(SpellEffect::Transform)
-                    && state
-                        .known
-                        .get(&change.spell)
-                        .is_some_and(|&lv| lv >= change.level)
-                    && map.at(change.center).is_some()
-                    && self.distance_to(change.center, change.tile) <= spell.radius(change.level),
+                previous.map_or(true, |p| p < key),
                 "invalid terrain spell history"
             );
-            let (cell, _) = options(map, spell, change.tile)
-                .into_iter()
-                .find(|(cell, _)| cell.terrain.id == change.result)
-                .context("invalid spell terrain result")?;
-            map.apply_spell_cell(change.tile, cell);
+            self.replay_alteration(change, map, paused)?;
             previous = Some(key);
         }
         Ok(())

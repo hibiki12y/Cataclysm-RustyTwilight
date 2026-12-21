@@ -1,7 +1,7 @@
 //! map::monster_in_field. Keep different field types independent, so
 //! a fireproof monster in mixed gas and flames can still inhale the gas.
 use super::{roll, DamageType, FieldKind, World};
-use crate::MonsterDefinition;
+use crate::{world::death::KillCredit, MonsterDefinition};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -9,7 +9,8 @@ struct Contact {
     damage: u16,
     moves: u16,
     haze: u16,
-    ignition: u16,
+    /// Seconds of fire. Zero still sets the creature alight.
+    ignition: Option<u16>,
     fungicide: u16,
 }
 
@@ -109,7 +110,7 @@ impl World<'_> {
                             && self.death_blasts_enabled()
                             && def.is_some_and(MonsterDefinition::flammable)
                         {
-                            hit.ignition = roll(&mut rng, damage / 2, damage * 2);
+                            hit.ignition = Some(roll(&mut rng, damage / 2, damage * 2));
                         }
                     }
                 }
@@ -143,6 +144,16 @@ impl World<'_> {
             }
         }
         hit
+    }
+
+    /// Nobody deals the damage of a field. Earlier campaigns credited the
+    /// survivor with those deaths.
+    pub(in crate::world) fn field_credit(&self) -> KillCredit {
+        if self.death_blasts_enabled() {
+            KillCredit::Other
+        } else {
+            KillCredit::Survivor
+        }
     }
 
     /// Apply losses before pursuit. A death or counterattack can change
@@ -192,10 +203,11 @@ impl World<'_> {
                 contact.damage += roll(&mut rng, 4, 7 * n);
             }
             let previous = self.zombies[i].burning_until();
-            if contact.ignition > 0 {
-                self.ignite_monster(i, contact.ignition);
+            if let Some(seconds) = contact.ignition {
+                contact.damage += self.ignite_monster(i, seconds);
             }
-            match self.hurt_monster(i, contact.damage) {
+            let damage = u32::from(contact.damage);
+            match self.apply_monster_hit(i, damage, self.field_credit()) {
                 crate::Outcome::Blocked => self.zombies[i].timers.burning_until = previous,
                 crate::Outcome::Hit if contact.moves > 0 => {
                     penalties.insert(slot, contact.moves);

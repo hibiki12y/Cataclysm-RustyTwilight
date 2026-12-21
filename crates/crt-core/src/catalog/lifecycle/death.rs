@@ -94,9 +94,7 @@ impl MonsterDefinition {
     }
 
     pub(crate) fn flammable(&self) -> bool {
-        !self.combat.immune(DamageType::Heat)
-            && !self.flags.contains("FIREY")
-            && !self.combat.materials.contains("liquid")
+        !self.combat.immune(DamageType::Heat) && !self.flags.contains("FIREY") && !self.liquid
     }
 
     pub(crate) fn death_spawn(&self) -> Option<DeathSpawn> {

@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use super::{point, Settlement, Site, Tile, World};
 use crate::{Cell, Map};
 
-impl World<'_> {
+impl<'a> World<'a> {
     pub(in crate::world) fn restore_settlement<'b>(
         &mut self,
         saved: Option<&Settlement>,
@@ -39,12 +39,42 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Repair an edit whose original tile was the result of a spell. Leave
+    /// every other mismatch for the check below to refuse.
+    fn repair_spell_edits(&mut self, id: &str, map: &mut Map<'a>, now: u64) {
+        let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(id)) else {
+            return;
+        };
+        let suspects: Vec<_> = site
+            .changes
+            .iter()
+            .filter_map(|(&i, edit)| {
+                let old = Tile::from(map.at(point(map, i))?);
+                (old != edit.original).then(|| (i, old, edit.original.clone()))
+            })
+            .collect();
+        for (i, old, result) in suspects {
+            let at = point(map, i);
+            if !self.absorb_spells(id, map, now, at, |cell| Tile::from(cell) == result) {
+                continue;
+            }
+            let site = self.settlement.as_mut().and_then(|s| s.zones.get_mut(id));
+            let changes = &mut site.expect("checked site").changes;
+            let edit = changes.get_mut(&i).expect("checked edit");
+            edit.original = old;
+            if edit.original == edit.current {
+                changes.remove(&i);
+            }
+        }
+    }
+
     pub(in crate::world) fn restore_site(
         &mut self,
         id: &str,
-        map: &mut Map<'_>,
+        map: &mut Map<'a>,
         now: u64,
     ) -> Result<()> {
+        self.repair_spell_edits(id, map, now);
         let fluids = self.trap_scripts_enabled();
         let Some(s) = &mut self.settlement else {
             return Ok(());

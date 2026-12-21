@@ -295,6 +295,12 @@ impl<'a> World<'a> {
     pub(super) fn save_magic(&self) -> Option<Magic> {
         let mut state = self.magic.clone()?;
         state.mana = self.mana();
+        state.terrain.retain(|zone, changes| {
+            if let Some(map) = self.zone_map(zone) {
+                changes.retain(|change| map.spell_changed(change.tile));
+            }
+            !changes.is_empty()
+        });
         Some(state)
     }
     pub fn max_mana(&self) -> u32 {

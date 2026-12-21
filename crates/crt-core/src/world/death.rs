@@ -1,6 +1,7 @@
 //! Resolve a single health change after armor. Keep the amount that
 //! reached the target separate from HP actually lost and kill credit.
 mod burning;
+pub(super) use burning::{burn_moves, MAX_FIRE};
 mod bursts;
 mod clouds;
 mod salvage;
@@ -187,6 +188,7 @@ impl World<'_> {
             self.kills += 1;
         }
         self.release_death_fields(&slain);
+        self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);
         self.place_offspring(offspring);
         true
