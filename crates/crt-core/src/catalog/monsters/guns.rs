@@ -28,11 +28,12 @@ impl GunAttack {
         if attack != "gun" {
             return Ok(None);
         }
-        let gun_type = entry["gun_type"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("gun attack without gun_type")?
-            .to_owned();
+        // JsonObject::read leaves the id null when the member is missing,
+        // and such a gun only takes its explicit `ammo_type` list.
+        let gun_type = match &entry["gun_type"] {
+            Value::Null => String::new(),
+            id => id.as_str().context("invalid gun_type")?.to_owned(),
+        };
         let mut ammo: Vec<String> = Vec::new();
         match &entry["ammo_type"] {
             Value::Array(rows) => {
@@ -166,7 +167,8 @@ mod tests {
     /// `special_attacks` array replaces the parent's attacks, `extend`
     /// replaces an attack with the same key and moves it last, and
     /// `delete` removes one by key. A bare id refers to a global attack
-    /// and is never a gun. A gun without `gun_type` is a load error.
+    /// and is never a gun. A gun without `gun_type` loads with an empty id,
+    /// as BN's JsonObject::read leaves it, but a non-string id is an error.
     #[test]
     fn gun_attacks_follow_bn_replace_extend_and_delete() {
         let base = json!({"special_attacks":[
@@ -197,7 +199,12 @@ mod tests {
         let unchanged = json!({"hp": 5});
         assert_eq!(chain(&[base.clone(), unchanged]).len(), 2);
         let mut guns = Vec::new();
-        let broken = json!({"special_attacks":[{"type":"gun"}]});
+        let bare = json!({"special_attacks":[{"type":"gun","ammo_type":"9mm"}]});
+        assert_eq!(
+            chain(&[bare]),
+            [("gun".into(), String::new(), vec!["9mm".into()])]
+        );
+        let broken = json!({"special_attacks":[{"type":"gun","gun_type":5}]});
         assert!(gun_attacks(&broken, &mut guns).is_err());
     }
 }
