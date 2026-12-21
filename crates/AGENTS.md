@@ -830,6 +830,11 @@
   that share rounds, still needs a test. In `bn_world`, load a hard-linked
   copy of `data/json` with extra records and set it as the thread's
   `CATALOG`, as `robot_items.rs` does.
+- When a rule gate ports a BN primitive such as `add_item_or_charges`,
+  port every call of it in the same BN function, or list the rest as
+  deviations. Read a new data field with BN's own reader (furniture
+  `max_volume` sums terms), and refuse a bad value where the rule is
+  enabled, not while the catalog loads for every older rule.
 - Build `target/release/crt` with `--features bn-sqlite,lua,graphics`
   after `cargo test --release`, which rebuilds the binary without them
   and makes the import, native-save and SDL checks fail. Do not link a
