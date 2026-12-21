@@ -1991,17 +1991,27 @@ auto floor_item(const tripoint_bub_ms& at, const char* type) -> item* {
     return found == stack.end() ? nullptr : *found;
 }
 
+/// The chicken walker and tripod have a second definition in obsoletion.
+/// Check the flags BN actually loads before offering adjacent floor use.
+TEST_CASE("rusty_twilight_robot_remote_use", "[crt]") {
+    CHECK(item::spawn("bot_haulerbot")->has_flag(flag_ALLOWS_REMOTE_USE));
+    CHECK(item::spawn("bot_chickenbot")->has_flag(flag_ALLOWS_REMOTE_USE));
+    CHECK(item::spawn("bot_tripod")->has_flag(flag_ALLOWS_REMOTE_USE));
+}
+
 /// Turn robots off and use their items again through BN's own menus.
 /// A hurt turret keeps its damage on the item and comes back with less
 /// HP, a pet keeps SPAWN_FRIENDLY and its name, a wall refuses the robot
 /// without spending time, and a drone finds the only free square itself.
-/// Electronics 6 and computer 6 beat every difficulty roll used here.
+/// Even a forced hostile turret takes the survivor's ammunition. Electronics
+/// 6 and computer 6 beat every difficulty roll used here.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_robot_deploy]") {
     prepare("CRT Deployer", point(6, 6));
     const auto window = pet_menu_window{};
     auto& who = get_avatar();
     set_time(calendar::turn_zero + 12_hours);
-    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
+    // The hostile case carries the 30 L turret before activating it.
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack_hiking"), false));
     who.set_skill_level(skill_id("electronics"), 6);
     who.set_skill_level(skill_id("computer"), 6);
     const auto origin = who.bub_pos();
@@ -2019,6 +2029,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_ro
         auto& turret = place("mon_turret_light");
         turret.friendly = -1;
         turret.set_hp(15);
+        who.i_add(item::spawn("9mmfmj", calendar::turn, 80));
         capture("turret_hurt");
         pet_choice(turret, {"D", "Y"}, 100);
         auto* const bot = floor_item(east, "bot_turret_light");
@@ -2026,7 +2037,6 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_ro
         REQUIRE(bot->damage() == 2001);
         REQUIRE_FALSE(bot->has_flag(flag_SPAWN_FRIENDLY));
         REQUIRE(floor_item(east, "9mmfmj")->charges == 90);
-        who.i_add(item::spawn("9mmfmj", calendar::turn, 80));
         capture("turret_item");
         deploy(*bot, {"6"});
         auto* const back = g->critter_at<monster>(east);
@@ -2040,6 +2050,21 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_ro
         REQUIRE(floor_item(east, "bot_turret_light") == nullptr);
         REQUIRE(floor_item(east, "9mmfmj")->charges == 90);
         capture("turret_back");
+    }
+    SECTION("hostile") {
+        auto& bot = who.i_add(item::spawn("bot_turret_light"));
+        bot.set_flag(flag_SPAWN_HOSTILE);
+        who.i_add(item::spawn("9mmfmj", calendar::turn, 100));
+        capture("hostile_item");
+        deploy(bot, {"6"});
+        const auto* const back = g->critter_at<monster>(east);
+        REQUIRE(back != nullptr);
+        REQUIRE(back->friendly == 0);
+        REQUIRE_FALSE(back->has_effect(pet));
+        REQUIRE(back->ammo.at(nine) == 90);
+        REQUIRE(who.charges_of(nine) == 10);
+        REQUIRE(who.get_moves() == 900);
+        capture("hostile_back");
     }
     SECTION("hauler") {
         auto& hauler = place("mon_haulerbot");

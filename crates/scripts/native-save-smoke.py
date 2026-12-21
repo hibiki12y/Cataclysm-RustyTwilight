@@ -196,7 +196,28 @@ STAGES = {
         "drone_off",
     ),
     "robot_off_full": ("crowded", "crowded_off", "lava", "lava_off"),
-    "robot_deploy": ("turret_hurt", "turret_item", "hauler_named", "hauler_item"),
+    "robot_deploy": (
+        "turret_hurt",
+        "turret_item",
+        "turret_back",
+        "hauler_named",
+        "hauler_item",
+        "hauler_back",
+        "blocked",
+        "blocked_after",
+        "drone",
+        "drone_back",
+        "hostile_item",
+        "hostile_back",
+    ),
+    "robot_reload": (
+        "half",
+        "reloaded",
+        "full",
+        "unloaded",
+        "reloaded_again",
+        "reloaded_off",
+    ),
     "mount_fear": (
         "far",
         "limit",
@@ -299,7 +320,7 @@ STAGES["spells"] = ("spell_before",) + tuple(
     for lesson in ("new", "known")
     for phase in ("start", "paused", "resumed", "last", "done")
 )
-ROBOT_CASES = ("robot_card", "pay_bot", "robot_off", "robot_off_full")
+ROBOT_CASES = ("robot_card", "pay_bot", "robot_off", "robot_off_full", "robot_reload")
 STATUS = {"yet_to_start": "offered", "in_progress": "active", "success": "completed"}
 
 
@@ -343,6 +364,7 @@ def generate(binary, root, case):
         "robot_off",
         "robot_off_full",
         "robot_deploy",
+        "robot_reload",
         "pet_orders",
         "pet_push",
         "pet_bag",
@@ -3218,6 +3240,8 @@ def bn_robot_state(it):
         state["label"] = label
     if "SPAWN_FRIENDLY" in it.get("item_tags", []):
         state["friendly"] = True
+    if "SPAWN_HOSTILE" in it.get("item_tags", []):
+        state["hostile"] = True
     return state or None
 
 
@@ -3301,47 +3325,129 @@ def continue_robot_off_full(play, initial, expected, say):
     say("Verified BN overflow after CRT deactivation")
 
 
-DEPLOYED = {
-    "turret_item": [("bot_turret_light", 1, 0, {"damage": 2001})],
-    "hauler_item": [("bot_haulerbot", 1, 0, {"label": "Bolt", "friendly": True})],
-}
-
-
-def native_robot_deploy(stage, report, source, cells):
-    """monster::to_item state on BN's own deactivated turret and hauler."""
-    bn = bn_robot_items(source, cells)
-    check(bn == DEPLOYED.get(stage, []), f"{stage} BN robot item {bn}")
-    check(robot_items(report) == bn, f"{stage} robot item state {robot_items(report)}")
-    robot = bn_robot(source)
+def robot_loadout(report):
+    """Use physical round totals. CRT may split the stack BN merged on unload."""
     actor = robot_actor(report)
-    check((robot is None) == (stage in DEPLOYED), f"{stage} BN robot presence")
-    if robot is not None:
-        check(
-            actor is not None
-            and actor["id"] == robot["typeid"]
-            and actor["hp"] == robot["hp"],
-            f"{stage} robot",
+    robot = None
+    if actor is not None:
+        x, y = report["player"]
+        ax, ay = actor["position"]
+        robot = (
+            actor["id"],
+            ax - x,
+            ay - y,
+            actor["hp"],
+            actor.get("name"),
+            actor["robot"],
+            actor.get("robot_ammo", actor.get("robot_payload", {})),
         )
+    pack = [it for it in report["item_instances"] if it["position"] is None]
+    return {
+        "actor": robot,
+        "pack": {k: n for k, n in report["inventory"].items() if k != "9mmfmj"},
+        "rounds": sum(it["pack_charges"] for it in pack if it["id"] == "9mmfmj"),
+        "carried_bots": [
+            (it["id"], it.get("robot")) for it in pack if it["id"].startswith("bot_")
+        ],
+        "floor": crt_ground(report),
+        "floor_bots": robot_items(report),
+    }
 
 
-def continue_robot_deploy(play, initial, say):
-    """Deactivate the hurt turret and the named pet hauler in CRT and compare
-    the item and its state with the item BN made from the same robot."""
-    for begin, end in (("turret_hurt", "turret_item"), ("hauler_named", "hauler_item")):
-        after = play("action", ["--load", begin], "_6-.")
-        target = initial[end]
+def native_robot_loadout(stage, report, source, cells):
+    """Compare the actor, every floor pile and both sides of the magazine."""
+    player = source["player"]
+    robot = bn_robot(source)
+    actor = None
+    if robot is not None:
+        # BN writes zeroes for all compatible variants after place_monster.
+        ammo = {k: n for k, n in robot["ammo"].items() if n > 0}
         check(
-            robot_actor(after) is None
-            and robot_items(after) == robot_items(target) == DEPLOYED[end]
-            and crt_ground(after) == crt_ground(target)
-            and after["elapsed_moves"] - initial[begin]["elapsed_moves"] == 100,
-            f"{begin} did not match {end}: {robot_items(after)} {crt_ground(after)}",
+            robot["friendly"] == (0 if stage == "hostile_back" else -1),
+            f"{stage} BN friendly sentinel",
+        )
+        x, y, _ = player["abs_pos"]
+        ax, ay, _ = robot["pos_abs"]
+        actor = (
+            robot["typeid"],
+            ax - x,
+            ay - y,
+            robot["hp"],
+            robot.get("unique_name") or None,
+            bn_allegiance(robot),
+            ammo,
+        )
+    pack = player.get("inv", [])
+    expected = {
+        "actor": actor,
+        "pack": {k: n for k, n in carried(source).items() if k != "9mmfmj"},
+        "rounds": sum(it["charges"] for it in pack if it["typeid"] == "9mmfmj"),
+        "carried_bots": [
+            (it["typeid"], bn_robot_state(it))
+            for it in pack
+            if it["typeid"].startswith("bot_")
+        ],
+        "floor": bn_ground(source, cells),
+        "floor_bots": bn_robot_items(source, cells),
+    }
+    actual = robot_loadout(report)
+    check(actual == expected, f"{stage} import {actual} differs from BN {expected}")
+    if stage == "drone_back":
+        check(
+            robot_actor(report).get("robot_payload") == {"grenade": 1},
+            "the grenade must stay sealed inside the hack",
+        )
+    if stage == "turret_item":
+        check(
+            expected["floor_bots"] == [("bot_turret_light", 1, 0, {"damage": 2001})],
+            "hurt turret lost its damage",
+        )
+    if stage == "hauler_item":
+        check(
+            expected["floor_bots"]
+            == [("bot_haulerbot", 1, 0, {"label": "Bolt", "friendly": True})],
+            "pet lost its name or flag",
+        )
+    return player["moves"], expected
+
+
+def continue_robot_items(case, play, initial, expected, say):
+    """Replay each BN transition, including free refusals, without its source."""
+    if case == "robot_deploy":
+        steps = (
+            ("turret_hurt", "_6-.", "turret_item", 100),
+            ("turret_item", ",/bot_turret_light.a6", "turret_back", 100),
+            ("hauler_named", "_6-.", "hauler_item", 100),
+            ("hauler_item", ",/bot_haulerbot.a6", "hauler_back", 100),
+            ("blocked", ",/bot_turret_light.a4", "blocked_after", 0),
+            ("drone", ";/bot_grenade_hack.a", "drone_back", 60),
+            ("hostile_item", ";/bot_turret_light.a6", "hostile_back", 100),
+        )
+    else:
+        steps = (
+            ("half", "-].", "reloaded", 100),
+            ("reloaded", "-].", "full", 0),
+            ("full", "-]].", "unloaded", 100),
+            ("unloaded", "-].", "reloaded_again", 100),
+            ("reloaded_again", "-.", "reloaded_off", 100),
+        )
+    for begin, keys, end, cost in steps:
+        moves, target = expected[end]
+        after = play("action", ["--load", begin], keys)
+        actual = robot_loadout(after)
+        check(actual == target, f"{begin} {keys} gave {actual}, BN {end} has {target}")
+        # BN's saved moves count down. These survivors have speed 100.
+        check(
+            after["elapsed_moves"] - initial[begin]["elapsed_moves"]
+            == expected[begin][0] - moves
+            == cost,
+            f"{begin} {keys} cost differs from BN",
         )
         check(
             after == play("again", ["--load", "action"], ""),
             f"{end} changed on restore",
         )
-    say("Verified CRT robot items against BN's deactivation")
+        say(f"Verified {begin} {keys} against BN {end}")
 
 
 def continue_robot_off(play, initial, expected):
@@ -5385,8 +5491,8 @@ def compare(case, args, folder, say):
                 expected[stage] = native_robot_off_full(
                     stage, report, source_save, cells
                 )
-            elif case == "robot_deploy":
-                native_robot_deploy(stage, report, source_save, cells)
+            elif case in ("robot_deploy", "robot_reload"):
+                expected[stage] = native_robot_loadout(stage, report, source_save, cells)
             elif case == "mount_fear":
                 native_mount_fear(stage, report, source_save)
             elif case == "pet_horse":
@@ -5507,8 +5613,8 @@ def compare(case, args, folder, say):
         continue_robot_off(play, initial, expected)
     if case == "robot_off_full":
         continue_robot_off_full(play, initial, expected, say)
-    if case == "robot_deploy":
-        continue_robot_deploy(play, initial, say)
+    if case in ("robot_deploy", "robot_reload"):
+        continue_robot_items(case, play, initial, expected, say)
     if case == "mount_fear":
         continue_mount_fear(play, initial, folder)
     if case == "pet_horse":
