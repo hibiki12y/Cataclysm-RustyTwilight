@@ -293,6 +293,7 @@ impl World<'_> {
             !w.items.provenance.contains_key(&other)
                 && !w.items.alterations.contains_key(&other)
                 && !w.items.native_tags.contains_key(&other)
+                && !w.items.robot_items.contains_key(&other)
         };
         if !plain(self, id) {
             return None;

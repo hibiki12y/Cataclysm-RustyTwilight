@@ -298,7 +298,8 @@ impl View {
         }
         let room = usize::from(rows).saturating_sub(3 + lines.len() + 3);
         for it in carried.by_ref().take(room) {
-            let (glyph, name) = self.item(game, it.kind);
+            let glyph = self.item(game, it.kind).0;
+            let name = self.instance_name(game, it);
             let prefix = format!("#{:<3}  {glyph} ", it.id);
             let quantity = self.item_quantity(game, it);
             let worn = if it.equipped {

@@ -219,6 +219,10 @@ impl<'a> World<'a> {
         self.validate_mount()?;
         self.validate_companion_clocks()?;
         ensure!(
+            self.native_robot_items_enabled() || !self.items.has_robot_items(),
+            "robot item state requires the native robot item rules"
+        );
+        ensure!(
             self.water_sources_enabled()
                 || !self.items.native_inventory
                 || self.contaminated_vessels().is_empty(),

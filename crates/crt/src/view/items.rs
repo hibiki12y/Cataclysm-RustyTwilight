@@ -267,7 +267,7 @@ impl View {
                 tr("가방", "Bag").into()
             };
             let (weight, volume) = world.dimensions(*it);
-            let (_, name) = self.item(&session.mission, it.kind);
+            let name = self.instance_name(&session.mission, *it);
             let prefix = format!("{marker} #{:<3} ", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
             let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));

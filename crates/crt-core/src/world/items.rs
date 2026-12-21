@@ -194,12 +194,18 @@ pub(super) struct Items {
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
     alterations: BTreeMap<u64, crate::crafting::Alterations>,
+    /// monster::to_item damage, label and SPAWN_FRIENDLY of one robot item.
+    robot_items: BTreeMap<u64, crate::character::RobotItemState>,
     /// Remaining servings or loose rounds in an opened pack.
     portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,
 }
 
 impl Items {
+    pub(super) fn has_robot_items(&self) -> bool {
+        !self.robot_items.is_empty()
+    }
+
     fn equip_weapon(&mut self, id: Option<u64>) {
         if self.weapon != id {
             self.attack = None;
@@ -339,6 +345,7 @@ impl Items {
             {
                 self.provenance.remove(&id);
                 self.alterations.remove(&id);
+                self.robot_items.remove(&id);
                 if let Some(w) = self.workshop.as_mut() {
                     w.forget(id);
                 }
@@ -661,6 +668,11 @@ impl World<'_> {
                 .map
                 .at(pos)
                 .is_some_and(|cell| self.map.supported(cell) && !has_flag(cell, "NOITEM"))
+    }
+
+    /// What monster::to_item wrote on this inactive robot item, if anything.
+    pub fn robot_item(&self, id: u64) -> Option<&crate::character::RobotItemState> {
+        self.items.robot_items.get(&id)
     }
 
     /// Resolve a live physical id, including one in the middle of a placement.

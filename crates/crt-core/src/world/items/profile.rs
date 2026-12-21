@@ -383,6 +383,20 @@ impl Outfit {
                 "invalid native garment size or fit"
             );
         }
+        if let Some(state) = &gear.robot {
+            // A BN import places its stacks before the campaign enables the
+            // rules. BnSave::validate and the snapshot then require them.
+            ensure!(
+                (world.native_robot_items_enabled() || world.items.native_inventory)
+                    && depth == 0
+                    && gear.count == 1
+                    && gear.container.is_none()
+                    && gear.damage.is_none()
+                    && gear.contents.is_empty()
+                    && world.valid_robot_item(kind, state),
+                "invalid robot item state"
+            );
+        }
         if gear.rot_seconds.is_some() {
             ensure!(
                 data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
@@ -558,6 +572,10 @@ impl Outfit {
             if let Some(a) = gear.alterations {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
+            }
+            if let Some(state) = &gear.robot {
+                world.items.isolate(id);
+                world.items.robot_items.insert(id, state.clone());
             }
             if let Some(damage) = gear.damage {
                 let max = data

@@ -358,9 +358,21 @@ impl Inventory<'_> {
         if let Some(flag) = flag {
             gear.flags.insert(flag.to_owned());
         }
+        // monster::to_item writes damage, a label and SPAWN_FRIENDLY on a
+        // robot's item. The native robot item rules keep them on one loose
+        // item; a nested one loses them as before.
+        let robot_kind = self.native_world
+            && depth == 0
+            && self
+                .data
+                .monster_definitions()
+                .any(|d| d.revert_to_itype.as_deref() == Some(name));
+        let mut robot = crate::character::RobotItemState::default();
         if let Some(raw) = row.get("damaged").or_else(|| row.get("damage")) {
             let n = serde_json::from_value::<i32>(raw.clone()).context("invalid BN item damage")?;
-            if n != 0 {
+            if robot_kind && n > 0 {
+                robot.damage = n as u32;
+            } else if n != 0 {
                 let kind = self.data.item_kind(name).context("missing BN item")?;
                 let max = self
                     .data
@@ -466,6 +478,18 @@ impl Inventory<'_> {
                     .all(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)),
             "invalid BN item tags"
         );
+        if robot_kind {
+            robot.friendly = tags.iter().any(|s| s == "SPAWN_FRIENDLY");
+            if let Some(label) = row["item_vars"].get("item_label") {
+                let label = label.as_str().context("invalid BN item label")?;
+                robot.label = Some(label.to_owned());
+            }
+            gear.robot = robot.nonempty();
+            ensure!(
+                gear.robot.as_ref().map_or(true, |r| r.valid()),
+                "invalid BN robot item damage or label"
+            );
+        }
         if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") && !def.count_by_charges {
             use crate::crafting::{Alterations, GarmentSize};
             let has = |tag: &str| tags.iter().any(|s| s == tag);
@@ -1205,6 +1229,12 @@ impl BnSave {
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
+                        && item.robot.as_ref().map_or(true, |r| save.native_robot_items
+                            && depth == 0
+                            && r.valid()
+                            && item.damage.is_none()
+                            && item.container.is_none()
+                            && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
                             && !a.reinforced
                             && (a.fitted || a.size.is_some())

@@ -141,6 +141,15 @@ fn fit_name(name: &str, width: usize) -> String {
 }
 
 impl View {
+    /// BN item::tname shows an inactive robot's label in place of the
+    /// type name.
+    fn instance_name<'a>(&self, game: &'a Mission, it: crt_core::ItemInstance) -> &'a str {
+        game.world
+            .robot_item(it.id)
+            .and_then(|state| state.label.as_deref())
+            .unwrap_or_else(|| self.item(game, it.kind).1)
+    }
+
     /// Map, pickup report and equipment shortcuts share the same glyphs.
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {

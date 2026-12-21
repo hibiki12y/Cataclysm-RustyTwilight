@@ -54,6 +54,12 @@ impl Items {
                 .into_iter()
                 .map(|(id, a)| (id + offset, a)),
         );
+        self.robot_items.extend(
+            incoming
+                .robot_items
+                .into_iter()
+                .map(|(id, state)| (id + offset, state)),
+        );
         self.native_tags.extend(
             incoming
                 .native_tags

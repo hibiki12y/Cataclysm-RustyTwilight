@@ -2,7 +2,9 @@
 //! BN detaches the gear in a fixed order, each piece to its own square,
 //! then removes the robot without a corpse, loot or kill credit.
 use crate::{
-    character::StartingItem, world::Monster, world::World, Direction, Outcome, MOVES_PER_TURN,
+    character::{RobotItemState, StartingItem},
+    world::{Item, Monster, World},
+    Direction, Outcome, MOVES_PER_TURN,
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -11,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// BN deducts this from the survivor for each bag, bag dump and armor.
 const HANDLING: u32 = 2 * MOVES_PER_TURN;
 /// itype::max_damage when an item type does not set it.
-const MAX_DAMAGE: u32 = 4000;
+const MAX_DAMAGE: u32 = RobotItemState::MAX_DAMAGE;
 
 /// A preview of monexamine::deactivate_pet, or the result after it ran.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -38,12 +40,15 @@ pub struct RobotShutdown {
     pub ammo: BTreeMap<String, u32>,
     /// The survivor's moves: 100, plus 200 for each bag step and armor.
     pub moves: u32,
-    /// BN's HP-derived item damage (0..=4000). CRT bot items have no wear,
-    /// so the item drops undamaged.
+    /// BN's HP-derived item damage (0..=4000). The native robot item
+    /// rules keep it on the dropped item; before them the item dropped
+    /// undamaged.
     pub damage: u32,
-    /// BN keeps the nickname as the item label. CRT items have no labels.
+    /// BN keeps the nickname as the item label. The native robot item
+    /// rules keep it on the dropped item; before them it was lost.
     pub label: Option<String>,
     /// BN marks the item SPAWN_FRIENDLY for a robot with the `pet` effect.
+    /// The native robot item rules keep the mark on the dropped item.
     pub friendly_spawn: bool,
 }
 
@@ -230,6 +235,22 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Some monster's `revert_to_itype` names this item, so it can carry
+    /// the state monster::to_item writes.
+    pub(in crate::world) fn robot_item_kind(&self, kind: Item) -> bool {
+        let id = self.item_id(kind);
+        self.map
+            .catalog()
+            .monster_definitions()
+            .any(|d| d.revert_to_itype.as_deref() == Some(id))
+    }
+
+    /// Robot item state is accepted only under the native robot item
+    /// rules, on one robot item outside any container.
+    pub(in crate::world) fn valid_robot_item(&self, kind: Item, state: &RobotItemState) -> bool {
+        state.valid() && self.robot_item_kind(kind)
+    }
+
     /// monexamine::deactivate_pet. Every piece lands where BN puts it, the
     /// revert item and the ammo on the robot's square, and the robot leaves
     /// the map as an item. Under the native robot item rules the revert
@@ -304,6 +325,12 @@ impl World<'_> {
             // BN places the item with add_item_or_charges and ignores a
             // refusal, so an item that fits nowhere is lost. Each ammo
             // entry then goes through spawn_an_item.
+            drops[0].robot = RobotItemState {
+                damage: report.damage,
+                label: report.label.clone(),
+                friendly: report.friendly_spawn,
+            }
+            .nonempty();
             let (item, ammo) = drops.split_at(1);
             next.place_overflowing(at, item, false)?;
             next.place_overflowing(at, ammo, true)?;

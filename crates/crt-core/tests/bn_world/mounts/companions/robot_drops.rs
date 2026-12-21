@@ -1,8 +1,13 @@
 //! BN mapbuffer::add_item_or_charges under the native robot item rules:
 //! where a deactivated robot's item and ammo land, and where unloaded
 //! rounds spill, on the squares that BN's own crowded and lava cases use.
+//! Also the state monster::to_item writes on that item.
 use super::*;
-use crt_core::Direction::{self, East, South, SouthEast};
+use crt_core::{
+    character::RobotItemState,
+    Action,
+    Direction::{self, East, South, SouthEast},
+};
 
 /// A light turret with 90 rounds east of the survivor, on one submap
 /// with the given terrain runs, furniture and floor items. The survivor
@@ -239,6 +244,210 @@ fn unloaded_rounds_overflow_from_a_noitem_square() {
                 assert!(error.contains("can't unload"), "{error}");
                 assert_eq!(state(&w), original);
             }
+        }
+    }
+}
+
+/// The one inactive light turret item in the world.
+fn bot(w: &World) -> u64 {
+    let found = ids(w, "bot_turret_light");
+    assert_eq!(found.len(), 1);
+    found[0]
+}
+
+/// A pet light turret at 15 of its HP, named Bolt before shutdown.
+fn wounded_pet() -> BnSave {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    let m = &mut raw["active_monsters"][0];
+    m["hp"] = json!(15);
+    m["effects"] = json!({"pet":effect("pet",1)});
+    native(raw).unwrap()
+}
+
+/// monster::to_item gives the item damage 4001 - max(1, 4001 * hp / max),
+/// the unique name as `item_label`, and SPAWN_FRIENDLY for a pet. The new
+/// rules keep all three on the dropped item through a restore, a pickup
+/// and a drop. A v0.200.0 campaign still drops a plain item.
+#[test]
+fn deactivation_keeps_damage_label_and_pet_mark_on_the_item() {
+    let s = wounded_pet();
+    let mut w = reloading(&s);
+    w.rename_pet(East, "Bolt").unwrap();
+    let (hp, max) = (w.monsters()[0].hp, w.monsters()[0].max_hp());
+    let damage = 4001 - (4001 * u32::from(hp) / u32::from(max)).max(1);
+    assert!(damage > 0);
+    let expected = RobotItemState {
+        damage,
+        label: Some("Bolt".into()),
+        friendly: true,
+    };
+    let report = w.deactivate_robot(East).unwrap();
+    assert_eq!(
+        (
+            report.damage,
+            report.label.as_deref(),
+            report.friendly_spawn
+        ),
+        (damage, Some("Bolt"), true)
+    );
+    assert_eq!(w.robot_item(bot(&w)), Some(&expected));
+    let mut w = reloaded(&s, &w);
+    let id = bot(&w);
+    assert_eq!(w.robot_item(id), Some(&expected));
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    let player = w.player();
+    w.apply(Action::Drop {
+        id,
+        count: 1,
+        position: player,
+    });
+    assert_eq!(on(&w, player, "bot_turret_light"), [id]);
+    assert_eq!(w.robot_item(id), Some(&expected));
+    reloaded(&s, &w);
+
+    let mut old = current(&s);
+    old.rename_pet(East, "Bolt").unwrap();
+    old.deactivate_robot(East).unwrap();
+    assert_eq!(old.robot_item(bot(&old)), None);
+}
+
+/// A full-health robot without a name that is not a pet leaves an item
+/// with no state, as BN writes none.
+#[test]
+fn a_plain_turret_item_has_no_state() {
+    let mut raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    raw["active_monsters"][0]["hp"] = json!(30);
+    let s = native(raw).unwrap();
+    let mut w = reloading(&s);
+    assert_eq!(w.monsters()[0].hp, w.monsters()[0].max_hp());
+    let report = w.deactivate_robot(East).unwrap();
+    assert_eq!(
+        (report.damage, report.label, report.friendly_spawn),
+        (0, None, false)
+    );
+    assert_eq!(w.robot_item(bot(&w)), None);
+}
+
+/// The BN fields of a pet turret item at 2001 damage, named Bolt.
+fn tagged_bot() -> Value {
+    json!({"typeid":"bot_turret_light","damaged":2001,"item_tags":["SPAWN_FRIENDLY"],
+        "item_vars":{"item_label":"Bolt"}})
+}
+
+/// A native import maps `damaged`, SPAWN_FRIENDLY and `item_label` of a
+/// loose robot item into its state, which a restore keeps. A robot item
+/// inside a bag keeps the old import: the wear is left out with a warning
+/// and the rest is dropped. A world without the robot item rules cannot
+/// save that state, and a v0.200.0 save revision cannot hold it.
+#[test]
+fn a_loose_bn_robot_item_imports_its_state() {
+    let raw = deployed("mon_turret_light", json!({"9mmfmj":90}));
+    let items = json!([
+        4, 5, [tagged_bot()],
+        4, 6, [{"typeid":"backpack","contents":{"items":[tagged_bot()]}}]
+    ]);
+    let s = crowd_save(raw.clone(), floor(), json!([]), items);
+    assert!(s
+        .warnings()
+        .iter()
+        .any(|w| w == "Unsupported item wear or reinforcement was omitted."));
+    let w = reloading(&s);
+    let states: Vec<_> = ids(&w, "bot_turret_light")
+        .into_iter()
+        .map(|id| w.robot_item(id).cloned())
+        .collect();
+    let expected = RobotItemState {
+        damage: 2001,
+        label: Some("Bolt".into()),
+        friendly: true,
+    };
+    assert_eq!(states, [Some(expected.clone()), None]);
+    let w = reloaded(&s, &w);
+    assert_eq!(
+        w.robot_item(ids(&w, "bot_turret_light")[0]),
+        Some(&expected)
+    );
+
+    let error = current(&s).snapshot().unwrap_err();
+    assert!(
+        format!("{error:#}").contains("robot item rules"),
+        "{error:#}"
+    );
+    let plain = crowd_save(raw, floor(), json!([]), json!([]));
+    current(&plain).snapshot().unwrap();
+
+    for (save, accepted) in [(&s, false), (&plain, true)] {
+        let mut old = serde_json::to_value(save).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("native_robot_items")
+            .unwrap();
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        let result = old.build_nearby(data());
+        assert_eq!(result.is_ok(), accepted);
+        if let Err(error) = result {
+            assert!(
+                format!("{error:#}").contains("invalid imported BN equipment"),
+                "{error:#}"
+            );
+        }
+    }
+}
+
+/// Restore a snapshot of `w` with `edit` applied to every saved item of
+/// `kind`, in a world with the robot item rules. Return the error, if any.
+fn restore_items(
+    s: &BnSave,
+    w: &World,
+    kind: &str,
+    edit: impl Fn(&mut serde_json::Map<String, Value>),
+) -> Option<String> {
+    let mut edited = state(w);
+    let mut found = 0;
+    visit(&mut edited, "kind", &mut |m| {
+        if m["kind"] == kind && m.contains_key("count") {
+            edit(m);
+            found += 1;
+        }
+    });
+    assert!(found > 0, "{kind}");
+    let mut copy = reloading(s);
+    let before = state(&copy);
+    match copy.restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!()) {
+        Ok(()) => None,
+        Err(error) => {
+            assert_eq!(state(&copy), before);
+            Some(format!("{error:#}"))
+        }
+    }
+}
+
+/// A restore checks the saved state: damage up to BN's 4000, a label
+/// that is not blank, and an item that some robot reverts to. Each bad
+/// value is refused without changes, and the matching good value on the
+/// same item is accepted.
+#[test]
+fn a_restore_refuses_bad_robot_item_state() {
+    let s = wounded_pet();
+    let mut w = reloading(&s);
+    w.deactivate_robot(East).unwrap();
+    let robot = |state: Value| {
+        move |m: &mut serde_json::Map<String, Value>| {
+            m.insert("robot".into(), state.clone());
+        }
+    };
+    for (kind, state, accepted) in [
+        ("bot_turret_light", json!({"damage":4000}), true),
+        ("bot_turret_light", json!({"damage":4001}), false),
+        ("bot_turret_light", json!({"label":"Bolt"}), true),
+        ("bot_turret_light", json!({"label":" "}), false),
+        ("bot_turret_light", json!({}), false),
+        ("9mmfmj", json!({"friendly":true}), false),
+    ] {
+        let error = restore_items(&s, &w, kind, robot(state.clone()));
+        assert_eq!(error.is_none(), accepted, "{kind} {state}: {error:?}");
+        if let Some(error) = error {
+            assert!(error.contains("invalid robot item state"), "{error}");
         }
     }
 }

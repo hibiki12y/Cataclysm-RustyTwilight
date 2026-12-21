@@ -67,6 +67,48 @@ pub struct StartingItem {
     pub container: Option<String>,
     pub contents: Vec<StartingItem>,
     pub flags: BTreeSet<String>,
+    /// What monster::to_item wrote on an inactive robot item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub robot: Option<RobotItemState>,
+}
+
+/// The state BN's monster::to_item gives one inactive robot item. A robot
+/// at full health, without a name and not a pet has none.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RobotItemState {
+    /// Raw BN item damage, 0 to 4000, from the robot's lost health.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage: u32,
+    /// The `item_label` item variable: the robot's unique name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The SPAWN_FRIENDLY item tag of a robot that was a pet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub friendly: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl RobotItemState {
+    /// BN's item damage limit.
+    pub const MAX_DAMAGE: u32 = 4000;
+
+    /// The state, or None when it holds nothing.
+    pub fn nonempty(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
+
+    /// Damage within BN's range, and a label that a menu can show.
+    pub fn valid(&self) -> bool {
+        *self != Self::default()
+            && self.damage <= Self::MAX_DAMAGE
+            && self.label.as_deref().map_or(true, |s| {
+                !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+            })
+    }
 }
 
 /// BN keeps the old simple lists and newer inline groups in different

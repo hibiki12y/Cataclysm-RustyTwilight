@@ -66,6 +66,8 @@ struct Object {
     provenance: Option<super::crafting::History>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     alterations: Option<crate::crafting::Alterations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    robot: Option<crate::character::RobotItemState>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -344,6 +346,7 @@ impl World<'_> {
             damage: batch.damage,
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
+            robot: self.items.robot_items.get(&id).cloned(),
             born_at: batch.born_at,
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
@@ -566,6 +569,17 @@ impl World<'_> {
                 "invalid fitted or reinforced garment"
             );
             self.items.alterations.insert(obj.id, altered);
+        }
+        if let Some(state) = &obj.robot {
+            ensure!(
+                self.native_robot_items_enabled()
+                    && !installed
+                    && batch.units() == 1
+                    && batch.contents.is_none()
+                    && self.valid_robot_item(kind, state),
+                "invalid robot item state"
+            );
+            self.items.robot_items.insert(obj.id, state.clone());
         }
         if let Some(history) = &obj.provenance {
             ensure!(
