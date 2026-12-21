@@ -827,3 +827,11 @@
   and makes the import, native-save and SDL checks fail. Do not link a
   public item's docs to a private one: stable `cargo doc` with
   `RUSTDOCFLAGS="-D warnings"` rejects it, and Rust 1.75 Clippy does not.
+- Cross-check the release on Windows x64 and macOS ARM64 with
+  `cargo +stable check --locked --workspace --all-targets --target
+  x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin` after
+  `rustup target add` for both. Run Clippy for Rust 1.75 with a rustup
+  toolchain that has the clippy component.
+- Run SDL-window comparisons under `xvfb-run`. Send replay digits such
+  as `4` as literal keys. While a companion panel stays open after `-.`,
+  arrow keys cycle its rows (`arrows_cycle_rows`), so `Left` is not `4`.
