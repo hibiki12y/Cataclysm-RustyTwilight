@@ -2,14 +2,21 @@
 """Verify generated BN inputs, continued play without BN, and deterministic saves.
 
 Build with `cargo build --release --locked --features lua` and run this file
-from the checkout. It only writes to a temporary directory.
+from the checkout as `import-smoke.py [binary] [data] [--jobs N]`. Each sample
+save is checked in its own copy of the generated world, `--jobs` of them at a
+time. It only writes to a temporary directory.
 """
 
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
+import threading
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -1592,7 +1599,7 @@ def check_spell_lesson(name, initial, continued):
         raise RuntimeError("incorrect work or duration for the final turn")
 
 
-def check_world(binary, data, directory, source):
+def check_world(binary, data, directory, source, log=print):
     """Reopen both checkpoints without BN and compare continued play to direct play."""
     folder = directory / "demo"
     is_world = source.parent != folder
@@ -2712,8 +2719,82 @@ def check_world(binary, data, directory, source):
         raise RuntimeError(f"{name} diverged after resuming {second!r}")
     if direct.read_bytes() != resumed.read_bytes():
         raise RuntimeError(f"{name} produced different checkpoints after resuming")
-    print(f"Verified {source.relative_to(folder)}", flush=True)
+    log(f"Verified {source.relative_to(folder)}")
     return name
+
+
+def check_copy(binary, data, directory, folder, before, sample):
+    """Check one sample save in a private copy of the generated world.
+
+    Each copy is hidden and compared on its own, so cases share no files.
+    Return the case name and its printed lines.
+    """
+    with TemporaryDirectory(dir=directory, prefix="case-") as tmp:
+        case = Path(tmp)
+        copy = case / folder.name
+        shutil.copytree(folder, copy)
+        lines = []
+        name = check_world(binary, data, case, copy / sample, lines.append)
+        if files_under(copy) != before:
+            raise RuntimeError("an import changed the source world")
+    return name, lines
+
+
+def check_all(jobs, check, samples):
+    """Run `check` for each sample, print lines in order and collect failures.
+
+    After a failure, cases that have not started are skipped; running ones finish.
+    """
+    names, failures = [], []
+    if jobs == 1:
+        for sample in samples:
+            try:
+                name, lines = check(sample)
+            except Exception:
+                failures.append((sample, traceback.format_exc()))
+                break
+            names.append(name)
+            for line in lines:
+                print(line, flush=True)
+        return names, failures
+    stop = threading.Event()
+
+    def unit(sample):
+        if stop.is_set():
+            return None
+        try:
+            return check(sample)
+        except Exception:
+            stop.set()
+            raise
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(unit, sample) for sample in samples]
+        for sample, future in zip(samples, futures):
+            # Only this loop cancels, so a cancelled case never ran.
+            if future.cancelled():
+                continue
+            try:
+                result = future.result()
+            except Exception:
+                failures.append((sample, traceback.format_exc()))
+                for later in futures:
+                    later.cancel()
+                continue
+            if result is None:
+                continue
+            name, lines = result
+            names.append(name)
+            for line in lines:
+                print(line, flush=True)
+    return names, failures
+
+
+def job_count(value):
+    jobs = int(value)
+    if jobs < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return jobs
 
 
 def main():
@@ -2722,6 +2803,13 @@ def main():
         "binary", nargs="?", type=Path, default=Path("target/release/crt")
     )
     parser.add_argument("data", nargs="?", type=Path, default=Path("data/json"))
+    parser.add_argument(
+        "-j",
+        "--jobs",
+        type=job_count,
+        default=min(os.cpu_count() or 1, 16),
+        help="sample saves to check at the same time",
+    )
     args = parser.parse_args()
     binary, data = args.binary.resolve(strict=True), args.data.resolve(strict=True)
     with TemporaryDirectory() as tmp:
@@ -2742,10 +2830,17 @@ def main():
             raise RuntimeError("generator accepted an existing directory")
         if any(existing.iterdir()):
             raise RuntimeError("generator modified an existing directory")
-        seen = {
-            check_world(binary, data, directory, path)
-            for path in sorted(folder.rglob("*.sav"))
-        }
+        samples = [path.relative_to(folder) for path in sorted(folder.rglob("*.sav"))]
+        names, failures = check_all(
+            args.jobs,
+            lambda sample: check_copy(binary, data, directory, folder, before, sample),
+            samples,
+        )
+        for sample, message in failures:
+            print(f"FAILED {sample}:\n{message}", file=sys.stderr, flush=True)
+        if failures:
+            sys.exit(f"{len(failures)} of {len(samples)} sample saves failed")
+        seen = set(names)
         if seen != CASES.keys():
             raise RuntimeError(
                 f"missing sample saves for {sorted(CASES.keys() - seen)}"
