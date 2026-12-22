@@ -658,6 +658,30 @@
   raise the workspace version in `Cargo.toml` and `Cargo.lock` and append
   one row to `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a
   new rule needs out of the snapshot while it is empty.
+- Give each new kind of state its one shared home instead of a new table:
+  a monster in the slots of `world/actor_state.rs`, a resident in a row of
+  `FEATURES` with the same name as its field in `Features`, a physical item
+  in `NativeItemState`. Each row brings its own wave and restore check.
+- A creature that appears during play, a change of a body's species and a
+  revival need a cause in `BIRTHS` or `BODIES` in `lifecycle/births.rs`.
+  Spawn number ranges live only in `RANGES` there and may never move.
+- Before you count an imported item variable as special, compare it with
+  `ItemDefinition::item_vars`: BN copies those into every item of the type.
+  An item with a record cannot be sold, because stock is a count.
+- Append new field kinds to `field_kinds!`; saves, checksums and random
+  streams depend on the order. Place one by id with `World::place_field`.
+  Kinds that move or strike within a second belong in `restless_fields`,
+  or a wait notices their damage only after a minute.
+- Read a mod option through `Catalog::options` and add its name to
+  `APPLIED` together with the rule. Do not refuse a loosely typed row:
+  older modded saves hold them.
+- A rule that starts to use `Mutation::traits` calls
+  `Catalog::check_mutation_traits` when it is enabled and binds the fields
+  it reads to its own fingerprint. A spell effect opens with its wave in
+  `Rite::since` and its rule below `world/magic/rites.rs`.
+- When a map changes its size or entrance, replay the recorded paths in
+  `crates/docs/*.keys` and the guide examples that visit it. No test reads
+  them. The whole Tacoma ranch broke the garage path this way.
 - A front end changes a session only through `client::apply` and draws from
   `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
