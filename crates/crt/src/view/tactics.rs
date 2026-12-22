@@ -77,6 +77,7 @@ impl Language {
                     Unsteady => self.text("휘청임", "Unsteady"),
                     Blinded => self.text("담즙 실명", "Bile blindness"),
                     Sapped => self.text("수액에 덮임", "Sap-coated"),
+                    Glowing => self.text("빛나는 점액", "Glowing goo"),
                 };
                 format!("{name} {}s", seconds(remaining))
             })

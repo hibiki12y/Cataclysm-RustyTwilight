@@ -298,6 +298,7 @@ impl World<'_> {
                 .implant_light()
                 .max(self.mutation_light())
                 .max(self.conjured_light())
+                .max(self.goo_light())
                 .max(passive.carried),
             passive,
             shell: self.mutation_powered("SHELL2"),

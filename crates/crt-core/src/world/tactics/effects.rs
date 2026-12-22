@@ -20,6 +20,7 @@ pub enum CombatCondition {
     Unsteady,
     Blinded,
     Sapped,
+    Glowing,
 }
 use CombatCondition::*;
 mod gas;
@@ -37,6 +38,15 @@ impl Affliction {
 }
 
 impl CombatCondition {
+    /// The bile of a dying boomer lasts longer than its spray.
+    pub(in crate::world) fn burst_seconds(self) -> u16 {
+        match self {
+            Blinded => 25,
+            Glowing => 240,
+            _ => 0,
+        }
+    }
+
     pub(in crate::world) fn max_seconds(self, data: &Catalog, mount_fear: bool) -> u16 {
         if matches!(self, BadlyPoisoned | Sapped) {
             return 1800;
@@ -78,6 +88,7 @@ impl CombatEffects {
         let data = world.map.catalog();
         let water = world.water_sources_enabled();
         let fungus = world.fungal_infections_enabled();
+        let bursts = world.in_wave(1);
         ensure!(
             !self.inhaled_poison || (fungus && self.conditions.contains_key(&Poisoned)),
             "invalid gas exposure"
@@ -87,13 +98,18 @@ impl CombatEffects {
                 kind != Sapped || world.native_companion_actions_enabled(),
                 "sap requires native projectile rules"
             );
+            ensure!(
+                kind != Glowing || bursts,
+                "glowing goo requires bile bursts"
+            );
             let inhaled = kind == BadlyPoisoned || (kind == Poisoned && self.inhaled_poison);
             let limit = if inhaled {
                 data.gas_duration(kind)
             } else {
                 u64::from(
                     kind.max_seconds(data, world.native_mount_fear_enabled())
-                        .max(if water && kind == Poisoned { 4 * 60 } else { 0 }),
+                        .max(if water && kind == Poisoned { 4 * 60 } else { 0 })
+                        .max(if bursts { kind.burst_seconds() } else { 0 }),
                 ) * SECOND
             };
             ensure!(
@@ -129,15 +145,17 @@ impl World<'_> {
         conditions: &BTreeMap<CombatCondition, u16>,
         mount_fear: bool,
     ) -> Result<()> {
+        let bursts = self.in_wave(1);
         ensure!(
             self.elapsed_moves == 0
                 && self
                     .combat_effects()
                     .is_some_and(|e| e.conditions.is_empty())
-                && conditions
-                    .iter()
-                    .all(|(kind, n)| *n > 0
-                        && *n <= kind.max_seconds(self.map.catalog(), mount_fear)),
+                && conditions.iter().all(|(kind, n)| *n > 0
+                    && *n
+                        <= kind
+                            .max_seconds(self.map.catalog(), mount_fear)
+                            .max(if bursts { kind.burst_seconds() } else { 0 })),
             "invalid imported BN combat conditions"
         );
         for (&kind, &seconds) in conditions {
@@ -183,6 +201,14 @@ impl World<'_> {
     }
     pub(in crate::world) fn bile_blinded(&self) -> bool {
         self.afflicted(Blinded, self.elapsed_moves)
+    }
+    /// Goo on the skin lights the survivor's own square and little more.
+    pub(in crate::world) fn goo_light(&self) -> u16 {
+        if self.afflicted(Glowing, self.elapsed_moves) {
+            5
+        } else {
+            0
+        }
     }
     pub(in crate::world) fn combat_speed_penalty(&self) -> u32 {
         [
@@ -264,17 +290,24 @@ impl World<'_> {
         }
     }
     pub(in crate::world) fn retire_combat_conditions(&mut self) {
+        // Swimming washes the goo off.
+        let washed = self.swimming();
         let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) else {
             return;
         };
-        let blind = effects.conditions.contains_key(&Blinded);
+        let sight = |effects: &CombatEffects| {
+            [Blinded, Glowing].map(|kind| effects.conditions.contains_key(&kind))
+        };
+        let before = sight(effects);
         let standing_up = effects
             .conditions
             .get(&Downed)
             .is_some_and(|&end| end <= self.elapsed_moves);
-        effects.conditions.retain(|_, v| *v > self.elapsed_moves);
+        effects
+            .conditions
+            .retain(|kind, v| *v > self.elapsed_moves && !(washed && *kind == Glowing));
         effects.inhaled_poison &= effects.conditions.contains_key(&Poisoned);
-        if blind && !effects.conditions.contains_key(&Blinded) {
+        if sight(effects) != before {
             self.invalidate_visibility();
         }
         if standing_up && self.native_mount_fear_enabled() {
@@ -324,7 +357,7 @@ impl World<'_> {
         if kind == Downed && self.native_mount_fear_enabled() && !self.is_riding() {
             self.mobility.as_mut().expect("mobile survivor").posture = crate::Posture::Prone;
         }
-        if kind == Blinded {
+        if matches!(kind, Blinded | Glowing) {
             self.invalidate_visibility();
         }
     }

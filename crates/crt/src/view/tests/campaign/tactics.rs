@@ -993,3 +993,41 @@ fn technique_checks_explain_the_target_and_counter_trigger() {
         assert_eq!(s.mission.world.elapsed_moves(), before);
     }
 }
+
+/// Kill a huge boomer with a real key press and open the condition page. It
+/// must name the blindness and the goo with their remaining seconds in both
+/// languages, and the goo alone after the eyes clear.
+#[test]
+fn a_bile_burst_names_its_effects() {
+    let mut game = dojo(&["nodachi"], false);
+    let w = &mut game.world;
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_death_effects().unwrap();
+    w.wield_starting_item(1).unwrap();
+    w.spawn_monster(Point { x: 11, y: 10 }, "mon_boomer_huge")
+        .unwrap();
+    // Any hit kills a boomer on its last hit point.
+    let mut weak = state(w);
+    weak["zones"][0]["monsters"][0]["hp"] = serde_json::json!(1);
+    w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
+        .unwrap();
+    let mut s = Session::new(game);
+    s.replay("d@").unwrap();
+    assert!(s.mission.world.monsters().is_empty());
+    shows(
+        &s,
+        &[
+            ("담즙 실명 2", "Bile blindness 2"),
+            ("빛나는 점액 23", "Glowing goo 23"),
+        ],
+    );
+    s.key('@').unwrap();
+    s.mission.world.advance_time(2_500).unwrap();
+    s.key('@').unwrap();
+    shows(&s, &[("빛나는 점액 21", "Glowing goo 21")]);
+    screens(&s, |lang, screen| {
+        assert!(!screen.contains(lang.text("담즙 실명", "Bile blindness")));
+    });
+}

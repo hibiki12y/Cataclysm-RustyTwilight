@@ -162,6 +162,18 @@ impl World<'_> {
     }
 }
 
+impl World<'_> {
+    /// Every life that ended, counted from the slots alone. A restored world
+    /// knows them before its kill counter, which `creature_deaths` needs.
+    pub(in crate::world) fn ended_lives(&self) -> u64 {
+        let zones = self.lifecycle.iter().flat_map(|s| s.zones.values());
+        zones
+            .flat_map(|zone| zone.changed.values())
+            .map(|fate| u64::from(fate.dead) + u64::from(fate.revivals))
+            .sum()
+    }
+}
+
 impl Fate {
     /// Checks record only action times. Replay each change from the
     /// unmodified source so a checkpoint cannot supply species or stats.

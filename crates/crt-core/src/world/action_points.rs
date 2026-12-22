@@ -1,7 +1,7 @@
 //! Actor time is measured in hundredths of a move. At most one of
 //! available credit and outstanding cost may be positive. Keeping them
 //! separate lets a stun discard unused credit without forgiving a debt.
-use super::{Monster, World, MOVES_PER_TURN};
+use super::{death::BURST_DAZE, Monster, World, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 
 const SCALE: u64 = MOVES_PER_TURN as u64;
@@ -54,10 +54,19 @@ impl World<'_> {
             .map(|gun| u64::from(gun.fire_cost.max(gun.aim.cost)) * SCALE)
             .max()
             .unwrap_or(0);
-        let can_owe = push || debt <= initial || debt <= gun_cost;
+        // Every boomer that burst beside it can add to what it already owed.
+        let daze = if self.in_wave(1) {
+            self.ended_lives() * u64::from(BURST_DAZE) * SCALE
+        } else {
+            0
+        };
+        let can_owe = push || debt <= initial.max(gun_cost).saturating_add(daze);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
-                && debt <= initial.saturating_add(self.elapsed_moves.saturating_mul(maximum))
+                && debt
+                    <= initial
+                        .saturating_add(daze)
+                        .saturating_add(self.elapsed_moves.saturating_mul(maximum))
                 && debt
                     >= initial
                         .saturating_sub(self.elapsed_moves.saturating_mul(u64::from(u16::MAX))),

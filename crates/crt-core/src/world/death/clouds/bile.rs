@@ -1,0 +1,223 @@
+//! A boomer bursts over its neighbors. The bile blinds, a huge boomer adds
+//! glowing goo, and the pressure staggers creatures and breaks weak cover.
+use crate::{
+    random::Random,
+    world::{senses::square, CombatCondition},
+    BodyPart, Direction, FieldKind, Monster, MonsterDefinition, Point, World,
+};
+
+/// Strength of the pressure against windows, thin doors and furniture.
+const FORCE: u16 = 10;
+const VOLUME: u8 = 80;
+/// Moves that every creature beside the burst loses.
+pub(in crate::world) const BURST_DAZE: u32 = 250;
+const GLOW_SECONDS: u16 = 240;
+
+/// The two releases differ in the amount of bile, in how hard it is to keep
+/// out of the eyes, and in the goo.
+struct Burst {
+    bile: u16,
+    depth: u8,
+    strength: u16,
+    blind_seconds: u16,
+    glows: bool,
+}
+
+impl Burst {
+    fn read(name: &str) -> Option<Self> {
+        match name {
+            "BOOMER" => Some(Self {
+                bile: 15,
+                depth: 1,
+                strength: 2,
+                blind_seconds: 24,
+                glows: false,
+            }),
+            "BOOMER_GLOW" => Some(Self {
+                bile: 30,
+                depth: 2,
+                strength: 5,
+                blind_seconds: 25,
+                glows: true,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Compare one three-sided die per point. Bare skin has none and always loses.
+fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
+    let mut dice = |n: u16| (0..n).map(|_| 1 + rolls.below(3)).sum::<u64>();
+    dice(strength) > dice(sealing)
+}
+
+fn touches(a: Point, b: Point) -> bool {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) <= 1
+}
+
+impl World<'_> {
+    pub(super) fn burst_bile(&mut self, actor: &Monster<'_>, def: &MonsterDefinition) {
+        let bursts = def.life.death_functions.iter();
+        for burst in bursts.filter_map(|id| Burst::read(id)) {
+            let center = actor.position;
+            let mut rolls = self.lifecycle_rolls(actor.spawn_index, self.elapsed_moves, b"bile");
+            self.noise(center, VOLUME, self.elapsed_moves);
+            if self.settlement_enabled() {
+                for p in square(&self.map, center, 1).collect::<Vec<_>>() {
+                    self.rattle_cover(p, &mut rolls);
+                }
+            }
+            // The young of this creature already have their squares.
+            self.stagger_neighbors(center, def.death_spawn().is_none(), &mut rolls);
+            self.splash_survivor(center, &burst, &mut rolls);
+            self.spread_release(actor, FieldKind::Bile, burst.bile, burst.depth);
+        }
+    }
+
+    /// Lend the dice of this death to the ordinary bash, so the survivor's
+    /// own bashing rolls stay where they were.
+    fn rattle_cover(&mut self, p: Point, rolls: &mut Random) {
+        let weak = self.map.at(p).is_some_and(|cell| {
+            let target = cell.furniture.unwrap_or(cell.terrain);
+            target.site.bash.as_ref().is_some_and(|b| b.min <= FORCE)
+        });
+        if !weak || self.vehicle_at(p).is_some() {
+            return;
+        }
+        let state = self.settlement.as_mut().expect("settlement");
+        let kept = std::mem::replace(&mut state.rolls, *rolls);
+        // A result this map cannot hold leaves the cover standing.
+        let _ = self.bash_with_force(p, FORCE);
+        let state = self.settlement.as_mut().expect("settlement");
+        *rolls = std::mem::replace(&mut state.rolls, kept);
+    }
+
+    /// A ridden animal acts on the rider's time and stays under the rider.
+    fn stagger_neighbors(&mut self, center: Point, room: bool, rolls: &mut Random) {
+        for slot in self.affected_monsters(|m| touches(m.position, center)) {
+            if self.ridden_slot() == Some(slot) {
+                continue;
+            }
+            let index = self.monster_index(slot).expect("living neighbor");
+            if rolls.below(10) == 0 && room {
+                self.stumble(index, rolls);
+            }
+            self.zombies[index].charge_moves(BURST_DAZE);
+        }
+    }
+
+    fn stumble(&mut self, index: usize, rolls: &mut Random) {
+        let from = self.zombies[index].position;
+        let free: Vec<_> = Direction::ALL
+            .into_iter()
+            .filter_map(|dir| from.neighbor(dir))
+            .filter(|&p| self.has_footing(index, p))
+            .collect();
+        if free.is_empty() {
+            return;
+        }
+        let actor = &mut self.zombies[index];
+        actor.position = free[rolls.below(free.len() as u64) as usize];
+        actor.timers.release_grip();
+        self.enter_monster_web(index);
+        self.check_leash_range(index);
+    }
+
+    /// Creatures stagger only over ground that cannot hurt them. Those that
+    /// would sink stay ashore.
+    fn has_footing(&self, index: usize, to: Point) -> bool {
+        let actor = &self.zombies[index];
+        let from = actor.position;
+        let wet = |p| {
+            self.map
+                .at(p)
+                .is_some_and(|c| c.terrain.flags.contains("SWIMMABLE"))
+        };
+        let able = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
+            .map_or(true, |def| {
+                let has = |flags: &[&str]| flags.iter().any(|&f| def.flags.contains(f));
+                let sinks = has(&["NO_BREATHE"]) && !has(&["SWIMS", "AQUATIC"]);
+                !has(&["STATIONARY", "IMMOBILE"])
+                    && (!sinks || !wet(to) || wet(from))
+                    && self.map.at(to).is_some_and(|c| def.allows_water_depth(c))
+            });
+        able && to != self.player
+            && self.map.step_cost(from, to, self.distance).is_some()
+            && self.npc_at(to).is_none()
+            && self.vehicle_at(to).is_none()
+            && !self.zombies.iter().any(|m| m.position == to)
+            && !self.hostile_trap(to)
+    }
+
+    /// Closed goggles or a working mask keep the bile out of the eyes. The
+    /// goo needs only one uncovered part of the body.
+    fn splash_survivor(&mut self, center: Point, burst: &Burst, rolls: &mut Random) {
+        if self.hp == 0
+            || !self.combat_effects_enabled()
+            || !touches(self.player, center)
+            || self.sealed_seat()
+        {
+            return;
+        }
+        let now = self.elapsed_moves;
+        if seeps_through(burst.strength, self.sealing(BodyPart::Eyes), rolls) {
+            self.inflict(CombatCondition::Blinded, now, burst.blind_seconds);
+        }
+        if !burst.glows {
+            return;
+        }
+        // Two to four splashes, until the first one sticks.
+        let mut splashes = 0;
+        while splashes < 2 + rolls.below(3) {
+            splashes += 1;
+            let part = self.splashed_part(rolls);
+            if seeps_through(4, self.sealing(part), rolls) {
+                self.inflict(CombatCondition::Glowing, now, GLOW_SECONDS);
+                break;
+            }
+        }
+    }
+
+    /// Only a sealed cabin keeps fields and bile out. A roof does not.
+    fn sealed_seat(&self) -> bool {
+        self.boarded_vehicle().is_some() && self.vehicle_mount_flag(self.player, "NOFIELDS")
+    }
+
+    fn splashed_part(&self, rolls: &mut Random) -> BodyPart {
+        let weights = self.map.catalog().hit_weights().map(u64::from);
+        let mut ticket = rolls.below(weights.iter().sum());
+        BodyPart::ALL
+            .into_iter()
+            .zip(weights)
+            .find_map(|(part, weight)| {
+                let hit = ticket < weight;
+                ticket = ticket.saturating_sub(weight);
+                hit.then_some(part)
+            })
+            .expect("a positive weight contains the ticket")
+    }
+
+    /// Environmental protection of one part. Headgear also shields the eyes.
+    fn sealing(&self, part: BodyPart) -> u16 {
+        let eyes = part == BodyPart::Eyes;
+        if let Some(gear) = self.environmental_protection().filter(|_| eyes) {
+            return gear.eyes;
+        }
+        let bare = if eyes && self.has_mutation("SEESLEEP") {
+            8
+        } else {
+            0
+        };
+        self.worn_armor_ids()
+            .filter_map(|id| {
+                let kind = self.instance(id)?.kind;
+                let stats = self.armor_stats(kind)?;
+                (stats.covers(part) || eyes && stats.covers(BodyPart::Head)).then_some(())?;
+                let damage = self.armor_damage(id).unwrap_or(0);
+                Some(self.armor_profile(kind)?.environmental_protection(damage))
+            })
+            .fold(bare, u16::saturating_add)
+    }
+}
