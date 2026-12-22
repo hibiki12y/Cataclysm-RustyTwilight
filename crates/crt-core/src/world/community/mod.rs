@@ -21,6 +21,7 @@ pub use events::{
 mod factory;
 mod farm;
 pub use factory::MerchantCamp;
+mod features;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -33,6 +34,7 @@ mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;
 mod interactions;
+mod land;
 mod lumbermill;
 mod necropolis;
 mod objectives;
@@ -74,6 +76,20 @@ use crate::{overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Everything residents do, in the order in which it takes their turn.
+const FEATURES: &[features::Feature] = &[
+    turns::NEEDS,
+    turns::JOBS,
+    save::WEBS,
+    #[cfg(feature = "lua")]
+    save::PROGRESS,
+    #[cfg(test)]
+    features::tests::DRILL,
+    turns::BRAWL,
+    turns::FORAGE,
+    turns::WALK,
+];
 
 const MAX_NPCS: usize = 4096;
 const MAX_STOCK: usize = 256;
@@ -161,6 +177,16 @@ pub struct NativeContact {
     pub unavailable: usize,
 }
 
+/// State of single features. See `features.rs` for how to add one. A field
+/// has the name of its row and is left out of the save while it is empty.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Features {
+    #[cfg(test)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drill: Option<features::tests::Drill>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Npc {
@@ -201,6 +227,8 @@ pub struct Npc {
     pub food_kcal: u32,
     pub water: u32,
     moves: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    features: Features,
 }
 
 /// NPCs earn points but the bundled menu is avatar-only. Keep their
@@ -552,6 +580,7 @@ impl World<'_> {
             food_kcal: 0,
             water: 0,
             moves: 0,
+            features: Features::default(),
         };
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Npc(&npc.name, false))?;
@@ -696,6 +725,7 @@ impl World<'_> {
         next.populate_ranch(&mut ids)?;
         next.populate_ranch_arrivals(&mut ids)?;
         next.populate_drop(&mut ids)?;
+        next.see_new_works();
         next.update_objectives()?;
         *self = next;
         Ok(ids)

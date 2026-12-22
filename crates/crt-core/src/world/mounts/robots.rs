@@ -224,7 +224,7 @@ impl World<'_> {
         self.instances()
             .filter(|it| {
                 it.position.is_none()
-                    && self.conjuration(it.id).is_none()
+                    && self.conjured_seconds(it.id).is_none()
                     && self.item_id(it.kind) == id
             })
             .min_by_key(|it| (Some(it.id) != wielded, it.id))
@@ -325,7 +325,7 @@ impl World<'_> {
             .instances()
             .filter(|it| {
                 it.position.is_none()
-                    && self.conjuration(it.id).is_none()
+                    && self.conjured_seconds(it.id).is_none()
                     && self.item_id(it.kind) == CASH_CARD
             })
             .filter_map(|it| Some((it.id, self.tool_charges(it.id)?)))

@@ -10,6 +10,7 @@ mod garage;
 mod graphics;
 mod messages;
 mod mission;
+mod mod_notice;
 mod residents;
 mod terminal;
 #[cfg(test)]
@@ -57,6 +58,7 @@ const HELP: &str =
                    Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
+                   A BN import uses the mods.json of its world without this option.
   --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
@@ -115,6 +117,8 @@ const HELP: &str =
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
+                   Choose 9 to catch your breath or # to wait for other weather.
+                   Both also stop when an enemy comes into sight.
                    Press 0 for traits (V), doses (D), implants (B), installation (I)
                    and battery fuel (F). Switch pages with [ ] and confirm with .
   --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
@@ -234,9 +238,10 @@ const HELP: &str =
                    Use |, direction, G for a gate lever, U to climb a chain-link fence
                    or N to descend a ledge. Check drop height before confirming with .
   --hazard FIELD:INTENSITY   Start a new campaign in a field at intensity 1-3.
-                   Choose fd_fire, fd_acid, fd_electricity, fd_cold_air2, fd_smoke,
-                   fd_toxic_gas, fd_nuke_gas, fd_fungal_haze, fd_fungicidal_gas,
-                   fd_web or fd_fog.
+                   Any BN field type works, for example fd_fire, fd_acid, fd_water,
+                   fd_electricity, fd_cold_air2, fd_smoke, fd_toxic_gas, fd_nuke_gas,
+                   fd_fungal_haze, fd_web, fd_fog, fd_blood, fd_sludge or fd_plasma.
+                   Some have fewer than three intensities.
                    Use # for weather, field contact and exposure.
                    G/S scan the ground/self with a Geiger counter and light cell.
                    B reads an implanted dosimeter. # closes the panel.
@@ -1254,7 +1259,7 @@ fn main() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
-    let plan = compatibility.plan(&data_dir, saved.as_ref())?;
+    let plan = compatibility.plan(&data_dir, saved.as_ref(), language)?;
     let load_maps = || match &plan {
         Some(plan) => {
             let pair = plan.load_with_maps()?;
@@ -1782,6 +1787,7 @@ fn main() -> Result<()> {
                     plan.as_ref().and_then(|p| p.root("MagicalNights")),
                 )?;
             }
+            mod_notice::print(&data, approved, language);
             let mut session = match saved {
                 Some(saved) => {
                     checkpoint::restore_authorized(saved, &data, maps.as_ref(), approved)
@@ -2241,6 +2247,9 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if let Some(weather) = game.world.weather() {
             result["weather"] = json!(weather);
+            if let Some(report) = game.world.storm_report() {
+                result["storm"] = json!(report);
+            }
             if game.world.layered_floors_enabled() {
                 result["local_temperature_c"] = json!(game.world.local_temperature_c());
             }

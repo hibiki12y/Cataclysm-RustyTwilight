@@ -4,6 +4,8 @@ use super::*;
 use crate::overmap::{LevelCoord, RegionCoord, Vertical};
 use std::collections::BTreeSet;
 
+mod north;
+
 const FIRST: &str = "MISSION_RANCH_FOREMAN_1";
 const LAST: &str = "MISSION_RANCH_FOREMAN_17";
 const BAR: &str = "MISSION_RANCH_BARTENDER_2";
@@ -11,20 +13,28 @@ const NURSE: &str = "MISSION_RANCH_NURSE_6";
 
 fn rules(id: &str) -> (CommunityCatalog, String) {
     let d = data();
-    let (c, owner) = d
-        .data
-        .community_catalog()
-        .unwrap()
-        .clone()
-        .with_ranch_works(Some(id), &d.data, &d.maps, 42)
-        .unwrap()
+    let jobs = d.data.community_catalog().unwrap().clone();
+    chain(
+        id,
+        jobs.with_ranch_works(Some(id), &d.data, &d.maps, 42)
+            .unwrap(),
+    )
+}
+fn chain(id: &str, jobs: CommunityCatalog) -> (CommunityCatalog, String) {
+    let d = data();
+    let (c, owner) = jobs
         .with_mission_chains(id, None, &d.data, &d.maps, 42)
         .unwrap();
     (c, owner.unwrap())
 }
 fn start(id: &str) -> (World<'static>, Building<'static>) {
+    start_with(id, rules(id))
+}
+fn start_with(
+    id: &str,
+    (c, owner): (CommunityCatalog, String),
+) -> (World<'static>, Building<'static>) {
     let d = data();
-    let (c, owner) = rules(id);
     let mut route = Building::mission_route(&d.data, &d.maps, &c, id, 42).unwrap();
     assert_eq!(route.len(), 1);
     let area = route.pop().unwrap();

@@ -54,7 +54,7 @@ impl World<'_> {
 
     pub(super) fn pet_transfer_cost(&self, it: ItemInstance) -> Option<u32> {
         if it.position.is_some()
-            || self.conjuration(it.id).is_some()
+            || self.conjured_seconds(it.id).is_some()
             || !self.pet_supply(it)
             || it.equipped && !self.can_drop_at(self.player)
         {

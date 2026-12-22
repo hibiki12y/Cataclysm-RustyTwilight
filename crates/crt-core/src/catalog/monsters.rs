@@ -455,6 +455,9 @@ fn identifier(value: &Value) -> Result<&str> {
 pub(super) struct MonsterCatalog {
     pub(super) preview_only: BTreeSet<String>,
     pub(super) definitions: BTreeMap<String, MonsterDefinition>,
+    /// Creatures that only a spell of a later wave calls. The list above is
+    /// part of older saves, so these are found by their id alone.
+    pub(super) later: BTreeMap<String, MonsterDefinition>,
 }
 
 #[derive(Default)]
@@ -705,6 +708,36 @@ fn difficulty_ids(row: &Value, attacks: &mut BTreeSet<String>, emissions: &mut B
 }
 
 impl super::Catalog {
+    /// The shaman of Magical Nights calls a gator with another name. Without
+    /// the whole pack its faction and its harvest do not exist, and a summoned
+    /// creature needs neither.
+    pub(super) fn load_later_summons(&mut self, root: &Path) -> Result<()> {
+        let id = "mon_crocodile";
+        let file = root.join("monsters/lizardfolk.json");
+        if !file.is_file() {
+            return Ok(());
+        }
+        let text = super::read_data_file(&file)?;
+        let mut rows: Vec<Value> = serde_json::from_str(&text)?;
+        let Some(row) = rows.iter_mut().find(|row| row["id"] == id) else {
+            return Ok(());
+        };
+        let parent = row["copy-from"].as_str().unwrap_or_default();
+        let Some(base) = self.monster_definition(parent) else {
+            return Ok(());
+        };
+        if self.monster_definition(id).is_none() {
+            let mut def = base.clone();
+            let fields = row.as_object_mut().context("invalid monster")?;
+            fields.remove("default_faction");
+            fields.remove("harvest");
+            def.apply(row)?;
+            id.clone_into(&mut def.id);
+            self.monsters.later.insert(id.to_owned(), def);
+        }
+        Ok(())
+    }
+
     /// Standalone scrolls need just their own monsters. Already selected
     /// pack overlays and base monster parents always take precedence.
     pub(super) fn load_summon_types(&mut self, root: &Path) -> Result<()> {

@@ -111,7 +111,7 @@ impl World<'_> {
                     && self
                         .item_definition(it.kind)
                         .is_some_and(|d| d.container.is_some())
-                    && self.conjuration(it.id).is_none()
+                    && self.conjured_seconds(it.id).is_none()
                     && (water || self.contents(it.id).map_or(true, |s| s.poison == 0))
             })
             .collect::<Vec<_>>();

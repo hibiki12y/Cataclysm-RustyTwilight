@@ -6,6 +6,7 @@ mod ranged;
 mod scene;
 mod screen;
 mod sector;
+mod underground_hordes;
 mod wounds;
 
 use std::sync::OnceLock;

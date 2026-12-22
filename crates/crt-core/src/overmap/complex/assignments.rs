@@ -1,6 +1,6 @@
 //! Generate mission targets with the original inhabitants, before the first
 //! entry. A saved dead actor must still occupy a slot in this blueprint.
-use super::{gate, Building, Floor, SIDES};
+use super::{gate, gate_near, Building, Floor, SIDES};
 use crate::{
     community::{FieldSite, Goal, MissionDefinition, Objective},
     overmap::SiteCatalog,
@@ -588,6 +588,21 @@ impl<'a> Building<'a> {
         Ok(area)
     }
 
+    /// BN's only road meets the ranch in the south and a barbed fence
+    /// closes the west. Arrive on the verge outside the fence, not halfway
+    /// up the pasture where the way in leads around the northern end.
+    fn follow_ranch_road(&mut self) -> Result<()> {
+        let ground = &self.floors[&0].initial;
+        let start = self.gates[3].context("no western side of the ranch")?;
+        let connected = ground.map().connected_to(start);
+        let verge = ground.map().height() - 2;
+        let [east, west] =
+            [Direction::East, Direction::West].map(|dir| gate_near(ground, dir, verge, &connected));
+        (self.gates[1], self.gates[3]) = (east, west);
+        ensure!(west.is_some(), "blocked southern verge of the ranch");
+        Ok(())
+    }
+
     fn route_section(
         data: &'a Catalog,
         maps: &MapLibrary,
@@ -602,9 +617,12 @@ impl<'a> Building<'a> {
             return Ok(area);
         }
         if quest.ranch_works() && matches!(id, "ranch_camp" | "ranch_camp_67") {
-            let area =
-                Self::from_site(&sites.ranch_works()?, data, maps, "ranch_camp", seed, false)?;
+            let layout = sites.ranch_works(quest.whole_ranch())?;
+            let mut area = Self::from_site(&layout, data, maps, "ranch_camp", seed, false)?;
             ensure!(area.sections(1).is_some(), "missing Tacoma roofs");
+            if quest.whole_ranch() {
+                area.follow_ranch_road()?;
+            }
             return Ok(area);
         }
         if id == "homelesscamp" {

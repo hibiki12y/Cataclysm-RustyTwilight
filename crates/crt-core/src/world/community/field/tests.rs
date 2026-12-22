@@ -590,6 +590,8 @@ mod camp_upgrades;
 
 mod farm;
 
+mod land;
+
 mod lumbermill;
 
 mod ranch_works;

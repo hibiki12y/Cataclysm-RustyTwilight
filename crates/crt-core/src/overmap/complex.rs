@@ -42,8 +42,21 @@ fn gate(world: &World<'_>, dir: Direction, connected: &impl Fn(Point) -> bool) -
     let map = world.map();
     let along_x = matches!(dir, Direction::North | Direction::South);
     let n = if along_x { map.width() } else { map.height() };
+    gate_near(world, dir, n / 2, connected)
+}
+
+/// The free boundary square closest to a lane.
+fn gate_near(
+    world: &World<'_>,
+    dir: Direction,
+    lane: u16,
+    connected: &impl Fn(Point) -> bool,
+) -> Option<Point> {
+    let map = world.map();
+    let along_x = matches!(dir, Direction::North | Direction::South);
+    let n = if along_x { map.width() } else { map.height() };
     let mut lanes = (1..n - 1).collect::<Vec<_>>();
-    lanes.sort_by_key(|v| v.abs_diff(n / 2));
+    lanes.sort_by_key(|v| v.abs_diff(lane));
     lanes
         .into_iter()
         .map(|v| match dir {

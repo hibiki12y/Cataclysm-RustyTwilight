@@ -13,6 +13,57 @@ pub(super) struct Entry {
     held: Vec<(Item, u16)>,
 }
 
+/// Append one group with its loot to the roster and return its numbers.
+pub(super) fn draw(
+    data: &Catalog,
+    quantity: u64,
+    rolls: &mut Random,
+    drops: &mut Random,
+    roster: &mut Vec<Entry>,
+    rules: &mut Fingerprint,
+) -> Result<Vec<u16>> {
+    let mut members = Vec::new();
+    for spawn in data.groups.horde_population(quantity, rolls)? {
+        let Some(def) = data.monster_definition(&spawn.id) else {
+            continue;
+        };
+        if !data.spawn_enabled(SpawnKind::Monster, &spawn.id)
+            || def.hp == 0
+            || def.attack_cost == 0
+            || def.speed == 0
+        {
+            continue;
+        }
+        ensure!(
+            spawn.count as usize <= LIMIT - roster.len(),
+            "horde population exceeds campaign limit"
+        );
+        for _ in 0..spawn.count {
+            let seed = drops.next();
+            let loot = data.monster_loot(&def.id, seed)?;
+            let held = data.held_loot(def, seed)?;
+            rules.record(&(def, &def.combat, seed))?;
+            for stacks in [&loot, &held] {
+                rules.record(
+                    &stacks
+                        .iter()
+                        .map(|(i, n)| (data.item_id(*i), n))
+                        .collect::<Vec<_>>(),
+                )?;
+            }
+            members.push(roster.len() as u16);
+            roster.push(Entry {
+                id: def.id.clone(),
+                speed: def.speed,
+                hp: def.hp,
+                loot,
+                held,
+            });
+        }
+    }
+    Ok(members)
+}
+
 impl Hordes {
     pub(super) fn new(data: &Catalog, seed: u64) -> Result<Self> {
         let mut rolls = Random(seed ^ 0x686f_7264_6573_0001);
@@ -39,49 +90,19 @@ impl Hordes {
                             / (4.0 * std::f64::consts::PI + 1.0);
                         let quantity = pop as u64
                             + u64::from(rolls.below(10000) < (pop.fract() * 10000.0) as u64);
-                        let mut members = Vec::new();
-                        for spawn in data.groups.horde_population(quantity, &mut rolls)? {
-                            let Some(def) = data.monster_definition(&spawn.id) else {
-                                continue;
-                            };
-                            if !data.spawn_enabled(SpawnKind::Monster, &spawn.id)
-                                || def.hp == 0
-                                || def.attack_cost == 0
-                                || def.speed == 0
-                            {
-                                continue;
-                            }
-                            ensure!(
-                                spawn.count as usize <= LIMIT - roster.len(),
-                                "horde population exceeds campaign limit"
-                            );
-                            for _ in 0..spawn.count {
-                                let seed = drops.next();
-                                let loot = data.monster_loot(&def.id, seed)?;
-                                let held = data.held_loot(def, seed)?;
-                                rules.record(&(def, &def.combat, seed))?;
-                                for stacks in [&loot, &held] {
-                                    rules.record(
-                                        &stacks
-                                            .iter()
-                                            .map(|(i, n)| (data.item_id(*i), n))
-                                            .collect::<Vec<_>>(),
-                                    )?;
-                                }
-                                members.push(roster.len() as u16);
-                                roster.push(Entry {
-                                    id: def.id.clone(),
-                                    speed: def.speed,
-                                    hp: def.hp,
-                                    loot,
-                                    held,
-                                });
-                            }
-                        }
+                        let members = draw(
+                            data,
+                            quantity,
+                            &mut rolls,
+                            &mut drops,
+                            &mut roster,
+                            &mut rules,
+                        )?;
                         if !members.is_empty() {
                             let pos = Submap(center.0 + dx, center.1 + dy);
                             packs.push(Pack {
                                 pos,
+                                z: 0,
                                 target: center.offset(&mut rolls, 10),
                                 interest: 30,
                                 city: rolls.below(2) == 0,
@@ -98,6 +119,7 @@ impl Hordes {
             rolls,
             packs,
             wounded: BTreeMap::new(),
+            underground: None,
             roster: Arc::new(roster),
         })
     }

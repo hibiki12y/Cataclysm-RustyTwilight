@@ -15,6 +15,7 @@ pub mod mods;
 mod monsters;
 mod mutations;
 pub(crate) mod optional;
+mod options;
 mod protection;
 mod ranged;
 mod settlement;
@@ -40,6 +41,7 @@ pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
+pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
 pub use food::{FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
@@ -47,7 +49,8 @@ pub(crate) use items::RobotUse;
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
-pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
+pub(crate) use magic::Followup as SpellStep;
+pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{
     AttackArea, MartialStyle, Technique, TechniqueEffects, TechniqueRequirements,
     TechniqueSelection,
@@ -56,9 +59,13 @@ pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
 pub(crate) use monsters::{Firearm, MonsterGuns, Round};
 pub use mutations::{
+    AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
+};
+pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
 };
+pub use options::{GameOption, GameOptions, OptionValue};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
@@ -233,6 +240,7 @@ pub struct Catalog {
     status: BTreeMap<String, ModifierRule>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
+    options: GameOptions,
     stamina: StaminaRules,
     needs: NeedsRates,
     healing_rate: f32,
@@ -404,7 +412,9 @@ impl Catalog {
 
     /// A map preview can also contain id-only records without combat fields.
     pub fn monster_definition(&self, id: &str) -> Option<&MonsterDefinition> {
-        self.monsters.definitions.get(id)
+        let monsters = &self.monsters;
+        let known = monsters.definitions.get(id);
+        known.or_else(|| monsters.later.get(id))
     }
 
     /// Concrete monster definitions, sorted by their BN ids.
@@ -435,6 +445,11 @@ impl Catalog {
     /// Only missions with individual health pools include these rules in checkpoints.
     pub fn injury_rules(&self) -> &InjuryRules {
         &self.injuries
+    }
+
+    /// Every EXTERNAL_OPTION of the core data and the active mods.
+    pub fn options(&self) -> &GameOptions {
+        &self.options
     }
 
     pub fn stamina_rules(&self) -> StaminaRules {
@@ -644,6 +659,7 @@ struct Sources {
     implants: bionics::Implants,
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
+    options: options::Loader,
     stamina: stamina::Options,
     needs: food::Options,
     healing_rate: Option<f32>,
@@ -756,18 +772,7 @@ impl Sources {
                 return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
-            "EXTERNAL_OPTION" => {
-                let record: serde_json::Value = serde_json::from_str(text)?;
-                if record["name"] == "PLAYER_HEALING_RATE" {
-                    let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
-                    ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
-                    self.healing_rate = Some(rate);
-                }
-                self.stamina.add(&record)?;
-                self.magic.option(&record)?;
-                self.needs.add(&record)?;
-                return self.items.ranged.add(&record);
-            }
+            "EXTERNAL_OPTION" => return self.options.add(serde_json::from_str(text)?, file, index),
             "skill" | "ammo_effect" | "ammunition_type" => {
                 return self.items.ranged.add(&serde_json::from_str(text)?)
             }
@@ -878,7 +883,19 @@ impl Sources {
         Ok(())
     }
 
-    fn resolve(self) -> Result<Catalog> {
+    fn resolve(mut self) -> Result<Catalog> {
+        self.options.each(|record| {
+            if record["name"] == "PLAYER_HEALING_RATE" {
+                let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
+                ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
+                self.healing_rate = Some(rate);
+            }
+            self.stamina.add(record)?;
+            self.magic.option(record)?;
+            self.needs.add(record)?;
+            self.items.ranged.add(record)
+        })?;
+        let options = self.options.finish();
         // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
@@ -933,6 +950,7 @@ impl Sources {
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
             healing_rate: self.healing_rate.unwrap_or(0.0002),
+            options,
             climate: self.climate,
             builds,
             gates: self.gates,

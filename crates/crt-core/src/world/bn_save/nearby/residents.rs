@@ -1,5 +1,6 @@
-//! A merchant's abstract stock cannot represent wear, a specific load or
-//! a half-empty tool. Such objects stay with the resident as physical gear.
+//! A merchant's abstract stock cannot represent wear, a specific load, a
+//! half-empty tool or a label. Such objects stay with the resident as
+//! physical gear.
 use super::{Inventory, StartingItem};
 use crate::world::bn_save::{actors::effects, effects::Shared};
 use crate::world::community::{InstructorRecord, ResidentState};
@@ -52,7 +53,9 @@ impl Inventory<'_> {
                 .insert("Unknown NPC equipment was omitted.".into());
             return Ok(());
         }
-        into.push(self.item(row, Some("no_auto_equip"), 0)?);
+        if !self.omits_conjured(row) {
+            into.push(self.item(row, Some("no_auto_equip"), 0)?);
+        }
         Ok(())
     }
 }
@@ -220,6 +223,7 @@ impl ResidentState {
             ]
             .iter()
             .all(|k| item.get(k).is_none())
+                && !inventory.keeps_state(item)?
             {
                 inventory.remaining = inventory
                     .remaining

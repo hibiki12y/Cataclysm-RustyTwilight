@@ -33,7 +33,7 @@ impl World<'_> {
                     .item_definition(it.kind)
                     .is_some_and(|d| d.flags.contains("NO_UNWIELD"));
             (!it.equipped || in_hand)
-                && self.conjuration(id).is_none()
+                && self.conjured_seconds(id).is_none()
                 && (!self.vehicle_assembly_enabled()
                     || self.item_id(it.kind) != "generic_folded_vehicle")
                 && !self.needs_container(it.kind)

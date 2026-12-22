@@ -7,7 +7,10 @@ use super::{
 };
 use crate::{
     fingerprint::Fingerprint,
-    world::community::{NativeTarget, QuestStatus},
+    world::{
+        community::{NativeTarget, QuestStatus},
+        lifecycle::SlotRange,
+    },
     Monster,
 };
 use anyhow::{ensure, Context, Result};
@@ -15,10 +18,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-
-// Leave ordinary spawns, all current packs and horde waves disjoint.
-const END: usize = super::super::FIRST;
-const START: usize = END - 16_384;
 
 impl<'a> World<'a> {
     /// Return the mission and HP for an occupied physical cage. An empty
@@ -98,7 +97,7 @@ impl<'a> World<'a> {
             .find(|i| {
                 i.position.is_none()
                     && self.item_id(i.kind) == CAGE
-                    && self.conjuration(i.id).is_none()
+                    && self.conjured_seconds(i.id).is_none()
                     && !self.occupied_carrier(i.id)
                     && (!weigh
                         || self.weapon_instance() != Some(i.id)
@@ -126,7 +125,7 @@ impl<'a> World<'a> {
             self.elapsed_moves == 0
                 && c.state.cat_trips.is_empty()
                 && events.contained_rules.is_none()
-                && captured.len() <= END - START,
+                && captured.len() <= SlotRange::CagedCats.size(),
             "import contained cats once before playing"
         );
         captured.sort_unstable_by_key(|(id, _)| *id);
@@ -144,7 +143,7 @@ impl<'a> World<'a> {
                             && i.count == 1
                             && self.item_id(i.kind) == CAGE
                     })
-                    && self.conjuration(cage).is_none(),
+                    && self.conjured_seconds(cage).is_none(),
                 "invalid occupied BN chicken cage"
             );
             ensure!(
@@ -177,7 +176,7 @@ impl<'a> World<'a> {
                             && q.accepted_at == Some(0)),
                 "unassigned or duplicate contained BN cat"
             );
-            m.spawn_index = START + index;
+            m.spawn_index = SlotRange::CagedCats.start() + index;
             m.clear_pursuit();
             let trip = CatTrip {
                 past: Vec::new(),

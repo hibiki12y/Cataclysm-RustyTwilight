@@ -691,6 +691,9 @@ impl View {
             if game.phase.finished() {
                 return String::new();
             }
+            if let Some(line) = self.storm_line(game, cols) {
+                return line;
+            }
             let nearby = game
                 .world
                 .instances()
@@ -1452,7 +1455,7 @@ impl View {
                             || pos == player
                             || self.visible_npc(game, pos, in_sight).is_some();
                         let danger = charge
-                            || field.is_some()
+                            || field.is_some() && game.world.harmful_field(pos)
                             || (in_sight && game.world.dangerous_trap(pos));
                         let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))

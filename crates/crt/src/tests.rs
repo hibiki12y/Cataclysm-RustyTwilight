@@ -792,6 +792,7 @@ mod pouring;
 mod ranged_routes;
 pub(crate) mod traps;
 mod weapon_wear;
+mod world_mods;
 
 /// Replace the route's starting bat with the second of two numbered spares.
 /// Replay every route with forced wear and restore right before the breaking

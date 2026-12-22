@@ -10,7 +10,8 @@ const JOB: &str = "MISSION_GET_BLACK_BOX_TRANSCRIPT";
 const SECURITY: u8 = 4;
 const LOCKOUT: u64 = 45 * 60 * MOVES_PER_TURN as u64;
 const ROBOT: &str = "mon_manhack";
-pub(in crate::world) const ANALYZER_GUARD: usize = 1 << 29;
+pub(in crate::world) const ANALYZER_GUARD: usize =
+    crate::world::lifecycle::SlotRange::Guards.start();
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

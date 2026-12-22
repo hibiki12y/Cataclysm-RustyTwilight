@@ -227,7 +227,7 @@ impl World<'_> {
     fn can_fit_pet_bag(&self, item: ItemInstance) -> bool {
         item.count == 1
             && self.is_pet_bag(item.kind)
-            && self.conjuration(item.id).is_none()
+            && self.conjured_seconds(item.id).is_none()
             && item.position.map_or_else(
                 || {
                     !item.equipped

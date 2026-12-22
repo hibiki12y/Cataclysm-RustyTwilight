@@ -1,7 +1,7 @@
 //! Weather, personal exposure and visible hazards share the simulation's
 //! calendar. A forecast is a read-only query, never a step of the world.
 
-use crt_core::{FieldKind, Point, RadiationProtection, Scan, World};
+use crt_core::{FieldKind, Point, RadiationProtection, Scan, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(any(test, feature = "graphics"))]
@@ -63,6 +63,77 @@ impl Language {
             FieldKind::Water => self.text("물웅덩이", "Water puddle"),
             FieldKind::ColdAir => self.text("냉기", "Cold air"),
             FieldKind::Fog => self.text("안개", "Fog"),
+            FieldKind::PhysicalStatic => self.text("물리적 정전기", "Physical static"),
+            FieldKind::Blood => self.text("핏자국", "Blood"),
+            FieldKind::GibsFlesh => self.text("살점", "Scraps of flesh"),
+            FieldKind::GibsVeggy => self.text("잎과 줄기 조각", "Shredded plants"),
+            FieldKind::Slime => self.text("점액 자국", "Slime trail"),
+            FieldKind::AcidWater => self.text("산성수", "Acid water"),
+            FieldKind::Sap => self.text("수액", "Sap"),
+            FieldKind::Sludge => self.text("오물 자국", "Sludge"),
+            FieldKind::Foamcrete => self.text("발포 콘크리트", "Foamcrete"),
+            FieldKind::TearGas => self.text("최루 가스", "Tear gas"),
+            FieldKind::GasVent => self.text("독가스 분출구", "Gas vent"),
+            FieldKind::TindalosRift => self.text("모난 일렁임", "Angular ripple"),
+            FieldKind::FireVent => self.text("화염 분출구", "Fire vent"),
+            FieldKind::Shadow => self.text("그림자", "Shadow"),
+            FieldKind::FlameBurst => self.text("불기둥", "Flame burst"),
+            FieldKind::PollenTriffid => self.text("트리피드 꽃가루", "Triffid pollen"),
+            FieldKind::Fatigue => self.text("기이한 일렁임", "Odd ripple"),
+            FieldKind::PushItems => self.text("물건 밀림", "Pushed items"),
+            FieldKind::ShockVent => self.text("전격 분출구", "Shock vent"),
+            FieldKind::AcidVent => self.text("산성 분출구", "Acid vent"),
+            FieldKind::Plasma => self.text("플라스마", "Plasma"),
+            FieldKind::Laser => self.text("레이저 빛", "Laser glimmer"),
+            FieldKind::Spotlight => self.text("조명", "Spotlight"),
+            FieldKind::Dazzling => self.text("눈부신 빛", "Dazzling light"),
+            FieldKind::BloodVeggy => self.text("식물 즙", "Plant sap"),
+            FieldKind::BloodInsect => self.text("벌레 피", "Bug blood"),
+            FieldKind::BloodInvertebrate => self.text("혈림프", "Hemolymph"),
+            FieldKind::GibsInsect => self.text("키틴 조각", "Chitin shards"),
+            FieldKind::GibsInvertebrate => self.text("끈적한 살점", "Gooey scraps"),
+            FieldKind::Cigsmoke => self.text("담배 연기", "Tobacco smoke"),
+            FieldKind::Weedsmoke => self.text("대마 연기", "Pot smoke"),
+            FieldKind::Bluntsmoke => self.text("시가 대마 연기", "Blunt smoke"),
+            FieldKind::Cracksmoke => self.text("크랙 연기", "Crack smoke"),
+            FieldKind::Methsmoke => self.text("필로폰 연기", "Meth smoke"),
+            FieldKind::TindalosGas => self.text("소용돌이 안개", "Swirling fog"),
+            FieldKind::Bees => self.text("벌 떼", "Bees"),
+            FieldKind::Incendiary => self.text("소이 연기", "Incendiary smoke"),
+            FieldKind::RelaxGas => self.text("이완 가스", "Relaxing gas"),
+            FieldKind::SwampGas => self.text("늪 가스", "Swamp gas"),
+            FieldKind::ColdAir1 => self.text("냉기 1단계", "Cold air 1"),
+            FieldKind::ColdAir3 => self.text("냉기 3단계", "Cold air 3"),
+            FieldKind::ColdAir4 => self.text("냉기 4단계", "Cold air 4"),
+            FieldKind::HotAir1 => self.text("열기 1단계", "Hot air 1"),
+            FieldKind::HotAir2 => self.text("열기 2단계", "Hot air 2"),
+            FieldKind::HotAir3 => self.text("열기 3단계", "Hot air 3"),
+            FieldKind::HotAir4 => self.text("열기 4단계", "Hot air 4"),
+            FieldKind::HotAirSauna => self.text("사우나 열기", "Sauna air"),
+            FieldKind::MigoAtmosphere => self.text("악취 나는 공기", "Foul air"),
+            FieldKind::InsecticidalGas => self.text("살충 가스", "Insecticidal gas"),
+            FieldKind::SmokeVent => self.text("연기 분출구", "Smoke vent"),
+            FieldKind::FogKraken => self.text("수상한 안개", "Mysterious haze"),
+            FieldKind::SaltWater => self.text("소금물 웅덩이", "Salt water"),
+            FieldKind::Tea => self.text("쏟은 차", "Spilled tea"),
+            FieldKind::Soda => self.text("쏟은 탄산음료", "Spilled soda"),
+            FieldKind::Syrup => self.text("쏟은 시럽", "Spilled syrup"),
+            FieldKind::Glue => self.text("쏟은 접착제", "Spilled glue"),
+            FieldKind::Mutagen => self.text("쏟은 돌연변이원", "Spilled mutagen"),
+            FieldKind::Alcohol => self.text("약한 술 웅덩이", "Weak alcohol"),
+            FieldKind::AlcoholStrong => self.text("독한 술 웅덩이", "Strong alcohol"),
+            FieldKind::PlutoniumSlurry => self.text("핵폐기물 웅덩이", "Nuclear waste"),
+            FieldKind::Juice => self.text("쏟은 주스", "Spilled juice"),
+            FieldKind::Oil => self.text("기름 웅덩이", "Oil"),
+            FieldKind::CookingOil => self.text("식용유 웅덩이", "Cooking oil"),
+            FieldKind::IndustrialLubricant => self.text("공업용 윤활유", "Lubricant"),
+            FieldKind::Chemical => self.text("화학 약품 웅덩이", "Chemicals"),
+            FieldKind::Condiment => self.text("쏟은 양념", "Spilled condiment"),
+            FieldKind::Sewage => self.text("하수 웅덩이", "Sewage"),
+            FieldKind::SoapyWater => self.text("비눗물 웅덩이", "Soapy water"),
+            FieldKind::Fuel => self.text("연료 웅덩이", "Fuel"),
+            FieldKind::StickyFuel => self.text("끈끈한 연료", "Sticky fuel"),
+            FieldKind::GasRemover => self.text("이온화장", "Ionizing field"),
         }
     }
 }
@@ -83,6 +154,63 @@ fn symbol(kind: FieldKind) -> (u8, char) {
         FieldKind::Water => (WATER, '~'),
         FieldKind::ColdAir => (WATER, '&'),
         FieldKind::Fog => (PALE, '~'),
+        FieldKind::PhysicalStatic | FieldKind::Dazzling => (AMBER, '#'),
+        FieldKind::Blood => (RUST, '%'),
+        FieldKind::GibsFlesh | FieldKind::Condiment => (RUST, '~'),
+        FieldKind::GibsVeggy | FieldKind::GibsInsect | FieldKind::Mutagen | FieldKind::Sewage => {
+            (MINT, '~')
+        }
+        FieldKind::Slime | FieldKind::GasVent | FieldKind::BloodVeggy | FieldKind::BloodInsect => {
+            (MINT, '%')
+        }
+        FieldKind::AcidWater => (MINT, '5'),
+        FieldKind::Sap => (AMBER, '5'),
+        FieldKind::Sludge => (DIM, '5'),
+        FieldKind::Foamcrete
+        | FieldKind::GibsInvertebrate
+        | FieldKind::FogKraken
+        | FieldKind::Soda
+        | FieldKind::Glue
+        | FieldKind::Alcohol
+        | FieldKind::Chemical => (PALE, '~'),
+        FieldKind::TearGas | FieldKind::Bees => (AMBER, '8'),
+        FieldKind::TindalosRift | FieldKind::Fatigue => (DANGER, '*'),
+        FieldKind::FireVent => (DANGER, '%'),
+        FieldKind::Shadow => (DIM, '%'),
+        FieldKind::FlameBurst => (DANGER, '5'),
+        FieldKind::PollenTriffid | FieldKind::RelaxGas | FieldKind::SwampGas => (MINT, '8'),
+        FieldKind::PushItems => (DIM, '&'),
+        FieldKind::ShockVent
+        | FieldKind::Spotlight
+        | FieldKind::HotAir1
+        | FieldKind::HotAir2
+        | FieldKind::HotAir3
+        | FieldKind::HotAir4
+        | FieldKind::HotAirSauna => (AMBER, '&'),
+        FieldKind::AcidVent => (MINT, '&'),
+        FieldKind::Plasma => (DANGER, '9'),
+        FieldKind::Laser => (WATER, '9'),
+        FieldKind::BloodInvertebrate | FieldKind::SmokeVent => (PALE, '%'),
+        FieldKind::Cigsmoke
+        | FieldKind::Weedsmoke
+        | FieldKind::Bluntsmoke
+        | FieldKind::Cracksmoke
+        | FieldKind::Methsmoke => (PALE, '≋'),
+        FieldKind::TindalosGas => (WATER, '≋'),
+        FieldKind::Incendiary => (DANGER, '8'),
+        FieldKind::ColdAir1 | FieldKind::ColdAir3 | FieldKind::ColdAir4 => (WATER, '&'),
+        FieldKind::MigoAtmosphere | FieldKind::InsecticidalGas => (PALE, '8'),
+        FieldKind::SaltWater | FieldKind::SoapyWater => (WATER, '~'),
+        FieldKind::Tea
+        | FieldKind::Syrup
+        | FieldKind::AlcoholStrong
+        | FieldKind::Juice
+        | FieldKind::CookingOil
+        | FieldKind::Fuel
+        | FieldKind::StickyFuel => (AMBER, '~'),
+        FieldKind::PlutoniumSlurry => (DANGER, '~'),
+        FieldKind::Oil | FieldKind::IndustrialLubricant => (DIM, '~'),
+        FieldKind::GasRemover => (WATER, '#'),
     }
 }
 
@@ -99,30 +227,85 @@ pub(crate) struct Look {
 
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) fn field_look(kind: FieldKind) -> Look {
-    let (id, glyph, tone) = match kind {
-        FieldKind::Fire => ("fd_fire", '▲', Tone::Danger),
-        FieldKind::Smoke => ("fd_smoke", '≋', Tone::Plain),
-        FieldKind::ToxicGas => ("fd_toxic_gas", '☠', Tone::Good),
-        FieldKind::NuclearGas => ("fd_nuke_gas", '☢', Tone::Warn),
-        FieldKind::Web => ("fd_web", '}', Tone::Plain),
-        FieldKind::FungalHaze => ("fd_fungal_haze", '≋', Tone::Good),
-        FieldKind::FungicidalGas => ("fd_fungicidal_gas", '8', Tone::Plain),
-        FieldKind::Acid => ("fd_acid", '5', Tone::Good),
-        FieldKind::Electricity => ("fd_electricity", '9', Tone::Warn),
-        FieldKind::Water => ("fd_water", '~', Tone::Good),
-        FieldKind::Bile => ("fd_bile", '%', Tone::Warn),
-        FieldKind::Milk => ("fd_milk", '~', Tone::Plain),
-        FieldKind::ColdAir => ("fd_cold_air2", '&', Tone::Good),
-        FieldKind::Fog => ("fd_fog", '~', Tone::Plain),
+    let (color, glyph) = symbol(kind);
+    let tone = match color {
+        DANGER => Tone::Danger,
+        AMBER => Tone::Warn,
+        MINT | WATER => Tone::Good,
+        RUST | DIM => Tone::Muted,
+        _ => Tone::Plain,
     };
-    // BN's field definition uses tear gas as the fallback for older tilesets.
-    let fallback = (kind == FieldKind::FungicidalGas).then_some("fd_tear_gas");
+    // The first picture that BN's `looks_like` finds in the usual tilesets.
+    let fallback = match kind {
+        FieldKind::FungicidalGas => Some("fd_tear_gas"),
+        FieldKind::PhysicalStatic => Some("fd_dazzling"),
+        FieldKind::GibsFlesh
+        | FieldKind::BloodVeggy
+        | FieldKind::BloodInsect
+        | FieldKind::BloodInvertebrate
+        | FieldKind::Oil
+        | FieldKind::IndustrialLubricant
+        | FieldKind::Fuel
+        | FieldKind::StickyFuel => Some("fd_blood"),
+        FieldKind::GibsVeggy | FieldKind::Slime | FieldKind::Sap => Some("fd_blood_veggy"),
+        FieldKind::AcidWater
+        | FieldKind::AcidVent
+        | FieldKind::SaltWater
+        | FieldKind::Tea
+        | FieldKind::Soda
+        | FieldKind::Syrup
+        | FieldKind::Glue
+        | FieldKind::Mutagen
+        | FieldKind::Alcohol
+        | FieldKind::AlcoholStrong
+        | FieldKind::PlutoniumSlurry
+        | FieldKind::Juice
+        | FieldKind::CookingOil
+        | FieldKind::Chemical
+        | FieldKind::Sewage
+        | FieldKind::SoapyWater => Some("fd_acid"),
+        FieldKind::Sludge => Some("fd_sap"),
+        FieldKind::Foamcrete => Some("t_wall_resin"),
+        FieldKind::TearGas
+        | FieldKind::TindalosRift
+        | FieldKind::Fatigue
+        | FieldKind::Cigsmoke
+        | FieldKind::Methsmoke
+        | FieldKind::TindalosGas
+        | FieldKind::SmokeVent => Some("fd_smoke"),
+        FieldKind::GasVent => Some("fd_toxic_gas"),
+        FieldKind::FireVent | FieldKind::FlameBurst | FieldKind::Plasma => Some("fd_fire"),
+        FieldKind::PollenTriffid | FieldKind::SwampGas => Some("fd_nuke_gas"),
+        FieldKind::ShockVent => Some("fd_electricity"),
+        FieldKind::Laser => Some("fd_plasma"),
+        FieldKind::Spotlight | FieldKind::Dazzling | FieldKind::Incendiary => Some("fd_laser"),
+        FieldKind::GibsInsect => Some("fd_blood_insect"),
+        FieldKind::GibsInvertebrate => Some("fd_blood_invertebrate"),
+        FieldKind::Weedsmoke | FieldKind::Bluntsmoke | FieldKind::Cracksmoke => Some("fd_cigsmoke"),
+        FieldKind::RelaxGas | FieldKind::InsecticidalGas => Some("fd_tear_gas"),
+        FieldKind::FogKraken => Some("fd_fog"),
+        FieldKind::Condiment => Some("fd_bile"),
+        _ => None,
+    };
     Look {
-        id,
+        id: kind.id(),
         fallback,
         glyph,
         tone,
     }
+}
+
+/// A stain leaves everything else on its tile visible, as in BN.
+fn bare_floor(world: &World, p: Point) -> bool {
+    world
+        .map()
+        .at(p)
+        .is_some_and(|cell| cell.terrain.symbol == '.' && cell.furniture.is_none())
+        && world.items_at(p).is_empty()
+        && world.known_trap(p).is_none()
+        && world.npc_at(p).is_none()
+        && world.vehicle_at(p).is_none()
+        && world.corpses().all(|body| body.position != p)
 }
 
 impl View {
@@ -130,18 +313,50 @@ impl View {
         if !visible || p == world.player() {
             return None;
         }
-        let (kind, _) = world
-            .fields_at(p)
-            .max_by_key(|(k, n)| (*k == FieldKind::Fire, *n, *k))?;
+        let (kind, _) = world.shown_field(p)?;
+        if !world.harmful_field(p) && !bare_floor(world, p) {
+            return None;
+        }
         let (color, mark) = symbol(kind);
         Some(self.paint(color, mark))
+    }
+
+    /// Tell of the thunder or lightning that came during the last action.
+    pub(super) fn storm_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let report = game.world.storm_report()?;
+        let (_, spent) = game.last?;
+        let start = game.world.elapsed_moves().saturating_sub(spent);
+        let during = |second: Option<u64>| {
+            second.is_some_and(|second| second * u64::from(MOVES_PER_TURN) > start)
+        };
+        let tr = |ko, en| self.language.text(ko, en);
+        let (color, text) = if during(report.lightning) {
+            (
+                AMBER,
+                tr(
+                    "  번개가 번쩍이며 주위를 밝힙니다!",
+                    "  A flash of lightning illuminates your surroundings!",
+                ),
+            )
+        } else if during(report.thunder) {
+            (
+                WATER,
+                tr(
+                    "  멀리서 천둥소리가 들립니다.",
+                    "  You hear a distant rumble of thunder.",
+                ),
+            )
+        } else {
+            return None;
+        };
+        Some(self.paint(color, fit_name(text, cols.into())))
     }
 
     pub(super) fn weather_hint(&self, world: &World, room: usize) -> Option<String> {
         let weather = world.weather()?;
         let info = if let Some((kind, level)) = world
-            .fields_at(world.player())
-            .max_by_key(|(k, n)| (*k == FieldKind::Fire, *n, *k))
+            .shown_field(world.player())
+            .filter(|_| world.harmful_field(world.player()))
         {
             format!(
                 "{} {} {level}",
@@ -181,7 +396,14 @@ impl View {
         };
         let fields = world
             .fields_at(world.player())
-            .map(|(kind, n)| format!("{} {n}", symbol(kind).1))
+            .map(|(kind, n)| {
+                let glyph = symbol(kind).1;
+                if kind.classic() {
+                    format!("{glyph} {n}")
+                } else {
+                    format!("{glyph} {} {n}", self.language.field_name(kind))
+                }
+            })
             .collect::<Vec<_>>()
             .join("  ");
         let mut lines = vec![
@@ -411,7 +633,10 @@ impl View {
             if corrosion > 0 {
                 contact.push(format!("{} {corrosion}s", tr("부식", "Corrosion")));
             }
-            for (kind, _) in world.fields_at(world.player()) {
+            for (kind, _) in world
+                .fields_at(world.player())
+                .filter(|(kind, _)| kind.classic())
+            {
                 let level = world.field_exposure(kind);
                 let name = self.language.field_name(kind);
                 if level == 0 {

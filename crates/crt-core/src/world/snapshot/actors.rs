@@ -357,6 +357,10 @@ impl Area {
                     }
                 }
             }
+            restored
+                .timers
+                .state
+                .validate(world, &initial.map, &restored, self.paused_at)?;
             world.validate_pet_orders(&restored)?;
             world.validate_move_balance(&restored)?;
             world.validate_gun_clocks(&restored, self.paused_at)?;

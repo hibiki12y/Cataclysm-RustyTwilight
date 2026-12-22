@@ -14,8 +14,14 @@ fn delta(from: Point, to: Point) -> (f64, f64) {
 }
 
 impl World<'_> {
-    fn spell_wall(&self, p: Point) -> bool {
-        self.vehicle_opaque(p)
+    pub(super) fn spell_wall(&self, p: Point) -> bool {
+        // An open frame lets a spell through, and a closed window stops it.
+        let vehicle = if self.exact_spells() {
+            self.vehicle_obstacle(p)
+        } else {
+            self.vehicle_opaque(p)
+        };
+        vehicle
             || self.map.at(p).map_or(true, |c| {
                 c.move_cost().is_none() && !has_flag(c, "THIN_OBSTACLE")
             })
@@ -71,9 +77,18 @@ impl World<'_> {
         &mut self,
         spell: &Spell,
         cast: SpellPreview,
+        exact: Option<&[Point]>,
     ) -> Option<(FieldKind, FieldCells)> {
         let rules = spell.rules.as_ref()?;
         let kind = rules.field_kind()?;
+        if let Some(tiles) = exact {
+            let rng = &mut self.magic.as_mut().expect("learned").rolls;
+            let cells = tiles
+                .iter()
+                .filter_map(|&p| Some((p, rules.field_roll(cast.level, rng)?)))
+                .collect();
+            return Some((kind, cells));
+        }
         let (center, extent) = match rules.shape {
             SpellShape::Blast | SpellShape::Projectile => (cast.impact, cast.radius),
             SpellShape::Cone => (self.player, cast.range.saturating_add(1)),
@@ -129,7 +144,7 @@ impl World<'_> {
     /// blast reaches unobserved tiles.
     pub fn spell_targets(&self, id: &str, target: Point) -> anyhow::Result<Vec<Point>> {
         let cast = self.preview_spell(id, target)?;
-        let spell = self.map.catalog().spell(id).expect("known spell");
+        let spell = self.spell(id).expect("known spell");
         if spell.flags.contains("RANDOM_TARGET") {
             return Ok(self.seeker_targets(spell, cast.level));
         }
@@ -142,6 +157,9 @@ impl World<'_> {
                 .then_some(target)
                 .into_iter()
                 .collect());
+        }
+        if self.exact_spells() {
+            return Ok(self.spell_reach(id, target)?.foes);
         }
         if !matches!(spell.effect, Some(crate::SpellEffect::Attack(_))) {
             return Ok(vec![]);

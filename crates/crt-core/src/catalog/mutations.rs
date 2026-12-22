@@ -7,6 +7,10 @@ mod perks;
 pub use abilities::{MutationAction, MutationCost, MutationPower};
 mod progression;
 pub use progression::{Injection, MutationCategory, MutationModifiers, StatModifier};
+mod traits;
+pub use traits::{
+    AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
+};
 
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
@@ -121,6 +125,11 @@ pub struct Mutation {
     pub(crate) food_parasite_immune: bool,
     #[serde(skip)]
     pub threshold_tier: u8,
+    #[serde(skip)]
+    pub traits: MutationTraits,
+    /// Why `traits` could not be read. Older rules do not need them.
+    #[serde(skip)]
+    trait_error: Option<String>,
 }
 
 fn yes() -> bool {
@@ -250,12 +259,17 @@ pub(super) fn resolve(
     enchantments: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, Mutation>> {
     let mut result = BTreeMap::new();
+    let mut traits = traits::resolve(&rows, enchantments);
     for (id, row) in super::optional::inherit(rows, inherit)? {
         if row.get("abstract").is_some() {
             continue;
         }
         let mut branch: Mutation = serde_json::from_value(row.clone())?;
         branch.read_extras(&row)?;
+        match traits.remove(&id).context("missing mutation traits")? {
+            Ok(read) => branch.traits = read,
+            Err(e) => branch.trait_error = Some(format!("{e:#}")),
+        }
         for (i, key) in ["persuade", "intimidate"].into_iter().enumerate() {
             if let Some(v) = row["social_modifiers"].get(key) {
                 branch.social[i] = serde_json::from_value(v.clone())?;

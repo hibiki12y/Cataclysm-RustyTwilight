@@ -5,7 +5,7 @@ Usage: jobs.py COMMAND [ARG...]     e.g. jobs.py cargo clippy --workspace, or jo
 The command gets its share as CARGO_BUILD_JOBS, CMAKE_BUILD_PARALLEL_LEVEL and CRT_JOBS.
 All lanes draw from the pool "jobs_total" in packages.json. The kernel frees the share when the command ends or is killed.
 """
-import fcntl, json, os, pathlib, sys, time
+import fcntl, json, os, pathlib, re, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 STEP = 4            # jobs in one slot
@@ -18,8 +18,18 @@ def available_gib():
     return int(text.split("MemAvailable:")[1].split()[0]) / 2**20
 
 
+def own_target():
+    """Stop when a lane is about to build into the directory of another lane, for example after sourcing its settings."""
+    lane = lambda path: re.search(r"/(lane-\d+|integration(?:-\d+)?)(?=[-/]|$)", path or "")
+    here, target = lane(os.getcwd()), lane(os.environ.get("CARGO_TARGET_DIR"))
+    if here and target and here[1] != target[1]:
+        sys.exit(f"jobs.py: this is {here[1]}, but CARGO_TARGET_DIR belongs to {target[1]}. "
+                 f"Keep scripts and logs in {here[1]}-tmp: all agents share one scratchpad directory.")
+
+
 def take():
     """Lock slots and return the number of jobs. The locks stay open for this process and its children."""
+    own_target()
     if os.environ.get("CRT_JOBS"):
         return int(os.environ["CRT_JOBS"])
     cfg = json.loads((HERE / "packages.json").read_text())["policy"]

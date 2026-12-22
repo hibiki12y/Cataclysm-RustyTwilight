@@ -256,6 +256,9 @@ impl RawVehicle {
                 }
             }
             for item in &p.items {
+                if inventory.omits_conjured(item) {
+                    continue;
+                }
                 result.cargo.push(inventory.item(item, None, 0)?);
                 result.cargo_parts.push(index);
             }

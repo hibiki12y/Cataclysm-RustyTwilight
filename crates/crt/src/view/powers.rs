@@ -7,6 +7,7 @@ use crate::{
     mission::Mission,
 };
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
+use unicode_width::UnicodeWidthStr;
 
 fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
     world
@@ -394,9 +395,9 @@ impl View {
                             let mut row = String::new();
                             for word in description.split_whitespace() {
                                 if !row.is_empty()
-                                    && unicode_width::UnicodeWidthStr::width(row.as_str())
+                                    && UnicodeWidthStr::width(row.as_str())
                                         + 1
-                                        + unicode_width::UnicodeWidthStr::width(word)
+                                        + UnicodeWidthStr::width(word)
                                         > width
                                 {
                                     details.push(std::mem::take(&mut row));
@@ -1236,8 +1237,21 @@ impl View {
                             continue;
                         }
                         class_bonus = w.is_class_bonus_spell(&spell.id);
+                        let draws = spell.effect == Some(crt_core::SpellEffect::Wonder);
                         if let Some(rules) = &spell.rules {
-                            let affected = w.spell_targets(&spell.id, p).map_or(0, |x| x.len());
+                            let reach = w.spell_reach(&spell.id, p).unwrap_or_default();
+                            // Name whoever else the spell would hurt or help.
+                            let mut others = String::new();
+                            if !reach.friends.is_empty() {
+                                others.push_str(&format!(
+                                    "  {} {}",
+                                    tr("아군", "allies"),
+                                    reach.friends.len()
+                                ));
+                            }
+                            if reach.caster && p != w.player() {
+                                others.push_str(tr("  자신", "  you"));
+                            }
                             let shape = match rules.shape {
                                 SpellShape::Line => tr("직선", "Line"),
                                 SpellShape::Cone => tr("부채꼴", "Cone"),
@@ -1255,17 +1269,21 @@ impl View {
                                 {
                                     tr("위치 교환", "Swap")
                                 }
-                                _ if spell.flags.contains("RANDOM_TARGET") => {
+                                _ if draws || spell.flags.contains("RANDOM_TARGET") => {
                                     tr("무작위", "Random")
                                 }
                                 _ => shape,
                             };
-                            details.push(format!(
-                                "{shape}  {name} ({},{})  {} {affected}",
+                            // A long name gives way to the warning behind it.
+                            let rest = format!(
+                                " ({},{})  {} {}{others}",
                                 p.x,
                                 p.y,
-                                tr("가시 적", "seen foes")
-                            ));
+                                tr("가시 적", "seen foes"),
+                                reach.foes.len()
+                            );
+                            let room = width.saturating_sub(shape.width() + 2 + rest.width());
+                            details.push(format!("{shape}  {}{rest}", fit_name(name, room)));
                         } else {
                             details.push(format!(
                                 "{} {}/{}   {name} ({},{})",
@@ -1277,11 +1295,18 @@ impl View {
                             ));
                         }
                         if let Ok(cast) = w.preview_spell(&spell.id, p) {
+                            let aim = spell.accuracy(cast.level).map_or_else(String::new, |n| {
+                                format!("  {} {n}%", tr("명중", "Hit"))
+                            });
                             details.push(format!(
-                                "{} {}  {} {}..{}  {}s",
+                                "{} {}  {} {}..{}  {}s{aim}",
                                 self.language.energy(cast.energy),
                                 cast.cost,
-                                tr("위력", "Power"),
+                                if draws {
+                                    tr("추첨", "Draws")
+                                } else {
+                                    tr("위력", "Power")
+                                },
                                 cast.power.0,
                                 cast.power.1,
                                 seconds(cast.moves.into())
@@ -1297,7 +1322,11 @@ impl View {
                                 };
                                 details.push(format!(
                                     "{} {} · {id}{target}",
-                                    tr("추가 효과", "Follow-ups"),
+                                    if draws {
+                                        tr("무작위 후보", "Random from")
+                                    } else {
+                                        tr("추가 효과", "Follow-ups")
+                                    },
                                     r.followups().len()
                                 ));
                             } else if let Some(part) = cast.blood_part {

@@ -11,7 +11,6 @@ use crt_core::{Direction, Item, Point, World};
 use super::{
     campaign,
     flames::on_fire,
-    graphical::strongest,
     marks::{Mark, Shape, Tone},
     scene::{
         Avatar, Body, Cell, Contents, Creature, Field, Id, Ids, Part, Resident, Sprite, Trap,
@@ -174,7 +173,7 @@ impl<'s, 'a> Seen<'s, 'a> {
     }
 
     fn field(&self, at: Point) -> Option<Field> {
-        let (kind, level) = strongest(self.world(), at)?;
+        let (kind, level) = self.world().shown_field(at)?;
         let look = field_look(kind);
         Some(Field {
             id: self.id(look.id),
@@ -183,7 +182,11 @@ impl<'s, 'a> Seen<'s, 'a> {
             tone: look.tone,
             level,
             links: self.links(at, |_, next| {
-                self.sees(next) && strongest(self.world(), next).is_some_and(|(k, _)| k == kind)
+                self.sees(next)
+                    && self
+                        .world()
+                        .shown_field(next)
+                        .is_some_and(|(k, _)| k == kind)
             }),
         })
     }

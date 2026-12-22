@@ -414,7 +414,7 @@ impl World<'_> {
                 && def.kind != "GUN"
                 && batch.position.map_or(true, |p| self.can_access_items(p))
                 && self.unloaded_for_work(id)
-                && self.conjuration(id).is_none(),
+                && self.conjured_seconds(id).is_none(),
             "select a damaged item or an adjustable, empty garment"
         );
         let (base, practice) = self.repair_difficulty(recipes, &def.id, known);
@@ -488,7 +488,7 @@ impl World<'_> {
             !it.equipped
                 && !def.liquid
                 && self.unloaded_for_work(id)
-                && self.conjuration(id).is_none()
+                && self.conjured_seconds(id).is_none()
                 && !["NO_DROP", "NO_UNLOAD", "NO_DISASSEMBLE"]
                     .iter()
                     .any(|&key| def.flags.contains(key)),

@@ -155,6 +155,16 @@ impl World<'_> {
         gear
     }
 
+    /// The clothes of a survivor whose body has only one temperature.
+    pub(super) fn whole_body_clothing(&self) -> super::ThermalClothing {
+        let gear = self.climate_gear();
+        super::ThermalClothing {
+            warmth: gear.warmth,
+            waterproof: gear.waterproof,
+            wind_resist: 0,
+        }
+    }
+
     /// Use the same protection for the report, the weather panel and the next breath.
     pub fn environmental_protection(&self) -> Option<EnvironmentalProtection> {
         self.fungal_infections_enabled().then(|| {

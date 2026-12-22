@@ -166,7 +166,13 @@ impl View {
                     self.paint(MINT, line(&summary))
                 },
             ),
-            self.paint(
+        ];
+        // Ten waits and both ways out have to fit the 21 rows of the
+        // smallest screen, so that menu has no column heads and shares one
+        // row between the switch to sleep and the warning.
+        let ten = session.open_waits();
+        if !ten {
+            rows.push(self.paint(
                 PALE,
                 line(if session.sleeping {
                     tr(
@@ -179,8 +185,8 @@ impl View {
                         "    Wait for       Duration       Until",
                     )
                 }),
-            ),
-        ];
+            ));
+        }
         for (key, label) in [
             ('1', tr("1분", "1 minute")),
             ('2', tr("5분", "5 minutes")),
@@ -210,11 +216,37 @@ impl View {
                 self.paint(AMBER, extra)
             ));
         }
+        for (key, label) in [
+            ('9', tr("숨 고르기", "Catch breath")),
+            ('#', tr("날씨 변화", "Weather change")),
+        ] {
+            let Some(moves) = session.wait_moves(key) else {
+                continue;
+            };
+            let time = match key {
+                '9' => format!("{} {}", tr("최대", "Up to"), duration(moves)),
+                _ => tr("시각 미정", "No set time").into(),
+            };
+            let gap = " ".repeat(15 - label.width());
+            rows.push(format!("  {}   {label}{gap}{time}", self.paint(MINT, key)));
+        }
         rows.push(if game.world.senses_enabled() {
             self.paint(WATER, line(&self.senses_summary(&game.world)))
         } else {
             rule
         });
+        let exits = line(tr(
+            "~ / Esc 취소   P 저장   R 재시작   Q 종료",
+            "~ / Esc back   P save   R restart   Q quit",
+        ));
+        if ten {
+            let sleep = tr("Z 수면으로 전환   ", "Z switch to sleep   ");
+            let sleep = game.world.needs().map_or("", |_| sleep);
+            let warning = tr("전투, 피격, 폭발 시 중단", "Attacks and blasts end a wait");
+            rows.push(self.paint(AMBER, line(&format!("{sleep}{warning}"))));
+            rows.push(exits);
+            return rows;
+        }
         if game.world.needs().is_some() {
             rows.push(self.paint(
                 AMBER,
@@ -243,10 +275,7 @@ impl View {
                     "Combat, a hit or a blast interrupts waiting.",
                 )
             }),
-            line(tr(
-                "~ / Esc 취소   P 저장   R 재시작   Q 종료",
-                "~ / Esc back   P save   R restart   Q quit",
-            )),
+            exits,
         ]);
         rows
     }

@@ -2,7 +2,10 @@
 //! sequence of drinks or book lessons. Keep that baseline distinct from
 //! subsequent CRT actions so a zero-turn save can be checked and restarted.
 use super::{BnSave, Catalog, Player, World};
-use crate::world::{bionics::Bionics, magic::experience_limit};
+use crate::{
+    world::{bionics::Bionics, magic::experience_limit, rules::Wave},
+    Spell,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,9 +75,12 @@ fn valid_id(id: &str) -> bool {
 
 /// A native level-zero spell is learned even when its XP is still zero.
 /// Both teacher and student use the same bounds and optional-pack policy.
-fn read_spells(
+/// `find` returns the definition of a spell that the reader of the book can
+/// use.
+fn read_spells<'a>(
     lessons: Vec<Lesson>,
     data: &Catalog,
+    find: impl Fn(&str) -> Option<&'a Spell>,
     warnings: &mut BTreeSet<String>,
 ) -> Result<BTreeMap<String, u32>> {
     let mut seen = BTreeSet::new();
@@ -88,7 +94,7 @@ fn read_spells(
             warnings.insert("Use --magical-nights to import supported spells and mana.".into());
             continue;
         }
-        let Some(spell) = data.spell(&lesson.id).filter(|s| s.supported()) else {
+        let Some(spell) = find(&lesson.id) else {
             warnings.insert("Unavailable or unsupported spells were omitted.".into());
             continue;
         };
@@ -116,7 +122,9 @@ pub(super) fn resident_spells(
         book.as_array().is_some_and(|v| v.len() <= 4096),
         "invalid BN resident spell book"
     );
-    read_spells(Vec::<Lesson>::deserialize(book)?, data, warnings)
+    // Instruction covers only the spells from before the first rule wave.
+    let taught = |id: &str| data.spell(id).filter(|s| s.supported());
+    read_spells(Vec::<Lesson>::deserialize(book)?, data, taught, warnings)
 }
 
 impl Progress {
@@ -127,6 +135,7 @@ impl Progress {
     pub(super) fn read(
         player: &mut Player,
         data: &Catalog,
+        wave: Wave,
         warnings: &mut BTreeSet<String>,
     ) -> Result<Self> {
         let input = std::mem::take(&mut player.progress);
@@ -256,7 +265,8 @@ impl Progress {
                 }
                 result.mana = Some(book.mana.min(limit));
             }
-            result.spells = read_spells(book.spellbook, data, warnings)?;
+            let known = |id: &str| data.playable_spell(id, |number| wave.reaches(number));
+            result.spells = read_spells(book.spellbook, data, known, warnings)?;
         }
         if !input.learned_recipes.is_empty() {
             let catalog = data.recipe_catalog()?;

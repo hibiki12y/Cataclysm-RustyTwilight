@@ -149,7 +149,8 @@ fn study_then_cast_at_the_saved_visible_target() {
     assert_eq!(failed["powers"]["magic"]["mana"], 1000);
     let cast = crt.replay(&["--load", SAVE, "--replay", "0s;.0s;.", "--save", SAVE]);
     assert_eq!(cast["powers"]["report"]["hits"], 1);
-    assert_eq!(cast["powers"]["report"]["units"], 10);
+    // A hit of a new campaign deals 90% to 110% of the spell's 10.
+    assert_eq!(cast["powers"]["report"]["units"], 9);
     assert_eq!(cast["powers"]["magic"]["known"]["magic_missile"], 1);
     assert_eq!(
         cast["powers"]["magic"]["progress"]["magic_missile"]["xp"],

@@ -3,8 +3,8 @@
 mod carrier;
 mod city;
 use super::{
-    Book, Community, EventState, Fingerprint, Goal, Monster, NativeTarget, Result, Site, SlotRange,
-    State, World, FIRST, JOB, MAX_WAVES, STRIDE,
+    Blocks, Book, Community, EventState, Fingerprint, Goal, Monster, NativeTarget, Result, Site,
+    SlotRange, State, World, JOB, MAX_WAVES, STRIDE,
 };
 use crate::world::community::{
     native::{JESSE_ONE, JESSE_TWO},
@@ -29,20 +29,21 @@ enum Group {
 pub(super) fn is_city(job: &str) -> bool {
     matches!(job, DOG | MOTHER)
 }
-// Native maps are at most 120×120. Leave the v173 horde and all migrant
-// slots intact, and allocate a disjoint range per mission definition.
-const START: usize = 1 << 20;
+// Every mission definition has its own part of the range.
+const START: usize = SlotRange::Packs.start();
 const PACK_SIZE: usize = 32;
+const _: () = assert!(JOBS.len() * MAX_WAVES * PACK_SIZE <= SlotRange::Packs.size());
 
 pub(in crate::world::community) fn is_pack(job: &str) -> bool {
     JOBS.contains(&job)
 }
 
-impl SlotRange {
+impl Blocks {
     pub(super) fn for_job(job: &str, task: &Assignment) -> Option<Self> {
         if job == JOB {
             return (task.map == "forest").then_some(Self {
-                first: FIRST,
+                range: SlotRange::Hordes,
+                first: SlotRange::Hordes.start(),
                 stride: STRIDE,
             });
         }
@@ -72,6 +73,7 @@ impl SlotRange {
             _ => false,
         };
         valid.then_some(Self {
+            range: SlotRange::Packs,
             first: START + index * MAX_WAVES * PACK_SIZE,
             stride: PACK_SIZE,
         })

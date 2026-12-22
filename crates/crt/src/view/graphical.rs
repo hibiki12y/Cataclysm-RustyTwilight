@@ -14,13 +14,7 @@ pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
     if !world.can_see(pos) {
         return None;
     }
-    strongest(world, pos)
-}
-
-pub(super) fn strongest(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    world
-        .fields_at(pos)
-        .max_by_key(|(kind, n)| (*kind == FieldKind::Fire, *n, *kind))
+    world.shown_field(pos)
 }
 
 /// Remove this name together with the last use in `graphics/mod.rs`.
@@ -88,26 +82,43 @@ impl View {
                     }
                 );
             }
-            if let Some((kind, level)) = hazard(world, pos) {
-                return format!("{} {level} / {terrain}", self.language.field_name(kind));
-            }
-            if let Some(body) = world.corpses().find(|c| c.position == pos) {
-                return format!("{}  {}", tr("시체", "Corpse"), body.monster);
-            }
-            if let Some(v) = world.vehicle_at(pos) {
-                return format!("{}  {}  #{}", tr("차량", "Vehicle"), v.prototype, v.id);
-            }
-            if let Some(trap) = world.known_trap(pos) {
+            let field = hazard(world, pos)
+                .map(|(kind, level)| format!("{} {level}", self.language.field_name(kind)));
+            let thing = if let Some(body) = world.corpses().find(|c| c.position == pos) {
+                Some(format!("{}  {}", tr("시체", "Corpse"), body.monster))
+            } else if let Some(v) = world.vehicle_at(pos) {
+                Some(format!(
+                    "{}  {}  #{}",
+                    tr("차량", "Vehicle"),
+                    v.prototype,
+                    v.id
+                ))
+            } else if let Some(trap) = world.known_trap(pos) {
                 let hint = if world.can_disarm_trap(pos) {
                     tr("  우클릭 해체 준비", "  Right-click to inspect")
                 } else {
                     ""
                 };
-                return format!("{} / {terrain}{hint}", self.language.trap_name(trap));
-            }
-            if let Some(&(item, n)) = world.items_at(pos).first() {
-                return format!("{terrain} / {} ×{n}", self.item(mission, item).1);
-            }
+                Some(format!(
+                    "{} / {terrain}{hint}",
+                    self.language.trap_name(trap)
+                ))
+            } else {
+                world
+                    .items_at(pos)
+                    .first()
+                    .map(|&(item, n)| format!("{terrain} / {} ×{n}", self.item(mission, item).1))
+            };
+            // A danger comes before everything else. A stain comes last, so
+            // a line that is too long loses the stain and not the thing.
+            return match (thing, field) {
+                (Some(thing), None) => thing,
+                (Some(thing), Some(stain)) if !world.harmful_field(pos) => {
+                    format!("{thing} / {stain}")
+                }
+                (_, Some(field)) => format!("{field} / {terrain}"),
+                (None, None) => terrain.to_owned(),
+            };
         }
         terrain.to_owned()
     }

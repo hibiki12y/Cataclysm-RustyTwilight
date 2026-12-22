@@ -1,8 +1,43 @@
 //! Check catalog identities and all active and parked occupancy before
 //! replacing the recipient world. Never spawn a second copy on restore.
-use super::{Duty, QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
+use super::features::{Case, Feature};
+use super::{QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
 use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
+
+/// Only imported residents walk on webs, and the dead are never caught.
+pub(super) const WEBS: Feature = Feature {
+    name: "webs",
+    check: Some(|case| {
+        let (npc, enabled) = (case.npc, case.saved.web_rolls.is_some());
+        ensure!(
+            npc.webbed <= 3
+                && (npc.webbed == 0 || (npc.alive() && enabled))
+                && npc.web_walker == case.start.is_some_and(|n| n.web_walker)
+                && (!npc.web_walker || enabled),
+            "invalid resident webs"
+        );
+        Ok(())
+    }),
+    ..Feature::NONE
+};
+
+#[cfg(feature = "lua")]
+pub(super) const PROGRESS: Feature = Feature {
+    name: "progress",
+    check: Some(|case| {
+        ensure!(
+            case.npc.rpg.is_none()
+                || case
+                    .world
+                    .lua_rpg()
+                    .is_some_and(|r| r.shared_kills.is_some()),
+            "unexpected RPG character"
+        );
+        Ok(())
+    }),
+    ..Feature::NONE
+};
 
 impl World<'_> {
     pub(in crate::world) fn restore_community(
@@ -28,7 +63,6 @@ impl World<'_> {
         self.validate_convoy(saved)?;
         self.validate_factory(saved)?;
         ensure!(!self.needs_cabin_stock(saved), "missing cabin supplies");
-        let expected_gear = |n: &super::Npc| saved.expected_gear(n, &community.medicine);
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.
         ensure!(
@@ -36,14 +70,8 @@ impl World<'_> {
                 saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
                     n.template == saved.template
                         && n.strength == saved.strength
-                        && saved.web_walker == n.web_walker
                         && saved.native_contact == n.native_contact
                         && saved.debt <= n.debt
-                        && if saved.alive() {
-                            saved.gear == expected_gear(n)
-                        } else {
-                            saved.gear.is_none()
-                        }
                 })
             }),
             "missing or replaced starting resident"
@@ -83,32 +111,39 @@ impl World<'_> {
             let [low, high] = data.classes()[&template.class]
                 .strength
                 .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
+            let start = community.state.npcs.get(i);
+            let case = Case {
+                world: self,
+                saved,
+                npc: n,
+                start,
+            };
             ensure!(
                 n.id as usize == i + 1
                     && template.name == n.name
                     && n.faction == saved.expected_faction(n.id, initial)
                     && n.hostile
-                        == (template.hostile
-                            || saved
-                                .faction_rule(data, &n.faction)
-                                .context("unknown saved NPC faction")?
-                                .hostile
-                            || saved.claim_hostility(n.id)
-                            || n.field_role
-                                .as_deref()
-                                .and_then(|m| saved.claimed_target(n.id, m))
-                                == Some(true)
-                            || saved.challenged(n.id))
+                        == case.hostile(
+                            template.hostile
+                                || saved
+                                    .faction_rule(data, &n.faction)
+                                    .context("unknown saved NPC faction")?
+                                    .hostile
+                                || saved.claim_hostility(n.id)
+                                || n.field_role
+                                    .as_deref()
+                                    .and_then(|m| saved.claimed_target(n.id, m))
+                                    == Some(true)
+                                || saved.challenged(n.id)
+                        )
+                    && n.gear
+                        == case
+                            .gear(start.and_then(|n| saved.expected_gear(n, &community.medicine)))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
-                    && n.webbed <= 3
-                    && (n.webbed == 0 || (n.alive() && saved.web_rolls.is_some()))
-                    && (!n.web_walker
-                        || (saved.web_rolls.is_some() && i < community.state.npcs.len()))
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
-                    && (i < community.state.npcs.len()
-                        || (n.debt == 0 && n.gear.is_none() && n.native_contact.is_none())),
+                    && (start.is_some() || (n.debt == 0 && n.native_contact.is_none())),
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {
@@ -117,12 +152,7 @@ impl World<'_> {
                         Some(super::QuestEvidence::Field{progress:super::FieldProgress::Eliminate{npc,..},..}) if *npc==n.id)
                 }),"invalid assignment target");
             }
-            #[cfg(feature = "lua")]
-            ensure!(
-                n.rpg.is_none() || self.lua_rpg().is_some_and(|r| r.shared_kills.is_some()),
-                "unexpected RPG character"
-            );
-            n.needs.validate(n.hp)?;
+            case.check()?;
             kills += u64::from(n.kills);
             ensure!(
                 map.at(n.position).is_some()
@@ -142,12 +172,6 @@ impl World<'_> {
                     "NPC on occupied square"
                 );
             }
-            if matches!(n.duty, Duty::Settled | Duty::Forage) {
-                ensure!(saved.camps.contains_key(&n.zone), "missing NPC camp");
-            }
-            if n.duty == Duty::Follow && n.alive() {
-                ensure!(n.zone == self.active_zone(), "stranded follower");
-            }
             ensure!(
                 n.stock.len() <= MAX_STOCK
                     && n.stock
@@ -155,11 +179,8 @@ impl World<'_> {
                         .all(|(name, count)| *count > 0 && self.trade_base(name).is_some()),
                 "invalid shop inventory"
             );
-            if let Some(source) = community
-                .state
-                .npcs
-                .get(i)
-                .filter(|old| old.quest.as_ref().is_some_and(|q| q.native_uid.is_some()))
+            if let Some(source) =
+                start.filter(|old| old.quest.as_ref().is_some_and(|q| q.native_uid.is_some()))
             {
                 self.validate_native_jobs(source, n, &mut recipes, saved)?;
                 continue;

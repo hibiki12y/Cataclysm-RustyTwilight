@@ -322,6 +322,77 @@ fn a_known_trap_disappears_out_of_sight() {
     assert!(!foggy.ids.iter().any(|id| id == "tr_nailboard"));
 }
 
+/// The window describes one square in a single line. A stain must not replace
+/// the thing that lies in it, but gas that hurts must come first. Compare the
+/// line for an item, a trap, a vehicle and a corpse without a field, with
+/// blood and with tear gas.
+#[cfg(feature = "graphics")]
+#[test]
+fn a_stain_hides_nothing_from_the_inspection_line() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let north = Point { x, y: y - 1 };
+    game.mission
+        .world
+        .spawn_monster(north, "mon_zombie")
+        .unwrap();
+    for _ in 0..60 {
+        if game.mission.world.corpses().count() == 0 {
+            game.key('w').unwrap();
+        }
+    }
+    let world = &mut game.mission.world;
+    let body = world.corpses().next().unwrap().position;
+    let here = world.player();
+    let trap = Point { x: x + 1, y };
+    assert!(world.can_disarm_trap(trap));
+    let item = Point { x, y: y + 1 };
+    world.place_item_by_id(item, "rock", 1).unwrap();
+    let car = Point { x: x + 4, y };
+    world
+        .spawn_vehicle("bicycle", car, Direction::East, 0)
+        .unwrap();
+    let empty = Point { x: x + 1, y: y + 1 };
+    for (at, words) in [
+        (body, ["시체", "Corpse"]),
+        (car, ["차량", "Vehicle"]),
+        (trap, ["우클릭 해체 준비", "Right-click to inspect"]),
+        (item, ["×1", "×1"]),
+        (empty, ["", ""]),
+    ] {
+        assert_ne!(at, here);
+        let lines = |game: &Session| {
+            [Language::Ko, Language::En].map(|language| {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                view.inspect(&game.mission, at)
+            })
+        };
+        let clear = lines(&game);
+        for (line, word) in clear.iter().zip(words) {
+            assert!(line.contains(word), "{line}");
+        }
+        game.mission.world.place_field(at, "fd_blood", 1).unwrap();
+        let [ko, en] = lines(&game);
+        if at == empty {
+            assert_eq!(ko, format!("핏자국 1 / {}", clear[0]));
+            assert_eq!(en, format!("Blood 1 / {}", clear[1]));
+        } else {
+            assert_eq!(ko, format!("{} / 핏자국 1", clear[0]));
+            assert_eq!(en, format!("{} / Blood 1", clear[1]));
+        }
+        game.mission
+            .world
+            .place_field(at, "fd_tear_gas", 1)
+            .unwrap();
+        let [ko, en] = lines(&game);
+        assert!(ko.starts_with("최루 가스 1 / "), "{ko}");
+        assert!(en.starts_with("Tear gas 1 / "), "{en}");
+    }
+}
+
 /// The planner may lead across squares that nobody has seen. Compare its
 /// whole path with the marks before and after smoke hides the rest of it.
 #[test]
@@ -591,6 +662,27 @@ fn the_panel_numbers_follow_the_survivor() {
     assert_eq!((Some(cursor.at), cursor.shape), (aimed.focus, Shape::Frame));
 }
 
+/// The kinds of rule wave 1 take the same way to the screen as the older
+/// ones: a stain, a gas and a vent are in the data only while in sight.
+#[test]
+fn new_field_kinds_are_absent_while_out_of_sight() {
+    for id in ["fd_blood", "fd_tear_gas", "fd_fire_vent", "fd_foamcrete"] {
+        vanishes(
+            id,
+            3,
+            |scene, at| contents(scene, at, |c| c.field.as_ref().map(|_| ())).is_some(),
+            |game, at| game.mission.world.place_field(at, id, 1).unwrap(),
+        );
+    }
+    // BN does not draw a shock vent, so the data must not betray one either.
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = Point { x: x + 3, y };
+    let world = &mut game.mission.world;
+    world.place_field(at, "fd_shock_vent", 1).unwrap();
+    assert!(honest(&game).ids.iter().all(|id| id != "fd_shock_vent"));
+}
+
 /// Pictures of fields are data now. Each kind needs an id of its own that
 /// BN defines, and a letter for a tileset without the picture.
 #[test]
@@ -612,11 +704,31 @@ fn every_field_has_its_own_look() {
         ColdAir,
         Fog,
     ];
+    assert_eq!(
+        kinds.len(),
+        FieldKind::ALL.iter().filter(|k| k.classic()).count()
+    );
+    let kinds = FieldKind::ALL;
     let mut ids: Vec<_> = kinds.iter().map(|&kind| field_look(kind).id).collect();
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), kinds.len());
     assert!(ids.iter().all(|id| id.starts_with("fd_")));
+    // Names are unique in each language, and a letter fills one column.
+    for lang in [Language::Ko, Language::En] {
+        let mut names: Vec<_> = kinds.iter().map(|&k| lang.field_name(k)).collect();
+        assert!(names.iter().all(|name| name.width() <= 18), "{names:?}");
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), kinds.len());
+    }
+    for &kind in kinds {
+        assert_eq!(field_look(kind).glyph.width(), Some(1), "{}", kind.id());
+        let korean = Language::Ko.field_name(kind);
+        assert!(!korean.is_ascii(), "{korean}");
+    }
+    // Every kind without a picture in the default tileset names another one.
+    assert_eq!(field_look(StickyFuel).fallback, Some("fd_blood"));
     assert_eq!(field_look(Fire).tone, Tone::Danger);
     assert_eq!(field_look(FungicidalGas).fallback, Some("fd_tear_gas"));
 }
@@ -668,7 +780,8 @@ fn letter(game: &Session, cols: u16, at: Point) -> char {
 /// A list marks squares with a dot or a tint while the player chooses one. A
 /// trap, a fire and a live grenade below such a mark must keep their signs on
 /// the text map. Smoke then hides the grenade: its square has to look like
-/// any other marked one, or the missing mark would betray it.
+/// any other marked one, or the missing mark would betray it. A blood stain is
+/// no danger, so the mark covers it.
 #[test]
 fn a_danger_stays_visible_under_a_mark() {
     let mut game = floor();
@@ -684,6 +797,9 @@ fn a_danger_stays_visible_under_a_mark() {
     let world = &mut game.mission.world;
     world.add_field(fire, FieldKind::Fire, 3).unwrap();
     assert!(world.dangerous_trap(trap));
+    let stain = at(1, 1);
+    world.add_field(stain, FieldKind::Blood, 1).unwrap();
+    assert_eq!(letter(&game, 80, stain), '%');
     let check = |game: &Session, shape: Shape, squares: &[(Point, char)]| {
         let marks = scene(game).marks;
         for &(at, sign) in squares {
@@ -710,7 +826,13 @@ fn a_danger_stays_visible_under_a_mark() {
     game.pick("test-list", 0, 'a').unwrap();
     game.key('.').unwrap();
     game.move_cursor(at(4, 1)).unwrap();
-    let signs = [(trap, '_'), (fire, '▲'), (grenade, '^'), (free, '▒')];
+    let signs = [
+        (trap, '_'),
+        (fire, '▲'),
+        (grenade, '^'),
+        (stain, '▒'),
+        (free, '▒'),
+    ];
     check(&game, Shape::Fill, &signs);
     smoke(&mut game);
     assert!(!game.mission.world.can_see(grenade));

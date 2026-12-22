@@ -139,7 +139,7 @@ impl Arrival {
                 .filter(|i| {
                     i.position == Some(p)
                         && w.folded_dimensions(i.id).is_none()
-                        && w.conjuration(i.id).is_none()
+                        && w.conjured_seconds(i.id).is_none()
                 })
                 .collect();
             for item in old {

@@ -281,7 +281,7 @@ impl Title {
         let options = crate::compat::Options::default();
         // A saved title slot can select its JSON layers. Lua campaigns
         // require a direct launch with the same explicit script approval.
-        let plan = options.plan(paths.data, Some(&saved))?;
+        let plan = options.plan(paths.data, Some(&saved), lang)?;
         if plan.is_some() {
             let root = options.directory(paths.data)?;
             for output in window
@@ -301,6 +301,7 @@ impl Title {
             paths.data,
             plan.as_ref().and_then(|p| p.root("MagicalNights")),
         )?;
+        crate::mod_notice::print(&data, &[], lang);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;
         window.campaign(paths, game, &data, &maps, true)
