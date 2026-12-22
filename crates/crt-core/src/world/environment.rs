@@ -19,6 +19,7 @@ use super::{
 use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use fields::Fields;
+pub(super) use fields::Glow;
 pub use physiology::{EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,6 +76,7 @@ impl World<'_> {
         let data = self.map.catalog();
         let mut rules = data.environment_hash(calendar, seed)?;
         if self.storms_enabled() {
+            data.check_field_types()?;
             rules = data.storm_hash(rules)?;
         }
         self.environment = Some(Environment {

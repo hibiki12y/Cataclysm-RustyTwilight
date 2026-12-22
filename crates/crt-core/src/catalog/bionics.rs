@@ -2,7 +2,7 @@
 
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +12,16 @@ pub(super) struct Implants {
     expanded: bool,
     slots: BTreeMap<String, u16>,
     definitions: BTreeMap<String, Bionic>,
+}
+
+/// Earlier releases ignored this field. An entry that BN cannot read must not
+/// stop their campaigns, so it does not protect.
+fn seals<'de, D: Deserializer<'de>>(data: D) -> Result<Vec<(String, u16)>, D::Error> {
+    let parts = Value::deserialize(data)?;
+    let entries = parts.as_array().into_iter().flatten();
+    Ok(entries
+        .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+        .collect())
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -48,7 +58,7 @@ pub struct Bionic {
     // Separate from the original implant fingerprint so old slots stay valid.
     #[serde(skip_serializing)]
     pub stat_bonus: Vec<(String, i16)>,
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing, deserialize_with = "seals")]
     pub env_protec: Vec<(String, u16)>,
     #[serde(skip_serializing)]
     pub fuel_options: BTreeSet<String>,

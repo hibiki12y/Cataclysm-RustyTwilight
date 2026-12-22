@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 #[cfg(any(test, feature = "graphics"))]
 use super::marks::Tone;
 use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
-use crate::mission::Mission;
+use crate::{controls::Session, mission::Mission};
 
 impl Language {
     fn thermal_part(self, part: crt_core::ThermalPart) -> &'static str {
@@ -321,22 +321,24 @@ impl View {
         Some(self.paint(color, mark))
     }
 
-    /// Tell of the thunder or lightning that came during the last action.
-    pub(super) fn storm_line(&self, game: &Mission, cols: u16) -> Option<String> {
-        let report = game.world.storm_report()?;
-        let (_, spent) = game.last?;
-        let start = game.world.elapsed_moves().saturating_sub(spent);
+    /// Tell of the thunder or lightning that came during the last action, as
+    /// a full line and as a short note beside another report.
+    pub(super) fn storm_news(&self, session: &Session) -> Option<[String; 2]> {
+        let world = &session.mission.world;
+        let report = world.storm_report()?;
+        let start = session.action_start();
         let during = |second: Option<u64>| {
             second.is_some_and(|second| second * u64::from(MOVES_PER_TURN) > start)
         };
         let tr = |ko, en| self.language.text(ko, en);
-        let (color, text) = if during(report.lightning) {
+        let (color, line, note) = if during(report.lightning) {
             (
                 AMBER,
                 tr(
                     "  번개가 번쩍이며 주위를 밝힙니다!",
                     "  A flash of lightning illuminates your surroundings!",
                 ),
+                tr("   번개!", "   Lightning!"),
             )
         } else if during(report.thunder) {
             (
@@ -345,11 +347,12 @@ impl View {
                     "  멀리서 천둥소리가 들립니다.",
                     "  You hear a distant rumble of thunder.",
                 ),
+                tr("   천둥!", "   Thunder!"),
             )
         } else {
             return None;
         };
-        Some(self.paint(color, fit_name(text, cols.into())))
+        Some([line, note].map(|text| self.paint(color, text)))
     }
 
     pub(super) fn weather_hint(&self, world: &World, room: usize) -> Option<String> {

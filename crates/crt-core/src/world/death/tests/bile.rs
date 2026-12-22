@@ -652,3 +652,31 @@ fn a_burst_does_not_move_a_robot_out_of_the_pulse() {
     }
     assert!(pushed > 0);
 }
+
+/// A summoned creature dies without a body, without a record and also without
+/// a burst. A load allows owed moves only for recorded deaths, so a summoned
+/// boomer may delay nobody. An ordinary one on the same square does, and the
+/// game loads after either death.
+#[test]
+fn a_summoned_boomer_delays_nobody() {
+    let near = Point { x: 10, y: 5 };
+    for summoned in [true, false] {
+        let mut start = seeded(4, 5);
+        start.spawn_monster(near, "mon_zombie").unwrap();
+        let mut w = start.clone();
+        let mut dying = 0;
+        if summoned {
+            dying = w.zombies.len();
+            let slot = crate::world::lifecycle::SlotRange::Summons.start();
+            let def = checkout().monster_definition("mon_boomer_huge").unwrap();
+            let mut boomer = Monster::from_definition(slot, Point { x: 10, y: 6 }, def);
+            let spell = json!({"friendly":true,"spell":"call","level":1,"cast_at":0,"until":6000});
+            boomer.summon = Some(serde_json::from_value(spell).unwrap());
+            w.zombies.push(boomer);
+        }
+        assert!(w.kill_monster(dying));
+        let neighbor = w.zombies.iter().find(|m| m.kind.id() == "mon_zombie");
+        assert_eq!(neighbor.unwrap().move_debt_hundredths() == 0, summoned);
+        resume(start, &w);
+    }
+}
