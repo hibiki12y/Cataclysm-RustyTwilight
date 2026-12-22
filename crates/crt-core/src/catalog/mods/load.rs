@@ -32,8 +32,6 @@ struct Filters {
     adjustments: Vec<Value>,
     weather_bases: BTreeMap<String, Value>,
     weather: Option<String>,
-    #[cfg(feature = "lua")]
-    no_practice: bool,
 }
 
 fn set(v: &Value) -> Result<BTreeSet<String>> {
@@ -45,10 +43,6 @@ fn set(v: &Value) -> Result<BTreeSet<String>> {
 impl Filters {
     fn add(&mut self, row: &Value) -> Result<()> {
         match row["type"].as_str() {
-            #[cfg(feature = "lua")]
-            Some("EXTERNAL_OPTION") if row["name"] == "SKILL_TRAINING_SPEED" => {
-                self.no_practice = row["value"].as_f64() == Some(0.);
-            }
             Some("MONSTER_BLACKLIST") => {
                 self.blacklist.extend(set(&row["monsters"])?);
                 self.categories.extend(set(&row["categories"])?);
@@ -87,7 +81,7 @@ impl Filters {
         }
         #[cfg(feature = "lua")]
         {
-            catalog.no_practice = self.no_practice;
+            catalog.no_practice = catalog.options().number("SKILL_TRAINING_SPEED") == Some(0.);
         }
         catalog.excluded_items = self.items;
         for (id, def) in &mut catalog.monsters.definitions {
@@ -257,6 +251,9 @@ impl ModPlan {
             sources.layer = layer;
             hash.record(m)?;
             sources.monsters.begin_layer();
+            sources
+                .options
+                .begin_mod((!m.core).then_some(m.id.as_str()));
             sources.items.overlay = !m.core;
             for path in files {
                 if !m.core {
@@ -276,7 +273,6 @@ impl ModPlan {
                             "MONSTER_BLACKLIST",
                             "MONSTER_WHITELIST",
                             "monster_adjustment",
-                            "EXTERNAL_OPTION",
                             "region_overlay",
                             "base_weather",
                         ],

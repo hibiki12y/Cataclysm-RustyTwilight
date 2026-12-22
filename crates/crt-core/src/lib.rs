@@ -30,6 +30,7 @@ pub use catalog::{
     TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup,
     TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
 };
+pub use catalog::{GameOption, GameOptions, OptionValue};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};

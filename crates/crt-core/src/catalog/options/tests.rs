@@ -1,0 +1,341 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::json;
+
+use super::*;
+use crate::{mods::ModIndex, Action, Catalog, MapSpec, Point, Survivor, World};
+
+/// A small data tree with one core and a few mods, removed after the test.
+struct Pack(PathBuf);
+
+impl Pack {
+    /// Each entry holds a mod id and its rows. The first one is the core.
+    fn new(mods: &[(&str, Value)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-options-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        for (i, (id, rows)) in mods.iter().enumerate() {
+            let root = dir.join(id);
+            fs::create_dir_all(&root).unwrap();
+            let mut all = vec![json!({"type":"MOD_INFO","id":id,"name":id,"core":i == 0,
+                "dependencies": if i == 0 { json!([]) } else { json!([mods[0].0]) }})];
+            if i == 0 {
+                all.push(
+                    json!({"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}),
+                );
+            }
+            all.extend(rows.as_array().unwrap().iter().cloned());
+            fs::write(root.join("modinfo.json"), json!(all).to_string()).unwrap();
+        }
+        Self(dir)
+    }
+
+    fn load(&self, ids: &[&str]) -> Result<Catalog> {
+        ModIndex::discover(&self.0)?
+            .resolve(ids)?
+            .load_for_mission()
+    }
+}
+
+impl Drop for Pack {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn row(name: &str, stype: &str, value: Value) -> Value {
+    json!({"type":"EXTERNAL_OPTION","name":name,"stype":stype,"value":value})
+}
+
+fn names(data: &Catalog, scripts: &[&str]) -> Vec<String> {
+    let scripts = scripts
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    data.options()
+        .without_effect(&scripts)
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+fn small(rows: &[Value]) -> Result<Catalog> {
+    let mut all =
+        vec![json!({"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2})];
+    all.extend(rows.iter().cloned());
+    Catalog::from_json(&json!(all).to_string())
+}
+
+/// All four types are found by name. A lookup with the wrong type finds
+/// nothing, and a row whose value contradicts its stype stops the load.
+#[test]
+fn each_type_is_found_by_name() {
+    let data = small(&[
+        row("A", "bool", json!(true)),
+        row("B", "int", json!(-7)),
+        row("C", "float", json!(1.5)),
+        row("D", "string", json!("text")),
+        row("D", "string", json!("last")),
+    ])
+    .unwrap();
+    let options = data.options();
+    assert_eq!(options.bool("A"), Some(true));
+    assert_eq!(
+        (options.int("B"), options.number("B")),
+        (Some(-7), Some(-7.0))
+    );
+    assert_eq!((options.int("C"), options.number("C")), (None, Some(1.5)));
+    assert_eq!(options.text("D"), Some("last"));
+    assert!(options.bool("B").is_none() && options.get("E").is_none());
+    for (stype, value) in [
+        ("bool", json!(1)),
+        ("int", json!(1.5)),
+        ("float", json!("1")),
+        ("string", json!(null)),
+        ("int_map", json!(1)),
+    ] {
+        let error = format!("{:#}", small(&[row("WRONG", stype, value)]).unwrap_err());
+        assert!(
+            error.contains("WRONG") && error.contains("stype"),
+            "{error}"
+        );
+    }
+}
+
+/// Load two mods in both orders. The later one must win for stamina, needs,
+/// healing, guns and magic, although the first three readers used to refuse a
+/// second row. Then save while the survivor recovers and resume with both
+/// orders: only the same order may continue.
+#[test]
+fn the_last_mod_wins_and_a_save_keeps_its_order() {
+    let rows = |n: u32| {
+        json!([
+            row("PLAYER_MAX_STAMINA", "int", json!(1000 * n)),
+            row("PLAYER_BASE_STAMINA_REGEN_RATE", "float", json!(n)),
+            row("PLAYER_THIRST_RATE", "float", json!(n)),
+            row("PLAYER_HEALING_RATE", "float", json!(n)),
+            row("DISPERSION_PER_GUN_DAMAGE", "int", json!(n)),
+            row("GUN_DISPERSION_DIVIDER", "float", json!(n)),
+            row("MANA_REGEN_FLAT", "int", json!(n)),
+        ])
+    };
+    let pack = Pack::new(&[("core", rows(9)), ("a", rows(3)), ("b", rows(5))]);
+    let ab = pack.load(&["a", "b"]).unwrap();
+    let ba = pack.load(&["b", "a"]).unwrap();
+    for (data, n) in [(&ab, 5), (&ba, 3), (&pack.load(&["core"]).unwrap(), 9)] {
+        assert_eq!(data.stamina_rules().maximum, 1000 * n);
+        assert_eq!(data.stamina_rules().regen, n);
+        assert_eq!(data.needs_rates().thirst, n as f32);
+        assert_eq!(data.healing_rate, n as f32);
+        assert_eq!(data.options().int("MANA_REGEN_FLAT"), Some(i64::from(n)));
+    }
+    assert_ne!(ab.magic_hash().unwrap(), ba.magic_hash().unwrap());
+
+    fn world(data: &Catalog) -> World<'_> {
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let mut world = World::new(map.build(data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        world
+            .set_survivor(Survivor {
+                stamina: 0,
+                ..Survivor::new(data)
+            })
+            .unwrap();
+        world
+    }
+    let stamina = |w: &World| w.survivor().unwrap().stamina;
+    let mut game = world(&ab);
+    game.apply(Action::Wait);
+    assert_eq!(stamina(&game), 5);
+    let saved = game.snapshot().unwrap();
+    let mut resumed = world(&ab);
+    resumed
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap();
+    for w in [&mut game, &mut resumed] {
+        w.apply(Action::Wait);
+        assert_eq!(stamina(w), 10);
+    }
+    let error = world(&ba)
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap_err();
+    assert!(error.to_string().contains("changed BN mod"), "{error:#}");
+}
+
+/// Two rows in one mod stay an error for the options that always refused
+/// them, and so does a mod that changes the type of an option.
+#[test]
+fn ambiguous_rows_in_one_mod_are_refused() {
+    for name in ONCE {
+        let stype = match name {
+            "GUN_DISPERSION_DIVIDER"
+            | "PLAYER_BASE_STAMINA_REGEN_RATE"
+            | "PLAYER_FATIGUE_RATE"
+            | "PLAYER_HUNGER_RATE"
+            | "PLAYER_THIRST_RATE" => "float",
+            _ => "int",
+        };
+        let valid = row(name, stype, json!(3));
+        small(std::slice::from_ref(&valid)).unwrap();
+        let pack = Pack::new(&[("core", json!([])), ("a", json!([valid, valid]))]);
+        let error = format!("{:#}", pack.load(&["a"]).unwrap_err());
+        assert!(
+            error.contains(&format!("duplicate EXTERNAL_OPTION {name}")),
+            "{error}"
+        );
+    }
+    let pack = Pack::new(&[
+        ("core", json!([row("X", "bool", json!(true))])),
+        ("a", json!([row("X", "int", json!(1))])),
+    ]);
+    let error = format!("{:#}", pack.load(&["a"]).unwrap_err());
+    assert!(error.contains("X changes its stype"), "{error}");
+}
+
+/// The notice lists a changed option once, although two mods set it. It
+/// leaves out core rows, unchanged values, options with a rule in CRT and
+/// options that BN never reads.
+#[test]
+fn only_changed_options_without_a_rule_are_reported() {
+    let pack = Pack::new(&[
+        (
+            "core",
+            json!([
+                row("NO_FAULTS", "bool", json!(false)),
+                row("MAX_HARVEST_COUNT", "int", json!(12)),
+                row("CRAZY", "bool", json!(false)),
+            ]),
+        ),
+        (
+            "a",
+            json!([
+                row("NO_FAULTS", "bool", json!(true)),
+                row("VEHICLE_LOCKS", "bool", json!(false)),
+                row("CRAZY", "bool", json!(true)),
+                row("PLAYER_HUNGER_RATE", "float", json!(2)),
+            ]),
+        ),
+        (
+            "b",
+            json!([
+                row("NO_FAULTS", "bool", json!(true)),
+                row("MAX_HARVEST_COUNT", "int", json!(12)),
+            ]),
+        ),
+        ("c", json!([row("NO_FAULTS", "bool", json!(false))])),
+    ]);
+    assert!(names(&pack.load(&["core"]).unwrap(), &[]).is_empty());
+    let data = pack.load(&["a", "b"]).unwrap();
+    assert_eq!(names(&data, &[]), ["NO_FAULTS", "VEHICLE_LOCKS"]);
+    let option = data.options().get("NO_FAULTS").unwrap();
+    assert_eq!(option.mod_id.as_deref(), Some("b"));
+    assert_eq!(option.default, Some(OptionValue::Bool(false)));
+    // The last mod restores the core value, so nothing is left to report.
+    assert_eq!(
+        names(&pack.load(&["a", "c"]).unwrap(), &[]),
+        ["VEHICLE_LOCKS"]
+    );
+}
+
+/// Training can only be switched off, and only by a mod whose scripts run.
+/// Any other speed or a data-only mod needs the notice.
+#[test]
+fn training_speed_counts_only_with_its_script() {
+    let speed = |n: f64| json!([row("SKILL_TRAINING_SPEED", "float", json!(n))]);
+    let pack = Pack::new(&[
+        ("core", json!([])),
+        ("off", speed(0.0)),
+        ("half", speed(0.5)),
+    ]);
+    let off = pack.load(&["off"]).unwrap();
+    assert_eq!(names(&off, &[]), ["SKILL_TRAINING_SPEED"]);
+    assert_eq!(names(&off, &["off"]).is_empty(), cfg!(feature = "lua"));
+    let half = pack.load(&["half"]).unwrap();
+    assert_eq!(names(&half, &["half"]), ["SKILL_TRAINING_SPEED"]);
+}
+
+/// Settings of a BN world arrive as text and join a copy of the same list.
+/// A row in the data keeps its rank, and the notice compares a setting with
+/// its default.
+#[test]
+fn world_settings_rank_below_the_data() {
+    let data = small(&[row("VEHICLE_LOCKS", "bool", json!(false))]).unwrap();
+    let mut options = data.options().clone();
+    let mut set = |name: &str, text: &str, default: OptionValue| {
+        let value = default.parse(text).unwrap();
+        options.set_world(name, value, default)
+    };
+    assert!(!set("VEHICLE_LOCKS", "true", OptionValue::Bool(true)));
+    assert!(set("ETERNAL_SEASON", "true", OptionValue::Bool(false)));
+    assert!(set("ROT_RATE", "100", OptionValue::Int(100)));
+    assert!(set("ROT_RATE", "50", OptionValue::Int(100)));
+    assert!(set("ITEM_SPAWNRATE", "1.00", OptionValue::Float(1.0)));
+    assert!(set("WORLD_END", "keep", OptionValue::Text("reset".into())));
+    assert_eq!(options.bool("VEHICLE_LOCKS"), Some(false));
+    assert_eq!(options.bool("ETERNAL_SEASON"), Some(true));
+    assert_eq!(options.int("ROT_RATE"), Some(50));
+    assert_eq!(options.text("WORLD_END"), Some("keep"));
+    let changed = options.without_effect(&[]).map(|(name, _)| name);
+    assert!(changed.eq(["ETERNAL_SEASON", "ROT_RATE", "WORLD_END"]));
+    assert!(data.options().get("ROT_RATE").is_none());
+    for (kind, text) in [
+        (OptionValue::Int(1), "many"),
+        (OptionValue::Float(1.0), "NaN"),
+    ] {
+        assert!(kind.parse(text).is_err());
+    }
+}
+
+/// The shipped data must keep the numbers that campaigns of 0.207.0 play by,
+/// with and without a mod that touches other options. Real mods must be
+/// reported by name.
+#[test]
+fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
+    let index =
+        ModIndex::discover(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods")).unwrap();
+    let load = |ids: &[&str]| {
+        index
+            .resolve_existing(ids)
+            .unwrap()
+            .load_for_mission()
+            .unwrap()
+    };
+    let core = load(&["bn"]);
+    let modded = load(&["pathfinding_stockfish", "gunchair", "novitamins"]);
+    for data in [&core, &modded] {
+        let rules = data.stamina_rules();
+        assert_eq!(
+            [
+                rules.maximum,
+                rules.regen,
+                rules.walk_burn,
+                rules.min_move_cost
+            ],
+            [10_000, 20, 15, 20]
+        );
+        let needs = data.needs_rates();
+        assert_eq!([needs.hunger, needs.thirst, needs.fatigue], [1.0; 3]);
+        assert_eq!(data.healing_rate, 0.0002);
+        assert_eq!(data.options().number("GUN_DISPERSION_DIVIDER"), Some(18.0));
+    }
+    assert_eq!(core.magic_hash().unwrap(), modded.magic_hash().unwrap());
+    assert!(names(&core, &[]).is_empty());
+    assert_eq!(
+        names(&modded, &[]),
+        [
+            "NO_VITAMINS",
+            "PATHFINDING_ALPHA_DEFAULT",
+            "PATHFINDING_DEFAULT_IS_OVERRIDE",
+            "PATHFINDING_MAX_F_COEFF_DEFAULT",
+            "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
+            "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
+            "PATHFINDING_RANGE_MULT",
+            "VEHICLE_GUN_RECOIL_FACTOR",
+            "VEHICLE_LOCKS",
+        ]
+    );
+}

@@ -1,0 +1,284 @@
+//! Every game option by name, in the order of the active mods.
+//!
+//! BN keeps EXTERNAL_OPTION rows above the settings of the world and of the
+//! player: options_manager::get_option looks at external_overrides first,
+//! and load_external_option lets the last row win. The readers in the other
+//! catalog modules see one final row per name.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::Value;
+
+#[cfg(test)]
+mod tests;
+
+/// Options that change play in CRT. Add a name together with its rule.
+/// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`].
+const APPLIED: [&str; 14] = [
+    "DISPERSION_PER_GUN_DAMAGE",
+    "GUN_DISPERSION_DIVIDER",
+    "MAGIC_STAT_SCALING_PERCENT",
+    "MANA_REGEN_FLAT",
+    "MANA_REGEN_HOURS_RATE",
+    "MANA_REGEN_IS_FLAT",
+    "MIN_MOVE_COST",
+    "PLAYER_BASE_STAMINA_BURN_RATE",
+    "PLAYER_BASE_STAMINA_REGEN_RATE",
+    "PLAYER_FATIGUE_RATE",
+    "PLAYER_HEALING_RATE",
+    "PLAYER_HUNGER_RATE",
+    "PLAYER_MAX_STAMINA",
+    "PLAYER_THIRST_RATE",
+];
+
+/// Data and mods set these, but no BN code reads them.
+const UNUSED: [&str; 3] = ["CRAZY", "DISABLE_ANIMAL_CLASH", "SKILLS_THROUGH_KILLS"];
+
+/// Two rows in one mod are a mistake here, because the file order would
+/// decide. CRT has always refused them. Other options take the last row.
+const ONCE: [&str; 9] = [
+    "DISPERSION_PER_GUN_DAMAGE",
+    "GUN_DISPERSION_DIVIDER",
+    "MIN_MOVE_COST",
+    "PLAYER_BASE_STAMINA_BURN_RATE",
+    "PLAYER_BASE_STAMINA_REGEN_RATE",
+    "PLAYER_FATIGUE_RATE",
+    "PLAYER_HUNGER_RATE",
+    "PLAYER_MAX_STAMINA",
+    "PLAYER_THIRST_RATE",
+];
+
+/// A value with the type that its `stype` declares.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OptionValue {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(String),
+}
+
+impl OptionValue {
+    fn read(record: &Value) -> Result<Self> {
+        let value = &record["value"];
+        let kind = record["stype"].as_str().context("missing stype")?;
+        match kind {
+            "bool" => value.as_bool().map(Self::Bool),
+            "int" => value
+                .as_i64()
+                .or_else(|| {
+                    value
+                        .as_f64()
+                        .filter(|n| n.fract() == 0.0 && n.abs() < 9e15)
+                        .map(|n| n as i64)
+                })
+                .map(Self::Int),
+            "float" => value.as_f64().map(Self::Float),
+            "string" => value.as_str().map(|text| Self::Text(text.to_owned())),
+            _ => bail!("unknown stype {kind}"),
+        }
+        .with_context(|| format!("the value does not match stype {kind}"))
+    }
+
+    /// Read the text form of worldoptions.json with the type of `self`, as
+    /// cOpt::setValue( std::string ) does. Unlike BN, reject a malformed number.
+    pub fn parse(&self, text: &str) -> Result<Self> {
+        Ok(match self {
+            Self::Bool(_) => Self::Bool(matches!(text, "True" | "true" | "T" | "t")),
+            Self::Int(_) => Self::Int(text.trim().parse()?),
+            Self::Float(_) => Self::Float(
+                text.trim()
+                    .parse()
+                    .ok()
+                    .filter(|n: &f64| n.is_finite())
+                    .context("expected a finite number")?,
+            ),
+            Self::Text(_) => Self::Text(text.to_owned()),
+        })
+    }
+
+    fn same_type(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// The final value of one option and where it comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameOption {
+    pub value: OptionValue,
+    /// The value without mods or world settings. None if only a mod names it.
+    pub default: Option<OptionValue>,
+    /// The mod that set the value last. None for the core data and the world.
+    pub mod_id: Option<String>,
+    /// Only a row in the data outranks a setting of the world.
+    from_data: bool,
+}
+
+impl GameOption {
+    /// CRT can only switch training off, and only while the scripts of the
+    /// mod that asks for it run.
+    fn applied(&self, name: &str, scripts: &[String]) -> bool {
+        if name == "SKILL_TRAINING_SPEED" {
+            return cfg!(feature = "lua")
+                && self.value == OptionValue::Float(0.0)
+                && self.mod_id.as_ref().is_some_and(|id| scripts.contains(id));
+        }
+        APPLIED.contains(&name)
+    }
+}
+
+/// All options of a catalog. A world can take a copy and add its own settings.
+#[derive(Clone, Debug, Default)]
+pub struct GameOptions {
+    entries: BTreeMap<String, GameOption>,
+}
+
+impl GameOptions {
+    pub fn get(&self, name: &str) -> Option<&GameOption> {
+        self.entries.get(name)
+    }
+
+    pub fn bool(&self, name: &str) -> Option<bool> {
+        match self.get(name)?.value {
+            OptionValue::Bool(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn int(&self, name: &str) -> Option<i64> {
+        match self.get(name)?.value {
+            OptionValue::Int(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// A whole number is a number too.
+    pub fn number(&self, name: &str) -> Option<f64> {
+        match self.get(name)?.value {
+            OptionValue::Float(value) => Some(value),
+            OptionValue::Int(value) => Some(value as f64),
+            _ => None,
+        }
+    }
+
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match &self.get(name)?.value {
+            OptionValue::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Add a setting of the world and say whether it counts. As in BN, a row
+    /// in the core data or in a mod outranks it.
+    pub fn set_world(&mut self, name: &str, value: OptionValue, default: OptionValue) -> bool {
+        if self.get(name).is_some_and(|option| option.from_data) {
+            return false;
+        }
+        self.entries.insert(
+            name.to_owned(),
+            GameOption {
+                value,
+                default: Some(default),
+                mod_id: None,
+                from_data: false,
+            },
+        );
+        true
+    }
+
+    /// Options that differ from their default, matter in BN and have no
+    /// effect in CRT. Each name appears once, however many mods set it.
+    /// `scripts` lists the mods whose Lua scripts run.
+    pub fn without_effect<'a>(
+        &'a self,
+        scripts: &'a [String],
+    ) -> impl Iterator<Item = (&'a str, &'a GameOption)> {
+        self.entries
+            .iter()
+            .map(|(name, option)| (name.as_str(), option))
+            .filter(|(name, option)| {
+                option.default.as_ref() != Some(&option.value)
+                    && !option.applied(name, scripts)
+                    && !UNUSED.contains(name)
+            })
+    }
+
+    pub(super) fn healing_rate(&self) -> Result<f32> {
+        let rate = match self.get("PLAYER_HEALING_RATE") {
+            Some(_) => self
+                .number("PLAYER_HEALING_RATE")
+                .context("invalid healing rate")? as f32,
+            None => 0.0002,
+        };
+        ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
+        Ok(rate)
+    }
+}
+
+/// Collects the rows while the files are read. `begin_mod` starts the next
+/// layer, and without it all rows belong to the core data.
+#[derive(Default)]
+pub(super) struct Loader {
+    options: GameOptions,
+    /// The final row of each name, with its layer and file.
+    rows: BTreeMap<String, (Value, usize, String)>,
+    layer: usize,
+    mod_id: Option<String>,
+}
+
+impl Loader {
+    pub(super) fn begin_mod(&mut self, id: Option<&str>) {
+        self.layer += 1;
+        self.mod_id = id.map(str::to_owned);
+    }
+
+    pub(super) fn add(&mut self, record: Value, file: &Path) -> Result<()> {
+        let name = record["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .context("EXTERNAL_OPTION without a name")?
+            .to_owned();
+        let value =
+            OptionValue::read(&record).with_context(|| format!("EXTERNAL_OPTION {name}"))?;
+        ensure!(
+            !ONCE.contains(&name.as_str())
+                || self.rows.get(&name).map(|row| row.1) != Some(self.layer),
+            "duplicate EXTERNAL_OPTION {name}"
+        );
+        let previous = self.options.get(&name);
+        ensure!(
+            previous.map_or(true, |old| old.value.same_type(&value)),
+            "EXTERNAL_OPTION {name} changes its stype"
+        );
+        let default = if self.mod_id.is_none() {
+            Some(value.clone())
+        } else {
+            previous.and_then(|old| old.default.clone())
+        };
+        self.options.entries.insert(
+            name.clone(),
+            GameOption {
+                value,
+                default,
+                mod_id: self.mod_id.clone(),
+                from_data: true,
+            },
+        );
+        self.rows
+            .insert(name, (record, self.layer, file.display().to_string()));
+        Ok(())
+    }
+
+    /// Hand the final row of each option to a reader that keeps its own rules.
+    pub(super) fn each(&self, mut read: impl FnMut(&Value) -> Result<()>) -> Result<()> {
+        for (record, _, file) in self.rows.values() {
+            read(record).with_context(|| file.clone())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> GameOptions {
+        self.options
+    }
+}

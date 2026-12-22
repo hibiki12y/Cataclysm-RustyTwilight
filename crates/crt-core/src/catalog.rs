@@ -15,6 +15,7 @@ pub mod mods;
 mod monsters;
 mod mutations;
 pub(crate) mod optional;
+mod options;
 mod protection;
 mod ranged;
 mod settlement;
@@ -59,6 +60,7 @@ pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
 };
+pub use options::{GameOption, GameOptions, OptionValue};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
@@ -233,6 +235,7 @@ pub struct Catalog {
     status: BTreeMap<String, ModifierRule>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
+    options: GameOptions,
     stamina: StaminaRules,
     needs: NeedsRates,
     healing_rate: f32,
@@ -435,6 +438,11 @@ impl Catalog {
     /// Only missions with individual health pools include these rules in checkpoints.
     pub fn injury_rules(&self) -> &InjuryRules {
         &self.injuries
+    }
+
+    /// Every EXTERNAL_OPTION of the core data and the active mods.
+    pub fn options(&self) -> &GameOptions {
+        &self.options
     }
 
     pub fn stamina_rules(&self) -> StaminaRules {
@@ -644,9 +652,8 @@ struct Sources {
     implants: bionics::Implants,
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
-    stamina: stamina::Options,
+    options: options::Loader,
     needs: food::Options,
-    healing_rate: Option<f32>,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
@@ -756,18 +763,7 @@ impl Sources {
                 return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
-            "EXTERNAL_OPTION" => {
-                let record: serde_json::Value = serde_json::from_str(text)?;
-                if record["name"] == "PLAYER_HEALING_RATE" {
-                    let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
-                    ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
-                    self.healing_rate = Some(rate);
-                }
-                self.stamina.add(&record)?;
-                self.magic.option(&record)?;
-                self.needs.add(&record)?;
-                return self.items.ranged.add(&record);
-            }
+            "EXTERNAL_OPTION" => return self.options.add(serde_json::from_str(text)?, file),
             "skill" | "ammo_effect" | "ammunition_type" => {
                 return self.items.ranged.add(&serde_json::from_str(text)?)
             }
@@ -878,7 +874,13 @@ impl Sources {
         Ok(())
     }
 
-    fn resolve(self) -> Result<Catalog> {
+    fn resolve(mut self) -> Result<Catalog> {
+        self.options.each(|record| {
+            self.magic.option(record)?;
+            self.needs.add(record)?;
+            self.items.ranged.add(record)
+        })?;
+        let options = self.options.finish();
         // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
@@ -930,9 +932,10 @@ impl Sources {
             damaged_soul: injuries.damaged_soul,
             items,
             hit_weights: self.hit_weights.resolve()?,
-            stamina: self.stamina.resolve(),
+            stamina: StaminaRules::read(&options)?,
             needs: self.needs.rates,
-            healing_rate: self.healing_rate.unwrap_or(0.0002),
+            healing_rate: options.healing_rate()?,
+            options,
             climate: self.climate,
             builds,
             gates: self.gates,
