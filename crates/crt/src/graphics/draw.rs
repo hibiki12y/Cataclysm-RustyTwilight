@@ -1,5 +1,6 @@
-//! Localized HUD and clickable controls. Reuse the production session view
-//! for modal content, including paging, filters and paused action details.
+//! Localized HUD and clickable controls. Everything on them comes from the
+//! snapshot and the client. The session is only passed on to the text about
+//! the square under the mouse.
 
 use std::{collections::HashMap, path::Path};
 
@@ -13,7 +14,14 @@ use sdl2::{
 };
 
 use super::{atlas::Atlas, map_rect, Client, Command, Mode, Session, Viewport, TILESETS, ZOOMS};
-use crate::view::{graphical::Panel, View};
+pub(super) use crate::view::screen::{map_mode, scrollable};
+use crate::view::{
+    graphical::{heading, Panel},
+    marks::Tone,
+    screen::{plain, Line, Pick},
+    snapshot::{Gauge, Pace},
+    View,
+};
 
 pub(super) const WIDTH: u32 = 1280;
 pub(super) const HEIGHT: u32 = 800;
@@ -27,50 +35,26 @@ pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
 pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
 pub(super) const RUST: Color = Color::RGB(250, 132, 75);
 
-pub(super) fn map_mode(game: &Session) -> bool {
-    !game.start_menu_visible()
-        && game.stair_push.is_none()
-        && matches!(
-            game.mode,
-            Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
-        )
-}
-
-pub(super) fn scrollable(game: &Session) -> bool {
-    if game.mode.item_list() {
-        return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying;
-    }
-    match game.mode {
-        Mode::Character | Mode::Homestead => true,
-        Mode::Crafting => game.mission.world.current_craft().is_none(),
-        Mode::Powers | Mode::Tactics => true,
-        Mode::Community => !game.community.field,
-        Mode::Vehicle => game.vehicle.input != crate::controls::VehicleInput::Drive,
-        _ => false,
+impl From<Tone> for Color {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Plain => WHITE,
+            Tone::Good => AQUA,
+            Tone::Warn => AMBER,
+            Tone::Danger => RED,
+            Tone::Muted => MUTED,
+        }
     }
 }
 
-// Only the contiguous numbered list containing the selected cursor can
-// receive clicks. Numeric detail lines and shortcut hints are not actions.
-fn row_delta(lines: &[&str], row: usize, items: bool) -> Option<i32> {
-    let selected = lines.iter().position(|line| line.starts_with("  > "))?;
-    for line in &lines[row.min(selected)..=row.max(selected)] {
-        let entry = line
-            .strip_prefix("  > ")
-            .or_else(|| line.strip_prefix("    "))?
-            .trim_start();
-        let number = if items {
-            entry.strip_prefix('#')?
-        } else {
-            entry
-        };
-        number
-            .split_ascii_whitespace()
-            .next()?
-            .parse::<u64>()
-            .ok()?;
+impl From<Pick> for Command {
+    fn from(pick: Pick) -> Self {
+        match pick {
+            Pick::Key { key } => Self::Key(key),
+            Pick::Open { key } => Self::Open(key),
+            Pick::Scroll { rows } => Self::Scroll(rows),
+        }
     }
-    Some(row as i32 - selected as i32)
 }
 
 pub(super) struct Display<'tex, 'ttf> {
@@ -79,6 +63,8 @@ pub(super) struct Display<'tex, 'ttf> {
     pub(super) atlas: Atlas<'tex>,
     pub(super) tileset: usize,
     pub(super) view: Option<Viewport>,
+    /// Columns and rows of the map that was drawn last.
+    pub(super) size: (u16, u16),
     pub(super) buttons: Vec<(Rect, Command)>,
     fonts: [Font<'ttf, 'static>; 4],
     cache: HashMap<(usize, String), Texture<'tex>>,
@@ -108,6 +94,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             tileset,
             buttons: Vec::new(),
             view: None,
+            size: (0, 0),
             fonts,
             cache: HashMap::new(),
             mouse: (-1, -1),
@@ -201,7 +188,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.center(inner, 0, label, if hover { AQUA } else { WHITE })
     }
 
-    fn header(&mut self, game: &Session, client: &Client, objective: &str) -> Result<()> {
+    fn header(&mut self, client: &Client, panel: &Panel, objective: &str) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.fill(Rect::new(20, 17, 38, 30), RUST)?;
         for i in 0..3 {
@@ -209,7 +196,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         self.text(74, 15, 240, 2, "RUSTY TWILIGHT", WHITE)?;
         self.text(20, 48, 918, 1, objective.trim(), AMBER)?;
-        if let Some(clock) = game.mission.clock() {
+        if let Some(clock) = panel.hud.clock {
             let day = match client.language {
                 super::Language::Ko => format!("{}일차", clock.day),
                 super::Language::En => format!("DAY {:02}", clock.day),
@@ -226,7 +213,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 AQUA,
             )?;
         }
-        if let Some(seed) = game.mission.seed() {
+        if let Some(seed) = panel.hud.seed {
             self.text(
                 666,
                 15,
@@ -258,7 +245,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         )
     }
 
-    fn gauge(&mut self, y: i32, label: &str, value: u32, max: u32, color: Color) -> Result<()> {
+    fn gauge(&mut self, y: i32, label: &str, gauge: Gauge, color: Color) -> Result<()> {
+        let Gauge { value, max } = gauge;
         self.text(978, y, 102, 1, label, WHITE)?;
         self.text(1114, y, 132, 0, &format!("{value} / {max}"), color)?;
         self.fill(Rect::new(978, y + 33, 264, 7), LINE)?;
@@ -269,11 +257,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         Ok(())
     }
 
-    fn sidebar(&mut self, game: &Session, client: &Client) -> Result<()> {
+    fn sidebar(&mut self, game: &Session, client: &Client, panel: &Panel) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
-        let mission = &game.mission;
-        let world = &mission.world;
-        let player = world.player();
+        let hud = &panel.hud;
+        let player = panel.scene.player.at;
         self.fill(Rect::new(960, 86, 300, 600), PANEL)?;
         self.fill(Rect::new(960, 86, 4, 34), RUST)?;
         self.text(978, 87, 117, 1, tr("생존자", "SURVIVOR"), AMBER)?;
@@ -288,43 +275,33 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.gauge(
             131,
             tr("생명력", "Health"),
-            world.hp().into(),
-            crt_core::PLAYER_MAX_HP.into(),
-            if world.hp() <= 25 { RED } else { AQUA },
+            hud.health,
+            if hud.health.value <= 25 { RED } else { AQUA },
         )?;
-        if let Some(survivor) = world.survivor() {
-            self.gauge(
-                181,
-                tr("지구력", "Stamina"),
-                survivor.stamina,
-                world.stamina_max(),
-                AMBER,
-            )?;
+        if let Some(stamina) = hud.stamina {
+            self.gauge(181, tr("지구력", "Stamina"), stamina, AMBER)?;
         }
-        let pace = if world.passenger_only() {
-            tr("동승 중   $B 하차", "Passenger   $B exit").into()
-        } else if let Some(v) = world.boarded_vehicle() {
-            let engine = if v.engine_on {
-                tr("시동 켬", "Engine on")
-            } else {
-                tr("시동 끔", "Engine off")
-            };
-            format!(
-                "{} {:+}   {engine}   {} kJ",
-                crate::view::graphical::heading(v.facing),
-                v.speed,
-                v.charge()
-            )
-        } else {
-            let pace = if world.is_running() {
-                tr("달리기", "Running")
-            } else {
-                tr("걷기", "Walking")
-            };
-            format!("{pace}     {}  {}", tr("속도", "Speed"), world.speed())
+        let walk = |pace, speed: u32| format!("{pace}     {}  {speed}", tr("속도", "Speed"));
+        let pace = match hud.pace {
+            Pace::Passenger {} => tr("동승 중   $B 하차", "Passenger   $B exit").into(),
+            Pace::Driving {
+                heading: facing,
+                speed,
+                engine,
+                charge,
+            } => {
+                let engine = if engine {
+                    tr("시동 켬", "Engine on")
+                } else {
+                    tr("시동 끔", "Engine off")
+                };
+                format!("{} {speed:+}   {engine}   {charge} kJ", heading(facing))
+            }
+            Pace::Running { speed } => walk(tr("달리기", "Running"), speed),
+            Pace::Walking { speed } => walk(tr("걷기", "Walking"), speed),
         };
         self.text(978, 230, 264, 0, &pace, WHITE)?;
-        if let Some(n) = world.needs() {
+        if let Some(n) = hud.needs {
             for (i, (title, value)) in [
                 (tr("허기", "Hunger"), n.hunger),
                 (tr("갈증", "Thirst"), n.thirst),
@@ -340,7 +317,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         self.fill(Rect::new(978, 326, 264, 1), LINE)?;
         let hover = self.map_tile(game, client.cursor).filter(|_| {
-            map_mode(game)
+            panel.map
                 && !client.settings
                 && client.slots.selected.is_none()
                 && !self
@@ -361,11 +338,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             language: client.language,
             color: false,
         }
-        .inspect(mission, pos);
+        .inspect(&game.mission, pos);
         self.text(978, 362, 264, 1, &info, WHITE)?;
         self.fill(Rect::new(978, 404, 264, 1), LINE)?;
         self.text(978, 412, 264, 0, tr("행동", "ACTIONS"), MUTED)?;
-        let (contextual, items) = client.language.actions(game);
+        let items = &panel.actions;
         let pages = items.len().div_ceil(10).max(1);
         let page = client.page % pages;
         if pages > 1 {
@@ -375,40 +352,40 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 &format!("F4 {} {}/{}", tr("더 보기", "More"), page + 1, pages),
             )?;
         }
-        for (i, (key, title)) in items.into_iter().skip(page * 10).take(10).enumerate() {
+        for (i, item) in items.iter().skip(page * 10).take(10).enumerate() {
             let slot = i as i32;
-            let shortcut = if contextual
-                && (game.mode != Mode::Move
-                    || game.start_menu_visible()
-                    || game.stair_push.is_some())
-            {
-                key
-            } else {
-                client.prefs.shortcut(key)
+            // Only the keys of the map can be reassigned.
+            let own =
+                matches!(item.pick, Pick::Key { .. }) && (panel.mode != Mode::Move || !panel.map);
+            let shortcut = item
+                .key
+                .map(|key| if own { key } else { client.prefs.shortcut(key) });
+            let label = match shortcut {
+                Some('\u{8}') => format!("←  {}", item.label),
+                Some(key) => format!("{}  {}", key.to_ascii_uppercase(), item.label),
+                None => item.label.clone(),
             };
-            let shortcut = if shortcut == '\u{8}' { '←' } else { shortcut };
             self.button(
                 Rect::new(976 + slot % 2 * 138, 450 + slot / 2 * 45, 130, 37),
-                if contextual {
-                    Command::Key(key)
-                } else {
-                    Command::Open(key)
-                },
-                &format!("{}  {title}", shortcut.to_ascii_uppercase()),
+                item.pick.into(),
+                &label,
             )?;
         }
         Ok(())
     }
 
-    fn modal(&mut self, game: &Session, client: &Client, lines: &[&str]) -> Result<()> {
+    fn modal(&mut self, client: &Client, panel: &Panel) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.fill(map_rect(), PANEL)?;
-        let start = if game.start_menu_visible() { 1 } else { 3 };
-        let rows = lines.get(start..).unwrap_or_default();
+        // An empty last row takes no room.
+        let rows = match panel.screen.body.as_slice() {
+            [rest @ .., last] if last.line.is_empty() => rest,
+            rows => rows,
+        };
         let step = (535 / rows.len().max(1) as i32).min(26);
-        for (i, line) in rows.iter().enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             let y = 94 + i as i32 * step;
-            let selected = line.trim_start().starts_with(['>', '▶']);
+            let selected = row.selected;
             let color = if i == 0 {
                 AMBER
             } else if selected {
@@ -419,30 +396,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 WHITE
             };
             let area = Rect::new(31, y, 902, step as u32);
-            let entry = if game.editing() {
-                None
-            } else if game.start_menu_visible()
-                || game.mode == Mode::Rest
-                || game.mode == Mode::Treat
-            {
-                line.trim_start()
-                    .trim_start_matches('>')
-                    .split_ascii_whitespace()
-                    .next()
-                    .filter(|s| s.len() == 1)
-                    .and_then(|s| s.chars().next())
-                    .filter(|ch| match game.mode {
-                        _ if game.start_menu_visible() => ch.is_ascii_digit(),
-                        Mode::Rest => game.wait_moves(*ch).is_some(),
-                        Mode::Treat => matches!(ch, '1'..='6'),
-                        _ => false,
-                    })
-                    .map(Command::Key)
-            } else if scrollable(game) {
-                row_delta(rows, i, game.mode.item_list()).map(Command::Scroll)
-            } else {
-                None
-            };
+            let entry = row.pick.map(Command::from);
             if let Some(cmd) = entry {
                 self.buttons.push((area, cmd));
             }
@@ -455,86 +409,20 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.label(
                 Rect::new(42, y, 884, step as u32),
                 1,
-                line.trim_end(),
+                plain(&row.line).trim_end(),
                 color,
                 false,
             )?;
         }
-        let mut commands = Vec::new();
-        let empty_transfer = game.empty_vehicle_transfer();
-        let confirming_claim = game.mode == Mode::Community
-            && game.community.input == crate::controls::CommunityInput::ClaimVictory;
-        if !game.editing() && !game.conversation_prompt() {
-            if confirming_claim {
-                commands.push(('m', tr("취소", "Cancel")));
-            } else if matches!(
-                game.mode,
-                Mode::Combat
-                    | Mode::Character
-                    | Mode::Community
-                    | Mode::Powers
-                    | Mode::Tactics
-                    | Mode::Vehicle
-            ) || (game.mode == Mode::Crafting && scrollable(game))
-            {
-                commands.extend([('[', tr("이전", "Prev")), (']', tr("다음", "Next"))]);
-            }
-            if scrollable(game) && !empty_transfer {
-                commands.extend([('k', tr("위", "Up")), ('j', tr("아래", "Down"))]);
-            }
-            if scrollable(game)
-                && (game.mode.item_list() || matches!(game.mode, Mode::Crafting | Mode::Homestead))
-            {
-                commands.push(('/', tr("검색", "Filter")));
-            }
-        }
-        if game.mode.item_list()
-            || !game.conversation_prompt()
-                && matches!(
-                    game.mode,
-                    Mode::Crafting
-                        | Mode::Homestead
-                        | Mode::Community
-                        | Mode::Vehicle
-                        | Mode::Powers
-                        | Mode::Tactics
-                )
-        {
-            if game.mode == Mode::Crafting && game.mission.world.current_craft().is_some() {
-                commands.push(('>', tr("계속", "Resume")));
-            } else {
-                let label = match game.mode {
-                    Mode::Carried
-                        if !game.editing()
-                            && game.menu.power.is_none()
-                            && game.menu.pour_from.is_none() =>
-                    {
-                        tr("내려놓기", "Drop")
-                    }
-                    Mode::Nearby if !game.editing() && game.menu.pour_from.is_none() => {
-                        tr("줍기", "Pick up")
-                    }
-                    Mode::Crafting if !game.editing() => tr("제작", "Craft"),
-                    Mode::Community if confirming_claim => tr("허위 보고", "Tell lie"),
-                    Mode::Vehicle if game.vehicle.input == crate::controls::VehicleInput::Drive => {
-                        tr("관성 주행", "Coast")
-                    }
-                    _ => tr("확인", "Confirm"),
-                };
-                let cannot_coast = game.mode == Mode::Vehicle
-                    && game.vehicle.input == crate::controls::VehicleInput::Drive
-                    && (game.mission.world.boarded_vehicle().is_none()
-                        || game.mission.world.passenger_only());
-                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
-                    commands.push(('.', label));
-                }
-            }
-        }
-        for (i, (key, title)) in commands.into_iter().enumerate() {
+        for (i, item) in panel.navigation.iter().enumerate() {
+            let label = match item.key {
+                Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
+                None => item.label.clone(),
+            };
             self.button(
                 Rect::new(36 + i as i32 * 125, 638, 116, 35),
-                Command::Key(key),
-                &format!("{} {title}", key.to_ascii_uppercase()),
+                item.pick.into(),
+                &label,
             )?;
         }
         self.button(
@@ -791,11 +679,18 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.mouse = client.cursor;
         self.canvas.set_draw_color(Color::RGB(14, 21, 26));
         self.canvas.clear();
-        let lines = panel.text.lines().collect::<Vec<_>>();
-        self.header(game, client, lines.get(1).copied().unwrap_or_default())?;
+        let (screen, hud) = (&panel.screen, &panel.hud);
+        // The start menu has neither line. Its first rows take their place.
+        let row = |index: usize| screen.body.get(index).map(|row| &row.line);
+        let heading = |line: Option<&Line>| line.map(|l| plain(l)).unwrap_or_default();
+        self.header(
+            client,
+            panel,
+            &heading(screen.objective.as_ref().or_else(|| row(0))),
+        )?;
         let tr = |ko, en| client.language.text(ko, en);
-        if map_mode(game) {
-            self.terrain(game, client, &panel.route)?;
+        if panel.map {
+            self.terrain(&panel.scene, client)?;
             self.button(Rect::new(35, 99, 41, 32), Command::Zoom(-1), "-")?;
             self.button(Rect::new(81, 99, 41, 32), Command::Zoom(1), "+")?;
             self.button(
@@ -813,35 +708,35 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 },
             )?;
         } else {
-            self.modal(game, client, &lines)?;
+            self.modal(client, panel)?;
         }
         self.border(map_rect(), LINE)?;
-        self.sidebar(game, client)?;
+        self.sidebar(game, client, panel)?;
         self.fill(Rect::new(20, 701, 1240, 81), PANEL)?;
         self.fill(Rect::new(20, 701, 4, 81), AQUA)?;
-        let notice = lines.get(2).copied().unwrap_or_default().trim();
-        let footer = if map_mode(game) {
+        let notice = heading(screen.notice.as_ref().or_else(|| row(1)));
+        let notice = notice.trim();
+        let footer = if panel.map {
             panel
                 .flames
                 .as_deref()
                 .or(panel.trap.as_deref())
-                .filter(|_| game.mode == Mode::Move)
+                .filter(|_| panel.mode == Mode::Move)
                 .or(panel.vehicle.as_deref())
-                .or_else(|| lines.get(4).copied())
+                .or(hud.message.as_deref())
                 .unwrap_or_default()
                 .trim()
         } else {
             ""
         };
-        let status =
-            client
-                .error
-                .as_deref()
-                .unwrap_or(if game.notice.is_some() || footer.is_empty() {
-                    notice
-                } else {
-                    footer
-                });
+        let status = client
+            .error
+            .as_deref()
+            .unwrap_or(if hud.reported || footer.is_empty() {
+                notice
+            } else {
+                footer
+            });
         self.text(
             40,
             704,
@@ -855,34 +750,34 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 "경로를 다시 클릭하거나 Enter로 출발    우클릭 또는 Esc로 중지",
                 "Click destination again or press Enter to go    Right-click or Esc to stop",
             )
-        } else if game.editing() {
+        } else if panel.editing {
             tr(
                 "입력 중    Enter 입력 끝    Backspace 한 글자 삭제    Esc 취소",
                 "Editing    Enter finish    Backspace erase    Esc cancel",
             )
-        } else if !map_mode(game) {
+        } else if !panel.map {
             tr(
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
             )
-        } else if game.mode == Mode::Move && game.mission.world.passenger_only() {
+        } else if panel.mode == Mode::Move && hud.pace == (Pace::Passenger {}) {
             tr(
                 "본인 클릭 또는 $ 차량    $B 하차    P 저장    Q 종료",
                 "Click yourself or $ for controls    $B exit    P save    Q quit",
             )
-        } else if game.mode == Mode::Move && game.mission.world.boarded_vehicle().is_some() {
+        } else if panel.mode == Mode::Move && matches!(hud.pace, Pace::Driving { .. }) {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")
-        } else if game.aim.is_some() {
+        } else if panel.scene.focus.is_some() {
             tr("클릭으로 조준   조준점 클릭 또는 Enter로 발사·투척   + 집중   Esc 취소","Click to aim    Click reticle or press Enter to fire or throw    + steady    Esc cancel")
-        } else if game.mode == Mode::Move && !game.mission.phase.finished() {
-            if game.mission.world.traps_enabled() {
+        } else if panel.mode == Mode::Move && !hud.finished {
+            if hud.traps {
                 tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품·함정 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items or traps    Wheel zoom    F4 more")
             } else {
                 tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items    Wheel zoom    F4 more")
             }
-        } else if let Some(detail) = lines.get(3).filter(|line| !line.trim().is_empty()) {
+        } else if let Some(detail) = hud.event.as_deref().filter(|line| !line.trim().is_empty()) {
             detail
-        } else if !notice.is_empty() && game.notice.is_none() {
+        } else if !notice.is_empty() && !hud.reported {
             notice
         } else {
             tr("방향키 이동    왼쪽 클릭 이동    휠 확대    O/C 문 열기·닫기    . 대기    Q 종료","Arrows to move    Click a neighbor to step    Wheel to zoom    O/C doors    . wait    Q quit")
@@ -932,31 +827,5 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         self.canvas.present();
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Both translated lists have the same cursor column. A click may only
-    /// target a row in the selected block, never a detail or quantity line.
-    #[test]
-    fn hit_testing_stops_at_the_list_boundary() {
-        let items = [
-            "  소지품",
-            "    #73   과일",
-            "  > #2   가방",
-            "    #101   물",
-            "  ────",
-            "    #6   세부",
-        ];
-        assert_eq!(row_delta(&items, 1, true), Some(-1));
-        assert_eq!(row_delta(&items, 3, true), Some(1));
-        assert_eq!(row_delta(&items, 5, true), None);
-        assert_eq!(row_delta(&items, 0, true), None);
-        let recipes = ["  >    8   axe", "       9   board", "  10 units"];
-        assert_eq!(row_delta(&recipes, 1, false), Some(1));
-        assert_eq!(row_delta(&recipes, 2, false), None);
     }
 }

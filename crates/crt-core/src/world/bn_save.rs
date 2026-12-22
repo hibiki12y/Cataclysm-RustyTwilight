@@ -33,6 +33,14 @@ const LIMIT: usize = 32 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct BnSave {
     version: u8,
+    /// The release that read the save chose these rules. Imports from
+    /// 0.206.0 and earlier have only the flags below.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) wave: Option<super::rules::Wave>,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -1092,6 +1100,7 @@ impl BnSave {
         }
         Ok(Self {
             version,
+            wave: Some(super::rules::Wave::CURRENT),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
@@ -1460,6 +1469,10 @@ impl BnSave {
             "invalid BN robot item revision"
         );
         ensure!(
+            self.wave.is_none() || self.nearby.is_none() || self.death_blasts,
+            "invalid BN wave revision"
+        );
+        ensure!(
             if self.death_blasts {
                 self.death_effects
             } else {
@@ -1669,6 +1682,7 @@ impl World<'_> {
         );
         save.validate()?;
         let mut next = self.clone();
+        next.adopt_wave(save)?;
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {
             next.native_avatar_id = save.avatar_id();

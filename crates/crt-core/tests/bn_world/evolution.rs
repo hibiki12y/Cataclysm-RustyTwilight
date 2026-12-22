@@ -140,59 +140,13 @@ fn native_evolution_rejects_mixed_versions_and_forged_dates() {
         .remove("evolution")
         .unwrap();
     assert!(normalized(&incomplete).is_err());
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("evolution")
-        .unwrap();
-    assert!(normalized(&raw).is_err());
-    raw["nearby"]["actors"]["states"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("evolution")
-        .unwrap();
-    assert!(normalized(&raw).is_err());
-    before_mounted_combat(&mut raw);
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_armor")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_bags")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_pet_leashes")
-        .unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("caged_animals")
-        .unwrap();
+    let mut mixed = raw.clone();
+    let journal = mixed["missions"].as_object_mut().unwrap();
+    journal.remove("evolution").unwrap();
+    assert!(normalized(&mixed).is_err());
+    mixed["nearby"] = incomplete["nearby"].clone();
+    assert!(normalized(&mixed).is_err());
+    rewind(&mut raw, "0.178.0");
     let old = normalized(&raw).unwrap();
     assert!(!old.includes_native_evolution());
     assert_eq!(serde_json::to_value(old).unwrap(), raw);

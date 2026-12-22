@@ -293,16 +293,7 @@ fn pet_duration_imports_only_with_the_robot_revision() {
         let source = serde_json::to_value(&s).unwrap();
         assert_eq!(source.to_string().contains("pet_duration"), seconds != 1);
         let mut old = source.clone();
-        for key in [
-            "death_blasts",
-            "death_effects",
-            "robot_pulses",
-            "monster_guns",
-            "native_robot_items",
-            "native_robot_controls",
-        ] {
-            old.as_object_mut().unwrap().remove(key).unwrap();
-        }
+        rewind(&mut old, "0.199.0");
         let old: BnSave = serde_json::from_value(old).unwrap();
         assert_eq!(old.build_nearby(data()).is_ok(), seconds == 1);
     }
@@ -661,16 +652,7 @@ fn old_revisions_reject_paid_fields_and_payments() {
             assert_eq!(source.contains(name), field == Some(name), "{name}");
         }
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        for key in [
-            "death_blasts",
-            "death_effects",
-            "robot_pulses",
-            "monster_guns",
-            "native_robot_items",
-            "native_robot_controls",
-        ] {
-            old.as_object_mut().unwrap().remove(key).unwrap();
-        }
+        rewind(&mut old, "0.199.0");
         let old: BnSave = serde_json::from_value(old).unwrap();
         assert_eq!(
             old.build_nearby(data()).is_err(),
@@ -1165,16 +1147,7 @@ fn old_revisions_reject_robot_ammo_and_deactivation() {
         let source = serde_json::to_value(&s).unwrap().to_string();
         assert_eq!(source.contains("robot_ammo"), field, "{kind}");
         let mut old: Value = serde_json::from_str(&source).unwrap();
-        for key in [
-            "death_blasts",
-            "death_effects",
-            "robot_pulses",
-            "monster_guns",
-            "native_robot_items",
-            "native_robot_controls",
-        ] {
-            old.as_object_mut().unwrap().remove(key).unwrap();
-        }
+        rewind(&mut old, "0.199.0");
         let payload = kind == "mon_grenade_hack";
         assert_eq!(source.contains("robot_payload"), payload, "{kind}");
         let old: BnSave = serde_json::from_value(old).unwrap();
@@ -1235,16 +1208,7 @@ fn robot_items_without_robot_controls_are_refused() {
         "{error:#}"
     );
     let mut old = source;
-    for key in [
-        "death_blasts",
-        "death_effects",
-        "robot_pulses",
-        "monster_guns",
-        "native_robot_items",
-        "native_robot_controls",
-    ] {
-        old.as_object_mut().unwrap().remove(key).unwrap();
-    }
+    rewind(&mut old, "0.199.0");
     let old: BnSave = serde_json::from_value(old).unwrap();
     old.build_nearby(data()).unwrap();
 }

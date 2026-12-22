@@ -115,9 +115,10 @@ def prepare_mask(press, tr):
 def drive_truck(press, tr, save, before):
     """Keep navigation free and commit only the dose and mask preparation."""
     drive = press("$", "food_truck", tr("J 냉장·냉동", "J coolers"), "0/45 W")
+    # The arrows drive, which a survivor outside the truck cannot do.
+    blocked = tr("위치·차량 상태", "Check position, vehicle state")
     for key in [UP, DOWN]:
-        if press(key) != drive:
-            raise RuntimeError(f"drive controls changed after {key!r}")
+        press(key, "food_truck", "0/45 W", blocked)
     coolers = press("j", "> 1   #3", tr("J/K 선택", "J/K select"))
     press(DOWN, "> 2   #5", "minifreezer")
     if press(UP) != coolers:

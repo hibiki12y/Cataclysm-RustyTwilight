@@ -883,4 +883,94 @@ impl Language {
         }
         (contextual, items)
     }
+
+    /// Buttons for paging, the free cursor, the filter and the confirmation
+    /// of the open screen. The map has none.
+    #[cfg(any(test, feature = "graphics"))]
+    pub(super) fn navigation(self, game: &Session) -> Vec<super::snapshot::ActionItem> {
+        use super::screen::{map_mode, scrollable, Pick};
+        use crate::controls::{CommunityInput, VehicleInput};
+        let tr = |ko, en| self.text(ko, en);
+        if map_mode(game) {
+            return Vec::new();
+        }
+        let mut commands = Vec::new();
+        let empty_transfer = game.empty_vehicle_transfer();
+        let confirming_claim =
+            game.mode == Mode::Community && game.community.input == CommunityInput::ClaimVictory;
+        if !game.editing() && !game.conversation_prompt() {
+            if confirming_claim {
+                commands.push(('m', tr("취소", "Cancel")));
+            } else if matches!(
+                game.mode,
+                Mode::Combat
+                    | Mode::Character
+                    | Mode::Community
+                    | Mode::Powers
+                    | Mode::Tactics
+                    | Mode::Vehicle
+            ) || (game.mode == Mode::Crafting && scrollable(game))
+            {
+                commands.extend([('[', tr("이전", "Prev")), (']', tr("다음", "Next"))]);
+            }
+            if scrollable(game) && !empty_transfer {
+                commands.extend([('k', tr("위", "Up")), ('j', tr("아래", "Down"))]);
+            }
+            if scrollable(game)
+                && (game.mode.item_list() || matches!(game.mode, Mode::Crafting | Mode::Homestead))
+            {
+                commands.push(('/', tr("검색", "Filter")));
+            }
+        }
+        if game.mode.item_list()
+            || !game.conversation_prompt()
+                && matches!(
+                    game.mode,
+                    Mode::Crafting
+                        | Mode::Homestead
+                        | Mode::Community
+                        | Mode::Vehicle
+                        | Mode::Powers
+                        | Mode::Tactics
+                )
+        {
+            if game.mode == Mode::Crafting && game.mission.world.current_craft().is_some() {
+                commands.push(('>', tr("계속", "Resume")));
+            } else {
+                let label = match game.mode {
+                    Mode::Carried
+                        if !game.editing()
+                            && game.menu.power.is_none()
+                            && game.menu.pour_from.is_none() =>
+                    {
+                        tr("내려놓기", "Drop")
+                    }
+                    Mode::Nearby if !game.editing() && game.menu.pour_from.is_none() => {
+                        tr("줍기", "Pick up")
+                    }
+                    Mode::Crafting if !game.editing() => tr("제작", "Craft"),
+                    Mode::Community if confirming_claim => tr("허위 보고", "Tell lie"),
+                    Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => {
+                        tr("관성 주행", "Coast")
+                    }
+                    _ => tr("확인", "Confirm"),
+                };
+                let cannot_coast = game.mode == Mode::Vehicle
+                    && game.vehicle.input == VehicleInput::Drive
+                    && (game.mission.world.boarded_vehicle().is_none()
+                        || game.mission.world.passenger_only());
+                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
+                    commands.push(('.', label));
+                }
+            }
+        }
+        commands
+            .into_iter()
+            .map(|(key, label)| super::snapshot::ActionItem {
+                key: Some(key),
+                label: String::from(label),
+                pick: Pick::Key { key },
+            })
+            .collect()
+    }
 }

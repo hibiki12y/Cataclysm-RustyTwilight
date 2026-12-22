@@ -2,7 +2,7 @@
 //! native game. Negative coordinates cross both submap and segment boundaries.
 use crt_core::{
     community::{NpcAction, QuestStatus},
-    BnSave, Catalog, Point, World,
+    BnSave, Catalog, Point, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{
@@ -28,6 +28,9 @@ fn data() -> &'static Catalog {
         })
     })
 }
+#[path = "common/older.rs"]
+mod older;
+use older::rewind;
 #[path = "bn_world/boarding.rs"]
 mod boarding;
 #[path = "bn_world/evolution.rs"]
@@ -121,91 +124,6 @@ fn map() -> Value {
             {"id":"basketsm_bike_rear","base":{"typeid":"bike_basket"},"mount_dx":0,"mount_dy":0,"items":[{"typeid":"rock","charges":1}]}
         ]}]
     }])
-}
-
-/// Reconstruct the last native save before mounted combat. A later
-/// feature flag without its required predecessor is an invalid revision.
-fn before_mounted_combat(save: &mut Value) {
-    let fields = save.as_object_mut().unwrap();
-    for key in [
-        "death_blasts",
-        "death_effects",
-        "robot_pulses",
-        "monster_guns",
-        "native_robot_items",
-        "native_robot_controls",
-        "native_companion_actions",
-        "native_companions",
-        "native_pet_push",
-        "native_mounted_combat",
-    ] {
-        assert_eq!(fields.remove(key), Some(json!(true)), "{key}");
-    }
-}
-
-/// Represent the journal and actors as they appeared before native
-/// evolution clocks. Strip both sides so mixed revisions stay invalid.
-fn before_evolution(save: &mut Value) {
-    before_mounted_combat(save);
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_armor")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_bags")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("native_pet_leashes")
-        .unwrap();
-    save.as_object_mut()
-        .unwrap()
-        .remove("caged_animals")
-        .unwrap();
-    save["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("evolution")
-        .unwrap();
-    let strip = |area: &mut Value| {
-        if let Some(actors) = area
-            .pointer_mut("/actors/states")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for actor in actors {
-                actor.as_object_mut().unwrap().remove("evolution").unwrap();
-            }
-        }
-    };
-    strip(&mut save["nearby"]);
-    for area in save["floors"].as_array_mut().unwrap() {
-        strip(area);
-    }
 }
 
 fn start(save: &BnSave) -> World<'static> {
@@ -954,20 +872,103 @@ fn native_ladder_joins_both_sides_and_respects_tile_boundaries() {
     assert!(!layered(&save).can_travel_vertical(Vertical::Up));
 }
 
+/// A new import carries one wave number, and the world built from it plays by
+/// that number. Restore the world after one turn, then edit the number in
+/// the snapshot: neither an older nor a newer rule set may be loaded.
+#[test]
+fn an_import_and_its_world_share_one_wave() {
+    let save = Files::new().load().unwrap();
+    let wave = json!(Wave::CURRENT);
+    assert_eq!(serde_json::to_value(&save).unwrap()["wave"], wave);
+    assert!(save.in_wave(0));
+    let mut w = start(&save);
+    assert_eq!(w.wave(), Some(Wave::CURRENT));
+    w.advance_time(100).unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(saved["wave"], wave);
+    let load = |world: &mut World<'static>, raw: Value| -> anyhow::Result<()> {
+        let snapshot = serde_json::from_value(raw)?;
+        world.restore_snapshot(&snapshot, |_| unreachable!())
+    };
+    let mut copy = start(&save);
+    load(&mut copy, saved.clone()).unwrap();
+    assert!(copy.in_wave(0));
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        saved
+    );
+    let mut missing = saved.clone();
+    missing.as_object_mut().unwrap().remove("wave").unwrap();
+    let mut null = saved.clone();
+    null["wave"] = Value::Null;
+    let mut newer = saved.clone();
+    newer["wave"] = json!(wave.as_u64().unwrap() + 1);
+    for raw in [missing, null, newer] {
+        let mut fresh = start(&save);
+        let before = serde_json::to_value(fresh.snapshot().unwrap()).unwrap();
+        assert!(load(&mut fresh, raw).is_err());
+        assert_eq!(
+            serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+            before
+        );
+    }
+}
+
+/// v0.206 wrote no wave. Its import loads as it was written, plays without a
+/// wave and never mixes with a new one, neither as a snapshot nor as a
+/// character that enters the world of the other release.
+#[test]
+fn an_import_of_the_last_release_before_the_waves_stays_as_it_was() {
+    let new = Files::new().load().unwrap();
+    let mut raw = serde_json::to_value(&new).unwrap();
+    rewind(&mut raw, "0.206.0");
+    let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+    assert!(!old.in_wave(0));
+    assert!(raw.get("wave").is_none());
+    assert_eq!(serde_json::to_value(&old).unwrap(), raw);
+    let (mut before, mut after) = (start(&old), start(&new));
+    before.advance_time(100).unwrap();
+    after.advance_time(100).unwrap();
+    assert!(!before.in_wave(0));
+    let (a, b) = (before.snapshot().unwrap(), after.snapshot().unwrap());
+    assert!(serde_json::to_value(&a).unwrap().get("wave").is_none());
+    start(&old)
+        .restore_snapshot(&a, |_| unreachable!())
+        .unwrap();
+    assert!(start(&old)
+        .restore_snapshot(&b, |_| unreachable!())
+        .is_err());
+    assert!(start(&new)
+        .restore_snapshot(&a, |_| unreachable!())
+        .is_err());
+
+    let mut w = new.build_nearby(data()).unwrap();
+    let error = w.import_bn_save(&old).unwrap_err();
+    assert!(error.to_string().contains("older rules"), "{error:#}");
+    assert!(w.survivor().is_none());
+
+    // No release wrote a wave without every mark that came before it.
+    let mut mixed = serde_json::to_value(&new).unwrap();
+    mixed
+        .as_object_mut()
+        .unwrap()
+        .remove("death_blasts")
+        .unwrap();
+    let mixed: BnSave = serde_json::from_value(mixed).unwrap();
+    let error = mixed.validate().unwrap_err();
+    assert!(
+        error.to_string().contains("invalid BN wave revision"),
+        "{error:#}"
+    );
+}
+
 /// Earlier normalized saves encoded only the start map. They must retain
 /// the old simulation elevation even if the BN survivor came from upstairs.
 #[test]
 fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     let files = Files::new();
     let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_provision")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_records")
-        .unwrap();
+    rewind(&mut old, "0.134.0");
     old.as_object_mut().unwrap().remove("floors").unwrap();
     old.as_object_mut().unwrap().remove("wiring").unwrap();
     old["nearby"]["origin"][2] = json!(3);
@@ -1258,47 +1259,7 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let files = Files::new();
     let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
     let mut old = normalized.clone();
-    before_mounted_combat(&mut old);
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_armor")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_bags")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("native_pet_leashes")
-        .unwrap();
-    old.as_object_mut()
-        .unwrap()
-        .remove("caged_animals")
-        .unwrap();
+    rewind(&mut old, "0.179.0");
     old.as_object_mut().unwrap().remove("actors");
     old.as_object_mut().unwrap().remove("missions");
     old.as_object_mut().unwrap().remove("wiring");

@@ -1,0 +1,476 @@
+//! The one table from physical keys to commands. Both clients use it, so a
+//! key has the same meaning in the terminal and in the SDL window.
+
+use super::{Command, Input};
+use crate::controls::{Mode, Session, VehicleInput};
+
+/// The key that leaves a prompt without closing the screen around it.
+pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
+    if game.mobility.submenu() || game.stair_push.is_some() {
+        Some('\u{1b}')
+    } else {
+        game.start_menu_visible().then_some('0')
+    }
+}
+
+/// None means that the key does nothing in this state. P, Q and R belong to
+/// save, quit and restart unless they are letters of a text.
+pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
+    let key = match key {
+        Input::Esc => return Some(Command::Back {}),
+        Input::Char(key) if game.editing() => key,
+        Input::Char('q' | 'Q') => return Some(Command::Quit {}),
+        Input::Char('p' | 'P') => return Some(Command::Save {}),
+        Input::Char('r' | 'R') => return Some(Command::Restart {}),
+        Input::Char(key) => key,
+        Input::Enter => confirms(game).then_some('.')?,
+        Input::Backspace => erases(game).then_some('\u{8}')?,
+        Input::Up | Input::Down | Input::Left | Input::Right => arrow(key, game)?,
+    };
+    Some(Command::Key { key })
+}
+
+/// Enter chooses something in a list or prompt. On the map it does nothing,
+/// because '.' there waits a turn or lets a vehicle coast.
+fn confirms(game: &Session) -> bool {
+    #[cfg(feature = "lua")]
+    if game.lua_skill_selection().is_some() {
+        return true;
+    }
+    game.mobility.submenu()
+        || game.mode.item_list()
+        || matches!(
+            game.mode,
+            Mode::Aim
+                | Mode::Crafting
+                | Mode::Homestead
+                | Mode::Tactics
+                | Mode::Vehicle
+                | Mode::Powers
+                | Mode::Community
+        )
+}
+
+fn erases(game: &Session) -> bool {
+    game.mobility.pet_name.is_some()
+        || game.mobility.stash.is_some()
+        || game.mobility.typing_minutes()
+        || game.mode.item_list()
+        || matches!(
+            game.mode,
+            Mode::Crafting | Mode::Homestead | Mode::Vehicle | Mode::Powers
+        )
+}
+
+/// Site directions are keypad inputs. WASD would select wiring, sowing or
+/// construction details instead of moving the target cursor.
+fn arrow(key: Input, game: &Session) -> Option<char> {
+    if game.editing() {
+        return None;
+    }
+    if game.mode.item_list() && key == Input::Left {
+        return game.menu.item_left_arrow();
+    }
+    let (up, left, down, right) = match game.mode {
+        Mode::Community if game.community.field && game.mission.choosing_cat_direction() => {
+            ('8', '4', '2', '6')
+        }
+        Mode::Mobility if game.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
+        Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
+        // The arrows drive, as on the map. K would switch every freezer.
+        Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => ('w', 'a', 's', 'd'),
+        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
+        _ => ('w', 'a', 's', 'd'),
+    };
+    match key {
+        Input::Up => Some(up),
+        Input::Left => Some(left),
+        Input::Down => Some(down),
+        Input::Right => Some(right),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{campaign, checkout, encode, Table};
+    #[cfg(feature = "lua")]
+    use super::super::Refused;
+    use super::super::Reply;
+    use super::*;
+    use crate::{
+        controls::{AimCursor, CompanionChoice, PowerMode},
+        mission::{CampaignRules, Start},
+    };
+    use crt_core::BnSave;
+    use serde_json::json;
+
+    type Setup = fn(&mut Session);
+
+    fn mobility(game: &mut Session) {
+        game.mode = Mode::Mobility;
+    }
+
+    fn list(game: &mut Session) {
+        game.mode = Mode::Carried;
+    }
+
+    fn companion(game: &mut Session, choice: CompanionChoice) {
+        mobility(game);
+        game.mobility.companion = Some(choice);
+    }
+
+    /// Some submenus are private to the controls. A checkpoint can name them.
+    fn saved<T: serde::de::DeserializeOwned>(menu: serde_json::Value) -> Option<T> {
+        Some(serde_json::from_value(menu).unwrap())
+    }
+
+    /// Up, left, down, right, Enter and Backspace of one state. '-' means
+    /// that the key does nothing and '<' is the Backspace of a session.
+    const TABLE: &[(&str, &str, Setup)] = &[
+        ("move", "wasd--", |g| g.mode = Mode::Move),
+        ("rest", "wasd--", |g| g.mode = Mode::Rest),
+        ("character", "wasd--", |g| g.mode = Mode::Character),
+        ("weather", "wasd--", |g| g.mode = Mode::Weather),
+        ("open", "wasd--", |g| g.mode = Mode::Open),
+        ("close", "wasd--", |g| g.mode = Mode::Close),
+        ("reach", "wasd--", |g| g.mode = Mode::Reach),
+        ("treat", "wasd--", |g| g.mode = Mode::Treat),
+        ("combat", "wasd--", |g| g.mode = Mode::Combat),
+        ("overmap", "wasd--", |g| g.mode = Mode::Overmap),
+        ("inventory", "wasd--", |g| g.mode = Mode::Inventory),
+        ("aim", "wasd.-", |g| {
+            g.mode = Mode::Aim;
+            g.aim = Some(AimCursor {
+                target: g.mission.world.player(),
+                thrown: None,
+            });
+        }),
+        ("crafting", "wasd.<", |g| g.mode = Mode::Crafting),
+        ("homestead", "8426.<", |g| g.mode = Mode::Homestead),
+        ("tactics", "k[j].-", |g| g.mode = Mode::Tactics),
+        ("powers", "k[j].<", |g| g.mode = Mode::Powers),
+        ("community", "k[j].-", |g| g.mode = Mode::Community),
+        ("field talk", "k[j].-", |g| {
+            g.mode = Mode::Community;
+            g.community.field = true;
+        }),
+        ("nearby", "w-sd.<", |g| g.mode = Mode::Nearby),
+        ("carried", "w-sd.<", list),
+        ("drop square", "wasd.<", |g| {
+            list(g);
+            g.menu.aiming = true;
+        }),
+        ("robot square", "wasd.<", |g| {
+            list(g);
+            g.menu.deploying = true;
+        }),
+        ("gun service", "wasd.<", |g| {
+            list(g);
+            g.menu.maintenance = saved(json!({"method": "mend_fault_gun_dirt_clean", "offset": 0}));
+        }),
+        ("gun parts", "w-sd.<", |g| {
+            list(g);
+            g.menu.gun_mods = true;
+        }),
+        ("pouring", "w-sd.<", |g| {
+            list(g);
+            g.menu.pour_from = Some(1);
+        }),
+        ("charging", "w-sd.<", |g| {
+            list(g);
+            g.menu.power = Some(PowerMode::Charge);
+        }),
+        ("mobility", "8426--", mobility),
+        ("play", "8426.-", |g| {
+            mobility(g);
+            g.mobility.play = true;
+        }),
+        ("train", "8426.-", |g| {
+            mobility(g);
+            g.mobility.train = true;
+        }),
+        ("pet bag", "8426.-", |g| {
+            mobility(g);
+            g.mobility.bag = saved(json!({"action": null, "inspect": null}));
+        }),
+        ("pet armor", "8426.-", |g| {
+            mobility(g);
+            g.mobility.armor = saved(json!({ "action": null }));
+        }),
+        ("pet food", "8426.-", |g| {
+            mobility(g);
+            g.mobility.feed = saved(json!({"food": null, "confirm": false}));
+        }),
+        ("stash activity", "8426.-", |g| {
+            mobility(g);
+            g.mobility.stash_activity = true;
+        }),
+        ("pet stash", "[[]].<", |g| {
+            mobility(g);
+            g.mobility.stash_activity = true;
+            g.mobility.stash = saved(json!({"cursor": 1, "selected": [], "typing": false}));
+        }),
+        ("milk", "[[]].-", |g| {
+            companion(g, CompanionChoice::Milk { vessel: None });
+        }),
+        ("shear", "[[]].-", |g| companion(g, CompanionChoice::Shear)),
+        ("battery", "[[]].-", |g| {
+            companion(g, CompanionChoice::Battery { action: None });
+        }),
+        ("card", "[[]].-", |g| companion(g, CompanionChoice::Card)),
+        ("deactivate", "[[]].-", |g| {
+            companion(g, CompanionChoice::Deactivate);
+        }),
+        ("reload", "[[]].-", |g| {
+            companion(g, CompanionChoice::Reload { pick: None });
+        }),
+        ("unload", "[[]].-", |g| {
+            companion(g, CompanionChoice::Unload { pick: (0, 0) });
+        }),
+        ("pay", "[[]].<", |g| {
+            companion(g, CompanionChoice::Pay { minutes: None });
+        }),
+        ("pour milk", "8426.-", |g| {
+            companion(
+                g,
+                CompanionChoice::PourMilk {
+                    vessel: None,
+                    direction: None,
+                    charges: 1,
+                },
+            );
+        }),
+        ("drive", "wasd.<", |g| g.mode = Mode::Vehicle),
+    ];
+
+    const TABS: [VehicleInput; 15] = [
+        VehicleInput::Coolers,
+        VehicleInput::Store,
+        VehicleInput::Take,
+        VehicleInput::Refuel,
+        VehicleInput::Tanks,
+        VehicleInput::Charge,
+        VehicleInput::Discharge,
+        VehicleInput::Cables,
+        VehicleInput::Repair,
+        VehicleInput::Remove,
+        VehicleInput::Install,
+        VehicleInput::Build,
+        VehicleInput::Extend,
+        VehicleInput::Fold,
+        VehicleInput::Unfold,
+    ];
+
+    /// In a text field every letter is text and the arrows do nothing.
+    const FIELDS: &[(&str, Setup)] = &[
+        ("item filter", |g| {
+            list(g);
+            g.menu.editing = true;
+        }),
+        ("recipe filter", |g| {
+            g.mode = Mode::Crafting;
+            g.crafting.editing = true;
+        }),
+        ("building filter", |g| {
+            g.mode = Mode::Homestead;
+            g.homestead.editing = true;
+        }),
+        ("part filter", |g| {
+            g.mode = Mode::Vehicle;
+            g.vehicle.input = VehicleInput::Install;
+            g.vehicle.editing = true;
+        }),
+        ("pet name", |g| {
+            mobility(g);
+            g.mobility.pet_name = Some(String::new());
+        }),
+    ];
+
+    const SPECIAL: [Input; 6] = [
+        Input::Up,
+        Input::Left,
+        Input::Down,
+        Input::Right,
+        Input::Enter,
+        Input::Backspace,
+    ];
+
+    fn check(label: &str, row: &str, game: &Session) {
+        for (key, expected) in SPECIAL.into_iter().zip(row.chars()) {
+            let expected = match expected {
+                '-' => None,
+                '<' => Some('\u{8}'),
+                ch => Some(ch),
+            };
+            assert_eq!(
+                translate(key, game),
+                expected.map(|key| Command::Key { key }),
+                "{label}: {key:?}"
+            );
+        }
+        assert_eq!(translate(Input::Esc, game), Some(Command::Back {}));
+        for key in (' '..='~').chain(['한', '\u{1b}']) {
+            let expected = match key {
+                _ if game.editing() => Command::Key { key },
+                'q' | 'Q' => Command::Quit {},
+                'p' | 'P' => Command::Save {},
+                'r' | 'R' => Command::Restart {},
+                _ => Command::Key { key },
+            };
+            assert_eq!(
+                translate(Input::Char(key), game),
+                Some(expected),
+                "{label}: {key}"
+            );
+        }
+    }
+
+    /// Both clients read this one function. The table names the session key
+    /// of each special key in every mode and submenu, so a change for one
+    /// screen cannot silently change another. All letters are checked too.
+    #[test]
+    fn every_screen_has_one_meaning_for_each_key() {
+        let start = campaign(CampaignRules::default(), None).initial;
+        let mut modes = std::collections::HashSet::new();
+        for &(label, row, setup) in TABLE {
+            let mut game = Session::new(start.clone());
+            setup(&mut game);
+            modes.insert(format!("{:?}", game.mode));
+            check(label, row, &game);
+        }
+        assert_eq!(modes.len(), super::super::tests::MODES.len());
+        for input in TABS {
+            let mut game = Session::new(start.clone());
+            game.mode = Mode::Vehicle;
+            game.vehicle.input = input;
+            check(&format!("{input:?}"), "k[j].<", &game);
+        }
+        for &(label, setup) in FIELDS {
+            let mut game = Session::new(start.clone());
+            setup(&mut game);
+            assert!(game.editing(), "{label}");
+            check(label, "----.<", &game);
+        }
+    }
+
+    /// Ride a dog to stairs with a zombie beside the landing. The crossing
+    /// asks for consent. Esc only declines, and time does not pass.
+    #[test]
+    fn esc_declines_a_stair_push_without_leaving_the_game() {
+        let (data, maps) = checkout();
+        let effect =
+            |id: &str| json!({"12":{"bp":"num_bp","eff_type":id,"duration":1,"intensity":1}});
+        let save = json!({"turn":43200,"player":{
+            "id":1,"name":"Explorer","abs_pos":[2,2,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "mounted_creature":0,"effects":{"riding":effect("riding")},
+            "skills":{"survival":4},"mutations":{"SMALL2":{}}},
+            "active_monsters":[
+                {"typeid":"mon_dog","friendly":-1,"pos_abs":[2,2,0],"hp":20,"speed":150,
+                "unique_name":"Pip","mounted_player_id":1,
+                "effects":{"pet":effect("pet"),"ridden":effect("ridden"),
+                    "monster_saddled":effect("monster_saddled")},
+                "tack_item":{"typeid":"horse_tack"}},
+                {"typeid":"mon_zombie","pos_abs":[3,2,1],"speed":1,"hp":10}]});
+        let dir = std::env::temp_dir().join(format!("crt-client-stairs-{}", std::process::id()));
+        for (z, terrain) in [
+            (
+                0,
+                json!([
+                    ["t_floor", 26],
+                    "t_stairs_up",
+                    "t_floor",
+                    "t_rock",
+                    ["t_floor", 115]
+                ]),
+            ),
+            (
+                1,
+                json!([["t_floor", 27], "t_stairs_down", ["t_floor", 116]]),
+            ),
+        ] {
+            let folder = dir.join(format!("maps/0.0.{z}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let map = json!([{"version":30,"coordinates":[0,0,z],"terrain":terrain}]);
+            std::fs::write(folder.join(format!("0.0.{z}.map")), map.to_string()).unwrap();
+        }
+        let path = dir.join("test.sav");
+        std::fs::write(&path, format!("# version 30\n{save}")).unwrap();
+        let save = BnSave::load_world(&path, data);
+        std::fs::remove_dir_all(dir).unwrap();
+        let save = save.unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .prepare(data, Some(maps))
+        .unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(data, None, Some(save))
+            .unwrap();
+        crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let mut game = Session::new(mission);
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        table.type_keys("]", &mut game);
+        assert!(game.stair_push.is_some());
+        check("stair push", "wasd--", &game);
+        // A click elsewhere on the map is no answer to the question.
+        let here = game.mission.world.player();
+        assert!(matches!(
+            table.click(here, super::super::Button::Primary, &mut game),
+            Reply::Ignored
+        ));
+        table.press(Input::Esc, &mut game);
+        assert!(game.stair_push.is_none());
+        assert!(encode(&game) == before);
+        table.type_keys("]y", &mut game);
+        assert_eq!(game.commands(), "]y");
+    }
+
+    /// A mod can ask a question before the game starts and add its own row
+    /// to the skills. Esc answers 0 there instead of leaving the game, and
+    /// Enter raises the selected skill, which it does on no other page.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn lua_prompts_have_their_own_enter_and_esc() {
+        let mods = ["skills_through_kills", "npc_lua_hook_test"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let loaded = crt_core::mods::ModIndex::discover(&root)
+            .unwrap()
+            .resolve_existing(&mods)
+            .unwrap()
+            .load_with_start_maps()
+            .unwrap();
+        let (data, maps) = Box::leak(Box::new(loaded));
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        mission
+            .world
+            .enable_lua(&data.start_lua(&mods).unwrap())
+            .unwrap();
+        let mut game = Session::new(mission);
+        let mut table = Table::new(&game);
+        assert!(game.start_menu_visible());
+        check("start menu", "wasd--", &game);
+        table.refused(Command::Key { key: 'r' }, &mut game, Refused::NotNow);
+        table.press(Input::Esc, &mut game);
+        assert!(!game.start_menu_visible());
+        assert_eq!(game.commands(), "0");
+        game.mode = Mode::Character;
+        check("character", "wasd--", &game);
+        game.character_page = 1;
+        assert!(game.lua_skill_selection().is_some());
+        check("mod skills", "wasd.-", &game);
+    }
+}

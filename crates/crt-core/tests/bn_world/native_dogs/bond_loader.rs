@@ -96,37 +96,7 @@ fn pet_bond_loader_rechecks_dates_levels_owners_and_older_revisions() {
         assert!(loaded(edited).is_err());
     }
     let mut previous = raw;
-    before_mounted_combat(&mut previous);
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
+    rewind(&mut previous, "0.188.0");
     assert!(loaded(previous.clone()).is_err());
     let state = previous["nearby"]["actors"]["states"][0]
         .as_object_mut()

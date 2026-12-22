@@ -1,0 +1,334 @@
+//! The only way from the world to the map data of a client. The session is
+//! private to this file, so `scene.rs` cannot ask an unfiltered question.
+//!
+//! Terrain, furniture and marks follow `known`: with senses on, a square has
+//! to be in sight. Anything that moves or can be picked up follows `sees`,
+//! also in a game without senses, where the whole terrain is known.
+use std::cell::RefCell;
+
+use crt_core::{Direction, FieldKind, Item, Point, World};
+
+use super::{
+    campaign,
+    flames::on_fire,
+    marks::{Mark, Shape, Tone},
+    scene::{
+        Avatar, Body, Cell, Contents, Creature, Field, Id, Ids, Part, Resident, Sprite, Trap,
+        VehicleTile,
+    },
+    weather::field_look,
+    Language, View,
+};
+use crate::controls::Session;
+
+const SIDES: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+/// Use the same priority as the terminal hazard marker. Never reveal
+/// fire or gas at a remembered square behind a wall or smoke plume.
+#[cfg(feature = "graphics")]
+pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
+    if !world.can_see(pos) {
+        return None;
+    }
+    strongest(world, pos)
+}
+
+fn strongest(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
+    world
+        .fields_at(pos)
+        .max_by_key(|(kind, n)| (*kind == FieldKind::Fire, *n, *kind))
+}
+
+pub(super) struct Seen<'s, 'a> {
+    game: &'s Session<'a>,
+    /// One answer of `World::can_see` per square, row by row. Links ask for
+    /// each square several times, and one answer can cost a line of sight.
+    sight: Vec<bool>,
+    ids: RefCell<Ids>,
+}
+
+impl<'s, 'a> Seen<'s, 'a> {
+    pub fn new(game: &'s Session<'a>) -> Self {
+        let world = &game.mission.world;
+        let (width, height) = (world.map().width(), world.map().height());
+        let sight = (0..height)
+            .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+            .map(|at| world.can_see(at))
+            .collect();
+        Self {
+            game,
+            sight,
+            ids: RefCell::default(),
+        }
+    }
+
+    fn world(&self) -> &'s World<'a> {
+        &self.game.mission.world
+    }
+
+    fn sees(&self, at: Point) -> bool {
+        let (width, _) = self.size();
+        at.x < width
+            && self
+                .sight
+                .get(usize::from(at.y) * usize::from(width) + usize::from(at.x))
+                .is_some_and(|&seen| seen)
+    }
+
+    fn known(&self, at: Point) -> bool {
+        !self.world().senses_enabled() || self.sees(at)
+    }
+
+    fn id(&self, name: &str) -> Id {
+        self.ids.borrow_mut().id(name)
+    }
+
+    fn item(&self, item: Item) -> Id {
+        self.id(self.world().item_id(item))
+    }
+
+    pub fn into_ids(self) -> Ids {
+        self.ids.into_inner()
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        (self.world().map().width(), self.world().map().height())
+    }
+
+    pub fn zone(&self) -> &str {
+        self.world().active_zone()
+    }
+
+    pub fn floor(&self) -> i8 {
+        self.world().elevation()
+    }
+
+    pub fn focus(&self) -> Option<Point> {
+        self.game.aim.map(|aim| aim.target)
+    }
+
+    /// Set the bit of every side whose neighbour is known and matches.
+    fn links(&self, at: Point, matches: impl Fn(Direction, Point) -> bool) -> u8 {
+        SIDES
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, dir)| {
+                at.neighbor(dir)
+                    .is_some_and(|next| self.known(next) && matches(dir, next))
+            })
+            .fold(0, |mask, (bit, _)| mask | 1 << bit)
+    }
+
+    pub fn cell(&self, at: Point) -> Option<Cell> {
+        let map = self.world().map();
+        let cell = map.at(at)?;
+        if !self.known(at) {
+            let glyph = self.world().remembered(at)?;
+            return Some(Cell::Memory { at, glyph });
+        }
+        let terrain = Sprite {
+            id: self.id(&cell.terrain.id),
+            glyph: cell.terrain.symbol,
+            links: self.links(at, |dir, next| {
+                map.at(next)
+                    .is_some_and(|c| c.terrain.id == cell.terrain.id || map.connects(at, dir))
+            }),
+        };
+        let furniture = cell.furniture.map(|def| Sprite {
+            id: self.id(&def.id),
+            glyph: def.symbol,
+            links: self.links(at, |_, next| {
+                map.at(next)
+                    .and_then(|c| c.furniture)
+                    .is_some_and(|f| f.id == def.id)
+            }),
+        });
+        Some(Cell::Shown {
+            at,
+            terrain,
+            furniture,
+            contents: self.sees(at).then(|| self.contents(at)),
+        })
+    }
+
+    fn contents(&self, at: Point) -> Contents {
+        let world = self.world();
+        let vehicle = world.vehicle_at(at).map(|v| VehicleTile {
+            facing: v.facing,
+            parts: v
+                .parts
+                .iter()
+                .filter(|part| v.position(part.offset) == Some(at))
+                .map(|part| Part {
+                    id: self.id(&part.part),
+                    broken: part.hp == 0,
+                })
+                .collect(),
+            origin: at == v.origin,
+        });
+        let items = world.items_at(at);
+        Contents {
+            item: items.first().map(|&(item, _)| self.item(item)),
+            more_items: items.len() > 1,
+            trap: world
+                .known_trap(at)
+                .filter(|_| vehicle.is_none())
+                .map(|trap| Trap {
+                    id: self.id(&trap.id),
+                    glyph: trap.symbol,
+                    dangerous: world.dangerous_trap(at),
+                }),
+            field: self.field(at),
+            vehicle,
+        }
+    }
+
+    fn field(&self, at: Point) -> Option<Field> {
+        let (kind, level) = strongest(self.world(), at)?;
+        let look = field_look(kind);
+        Some(Field {
+            id: self.id(look.id),
+            fallback: look.fallback.map(|id| self.id(id)),
+            glyph: look.glyph,
+            tone: look.tone,
+            level,
+            links: self.links(at, |_, next| {
+                self.sees(next) && strongest(self.world(), next).is_some_and(|(k, _)| k == kind)
+            }),
+        })
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = Body> + '_ {
+        let corpses = self.world().corpses();
+        corpses.filter(|c| self.sees(c.position)).map(|c| Body {
+            at: c.position,
+            id: self.id(&c.monster),
+            rises: c.revive_at.is_some() && !c.pulped,
+        })
+    }
+
+    pub fn npcs(&self) -> impl Iterator<Item = Resident> + '_ {
+        self.world()
+            .npcs()
+            .filter(|n| n.zone == self.zone() && n.alive() && self.sees(n.position))
+            .map(|n| Resident {
+                at: n.position,
+                seed: n.id,
+                hostile: n.hostile,
+            })
+    }
+
+    pub fn monsters(&self) -> impl Iterator<Item = Creature> + '_ {
+        let view = View {
+            language: Language::default(),
+            color: false,
+        };
+        self.world()
+            .monsters()
+            .iter()
+            .filter(|m| self.sees(m.position))
+            .map(move |m| Creature {
+                at: m.position,
+                id: self.id(m.kind.id()),
+                glyph: view.enemy(&self.game.mission, m.kind).0,
+                burning: on_fire(self.world(), m),
+            })
+    }
+
+    pub fn avatar(&self) -> Avatar {
+        let world = self.world();
+        Avatar {
+            at: world.player(),
+            female: self
+                .game
+                .mission
+                .character()
+                .is_some_and(|profile| profile.female),
+            worn: world
+                .worn_armor_ids()
+                .filter_map(|id| world.instance(id))
+                .map(|it| self.item(it.kind))
+                .collect(),
+            wielded: world.weapon().map(|item| self.item(item)),
+        }
+    }
+
+    /// The suggested route, row by row. The planner also uses squares that
+    /// the survivor has never seen. They are dropped here.
+    pub fn route(&self) -> Vec<Mark> {
+        let exits = campaign::exits(&self.game.mission);
+        let mut path: Vec<_> = View::guide(self.game, &exits)
+            .into_iter()
+            .flat_map(|guide| guide.path)
+            .filter(|&at| self.known(at))
+            .collect();
+        path.sort_unstable_by_key(|at| (at.y, at.x));
+        path.into_iter()
+            .map(|at| Mark {
+                at,
+                shape: Shape::Dot { size: 6 },
+                tone: Tone::Warn,
+                glyph: None,
+            })
+            .collect()
+    }
+
+    /// Every other sign in drawing order. The player chose the aiming cursor,
+    /// so it is the only one that may lie on a hidden square.
+    pub fn marks(&self) -> Vec<Mark> {
+        let mission = &self.game.mission;
+        let world = self.world();
+        let frame = |at, tone, glyph| Mark {
+            at,
+            shape: Shape::Frame,
+            tone,
+            glyph,
+        };
+        let exits = SIDES.into_iter().filter_map(|to| {
+            let chosen = self.game.guide_exit == Some(to);
+            Some(Mark {
+                at: mission.region_exit(to)?,
+                shape: Shape::Arrow { to },
+                tone: if chosen { Tone::Warn } else { Tone::Good },
+                glyph: None,
+            })
+        });
+        let stair = self
+            .game
+            .guide_stair
+            .filter(|&at| at != world.player())
+            .map(|at| frame(at, Tone::Warn, None));
+        let gate = mission.sector_gate();
+        let goals = [mission.target(), gate].into_iter().flatten().map(|at| {
+            let relay = at == mission.relay || Some(at) == gate;
+            frame(at, Tone::Good, relay.then_some('>'))
+        });
+        let charges = world
+            .active_explosives()
+            .iter()
+            .map(|charge| frame(charge.position, Tone::Danger, Some('!')));
+        let aim = self.focus();
+        let path = aim
+            .into_iter()
+            .flat_map(|target| world.projectile_path(target))
+            .map(|at| Mark {
+                at,
+                shape: Shape::Dot { size: 4 },
+                tone: Tone::Danger,
+                glyph: None,
+            });
+        exits
+            .chain(stair)
+            .chain(goals)
+            .chain(charges)
+            .chain(path)
+            .filter(|mark| self.known(mark.at))
+            .chain(aim.map(|at| frame(at, Tone::Danger, None)))
+            .collect()
+    }
+}

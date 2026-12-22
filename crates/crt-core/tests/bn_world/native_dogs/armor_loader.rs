@@ -40,42 +40,7 @@ fn pet_armor_loader_restores_the_slot_and_checks_revisions() {
         .unwrap();
     assert!(loaded(missing).is_err());
     let mut previous = raw;
-    before_mounted_combat(&mut previous);
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_armor")
-        .unwrap();
+    rewind(&mut previous, "0.187.0");
     assert!(loaded(previous.clone()).is_err());
     previous["nearby"]["actors"]["states"][0]
         .as_object_mut()

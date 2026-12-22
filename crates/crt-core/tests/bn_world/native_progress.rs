@@ -135,22 +135,8 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
         80000
     );
     let mut old = serde_json::to_value(&save).unwrap();
-    before_evolution(&mut old);
+    rewind(&mut old, "0.125.0");
     let journal = &mut old["missions"];
-    journal.as_object_mut().unwrap().remove("native_carriers");
-    journal.as_object_mut().unwrap().remove("native_dogs");
-    journal.as_object_mut().unwrap().remove("native_city");
-    journal.as_object_mut().unwrap().remove("native_packs");
-    journal.as_object_mut().unwrap().remove("native_animals");
-    journal.as_object_mut().unwrap().remove("native_horde");
-    journal.as_object_mut().unwrap().remove("native_tracker");
-    journal
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mission_world");
-    journal.as_object_mut().unwrap().remove("source_kills");
-    journal.as_object_mut().unwrap().remove("native_targets");
-    journal.as_object_mut().unwrap().remove("next_mission_id");
     for uid in ["7", "8"] {
         journal["records"][uid]["read_only"] = json!("world target or scripted progress");
     }
@@ -240,47 +226,7 @@ fn native_targets_only_the_tagged_software_can_be_delivered() {
     );
     assert!(w.interact_npc(1, complete()).is_err());
     let mut legacy = serde_json::to_value(&save).unwrap();
-    before_evolution(&mut legacy);
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_carriers");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_dogs");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_city");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_packs");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_animals");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_horde");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_tracker");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mission_world");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_targets");
-    legacy["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("next_mission_id");
+    rewind(&mut legacy, "0.129.0");
     legacy["missions"]["records"]["7"]["read_only"] = json!("world target or scripted progress");
     let legacy: BnSave = serde_json::from_value(legacy).unwrap();
     assert!(event_start(&legacy).npc(1).unwrap().quest.is_none());
@@ -642,40 +588,7 @@ fn native_mission_world_keeps_legacy_eligibility_and_rejects_changed_destination
     let f = destination_files();
     let s = f.load().unwrap();
     let mut raw = serde_json::to_value(&s).unwrap();
-    before_evolution(&mut raw);
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_carriers");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_dogs");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_city");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_packs");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_animals");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_horde");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_tracker");
-    raw["missions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mission_world")
-        .unwrap();
+    rewind(&mut raw, "0.140.0");
     let reject = |raw: &Value| {
         let changed: BnSave = serde_json::from_value(raw.clone()).unwrap();
         let mut w = changed.build_nearby(data()).unwrap();

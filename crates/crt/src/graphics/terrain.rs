@@ -1,9 +1,13 @@
 //! The map and the mouse share one transform, including camera easing.
-//! Terrain memory contains symbols only. Never resolve unseen live objects.
+//! The scene already lacks everything that the survivor cannot see, so this
+//! file draws all of it and decides only how it looks.
 
-use crate::view::graphical::{hazard, on_fire};
+use crate::view::{
+    marks::{Mark, Shape},
+    scene::{Avatar, Body, Cell, Contents, Creature, Field, Resident, Scene, Sprite, VehicleTile},
+};
 use anyhow::Result;
-use crt_core::{Direction, FieldKind, Point, World};
+use crt_core::{Direction, Point};
 use sdl2::{pixels::Color, rect::Rect};
 
 use super::{
@@ -11,21 +15,14 @@ use super::{
     map_rect, Client, Projection, Session, Viewport, ZOOMS,
 };
 
-const SIDES: [Direction; 4] = [
-    Direction::North,
-    Direction::East,
-    Direction::South,
-    Direction::West,
-];
-
 impl Client {
-    fn viewport(&self, game: &Session, projection: Projection) -> Viewport {
+    fn viewport(&self, scene: &Scene, projection: Projection) -> Viewport {
         let zoom = ZOOMS[self.prefs.zoom] as i32;
-        let player = game.mission.world.player();
+        let player = scene.player.at;
         let focus = if self.prefs.fixed_camera {
             self.camera.anchor.unwrap_or(player)
         } else {
-            game.aim.map_or(player, |a| a.target)
+            scene.focus.unwrap_or(player)
         };
         Viewport::new(
             projection,
@@ -38,35 +35,6 @@ impl Client {
     }
 }
 
-fn hidden(world: &World, pos: Point) -> bool {
-    world.senses_enabled() && !world.can_see(pos)
-}
-
-fn connections(world: &World, pos: Point, id: &str, furniture: bool) -> u8 {
-    let map = world.map();
-    let mut mask = 0;
-    for (bit, dir) in SIDES.into_iter().enumerate() {
-        let Some(next) = pos.neighbor(dir) else {
-            continue;
-        };
-        let Some(cell) = map.at(next) else {
-            continue;
-        };
-        if hidden(world, next) {
-            continue;
-        }
-        let matches = if furniture {
-            cell.furniture.is_some_and(|f| f.id == id)
-        } else {
-            cell.terrain.id == id || map.connects(pos, dir)
-        };
-        if matches {
-            mask |= 1 << bit;
-        }
-    }
-    mask
-}
-
 /// A stable per-square variation independent of the simulation RNG.
 fn variant(pos: Point) -> u32 {
     let n = u32::from(pos.x) | (u32::from(pos.y) << 16);
@@ -76,19 +44,43 @@ fn variant(pos: Point) -> u32 {
 }
 
 enum Layer<'a> {
-    Ground,
-    Objects,
-    Body(&'a crt_core::Corpse),
-    Npc(&'a crt_core::community::Npc),
-    Monster { id: &'a str, burning: bool },
+    Ground(Option<&'a Cell>),
+    Objects(Option<&'a Sprite>, Option<&'a Contents>),
+    Body(&'a Body),
+    Npc(&'a Resident),
+    Monster(&'a Creature),
     Player,
+}
+
+/// The isometric view turns north to the upper left.
+fn arrow(to: Direction, projection: Projection) -> &'static str {
+    use Direction::*;
+    const RING: [&str; 8] = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
+    let step = match to {
+        North => 0,
+        NorthEast => 1,
+        East => 2,
+        SouthEast => 3,
+        South => 4,
+        SouthWest => 5,
+        West => 6,
+        NorthWest => 7,
+    };
+    let turn = if projection == Projection::Isometric {
+        7
+    } else {
+        0
+    };
+    RING[(step + turn) % 8]
 }
 
 impl Display<'_, '_> {
     /// Use the frame currently on screen, never a later animation timestamp.
-    pub(super) fn map_tile(&self, game: &Session, pixel: (i32, i32)) -> Option<Point> {
-        let pos = self.view?.pick(pixel)?;
-        game.mission.world.map().at(pos).map(|_| pos)
+    pub(super) fn map_tile(&self, _game: &Session, pixel: (i32, i32)) -> Option<Point> {
+        let (width, height) = self.size;
+        self.view?
+            .pick(pixel)
+            .filter(|pos| pos.x < width && pos.y < height)
     }
 
     fn ground_fill(&mut self, r: Rect, color: Color) -> Result<()> {
@@ -185,117 +177,127 @@ impl Display<'_, '_> {
         Ok(())
     }
 
-    fn player(&mut self, game: &Session, dst: Rect) -> Result<()> {
-        let world = &game.mission.world;
-        let sex = if game
-            .mission
-            .character()
-            .is_some_and(|profile| profile.female)
-        {
-            "female"
-        } else {
-            "male"
-        };
+    fn player(&mut self, scene: &Scene, avatar: &Avatar, dst: Rect) -> Result<()> {
+        let sex = if avatar.female { "female" } else { "male" };
         if !self
             .atlas
             .draw(&mut self.canvas, &format!("player_{sex}"), dst, 0, 0)?
         {
-            self.center(dst, 1, "@", AMBER)?;
-        } else {
-            self.underlayers(sex, dst, 0)?;
-            let worn = world
-                .worn_armor_ids()
-                .filter_map(|id| world.instance(id))
-                .map(|it| ("worn", it.kind));
-            let wielded = world.weapon().map(|it| ("wielded", it));
-            for (slot, kind) in worn.chain(wielded) {
-                let id = world.item_id(kind);
-                if !self.atlas.draw(
-                    &mut self.canvas,
-                    &format!("overlay_{sex}_{slot}_{id}"),
-                    dst,
-                    0,
-                    0,
-                )? {
-                    self.atlas.draw(
-                        &mut self.canvas,
-                        &format!("overlay_{slot}_{id}"),
-                        dst,
-                        0,
-                        0,
-                    )?;
+            return self.center(dst, 1, "@", AMBER);
+        }
+        self.underlayers(sex, dst, 0)?;
+        let worn = avatar.worn.iter().map(|&id| ("worn", id));
+        let wielded = avatar.wielded.map(|id| ("wielded", id));
+        for (slot, id) in worn.chain(wielded) {
+            let id = scene.id(id);
+            for overlay in [
+                format!("overlay_{sex}_{slot}_{id}"),
+                format!("overlay_{slot}_{id}"),
+            ] {
+                if self.atlas.draw(&mut self.canvas, &overlay, dst, 0, 0)? {
+                    break;
                 }
             }
         }
         Ok(())
     }
 
-    fn field(&mut self, world: &World, pos: Point, square: Rect) -> Result<()> {
-        if let Some(t) = world
-            .known_trap(pos)
-            .filter(|_| world.can_see(pos) && world.vehicle_at(pos).is_none())
-        {
-            let color = if world.dangerous_trap(pos) {
-                RED
-            } else {
-                AMBER
-            };
-            if !self
-                .atlas
-                .draw(&mut self.canvas, &t.id, square, variant(pos), 0)?
-            {
-                self.center(square, 1, &t.symbol.to_string(), color)?;
+    fn ground(
+        &mut self,
+        scene: &Scene,
+        pos: Point,
+        cell: Option<&Cell>,
+        square: Rect,
+    ) -> Result<()> {
+        let terrain = match cell {
+            None if (pos.x ^ pos.y) & 1 == 1 => {
+                return self.ground_fill(square, Color::RGB(15, 22, 26))
             }
-            if world.dangerous_trap(pos) {
+            None => return Ok(()),
+            Some(Cell::Memory { glyph, .. }) => {
+                self.ground_fill(square, Color::RGB(32, 42, 48))?;
+                return self.center(square, 0, &glyph.to_string(), Color::RGB(112, 133, 143));
+            }
+            Some(Cell::Shown { terrain, .. }) => terrain,
+        };
+        if !self.sprite(scene, terrain, pos, square)? {
+            self.ground_fill(square, Color::RGB(57, 67, 67))?;
+            self.symbol(terrain, square)?;
+        }
+        Ok(())
+    }
+
+    fn sprite(&mut self, scene: &Scene, sprite: &Sprite, pos: Point, dst: Rect) -> Result<bool> {
+        let id = scene.id(sprite.id);
+        let links = if self.atlas.connected(id) {
+            sprite.links
+        } else {
+            0
+        };
+        self.atlas
+            .draw(&mut self.canvas, id, dst, variant(pos), links)
+    }
+
+    /// The letter of terrain or furniture that the tileset lacks.
+    fn symbol(&mut self, sprite: &Sprite, dst: Rect) -> Result<()> {
+        if self.atlas.glyph(&mut self.canvas, sprite.glyph, dst)? {
+            return Ok(());
+        }
+        self.center(dst, 0, &sprite.glyph.to_string(), WHITE)
+    }
+
+    fn contents(&mut self, scene: &Scene, pos: Point, has: &Contents, square: Rect) -> Result<()> {
+        let seed = variant(pos);
+        if let Some(vehicle) = &has.vehicle {
+            self.vehicle(scene, pos, vehicle, square)?;
+        }
+        if let Some(item) = has.item {
+            let id = scene.id(item);
+            if !self.atlas.draw(&mut self.canvas, id, square, seed, 0)? {
+                self.center(square, 1, "*", AQUA)?;
+            }
+            let count = if has.more_items { 9 } else { 5 };
+            self.fill(
+                Rect::new(square.right() - 11, square.bottom() - 6, count, 3),
+                AQUA,
+            )?;
+        }
+        if let Some(trap) = has.trap {
+            let color = if trap.dangerous { RED } else { AMBER };
+            let id = scene.id(trap.id);
+            if !self.atlas.draw(&mut self.canvas, id, square, seed, 0)? {
+                self.center(square, 1, &trap.glyph.to_string(), color)?;
+            }
+            if trap.dangerous {
                 self.brackets(square, RED)?;
             }
         }
-        let Some((kind, level)) = hazard(world, pos) else {
-            return Ok(());
-        };
-        let (id, glyph, color) = match kind {
-            FieldKind::Fire => ("fd_fire", "▲", RED),
-            FieldKind::Smoke => ("fd_smoke", "≋", WHITE),
-            FieldKind::ToxicGas => ("fd_toxic_gas", "☠", AQUA),
-            FieldKind::NuclearGas => ("fd_nuke_gas", "☢", AMBER),
-            FieldKind::Web => ("fd_web", "}", WHITE),
-            FieldKind::FungalHaze => ("fd_fungal_haze", "≋", AQUA),
-            FieldKind::FungicidalGas => ("fd_fungicidal_gas", "8", WHITE),
-            FieldKind::Acid => ("fd_acid", "5", AQUA),
-            FieldKind::Electricity => ("fd_electricity", "9", AMBER),
-            FieldKind::Water => ("fd_water", "~", AQUA),
-            FieldKind::Bile => ("fd_bile", "%", AMBER),
-            FieldKind::Milk => ("fd_milk", "~", WHITE),
-            FieldKind::ColdAir => ("fd_cold_air2", "&", AQUA),
-            FieldKind::Fog => ("fd_fog", "~", WHITE),
-        };
-        let mut mask = 0;
-        if self.atlas.connected(id)
-            || (kind == FieldKind::FungicidalGas && self.atlas.connected("fd_tear_gas"))
-        {
-            for (i, dir) in SIDES.into_iter().enumerate() {
-                if pos
-                    .neighbor(dir)
-                    .and_then(|p| hazard(world, p))
-                    .is_some_and(|(k, _)| k == kind)
-                {
-                    mask |= 1 << i;
-                }
-            }
+        match &has.field {
+            Some(field) => self.field(scene, pos, field, square),
+            None => Ok(()),
         }
-        let mut drawn = self
-            .atlas
-            .draw(&mut self.canvas, id, square, variant(pos), mask)?;
-        // BN's field definition uses tear gas as the fallback for older tilesets.
-        if !drawn && kind == FieldKind::FungicidalGas {
-            drawn = self
-                .atlas
-                .draw(&mut self.canvas, "fd_tear_gas", square, variant(pos), mask)?;
+    }
+
+    fn field(&mut self, scene: &Scene, pos: Point, field: &Field, square: Rect) -> Result<()> {
+        let color = field.tone.into();
+        let ids = [Some(field.id), field.fallback].map(|id| id.map(|id| scene.id(id)));
+        let ids = ids.into_iter().flatten();
+        let links = if ids.clone().any(|id| self.atlas.connected(id)) {
+            field.links
+        } else {
+            0
+        };
+        let mut drawn = false;
+        for id in ids {
+            drawn = drawn
+                || self
+                    .atlas
+                    .draw(&mut self.canvas, id, square, variant(pos), links)?;
         }
         if !drawn {
-            self.center(square, 1, glyph, color)?;
+            self.center(square, 1, &field.glyph.to_string(), color)?;
         }
-        for i in 0..i32::from(level) {
+        for i in 0..i32::from(field.level) {
             self.fill(
                 Rect::new(square.left() + 2 + i * 5, square.top() + 2, 3, 3),
                 color,
@@ -304,49 +306,71 @@ impl Display<'_, '_> {
         Ok(())
     }
 
-    fn vehicle(&mut self, world: &World, pos: Point, dst: Rect) -> Result<()> {
-        let Some(v) = world.vehicle_at(pos) else {
-            return Ok(());
-        };
+    fn vehicle(&mut self, scene: &Scene, pos: Point, tile: &VehicleTile, dst: Rect) -> Result<()> {
         // BN vehicle sprite lists are ordered north, west, south, east.
-        let rotation = match v.facing {
+        let rotation = match tile.facing {
             Direction::West | Direction::NorthWest => 1,
             Direction::South | Direction::SouthWest => 2,
             Direction::East | Direction::SouthEast => 3,
             Direction::North | Direction::NorthEast => 0,
         };
         let mut drew = false;
-        for part in v.parts.iter().filter(|p| v.position(p.offset) == Some(pos)) {
-            let id = format!("vp_{}", part.part);
+        for part in &tile.parts {
+            let id = format!("vp_{}", scene.id(part.id));
             drew |= self.atlas.oriented(
                 &mut self.canvas,
                 &id,
                 dst,
                 variant(pos),
-                (if part.hp == 0 { "broken" } else { "" }, rotation),
+                (if part.broken { "broken" } else { "" }, rotation),
             )?;
         }
         if !drew {
             self.center(dst, 1, "V", AQUA)?;
         }
-        if pos == v.origin {
+        if tile.origin {
             self.brackets(dst, AQUA)?;
         }
         Ok(())
     }
 
-    pub(super) fn terrain(
-        &mut self,
-        game: &Session,
-        client: &Client,
-        route: &std::collections::HashSet<Point>,
-    ) -> Result<()> {
-        let mission = &game.mission;
-        let world = &mission.world;
-        let map = world.map();
+    /// Draw signs of any kind from their look alone.
+    pub(super) fn marks(&mut self, view: Viewport, marks: &[Mark]) -> Result<()> {
+        for mark in marks {
+            let square = view.square(mark.at);
+            if !map_rect().has_intersection(square) {
+                continue;
+            }
+            let color = Color::from(mark.tone);
+            let mut glyph = mark.glyph.map(String::from);
+            match mark.shape {
+                Shape::Dot { size } => {
+                    let center = square.center();
+                    let half = i32::from(size) / 2;
+                    let dot = Rect::new(center.x - half, center.y - half, size.into(), size.into());
+                    self.fill(dot, color)?;
+                }
+                Shape::Frame => self.brackets(square, color)?,
+                Shape::Fill => {
+                    self.ground_fill(square, Color::RGBA(color.r, color.g, color.b, 70))?;
+                }
+                Shape::Arrow { to } => {
+                    self.ground_fill(square, Color::RGBA(10, 36, 42, 160))?;
+                    glyph.get_or_insert_with(|| arrow(to, view.projection).into());
+                }
+            }
+            if let Some(glyph) = glyph {
+                self.center(square, 1, &glyph, color)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain(&mut self, scene: &Scene, client: &Client) -> Result<()> {
         let panel = map_rect();
-        let view = client.viewport(game, self.atlas.projection);
+        let view = client.viewport(scene, self.atlas.projection);
         self.view = Some(view);
+        self.size = (scene.width, scene.height);
         self.canvas.set_clip_rect(panel);
         self.fill(panel, Color::RGB(12, 18, 22))?;
         let margin = self.atlas.margin(view.width);
@@ -357,129 +381,60 @@ impl Display<'_, '_> {
             panel.height() + 2 * margin as u32,
         );
         let mut layers = Vec::new();
-        let mut visible = Vec::new();
-        for pos in view.visible(map.width(), map.height(), margin) {
+        let mut objects = Vec::new();
+        for pos in view.visible(scene.width, scene.height, margin) {
             let dst = view.square(pos);
-            layers.push((pos, dst, Layer::Ground));
-            if !hidden(world, pos) {
-                visible.push((pos, dst, Layer::Objects));
+            let cell = scene.cell(pos);
+            layers.push((pos, dst, Layer::Ground(cell)));
+            if let Some(Cell::Shown {
+                furniture,
+                contents,
+                ..
+            }) = cell
+            {
+                let layer = Layer::Objects(furniture.as_ref(), contents.as_ref());
+                objects.push((pos, dst, layer));
             }
         }
-        layers.append(&mut visible);
-        for body in world.corpses() {
-            let dst = view.square(body.position);
-            if bounds.has_intersection(dst) && world.can_see(body.position) {
-                layers.push((body.position, dst, Layer::Body(body)));
+        layers.append(&mut objects);
+        let bodies = scene.bodies.iter().map(|b| (b.at, Layer::Body(b)));
+        let npcs = scene.npcs.iter().map(|n| (n.at, Layer::Npc(n)));
+        let monsters = scene.monsters.iter().map(|m| (m.at, Layer::Monster(m)));
+        for (pos, layer) in bodies.chain(npcs).chain(monsters) {
+            let dst = view.square(pos);
+            if bounds.has_intersection(dst) {
+                layers.push((pos, dst, layer));
             }
         }
-        for npc in world
-            .npcs()
-            .filter(|n| n.zone == world.active_zone() && n.alive())
-        {
-            let dst = view.square(npc.position);
-            if bounds.has_intersection(dst) && world.can_see(npc.position) {
-                layers.push((npc.position, dst, Layer::Npc(npc)));
-            }
-        }
-        for monster in world.monsters() {
-            let dst = view.square(monster.position);
-            if bounds.has_intersection(dst) && world.can_see(monster.position) {
-                let actor = Layer::Monster {
-                    id: monster.kind.id(),
-                    burning: on_fire(world, monster),
-                };
-                layers.push((monster.position, dst, actor));
-            }
-        }
-        let mut player = view.square(world.player());
+        let mut player = view.square(scene.player.at);
         player.offset(-view.motion.0, -view.motion.1);
-        layers.push((world.player(), player, Layer::Player));
+        layers.push((scene.player.at, player, Layer::Player));
         if view.projection == Projection::Isometric {
             // The stable painter's order is BN's checkerboard row and
             // column. Ground, objects and actors retain their local order.
             layers.sort_by_key(|(_, dst, _)| (dst.bottom(), dst.left()));
         }
         for (pos, dst, layer) in layers {
-            let square = dst;
             match layer {
-                Layer::Ground => {
-                    if hidden(world, pos) {
-                        if let Some(ch) = world.remembered(pos) {
-                            self.ground_fill(square, Color::RGB(32, 42, 48))?;
-                            self.center(square, 0, &ch.to_string(), Color::RGB(112, 133, 143))?;
-                        } else if (pos.x ^ pos.y) & 1 == 1 {
-                            self.ground_fill(square, Color::RGB(15, 22, 26))?;
-                        }
-                        continue;
-                    }
-                    let cell = map.at(pos).expect("clipped to the map");
-                    let id = &cell.terrain.id;
-                    let mask = if self.atlas.connected(id) {
-                        connections(world, pos, id, false)
-                    } else {
-                        0
-                    };
-                    let seed = variant(pos);
-                    if !self.atlas.draw(&mut self.canvas, id, square, seed, mask)? {
-                        self.ground_fill(square, Color::RGB(57, 67, 67))?;
-                        if !self
-                            .atlas
-                            .glyph(&mut self.canvas, cell.terrain.symbol, square)?
-                        {
-                            self.center(square, 0, &cell.terrain.symbol.to_string(), WHITE)?;
+                Layer::Ground(cell) => self.ground(scene, pos, cell, dst)?,
+                Layer::Objects(furniture, contents) => {
+                    if let Some(sprite) = furniture {
+                        if !self.sprite(scene, sprite, pos, dst)? {
+                            self.symbol(sprite, dst)?;
                         }
                     }
-                }
-                Layer::Objects => {
-                    let seed = variant(pos);
-                    if let Some(def) = map.at(pos).and_then(|c| c.furniture) {
-                        let mask = if self.atlas.connected(&def.id) {
-                            connections(world, pos, &def.id, true)
-                        } else {
-                            0
-                        };
-                        if !self
-                            .atlas
-                            .draw(&mut self.canvas, &def.id, square, seed, mask)?
-                            && !self.atlas.glyph(&mut self.canvas, def.symbol, square)?
-                        {
-                            self.center(square, 0, &def.symbol.to_string(), WHITE)?;
-                        }
-                    }
-                    if world.can_see(pos) {
-                        self.vehicle(world, pos, square)?;
-                        let items = world.items_at(pos);
-                        if let Some(&(kind, _)) = items.first() {
-                            if !self.atlas.draw(
-                                &mut self.canvas,
-                                world.item_id(kind),
-                                square,
-                                seed,
-                                0,
-                            )? {
-                                self.center(square, 1, "*", AQUA)?;
-                            }
-                            let count = if items.len() > 1 { 9 } else { 5 };
-                            self.fill(
-                                Rect::new(square.right() - 11, square.bottom() - 6, count, 3),
-                                AQUA,
-                            )?;
-                        }
-                        self.field(world, pos, square)?;
+                    if let Some(contents) = contents {
+                        self.contents(scene, pos, contents, dst)?;
                     }
                 }
                 Layer::Body(body) => {
-                    if !self.atlas.draw(
-                        &mut self.canvas,
-                        &format!("corpse_{}", body.monster),
-                        dst,
-                        0,
-                        0,
-                    )? && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
+                    let id = format!("corpse_{}", scene.id(body.id));
+                    if !self.atlas.draw(&mut self.canvas, &id, dst, 0, 0)?
+                        && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
                     {
                         self.center(dst, 1, "%", AMBER)?;
                     }
-                    if body.revive_at.is_some() && !body.pulped {
+                    if body.rises {
                         self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
                     }
                 }
@@ -487,45 +442,32 @@ impl Display<'_, '_> {
                     let color = if npc.hostile { RED } else { AQUA };
                     if !self
                         .atlas
-                        .draw(&mut self.canvas, "npc_male", dst, npc.id, 0)?
+                        .draw(&mut self.canvas, "npc_male", dst, npc.seed, 0)?
                     {
                         self.center(dst, 1, "@", color)?;
                     } else {
-                        self.underlayers("male", dst, npc.id)?;
+                        self.underlayers("male", dst, npc.seed)?;
                     }
                     self.brackets(dst, color)?;
                 }
-                Layer::Monster { id, burning } => {
+                Layer::Monster(monster) => {
+                    let id = scene.id(monster.id);
                     if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
                         self.center(dst, 1, "Z", RED)?;
                     }
                     self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
-                    if burning {
-                        // Few packs draw the effect itself. A half-size
-                        // flame cannot be mistaken for a field on the tile.
-                        let half = dst.width() / 2;
-                        let corner = Rect::new(dst.right() - half as i32, dst.top(), half, half);
-                        let seed = variant(pos);
-                        if !self.atlas.draw(
-                            &mut self.canvas,
-                            "overlay_effect_onfire",
-                            dst,
-                            seed,
-                            0,
-                        )? && !self
-                            .atlas
-                            .draw(&mut self.canvas, "fd_fire", corner, seed, 0)?
-                        {
-                            self.center(corner, 1, "▲", AMBER)?;
-                        }
+                    if monster.burning {
+                        self.flame(pos, dst)?;
                     }
                 }
-                Layer::Player => self.player(game, dst)?,
+                Layer::Player => self.player(scene, &scene.player, dst)?,
             }
         }
         self.brackets(player, AMBER)?;
-        let selected = game.guide_exit.and_then(|dir| mission.region_exit(dir));
+        let mut marks = scene.marks.as_slice();
         if let Some(walk) = &client.walk {
+            // The previewed walk replaces the suggested route.
+            marks = &marks[scene.guided..];
             for &(_, pos) in &walk.steps {
                 let r = view.square(pos);
                 if panel.has_intersection(r) {
@@ -537,73 +479,106 @@ impl Display<'_, '_> {
                 }
             }
         }
-        for &pos in route.iter().filter(|_| client.walk.is_none()) {
-            let r = view.square(pos);
-            if panel.has_intersection(r) && !hidden(world, pos) {
-                let center = r.center();
-                self.fill(Rect::new(center.x - 3, center.y - 3, 6, 6), AMBER)?;
-            }
-        }
-        let arrows = if view.projection == Projection::Isometric {
-            ["↖", "↗", "↘", "↙"]
-        } else {
-            ["↑", "→", "↓", "←"]
-        };
-        for (dir, arrow) in SIDES.into_iter().zip(arrows) {
-            if let Some(pos) = mission.region_exit(dir).filter(|&p| !hidden(world, p)) {
-                let dst = view.square(pos);
-                self.ground_fill(dst, Color::RGBA(10, 36, 42, 160))?;
-                self.center(
-                    dst,
-                    1,
-                    arrow,
-                    if Some(pos) == selected { AMBER } else { AQUA },
-                )?;
-            }
-        }
-        if let Some(pos) = game
-            .guide_stair
-            .filter(|&p| p != world.player() && !hidden(world, p))
-        {
-            self.brackets(view.square(pos), AMBER)?;
-        }
-        for pos in [mission.target(), mission.sector_gate()]
-            .into_iter()
-            .flatten()
-        {
-            if !hidden(world, pos) {
-                let dst = view.square(pos);
-                self.brackets(dst, AQUA)?;
-                if pos == mission.relay || Some(pos) == mission.sector_gate() {
-                    self.center(dst, 1, ">", AQUA)?;
-                }
-            }
-        }
-        for charge in world.active_explosives() {
-            if !hidden(world, charge.position) {
-                let dst = view.square(charge.position);
-                self.brackets(dst, RED)?;
-                self.center(dst, 1, "!", RED)?;
-            }
-        }
-        if let Some(aim) = game.aim {
-            for pos in world.projectile_path(aim.target) {
-                if !hidden(world, pos) {
-                    let center = view.square(pos).center();
-                    self.fill(Rect::new(center.x - 2, center.y - 2, 4, 4), RED)?;
-                }
-            }
-            self.brackets(view.square(aim.target), RED)?;
-        }
+        self.marks(view, marks)?;
         if !client.settings && client.slots.selected.is_none() {
             if let Some(pos) = view
                 .pick(client.cursor)
-                .filter(|&pos| map.at(pos).is_some())
+                .filter(|pos| pos.x < scene.width && pos.y < scene.height)
             {
                 self.outline(view.square(pos), WHITE)?;
             }
         }
         self.canvas.set_clip_rect(None);
         Ok(())
+    }
+
+    /// Few packs draw the effect itself. A half-size flame cannot be
+    /// mistaken for a field on the tile.
+    fn flame(&mut self, pos: Point, dst: Rect) -> Result<()> {
+        let half = dst.width() / 2;
+        let corner = Rect::new(dst.right() - half as i32, dst.top(), half, half);
+        let seed = variant(pos);
+        if !self
+            .atlas
+            .draw(&mut self.canvas, "overlay_effect_onfire", dst, seed, 0)?
+            && !self
+                .atlas
+                .draw(&mut self.canvas, "fd_fire", corner, seed, 0)?
+        {
+            self.center(corner, 1, "▲", AMBER)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use sdl2::{image::InitFlag, pixels::PixelFormatEnum};
+
+    use super::*;
+    use crate::{
+        graphics::{asset_root, HEIGHT, WIDTH},
+        view::marks::Tone,
+    };
+
+    /// A package that adds a sign only adds data. Paint marks that no part
+    /// of the game makes, and look for each colour on its own square. SDL
+    /// allows one thread per process, so no other test may start it.
+    #[test]
+    fn an_unknown_mark_is_drawn_from_its_look_alone() {
+        std::env::set_var("SDL_VIDEODRIVER", "dummy");
+        let root = asset_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let sdl = sdl2::init().unwrap();
+        let window = sdl.video().unwrap().window("marks", WIDTH, HEIGHT);
+        let _images = sdl2::image::init(InitFlag::PNG).unwrap();
+        let ttf = sdl2::ttf::init().unwrap();
+        let canvas = window.build().unwrap().into_canvas().software();
+        let canvas = canvas.build().unwrap();
+        let creator = canvas.texture_creator();
+        let mut display = Display::new(canvas, &creator, &ttf, &root, 0).unwrap();
+        let home = Point { x: 20, y: 20 };
+        let mark = |x, shape, tone, glyph| Mark {
+            at: Point { x, y: 20 },
+            shape,
+            tone,
+            glyph,
+        };
+        let to = Direction::East;
+        let signs = [
+            mark(18, Shape::Fill, Tone::Muted, Some('Q')),
+            mark(19, Shape::Frame, Tone::Warn, None),
+            mark(20, Shape::Dot { size: 8 }, Tone::Plain, None),
+            mark(21, Shape::Arrow { to }, Tone::Good, None),
+            mark(22, Shape::Frame, Tone::Danger, Some('!')),
+        ];
+        for projection in [Projection::Square, Projection::Isometric] {
+            let view = Viewport::new(projection, home, 48, (0, 0), (0, 0), false);
+            for sign in signs {
+                display.canvas.set_draw_color(Color::RGB(1, 2, 3));
+                display.canvas.clear();
+                let square = view.square(sign.at);
+                let read = |display: &Display, area| {
+                    let format = PixelFormatEnum::RGB24;
+                    display.canvas.read_pixels(area, format).unwrap()
+                };
+                let before = read(&display, None);
+                // Marks outside the panel cost nothing and draw nothing.
+                let far = Mark {
+                    at: Point { x: 900, y: 900 },
+                    ..sign
+                };
+                display.marks(view, &[far]).unwrap();
+                assert!(before == read(&display, None));
+                display.marks(view, &[sign]).unwrap();
+                let color = Color::from(sign.tone);
+                let painted = read(&display, Some(square)).chunks(3).any(|rgb| {
+                    let near = |a: u8, b: u8| a.abs_diff(b) < 8;
+                    near(rgb[0], color.r) && near(rgb[1], color.g) && near(rgb[2], color.b)
+                });
+                assert!(painted, "{sign:?} at {square:?}");
+            }
+        }
     }
 }

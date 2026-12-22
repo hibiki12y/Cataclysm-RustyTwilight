@@ -1,0 +1,1170 @@
+//! Everything a front end may ask of a running game. A front end sends a
+//! [`Command`] and shows what [`apply`] left behind. No terminal or SDL types.
+
+pub(crate) mod keys;
+pub(crate) mod pointer;
+pub(crate) mod slots;
+pub(crate) mod walk;
+
+use std::{fmt, time::Instant};
+
+use crt_core::Point;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    controls::{Mode, Notice, Session},
+    view::screen::scrollable,
+};
+use pointer::Act;
+use slots::{Action, Slots, Storage};
+use walk::Walk;
+
+/// One request of the player who owns this game. Watchers never send one.
+/// Variants without data are `Save {}`: serde accepts unknown fields on a
+/// unit variant even with `deny_unknown_fields`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Command {
+    /// Physical key. [`keys::translate`] gives it a meaning in the current state.
+    Press {
+        key: Input,
+    },
+    /// Composed or pasted text. Refused unless a text field is open.
+    Text {
+        text: String,
+    },
+    /// Exact session key. Lists and buttons send this: Key 'p' is Persuade,
+    /// Press 'p' is Save. Outside text input 'r' is refused.
+    Key {
+        key: char,
+    },
+    /// Leave the current screen first, then Key. Never accepts 'r'.
+    Open {
+        key: char,
+    },
+    /// Free cursor moves in a list, down for positive numbers.
+    Scroll {
+        rows: i32,
+    },
+    /// Own coordinates: `crt_core::Point` accepts unknown fields.
+    Click {
+        x: u16,
+        y: u16,
+        button: Button,
+    },
+    /// Start or stop the previewed route.
+    Walk {},
+    /// Take one step of a started route. The front end owns the timer.
+    Stride {},
+    /// Forget the route.
+    Stop {},
+    /// Esc: leave a prompt, a screen or, on the map, the game.
+    Back {},
+    /// The only way to restart.
+    Restart {},
+    /// Select a save slot from zero, or leave the slot screen with None.
+    Slot {
+        index: Option<u8>,
+    },
+    /// Write the selected slot, or the active one when none is selected.
+    Save {},
+    /// Read the selected slot.
+    Load {},
+    Quit {},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Input {
+    Char(char),
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Esc,
+    Backspace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Button {
+    Primary,
+    Secondary,
+}
+
+#[must_use]
+#[derive(Debug)]
+pub(crate) enum Reply {
+    /// The session, the slot choice or the route may have changed.
+    Done,
+    /// As [`Reply::Done`], but the autosave that was due has failed.
+    Unsaved,
+    /// The input means nothing here. A front end may use it itself.
+    Ignored,
+    /// The chosen slot is about to be overwritten or read. The same command
+    /// again confirms.
+    Confirm,
+    /// Nothing was recorded for the refused part. Letters typed before a
+    /// refused one stay, and a route has ended.
+    // The terminal shows no reason, so only SDL and the tests read it.
+    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
+    Refused(Refusal),
+    Quit,
+}
+
+/// Only `kind` may leave the process. `detail` can hold a file path, so
+/// neither the JSON nor the message of a refusal contains it.
+#[derive(Debug, Serialize)]
+pub(crate) struct Refusal {
+    pub kind: Refused,
+    #[serde(skip)]
+    pub detail: anyhow::Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Refused {
+    NotNow,
+    Unreachable,
+    WalkStopped,
+    Slot,
+    Text,
+}
+
+impl Refused {
+    fn with(self, detail: impl Into<anyhow::Error>) -> Refusal {
+        Refusal {
+            kind: self,
+            detail: detail.into(),
+        }
+    }
+
+    fn because(self, detail: &'static str) -> Refusal {
+        self.with(anyhow::Error::msg(detail))
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "refused: {:?}", self.kind)
+    }
+}
+
+/// The local cause stays reachable for a log on this computer.
+impl std::error::Error for Refusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.detail.as_ref())
+    }
+}
+
+/// What a front end keeps beside the session. Borrowed, so that a client
+/// with more state of its own keeps these fields where they are.
+pub(crate) struct Desk<'d, 'a, 'b> {
+    pub slots: &'d mut Slots,
+    pub walk: &'d mut Option<Walk>,
+    pub storage: &'d mut Storage<'a, 'b>,
+}
+
+/// Zone, position and cursor for a camera that follows the survivor.
+#[cfg(feature = "graphics")]
+pub(crate) struct Place {
+    pub zone: String,
+    pub player: Point,
+    pub focus: Option<Point>,
+}
+
+#[cfg(feature = "graphics")]
+pub(crate) fn place(game: &Session) -> Place {
+    let world = &game.mission.world;
+    Place {
+        zone: world.active_zone().to_owned(),
+        player: world.player(),
+        focus: game.aim.map(|aim| aim.target),
+    }
+}
+
+/// No list needs more rows at once. The limit keeps one command short.
+const SCROLL_LIMIT: u32 = 1024;
+
+/// The only function through which a front end changes a session.
+pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    let act = match cmd {
+        Command::Press { key } => if desk.slots.selected.is_some() {
+            desk.slots.press(key)
+        } else if desk.walk.is_some() && matches!(key, Input::Enter | Input::Char(' ')) {
+            Some(Command::Walk {})
+        } else {
+            keys::translate(key, game)
+        }
+        .map(Act::Command),
+        // The slot screen covers the map.
+        Command::Click { .. } if desk.slots.selected.is_some() => None,
+        Command::Click { x, y, button } => {
+            pointer::click(game, desk.walk.as_ref(), Point { x, y }, button)
+        }
+        cmd => Some(Act::Command(cmd)),
+    };
+    act.map_or(Reply::Ignored, |act| {
+        run(act, game, desk).unwrap_or_else(Reply::Refused)
+    })
+}
+
+/// A successful key is also the moment at which an autosave can be due.
+/// False reports that it failed.
+fn press_key<'a>(
+    key: char,
+    game: &mut Session<'a>,
+    storage: &mut Storage<'a, '_>,
+) -> Result<bool, Refusal> {
+    game.key(key).map_err(|e| Refused::NotNow.with(e))?;
+    let saved = storage.autosave.after_input(game).is_ok();
+    if !saved {
+        game.notice = Some(Notice::SaveFailed);
+    }
+    Ok(saved)
+}
+
+fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<Reply, Refusal> {
+    let Desk {
+        slots,
+        walk,
+        storage,
+    } = desk;
+    // Every other request ends a route. Back does nothing more than that.
+    if !matches!(act, Act::Command(Command::Walk {} | Command::Stride {}))
+        && walk.take().is_some()
+        && matches!(act, Act::Command(Command::Back {}))
+    {
+        return Ok(Reply::Done);
+    }
+    // Only the same command again may confirm an overwrite.
+    if !matches!(act, Act::Command(Command::Save {} | Command::Load {})) {
+        slots.pending = None;
+    }
+    let cmd = match act {
+        Act::Command(cmd) => cmd,
+        Act::Preview(target) => {
+            *walk = Walk::plan(game, target);
+            return if walk.is_some() {
+                Ok(Reply::Done)
+            } else {
+                Err(Refused::Unreachable.because("no known route to this square"))
+            };
+        }
+        // Aiming and inspecting spend no time, so no autosave can be due.
+        Act::Aim(target) => {
+            pointer::aim(game, target).map_err(|e| Refused::NotNow.with(e))?;
+            return Ok(Reply::Done);
+        }
+        Act::Inspect(key, id) => {
+            pointer::inspect(game, key, id).map_err(|e| Refused::NotNow.with(e))?;
+            return Ok(Reply::Done);
+        }
+    };
+    let editing = game.editing();
+    let mut saved = true;
+    match cmd {
+        Command::Press { .. } | Command::Click { .. } => {
+            unreachable!("resolved by apply")
+        }
+        Command::Text { text } => {
+            if !editing {
+                return Err(Refused::NotNow.because("no text field is open"));
+            }
+            if text.chars().any(char::is_control) {
+                return Err(Refused::Text.because("text contains a control character"));
+            }
+            // A full stop or slash can close the field. The next letter
+            // would then be a command.
+            for ch in text.chars() {
+                if !game.editing() {
+                    break;
+                }
+                saved &= press_key(ch, game, storage).map_err(|e| Refused::Text.with(e.detail))?;
+            }
+        }
+        // 'r' passes every menu and reaches the restart. Open always
+        // closes a text field first, so there it is never a letter.
+        Command::Key { key: 'r' | 'R' } if !editing => {
+            return Err(Refused::NotNow.because("restart has its own command"));
+        }
+        Command::Open { key: 'r' | 'R' } => {
+            return Err(Refused::NotNow.because("restart has its own command"));
+        }
+        Command::Key { key } => saved = press_key(key, game, storage)?,
+        Command::Open { key } => {
+            game.cancel();
+            saved = press_key(key, game, storage)?;
+        }
+        Command::Scroll { rows } => {
+            let count = rows.unsigned_abs();
+            if !scrollable(game) || count > SCROLL_LIMIT {
+                return Err(Refused::NotNow.because("no list to scroll"));
+            }
+            let key = if rows < 0 { 'k' } else { 'j' };
+            for _ in 0..count {
+                game.key(key).map_err(|e| Refused::NotNow.with(e))?;
+            }
+        }
+        Command::Walk {} => match walk {
+            Some(route) if route.due.is_none() => route.due = Some(Instant::now()),
+            Some(_) => *walk = None,
+            None => return Err(Refused::NotNow.because("no route")),
+        },
+        Command::Stride {} => {
+            if walk.as_ref().map_or(true, |route| route.due.is_none()) {
+                return Err(Refused::NotNow.because("no route in motion"));
+            }
+            let mut route = walk.take().expect("started route");
+            let Some(key) = route.next(game) else {
+                return Err(Refused::WalkStopped.because("the way ahead changed"));
+            };
+            saved = press_key(key, game, storage)?;
+            if saved && route.advance(game) {
+                *walk = Some(route);
+            }
+        }
+        Command::Stop {} => {}
+        Command::Back {} if slots.selected.is_some() => slots.select(None),
+        Command::Back {} => match keys::prompt_exit(game) {
+            Some(key) => saved = press_key(key, game, storage)?,
+            None if game.mode == Mode::Move => return Ok(Reply::Quit),
+            None => game.cancel(),
+        },
+        Command::Restart {} => {
+            if editing {
+                return Err(Refused::NotNow.because("close the text field first"));
+            }
+            saved = press_key('r', game, storage)?;
+        }
+        Command::Slot { index } => {
+            let index = index.map(usize::from);
+            if index.is_some_and(|i| i >= slots.paths.len()) {
+                return Err(Refused::Slot.because("no such save slot"));
+            }
+            slots.select(index);
+        }
+        Command::Load {} if slots.selected.is_none() => {
+            return Err(Refused::Slot.because("select a save slot first"));
+        }
+        Command::Load {} => {
+            let read = slots.apply(Action::Read, game, storage);
+            if !read.map_err(|e| Refused::Slot.with(e))? {
+                return Ok(Reply::Confirm);
+            }
+        }
+        Command::Save {} => match slots.apply(Action::Write, game, storage) {
+            Ok(true) => game.notice = Some(Notice::Saved),
+            Ok(false) => return Ok(Reply::Confirm),
+            Err(error) => {
+                game.notice = Some(Notice::SaveFailed);
+                return Err(Refused::Slot.with(error));
+            }
+        },
+        Command::Quit {} => return Ok(Reply::Quit),
+    }
+    Ok(if saved { Reply::Done } else { Reply::Unsaved })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::{
+        checkpoint::{self, Autosave, Slot},
+        controls::step_key,
+        mission::{CampaignRules, Start},
+        view::{snapshot::Snapshot, Language, View},
+    };
+    use crt_core::{Catalog, Direction, MapLibrary, Survivor};
+    use std::{
+        path::{Path, PathBuf},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            OnceLock,
+        },
+    };
+    use unicode_width::UnicodeWidthStr;
+
+    pub(crate) fn checkout() -> &'static (Catalog, MapLibrary) {
+        static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+        DATA.get_or_init(|| {
+            Catalog::load_with_start_maps(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+            )
+            .unwrap()
+        })
+    }
+
+    pub(crate) fn campaign(rules: CampaignRules, quest_id: Option<&str>) -> Session<'static> {
+        let (data, maps) = checkout();
+        Session::new(
+            Start {
+                campaign: true,
+                campaign_rules: rules,
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                quest_id,
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        )
+    }
+
+    pub(crate) fn encode(game: &Session) -> Vec<u8> {
+        checkpoint::encode(game.mission.world.map().catalog(), game).unwrap()
+    }
+
+    /// Compare whole checkpoints. The recorded keys come first because a
+    /// failure there is readable.
+    pub(crate) fn assert_same(a: &Session, b: &Session, label: impl std::fmt::Debug) {
+        assert_eq!(a.commands(), b.commands(), "{label:?}");
+        assert!(encode(a) == encode(b), "{label:?}: other state");
+    }
+
+    /// A player without a screen: save files, slots and a route, but no
+    /// terminal and no window. Tests act only through its commands.
+    pub(crate) struct Table {
+        folder: PathBuf,
+        manual: Slot<'static>,
+        autosave: Autosave<'static>,
+        pub slots: Slots,
+        pub walk: Option<Walk>,
+    }
+
+    impl Table {
+        pub fn new(game: &Session<'static>) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let folder = std::env::temp_dir().join(format!(
+                "crt-client-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&folder).unwrap();
+            // Saves of a session borrow their paths for as long as its data.
+            let leak = |path: PathBuf| -> &'static Path { Box::leak(path.into_boxed_path()) };
+            let manual = Slot {
+                path: leak(folder.join("manual")),
+                data_dir: leak(folder.clone()),
+                data: game.mission.world.map().catalog(),
+            };
+            let auto = leak(folder.join("auto"));
+            Self {
+                autosave: Autosave::new(&manual, Some(auto), None, game).unwrap(),
+                slots: Slots::new(manual.path),
+                walk: None,
+                manual,
+                folder,
+            }
+        }
+
+        /// Run one command with the storage of this player.
+        pub fn with_storage<T>(
+            &mut self,
+            run: impl FnOnce(&mut Slots, &mut Option<Walk>, &mut Storage<'static, '_>) -> T,
+        ) -> T {
+            let mut storage = Storage {
+                manual: &self.manual,
+                autosave: &mut self.autosave,
+                maps: Some(&checkout().1),
+                load: None,
+            };
+            run(&mut self.slots, &mut self.walk, &mut storage)
+        }
+
+        pub fn send(&mut self, cmd: Command, game: &mut Session<'static>) -> Reply {
+            self.with_storage(|slots, walk, storage| {
+                apply(
+                    cmd,
+                    game,
+                    Desk {
+                        slots,
+                        walk,
+                        storage,
+                    },
+                )
+            })
+        }
+
+        pub fn done(&mut self, cmd: Command, game: &mut Session<'static>) {
+            let reply = self.send(cmd.clone(), game);
+            assert!(matches!(reply, Reply::Done), "{cmd:?}: {reply:?}");
+        }
+
+        pub fn refused(&mut self, cmd: Command, game: &mut Session<'static>, kind: Refused) {
+            match self.send(cmd.clone(), game) {
+                Reply::Refused(refusal) => assert_eq!(refusal.kind, kind, "{cmd:?}"),
+                reply => panic!("{cmd:?}: {reply:?}"),
+            }
+        }
+
+        pub fn press(&mut self, key: Input, game: &mut Session<'static>) {
+            self.done(Command::Press { key }, game);
+        }
+
+        pub fn type_keys(&mut self, keys: &str, game: &mut Session<'static>) {
+            for ch in keys.chars() {
+                self.press(Input::Char(ch), game);
+            }
+        }
+
+        pub fn click(&mut self, at: Point, button: Button, game: &mut Session<'static>) -> Reply {
+            let Point { x, y } = at;
+            self.send(Command::Click { x, y, button }, game)
+        }
+
+        fn file(&self, index: usize) -> Vec<u8> {
+            std::fs::read(&self.slots.paths[index]).unwrap()
+        }
+    }
+
+    impl Drop for Table {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// Both languages have to fit both supported terminal sizes.
+    fn screens(game: &Session, label: (&str, &str)) {
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            for language in [Language::Ko, Language::En] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                assert!(
+                    frame.lines().all(|line| line.width() <= usize::from(cols)),
+                    "{frame}"
+                );
+                assert!(frame.contains(language.text(label.0, label.1)), "{frame}");
+            }
+        }
+    }
+
+    pub(crate) const MODES: [Mode; 21] = [
+        Mode::Move,
+        Mode::Rest,
+        Mode::Character,
+        Mode::Crafting,
+        Mode::Homestead,
+        Mode::Community,
+        Mode::Mobility,
+        Mode::Vehicle,
+        Mode::Powers,
+        Mode::Tactics,
+        Mode::Weather,
+        Mode::Open,
+        Mode::Close,
+        Mode::Reach,
+        Mode::Treat,
+        Mode::Combat,
+        Mode::Aim,
+        Mode::Overmap,
+        Mode::Inventory,
+        Mode::Nearby,
+        Mode::Carried,
+    ];
+
+    /// Play a whole session without a screen: move, open a list, save inside
+    /// it, resume, restart and quit. A replay of the same keys, which is what
+    /// --replay and --save do, has to write the same bytes. The second run
+    /// uses the rules of an old campaign, which must not change either.
+    #[test]
+    fn a_campaign_played_with_commands_equals_its_replay() {
+        for rules in [CampaignRules::default(), CampaignRules::CombatEffects] {
+            let mut game = campaign(rules, None);
+            let mut table = Table::new(&game);
+            let fresh = encode(&game);
+            let mut typed = campaign(rules, None);
+            let same = |table: &Table, typed: &Session| {
+                let expected = encode(typed);
+                assert!(table.file(0) == expected, "{rules:?}");
+            };
+            table.type_keys("aeddva", &mut game);
+            table.done(Command::Open { key: ';' }, &mut game);
+            table.press(Input::Down, &mut game);
+            screens(&game, ("소지품", "CARRIED"));
+            table.done(Command::Save {}, &mut game);
+            assert_eq!(game.notice, Some(Notice::Saved));
+            typed.replay("aeddva;s").unwrap();
+            same(&table, &typed);
+
+            // Resume in the middle of the list and go on from there.
+            table.done(Command::Slot { index: Some(0) }, &mut game);
+            assert!(matches!(
+                table.send(Command::Load {}, &mut game),
+                Reply::Confirm
+            ));
+            table.done(Command::Load {}, &mut game);
+            assert_eq!(game.mode, Mode::Carried);
+            assert_same(&game, &typed, ());
+            table.press(Input::Esc, &mut game);
+            for key in [Input::Down, Input::Down, Input::Left, Input::Char('5')] {
+                table.press(key, &mut game);
+            }
+            table.press(Input::Char('P'), &mut game);
+            typed.replay(";ssa5").unwrap();
+            same(&table, &typed);
+
+            table.done(Command::Restart {}, &mut game);
+            assert!(encode(&game) == fresh);
+            assert!(matches!(
+                table.send(Command::Quit {}, &mut game),
+                Reply::Quit
+            ));
+            assert!(matches!(
+                table.send(Command::Back {}, &mut game),
+                Reply::Quit
+            ));
+            assert!(encode(&game) == fresh);
+        }
+    }
+
+    /// Sixty turns make an autosave due. It has to be written by the command
+    /// that ends the last turn, while free browsing never writes one.
+    #[test]
+    fn autosave_follows_commands_that_take_time() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let auto = table.folder.join("auto");
+        table.type_keys(&"5".repeat(59), &mut game);
+        table.type_keys(";", &mut game);
+        table.done(Command::Scroll { rows: 1 }, &mut game);
+        table.done(Command::Back {}, &mut game);
+        assert!(!auto.exists());
+        table.type_keys("5", &mut game);
+        assert_eq!(std::fs::read(auto).unwrap(), encode(&game));
+    }
+
+    /// A directory takes the place of the autosave file, so that every turn
+    /// from the sixtieth on fails to write it. Each of these turns reports its
+    /// own failure. The slot screen succeeds although the old warning is still
+    /// shown. A later turn can write the file again.
+    #[test]
+    fn only_the_command_that_failed_to_save_reports_it() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let auto = table.folder.join("auto");
+        std::fs::create_dir(&auto).unwrap();
+        table.type_keys(&"5".repeat(59), &mut game);
+        for _ in 0..2 {
+            let turn = table.send(Command::Key { key: '5' }, &mut game);
+            assert!(matches!(turn, Reply::Unsaved), "{turn:?}");
+            for index in [Some(0), None] {
+                table.done(Command::Slot { index }, &mut game);
+                assert_eq!(game.notice, Some(Notice::SaveFailed));
+            }
+        }
+        // Even a free key tries again while the autosave is overdue.
+        let list = table.send(Command::Key { key: ';' }, &mut game);
+        assert!(matches!(list, Reply::Unsaved), "{list:?}");
+        table.done(Command::Back {}, &mut game);
+        std::fs::remove_dir(&auto).unwrap();
+        table.type_keys("5", &mut game);
+        assert_eq!(game.notice, None);
+        assert_eq!(std::fs::read(auto).unwrap(), encode(&game));
+    }
+
+    /// Choose a slot, confirm an overwrite and read it back with Slot, Save
+    /// and Load alone. A load without a choice is refused, another command
+    /// withdraws the confirmation, and a refusal shows no file path.
+    #[test]
+    fn slots_need_a_choice_and_a_confirmation() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let start = encode(&game);
+        table.refused(Command::Load {}, &mut game, Refused::Slot);
+        table.refused(Command::Slot { index: Some(4) }, &mut game, Refused::Slot);
+        let second = Command::Slot { index: Some(1) };
+        table.done(second.clone(), &mut game);
+        table.done(Command::Save {}, &mut game);
+        assert_eq!((table.slots.active, table.slots.selected), (1, None));
+        assert_eq!(table.file(1), start);
+
+        table.type_keys("55", &mut game);
+        let later = encode(&game);
+        table.done(second.clone(), &mut game);
+        let confirm = |reply| assert!(matches!(reply, Reply::Confirm), "{reply:?}");
+        confirm(table.send(Command::Save {}, &mut game));
+        // Load is another request, so it asks again instead of confirming.
+        confirm(table.send(Command::Load {}, &mut game));
+        confirm(table.send(Command::Save {}, &mut game));
+        table.done(second.clone(), &mut game);
+        confirm(table.send(Command::Save {}, &mut game));
+        assert_eq!(table.file(1), start);
+        table.done(Command::Save {}, &mut game);
+        assert_eq!(table.file(1), later);
+
+        table.type_keys("5", &mut game);
+        table.done(second, &mut game);
+        confirm(table.send(Command::Load {}, &mut game));
+        assert_ne!(encode(&game), later);
+        table.done(Command::Load {}, &mut game);
+        assert!(encode(&game) == later);
+
+        std::fs::write(&table.slots.paths[2], "unrelated").unwrap();
+        table.done(Command::Slot { index: Some(2) }, &mut game);
+        confirm(table.send(Command::Load {}, &mut game));
+        let Reply::Refused(refusal) = table.send(Command::Load {}, &mut game) else {
+            panic!("an unrelated file is no save");
+        };
+        assert_eq!(
+            serde_json::to_string(&refusal).unwrap(),
+            r#"{"kind":"slot"}"#
+        );
+        let folder = table.folder.to_str().unwrap();
+        assert!(!refusal.to_string().contains(folder));
+        assert!(format!("{:#}", refusal.detail).contains(folder));
+        assert!(encode(&game) == later);
+        table.done(Command::Back {}, &mut game);
+        assert_eq!(table.slots.selected, None);
+    }
+
+    /// The slot screen covers the game. Its keys choose and confirm slots,
+    /// and neither a letter nor a click reaches the survivor behind it.
+    #[test]
+    fn the_slot_screen_keeps_keys_and_clicks_from_the_game() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        table.done(Command::Slot { index: Some(0) }, &mut game);
+        table.press(Input::Up, &mut game);
+        assert_eq!(table.slots.selected, Some(3));
+        table.press(Input::Down, &mut game);
+        assert_eq!(table.slots.selected, Some(0));
+        table.press(Input::Char('3'), &mut game);
+        assert_eq!(table.slots.selected, Some(2));
+        let mut ignored = vec![Command::Click {
+            x: game.mission.world.player().x,
+            y: game.mission.world.player().y,
+            button: Button::Primary,
+        }];
+        ignored.extend(
+            [Input::Enter, Input::Char('q'), Input::Char('5')].map(|key| Command::Press { key }),
+        );
+        for cmd in ignored {
+            assert!(matches!(table.send(cmd, &mut game), Reply::Ignored));
+        }
+        table.press(Input::Char('p'), &mut game);
+        assert_eq!(table.file(2), before);
+        table.done(Command::Slot { index: Some(2) }, &mut game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(table.slots.selected, None);
+        assert!(encode(&game) == before);
+    }
+
+    /// In every mode the letter r in Key or Open would run into the restart.
+    /// Both are refused before anything changes, in either case. Restart and
+    /// the physical key give the same result as r has always given.
+    #[test]
+    fn only_restart_restarts() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let fresh = encode(&game);
+        table.type_keys("a", &mut game);
+        let moved = game.mission.clone();
+        for mode in MODES {
+            for cmd in ['r', 'R']
+                .into_iter()
+                .flat_map(|key| [Command::Key { key }, Command::Open { key }])
+            {
+                game.mode = mode;
+                table.refused(cmd, &mut game, Refused::NotNow);
+                assert_eq!((game.mode, game.commands()), (mode, "a"));
+                assert_eq!(
+                    game.mission.world.elapsed_moves(),
+                    moved.world.elapsed_moves()
+                );
+            }
+            for cmd in [
+                Command::Restart {},
+                Command::Press {
+                    key: Input::Char('R'),
+                },
+            ] {
+                let mut run = Session::new(game.initial.clone());
+                run.key('a').unwrap();
+                run.mode = mode;
+                table.done(cmd, &mut run);
+                assert!(encode(&run) == fresh, "{mode:?}");
+            }
+        }
+        // In a text field r is a letter. Open would close the field first.
+        game.mode = Mode::Move;
+        table.type_keys(";/", &mut game);
+        table.done(Command::Key { key: 'r' }, &mut game);
+        table.press(Input::Char('R'), &mut game);
+        table.refused(Command::Open { key: 'r' }, &mut game, Refused::NotNow);
+        table.refused(Command::Restart {}, &mut game, Refused::NotNow);
+        assert_eq!(game.menu.filter, "rr");
+        assert_eq!(game.commands(), "a");
+    }
+
+    /// The scavenger of a real assignment can be persuaded with the letter p
+    /// of the action list. The physical key P saves the open conversation.
+    #[test]
+    fn a_listed_p_persuades_and_the_physical_p_saves() {
+        let mut game = campaign(CampaignRules::default(), Some("MISSION_SCIENCE_REP_1"));
+        let mut table = Table::new(&game);
+        let mut keys = String::from("\"a.aeddvag");
+        table.type_keys(&keys, &mut game);
+        let gate = game.mission.region_exit(Direction::East).unwrap();
+        while game.mission.world.player() != gate {
+            table.type_keys(">", &mut game);
+            keys.push('>');
+        }
+        table.type_keys("d", &mut game);
+        keys.push('d');
+        let id = game.mission.world.supply_drop().unwrap().scavenger;
+        for _ in 0..140 {
+            let world = &game.mission.world;
+            let at = world.npc(id).unwrap().position;
+            let route = Direction::ALL
+                .into_iter()
+                .filter_map(|dir| at.neighbor(dir))
+                .filter_map(|p| world.walking_route_avoiding(p, Some(at)))
+                .min_by_key(|route| route.moves)
+                .unwrap();
+            let Some(&step) = route.steps.first() else {
+                break;
+            };
+            table.type_keys(&step_key(step).to_string(), &mut game);
+            keys.push(step_key(step));
+        }
+        table.type_keys("\"", &mut game);
+        for language in [Language::Ko, Language::En] {
+            let entry = ('p', language.text("설득", "Persuade"));
+            assert!(language.actions(&game).1.contains(&entry));
+        }
+        let talk = game.community.input;
+        table.press(Input::Char('p'), &mut game);
+        assert_eq!(game.community.input, talk);
+        assert_eq!(table.file(0), encode(&game));
+        table.done(Command::Key { key: 'p' }, &mut game);
+        assert_eq!(
+            game.community.input,
+            crate::controls::CommunityInput::Persuade
+        );
+        let mut typed = Session::new(game.initial.clone());
+        typed.replay(&keys).unwrap();
+        typed.replay("\"p.").unwrap();
+        table.press(Input::Enter, &mut game);
+        assert_eq!(game.commands(), typed.commands());
+        assert_same(&game, &typed, ());
+    }
+
+    /// Text is refused without an open field and with a control character.
+    /// Letters that are commands elsewhere stay letters. When a full stop
+    /// closes the field, the rest is dropped instead of acting on the game.
+    #[test]
+    fn text_never_becomes_a_command() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let text = |text: &str| Command::Text { text: text.into() };
+        table.type_keys("a;", &mut game);
+        let before = encode(&game);
+        table.refused(text("qpr"), &mut game, Refused::NotNow);
+        table.type_keys("/", &mut game);
+        for control in ["ab\n", "\u{8}", "\u{1b}"] {
+            table.refused(text(control), &mut game, Refused::Text);
+            assert_eq!(game.menu.filter, "");
+        }
+        table.done(text("qPr"), &mut game);
+        assert_eq!(game.menu.filter, "qpr");
+        screens(&game, ("qpr", "qpr"));
+
+        // Resume in the middle of the word.
+        table.done(Command::Save {}, &mut game);
+        table.done(Command::Slot { index: Some(0) }, &mut game);
+        assert!(matches!(
+            table.send(Command::Load {}, &mut game),
+            Reply::Confirm
+        ));
+        table.done(Command::Load {}, &mut game);
+        assert!(game.editing());
+        table.done(text("rq.rpq5"), &mut game);
+        assert!(!game.editing());
+        assert_eq!(
+            (game.mode, game.menu.filter.as_str()),
+            (Mode::Carried, "qprrq")
+        );
+        assert_eq!(game.commands(), "a");
+        table.done(Command::Back {}, &mut game);
+        table.type_keys(";", &mut game);
+        assert!(encode(&game) == before);
+
+        // A pet name accepts Hangul and keeps upper case.
+        table.done(Command::Back {}, &mut game);
+        game.mode = Mode::Mobility;
+        game.mobility.pet_name = Some(String::new());
+        table.done(text("QRP 온별"), &mut game);
+        assert_eq!(game.mobility.pet_name.as_deref(), Some("QRP 온별"));
+        table.refused(text("가나다라마바사"), &mut game, Refused::Text);
+        assert_eq!(game.commands(), "a");
+    }
+
+    /// In a list J and K only move the cursor. On the map they are steps, on
+    /// the drive screen K switches the freezers, and while a drop square is
+    /// chosen J drops the item. Scroll is refused there.
+    #[test]
+    fn scrolling_is_free_and_only_works_in_lists() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        table.refused(Command::Scroll { rows: 1 }, &mut game, Refused::NotNow);
+        for mode in MODES {
+            game.mode = mode;
+            if !scrollable(&game) {
+                table.refused(Command::Scroll { rows: -1 }, &mut game, Refused::NotNow);
+                assert_eq!(game.mode, mode);
+            }
+        }
+        game.mode = Mode::Move;
+        table.type_keys(",", &mut game);
+        table.done(Command::Scroll { rows: 3 }, &mut game);
+        let mut typed = Session::new(game.initial.clone());
+        typed.replay(",jjj").unwrap();
+        assert_same(&game, &typed, ());
+        table.done(Command::Scroll { rows: -2 }, &mut game);
+        typed.replay("kk").unwrap();
+        assert_same(&game, &typed, ());
+        table.refused(
+            Command::Scroll { rows: i32::MIN },
+            &mut game,
+            Refused::NotNow,
+        );
+        assert_same(&game, &typed, ());
+        game.menu.aiming = true;
+        table.refused(Command::Scroll { rows: 1 }, &mut game, Refused::NotNow);
+        table.done(Command::Back {}, &mut game);
+        assert!(encode(&game) == before);
+        // While a filter is typed J is a letter. The snapshot has to say so.
+        table.type_keys(";", &mut game);
+        for (key, free) in [('/', false), ('.', true)] {
+            table.type_keys(&key.to_string(), &mut game);
+            assert_eq!(Snapshot::new(&game, Language::En).scrollable, free);
+            match table.send(Command::Scroll { rows: 1 }, &mut game) {
+                Reply::Done => assert!(free),
+                reply => assert!(!free && matches!(reply, Reply::Refused(_)), "{reply:?}"),
+            }
+        }
+    }
+
+    /// Enter on the map used to wait a turn in the SDL client. It means
+    /// nothing now, also in a direction prompt. '.' and '5' still wait.
+    #[test]
+    fn enter_on_the_map_takes_no_time() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let before = encode(&game);
+        for mode in [Mode::Move, Mode::Open, Mode::Close, Mode::Reach] {
+            game.mode = mode;
+            let enter = Command::Press { key: Input::Enter };
+            assert!(matches!(table.send(enter, &mut game), Reply::Ignored));
+            assert_eq!(game.mode, mode);
+        }
+        game.mode = Mode::Move;
+        assert!(encode(&game) == before);
+        table.type_keys(".5", &mut game);
+        assert_eq!(game.mission.world.elapsed_moves(), 200);
+    }
+
+    /// Ride a real bicycle from its console. The arrows have to write the
+    /// same checkpoint as WASD, also after a save in the middle of the ride.
+    /// Before boarding and before the engine runs they take no time.
+    #[test]
+    fn drive_screen_arrows_equal_wasd() {
+        const PARKED: &str = "aeddvawssssssssssssss1aaa$";
+        let arrows = [
+            (Input::Up, 'w'),
+            (Input::Left, 'a'),
+            (Input::Down, 's'),
+            (Input::Right, 'd'),
+        ];
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        table.type_keys(PARKED, &mut game);
+        let parked = encode(&game);
+        for (key, _) in arrows {
+            table.refused(Command::Press { key }, &mut game, Refused::NotNow);
+            assert_eq!(game.mode, Mode::Vehicle);
+            assert!(encode(&game) == parked, "{key:?}");
+        }
+        table.type_keys("b$", &mut game);
+        let boarded = encode(&game);
+        for (key, _) in arrows {
+            table.refused(Command::Press { key }, &mut game, Refused::NotNow);
+            assert!(encode(&game) == boarded, "{key:?}");
+        }
+        table.type_keys("ew$", &mut game);
+        screens(&game, ("차량", "VEHICLE"));
+        table.done(Command::Save {}, &mut game);
+        for (key, letter) in arrows {
+            table.done(Command::Slot { index: Some(0) }, &mut game);
+            assert!(matches!(
+                table.send(Command::Load {}, &mut game),
+                Reply::Confirm
+            ));
+            table.done(Command::Load {}, &mut game);
+            let before = game.mission.world.elapsed_moves();
+            table.press(key, &mut game);
+            assert!(game.mission.world.elapsed_moves() > before);
+            let mut typed = Session::new(game.initial.clone());
+            typed.replay(PARKED).unwrap();
+            typed.replay("b$ew$").unwrap();
+            typed.key(letter).unwrap();
+            assert_same(&game, &typed, key);
+        }
+    }
+
+    fn samples() -> Vec<Command> {
+        let mut samples: Vec<_> = [
+            Input::Char('한'),
+            Input::Up,
+            Input::Down,
+            Input::Left,
+            Input::Right,
+            Input::Enter,
+            Input::Esc,
+            Input::Backspace,
+        ]
+        .map(|key| Command::Press { key })
+        .into();
+        samples.extend([
+            Command::Text {
+                text: "온별 \"q\"".into(),
+            },
+            Command::Key { key: 'p' },
+            Command::Open { key: '\u{8}' },
+            Command::Scroll { rows: -3 },
+            Command::Click {
+                x: 7,
+                y: u16::MAX,
+                button: Button::Primary,
+            },
+            Command::Click {
+                x: 0,
+                y: 0,
+                button: Button::Secondary,
+            },
+            Command::Walk {},
+            Command::Stride {},
+            Command::Stop {},
+            Command::Back {},
+            Command::Restart {},
+            Command::Slot { index: Some(3) },
+            Command::Slot { index: None },
+            Command::Save {},
+            Command::Load {},
+            Command::Quit {},
+        ]);
+        samples
+    }
+
+    /// Commands arrive as JSON from a front end in another process. Every
+    /// variant has to survive the trip, and an unknown command or one extra
+    /// field on any variant is an error instead of being dropped.
+    #[test]
+    fn json_keeps_every_command_and_refuses_unknown_parts() {
+        // This match makes a new variant fail to compile until it is counted.
+        let number = |cmd: &Command| match cmd {
+            Command::Press { .. } => 0,
+            Command::Text { .. } => 1,
+            Command::Key { .. } => 2,
+            Command::Open { .. } => 3,
+            Command::Scroll { .. } => 4,
+            Command::Click { .. } => 5,
+            Command::Walk {} => 6,
+            Command::Stride {} => 7,
+            Command::Stop {} => 8,
+            Command::Back {} => 9,
+            Command::Restart {} => 10,
+            Command::Slot { .. } => 11,
+            Command::Save {} => 12,
+            Command::Load {} => 13,
+            Command::Quit {} => 14,
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for cmd in samples() {
+            seen.insert(number(&cmd));
+            let text = serde_json::to_string(&cmd).unwrap();
+            assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), cmd);
+            let mut value = serde_json::to_value(&cmd).unwrap();
+            assert_eq!(
+                serde_json::from_value::<Command>(value.clone()).unwrap(),
+                cmd
+            );
+            value["extra"] = serde_json::json!(1);
+            assert!(
+                serde_json::from_value::<Command>(value.clone()).is_err(),
+                "{value}"
+            );
+            assert!(serde_json::from_str::<Command>(&value.to_string()).is_err());
+        }
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            (0..15).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            serde_json::to_string(&Command::Save {}).unwrap(),
+            r#"{"cmd":"save"}"#
+        );
+        for text in [
+            r#"{"cmd":"panel","id":"diary"}"#,
+            r#"{"cmd":"Save"}"#,
+            r#"{"cmd":"key","key":"ab"}"#,
+            r#"{"cmd":"click","x":-1,"y":0,"button":"primary"}"#,
+            r#"{"cmd":"press","key":"tab"}"#,
+            r#"{"key":"a"}"#,
+            r#""save""#,
+        ] {
+            assert!(serde_json::from_str::<Command>(text).is_err(), "{text}");
+        }
+    }
+
+    /// Both clients have to change the game through apply. This reads their
+    /// source, without tests and comments, and looks for any call around it.
+    #[test]
+    fn front_ends_never_change_a_session_themselves() {
+        for (name, source) in [
+            ("terminal.rs", include_str!("terminal.rs")),
+            ("graphics/mod.rs", include_str!("graphics/mod.rs")),
+            ("graphics/draw.rs", include_str!("graphics/draw.rs")),
+            ("graphics/terrain.rs", include_str!("graphics/terrain.rs")),
+        ] {
+            let code: String = source
+                .split("#[cfg(test)]")
+                .next()
+                .unwrap()
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(str::split_whitespace)
+                .collect();
+            for call in [
+                ".key(",
+                ".cancel(",
+                ".replay(",
+                ".select(",
+                ".after_input(",
+                ".notice=Some",
+                "slot.save(",
+                "manual.save(",
+                "autosave.save(",
+                "slots.apply(",
+                "Slot{path",
+                "Walk::plan(",
+                "checkpoint::load(",
+                "checkpoint::restore",
+                "checkpoint::encode(",
+            ] {
+                assert!(!code.contains(call), "{name} calls {call}");
+            }
+            if name == "terminal.rs" || name == "graphics/mod.rs" {
+                assert_eq!(code.matches("client::apply(").count(), 1, "{name}");
+            }
+        }
+    }
+}

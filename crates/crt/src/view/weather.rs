@@ -4,6 +4,8 @@
 use crt_core::{FieldKind, Point, RadiationProtection, Scan, World};
 use unicode_width::UnicodeWidthStr;
 
+#[cfg(any(test, feature = "graphics"))]
+use super::marks::Tone;
 use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::mission::Mission;
 
@@ -81,6 +83,45 @@ fn symbol(kind: FieldKind) -> (u8, char) {
         FieldKind::Water => (WATER, '~'),
         FieldKind::ColdAir => (WATER, '&'),
         FieldKind::Fog => (PALE, '~'),
+    }
+}
+
+/// The picture of a field for a client with tiles. `glyph` stands in when
+/// the tileset has neither `id` nor `fallback`.
+#[cfg(any(test, feature = "graphics"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Look {
+    pub id: &'static str,
+    pub fallback: Option<&'static str>,
+    pub glyph: char,
+    pub tone: Tone,
+}
+
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) fn field_look(kind: FieldKind) -> Look {
+    let (id, glyph, tone) = match kind {
+        FieldKind::Fire => ("fd_fire", '▲', Tone::Danger),
+        FieldKind::Smoke => ("fd_smoke", '≋', Tone::Plain),
+        FieldKind::ToxicGas => ("fd_toxic_gas", '☠', Tone::Good),
+        FieldKind::NuclearGas => ("fd_nuke_gas", '☢', Tone::Warn),
+        FieldKind::Web => ("fd_web", '}', Tone::Plain),
+        FieldKind::FungalHaze => ("fd_fungal_haze", '≋', Tone::Good),
+        FieldKind::FungicidalGas => ("fd_fungicidal_gas", '8', Tone::Plain),
+        FieldKind::Acid => ("fd_acid", '5', Tone::Good),
+        FieldKind::Electricity => ("fd_electricity", '9', Tone::Warn),
+        FieldKind::Water => ("fd_water", '~', Tone::Good),
+        FieldKind::Bile => ("fd_bile", '%', Tone::Warn),
+        FieldKind::Milk => ("fd_milk", '~', Tone::Plain),
+        FieldKind::ColdAir => ("fd_cold_air2", '&', Tone::Good),
+        FieldKind::Fog => ("fd_fog", '~', Tone::Plain),
+    };
+    // BN's field definition uses tear gas as the fallback for older tilesets.
+    let fallback = (kind == FieldKind::FungicidalGas).then_some("fd_tear_gas");
+    Look {
+        id,
+        fallback,
+        glyph,
+        tone,
     }
 }
 

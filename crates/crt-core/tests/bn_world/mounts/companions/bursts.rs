@@ -22,11 +22,10 @@ fn campaign(s: &BnSave) -> World<'static> {
     w
 }
 
-/// Remove the feature flag, as if v0.205 had written the import.
+/// The same import as v0.205 wrote it.
 fn earlier(s: &BnSave) -> BnSave {
     let mut old = serde_json::to_value(s).unwrap();
-    let flag = old.as_object_mut().unwrap().remove("death_blasts");
-    assert_eq!(flag, Some(json!(true)));
+    rewind(&mut old, "0.205.0");
     serde_json::from_value(old).unwrap()
 }
 

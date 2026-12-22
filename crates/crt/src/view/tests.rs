@@ -3,6 +3,8 @@
 mod campaign;
 mod combat;
 mod ranged;
+mod scene;
+mod screen;
 mod sector;
 mod wounds;
 
@@ -119,6 +121,8 @@ fn sized_frame(session: &Session, language: Language, cols: u16, rows: u16) -> S
     for line in result.lines() {
         assert!(line.width() <= cols.into(), "{line:?}");
     }
+    // The data of the same screen must not lose a letter or a colour.
+    screen::check(session, language, (cols, rows));
     result
 }
 

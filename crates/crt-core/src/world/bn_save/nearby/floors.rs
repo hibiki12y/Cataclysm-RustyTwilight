@@ -26,6 +26,7 @@ impl Nearby {
         seed: u64,
     ) -> Result<World<'a>> {
         let mut world = World::new(map, at)?;
+        world.wave = save.wave;
         // Ground stacks, residents and cargo can carry the same FIT tags,
         // installed gun parts and wear as the survivor. Select the rules
         // before issuing any items, including those on parked maps.

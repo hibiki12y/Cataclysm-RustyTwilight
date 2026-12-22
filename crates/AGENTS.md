@@ -607,8 +607,10 @@
   of an empty mask that remains worn. Test a cowl's final activation
   charge across the next whole second, including a turn in clean air.
 - Test vehicle arrows by sending real terminal keys. On the drive screen
-  the up arrow must leave the freezer, power and clock unchanged. In a
-  component list both vertical arrows still select rows.
+  the arrows send W, A, S and D and never change the freezer or power
+  settings. A drive takes time. An arrow is refused without time only
+  when the survivor is not aboard or the engine is off. In a component
+  list both vertical arrows still select rows.
 - With water quality disabled, try both transfer directions with poison
   at each end. Keep a clean bottle available and verify refused transfers
   preserve the liquid quantities and clock.
@@ -650,10 +652,23 @@
 - Check BN prefix matches with the complete base id, a suffixed id and
   an unrelated longer word. For a house search, house and house_33_west
   qualify, while houseboat does not.
-- When adding a versioned BN journal marker, update the teacher and
-  parked vehicle fixtures in `tests/campaign.rs` for older campaigns.
-  Check both paths with the original rules and with the current defaults.
-  Keep the production check for mixed marker versions in place.
+- One wave number separates new rules from those of earlier releases. Ask
+  `World::in_wave(n)` or `BnSave::in_wave(n)`; never add a flag, a
+  `CampaignRules` variant or a `Revision` for a new rule. To open a wave,
+  raise the workspace version in `Cargo.toml` and `Cargo.lock` and append
+  one row to `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a
+  new rule needs out of the snapshot while it is empty.
+- A front end changes a session only through `client::apply` and draws from
+  `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
+  sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
+  `outputs/crt-port/client-boundary.md` before you change either client.
+- Never use `r` as the key of a menu action: outside text input it restarts
+  the game. The homestead security task still has this defect.
+- Test frames drawn with `sized_frame` also check that the text survives
+  `Screen`. A new colour code that `Screen::parse` does not know fails there.
+- Build an older import with `older::rewind(&mut value, "0.205.0")` from
+  `crt-core/tests/common/older.rs`, or with `checkpoint::imported_by` in
+  the client. Name a single flag only to build an invalid mixed revision.
 - For imported daylight, compare the 3×3 tiles on the floor above.
   In the dog rescue fixture the survivor on t_floor is outside in the rain.
   Walk 384 squares east, wait eight turns, then return without a detour.
@@ -754,12 +769,11 @@
 - Check carried positions before using a native inventory fixture.
   Two 10 L mech cells need more than a 15 L backpack. At turn zero,
   restore with the same seed, including the timed symptom stream.
-- When adding a native-world revision, update the shared legacy
-  fixture in `tests/bn_world.rs` and validate it with `build_nearby`.
-  Deserialization alone does not check revision dependencies. When adding
-  a field, check every loop over `climate.fields`, including fungicide
-  absorption. Load a previous release's ordinary campaign as well as a
-  native world before declaring the new fingerprint compatible.
+- Validate a legacy import with `build_nearby`. Deserialization alone
+  does not check revision dependencies. When adding a climate field, check
+  every loop over `climate.fields`, including fungicide absorption. Load a
+  previous release's ordinary campaign as well as a native world before
+  declaring the new fingerprint compatible.
 - Kill a ridden frame with nonempty death drops. Initial map placement
   forbids the player's square, but a mount has to leave its gear right
   there. Verify the capped loss, drop counts and rider's kill total.
@@ -792,9 +806,9 @@
 - A follower test needs a robot that can see the survivor. Without
   senses, or on a roofed floor, a robot with no `vision_night` sees one
   square and stops. Use an open `t_dirt` submap at noon with senses on.
-- A new revision flag makes older fixtures invalid. When a legacy fixture
-  removes a flag, also remove every later flag and the import fields that
-  only the later revision allows, such as `pet_duration`.
+- `rewind` changes only the rules of an import. A legacy fixture that must
+  load also has to drop the fields that only later rules allow, such as
+  `pet_duration`.
 - Keep a runtime change of allegiance out of the fingerprinted native
   monster record. Store it per actor and read friendliness and the `pet`
   effect only through the helpers that honor it.

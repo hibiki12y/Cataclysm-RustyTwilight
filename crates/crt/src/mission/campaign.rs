@@ -22,16 +22,7 @@ pub(crate) const SIDES: [Direction; 4] = [
 /// Campaign rules outlive the release that created the save. Upgrading
 /// an earlier game must not silently age its supplies or add new ones.
 #[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    Eq,
-    PartialEq,
-    Ord,
-    PartialOrd,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum CampaignRules {
@@ -219,8 +210,26 @@ pub enum CampaignRules {
     RobotPulses,
     DeathEffects,
     DeathSpawns,
-    #[default]
     DeathBlasts,
+    /// Every release after 0.206.0. The variants above stay as they are and
+    /// need no addition, because the wave number separates the later rules.
+    Wave(crt_core::Wave),
+}
+
+impl CampaignRules {
+    /// The wave of a campaign started after 0.206.0.
+    pub fn wave(self) -> Option<crt_core::Wave> {
+        match self {
+            Self::Wave(wave) => Some(wave),
+            _ => None,
+        }
+    }
+}
+
+impl Default for CampaignRules {
+    fn default() -> Self {
+        Self::Wave(crt_core::Wave::CURRENT)
+    }
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
