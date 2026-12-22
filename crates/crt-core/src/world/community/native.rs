@@ -632,7 +632,10 @@ impl World<'_> {
             };
             ensure!(valid, "invalid BN mission evidence");
         }
-        ensure!(kills <= self.kills as usize, "more BN targets than kills");
+        ensure!(
+            kills as u64 <= self.creature_deaths(),
+            "more BN targets than kills"
+        );
         Ok(())
     }
 

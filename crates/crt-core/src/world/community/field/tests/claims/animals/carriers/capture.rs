@@ -274,3 +274,47 @@ fn directed_cat_preserves_legacy_cost_and_verifies_modern_rolls() {
     refuses(&start, &w, "/cat_trips/7/past/0/hp", json!(8));
     refuses(&start, &w, "/cat_trips/7/hp", json!(8));
 }
+
+/// Catch the cat while it burns. The cage keeps the end of the fire, and the
+/// saved time must be the one BN wrote, because this world cannot light a new
+/// fire. After the release the cat burns on and dies without a kill for anyone.
+#[test]
+fn directed_cat_keeps_its_fire_in_the_cage() {
+    let save = source(false, |row| {
+        let target = &mut row["active_monsters"][1];
+        target["friendly"] = json!(-1);
+        target["effects"] = json!({"onfire":{"12":{
+            "eff_type":"onfire","bp":"num_bp","intensity":1,"duration":3}}});
+    });
+    let mut start = before_carriers(&save);
+    start.enable_death_effects().unwrap();
+    start.enable_death_spawns().unwrap();
+    start.enable_death_blasts().unwrap();
+    start.enable_native_cat_carriers().unwrap();
+    start.enable_imported_cat_carriers(vec![]).unwrap();
+    start.enable_native_cat_capture(42).unwrap();
+    let mut w = start.clone();
+    let dir = adjacent(&mut w);
+    assert_eq!(w.monsters()[named(&w)].burning_until(), 400);
+    let report = w.interact_native_cat(Some(dir)).unwrap();
+    assert_eq!(report.outcome, CatOutcome::Captured);
+    let mut w = resume(&start, &w);
+    for until in [300, 350, 500] {
+        refuses(
+            &start,
+            &w,
+            "/cat_trips/7/timers/burning_until",
+            json!(until),
+        );
+    }
+    w.interact_native_cat(Some(dir)).unwrap();
+    let mut w = resume(&start, &w);
+    assert_eq!(w.monsters()[named(&w)].burning_until(), 400);
+    w.advance_time(400).unwrap();
+    assert!(w
+        .monsters()
+        .iter()
+        .all(|m| w.mission_monster_name(m) != Some("Hazel")));
+    assert_eq!(w.kills(), 0);
+    resume(&start, &w);
+}

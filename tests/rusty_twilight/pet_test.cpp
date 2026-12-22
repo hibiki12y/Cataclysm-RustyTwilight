@@ -42,6 +42,7 @@
 namespace {
 
 using crt_test::native_saves;
+using crt_test::use_real_mapgen;
 
 /// The native pet and friendly-creature menus need an initialized display,
 /// even when the test is running with SDL's offscreen video driver.
@@ -114,7 +115,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_dog_leash", "[.][crt_native_dog_l
     REQUIRE(nylon.has_flag(flag_TIE_UP));
     REQUIRE_FALSE(long_rope.has_flag(flag_TIE_UP));
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
 
     const auto window = pet_menu_window{};
     const auto tied = efftype_id("tied");
@@ -200,7 +201,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_push", "[.][crt_native_pet_pu
     get_map().ter_set(origin + point(-2, 0), ter_id("t_rock"));
     get_map().ter_set(origin + point(0, 2), ter_id("t_pit"));
     who.set_moves(200);
-    disable_mapgen = false;
+    use_real_mapgen();
     capture("before");
     pet_choice(wall, {"p"}, 30);
     pet_choice(busy, {"p"}, 30);
@@ -270,7 +271,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_orders", "[.][crt_native_pet_
         capture(stage);
     };
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     save("before", false);
     pet_choice(dog, {"e", "\n"});
     REQUIRE(dog.unique_name == "Cedar");
@@ -333,7 +334,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_bag", "[.][crt_native_pet_bag
         who.set_moves(100);
         capture(stage);
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     save("before", false);
     pet_choice(*dog, {"b", "v"}, 200);
     REQUIRE(dog->get_carried_volume() == 0_ml);
@@ -404,7 +405,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_stash", "[.][crt_native_pet_s
         REQUIRE_FALSE(dog->has_effect(waiting));
         REQUIRE(std::ranges::count(dog->get_items(), &object) == 1);
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     save("before");
     give(stone, 112);
@@ -474,7 +475,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_armor", "[.][crt_native_pet_a
         who.set_moves(100);
         capture(stage);
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     // The jacket alone is too small for the 4.5 L suit in CRT.
     save("crowded", false);
     REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
@@ -552,7 +553,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_food", "[.][crt_native_pet_fo
             dog->process_effects();
         }
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     capture("before");
     feed(meal, "\x1b");
@@ -613,7 +614,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_play", "[.][crt_native_pet_pl
     const auto waiting = efftype_id("ai_waiting");
     const auto bonding = efftype_id("pet_bonding");
     const auto activity = activity_id("ACT_PLAY_WITH_PET");
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     capture("before");
     pet_choice(*dog, {"y", "N"});
@@ -669,7 +670,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_training", "[.][crt_native_pe
     REQUIRE(dog->type->pet_training->min_skill == 3);
     REQUIRE(dog->type->pet_training->max_level == 3);
     REQUIRE(dog->get_hp_max() == 30);
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     who.set_skill_level(skill, 10);
     capture("hungry");
@@ -779,7 +780,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_horse", "[.][crt_native_pet_h
     horse->add_effect(fed, 24_hours);
     who.set_skill_level(skill_id("survival"), 10);
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     REQUIRE_FALSE(horse->has_flag(MF_COMBAT_MOUNT));
     REQUIRE(horse->get_hp_max() == 90);
     capture("ready");
@@ -828,7 +829,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_fear", "[.][crt_native_moun
     horse->unique_name = "Willow";
     REQUIRE(horse->type->has_fear_trigger(mon_trigger::HOSTILE_CLOSE));
     REQUIRE_FALSE(horse->has_flag(MF_COMBAT_MOUNT));
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     who.mount_creature(*horse);
     REQUIRE(who.is_mounted());
@@ -952,7 +953,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_multi", "[.][crt_native_pet_m
         REQUIRE(units::to_milliliter(dog->get_carried_volume()) == step.ml);
         capture(step.stage);
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     REQUIRE(bandages.charges == 3);
     REQUIRE(ammo.charges == 50);
@@ -1051,7 +1052,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_activity", "[.][crt_native_pe
         REQUIRE(bandages.charges == 1);
         REQUIRE(dog->get_items().size() == 1);
     };
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     SECTION("carry credit and split stacks") {
         start();
@@ -1116,7 +1117,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pet_tail", "[.][crt_native_pet_ta
     auto& bag = who.i_add(item::spawn("fanny"));
     REQUIRE_FALSE(who.wear_item(bag.detach(), false));
     REQUIRE(who.is_worn(bag));
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     dog->add_effect(waiting, 2_turns);
     who.drop({{bag, 1}, {bandages, 2}, {ammo, 7}}, dog->bub_pos(), true);
@@ -1177,7 +1178,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_melee", "[.][crt_native_mou
     horse->make_pet();
     horse->unique_name = "Willow";
     REQUIRE(who.can_mount(*horse));
-    disable_mapgen = false;
+    use_real_mapgen();
     who.set_moves(100);
     who.process_turn();
     who.set_moves(100);
@@ -1316,7 +1317,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_husbandry", "[.][crt_native_husba
     auto& tool = who.i_add(item::spawn("elec_shears"));
     tool.ammo_set(itype_id("battery"), 75);
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto work = [&] {
         for (auto n = 0; n < 10; ++n) {
             who.set_moves(who.get_speed());
@@ -1489,7 +1490,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mechs", "[.][crt_native_mechs]") 
         return cell;
     };
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     SECTION("recon") {
         auto& mech = add("mon_mech_recon");
         auto& cell = battery(90001);
@@ -1743,7 +1744,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_card", "[.][crt_native_robo
         return *robot;
     };
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     SECTION("military mech") {
         auto& mech = place("mon_mech_recon");
         who.i_add(item::spawn("id_industrial"));
@@ -1829,7 +1830,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_pay_bot", "[.][crt_native_pay_bot
     const auto pet = efftype_id("pet");
     const auto paid = efftype_id("paid");
     who.set_moves(100);
-    disable_mapgen = false;
+    use_real_mapgen();
     /// The first payment opens pay_bot directly, as game::examine does
     /// for a PAY_BOT without the `pet` effect. Ctrl+U clears the prefill.
     const auto first_payment = [&](const char* minutes) {
@@ -1915,7 +1916,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off", "[.][crt_native_robot
         });
     };
     who.set_moves(1000);
-    disable_mapgen = false;
+    use_real_mapgen();
     SECTION("hauler") {
         auto& hauler = place("mon_haulerbot");
         hauler.make_pet();
@@ -2026,7 +2027,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_deploy", "[.][crt_native_ro
         return *robot;
     };
     who.set_moves(1000);
-    disable_mapgen = false;
+    use_real_mapgen();
     SECTION("turret") {
         auto& turret = place("mon_turret_light");
         turret.friendly = -1;
@@ -2141,7 +2142,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_reload", "[.][crt_native_ro
     turret->ammo[nine] = 40;
     who.i_add(item::spawn("9mmfmj", calendar::turn, 80));
     who.set_moves(1000);
-    disable_mapgen = false;
+    use_real_mapgen();
     capture("half");
     pet_choice(*turret, {"R"}, 100);
     REQUIRE(turret->ammo.at(nine) == 90);
@@ -2179,7 +2180,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_off_full", "[.][crt_native_
     REQUIRE(turret != nullptr);
     turret->friendly = -1;
     who.set_moves(1000);
-    disable_mapgen = false;
+    use_real_mapgen();
     SECTION("crowded") {
         here.furn_set(at, furn_id("f_indoor_plant"));
         here.furn_set(at + point_east, furn_id("f_no_item"));
@@ -2214,7 +2215,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_turret_fire", "[.][crt_native_tur
     const auto origin = who.bub_pos();
     const auto nine = itype_id("9mmfmj");
     const auto targeted = efftype_id("targeted");
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto place = [&](const auto& offset) -> monster& {
         auto* const turret = g->place_critter_at(mtype_id("mon_turret_light"), origin + offset);
         REQUIRE(turret != nullptr);
@@ -2317,7 +2318,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_turret_fire", "[.][crt_native_tur
 TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_pulses", "[.][crt_native_robot_pulses]") {
     prepare("CRT Pulses", point(6, 6));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     who.add_bionic(bionic_id("bio_power_storage"));
     who.set_power_level(units::from_kilojoule(50));

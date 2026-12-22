@@ -367,3 +367,80 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
         .to_string()
         .contains("overlaps a monster"));
 }
+
+/// BN leaves boats on lakes. Import a canoe whose four squares are deep
+/// water, unload its rock from the shore and reload. CRT has no boating, so
+/// the paddler's seat refuses the survivor without spending time. A canoe
+/// that a save moved, or one that BN put on rock, stays invalid.
+#[test]
+fn an_imported_boat_stays_moored_on_deep_water() {
+    let f = Files::new();
+    let mut cells = map();
+    cells[0]["terrain"] = json!([
+        ["t_floor", 53],
+        "t_door_c",
+        ["t_floor", 18],
+        ["t_water_dp", 72]
+    ]);
+    let part =
+        |id: &str, item: &str, x| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":0});
+    let mut parts = Vec::new();
+    for x in -1..=2 {
+        parts.push(part("frame_wood_horizontal", "frame_wood", x));
+        parts.push(part("boat_board", "boat_board", x));
+        if x == 0 {
+            parts.push(part("seat_wood_light", "frame_wood_light", x));
+            parts.push(part("hand_paddles", "hand_paddles", x));
+            let mut chest = part("wood box", "frame_wood", x);
+            chest["items"] = json!([{"typeid":"rock","charges":1}]);
+            parts.push(chest);
+        }
+    }
+    cells[0]["vehicles"] = json!([{"type":"canoe","posx":5,"posy":6,"faceDir":0,"parts":parts}]);
+    f.map(&cells);
+    let save = f.load().unwrap();
+    let mut w = start(&save);
+    let canoe = w.vehicle(1).unwrap().clone();
+    for x in -1..=2 {
+        let square = w.map().at(canoe.position([x, 0]).unwrap()).unwrap();
+        assert_eq!(square.terrain.id, "t_water_dp");
+    }
+    let before = snapshot(&w);
+    assert_eq!(
+        w.vehicle_action(1, Board).unwrap_err().to_string(),
+        "cannot operate a boat on deep water"
+    );
+    assert_eq!(snapshot(&w), before);
+    let rock = canoe.cargo[0];
+    w.vehicle_action(1, crt_core::vehicles::VehicleAction::Retrieve(rock))
+        .unwrap();
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    let after = snapshot(&w);
+    assert_eq!(snapshot(&resumed), after);
+    assert_eq!(resumed.vehicle(1).unwrap().origin, canoe.origin);
+    let mut drifted = after.clone();
+    let row = drifted
+        .pointer_mut("/vehicles/vehicles/0/origin/y")
+        .unwrap();
+    *row = json!(row.as_u64().unwrap() + 1);
+    let error = start(&save)
+        .restore_snapshot(
+            &serde_json::from_value(drifted).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("obstructed mount"),
+        "{error:#}"
+    );
+    cells[0]["terrain"][3] = json!(["t_rock", 72]);
+    f.map(&cells);
+    assert!(f
+        .load()
+        .unwrap_err()
+        .to_string()
+        .contains("obstructed mount"));
+}

@@ -276,13 +276,21 @@ fn only_larger_flames_ignite_flammable_monsters() {
 }
 
 /// Nobody is credited with a death in a flame or by burning. Before v0.206
-/// a death in the flame counted as the survivor's kill.
+/// a death in the flame counted as the survivor's kill. Worlds without the
+/// detailed hazard rules damage monsters in another place and must agree.
 #[test]
 fn fire_kills_belong_to_nobody_under_the_new_rules() {
-    for (blasts, by_field, kills) in [(true, true, 0), (true, false, 0), (false, true, 1)] {
+    for (blasts, hazards, by_field, kills) in [
+        (true, true, true, 0),
+        (true, true, false, 0),
+        (false, true, true, 1),
+        (true, false, true, 0),
+        (false, false, true, 1),
+    ] {
         let setup = || {
             Arena {
                 blasts,
+                hazards,
                 ..Arena::default()
             }
             .with(&[("mon_zombie", CENTER)])
@@ -296,7 +304,11 @@ fn fire_kills_belong_to_nobody_under_the_new_rules() {
         }
         w.advance_time(SECOND).unwrap();
         assert!(w.monsters().is_empty());
-        assert_eq!((w.kills(), w.corpses().count()), (kills, 1), "{blasts}");
+        assert_eq!(
+            (w.kills(), w.corpses().count()),
+            (kills, 1),
+            "{blasts} {hazards}"
+        );
         resume(setup(), &w);
     }
 }

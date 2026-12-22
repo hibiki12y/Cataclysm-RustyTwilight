@@ -1,7 +1,10 @@
 //! Replay the deaths measured in tests/rusty_twilight/detonation_test.cpp
 //! on open ground, behind cover and next to other exploding monsters.
 use super::*;
-use crate::{AttackSource, BodyPart, Calendar, Combatant, ExplosionStats, FieldKind, Survivor};
+use crate::{
+    random::Random, Action, AttackSource, BodyPart, Calendar, Combatant, Direction, ExplosionStats,
+    FieldKind, Survivor,
+};
 
 /// Center of the clearing. The survivor stands out of reach of any blast.
 pub(super) const CENTER: Point = Point { x: 11, y: 11 };
@@ -20,6 +23,8 @@ pub(super) struct Arena<'t> {
     /// Terrain and furniture that differ from bare dirt.
     pub tiles: &'t [(Point, &'t str, Option<&'t str>)],
     pub blasts: bool,
+    /// Without this rule a field only hurts, and never ignites or slows.
+    pub hazards: bool,
     pub seed: u64,
 }
 
@@ -29,6 +34,7 @@ impl Default for Arena<'_> {
             player: Point { x: 1, y: 1 },
             tiles: &[],
             blasts: true,
+            hazards: true,
             seed: 5,
         }
     }
@@ -61,7 +67,9 @@ impl Arena<'_> {
         w.enable_settlement(noon).unwrap();
         w.enable_environment(noon, 7).unwrap();
         w.enable_thermoregulation().unwrap();
-        w.enable_hazard_fields().unwrap();
+        if self.hazards {
+            w.enable_hazard_fields().unwrap();
+        }
         w.enable_lifecycle(self.seed).unwrap();
         w.enable_death_effects().unwrap();
         w.enable_death_spawns().unwrap();
@@ -176,6 +184,125 @@ fn an_adjacent_survivor_is_hit_on_every_part_by_the_dead_monster() {
         && a.attacker == Combatant::Monster("mon_hazmatbot".into())
         && a.defender == Combatant::Player));
     resume(setup(), &w);
+}
+
+/// A copy in which this strike kills. Only the combat rolls differ, so no
+/// time passes and nobody else has moved before the blow lands.
+fn first_kill(
+    start: &World<'static>,
+    strike: impl Fn(&mut World<'static>) -> Outcome,
+) -> World<'static> {
+    (1..100)
+        .find_map(|n| {
+            let mut w = start.clone();
+            w.combat_state().rolls = Random(n);
+            (strike(&mut w) == Outcome::Killed).then_some(w)
+        })
+        .expect("no roll kills the target")
+}
+
+/// The survivor strikes an unstable raptor with four HP left in each body
+/// part, and its blast kills the attacker. The second raptor still explodes in
+/// its turn and hurts the zombie beyond it. The dead survivor must load again
+/// unchanged and cannot act any more.
+#[test]
+fn a_survivor_killed_by_a_death_blast_can_be_loaded() {
+    let id = "mon_spawn_raptor_unstable";
+    let setup = || {
+        Arena {
+            player: at(-1, 0),
+            ..Arena::default()
+        }
+        .with(&[(id, CENTER), (id, at(2, 0)), ("mon_zombie", at(4, 0))])
+    };
+    let mut w = setup();
+    w.hurt_all(80);
+    w.zombies[0].hp = 1;
+    w.zombies[1].hp = 1;
+    let w = first_kill(&w, |w| w.apply(Action::Step(Direction::East)));
+    assert_eq!((w.hp(), w.kills()), (0, 1));
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(hp(&w, at(4, 0)), Some(75));
+    let mut w = resume(setup(), &w);
+    let before = w.elapsed_moves();
+    assert_eq!(w.apply(Action::Wait), Outcome::Blocked);
+    assert_eq!((w.hp(), w.elapsed_moves()), (0, before));
+}
+
+/// A spinning strike hits the raptor first and both armored zombies after it.
+/// If the raptor's blast kills the survivor, the other two strikes must not
+/// happen. A survivor who lives through the blast finishes all three.
+#[test]
+fn a_fatal_blast_ends_a_spinning_strike() {
+    let spin = checkout().technique("SPIN").unwrap();
+    for (wounds, strikes) in [(0, 3), (80, 1)] {
+        let mut w = Arena {
+            player: at(-1, 0),
+            ..Arena::default()
+        }
+        .with(&[
+            ("mon_spawn_raptor_unstable", CENTER),
+            ("mon_zombie_armored", at(-1, -1)),
+            ("mon_zombie_armored", at(-1, 1)),
+        ]);
+        w.hurt_all(wounds);
+        w.zombies[0].hp = 1;
+        let w = first_kill(&w, |w| {
+            w.strike_with_technique(0, Some(spin), 0, Some(&mut 0), false)
+        });
+        assert_eq!(w.hp() == 0, wounds > 0);
+        let attacks = &w.combat_report().unwrap().attacks;
+        let by_hand = attacks.iter().filter(|a| a.attacker == Combatant::Player);
+        assert_eq!(by_hand.count(), strikes, "{wounds}");
+    }
+}
+
+/// Pull the trigger of a machine gun once, for four rounds, at a raptor on the
+/// next square. If the raptor's blast kills the shooter, the gun must keep the
+/// rounds it has not fired. With the same rolls, a healthy shooter fires all.
+#[test]
+fn a_fatal_blast_stops_the_rest_of_a_burst() {
+    let mut start = Arena {
+        player: at(-1, 0),
+        ..Arena::default()
+    }
+    .with(&[("mon_spawn_raptor_unstable", CENTER)]);
+    start.zombies[0].hp = 1;
+    start.enable_ranged().unwrap();
+    start.prepare_gun_mods().unwrap();
+    start.prepare_advanced_gun_mods().unwrap();
+    start.prepare_burst_fire().unwrap();
+    let give = |w: &mut World, id| {
+        let kind = checkout().item_kind(id).unwrap();
+        w.give_starting_item(kind).unwrap()
+    };
+    let gun = give(&mut start, "m249");
+    start.wield_starting_item(gun).unwrap();
+    give(&mut start, "belt223");
+    give(&mut start, "223");
+    start.reload().unwrap();
+    let loaded = start.wielded_ranged().unwrap().rounds;
+    let shoot = |wounds, n| {
+        let mut w = start.clone();
+        w.hurt_all(wounds);
+        w.ranged.as_mut().unwrap().rolls = Random(n);
+        assert_eq!(w.apply(Action::Shoot(CENTER)), Outcome::Fired);
+        let burst = w.ranged_report().unwrap().burst.clone().unwrap();
+        assert_eq!(burst.requested, 4);
+        let left = w.wielded_ranged().unwrap().rounds;
+        assert_eq!(left, loaded - burst.fired);
+        (w, burst.fired)
+    };
+    let (n, w) = (1..100)
+        .find_map(|n| {
+            let (w, fired) = shoot(80, n);
+            (fired == 1).then_some((n, w))
+        })
+        .expect("the first round never ended the burst");
+    assert!(w.hp() == 0 && w.monsters().is_empty());
+    let (w, fired) = shoot(0, n);
+    assert!(w.hp() > 0 && w.monsters().is_empty());
+    assert_eq!(fired, 4);
 }
 
 /// BN penetrates 0.4 points of armor, which truncation turns into the full

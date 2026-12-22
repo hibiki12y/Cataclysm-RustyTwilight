@@ -61,6 +61,7 @@
 namespace {
 
 using crt_test::native_saves;
+using crt_test::use_real_mapgen;
 
 /// Record the real physician's hand-in, follow-up offer, acceptance and completion.
 /// Supply the files directly to keep this independent of generated hospitals.
@@ -77,7 +78,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_doctor_saves", "[.][crt_native_do
     doctor->chatbin.missions.clear();
     doctor->chatbin.missions_assigned.clear();
     // BN's test harness normally suppresses writing generated submaps.
-    disable_mapgen = false;
+    use_real_mapgen();
     auto* const software = mission::reserve_new(mission_type_id("MISSION_GET_SOFTWARE"), id);
     REQUIRE(software != nullptr);
     doctor->add_new_mission(software);
@@ -122,7 +123,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_doctor_saves", "[.][crt_native_do
 /// after cancellation, then save both sides of the actual completion tick.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_spell_saves", "[.][crt_native_spells]") {
     prepare("CRT Student");
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
     who.int_max = 8;
@@ -216,7 +217,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_spell_saves", "[.][crt_native_spe
 /// The second pair must keep the same follower in the rear saddle.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_vehicle_saves", "[.][crt_native_vehicles]") {
     prepare("CRT Cyclist");
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     auto& here = get_map();
     const auto pos = who.bub_pos();
@@ -262,7 +263,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_vehicle_saves", "[.][crt_native_v
 /// dose. The patient keeps the local spores after the systemic infection ends.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_fungal_saves", "[.][crt_native_fungus]") {
     prepare("CRT Patient");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::turn_zero + 12_hours + 10_turns);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -318,7 +319,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_fungal_saves", "[.][crt_native_fu
 /// turns per cloud so the partial charge carries over to the second gas.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_filter_saves", "[.][crt_native_filter]") {
     prepare("CRT Filter");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -376,7 +377,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_filter_saves", "[.][crt_native_fi
 /// Refill it and expose four worn filters, including two unequal copies.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_cowl_saves", "[.][crt_native_cowl]") {
     prepare("CRT Cowl");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -439,7 +440,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_cowl_saves", "[.][crt_native_cowl
 /// battery before and after a draw, then disconnect two of the vehicles.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_cable_saves", "[.][crt_native_cables]") {
     prepare("CRT Circuit");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::turn_zero + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -512,7 +513,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_cable_saves", "[.][crt_native_cab
 /// Each vessel keeps the poison level of its original water.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_tank_saves", "[.][crt_native_tanks]") {
     prepare("CRT Transfer");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -571,7 +572,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tank_saves", "[.][crt_native_tank
 /// offers on both sides of the quota and the anger threshold after a lie.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_claim_saves", "[.][crt_native_claims]") {
     prepare("CRT Claims");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -690,7 +691,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tracker_saves", "[.][crt_native_t
     // The mission places its target at (11, 11). Both conversations must
     // be in reach on the same saved tile, even before the first move.
     prepare("CRT Recruit", point(10, 11));
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -812,7 +813,7 @@ auto store_forest_path(const tripoint_abs_omt& origin, const tripoint_abs_omt& s
 
 auto capture_horde(native_saves& saves, bool linked) -> void {
     saves.prepare("CRT Horde");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -860,7 +861,7 @@ auto capture_horde(native_saves& saves, bool linked) -> void {
     // one square west, across the overmap border from the forest.
     disable_mapgen = true;
     g->place_player_overmap(site);
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto west = who.bub_pos() + point_west;
     const auto east = who.bub_pos() + point_east;
     for (const auto& p : {west, who.bub_pos(), east}) {
@@ -960,7 +961,7 @@ auto capture_animals(native_saves& saves, animal_job which) -> void {
               : "MISSION_ISHERWOOD_CLAIRE_3";
     const auto species = mtype_id(hunt ? "mon_wolf" : dog ? "mon_dog" : "mon_cat");
     saves.prepare("CRT Animals");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -1016,7 +1017,7 @@ auto capture_animals(native_saves& saves, animal_job which) -> void {
 
     disable_mapgen = true;
     g->place_player_overmap(site);
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto west = who.bub_pos() + point_west;
     for (const auto& p : {west, who.bub_pos()}) {
         get_map().ter_set(p, ter_id("t_floor"));
@@ -1196,7 +1197,7 @@ auto capture_animal_journey(native_saves& saves, animal_journey which) -> void {
     const auto blocked = which == animal_journey::blocked;
     const auto jesse = which == animal_journey::first || blocked;
     saves.prepare("CRT Journey");
-    disable_mapgen = false;
+    use_real_mapgen();
     set_time(calendar::start_of_cataclysm + 91_days + 12_hours);
     auto& who = get_avatar();
     who.unset_mutation(trait_id("DEBUG_STORAGE"));
@@ -1230,7 +1231,7 @@ auto capture_animal_journey(native_saves& saves, animal_journey which) -> void {
     const auto visit = [&](const tripoint_abs_omt& destination) {
         disable_mapgen = true;
         g->place_player_overmap(destination);
-        disable_mapgen = false;
+        use_real_mapgen();
         REQUIRE(who.abs_omt_pos() == destination);
     };
     const auto assign = [&](mission& job) {
@@ -1525,7 +1526,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_stairs", "[.][crt_native_mo
         who.set_moves(100);
         REQUIRE(who.is_mounted());
         REQUIRE(who.bub_pos() == bottom);
-        disable_mapgen = false;
+        use_real_mapgen();
     };
     const auto save = [&](const std::string& stage, const tripoint_bub_ms& at) {
         REQUIRE(who.is_mounted());
@@ -1602,7 +1603,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_mount_push", "[.][crt_native_moun
     who.mount_creature(*dog);
     who.set_moves(100);
     REQUIRE(who.is_mounted());
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto block = [&](const tripoint_bub_ms& landing) {
         for (const auto& at : here.points_in_radius(landing, 1)) {
             here.ter_set(at, ter_id("t_wall"));
@@ -1665,7 +1666,7 @@ auto check_dog_stairs(native_saves& saves, const dog_return& opts, monster& dog)
         REQUIRE(pet->is_pet());
         REQUIRE(opts.job.is_complete(id));
         REQUIRE(who.amount_of(whistle) == 1);
-        disable_mapgen = false;
+        use_real_mapgen();
         saves.capture(name);
         disable_mapgen = true;
     };
@@ -1773,7 +1774,7 @@ auto return_to_keeper(native_saves& saves, const dog_return& opts) -> void {
     };
     const auto save = [&](const std::string& key) {
         REQUIRE(opts.keeper.abs_pos() == start);
-        disable_mapgen = false;
+        use_real_mapgen();
         saves.capture(key);
         disable_mapgen = true;
     };
@@ -1919,7 +1920,7 @@ auto capture_city_job(
     native_saves& saves, city_job choice, std::optional<int> visit_day = std::nullopt) -> void {
     const auto mother = choice == city_job::mother;
     saves.prepare("CRT City");
-    disable_mapgen = false;
+    use_real_mapgen();
     const auto start = calendar::start_of_cataclysm + 12_hours;
     set_time(visit_day ? start : start + 91_days);
     if (visit_day) {
@@ -1994,7 +1995,7 @@ auto capture_city_job(
     }
     disable_mapgen = true;
     g->place_player_overmap(edge);
-    disable_mapgen = false;
+    use_real_mapgen();
     keeper->setpos(who.bub_pos() + point_west);
     g->load_npcs();
     REQUIRE(g->critter_at<npc>(who.bub_pos() + point_west) == keeper);
@@ -2024,7 +2025,7 @@ auto capture_city_job(
         disable_mapgen = true;
         g->place_player_overmap(origin);
         g->place_player_overmap(edge);
-        disable_mapgen = false;
+        use_real_mapgen();
         auto* const reentered = g->critter_at<monster>(who.bub_pos() + point(12, 12));
         REQUIRE(reentered != nullptr);
         REQUIRE(reentered->mission_id == job->get_id());
@@ -2124,7 +2125,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_led_stairs", "[.][crt_native_led_
         REQUIRE(dog->has_effect(leash));
         REQUIRE(dog->get_tied_item() != nullptr);
         REQUIRE(dog->get_tied_item()->typeId() == itype_id("rope_6"));
-        disable_mapgen = false;
+        use_real_mapgen();
         capture(stage);
         disable_mapgen = true;
     };
