@@ -129,7 +129,7 @@ impl World<'_> {
                 continue;
             }
             let index = self.monster_index(slot).expect("living neighbor");
-            if rolls.below(10) == 0 && room {
+            if rolls.below(10) == 0 && room && self.airborne != Some(slot) {
                 self.stumble(index, rolls);
             }
             self.zombies[index].charge_moves(BURST_DAZE);

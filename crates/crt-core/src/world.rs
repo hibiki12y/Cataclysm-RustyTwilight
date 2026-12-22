@@ -412,6 +412,8 @@ pub struct World<'a> {
     stopped_running: bool,
     pub distance: Distance,
     zombies: Vec<Monster<'a>>,
+    /// The slot of a thrown creature in the middle of its flight.
+    airborne: Option<usize>,
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
@@ -508,6 +510,7 @@ impl<'a> World<'a> {
             stopped_running: false,
             distance: Distance::default(),
             zombies: Vec::new(),
+            airborne: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
             hp: PLAYER_MAX_HP,

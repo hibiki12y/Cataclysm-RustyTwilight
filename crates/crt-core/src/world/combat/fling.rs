@@ -90,7 +90,10 @@ impl World<'_> {
         let mut next = self.clone();
         next.combat_state().rolls = rolls;
         let mut blasts = Default::default();
+        // A burst on the way cannot push the creature off its line.
+        next.airborne = Some(next.zombies[index].spawn_index);
         let result = next.fling(index, velocity, report, &mut blasts);
+        next.airborne = None;
         if result != Outcome::Blocked {
             next.spend_mech_power(5);
             blasts.resolve(&mut next);
@@ -119,8 +122,7 @@ impl World<'_> {
         let mut speed = velocity * 2;
         let mut dead = false;
         for _ in 0..velocity / 10 {
-            let from = self.zombies[index].position;
-            let Some(p) = from.neighbor(dir) else {
+            let Some(p) = self.zombies[index].position.neighbor(dir) else {
                 break;
             };
             let Some(tile) = self.map.at(p) else { break };
@@ -152,11 +154,7 @@ impl World<'_> {
                         index = self.monster_index(slot).expect("moving target");
                         // The death itself can push somebody onto the square.
                         // As in BN the next step then hits the newcomer.
-                        taken = self.in_wave(1)
-                            && self
-                                .zombies
-                                .iter()
-                                .any(|z| z.position == p && z.spawn_index != slot);
+                        taken = self.in_wave(1) && self.zombies.iter().any(|z| z.position == p);
                         true
                     }
                     _ => false,
@@ -192,21 +190,16 @@ impl World<'_> {
             }
             let hp = self.zombies[index].hp;
             dead = report.impact_damage() >= u32::from(hp);
-            let stops = dead
+            if dead
                 || !through
                 || self.map.standing_cost(p).is_none()
                 || self.zombies[index]
                     .definition
-                    .is_some_and(|d| !d.allows_water_depth(self.map.at(p).expect("fling square")));
-            if stops || taken {
-                // The burst can also stagger the creature in its flight.
-                let aside = self.zombies[index].position;
-                if aside != from && aside != p {
-                    path.extend([from, aside]);
-                }
-                if stops {
-                    break;
-                }
+                    .is_some_and(|d| !d.allows_water_depth(self.map.at(p).expect("fling square")))
+            {
+                break;
+            }
+            if taken {
                 continue;
             }
             self.zombies[index].position = p;

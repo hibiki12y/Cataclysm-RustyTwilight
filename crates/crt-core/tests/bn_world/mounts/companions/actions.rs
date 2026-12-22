@@ -607,46 +607,32 @@ fn hydraulic_creature_collisions_stop_or_continue_after_a_kill() {
     }
 }
 
-/// A hulk is thrown into a boomer that dies of it. In some of these deaths a
-/// zombie staggers onto the square of the boomer before the hulk gets there.
-/// The hulk then hits the zombie instead of sharing its square, in front of a
-/// bulkhead as well as on open ground. The start time decides the staggering.
-#[test]
-fn a_flung_creature_never_lands_on_a_neighbor_of_the_burst() {
-    let boomer = Point { x: 67, y: 65 };
-    for obstacle in ["t_wall_bulkhead", "t_grass"] {
-        let mut raw = frame("mon_mech_lifter", 90001);
-        let actors = raw["active_monsters"].as_array_mut().unwrap();
-        let slow = |kind: &str, [x, y]: [i8; 2], hp: u16| json!({"typeid":kind,"hp":hp,"pos_abs":[x,y,0],"speed":1,"moves":0});
-        actors.push(slow("mon_boomer", [-5, -7], 1));
-        for at in [[-5, -8], [-4, -8], [-5, -6], [-4, -6]] {
-            actors.push(slow("mon_zombie", at, 80));
-        }
-        actors.push(hulk(-6, -7, 480));
-        let s = arena_at(raw, obstacle, 1);
-        let mut start = outside(&s);
-        start.enable_wave(crt_core::Wave::CURRENT).unwrap();
-        start.enable_death_effects().unwrap();
-        let mut taken = 0;
-        for wait in 0..160 {
+/// Throw a hulk into a boomer on its last hit point with zombies around it.
+/// The start time decides who staggers. Return every world in which the
+/// boomer died, after a check that it loads again.
+fn throws_into_a_boomer(obstacle: &str, hp: u16) -> Vec<World<'static>> {
+    let mut raw = frame("mon_mech_lifter", 90001);
+    let actors = raw["active_monsters"].as_array_mut().unwrap();
+    let slow = |kind: &str, [x, y]: [i8; 2], hp: u16| json!({"typeid":kind,"hp":hp,"pos_abs":[x,y,0],"speed":1,"moves":0});
+    actors.push(slow("mon_boomer", [-5, -7], 1));
+    for at in [[-5, -8], [-4, -8], [-5, -6], [-4, -6]] {
+        actors.push(slow("mon_zombie", at, 80));
+    }
+    actors.push(hulk(-6, -7, hp));
+    let s = arena_at(raw, obstacle, 1);
+    let mut start = outside(&s);
+    start.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    start.enable_death_effects().unwrap();
+    (0..160)
+        .filter_map(|wait| {
             let mut w = start.clone();
             w.advance_time(wait).unwrap();
             w.seed_combat(u64::from(wait));
-            assert_eq!(w.monsters()[1].position, boomer);
             w.apply(Action::Step(East));
-            let Some(log) = w.combat_report().filter(|_| w.kills() > 0) else {
-                continue;
-            };
-            let path = log.attacks[0].trajectory.as_ref().unwrap();
-            assert_eq!(path.path[0], boomer);
-            // The second victim stood in the way only after the burst.
-            let hit = |id: &str| Combatant::Monster(id.into());
-            assert_eq!(log.attacks[1].defender, hit("mon_boomer"));
-            taken += u32::from(
-                log.attacks
-                    .get(2)
-                    .is_some_and(|a| a.defender == hit("mon_zombie")),
-            );
+            let attacks = &w.combat_report().filter(|_| w.kills() > 0)?.attacks;
+            // A weak hulk can die of the blow without a flight.
+            let collision = attacks.get(1)?;
+            assert_eq!(collision.defender, Combatant::Monster("mon_boomer".into()));
             let squares: HashSet<_> = w.monsters().iter().map(|m| m.position).collect();
             assert_eq!(
                 squares.len(),
@@ -654,8 +640,40 @@ fn a_flung_creature_never_lands_on_a_neighbor_of_the_burst() {
                 "{obstacle} after {wait} moves"
             );
             resume_from(start.clone(), &w);
-        }
-        assert!(taken > 0, "{obstacle}");
+            Some(w)
+        })
+        .collect()
+}
+
+/// In some deaths of the boomer a zombie staggers onto its square before the
+/// hulk gets there. The hulk then hits the zombie instead of sharing its
+/// square, in front of a bulkhead as well as on open ground.
+#[test]
+fn a_flung_creature_never_lands_on_a_neighbor_of_the_burst() {
+    for obstacle in ["t_wall_bulkhead", "t_grass"] {
+        let hits_a_zombie = |w: &World<'static>| {
+            let attacks = &w.combat_report().unwrap().attacks;
+            attacks
+                .get(2)
+                .is_some_and(|a| a.defender == Combatant::Monster("mon_zombie".into()))
+        };
+        let throws = throws_into_a_boomer(obstacle, 480);
+        assert!(throws.iter().any(hits_a_zombie), "{obstacle}");
+        assert!(throws.iter().any(|w| !hits_a_zombie(w)), "{obstacle}");
+    }
+}
+
+/// The burst reaches the thrown creature too, but cannot push it off its
+/// line. One that the collision kills falls in front of the boomer in every
+/// throw, and a save refuses a report that leads anywhere else.
+#[test]
+fn a_burst_never_staggers_a_creature_in_its_flight() {
+    let throws = throws_into_a_boomer("t_grass", 1);
+    assert!(throws.len() > 20, "{}", throws.len());
+    for w in throws {
+        let path = w.combat_report().unwrap().attacks[0].trajectory.as_ref();
+        let path = path.unwrap();
+        assert_eq!(path.landing, path.origin);
     }
 }
 
