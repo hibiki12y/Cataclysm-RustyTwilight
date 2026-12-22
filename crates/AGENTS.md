@@ -92,6 +92,8 @@
   both dimensions and still be wielded.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
+  In native captures call `use_real_mapgen()` instead. It first finishes the map border that
+  workers load in the background, or a late job could put a real lake beside the test field.
 - Check mapgen ranges against both `jmapgen_int` constructors. A one-element coordinate array
   is fixed, while a one-element array for a defaulted field retains its default upper endpoint.
 - Check placement markers against the underlying furniture and terrain glyphs. For example,
