@@ -1,0 +1,511 @@
+//! Every physical item keeps the BN state that no other rule reads. The
+//! tests go from the BN files to a restored checkpoint.
+use super::*;
+use crt_core::{overmap::Vertical, Action, Outcome};
+
+/// The square east of the survivor, where `map()` keeps its item stack.
+const EAST: Point = Point { x: 66, y: 65 };
+
+fn state(w: &World) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+/// A save of two floors with these items in the pack and on the ground.
+fn source(pack: Value, ground: Value) -> BnSave {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = pack;
+    });
+    let path = files.0.join(MAP);
+    let mut row: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    row[0]["items"] = json!([6, 5, ground]);
+    fs::write(path, row.to_string()).unwrap();
+    files.load().unwrap()
+}
+
+fn resume(save: &BnSave, w: &World) -> World<'static> {
+    let mut next = layered(save);
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&next), state(w));
+    next
+}
+
+fn all(w: &World, kind: &str) -> Vec<u64> {
+    w.instances()
+        .filter(|it| w.item_id(it.kind) == kind)
+        .map(|it| it.id)
+        .collect()
+}
+
+fn one(w: &World, kind: &str) -> u64 {
+    let found = all(w, kind);
+    assert_eq!(found.len(), 1, "{kind}");
+    found[0]
+}
+
+fn vars(w: &World, id: u64) -> Value {
+    w.item_state(id).map_or(json!({}), |s| json!(s.vars))
+}
+
+/// BN writes one record per object, also for the magazine and the scope in a
+/// gun. Import such a set, look up each physical id and compare its
+/// variables. Rounds, water and dirt have CRT state and no second copy.
+#[test]
+fn native_items_import_gives_each_object_its_own_state() {
+    let save = source(
+        json!([
+            {"typeid":"glock_19","item_vars":{"item_label":"Ruth","dirt":"40"},"contents":{"items":[
+                {"typeid":"glockmag","item_vars":{"item_label":"Spare"},"contents":{"items":[
+                    {"typeid":"9mm","charges":7}]}},
+                {"typeid":"red_dot_sight","item_vars":{"item_note":"Zeroed"}}]}},
+            {"typeid":"canteen","item_vars":{"item_label":"Well"},"contents":{"items":[
+                {"typeid":"water_clean","charges":2,"item_vars":{"kcal_mult":"1.5"}}]}},
+            {"typeid":"camera_pro","item_vars":{"CAMERA_MONSTER_PHOTOS":"mon_zombie|3","shots":4,
+                "item_label_type":"carved","broken":["list"]}}
+        ]),
+        json!([{"typeid":"antibiotics","charges":1}]),
+    );
+    let mut w = layered(&save);
+    let gun = one(&w, "glock_19");
+    assert_eq!(vars(&w, gun), json!({"item_label":"Ruth"}));
+    assert_eq!(w.gun_condition(gun).unwrap().dirt, 40);
+    let magazine = w.ranged_weapon(gun).unwrap().magazine_id.unwrap();
+    assert_eq!(vars(&w, magazine), json!({"item_label":"Spare"}));
+    let sight = w.gun_mods(gun).next().unwrap().0;
+    assert_eq!(vars(&w, sight), json!({"item_note":"Zeroed"}));
+    assert_eq!(
+        vars(&w, one(&w, "canteen")),
+        json!({"item_label":"Well"}),
+        "the vessel owns the label, not the water"
+    );
+    assert_eq!(
+        vars(&w, one(&w, "camera_pro")),
+        json!({"CAMERA_MONSTER_PHOTOS":"mon_zombie|3","shots":"4"})
+    );
+    assert!(w.item_state(one(&w, "backpack")).is_none());
+    for text in ["on a liquid were omitted", "that BN cannot read"] {
+        assert!(save.warnings().iter().any(|s| s.contains(text)), "{text}");
+    }
+    let mut copy = resume(&save, &w);
+    for w in [&mut w, &mut copy] {
+        assert_eq!(vars(w, magazine), json!({"item_label":"Spare"}));
+        assert_eq!(vars(w, sight), json!({"item_note":"Zeroed"}));
+    }
+}
+
+/// Some variables describe state that CRT holds elsewhere or computes. A
+/// second copy would go stale, so check that the import drops these and
+/// still keeps a label beside them.
+#[test]
+fn native_items_leave_out_variables_that_other_rules_own() {
+    let save = source(
+        json!([
+            {"typeid":"mask_gas","charges":3,"active":true,"item_vars":{
+                "gas_absorbed":"12","overwrite_env_resist":"16","item_label":"Mask"}},
+            {"typeid":"jumper_cable","charges":3,"item_vars":{
+                "p1":"1","p2":"5","source_p2":"[-3,-7,0]","item_label":"Cable"}},
+            {"typeid":"huge_atomic_battery_cell","charges":10,"item_vars":{
+                "last_relic_process":"5","relic_was_in_inventory":"1","item_label":"Cell"}},
+            {"typeid":"chicken_cage","item_vars":{"name":"cage","weight":"9","item_label":"Cage"}}
+        ]),
+        json!([{"typeid":"generic_folded_vehicle","item_vars":{"name":"folded bike","weight":"900"}}]),
+    );
+    let w = start(&save);
+    for (kind, label) in [
+        ("mask_gas", "Mask"),
+        ("jumper_cable", "Cable"),
+        ("huge_atomic_battery_cell", "Cell"),
+        ("chicken_cage", "Cage"),
+    ] {
+        assert_eq!(vars(&w, one(&w, kind)), json!({ "item_label": label }));
+    }
+    assert_eq!(
+        vars(&w, one(&w, "generic_folded_vehicle")),
+        json!({"name":"folded bike","weight":"900"}),
+        "nothing else in CRT describes a folded vehicle"
+    );
+}
+
+/// The arm of a worn shield has its own field. The label next to it stays.
+#[test]
+fn native_items_move_only_the_worn_shields_arm() {
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        let shield =
+            json!({"typeid":"shield_riot","item_vars":{"lateral":"1","item_label":"Wall"}});
+        s["player"]["worn"] = json!([shield]);
+        s["player"]["inv"] = json!([shield]);
+    });
+    let save = serde_json::to_value(files.load().unwrap()).unwrap();
+    let items = &save["profile"]["items"];
+    assert_eq!(items[0]["shield_side"], "left");
+    assert_eq!(items[0]["native"], json!({"vars":{"item_label":"Wall"}}));
+    assert_eq!(
+        items[1]["native"],
+        json!({"vars":{"item_label":"Wall","lateral":"1"}})
+    );
+}
+
+/// Two hammers differ only in their label. Move one through the pack, over
+/// the stairs and to the other floor, with a new process after every step.
+/// Its state must stay on its own id, and the other hammer keeps its own.
+#[test]
+fn native_items_state_stays_on_the_id_through_moves_floors_and_saves() {
+    let hammer = |label: &str| json!({"typeid":"hammer","item_vars":{"item_label":label}});
+    let save = source(
+        json!([]),
+        json!([hammer("Ada"), hammer("Bea"), {"typeid":"hammer"}]),
+    );
+    let mut w = resume(&save, &layered(&save));
+    let ids = all(&w, "hammer");
+    let labels = [
+        json!({"item_label":"Ada"}),
+        json!({"item_label":"Bea"}),
+        json!({}),
+    ];
+    let check = |w: &World| {
+        for (&id, expected) in ids.iter().zip(&labels) {
+            assert_eq!(&vars(w, id), expected);
+        }
+    };
+    check(&w);
+    assert!(matches!(
+        w.apply(Action::Pickup(ids[1])),
+        Outcome::PickedUp(_)
+    ));
+    let mut w = resume(&save, &w);
+    check(&w);
+    w.travel_native(Vertical::Down).unwrap();
+    check(&w);
+    let mut w = resume(&save, &w);
+    let position = w.player();
+    w.apply(Action::Drop {
+        id: ids[1],
+        count: 1,
+        position,
+    });
+    w.travel_native(Vertical::Up).unwrap();
+    assert!(w.instance(ids[1]).is_none(), "left on the lower floor");
+    let mut w = resume(&save, &w);
+    check(&w);
+    w.travel_native(Vertical::Down).unwrap();
+    assert!(w.instance(ids[1]).is_some());
+    check(&w);
+}
+
+/// The items of another floor are built with their own numbers and shifted
+/// into the shared ones on arrival. The state must move by the same amount,
+/// also for a magazine in a gun.
+#[test]
+fn native_items_on_a_new_floor_are_renumbered_with_their_state() {
+    let files = native_column();
+    let path = files.0.join("maps/-1.-1.-1/-1.-1.-1.map");
+    let mut row: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    row[0]["items"] = json!([3,5,[{"typeid":"ar15","item_vars":{"item_label":"Rifle"},"contents":{"items":[
+        {"typeid":"stanag30","item_vars":{"item_label":"Tape"}}]}}]]);
+    fs::write(path, row.to_string()).unwrap();
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = layered(&save);
+    w.travel_native(Vertical::Down).unwrap();
+    for w in [&w, &resume(&save, &w)] {
+        let gun = one(w, "ar15");
+        assert_eq!(vars(w, gun), json!({"item_label":"Rifle"}));
+        let magazine = w.ranged_weapon(gun).unwrap().magazine_id.unwrap();
+        assert_eq!(vars(w, magazine), json!({"item_label":"Tape"}));
+    }
+}
+
+/// The items of a neighbor and of a vehicle never lie on a square. Their
+/// state must reach the stowed objects and the checkpoint as well. A plain
+/// hammer counts as merchant stock, which has no place for a label.
+#[test]
+fn native_items_keep_state_in_vehicles_and_on_residents() {
+    let files = Files::new();
+    outfit(&files, |n| {
+        n["inv"] = json!([{"typeid":"hammer","item_vars":{"item_label":"Lent"}}]);
+    });
+    let mut row = map();
+    row[0]["vehicles"][0]["parts"][1]["items"] =
+        json!([{"typeid":"rock","item_vars":{"item_note":"Pet"}}]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    drop(files);
+    let w = start(&save);
+    let mut copy = start(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for w in [&w, &copy] {
+        let lent = w.npc(1).unwrap().gear.as_ref().unwrap().carried[0];
+        assert_eq!(vars(w, lent), json!({"item_label":"Lent"}));
+        let rock = w.vehicle(1).unwrap().cargo[0];
+        assert_eq!(vars(w, rock), json!({"item_note":"Pet"}));
+    }
+}
+
+/// BN writes `magazine_converted` on nearly every gun and tool, dirt on most
+/// guns, and the variables of its type on every memory card. The neighbor
+/// must still sell such goods, and none of them may carry a record. Only the
+/// engraved pistol leaves the stock.
+#[test]
+fn native_items_keep_ordinary_goods_in_a_merchants_stock() {
+    let goods = json!([
+        {"typeid":"glock_19","item_vars":{"magazine_converted":"1","dirt":"900"}},
+        {"typeid":"grenade_emp","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"flashlight","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"geiger_off","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"usb_drive","item_vars":{"digital_storage_ports":"USB"}},
+        {"typeid":"glock_19","item_vars":{"magazine_converted":"1","item_label":"Ruth"}}
+    ]);
+    let files = Files::new();
+    outfit(&files, |n| n["inv"] = goods.clone());
+    edit_native(&files, "test.sav", |s| s["player"]["inv"] = goods);
+    let save = files.load().unwrap();
+    drop(files);
+    let w = start(&save);
+    let n = w.npc(1).unwrap();
+    assert_eq!(
+        json!(n.stock),
+        json!({"flashlight":1,"geiger_off":1,"glock_19":1,"grenade_emp":1,"usb_drive":1})
+    );
+    let carried = &n.gear.as_ref().unwrap().carried;
+    assert_eq!(carried.len(), 1);
+    assert_eq!(vars(&w, carried[0]), json!({"item_label":"Ruth"}));
+    let records = json!(save).to_string().matches("\"native\"").count();
+    assert_eq!(records, 2, "one engraved pistol each");
+}
+
+/// A stock is a count and cannot keep a label. The neighbor refuses the
+/// labeled hammer, and it stays with its owner. The plain one is sold.
+#[test]
+fn native_items_with_a_label_are_not_sold() {
+    use crt_core::community::NpcAction;
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([
+            {"typeid":"hammer","item_vars":{"item_label":"Ada"}},
+            {"typeid":"hammer"}
+        ]);
+    });
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = start(&save);
+    let (labeled, plain): (Vec<_>, Vec<_>) = all(&w, "hammer")
+        .into_iter()
+        .partition(|&id| w.item_state(id).is_some());
+    let before = state(&w);
+    assert_eq!(w.npc_sell_price(1, labeled[0]), None);
+    assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
+    assert_eq!(state(&w), before);
+    let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);
+    w.interact_npc(1, NpcAction::Sell(plain[0])).unwrap();
+    assert_eq!(w.npc(1).unwrap().stock["hammer"], stock + 1);
+    assert_eq!(vars(&w, labeled[0]), json!({"item_label":"Ada"}));
+}
+
+/// Cameras can hold much more text than a checkpoint. Import nine with
+/// almost 1 MiB each, six in the pack and three on the ground. Every camera
+/// must arrive, a part of them without photos, and the import and a snapshot
+/// together must leave half of the 32 MiB of a checkpoint to the world.
+#[test]
+fn native_items_limit_the_text_of_a_whole_save() {
+    let photos = "\"".repeat(1_000_000);
+    let camera = json!({"typeid":"camera_pro","item_vars":{"CAMERA_MONSTER_PHOTOS":photos}});
+    let save = source(json!(vec![&camera; 6]), json!(vec![&camera; 3]));
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("beyond the limit for one save")));
+    let w = layered(&save);
+    let cameras = all(&w, "camera_pro");
+    assert_eq!(cameras.len(), 9);
+    let kept = cameras.iter().filter(|&&id| w.item_state(id).is_some());
+    assert_eq!(kept.count(), 4, "two of 2 MB from each importer");
+    let size = json!(save).to_string().len() + state(&w).to_string().len();
+    assert!(size < 16 << 20, "{size}");
+}
+
+/// Required state must not turn into a default when its variables are
+/// damaged. Refuse a self-charging cell, a gas mask and a worn shield whose
+/// `item_vars` is a list.
+#[test]
+fn native_items_refuse_damaged_variables_of_required_state() {
+    for (slot, item, error) in [
+        (
+            "inv",
+            "huge_atomic_battery_cell",
+            "invalid BN battery variables",
+        ),
+        ("inv", "mask_gas", "invalid BN mask variables"),
+        ("worn", "shield_riot", "invalid BN shield variables"),
+    ] {
+        let load = |vars: Value| {
+            let files = Files::new();
+            edit_native(&files, "test.sav", |s| {
+                s["player"][slot] = json!([{"typeid":item,"item_vars":vars}]);
+            });
+            files.load()
+        };
+        assert!(load(json!({})).is_ok(), "{item}");
+        let refused = format!("{:#}", load(json!([])).unwrap_err());
+        assert!(refused.contains(error), "{refused}");
+    }
+}
+
+/// A new item gets the same kind of record as an imported one. Write to one
+/// of two identical items, clear it again, and refuse what a checkpoint
+/// could not hold.
+#[test]
+fn native_items_accept_state_from_rules_on_new_items() {
+    let save = source(json!([]), json!([{"typeid":"antibiotics","charges":1}]));
+    let mut w = layered(&save);
+    w.place_item_by_id(EAST, "rock", 2).unwrap();
+    let ids = all(&w, "rock");
+    let before = state(&w);
+    let label = |w: &mut World, id, text: &str| {
+        w.update_item_state(id, |s| {
+            s.vars.insert("item_label".into(), text.into());
+        })
+    };
+    label(&mut w, ids[1], "Throw me").unwrap();
+    assert!(w.item_state(ids[0]).is_none());
+    let mut w = resume(&save, &w);
+    assert_eq!(vars(&w, ids[1]), json!({"item_label":"Throw me"}));
+    assert!(label(&mut w, 99_999, "Nobody").is_err());
+    assert!(w
+        .update_item_state(ids[1], |s| {
+            s.vars.insert(String::new(), "?".into());
+        })
+        .is_err());
+    assert_eq!(vars(&w, ids[1]), json!({"item_label":"Throw me"}));
+    w.update_item_state(ids[1], |s| s.vars.clear()).unwrap();
+    assert!(w.item_state(ids[1]).is_none());
+    assert!(!state(&w).to_string().contains("\"native\""));
+    assert!(!before.to_string().contains("\"native\""));
+}
+
+/// Items without individual state must not add a field, and a campaign of an
+/// earlier wave saves the same bytes as before. Such a campaign also refuses
+/// a record that only a later release can have written.
+#[test]
+fn native_items_do_not_change_earlier_campaigns() {
+    let plain = source(
+        json!([{"typeid":"hammer"}]),
+        json!([{"typeid":"glock_19","contents":{"items":[{"typeid":"glockmag"}]}}]),
+    );
+    assert!(!json!(plain).to_string().contains("\"native\""));
+    assert!(!state(&layered(&plain)).to_string().contains("\"native\""));
+
+    let mut raw = json!(plain);
+    rewind(&mut raw, "0.207.0");
+    let old: BnSave = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(json!(old), raw);
+    let mut w = layered(&old);
+    let hammer = one(&w, "hammer");
+    w.advance_time(300).unwrap();
+    let saved = state(&w);
+    assert!(!saved.to_string().contains("\"native\""));
+    assert_eq!(state(&resume(&old, &w)), saved);
+    assert!(w
+        .update_item_state(hammer, |s| {
+            s.vars.insert("item_label".into(), "New".into());
+        })
+        .is_err());
+    assert_eq!(state(&w), saved);
+
+    let forged = json!({"vars":{"item_label":"New"}});
+    let mut later = saved.clone();
+    later["inventory"]["carried"][0]["object"]["native"] = forged.clone();
+    assert!(layered(&old)
+        .restore_snapshot(&serde_json::from_value(later).unwrap(), |_| unreachable!())
+        .is_err());
+    raw["profile"]["items"][0]["native"] = forged;
+    let bad: BnSave = serde_json::from_value(raw).unwrap();
+    assert!(bad.validate().is_err());
+}
+
+/// A damaged import or checkpoint can hold a record that no item can have.
+/// Each must fail as a whole instead of losing or sharing state.
+#[test]
+fn native_items_refuse_impossible_records() {
+    let save = source(
+        json!([{"typeid":"hammer","item_vars":{"item_label":"Ada"}}]),
+        json!([{"typeid":"antibiotics","charges":1}]),
+    );
+    let w = layered(&save);
+    let raw = json!(save);
+    let saved = state(&w);
+    let carried = saved["inventory"]["carried"].as_array().unwrap();
+    let slot = carried
+        .iter()
+        .position(|r| r["object"]["kind"] == "hammer")
+        .unwrap();
+    let row = raw["profile"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["id"] == "hammer")
+        .unwrap();
+    for bad in [
+        json!(null),
+        json!({}),
+        json!({"vars":{"":"x"}}),
+        json!({"vars":{"a":"b"},"other":1}),
+        json!({"magazine":{"vars":{"a":"b"}}}),
+        json!({"vars":{"a":"x".repeat(1 << 20)}}),
+    ] {
+        let mut import = raw.clone();
+        import["profile"]["items"][row]["native"] = bad.clone();
+        assert!(
+            serde_json::from_value::<BnSave>(import).map_or(true, |s| s.validate().is_err()),
+            "import"
+        );
+        let mut game = saved.clone();
+        game["inventory"]["carried"][slot]["object"]["native"] = bad;
+        assert!(
+            serde_json::from_value(game).map_or(true, |s| layered(&save)
+                .restore_snapshot(&s, |_| unreachable!())
+                .is_err()),
+            "checkpoint"
+        );
+    }
+}
+
+/// item::reset_cable erases the ends of a cable but keeps its label. The two
+/// ends of a connected cable have the same label and different targets. Such
+/// a pair must still import as one cable with one labeled spool.
+#[test]
+fn native_items_allow_a_labeled_vehicle_cable() {
+    let end = |y: i32| {
+        json!({"id":"jumper_cable","mount_dx":0,"mount_dy":0,"flags":0,
+            "base":{"typeid":"jumper_cable","charges":3,"active":true,"item_vars":{
+                "item_label":"Long one","p1":"5","source_p1":format!("[-6,{y},0]")}},
+            "target_first_x":-6,"target_first_y":y,"target_first_z":0,
+            "target_second_x":-6,"target_second_y":y,"target_second_z":0})
+    };
+    let car = |y: i32, target: i32| {
+        json!({"type":"none","posx":6,"posy":y,"faceDir":0,
+            "parts":[{"id":"frame_vertical","base":{"typeid":"frame"},"mount_dx":0,"mount_dy":0}, end(target)]})
+    };
+    let files = Files::new();
+    let mut row = map();
+    row[0]["vehicles"] = json!([car(4, -5), car(7, -8)]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    drop(files);
+    assert!(save.has_vehicle_cables(), "{:?}", save.warnings());
+    assert!(!json!(save).to_string().contains("source_p1"));
+    let mut w = save.build_nearby(data()).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    w.enable_vehicle_assembly().unwrap();
+    w.enable_vehicle_cables().unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    let spool = w.vehicle_cables()[0].item;
+    assert_eq!(vars(&w, spool), json!({"item_label":"Long one"}));
+}

@@ -66,6 +66,7 @@ pub(super) fn name(origin: Abs, start: Abs) -> String {
 
 // The same rejected neighbor may be reached later from a different side.
 // Read it only once, and charge item counts only when its link is accepted.
+// Its item variables always count. Later floors must fit beside them.
 struct Candidate {
     area: Nearby,
     connections: [u128; 6],
@@ -73,7 +74,7 @@ struct Candidate {
     warnings: BTreeSet<String>,
 }
 impl Candidate {
-    fn read(source: &mut Source, [x, y, z]: Abs, inv: &Inventory) -> Result<Option<Self>> {
+    fn read(source: &mut Source, [x, y, z]: Abs, inv: &mut Inventory) -> Result<Option<Self>> {
         let mut warnings = BTreeSet::new();
         let mut probe = Inventory {
             turn: inv.turn,
@@ -81,11 +82,13 @@ impl Candidate {
             data: inv.data,
             warnings: &mut warnings,
             remaining: super::MAX_ITEMS,
+            state_bytes: inv.state_bytes,
         };
         let Some(area) = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)? else {
             return Ok(None);
         };
         let items = super::MAX_ITEMS - probe.remaining;
+        inv.state_bytes = probe.state_bytes;
         let connections = area
             .map(inv.data, true)?
             .native

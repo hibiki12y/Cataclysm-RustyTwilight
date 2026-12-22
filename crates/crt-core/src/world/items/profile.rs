@@ -5,7 +5,7 @@ use anyhow::{ensure, Context, Result};
 
 use super::{ammunition::Load, Item, ItemInstance, World};
 use crate::{
-    character::{CharacterProfile, StartingEquipment, StartingItem},
+    character::{CharacterProfile, NativeItemState, StartingEquipment, StartingItem},
     Direction, Point,
 };
 
@@ -224,6 +224,19 @@ impl World<'_> {
     }
 }
 
+/// Give the state of an imported row to the object that owns it.
+fn issue_state(world: &mut World<'_>, id: u64, state: Option<&NativeItemState>) -> Result<()> {
+    let Some(state) = state else {
+        return Ok(());
+    };
+    world.update_item_state(id, |new| {
+        *new = NativeItemState {
+            magazine: None,
+            ..state.clone()
+        }
+    })
+}
+
 impl Outfit {
     fn insert(
         &mut self,
@@ -362,6 +375,12 @@ impl Outfit {
                 "invalid starting water contamination"
             );
         }
+        if let Some(state) = &gear.native {
+            ensure!(
+                gear.count == 1 && (state.magazine.is_none() || gear.magazine.is_some()),
+                "invalid starting item state"
+            );
+        }
         if gear.shield_side.is_some() {
             ensure!(
                 world.shield_gear
@@ -497,6 +516,9 @@ impl Outfit {
             let outer = vessel
                 .map(|v| self.insert(world, v, 1, gear, true))
                 .transpose()?;
+            if let Some(host) = outer.filter(|_| gear.container.is_some()) {
+                issue_state(world, host, gear.native.as_ref())?;
+            }
             let uses = gear
                 .charges
                 .unwrap_or(u32::from(def.default_charges.max(1)));
@@ -563,6 +585,9 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if gear.container.is_none() {
+                issue_state(world, id, gear.native.as_ref())?;
+            }
             if let Some(mask) = gear.gas_mask {
                 world.items.isolate(id).gas_mask = Some(mask);
                 if mask.active && gear.charges == Some(0) {
@@ -638,6 +663,7 @@ impl Outfit {
                     );
                     world.items.isolate(holder).damage = damage;
                 }
+                issue_state(world, holder, part.native.as_ref())?;
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
             }
@@ -651,6 +677,8 @@ impl Outfit {
             }
             if let Some(mag) = magazine {
                 let holder = world.insert_items(mag, 1, None)?;
+                let state = gear.native.as_ref().and_then(|s| s.magazine.as_deref());
+                issue_state(world, holder, state)?;
                 world.install_magazine(id, holder);
                 self.issued.installed.push(holder);
                 if let Some(ammo) = ammo {
@@ -685,6 +713,7 @@ impl Outfit {
                     left -= n;
                     if left > 0 {
                         pack = self.insert(world, kind, 1, gear, false)?;
+                        world.items.native.divide(id, pack);
                     }
                 }
             } else if let Some(round) = ammo {

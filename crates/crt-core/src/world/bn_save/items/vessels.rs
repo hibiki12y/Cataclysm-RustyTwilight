@@ -1,0 +1,102 @@
+//! What an item contains: one liquid in a vessel, or solid items that CRT
+//! places next to their container.
+use super::{Inventory, Row, StartingItem};
+use anyhow::{ensure, Context, Result};
+use serde_json::Value;
+
+impl Inventory<'_> {
+    /// A drink replaces its vessel in the list and names it as `container`.
+    /// The state in `native` stays that of the vessel, the outer object.
+    pub(super) fn read_liquid(
+        &mut self,
+        row: &Row<'_>,
+        vessel: &mut StartingItem,
+        flag: Option<&str>,
+    ) -> Result<Option<StartingItem>> {
+        let [child] = row.contents else {
+            return Ok(None);
+        };
+        let def = row.def;
+        let id = child["typeid"]
+            .as_str()
+            .context("missing contained item typeid")?;
+        let content = self
+            .data
+            .item_definition(id)
+            .with_context(|| format!("unknown BN item {id}"))?;
+        let Some(slot) = def
+            .container
+            .filter(|_| content.liquid && content.count_by_charges)
+        else {
+            return Ok(None);
+        };
+        let mut item = self.item(child, flag, row.depth + 1)?;
+        let n = u16::try_from(item.charges.context("missing liquid count")?)?;
+        ensure!(
+            n > 0
+                && (slot.seals || def.unseals_into.is_some() || def.opened_package)
+                && slot.watertight
+                && content.volume_for(n) <= slot.capacity_ml,
+            "invalid liquid stack"
+        );
+        if vessel.damage.is_some() {
+            self.warnings
+                .insert("Liquid container wear was omitted.".into());
+        }
+        if !slot.seals && def.unseals_into.is_none() {
+            item.flags.insert("bn_opened".into());
+        } else if !slot.seals {
+            item.flags.insert("bn_sealed".into());
+            let opened = def
+                .unseals_into
+                .as_deref()
+                .and_then(|id| self.data.item_definition(id))
+                .context("unknown BN opened vessel")?;
+            ensure!(
+                opened
+                    .container
+                    .is_some_and(|s| s.watertight && content.volume_for(n) <= s.capacity_ml)
+                    && opened.unseals_into.is_none(),
+                "invalid opened BN vessel"
+            );
+        }
+        item.container = Some(row.id.into());
+        item.native = vessel.native.take();
+        Ok(Some(item))
+    }
+
+    /// Empty sealed packages migrate in BN on load. Separating solid
+    /// contents also opens the package, leaving the real reusable vessel.
+    pub(super) fn read_package(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        if let Some(opened) = &row.def.unseals_into {
+            ensure!(
+                self.data.item_kind(opened).is_some(),
+                "unknown BN opened vessel"
+            );
+            gear.id.clone_from(opened);
+        }
+        for child in row.contents {
+            let mut item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+            if !self.stored_file(row, child) {
+                self.warnings
+                    .insert(format!("{}: nested solid items separated", row.id));
+            } else if item.native.take().is_some() {
+                self.warnings
+                    .insert("Variables saved on a digital file were omitted.".into());
+            }
+            gear.contents.push(item);
+        }
+        Ok(())
+    }
+
+    /// A mission file stays on its medium and has no physical number.
+    fn stored_file(&self, medium: &Row<'_>, file: &Value) -> bool {
+        medium.def.flags.contains("DIGITAL_STORAGE")
+            && (file["mission_id"].as_i64().is_some_and(|n| n > 0)
+                || self.native_world && file["typeid"] == crate::community::ANALYSIS_FILE)
+            && file["typeid"]
+                .as_str()
+                .and_then(|id| self.data.item_definition(id))
+                .is_some_and(|d| d.flags.contains("DIGITAL"))
+    }
+}

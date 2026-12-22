@@ -68,6 +68,12 @@ struct Object {
     alterations: Option<crate::crafting::Alterations>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     robot: Option<crate::character::RobotItemState>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    native: Option<crate::character::NativeItemState>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -357,6 +363,7 @@ impl World<'_> {
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
             robot: self.items.robot_items.get(&id).cloned(),
+            native: self.items.native.get(id).cloned(),
             born_at: batch.born_at,
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
@@ -431,6 +438,7 @@ impl World<'_> {
         let data = self.map.catalog();
         let kind = resolve(data, &obj.kind)?;
         let def = self.item_definition(kind);
+        let loose_liquid = def.is_some_and(|d| d.liquid && d.count_by_charges);
         ensure!(
             def.is_some() || kind == Item::Battery,
             "missing item definition {}",
@@ -590,6 +598,17 @@ impl World<'_> {
                 "invalid robot item state"
             );
             self.items.robot_items.insert(obj.id, state.clone());
+        }
+        if let Some(state) = &obj.native {
+            ensure!(
+                self.in_wave(1)
+                    && batch.units() == 1
+                    && !loose_liquid
+                    && state.valid()
+                    && state.magazine.is_none(),
+                "invalid item state"
+            );
+            self.items.native.insert(obj.id, state.clone());
         }
         if let Some(history) = &obj.provenance {
             ensure!(

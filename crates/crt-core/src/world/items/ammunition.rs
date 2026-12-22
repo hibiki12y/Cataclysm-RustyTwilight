@@ -608,7 +608,8 @@ impl World<'_> {
             gun.reload_cost(strength, h)
         };
         let existing = self.items.batches().find_map(|(id, b)| {
-            if !b.carried(load.ammo) {
+            // Loaded rounds have no state, so they join only a plain pack.
+            if !b.carried(load.ammo) || self.items.native.get(id).is_some() {
                 return None;
             }
             let old = self.loose_rounds(id)?;
@@ -704,6 +705,7 @@ impl World<'_> {
                 if !self.recover_projectile(position, item.kind) {
                     return false;
                 }
+                self.items.native.divide(id, self.items.last_id);
                 self.spend_loose(id, 1);
             } else {
                 return matches!(

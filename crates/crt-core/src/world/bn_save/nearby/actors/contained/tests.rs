@@ -30,6 +30,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             turn: TURN,
             warnings: &mut Default::default(),
             remaining,
+            state_bytes: usize::MAX,
         },
     )
 }
