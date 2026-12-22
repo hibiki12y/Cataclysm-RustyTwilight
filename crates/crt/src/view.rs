@@ -100,7 +100,7 @@ pub struct View {
     pub color: bool,
 }
 
-fn seconds(moves: u64) -> String {
+pub(crate) fn seconds(moves: u64) -> String {
     let rate = u64::from(MOVES_PER_TURN);
     format!("{}.{:02}", moves / rate, moves % rate)
 }

@@ -215,7 +215,11 @@ impl View {
                     '9' => format!("{} {}", tr("최대", "Up to"), duration(moves)),
                     _ => tr("시각 미정", "No set time").into(),
                 };
-                rows.push(format!("  {}   {label}{gap}{time}", self.paint(MINT, key)));
+                let enemies = tr("적이 오면 중단", "stops for enemies");
+                rows.push(format!(
+                    "  {}   {label}{gap}{time}, {enemies}",
+                    self.paint(MINT, key)
+                ));
                 continue;
             }
             let end = calendar.at(elapsed.saturating_add(u64::from(moves)));
