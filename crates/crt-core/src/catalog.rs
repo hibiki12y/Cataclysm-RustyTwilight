@@ -56,6 +56,9 @@ pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
 pub(crate) use monsters::{Firearm, MonsterGuns, Round};
 pub use mutations::{
+    AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
+};
+pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
 };
