@@ -69,7 +69,7 @@ pub(crate) enum Deed {
 
 /// What the shared code does next. Only `Changed` is recorded and committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
+#[cfg_attr(not(test), allow(dead_code))] // The first list only acts and stays open.
 pub(crate) enum Step {
     Changed,
     Free,

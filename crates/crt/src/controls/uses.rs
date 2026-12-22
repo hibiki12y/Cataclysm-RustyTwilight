@@ -1,0 +1,284 @@
+//! The use menu: what the survivor can do with the carried items. The rules
+//! and their list are in `world::items::uses` of the core.
+use anyhow::{bail, Context, Result};
+use crt_core::ItemUse;
+
+use super::{
+    panels::{Deed, PanelDef, Step},
+    Session,
+};
+use crate::view::uses::{done, list};
+
+pub(crate) const PANEL: PanelDef = PanelDef {
+    id: "use-item",
+    key: None,
+    label: ("물품 사용", "Use item"),
+    available: |game| {
+        let world = &game.mission.world;
+        world.in_wave(2)
+            && !game.mission.phase.finished()
+            && world.survivor().is_some()
+            && !world.boarded_vehicle().is_some_and(|v| v.speed != 0)
+    },
+    open: |_| Step::Free,
+    content: list,
+    choose,
+};
+
+/// Room for the actions of one item type. No item of BN has more than nine.
+const SLOTS: u64 = 64;
+
+/// The row of one use: the item id and the place of the action in its type.
+pub(crate) fn row(it: &ItemUse) -> Option<u64> {
+    let slot = u64::try_from(it.slot).ok().filter(|&slot| slot < SLOTS)?;
+    it.item.checked_mul(SLOTS)?.checked_add(slot)
+}
+
+fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if *deed != Deed::Act('.') {
+        bail!("no such action");
+    }
+    let (item, slot) = (row / SLOTS, usize::try_from(row % SLOTS)?);
+    let world = &mut game.mission.world;
+    let kind = world.instance(item).context("no such item")?.kind;
+    let report = world.use_item(item, slot)?;
+    let def = world.map().catalog().definition_for_item(kind);
+    let action = def.and_then(|def| def.uses.values().nth(slot));
+    let message = done(world, report, action.context("no such action")?);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        checkpoint,
+        client::{
+            tests::{assert_same, checkout, encode, Table},
+            Command, Refused,
+        },
+        controls::panels::SELECT,
+        mission::{CampaignRules, Start},
+        view::{panels::current, snapshot::Snapshot, Language, View},
+    };
+    use crt_core::{Survivor, UseRule, Wave};
+    use serde_json::json;
+    use unicode_width::UnicodeWidthStr;
+
+    /// A new campaign with these items in the bag.
+    fn game(rules: CampaignRules, items: &[&str]) -> (Session<'static>, Vec<u64>) {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: rules,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        let ids = items.iter().map(|id| give(&mut game, id)).collect();
+        (game, ids)
+    }
+
+    /// The save rebuilds the start of a campaign and compares it, so an item
+    /// can come into the bag only after that.
+    fn give(game: &mut Session, id: &str) -> u64 {
+        let world = &mut game.mission.world;
+        let kind = world.map().catalog().item_kind(id).unwrap();
+        world.give_starting_item(kind).unwrap()
+    }
+
+    /// The row of an action of a carried item.
+    fn row_of(game: &Session, item: u64, key: &str) -> u64 {
+        let uses = game.mission.world.item_uses();
+        let found = uses.iter().find(|it| {
+            let def = game.mission.world.item_definition(it.kind).unwrap();
+            it.item == item && def.uses.keys().nth(it.slot).unwrap() == key
+        });
+        row(found.unwrap()).unwrap()
+    }
+
+    /// Commands arrive as JSON, as from a client in another process.
+    fn send(table: &mut Table, command: serde_json::Value, game: &mut Session<'static>) {
+        let command: Command = serde_json::from_value(command).unwrap();
+        table.done(command, game);
+    }
+
+    fn name(game: &Session, item: u64) -> String {
+        let world = &game.mission.world;
+        world.item_id(world.instance(item).unwrap().kind).to_owned()
+    }
+
+    fn reload(game: &Session) -> Session<'static> {
+        let (data, maps) = checkout();
+        checkpoint::decode_with_maps(&encode(game), data, maps).unwrap()
+    }
+
+    /// Every frame in both languages at both sizes. Nothing may be cut off at
+    /// the edge, and the whole text of `shown` must be there.
+    fn check_frames(game: &Session, shown: impl Fn(Language) -> Vec<String>) {
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                for line in frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+                }
+                // A long text goes on in the next line.
+                let packed = |text: &str| text.split_whitespace().collect::<String>();
+                for text in shown(language) {
+                    assert!(packed(&frame).contains(&packed(&text)), "{text}\n{frame}");
+                }
+            }
+        }
+    }
+
+    /// Open the menu and expand a baton by JSON commands alone. The menu says
+    /// what will happen, the notice says what did, and the save in between and
+    /// the replay of the history end in the same game.
+    #[test]
+    fn a_use_is_shown_done_saved_and_replayed() {
+        let start = || game(CampaignRules::default(), &["baton", "roller_shoes_off"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let baton = row_of(&game, ids[0], "transform");
+        let choose = |row: u64, action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(baton, SELECT), &mut game);
+        check_frames(&game, |language| {
+            let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
+            vec![
+                text("물품 사용", "Use item"),
+                text("펼치기", "Expand"),
+                "expandable baton → expandable baton (extended)".into(),
+                text("시간 없음", "no time"),
+                text("Enter 사용", "Enter Use"),
+            ]
+        });
+        let before = game.mission.world.elapsed_moves();
+        send(&mut table, choose(baton, '.'), &mut game);
+        assert_eq!(name(&game, ids[0]), "baton-extended");
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert!(game.panel().is_some(), "the menu stays open");
+        check_frames(&game, |language| {
+            let text = language.text("펼치기: expandable baton →", "You snap open your baton.");
+            vec![text.to_owned()]
+        });
+        let list = Snapshot::new(&game, Language::En).list.unwrap();
+        assert_eq!(list.id, PANEL.id);
+
+        let mut game = {
+            let copy = reload(&game);
+            assert_same(&game, &copy, "saved in the middle");
+            copy
+        };
+        let shoes = row_of(&game, ids[1], "transform");
+        send(&mut table, choose(shoes, '.'), &mut game);
+        assert_eq!(name(&game, ids[1]), "roller_shoes_on");
+        assert_eq!(game.mission.world.elapsed_moves(), before + 500);
+        assert_eq!(
+            game.commands(),
+            format!("{{use-item:{baton}:.}}{{use-item:{shoes}:.}}")
+        );
+        let (mut copy, _) = start();
+        copy.replay(game.commands()).unwrap();
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &copy, "replayed");
+    }
+
+    /// An impossible use stays in the list with its reason. It cannot be
+    /// chosen, and neither can a row that is not there.
+    #[test]
+    fn a_refused_use_says_why_and_changes_nothing() {
+        let start = || game(CampaignRules::default(), &["compbow", "baton"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let bow = row_of(&game, ids[0], "loosen_limbs");
+        game.pick(PANEL.id, bow, SELECT).unwrap();
+        check_frames(&game, |language| {
+            let text = language.text(
+                "가까이에 도구가 필요합니다: 정밀 나사 돌리기 1",
+                "You need a tool with fine screw driving 1.",
+            );
+            vec![text.to_owned()]
+        });
+        let before = encode(&game);
+        let act = |row| Command::Choose {
+            panel: PANEL.id.into(),
+            row,
+            action: '.',
+        };
+        table.refused(act(bow), &mut game, Refused::NotNow);
+        table.refused(act(ids[1] * SLOTS + 9), &mut game, Refused::Gone);
+        assert!(encode(&game) == before);
+        let (mut copy, _) = start();
+        assert!(copy.replay(&format!("{{use-item:{bow}:.}}")).is_err());
+        assert_eq!(name(&copy, ids[0]), "compbow");
+    }
+
+    /// Every transformation of BN that a campaign can offer, one item at a
+    /// time. Its whole text must fit in both languages and sizes. A second
+    /// survivor gets the results of all possible ones, and that game must load
+    /// again under the rules of a real campaign.
+    #[test]
+    fn every_use_fits_on_the_screen() {
+        let (data, _) = checkout();
+        let (fresh, _) = game(CampaignRules::default(), &[]);
+        let (mut hoard, _) = game(CampaignRules::default(), &[]);
+        let mut hoarded = Vec::new();
+        for id in data.item_ids() {
+            let def = data.item_definition(id).unwrap();
+            let mut actions = def.uses.values();
+            if !actions.any(|action| matches!(action.rule, UseRule::Transform(_))) {
+                continue;
+            }
+            let mut game = Session::new(fresh.initial.clone());
+            let item = give(&mut game, id);
+            game.open_panel(PANEL.id).unwrap();
+            let uses = game.mission.world.item_uses();
+            for it in uses.iter().filter(|it| it.item == item) {
+                let row = row(it).unwrap();
+                game.pick(PANEL.id, row, SELECT).unwrap();
+                check_frames(&game, |language| {
+                    let list = current(&game, language).unwrap();
+                    let row = list.rows.into_iter().find(|r| r.id == row).unwrap();
+                    vec![row.detail]
+                });
+                hoarded.push((give(&mut hoard, id), it.slot));
+            }
+        }
+        let tried = hoarded.len();
+        let world = &mut hoard.mission.world;
+        hoarded.retain(|&(item, slot)| world.use_item(item, slot).is_ok());
+        let done = hoarded.len();
+        assert!(tried > 100 && done > 80, "{tried} {done}");
+        assert_same(&hoard, &reload(&hoard), "all results");
+    }
+
+    /// A campaign of 0.208.0 has no such menu, not even for a replay, and the
+    /// item keeps its type.
+    #[test]
+    fn an_earlier_campaign_has_no_use_menu() {
+        let older = CampaignRules::Wave(Wave::of_release("0.208.0").unwrap());
+        let (mut game, ids) = game(older, &["baton"]);
+        assert!(game.lists().all(|def| def.id != PANEL.id));
+        assert!(game.open_panel(PANEL.id).is_err());
+        let row = ids[0] * SLOTS;
+        assert!(game.replay(&format!("{{use-item:{row}:.}}")).is_err());
+        assert_eq!(name(&game, ids[0]), "baton");
+        assert_same(&game, &reload(&game), "older");
+    }
+}
