@@ -1,6 +1,7 @@
 //! Reuse the terminal's localized action reports and exact path planner
 //! without formatting a second copy of the map for every camera movement.
 
+pub(crate) use super::flames::on_fire;
 use super::{campaign, Language, Mission, Point, Session, View};
 
 pub(crate) fn heading(d: crt_core::Direction) -> char {
@@ -23,6 +24,7 @@ pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
 pub(crate) struct Panel {
     pub text: String,
     pub route: HashSet<Point>,
+    pub flames: Option<String>,
     pub vehicle: Option<String>,
     pub trap: Option<String>,
 }
@@ -41,6 +43,7 @@ impl Panel {
         Self {
             text,
             route,
+            flames: view.flame_line(&session.mission, 95),
             vehicle,
             trap: view.trap_feedback(&session.mission, 95),
         }
@@ -81,9 +84,14 @@ impl View {
         if visible {
             if let Some(monster) = world.monsters().iter().find(|m| m.position == pos) {
                 return format!(
-                    "{}  {} HP",
+                    "{}  {} HP{}",
                     self.live_monster(mission, monster).2,
-                    monster.hp
+                    monster.hp,
+                    if on_fire(world, monster) {
+                        tr("  불붙음", "  On fire")
+                    } else {
+                        ""
+                    }
                 );
             }
             if let Some(npc) = world.npc_at(pos) {

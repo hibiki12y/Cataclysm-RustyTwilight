@@ -190,6 +190,11 @@ CASES = {
     "split_blob": ("dd", "d", ["--seed", "317"]),
     "split_truce": ("d........", ".", ["--seed", "317"]),
     "roach_nest": ("d", "d", ["--seed", "317"]),
+    "blast_chain": ("d", ".", ["--seed", "317"]),
+    "blast_wall": ("dd", "dw", ["--seed", "317"]),
+    "fuel_spark": ("d", ".", ["--seed", "317"]),
+    "fuel_fire": ("d", "a", ["--seed", "317"]),
+    "burning_zombie": ("..", "....", ["--seed", "317"]),
     "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
     "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
@@ -896,6 +901,78 @@ def check_offspring(name, initial, continued):
         and bodies(continued) == sorted([*parent, child[0]])
     ):
         raise RuntimeError(f"{name} changed a body or replaced a sibling")
+
+
+def check_burst(name, initial, continued):
+    """Measure who was hit from where, and that a reload repeats no blast."""
+    x, y = initial["player"]
+
+    def crowd(report):
+        return [
+            (m["id"], m["position"][0] - x, m["position"][1] - y, m["hp"])
+            for m in report["monsters"]
+        ]
+
+    def wounds(report):
+        return {name: p["hp"] for name, p in report["injuries"]["parts"].items()}
+
+    if name == "burning_zombie":
+        (first,), (last,) = initial["monsters"], continued["monsters"]
+        if not (
+            first["burning_moves"] == 300
+            and 80 - 20 <= first["hp"] <= 80 - 10
+            and "burning_moves" not in last
+            and 15 <= first["hp"] - last["hp"] <= 30
+            and first["position"] == last["position"]
+            and continued["kills"] == 0
+        ):
+            raise RuntimeError(
+                "the fire needs two ticks before the save and three after"
+            )
+        return
+    if not (
+        initial["kills"] == continued["kills"] == 1
+        and not initial["tactics"]["corpses"]
+        and "flame_deaths" not in continued
+    ):
+        raise RuntimeError(f"{name} left a body, or credited a second death")
+    if name in ("fuel_spark", "fuel_fire"):
+        lit = name == "fuel_fire"
+        outcome = "exploded" if lit else "ignited"
+        burned = [part for part, hp in wounds(initial).items() if hp < 84]
+        if not (
+            initial["flame_deaths"]
+            == [{"monster": "mon_gas_zombie", "outcome": outcome}]
+            and not initial["monsters"]
+            and initial["fields"] == ({"fd_fire": 3} if lit else {})
+            and bool(burned) == lit
+        ):
+            raise RuntimeError(f"{name} spread the wrong fire")
+        return
+    blasts = [
+        a for a in initial["combat_report"]["attacks"] if a.get("source") == "blast"
+    ]
+    parts = [a["part"] for a in blasts if a["defender"] == "player"]
+    if name == "blast_chain":
+        if not (
+            crowd(initial)
+            == crowd(continued)
+            == [("mon_zombie_soldier", 2, 0, 62), ("mon_zombie", 6, 0, 65)]
+            and all(a["attacker"] == {"monster": "mon_hazmatbot"} for a in blasts)
+            and len(parts) == 12
+            and all(parts.count(part) == 2 for part in wounds(initial))
+            and wounds(initial) == wounds(continued)
+        ):
+            raise RuntimeError("the second robot did not add its own blast")
+        return
+    ground = {i["id"] for i in initial["item_instances"] if i["position"]}
+    if not (
+        crowd(initial) == [("mon_zombie", 1, -2, 55)]
+        and ground == {"broken_uafv_xm246e1"}
+        and len(parts) == 6
+        and continued["player"] == [x + 1, y - 1]
+    ):
+        raise RuntimeError("the tank did not open the wall in front of the zombie")
 
 
 def check_death(name, initial, continued):
@@ -2968,6 +3045,8 @@ def check_world(binary, data, directory, source, log=print):
         check_death(name, initial, continued)
     if name in {"split_worm", "split_blob", "split_truce", "roach_nest"}:
         check_offspring(name, initial, continued)
+    if name.startswith(("blast_", "fuel_")) or name == "burning_zombie":
+        check_burst(name, initial, continued)
     if name in {"pulse_emp", "pulse_scramble", "pulse_expiry"}:
         check_pulse(name, initial, continued)
     if name == "bot_reload":

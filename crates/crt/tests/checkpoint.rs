@@ -16,6 +16,8 @@ mod compatibility;
 mod crafting;
 #[path = "checkpoint/direct.rs"]
 mod direct;
+#[path = "checkpoint/flames.rs"]
+mod flames;
 #[path = "checkpoint/homestead.rs"]
 mod homestead;
 #[path = "checkpoint/levels.rs"]

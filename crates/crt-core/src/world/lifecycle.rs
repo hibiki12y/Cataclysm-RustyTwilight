@@ -136,6 +136,9 @@ pub(super) struct Lifecycle {
         skip_serializing_if = "Option::is_none"
     )]
     blast_rules: Option<u64>,
+    /// Feedback of the last action, like the combat log in the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flames: Vec<super::FlameDeath>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -146,6 +149,18 @@ pub(super) struct Lifecycle {
 }
 
 impl Lifecycle {
+    pub(super) fn flames(&self) -> &[super::FlameDeath] {
+        &self.flames
+    }
+
+    pub(super) fn record_flames(&mut self, death: super::FlameDeath) {
+        self.flames.push(death);
+    }
+
+    pub(super) fn clear_flames(&mut self) {
+        self.flames.clear();
+    }
+
     fn corpse_rules(&self) -> CorpseRules {
         if self.blast_rules.is_some() {
             CorpseRules::Blasts
@@ -164,7 +179,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.kind = ZombieKind::Dynamic(&def.id);
         self.definition = Some(def);
@@ -344,6 +359,7 @@ impl World<'_> {
             death_rules: None,
             offspring_rules: None,
             blast_rules: None,
+            flames: Vec::new(),
             fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
@@ -504,6 +520,17 @@ impl World<'_> {
             .then_some(0),
             rot_remainder: 0,
         });
+    }
+
+    /// Every death on record, including those that nobody is credited with.
+    /// A mission target counts as dead no matter who or what killed it.
+    pub(super) fn creature_deaths(&self) -> u64 {
+        let zones = self.lifecycle.iter().flat_map(|s| s.zones.values());
+        u64::from(self.kills)
+            + zones
+                .flat_map(|zone| zone.changed.values())
+                .map(|fate| u64::from(fate.non_player_deaths))
+                .sum::<u64>()
     }
 
     /// Record a robot that left the map as an item, never as a body.

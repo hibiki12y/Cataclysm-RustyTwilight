@@ -551,7 +551,7 @@ impl World<'_> {
                     &self.zones.parked[zone].monsters
                 };
                 !slain.is_empty()
-                    && slain.len() <= self.kills as usize
+                    && slain.len() as u64 <= self.creature_deaths()
                     && slain.iter().all(|s| {
                         site.targets.contains(s)
                             && (!actors.iter().any(|m| m.spawn_index == *s)

@@ -233,7 +233,7 @@ impl View {
         format!("{}{bonus:+}", self.language.text("명중", "Hit"))
     }
 
-    fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
+    pub(super) fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
         let Combatant::Monster(id) = who else {
             return self.language.text("생존자", "You");
         };
@@ -486,6 +486,9 @@ impl View {
                     )));
                 }
             }
+        }
+        if let Some(flames) = self.flame_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(flames);
         }
         if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(impact);

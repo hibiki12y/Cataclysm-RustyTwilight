@@ -817,6 +817,17 @@ def examples(minor):
             ".",
             "..",
         )
+    if minor == 205:
+        # Reload just before the killing blow. In v0.205 the cleaner bot
+        # left a body and did not explode, and a burning zombie arrived
+        # without its fire. Both must stay that way after the upgrade.
+        yield "old_blast", ["--import-bn-world", "demo/blast_chain/test.sav"], "", "d"
+        yield (
+            "old_fire",
+            ["--import-bn-world", "demo/burning_zombie/test.sav"],
+            ".",
+            "....",
+        )
     if minor == 204:
         # Reload just before the killing blow. A v0.204 campaign left a
         # worm corpse even after conversion to a newer checkpoint format.
@@ -940,6 +951,24 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case == "old_blast":
+        fresh = folder / "blast.json"
+        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        if (
+            updated["kills"] != 1
+            or updated["tactics"]["corpses"]
+            or [m["hp"] for m in updated["monsters"]] != [62, 65]
+            or updated["fields"] != {"fd_smoke": 3}
+        ):
+            raise RuntimeError("new campaign did not explode both robots")
+        refuse(old, fresh, "", source, b"save requires CRT")
+    if case == "old_fire":
+        fresh = folder / "fire.json"
+        updated = replay(new, [*options, "--seed", "42"], first, fresh)
+        (zombie,) = updated["monsters"]
+        if zombie.get("burning_moves") != 400 or not 70 <= zombie["hp"] <= 75:
+            raise RuntimeError("new import lost the fire of the zombie")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_worm":
         fresh = folder / "split.json"
         updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
@@ -1007,6 +1036,21 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case == "old_blast":
+        (body,) = expected["tactics"]["corpses"]
+        if (
+            body["monster"] != "mon_hazmatbot"
+            or expected["kills"] != 1
+            or [m["hp"] for m in expected["monsters"]] != [100, 5, 80]
+            or expected["fields"]
+            or any(p["hp"] != 84 for p in expected["injuries"]["parts"].values())
+        ):
+            raise RuntimeError("the old robot death gained a blast")
+    if case == "old_fire":
+        for report in (opening, expected):
+            (zombie,) = report["monsters"]
+            if zombie["hp"] != 80 or "burning_moves" in zombie:
+                raise RuntimeError("the old campaign burned its zombie")
     if case == "old_worm":
         (body,) = expected["tactics"]["corpses"]
         if (

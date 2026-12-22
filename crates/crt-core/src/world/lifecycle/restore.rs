@@ -37,6 +37,13 @@ impl World<'_> {
             saved.zones.keys().map(String::as_str).eq(zones),
             "invalid lifecycle zones"
         );
+        ensure!(
+            saved
+                .flames
+                .iter()
+                .all(|death| saved.blast_rules.is_some() && death.possible(self.map.catalog())),
+            "invalid fire death report"
+        );
         let seed = self.lifecycle.as_ref().expect("enabled").seed;
         let mut counts = DeathCounts::default();
         for fate in saved.zones.values().flat_map(|z| z.changed.values()) {

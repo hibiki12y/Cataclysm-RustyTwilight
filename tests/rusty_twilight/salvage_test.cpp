@@ -17,13 +17,14 @@
 namespace {
 
 using crt_test::native_saves;
+using crt_test::use_real_mapgen;
 
 /// Compare an actual EMP death with controlled killing blows. Suppressing
 /// the optional loot group isolates the wreck and the remaining ammunition.
 TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_salvage", "[.][crt_native_robot_salvage]") {
     prepare("CRT Salvage", point(6, 6));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
     const auto at = origin + point_east;
@@ -136,7 +137,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_robot_salvage", "[.][crt_native_r
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_fields", "[.][crt_native_death_fields]") {
     prepare("CRT Bursts", point(10, 10));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto at = who.bub_pos() + point_east;

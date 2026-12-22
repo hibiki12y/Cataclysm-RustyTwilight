@@ -17,6 +17,7 @@
 namespace {
 
 using crt_test::native_saves;
+using crt_test::use_real_mapgen;
 
 /// Capture the live parent and the ordinary creatures that replace it.
 /// A sealed room permits one child. Blobs inherit speed and allegiance,
@@ -24,7 +25,7 @@ using crt_test::native_saves;
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_spawns", "[.][crt_native_death_spawns]") {
     prepare("CRT Split", point(6, 6));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     // A cut can finish even the armored parent when CRT resumes this save.
     REQUIRE_FALSE(who.wield(item::spawn("katana")));

@@ -180,6 +180,9 @@ pub struct MonsterDefinition {
     /// control revision fingerprints it.
     #[serde(skip)]
     pub(crate) revert_to_itype: Option<String>,
+    /// BN monster phase. Only the rules for burning bodies fingerprint it.
+    #[serde(skip)]
+    pub(crate) liquid: bool,
     /// Gun attacks in definition order. Loading and firing rules each
     /// fingerprint the fields they use.
     #[serde(skip)]
@@ -254,6 +257,7 @@ impl MonsterDefinition {
             mech_weapon: None,
             mech_str_bonus: 0,
             revert_to_itype: None,
+            liquid: false,
             guns: Vec::new(),
             pet_training: None,
             fear_triggers: BTreeSet::new(),
@@ -362,6 +366,9 @@ impl MonsterDefinition {
                         .to_owned(),
                 )
             };
+        }
+        if let Some(phase) = record.get("phase") {
+            self.liquid = phase == "LIQUID";
         }
         // BN inherits an omitted profile but a new object starts from mtype defaults.
         if let Some(profile) = record.get("pet_training") {

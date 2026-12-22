@@ -8,7 +8,7 @@ fn pen(name: &str, start: Start<'_>) -> Session<'static> {
     pen_with(name, start, |_| {})
 }
 
-pub(super) fn pen_with(
+pub(in crate::view::tests) fn pen_with(
     name: &str,
     start: Start<'_>,
     prepare: impl FnOnce(&mut serde_json::Value),
@@ -58,7 +58,7 @@ fn actions(s: &Session, keys: &str) {
     });
 }
 
-pub(super) fn reload(s: &Session) -> Session<'static> {
+pub(in crate::view::tests) fn reload(s: &Session) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let bytes = checkpoint::encode(data, s).unwrap();
     let copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();

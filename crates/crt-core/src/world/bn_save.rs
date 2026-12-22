@@ -130,7 +130,7 @@ pub struct BnSave {
     /// Exact chassis damage can be present before a map starts ticking.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     death_effects: bool,
-    /// Native ignition and ammunition independent of firearm support.
+    /// Native ignition, and ammunition left only in a destroyed chassis.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     death_blasts: bool,
     #[serde(

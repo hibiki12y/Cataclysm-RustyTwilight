@@ -214,6 +214,11 @@ pub(in crate::world) fn road(map: &Map<'_>, p: Point) -> bool {
             !c.terrain.flags.contains("DEEP_WATER") && !c.terrain.flags.contains("NO_FLOOR")
         })
 }
+/// A vehicle cannot drive on deep water, but BN can leave a boat there.
+fn afloat(map: &Map<'_>, p: Point) -> bool {
+    map.resident(p)
+        .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+}
 
 impl World<'_> {
     pub fn enable_vehicles(&mut self, data: &VehicleCatalog, calendar: Calendar) -> Result<()> {

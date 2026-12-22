@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.205.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.206.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -2087,6 +2087,26 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 * The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
 * The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
 
+## When a dying monster explodes or burns
+
+In a new campaign or a BN world first imported with v0.206.0 or later, some monsters explode or spread fire when they die. Shoot them from a distance or put a wall between you. The side panel shows `On fire` if the nearest monster is burning. The terminal map draws burning monsters on a red background. With colors off, it puts ▲ beside them on screens at least 76 columns wide. The tile window draws a small flame over them.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/blast_wall/test.sav --seed 317 --replay 'dd' --save breach-v206.json
+cargo run --quiet --locked -- --load breach-v206.json --replay 'dw'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_fire/test.sav --seed 317 --replay 'd#'
+cargo run --quiet --locked -- --import-bn-world demo/fuel_spark/test.sav --seed 317 --replay 'd'
+cargo run --quiet --locked -- --import-bn-world demo/burning_zombie/test.sav --seed 317 --replay '..' --save burning-v206.json
+cargo run --quiet --locked -- --load burning-v206.json --replay '...'
+```
+
+* Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
+* The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
+* The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
+* The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
+* The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2958,7 +2978,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.205.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.206.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

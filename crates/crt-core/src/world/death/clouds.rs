@@ -1,10 +1,10 @@
 //! A death releases a finite amount of material. Visit each connected
 //! square in distance order, breaking ties with a separate event stream.
 //! The regular atmosphere then owns diffusion, exposure and ageing.
-use crate::{catalog::FieldRelease, random::Random, Direction, Monster, Point, World};
+use crate::{catalog::FieldRelease, random::Random, Direction, FieldKind, Monster, Point, World};
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, HashSet},
 };
 
 impl World<'_> {
@@ -16,19 +16,78 @@ impl World<'_> {
             return;
         };
         for release in def.death_fields() {
-            self.release_field(actor, release);
+            let kind = release.kind;
+            let mut rolls = self.field_rolls(
+                self.elapsed_moves,
+                kind,
+                actor.spawn_index as u64 ^ 0x6465_6174_6800_0000,
+            );
+            let cells = self.release_cells(actor.position, release, &mut rolls);
+            self.place_field_area(kind, cells);
         }
     }
 
-    pub(super) fn release_field(&mut self, actor: &Monster<'_>, release: FieldRelease) {
-        let kind = release.kind;
+    /// BN shares the remaining fire evenly between the squares of the next
+    /// ring, with one to three levels for each. A small fire is therefore
+    /// thin around its center, and walls make it denser instead of weaker.
+    pub(super) fn spread_fire(&mut self, actor: &Monster<'_>, amount: u16) {
+        if self.environment.is_none() {
+            return;
+        }
         let mut rolls = self.field_rolls(
             self.elapsed_moves,
-            kind,
+            FieldKind::Fire,
             actor.spawn_index as u64 ^ 0x6465_6174_6800_0000,
         );
-        let cells = self.release_cells(actor.position, release, &mut rolls);
-        self.place_field_area(kind, cells);
+        let cells = self.fire_cells(actor.position, amount, &mut rolls);
+        self.place_field_area(FieldKind::Fire, cells);
+    }
+
+    fn fire_cells(&self, center: Point, amount: u16, rolls: &mut Random) -> Vec<(Point, u8)> {
+        let mut remaining = amount;
+        let mut result = Vec::new();
+        let mut seen = HashSet::from([center]);
+        let mut ring = vec![(0, center)];
+        while !ring.is_empty() {
+            let share = (remaining / ring.len() as u16).clamp(1, 3);
+            // The last units reach a random part of their ring.
+            ring.sort_by_key(|&(order, _)| order);
+            let mut next = Vec::new();
+            for (_, at) in ring {
+                if remaining == 0 {
+                    return result;
+                }
+                let added = share
+                    .min(3 - u16::from(self.field_at(at, FieldKind::Fire)))
+                    .min(remaining);
+                if added > 0 {
+                    result.push((at, added as u8));
+                }
+                // A square that is already ablaze still uses up one unit.
+                remaining -= added.max(1);
+                for dir in Direction::ALL {
+                    let Some(p) = at.neighbor(dir) else {
+                        continue;
+                    };
+                    let diagonal = at.x != p.x && at.y != p.y;
+                    let sealed = diagonal
+                        && !self.admits_field(Point { x: p.x, y: at.y })
+                        && !self.admits_field(Point { x: at.x, y: p.y });
+                    if !sealed && self.admits_field(p) && seen.insert(p) {
+                        next.push((rolls.next(), p));
+                    }
+                }
+            }
+            ring = next;
+        }
+        result
+    }
+
+    fn admits_field(&self, p: Point) -> bool {
+        self.map
+            .resident(p)
+            .is_some_and(|c| c.move_cost().is_some())
+            && !self.vehicle_obstacle(p)
     }
 
     fn release_cells(
@@ -42,12 +101,6 @@ impl World<'_> {
         let mut result = Vec::new();
         let mut queue = BinaryHeap::from([Reverse((0u16, 0u64, center.y, center.x))]);
         let mut best = HashMap::from([(center, 0u16)]);
-        let open = |p| {
-            self.map
-                .resident(p)
-                .is_some_and(|c| c.move_cost().is_some())
-                && !self.vehicle_obstacle(p)
-        };
         while let Some(Reverse((distance, _, y, x))) = queue.pop() {
             let at = Point { x, y };
             if best[&at] != distance {
@@ -76,11 +129,17 @@ impl World<'_> {
                 };
                 let diagonal = x != p.x && y != p.y;
                 let cost = distance + if diagonal { 14 } else { 10 };
-                if cost > release.reach || best.get(&p).is_some_and(|&d| d <= cost) || !open(p) {
+                if cost > release.reach
+                    || best.get(&p).is_some_and(|&d| d <= cost)
+                    || !self.admits_field(p)
+                {
                     continue;
                 }
                 // Two closed faces meeting at a corner seal that passage.
-                if diagonal && !open(Point { x: p.x, y }) && !open(Point { x, y: p.y }) {
+                if diagonal
+                    && !self.admits_field(Point { x: p.x, y })
+                    && !self.admits_field(Point { x, y: p.y })
+                {
                     continue;
                 }
                 best.insert(p, cost);

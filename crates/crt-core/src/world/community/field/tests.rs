@@ -328,6 +328,28 @@ fn animal_death_fails_without_creating_a_capture() {
     assert!(w.rescued_slot("east").is_none());
 }
 
+/// A field, a burn or the blast of another monster kills without credit for
+/// the survivor. The mission target is dead all the same, so the job must be
+/// ready, load again and pay once, while the kill count stays at zero.
+#[test]
+fn a_target_that_nobody_killed_still_finishes_the_hunt() {
+    let (mut w, b, initial) = prepared_trip("MISSION_KILL_ZOMBIE_MOM", false, |w| {
+        w.enable_death_effects().unwrap();
+        w.enable_death_spawns().unwrap();
+        w.enable_death_blasts().unwrap();
+    });
+    let slot = w.map.assignment.as_ref().unwrap().targets[0];
+    let index = w.monster_index(slot).unwrap();
+    let credit = crate::world::death::KillCredit::Other;
+    assert_eq!(
+        w.apply_monster_hit(index, u32::MAX, credit),
+        Outcome::Killed
+    );
+    let w = restore(&w, &b, &initial);
+    assert_eq!(w.kills(), 0);
+    assert!(w.quest_ready(1));
+}
+
 /// Saving an unrelated dead creature, an unmarked bandit or a made-up
 /// dialogue promise must fail before changing the recipient world.
 #[test]

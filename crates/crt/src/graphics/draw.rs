@@ -822,8 +822,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         let notice = lines.get(2).copied().unwrap_or_default().trim();
         let footer = if map_mode(game) {
             panel
-                .trap
+                .flames
                 .as_deref()
+                .or(panel.trap.as_deref())
                 .filter(|_| game.mode == Mode::Move)
                 .or(panel.vehicle.as_deref())
                 .or_else(|| lines.get(4).copied())

@@ -102,6 +102,20 @@ pub(super) fn point(map: &Map<'_>, i: u32) -> Point {
     }
 }
 
+/// Roll what remains of a broken tile before the tile itself changes.
+fn debris<'b>(bash: &'b crate::Bash, rolls: &mut Random) -> Vec<(&'b str, u16)> {
+    bash.debris
+        .iter()
+        .filter_map(|d| {
+            if rolls.below(100) >= u64::from(d.probability) {
+                return None;
+            }
+            let count = d.min + rolls.below(1 + u64::from(d.max - d.min)) as u16;
+            (count > 0).then_some((d.item.as_str(), count))
+        })
+        .collect()
+}
+
 fn range(a: Point, b: Point) -> u16 {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
@@ -714,8 +728,9 @@ impl<'a> World<'a> {
     }
 
     /// Pressure tests only solid cover, once per wave. Apply the minimum
-    /// breaking force without spending the survivor's bashing rolls.
-    pub(super) fn breach_cover(&mut self, p: Point, pressure: u16) {
+    /// breaking force and scatter the debris with the rolls of the blast,
+    /// without spending the survivor's bashing rolls.
+    pub(super) fn breach_cover(&mut self, p: Point, pressure: u16, rolls: &mut Random) {
         if !self
             .map
             .resident(p)
@@ -726,10 +741,18 @@ impl<'a> World<'a> {
         let Ok((cell, bash)) = self.bash_result(p, true) else {
             return;
         };
-        if pressure >= bash.min {
-            let i = index(&self.map, p);
-            self.site_mut().crops.remove(&i);
-            self.edit_site(p, cell);
+        if pressure < bash.min {
+            return;
+        }
+        let drops = debris(bash, rolls);
+        let i = index(&self.map, p);
+        self.site_mut().crops.remove(&i);
+        self.edit_site(p, cell);
+        if cell.terrain.cost > 0 {
+            for (name, count) in drops {
+                // An unknown item or a full stack is lost in the blast.
+                let _ = self.place_item_by_id(p, name, u32::from(count));
+            }
         }
     }
 
@@ -740,17 +763,7 @@ impl<'a> World<'a> {
         let threshold = bash.min + rolls.below(1 + u64::from(bash.max - bash.min)) as u16;
         let success = force >= threshold;
         if success {
-            let drops: Vec<_> = bash
-                .debris
-                .iter()
-                .filter_map(|d| {
-                    if rolls.below(100) >= u64::from(d.probability) {
-                        return None;
-                    }
-                    let count = d.min + rolls.below(1 + u64::from(d.max - d.min)) as u16;
-                    (count > 0).then_some((&d.item, count))
-                })
-                .collect();
+            let drops = debris(bash, rolls);
             let i = index(&self.map, p);
             candidate.site_mut().crops.remove(&i);
             candidate.edit_site(p, cell);
