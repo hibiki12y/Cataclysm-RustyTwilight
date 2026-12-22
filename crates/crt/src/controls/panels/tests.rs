@@ -17,7 +17,7 @@ use crate::{
     mission::{CampaignRules, Phase, Start},
     view::{
         marks::{Mark, Shape, Tone},
-        panels::{rows, PanelRow},
+        panels::{rows, EditView, PanelRow},
         screen::plain,
         snapshot::Snapshot,
         View,
@@ -647,6 +647,45 @@ fn a_long_list_keeps_the_chosen_row_in_sight() {
             let found = texts.iter().filter(|t| t.starts_with(&marked)).count();
             assert_eq!(found, 1, "{texts:#?}");
             assert_eq!(shown.iter().filter(|row| row.selected).count(), 1);
+        }
+    }
+}
+
+/// A variation selector (U+FE0F) makes the sign before it wider without a
+/// width of its own. Fill every text of a list with such signs, also the open
+/// text field. The painter must not panic, and each row must fit the screen.
+#[test]
+fn wide_signs_fit_in_every_row_of_a_list() {
+    let signs = [
+        "❤\u{fe0f}",
+        "☠\u{fe0f} ",
+        "1\u{fe0f}\u{20e3}",
+        "가❤\u{fe0f}",
+    ];
+    for (sign, odd) in signs.iter().flat_map(|sign| [(sign, ""), (sign, "x")]) {
+        let long = format!("{odd}{}", sign.repeat(90));
+        let mut list = ListPanel::new("test-wide", long.clone());
+        list.filter.clone_from(&long);
+        for cells in [vec!["1", &long], vec![&long, &long, "끝"]] {
+            let mut row = PanelRow::new(list.rows.len() as u64 + 1, cells);
+            row.detail.clone_from(&long);
+            row.selected = list.rows.is_empty();
+            list.rows.push(row);
+        }
+        list.action('a', long.clone());
+        list.action('b', "동작");
+        for edit in [false, true] {
+            list.edit = edit.then(|| EditView {
+                label: long.clone(),
+                text: long.clone(),
+                limit: 2048,
+            });
+            for (cols, height) in [(56, 17), (80, 20)] {
+                for row in rows(&list, cols, height) {
+                    let text = plain(&row.line);
+                    assert!(text.width() <= usize::from(cols), "{text:?} at {cols}");
+                }
+            }
         }
     }
 }

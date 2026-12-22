@@ -218,27 +218,32 @@ fn cursor_marks(cursor: MapCursor) -> Vec<Mark> {
 /// Break a text into lines of at most `width` columns, at spaces if possible.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
-    let mut used = 0;
     for ch in text.chars() {
-        let size = ch.width().unwrap_or(0);
-        if used + size > width {
-            let line = lines.last_mut().expect("at least one line");
-            let next = match line.rfind(' ').filter(|_| ch != ' ') {
-                Some(space) => {
-                    let next = line.split_off(space + 1);
-                    line.pop();
-                    next
-                }
-                None => String::new(),
-            };
-            used = next.width();
-            lines.push(next);
-            if ch == ' ' {
-                continue;
-            }
+        let line = lines.last_mut().expect("at least one line");
+        line.push(ch);
+        // A sign can make the one before it wider, so measure the whole line.
+        if line.width() <= width {
+            continue;
         }
-        used += size;
-        lines.last_mut().expect("at least one line").push(ch);
+        let last = line.len() - ch.len_utf8();
+        let next = match line[..last].rfind(' ') {
+            _ if ch == ' ' => {
+                line.pop();
+                String::new()
+            }
+            Some(space) => {
+                let next = line.split_off(space + 1);
+                line.pop();
+                next
+            }
+            // Keep a sign without a width together with its letter.
+            None => {
+                let mut signs = line.char_indices().rev();
+                let letter = signs.find(|(_, ch)| ch.width().unwrap_or(0) > 0);
+                line.split_off(letter.map_or(last, |(at, _)| at))
+            }
+        };
+        lines.push(next);
     }
     lines
 }
