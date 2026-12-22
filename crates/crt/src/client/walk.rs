@@ -5,11 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Command, Mode, Session};
-use crate::controls::{step_key, CommunityMenu, VehicleMenu};
-use crt_core::{Direction, Outcome, Point, World};
+use crate::controls::{step_key, Mode, Session};
+use crt_core::{Direction, Outcome, Point};
 
-pub(super) struct Walk {
+pub(crate) struct Walk {
     pub target: Point,
     pub steps: VecDeque<(Direction, Point)>,
     pub due: Option<Instant>,
@@ -104,80 +103,9 @@ impl Walk {
     }
 }
 
-/// Click a visible neighbor or a vehicle mount to open its own console.
-/// Right-click an accessible stack to select its exact physical id.
-pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Command> {
-    if (world.senses_enabled() && !world.can_see(pos)) || !world.can_access_items(pos) {
-        return None;
-    }
-    if items {
-        if world.can_disarm_trap(pos) {
-            if pos == world.player() {
-                return Some(Command::Inspect('|', u64::from('5')));
-            }
-            let dir = Direction::ALL
-                .into_iter()
-                .find(|d| world.player().neighbor(*d) == Some(pos))?;
-            return Some(Command::Inspect('|', u64::from(step_key(dir))));
-        }
-        if let Some(it) = world.instances().find(|it| it.position == Some(pos)) {
-            return Some(Command::Inspect(',', it.id));
-        }
-    }
-    if let Some(i) = CommunityMenu::neighbors(world).position(|npc| npc.position == pos) {
-        return Some(Command::Inspect('"', i as u64));
-    }
-    if let Some(i) = VehicleMenu::nearby(world)
-        .iter()
-        .position(|v| v.occupies(pos))
-    {
-        return Some(Command::Inspect('$', i as u64));
-    }
-    None
-}
-
-/// Move the free aiming cursor through the normal input path. Confirming
-/// a target still requires a separate click or the ordinary fire key.
-pub(super) fn aim(game: &mut Session, target: Point) -> anyhow::Result<()> {
-    use anyhow::{ensure, Context};
-    let mut from = game.aim.context("missing aiming cursor")?.target;
-    ensure!(
-        game.mode == Mode::Aim && game.mission.world.map().at(target).is_some(),
-        "target outside the map"
-    );
-    if from != target {
-        for next in from.line_to(target) {
-            let dir = Direction::ALL
-                .into_iter()
-                .find(|&d| from.neighbor(d) == Some(next))
-                .context("invalid cursor step")?;
-            game.key(step_key(dir))?;
-            from = next;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn inspect(game: &mut Session, key: char, index: u64) -> anyhow::Result<()> {
-    game.key(key)?;
-    if key == '|' {
-        let dir = u8::try_from(index)?;
-        game.key('y')?;
-        game.key(char::from(dir))?;
-    } else if key == ',' {
-        for ch in index.to_string().chars() {
-            game.key(ch)?;
-        }
-    } else {
-        for _ in 0..index {
-            game.key(']')?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::pointer::{inspect, interaction, Act};
     use super::*;
     use crate::mission::Start;
 
@@ -256,7 +184,7 @@ mod tests {
         let walk = Walk::plan(&live, target).unwrap();
         let pos = walk.steps[0].1;
         let selection = interaction(&live.mission.world, pos, true).unwrap();
-        let Command::Inspect(key, id) = selection else {
+        let Act::Inspect(key, id) = selection else {
             panic!("ordinary item expected")
         };
         inspect(&mut live, key, id).unwrap();
@@ -286,7 +214,7 @@ mod tests {
             .unwrap();
         assert!(Walk::plan(&game, target).is_none());
         assert!(interaction(&game.mission.world, target, false).is_none());
-        let Command::Inspect(key, index) = interaction(&game.mission.world, target, true).unwrap()
+        let Act::Inspect(key, index) = interaction(&game.mission.world, target, true).unwrap()
         else {
             panic!("expected trap inspector")
         };
@@ -307,8 +235,13 @@ mod tests {
         assert!(walk.next(&hidden).is_some());
         hidden.key('5').unwrap();
         assert!(walk.next(&hidden).is_none());
-        let panel = crate::view::graphical::Panel::new(&game, crate::view::Language::Ko);
-        assert!(panel.trap.unwrap().contains("회수 1"));
+        #[cfg(feature = "graphics")]
+        assert!(
+            crate::view::graphical::Panel::new(&game, crate::view::Language::Ko)
+                .trap
+                .unwrap()
+                .contains("회수 1")
+        );
         hidden.key('r').unwrap();
         let origin = hidden.mission.world.player();
         let mut walk = Walk::plan(
@@ -327,48 +260,5 @@ mod tests {
         assert_eq!(walk.steps.len(), 2);
         assert_eq!(hidden.mission.last.unwrap().0, Outcome::Moved);
         assert!(!walk.advance(&hidden));
-    }
-}
-
-#[cfg(test)]
-mod aim_tests {
-    use super::*;
-    use crate::{checkpoint, mission::Start};
-
-    /// Moving directly to a distant reticle must produce the same cursor
-    /// checkpoint and committed shot as the corresponding keyboard route.
-    #[test]
-    fn distant_reticle_is_free_and_uses_the_normal_recording_path() {
-        let d = crate::tests::catalog();
-        let start = Start {
-            seed: Some(42),
-            survivor: Some(crt_core::Survivor::new(d)),
-            combat: true,
-            ranged: true,
-            injury_start: Some(crate::mission::InjuryStart::default()),
-            ranged_kit: Some("glock_19"),
-            ..Default::default()
-        };
-        let mut clicked = Session::new(start.build(d, None).unwrap());
-        clicked.replay(":*").unwrap();
-        let mut typed = Session::new(clicked.initial.clone());
-        typed.replay(":*444").unwrap();
-        let before = clicked.mission.world.elapsed_moves();
-        let target = typed.aim.unwrap().target;
-        aim(&mut clicked, target).unwrap();
-        assert_eq!(clicked.mission.world.elapsed_moves(), before);
-        let same = |a: &Session, b: &Session| {
-            assert_eq!(
-                checkpoint::encode(d, a).unwrap(),
-                checkpoint::encode(d, b).unwrap()
-            )
-        };
-        same(&clicked, &typed);
-        assert!(aim(&mut clicked, Point { x: u16::MAX, y: 0 }).is_err());
-        same(&clicked, &typed);
-        clicked.key('.').unwrap();
-        typed.key('.').unwrap();
-        assert!(clicked.mission.world.elapsed_moves() > before);
-        same(&clicked, &typed);
     }
 }

@@ -1,6 +1,7 @@
 //! Cataclysm: Rusty Twilight terminal client and replay tool.
 
 mod checkpoint;
+mod client;
 mod compat;
 mod controls;
 mod creation;
@@ -1828,19 +1829,18 @@ fn main() -> Result<()> {
                     slot.check()
                         .with_context(|| format!("checking save path {}", slot.path.display()))?;
                 }
+                let mut storage = client::slots::Storage {
+                    manual: &slot,
+                    autosave: &mut autosave,
+                    maps: maps.as_ref(),
+                    load: load_path.as_deref(),
+                };
                 if graphics {
                     #[cfg(feature = "graphics")]
-                    graphics::play(
-                        &mut session,
-                        language,
-                        &slot,
-                        &mut autosave,
-                        maps.as_ref(),
-                        load_path.as_deref(),
-                    )?;
+                    graphics::play(&mut session, language, &mut storage)?;
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
-                    terminal::play(&mut session, View { language, color }, &slot, &mut autosave)?;
+                    terminal::play(&mut session, View { language, color }, &mut storage)?;
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
