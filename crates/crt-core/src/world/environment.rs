@@ -76,6 +76,7 @@ impl World<'_> {
         let data = self.map.catalog();
         let mut rules = data.environment_hash(calendar, seed)?;
         if self.storms_enabled() {
+            data.check_field_types()?;
             rules = data.storm_hash(rules)?;
         }
         self.environment = Some(Environment {

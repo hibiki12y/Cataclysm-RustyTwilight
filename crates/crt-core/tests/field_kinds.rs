@@ -971,6 +971,28 @@ fn an_older_game_keeps_the_light_of_its_fields() {
     }
 }
 
+/// Releases before wave 1 did not read the new kinds, nor how a classic one is
+/// drawn or grows. A mod with a bad value there must still load for a campaign
+/// that began earlier. A new game would use it, so it names the field.
+#[test]
+fn a_bad_field_type_stops_only_a_new_game() {
+    for (id, key, value) in [
+        ("fd_blood", "half_life", json!("soon")),
+        ("fd_blood", "intensity_levels", json!([])),
+        ("fd_smoke", "priority", json!("high")),
+        ("fd_smoke", "display_field", json!(1)),
+    ] {
+        let data = altered("fault", id, |row| row[key] = value.clone());
+        soil_of(&data, "0.207.0").advance_time(MINUTE).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"fill_ter":"t_dirt"})).unwrap();
+        let mut world = World::new(spec.build(&data).unwrap(), at(0, 0)).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        let error = world.enable_environment(Calendar::default(), 5);
+        assert!(error.unwrap_err().to_string().contains(id), "{id} {key}");
+    }
+}
+
 /// New kinds have a random stream of their own. Blood beside classic gas may
 /// not move the gas to other tiles.
 #[test]
