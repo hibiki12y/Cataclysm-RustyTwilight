@@ -47,7 +47,8 @@ pub(crate) use items::RobotUse;
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
-pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
+pub(crate) use magic::Followup as SpellStep;
+pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{
     AttackArea, MartialStyle, Technique, TechniqueEffects, TechniqueRequirements,
     TechniqueSelection,
@@ -404,7 +405,9 @@ impl Catalog {
 
     /// A map preview can also contain id-only records without combat fields.
     pub fn monster_definition(&self, id: &str) -> Option<&MonsterDefinition> {
-        self.monsters.definitions.get(id)
+        let monsters = &self.monsters;
+        let known = monsters.definitions.get(id);
+        known.or_else(|| monsters.later.get(id))
     }
 
     /// Concrete monster definitions, sorted by their BN ids.

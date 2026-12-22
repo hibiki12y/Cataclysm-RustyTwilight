@@ -3,9 +3,12 @@
 
 mod chains;
 mod classes;
+mod coverage;
 mod progression;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Result};
+pub use coverage::{Rite, RiteMutation};
+pub(crate) use progression::Followup;
 pub use progression::{SpellRules, SpellShape};
 use serde::Serialize;
 use serde_json::Value;
@@ -41,6 +44,10 @@ pub enum SpellEffect {
     Push,
     Dash,
     Swap,
+    /// Cast random entries of the list of extra spells instead.
+    Wonder,
+    /// Not a hit on a target. See [`Rite`].
+    Rite,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -80,6 +87,10 @@ pub struct Spell {
     pub level_cap: u8,
     pub source: SpellEnergy,
     pub effect: Option<SpellEffect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) rite: Option<Rite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accuracy: Option<Scale>,
     pub targets: BTreeSet<String>,
     pub flags: BTreeSet<String>,
     pub projectile: bool,
@@ -160,6 +171,11 @@ impl Spell {
     }
     pub fn penetration(&self, level: u8) -> u16 {
         self.pierce.at(level).clamp(0, 65535) as u16
+    }
+    /// The chance to hit in percent. Most spells have none and hit cleanly.
+    pub fn accuracy(&self, level: u8) -> Option<u8> {
+        self.accuracy
+            .map(|scale| scale.at(level).clamp(0, 100) as u8)
     }
     pub fn power(&self, level: u8) -> (i32, i32) {
         let p = self.power.at(level);
@@ -267,6 +283,8 @@ impl Spell {
             rules: None,
             source: source.unwrap_or(SpellEnergy::None),
             effect,
+            rite: None,
+            accuracy: None,
             targets,
             flags,
             projectile,
@@ -295,6 +313,9 @@ pub(super) struct MagicRules {
     teachers: Option<BTreeMap<String, classes::SpellClass>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     transformations: BTreeMap<String, Value>,
+    /// Spells of later waves. Only a world of such a wave records them.
+    #[serde(skip)]
+    later: coverage::Roster,
     flat: bool,
     hours: u32,
     rate: u32,
@@ -307,6 +328,7 @@ impl Default for MagicRules {
             progression: None,
             teachers: None,
             transformations: BTreeMap::new(),
+            later: coverage::Roster::default(),
             flat: false,
             hours: 8,
             rate: 100,
@@ -361,7 +383,7 @@ impl Catalog {
         self.magic.spells.extend(entries);
         Ok(count)
     }
-    pub(crate) fn magic_hash(&self) -> Result<u64> {
+    pub(crate) fn magic_hash(&self, open: impl Fn(u16) -> bool) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.magic)?;
         if self.spell_teachers_enabled() {
@@ -382,6 +404,11 @@ impl Catalog {
             .filter(|it| !it.teaches_spells.is_empty())
         {
             h.record(&(&book.id, &book.teaches_spells))?;
+        }
+        for (spell, learnable) in self.later_spells(open) {
+            let product = spell.rules.as_ref().and_then(|r| r.product.as_deref());
+            let creature = product.and_then(|id| self.monster_definition(id));
+            h.record(&(spell, learnable, creature))?;
         }
         Ok(h.finish())
     }

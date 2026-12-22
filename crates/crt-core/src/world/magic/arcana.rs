@@ -18,7 +18,7 @@ impl World<'_> {
     pub(in crate::world) fn companion_bonuses(&self, id: u32) -> (u32, u16) {
         self.companion_spells(id)
             .iter()
-            .filter_map(|e| self.map.catalog().spell(&e.spell)?.rules.as_ref())
+            .filter_map(|e| self.map.catalog().effect_rules(&e.spell))
             .fold((0, 0), |(speed, strength), r| {
                 (
                     speed.saturating_add(r.speed.max(0) as u32),
@@ -314,7 +314,7 @@ impl World<'_> {
             );
             self.validate_spell_effects(effects, true)?;
             for e in effects {
-                let spell = self.map.catalog().spell(&e.spell).expect("validated");
+                let spell = self.spell(&e.spell).expect("validated");
                 ensure!(
                     spell.targets.contains("ally")
                         && spell
@@ -326,11 +326,7 @@ impl World<'_> {
             }
         }
         for (&id, e) in &state.creations {
-            let spell = self
-                .map
-                .catalog()
-                .spell(&e.spell)
-                .context("unknown conjuration")?;
+            let spell = self.spell(&e.spell).context("unknown conjuration")?;
             let kind = self.conjured_kind(id).context("missing conjuration")?;
             ensure!(
                 self.arcana_enabled()

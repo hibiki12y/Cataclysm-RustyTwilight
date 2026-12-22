@@ -1,6 +1,7 @@
 //! Child effects travel to the selected square at their own shape and
 //! level. Only the outer cast pays time, costs, components and experience.
 use super::{Point, Spell, SpellEffect, SpellEnergy, SpellPreview, SpellReport, World};
+use crate::catalog::SpellStep;
 use crate::{DamageType, DamageUnit, FieldKind, MonsterAttitude};
 use anyhow::Result;
 #[derive(Default)]
@@ -43,9 +44,7 @@ impl World<'_> {
                 Some(SpellEffect::Recover(SpellEnergy::Fatigue))
             ) || self.needs.is_some())
             && rules.followups.iter().all(|s| {
-                self.map
-                    .catalog()
-                    .spell(&s.id)
+                self.spell(&s.id)
                     .is_some_and(|child| self.valid_spell_chain(child))
             })
     }
@@ -56,9 +55,7 @@ impl World<'_> {
             }
             spell.rules.as_ref().is_some_and(|r| {
                 r.followups.iter().any(|effect| {
-                    w.map
-                        .catalog()
-                        .spell(&effect.id)
+                    w.spell(&effect.id)
                         .is_some_and(|child| supports(w, child, effect.level(lv, child), id, level))
                 })
             })
@@ -133,50 +130,70 @@ impl World<'_> {
             if self.hp == 0 {
                 break;
             }
-            let spell = self.map.catalog().spell(&step.id).expect("validated child");
-            let level = step.level(cast.level, spell);
-            let target = if step.hit_self {
-                self.player
-            } else {
-                cast.target
-            };
-            let impact = if spell.projectile {
+            self.cast_child(step, cast, result, staged)?;
+        }
+        Ok(())
+    }
+
+    /// The place, range and radius of an extra spell. It costs nothing.
+    pub(super) fn child_area(&self, spell: &Spell, level: u8, target: Point) -> SpellPreview {
+        SpellPreview {
+            level,
+            target,
+            impact: if spell.projectile {
                 self.spell_impact(target)
             } else {
                 target
-            };
-            let (lo, hi) = spell.power(level);
-            let scale = if matches!(spell.effect, Some(SpellEffect::Attack(_))) {
-                (1. + self.spell_scale(spell, self.spell_survivor().expect("caster"))).max(0.)
-            } else {
-                1.
-            };
-            let [lo, hi] = [lo, hi].map(|n| (f64::from(n) * scale).round() as i32);
-            let power = if lo == hi {
-                lo
-            } else {
-                let state = self.magic.as_mut().expect("caster");
-                (i64::from(lo)
-                    + state
-                        .rolls
-                        .below((i64::from(hi) - i64::from(lo) + 1) as u64)
-                        as i64) as i32
-            };
-            let child = SpellPreview {
-                level,
-                target,
-                impact,
-                range: spell.range(level),
-                radius: spell.radius(level),
-                power: (lo, hi),
-                cost: 0,
-                moves: 0,
-                energy: SpellEnergy::None,
-                progress: None,
-                blood_part: None,
-            };
-            self.resolve_effect(spell, child, power, result, staged)?;
+            },
+            range: spell.range(level),
+            radius: spell.radius(level),
+            power: (0, 0),
+            cost: 0,
+            moves: 0,
+            energy: SpellEnergy::None,
+            progress: None,
+            blood_part: None,
         }
-        Ok(())
+    }
+
+    pub(super) fn cast_child(
+        &mut self,
+        step: &SpellStep,
+        cast: SpellPreview,
+        result: &mut SpellReport,
+        staged: &mut Staged,
+    ) -> Result<()> {
+        let spell = self.spell(&step.id).expect("validated child");
+        let level = step.level(cast.level, spell);
+        let target = if step.hit_self {
+            self.player
+        } else {
+            cast.target
+        };
+        let mut child = self.child_area(spell, level, target);
+        if self.exact_spells() && spell.flags.contains("RANDOM_TARGET") {
+            let Some(target) = self.random_target(spell, child) else {
+                return Ok(());
+            };
+            child = self.child_area(spell, level, target);
+        }
+        let (lo, hi) = spell.power(level);
+        let scale = if matches!(spell.effect, Some(SpellEffect::Attack(_))) {
+            (1. + self.spell_scale(spell, self.spell_survivor().expect("caster"))).max(0.)
+        } else {
+            1.
+        };
+        let [lo, hi] = [lo, hi].map(|n| (f64::from(n) * scale).round() as i32);
+        let power = if lo == hi {
+            lo
+        } else {
+            let state = self.magic.as_mut().expect("caster");
+            (i64::from(lo)
+                + state
+                    .rolls
+                    .below((i64::from(hi) - i64::from(lo) + 1) as u64) as i64) as i32
+        };
+        child.power = (lo, hi);
+        self.resolve_effect(spell, child, power, result, staged)
     }
 }
