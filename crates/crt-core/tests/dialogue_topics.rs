@@ -316,7 +316,7 @@ fn unknown_parts_lock_a_reply_and_say_why() {
 
 /// Each condition is asked with the wrong state, then the state changes and
 /// the same topic offers the reply: skill, item, clothing, variable, day,
-/// mission and what the resident teaches or needs.
+/// mission and the resident themselves.
 #[test]
 fn conditions_follow_the_state_of_the_game() {
     let rules = camp(json!([topic(json!([
@@ -335,7 +335,8 @@ fn conditions_follow_the_state_of_the_game() {
         {"text":"noon","topic":"TALK_NONE","condition":{"and":["is_day",{"is_season":"spring"}]}},
         {"text":"late","topic":"TALK_NONE","condition":{"days_since_cataclysm":90}},
         {"text":"stay","topic":"TALK_GUIDE"}
-    ]))]));
+    ])), {"type":"talk_topic","id":"TALK_MISSION_INQUIRE",
+          "responses":[{"text":"back","topic":"TALK_NONE"}]}]));
     let setup = Setup::new(&rules, "guide");
     let mut w = setup.start();
     open(&mut w);
@@ -354,6 +355,9 @@ fn conditions_follow_the_state_of_the_game() {
     w.interact_npc(ID, NpcAction::Accept).unwrap();
     // The mission asks first now, and going back leads to the old topic.
     assert_eq!(open(&mut w).topic, "TALK_MISSION_INQUIRE");
+    say(&mut w, "back");
+    let list = texts(&w);
+    assert!(list.contains(&"hired".to_owned()) && !list.contains(&"free".to_owned()));
     let hired = Setup { speech: 2, ..setup };
     let mut w = hired.start();
     open(&mut w);
