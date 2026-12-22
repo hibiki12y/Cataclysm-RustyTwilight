@@ -307,13 +307,10 @@ impl Catalog {
             }
             hash.record(&(id, weather.storm))?;
         }
-        for id in self.item_ids() {
-            let Some(item) = self.item_definition(id) else {
-                continue;
-            };
+        for item in self.item_definitions() {
             let flags = STORM_GEAR.map(|flag| item.flags.contains(flag));
             if flags.contains(&true) {
-                hash.record(&(id, flags))?;
+                hash.record(&(&item.id, flags))?;
             }
         }
         Ok(hash.finish())
@@ -377,14 +374,12 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     /// Pin the effects of BN's own weather. Rain and acid rain must stay
     /// without one, because they already follow an older rule.
     #[test]
     fn bn_storms_have_their_intensities() {
-        let data =
-            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let data = crate::catalog::checkout::data();
         let mut found = Vec::new();
         for (id, weather) in &data.climate.types {
             assert_eq!(weather.storm_fault, None, "{id}");

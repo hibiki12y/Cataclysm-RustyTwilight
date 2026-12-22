@@ -3,6 +3,8 @@
 
 mod bionics;
 mod body;
+#[cfg(test)]
+pub(crate) mod checkout;
 mod combat;
 mod environment;
 mod food;

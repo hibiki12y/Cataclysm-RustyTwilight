@@ -9,7 +9,7 @@ fn survivor(speed: Option<Value>, bonus: i32) -> Result<BnSave> {
         player["speed"] = speed;
     }
     let row = json!({"turn":17,"player":player});
-    BnSave::parse(&format!("# version 30\n{row}"), &imported().0)
+    BnSave::parse(&format!("# version 30\n{row}"), imported().0)
 }
 
 fn resumed(speed: u16) -> BnSave {

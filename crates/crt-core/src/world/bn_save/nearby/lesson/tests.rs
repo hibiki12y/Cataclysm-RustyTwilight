@@ -1,7 +1,7 @@
 use super::*;
 use crate::Catalog;
 use serde_json::json;
-use std::{fs, path::Path, sync::OnceLock};
+use std::{fs, sync::OnceLock};
 
 fn speech() -> Value {
     json!({"type":"ACT_TRAIN","actor":null,"index":6,"position":0,"name":"speech",
@@ -10,10 +10,10 @@ fn speech() -> Value {
 
 // Reduced native records. Both NPCs have the same name and the first one
 // is closer. The distant second resident is the only teacher with id 6.
-fn imported() -> &'static (Catalog, BnSave) {
-    static SOURCE: OnceLock<(Catalog, BnSave)> = OnceLock::new();
+fn imported() -> &'static (&'static Catalog, BnSave) {
+    static SOURCE: OnceLock<(&Catalog, BnSave)> = OnceLock::new();
     SOURCE.get_or_init(|| {
-        let data = Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let data = crate::catalog::checkout::data();
         let root = std::env::temp_dir().join(format!("crt-bn-lesson-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
@@ -38,7 +38,7 @@ fn imported() -> &'static (Catalog, BnSave) {
         fs::write(root.join("o.-1.-1"), format!("# version 30\n{region}")).unwrap();
         let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]]}]);
         fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"),map.to_string()).unwrap();
-        let save = BnSave::load_world(&sav, &data);
+        let save = BnSave::load_world(&sav, data);
         assert_eq!(fs::read_to_string(&sav).unwrap(), source);
         fs::remove_dir_all(root).unwrap();
         (data, save.unwrap())

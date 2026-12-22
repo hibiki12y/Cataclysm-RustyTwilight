@@ -1829,14 +1829,13 @@ mod tests {
     /// Restoring the snapshot must preserve elapsed time, actors and physical ids.
     #[test]
     fn long_encounter_history_survives_a_round_trip() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let mission = Mission::build_encounter(
-            &data,
-            &maps,
+            data,
+            maps,
             "prison_1_b_9_hidden",
             42,
-            Survivor::new(&data),
+            Survivor::new(data),
             PickupMode::Automatic,
             WeaponWear::Normal,
         )
@@ -1846,8 +1845,8 @@ mod tests {
         session.replay(&".".repeat(65_536)).unwrap();
         assert!(session.commands().len() > 64 * 1024);
 
-        let bytes = encode(&data, &session).unwrap();
-        let restored = restore(parse(&bytes).unwrap(), &data, Some(&maps)).unwrap();
+        let bytes = encode(data, &session).unwrap();
+        let restored = restore(parse(&bytes).unwrap(), data, Some(maps)).unwrap();
         assert_eq!(
             crate::report(&restored.mission),
             crate::report(&session.mission)
@@ -1860,15 +1859,14 @@ mod tests {
     #[test]
     #[ignore = "more than one million turns in the same live encounter"]
     fn million_turn_checkpoint_keeps_the_world_and_only_a_recent_tail() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let mut run = Session::new(
             Mission::build_encounter(
-                &data,
-                &maps,
+                data,
+                maps,
                 "prison_1_b_9_hidden",
                 42,
-                Survivor::new(&data),
+                Survivor::new(data),
                 PickupMode::Automatic,
                 WeaponWear::Normal,
             )
@@ -1883,9 +1881,9 @@ mod tests {
             run.mission.world.elapsed_moves(),
             start + waits as u64 * 100
         );
-        let bytes = encode(&data, &run).unwrap();
+        let bytes = encode(data, &run).unwrap();
         assert!(bytes.len() < 256 * 1024);
-        let mut other = restore(parse(&bytes).unwrap(), &data, Some(&maps)).unwrap();
+        let mut other = restore(parse(&bytes).unwrap(), data, Some(maps)).unwrap();
         assert_eq!(other.commands().len(), 128 * 1024);
         assert_eq!(crate::report(&other.mission), crate::report(&run.mission));
         for keys in ["d", "a", "."] {

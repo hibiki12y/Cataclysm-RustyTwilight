@@ -1,22 +1,15 @@
 use super::*;
+use crate::catalog::checkout::checkout as source;
 use crate::{
     community::{CommunityCatalog, NpcAction},
     overmap::{Frontier, RegionCoord},
     vehicles::VehicleAction::{Board, Brake, Drive, Exit, Start, Store},
     Calendar, Cell,
     Direction::East,
-    Map, MapLibrary, Survivor, TrapPlacement, WorldSnapshot,
+    Map, Survivor, TrapPlacement, WorldSnapshot,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
 
-fn source() -> &'static (Catalog, MapLibrary) {
-    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load_with_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
-    })
-}
 fn p(x: u16, y: u16) -> Point {
     Point { x, y }
 }

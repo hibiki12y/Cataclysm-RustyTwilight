@@ -7,20 +7,18 @@ const FILE: &str = "physics_anomaly_epsilon";
 fn start() -> (World<'static>, Building<'static>) {
     let d = data();
     let book = d.data.community_catalog().unwrap();
+    assert!(book.with_lab_routes(JOB, None, d.data, d.maps, 42).is_err());
     assert!(book
-        .with_lab_routes(JOB, None, &d.data, &d.maps, 42)
+        .with_anomaly(JOB, Some("science_rep"), d.data, d.maps, 42)
         .is_err());
-    assert!(book
-        .with_anomaly(JOB, Some("science_rep"), &d.data, &d.maps, 42)
-        .is_err());
-    let (rules, owner) = book.with_anomaly(JOB, None, &d.data, &d.maps, 42).unwrap();
+    let (rules, owner) = book.with_anomaly(JOB, None, d.data, d.maps, 42).unwrap();
     assert_eq!(owner.as_deref(), Some("robofac_intercom"));
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, JOB, 42).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &rules, JOB, 42).unwrap();
     assert_eq!(route.len(), 1);
     let mut w = base(&rules, owner.as_deref().unwrap());
-    let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(&d.data), 1);
+    let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(d.data), 1);
     profile.skills.insert("computer".into(), 10);
-    w.set_survivor(profile.survivor(&d.data)).unwrap();
+    w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
     w.seed_combat(42);
     w.enable_injuries().unwrap();

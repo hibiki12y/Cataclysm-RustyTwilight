@@ -1,21 +1,14 @@
 use super::*;
+use crate::catalog::checkout::data as catalog;
 use crate::{
     Action, AttackSource, BodyPart, Calendar, Catalog, Cell, Direction::East, Outcome, Survivor,
     TrapPlacement, WorldSnapshot,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
 
 const START: Point = Point { x: 1, y: 1 };
 const EAST: Point = Point { x: 2, y: 1 };
 const BEYOND: Point = Point { x: 3, y: 1 };
-
-fn catalog() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-    })
-}
 
 fn level(terrain: &str, id: &'static str) -> World<'static> {
     let data = catalog();

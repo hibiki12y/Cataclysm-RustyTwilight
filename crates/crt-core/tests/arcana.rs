@@ -1,8 +1,7 @@
 //! Compare the extended rules with the actual Magical Nights book, spell and
 //! monster catalogs, including live items and actors after a checkpoint.
 use crt_core::{
-    community::CommunityCatalog, Action, BodyPart, Calendar, Catalog, MapSpec, MonsterAttitude,
-    Point, Survivor, World,
+    Action, BodyPart, Calendar, Catalog, MapSpec, MonsterAttitude, Point, Survivor, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -110,11 +109,10 @@ fn phase_landing_resumes_deterministically() {
 /// health pools, keep the status after loading, and lose it on time.
 #[test]
 fn companion_healing_and_blessing() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let community = CommunityCatalog::load(&root).unwrap();
+    let community = data().community_catalog().unwrap();
     let start = || {
         let mut w = game(&[("druidic_healing", 15), ("bless", 15)]);
-        w.enable_community(&community).unwrap();
+        w.enable_community(community).unwrap();
         w.spawn_npc("survivor_camper", p(3)).unwrap();
         w
     };

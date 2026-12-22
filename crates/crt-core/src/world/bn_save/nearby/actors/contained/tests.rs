@@ -1,17 +1,10 @@
 //! Exercise the same serialized monster and shared item budget as BN.
 use super::*;
+use crate::catalog::checkout::data as catalog;
 use crate::SpecialAttack;
 use serde_json::json;
-use std::{path::Path, sync::OnceLock};
 
 const TURN: u32 = 7_905_600;
-
-fn catalog() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-    })
-}
 
 fn occupant() -> Value {
     json!({"typeid":"mon_cat","unique_name":"Hazel","hp":9,"speed":37,

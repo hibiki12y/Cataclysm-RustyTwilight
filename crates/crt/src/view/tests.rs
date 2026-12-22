@@ -1062,12 +1062,7 @@ fn heavy_pour_target_shows_the_shield_conflict() {
 }
 
 fn populated_catalog() -> &'static (Catalog, crt_core::MapLibrary) {
-    use std::path::Path;
-    static BN: OnceLock<(Catalog, crt_core::MapLibrary)> = OnceLock::new();
-    BN.get_or_init(|| {
-        Catalog::load_with_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
-    })
+    crate::client::tests::checkout()
 }
 
 fn prison() -> Session<'static> {

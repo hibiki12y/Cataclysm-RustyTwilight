@@ -14,12 +14,9 @@ fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog, CharacterCatalog) {
     DATA.get_or_init(|| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&path).unwrap();
-        (
-            data,
-            maps,
-            SiteCatalog::load(&path).unwrap(),
-            CharacterCatalog::load(&path).unwrap(),
-        )
+        let sites = data.site_catalog().unwrap();
+        let characters = data.character_catalog().unwrap();
+        (data, maps, sites, characters)
     })
 }
 fn p(x: u16, y: u16) -> Point {

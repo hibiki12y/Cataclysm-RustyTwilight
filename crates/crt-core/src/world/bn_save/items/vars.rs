@@ -212,9 +212,7 @@ impl Inventory<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Catalog;
     use serde_json::json;
-    use std::path::Path;
 
     /// Every item that BN creates starts with some variables: those of its
     /// type, the mark of the constructor, and for a gun the dirt that
@@ -222,13 +220,12 @@ mod tests {
     /// definition may need a record for them. A label on top always does.
     #[test]
     fn a_new_item_as_bn_writes_it_keeps_no_record() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let data = Catalog::load(&root).unwrap();
+        let data = crate::catalog::checkout::data();
         let mut warnings = Default::default();
         let inventory = Inventory {
             turn: 0,
             native_world: true,
-            data: &data,
+            data,
             warnings: &mut warnings,
             remaining: 0,
             state_bytes: 0,

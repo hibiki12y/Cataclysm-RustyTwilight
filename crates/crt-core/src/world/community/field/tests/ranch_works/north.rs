@@ -8,9 +8,7 @@ const WELL: Point = Point { x: 5, y: 6 };
 fn whole(id: &str) -> (World<'static>, Building<'static>) {
     let d = data();
     let jobs = d.data.community_catalog().unwrap().clone();
-    let jobs = jobs
-        .with_whole_ranch(Some(id), &d.data, &d.maps, 42)
-        .unwrap();
+    let jobs = jobs.with_whole_ranch(Some(id), d.data, d.maps, 42).unwrap();
     start_with(id, chain(id, jobs))
 }
 
@@ -107,11 +105,11 @@ fn every_seed_opens_the_whole_ranch_beside_the_road() {
     let d = data();
     let jobs = d.data.community_catalog().unwrap().clone();
     let jobs = jobs
-        .with_whole_ranch(Some(FIRST), &d.data, &d.maps, 42)
+        .with_whole_ranch(Some(FIRST), d.data, d.maps, 42)
         .unwrap();
     let (jobs, _) = chain(FIRST, jobs);
     for seed in 0..12 {
-        let route = Building::mission_route(&d.data, &d.maps, &jobs, FIRST, seed).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &jobs, FIRST, seed).unwrap();
         for (side, x) in [(Direction::West, 0), (Direction::East, 215)] {
             let gate = route[0].gate(side).unwrap();
             assert!(gate.x == x && gate.y > 200, "seed {seed}: {gate:?}");
@@ -222,12 +220,12 @@ fn a_job_may_repair_the_northern_pasture() {
         }));
     let refused = jobs
         .clone()
-        .with_ranch_works(Some(FIRST), &d.data, &d.maps, 42)
+        .with_ranch_works(Some(FIRST), d.data, d.maps, 42)
         .err()
         .unwrap();
     assert!(refused.to_string().contains("unknown Tacoma section"));
     let jobs = jobs
-        .with_whole_ranch(Some(FIRST), &d.data, &d.maps, 42)
+        .with_whole_ranch(Some(FIRST), d.data, d.maps, 42)
         .unwrap();
     let (initial, area) = start_with(FIRST, chain(FIRST, jobs));
     let well = local(&area, 0, PASTURE, WELL.x, WELL.y);

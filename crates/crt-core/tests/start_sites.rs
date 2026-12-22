@@ -14,7 +14,8 @@ fn checkout() -> &'static (Catalog, MapLibrary, CharacterCatalog) {
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
-        (data, maps, CharacterCatalog::load(&root).unwrap())
+        let characters = data.character_catalog().unwrap();
+        (data, maps, characters)
     })
 }
 

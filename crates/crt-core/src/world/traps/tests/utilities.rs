@@ -190,6 +190,7 @@ fn utilities_rain_is_finite_and_reproducible() {
 mod callbacks {
     use super::*;
     use crate::{mods::ModIndex, FieldKind, MonsterAttitude};
+    use std::{path::Path, sync::OnceLock};
     const TANK: Point = Point { x: 1, y: 2 };
 
     fn data() -> &'static Catalog {

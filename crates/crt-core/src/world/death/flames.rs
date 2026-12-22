@@ -72,15 +72,11 @@ mod tests {
     use super::*;
     use crate::{Cell, Map, Point, WorldSnapshot};
     use serde_json::json;
-    use std::{path::Path, sync::OnceLock};
 
     const SITE: Point = Point { x: 3, y: 2 };
 
     fn yard(id: &str) -> World<'static> {
-        static DATA: OnceLock<Catalog> = OnceLock::new();
-        let data = DATA.get_or_init(|| {
-            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-        });
+        let data = crate::catalog::checkout::data();
         let cell = Cell {
             terrain: data.terrain("t_dirt").unwrap(),
             furniture: None,

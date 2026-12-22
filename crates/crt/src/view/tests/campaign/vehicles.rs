@@ -2,7 +2,6 @@
 //! path builds the action history, including numbered parts and cargo.
 
 use super::*;
-use crt_core::vehicles::VehicleCatalog;
 
 fn garage(model: &str, fuel: u8) -> Mission<'static> {
     let mut game = empty_garage();
@@ -14,8 +13,7 @@ fn garage(model: &str, fuel: u8) -> Mission<'static> {
 fn empty_garage() -> Mission<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    static VEHICLES: OnceLock<VehicleCatalog> = OnceLock::new();
-    let cars = VEHICLES.get_or_init(|| VehicleCatalog::load(data.source().unwrap()).unwrap());
+    let cars = data.vehicle_catalog().unwrap();
     let spec: MapSpec = serde_json::from_value(serde_json::json!({
         "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
     }))

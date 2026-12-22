@@ -69,9 +69,9 @@ fn photonics_report_unlocks_the_parked_entrance_without_convoy_rewards() {
         .data
         .community_catalog()
         .unwrap()
-        .with_photonics(JOB, None, &d.data, &d.maps, 42)
+        .with_photonics(JOB, None, d.data, d.maps, 42)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &rules, JOB, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, JOB, 42).unwrap();
     let hub = &route[1];
     assert_eq!(hub.id, "hub_01");
     let mut initial = base(&rules, owner.as_deref().unwrap());
@@ -130,9 +130,9 @@ fn photonics_routes_keep_a_single_hub_and_gate_the_next_assignment() {
             .data
             .community_catalog()
             .unwrap()
-            .with_photonics(id, None, &d.data, &d.maps, 42)
+            .with_photonics(id, None, d.data, d.maps, 42)
             .unwrap();
-        let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
         assert_eq!(
             route.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
             expected
@@ -156,17 +156,15 @@ fn anomaly_chain_starts_at_each_requested_stage() {
     let d = data();
     let book = d.data.community_catalog().unwrap();
     let last = "MISSION_ROBOFAC_INTERCOM_4";
-    assert!(book
-        .with_photonics(last, None, &d.data, &d.maps, 42)
-        .is_err());
+    assert!(book.with_photonics(last, None, d.data, d.maps, 42).is_err());
     for (id, count, gifts) in [
         ("MISSION_ROBOFAC_INTERCOM_1", 5, 0),
         ("MISSION_ROBOFAC_INTERCOM_2", 4, 2),
         (JOB, 3, 0),
         (last, 1, 0),
     ] {
-        let (rules, owner) = book.with_anomaly(id, None, &d.data, &d.maps, 42).unwrap();
-        let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+        let (rules, owner) = book.with_anomaly(id, None, d.data, d.maps, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
         assert_eq!(route.len(), count);
         let physics = route.last().unwrap();
         assert_eq!(physics.id, "physics_microlab");

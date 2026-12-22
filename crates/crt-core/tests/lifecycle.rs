@@ -193,7 +193,7 @@ fn invalid_body_and_evolution_records_are_atomic() {
 fn a_real_classic_zombie_yields_tainted_meat() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let d = Catalog::load(&root).unwrap();
-    let recipes = RecipeCatalog::load(&root).unwrap();
+    let recipes = d.recipe_catalog().unwrap();
     let def = d.monster_definition("mon_zombie").unwrap();
     assert_eq!(def.life.weight_mg, 81_500_000);
     assert_eq!(def.life.upgrade.as_ref().unwrap().days, 14);
@@ -207,7 +207,7 @@ fn a_real_classic_zombie_yields_tainted_meat() {
             break;
         }
     }
-    let report = w.butcher(0, 5, &recipes).unwrap();
+    let report = w.butcher(0, 5, recipes).unwrap();
     assert!(report.completed);
     assert!(report
         .produced

@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use crt_core::{
     character::{Attributes, CharacterCatalog, CharacterOptions, CharacterProfile, Points},
-    Action, Catalog, MapSpec, Outcome, Point, Season, World,
+    Action, Catalog, MapLibrary, MapSpec, Outcome, Point, Season, World,
 };
 use serde_json::json;
 
@@ -11,10 +11,18 @@ fn checkout() -> &'static (Catalog, CharacterCatalog) {
     static DATA: OnceLock<(Catalog, CharacterCatalog)> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        (
-            Catalog::load_for_mission(&root).unwrap(),
-            CharacterCatalog::load(&root).unwrap(),
-        )
+        let data = Catalog::load_for_mission(&root).unwrap();
+        let characters = data.character_catalog().unwrap();
+        (data, characters)
+    })
+}
+
+/// Only the tests of the start locations need the maps.
+fn with_maps() -> &'static (Catalog, MapLibrary) {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_with_maps(&root).unwrap()
     })
 }
 
@@ -511,21 +519,20 @@ fn traits_intelligence_and_fatigue_affect_learning() {
 /// house pool and PREFIX requires a separator after the complete base.
 #[test]
 fn start_location_variants_resolve_supported_map_ids() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+    let (data, maps) = with_maps();
     let (_, characters) = checkout();
-    let houses = characters.start_maps("sloc_house", &data, &maps);
+    let houses = characters.start_maps("sloc_house", data, maps);
     assert!(houses.contains(&"house_01".to_owned()));
     assert_eq!(
         houses,
-        characters.start_maps("sloc_house_boarded", &data, &maps)
+        characters.start_maps("sloc_house_boarded", data, maps)
     );
-    let sites = characters.start_maps("sloc_cemetery", &data, &maps);
+    let sites = characters.start_maps("sloc_cemetery", data, maps);
     assert!(sites.contains(&"cemetery_4square_00".to_owned()));
     assert!(sites.contains(&"Cemetery_1b".to_owned()));
     assert!(!sites.contains(&"cemetery_small".to_owned()));
     assert!(characters
-        .start_maps("sloc_hospital", &data, &maps)
+        .start_maps("sloc_hospital", data, maps)
         .is_empty());
 }
 
@@ -539,12 +546,11 @@ fn all_scenario_locations_leave_a_route_out_of_the_valley() {
         Direction::*,
         Distance,
     };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+    let (data, maps) = with_maps();
     let (_, characters) = checkout();
     let sites: Vec<_> = characters
         .start_locations()
-        .map(|loc| (loc, characters.start_maps(loc, &data, &maps)))
+        .map(|loc| (loc, characters.start_maps(loc, data, maps)))
         .collect();
     let supported = sites.iter().filter(|(_, ids)| !ids.is_empty()).count();
     eprintln!(
@@ -554,12 +560,12 @@ fn all_scenario_locations_leave_a_route_out_of_the_valley() {
     for seed in [0, 42, 12345, u64::MAX] {
         let valley = Overmap::new(seed);
         let home = valley.landmark(Site::Shelter).unwrap();
-        let fresh = World::new(valley.generate(&data).unwrap(), home).unwrap();
+        let fresh = World::new(valley.generate(data).unwrap(), home).unwrap();
         let plan = Frontier::new(seed);
         let mut fallback = Vec::new();
         for (loc, ids) in &sites {
             let mut w = fresh.clone();
-            let start = w.start_in_valley(&valley, &maps, loc, ids).unwrap();
+            let start = w.start_in_valley(&valley, maps, loc, ids).unwrap();
             if start.fallback {
                 fallback.push(*loc);
             }

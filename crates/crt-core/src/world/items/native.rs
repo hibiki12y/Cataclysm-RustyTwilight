@@ -175,19 +175,14 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{world::items::ItemDrop, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave};
+    use crate::{world::items::ItemDrop, Item, MapSpec, Outcome, Point, Survivor, Wave};
     use serde_json::json;
-    use std::{path::Path, sync::OnceLock};
 
     const HERE: Point = Point { x: 1, y: 0 };
     const THERE: Point = Point { x: 2, y: 0 };
 
     fn game() -> World<'static> {
-        static DATA: OnceLock<Catalog> = OnceLock::new();
-        let data = DATA.get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-            Catalog::load(&root).unwrap()
-        });
+        let data = crate::catalog::checkout::data();
         let spec: MapSpec =
             serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
         let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();

@@ -924,8 +924,7 @@ mod tests {
     /// Exercise all named BN groups, including sparse, empty and multiply defined ones.
     #[test]
     fn checkout_item_group_draws_reference_concrete_items() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let data = Catalog::load(&root).unwrap();
+        let data = crate::catalog::checkout::data();
         let groups = &data.item_groups;
         assert_eq!(groups.len(), 2828);
         for id in groups.0.keys() {

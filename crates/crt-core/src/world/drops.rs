@@ -119,18 +119,9 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, MapLibrary, MapSpec, Outcome, SpawnKind};
+    use crate::catalog::checkout::checkout;
+    use crate::{Action, MapSpec, Outcome, SpawnKind};
     use serde_json::{json, Value};
-    use std::path::Path;
-    use std::sync::OnceLock;
-
-    fn checkout() -> &'static (Catalog, MapLibrary) {
-        static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
-        DATA.get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-            Catalog::load_with_maps(&root).unwrap()
-        })
-    }
 
     fn catalog(monsters: Vec<Value>) -> Catalog {
         let mut records = vec![

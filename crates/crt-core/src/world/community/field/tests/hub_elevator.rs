@@ -10,9 +10,9 @@ fn trip_hub(seed: u64) -> (World<'static>, Vec<Building<'static>>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_hub_elevator(LIGHT, None, &d.data, &d.maps, seed)
+        .with_hub_elevator(LIGHT, None, d.data, d.maps, seed)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &rules, LIGHT, seed)
+    let route = Building::mission_route(d.data, d.maps, &rules, LIGHT, seed)
         .unwrap_or_else(|e| panic!("seed {seed}: {e:#}"));
     let mut w = base(&rules, &owner.unwrap());
     w.set_manual_pickup(true);
@@ -30,9 +30,9 @@ fn hub_elevator_requires_the_new_route_and_intercom_clearance() {
         .data
         .community_catalog()
         .unwrap()
-        .with_photonics(LIGHT, None, &d.data, &d.maps, 42)
+        .with_photonics(LIGHT, None, d.data, d.maps, 42)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &old, LIGHT, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &old, LIGHT, 42).unwrap();
     assert_eq!(route[1].elevations().collect::<Vec<_>>(), [0]);
     for seed in [0, 42, 73] {
         let (mut w, route) = trip_hub(seed);

@@ -8,9 +8,9 @@ const JOB: &str = "MISSION_ROBOFAC_INTERCOM_2";
 fn jobs() -> CommunityCatalog {
     let d = data();
     let jobs = d.data.community_catalog().unwrap().clone();
-    jobs.with_farm_worksites(Some(super::farm::EDDIE), &d.data, &d.maps, 42)
+    jobs.with_farm_worksites(Some(super::farm::EDDIE), d.data, d.maps, 42)
         .unwrap()
-        .with_mission_land(&d.maps)
+        .with_mission_land(d.maps)
         .unwrap()
 }
 
@@ -89,7 +89,7 @@ fn land_comes_from_the_reports_that_name_an_owner() {
             .factory_end
             .as_mut()
             .unwrap()["update_mapgen"][0]["place_nested"][0][key] = value;
-        let error = broken.with_mission_land(&d.maps).err().unwrap();
+        let error = broken.with_mission_land(d.maps).err().unwrap();
         assert!(format!("{error:#}").contains(reason), "{error:#}");
     }
 }
@@ -101,7 +101,7 @@ fn land_comes_from_the_reports_that_name_an_owner() {
 fn the_kiln_yard_changes_hands_with_the_report() {
     use super::farm::{deliver, enter, start_with, zone, EDDIE};
     let d = data();
-    let (initial, field) = start_with(EDDIE, |rules| rules.with_mission_land(&d.maps).unwrap());
+    let (initial, field) = start_with(EDDIE, |rules| rules.with_mission_land(d.maps).unwrap());
     let id = zone(&field);
     let yard = rectangle(0..20, 0..20, "isherwood_family");
     for visited in [true, false] {
@@ -144,7 +144,7 @@ fn only_a_new_campaign_leaves_things_on_the_family_ground() {
     for new in [false, true] {
         let (initial, field) = start_with(EDDIE, |rules| {
             if new {
-                rules.with_mission_land(&d.maps).unwrap()
+                rules.with_mission_land(d.maps).unwrap()
             } else {
                 rules
             }

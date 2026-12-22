@@ -182,8 +182,7 @@ fn stair_guide_cycles_the_roof_without_changing_old_campaigns() {
 #[test]
 fn hub_elevator_keys_show_both_directions_only_at_intermediate_stops() {
     use crt_core::{community::NpcAction, overmap::RegionCoord};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let (data, maps) = populated_catalog();
     let mut game = Start {
         campaign: true,
         seed: Some(42),

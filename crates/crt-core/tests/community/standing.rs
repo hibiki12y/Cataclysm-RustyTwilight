@@ -11,7 +11,7 @@ fn opening(cents: u32, power: i32, effect: &str, modern: bool) -> World<'static>
         {"type":"mission_definition","id":"job","value":cents,"goal":"MGOAL_FIND_ITEM",
          "item":"rock", "end":{"effect":effect}}
     ]).to_string()).unwrap();
-    let mut w = blank(&checkout().0);
+    let mut w = blank(checkout().0);
     w.enable_community(&rules).unwrap();
     w.spawn_npc("guardian", p(1)).unwrap();
     w.enable_mission_events(None).unwrap();

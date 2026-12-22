@@ -6,19 +6,13 @@ mod bursts;
 mod fields;
 mod offspring;
 use super::*;
+use crate::catalog::checkout::data as checkout;
 use crate::{Catalog, Cell, ItemInstance, Map, Point, WorldSnapshot};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
 const SITE: Point = Point { x: 3, y: 2 };
 const LIGHT: &str = "mon_turret_light";
-
-fn checkout() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-    })
-}
 
 fn yard<'a>(data: &'a Catalog, id: &str, effects: bool) -> World<'a> {
     let cell = Cell {

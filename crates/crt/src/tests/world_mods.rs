@@ -387,16 +387,16 @@ fn an_earlier_import_ignores_a_list_beside_it() {
     let bytes = include_bytes!("../../tests/checkpoint/fixtures/import-046.json");
     let folder = Folder::new();
     fs::write(folder.0.join("slot"), bytes).unwrap();
-    let (data, maps) = Catalog::load_with_start_maps(&core()).unwrap();
+    let (data, maps) = crate::client::tests::checkout();
     let play = || {
         let saved = checkpoint::load(&folder.0.join("slot")).unwrap();
         let choice = Options::default().choose(&core(), Some(&saved)).unwrap();
         assert!(choice.plan.is_none() && choice.notices.is_empty());
-        let mut game = checkpoint::restore(saved, &data, Some(&maps)).unwrap();
+        let mut game = checkpoint::restore(saved, data, Some(maps)).unwrap();
         let before = crate::report(&game.mission);
         assert!(before.get("mods").is_none());
         game.replay("..").unwrap();
-        (before, checkpoint::encode(&data, &game).unwrap())
+        (before, checkpoint::encode(data, &game).unwrap())
     };
     let alone = play();
     folder.write("mods.json", r#"["bn", "pride_flags"]"#);

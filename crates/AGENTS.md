@@ -378,6 +378,14 @@
   and must not raise its wearer's damage resistance.
 - Load the full catalog for combat tests with real death drops. Restore the
   same starting monsters before replaying the next guard and damage rolls.
+- Load the data of the game once in a test process. Unit tests share
+  `catalog::checkout`, client tests `client::tests::checkout`. Take recipes,
+  vehicles, residents, sites and professions from the loaded `Catalog`
+  instead of reading the directory again.
+- Decode only the members of a record that a catalog uses, through
+  `catalog::records`. A typed reader may give up on an unusual form, but the
+  general decoder then has to report the error. `catalog::optional` compares
+  both ways for all files.
 - Test saved BN shield sides on both wooden shields and on a newer shield.
   Count direct interception and its passive sleeve coverage separately. An
   item that breaks while parrying still protects against that last blow.

@@ -301,7 +301,7 @@ fn a_pump_refills_a_physical_canteen_without_mixing_batches() {
 fn real_bn_carpentry_and_horticulture_share_the_ordinary_inventory() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let data = Catalog::load_for_mission(&path).unwrap();
-    let recipes = RecipeCatalog::load(&path).unwrap();
+    let recipes = data.recipe_catalog().unwrap();
     let seeds = data
         .item_ids()
         .filter(|&id| data.item_definition(id).unwrap().seed.is_some())
@@ -327,9 +327,7 @@ fn real_bn_carpentry_and_horticulture_share_the_ordinary_inventory() {
         .unwrap();
     let skills = BTreeMap::from([("fabrication".into(), 2)]);
     let site = Point { x: 0, y: 1 };
-    let build = w
-        .construct(site, "constr_chair", &skills, &recipes)
-        .unwrap();
+    let build = w.construct(site, "constr_chair", &skills, recipes).unwrap();
     assert!(build.completed);
     assert_eq!(w.map().at(site).unwrap().furniture.unwrap().id, "f_chair");
     assert_eq!(w.count(data.item_kind("2x4").unwrap()), 0);

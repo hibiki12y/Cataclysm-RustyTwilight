@@ -290,12 +290,11 @@ fn portable_autoclave_uses_exact_supplies() {
 /// must still point to the same registered NPC after restoring a checkpoint.
 #[test]
 fn follower_assists_manual_surgery() {
-    use crt_core::community::{CommunityCatalog, NpcAction};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let data = CommunityCatalog::load(&root).unwrap();
+    use crt_core::community::NpcAction;
+    let community = data().community_catalog().unwrap();
     let make = || {
         let mut w = start(&["bio_power_storage"], 0);
-        w.enable_community(&data).unwrap();
+        w.enable_community(community).unwrap();
         w.spawn_npc("survivor_camper", p(1)).unwrap();
         w
     };
@@ -347,10 +346,8 @@ fn implant_weapons_are_not_inventory() {
 /// charge groups against one reserve and verify failure leaves it untouched.
 #[test]
 fn integrated_tools_share_one_reserve() {
-    use crt_core::crafting::{Component, Quality, RecipeCatalog, Requirements};
-    let recipes =
-        RecipeCatalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap();
+    use crt_core::crafting::{Component, Quality, Requirements};
+    let recipes = data().recipe_catalog().unwrap();
     let mut w = start(
         &["bio_power_storage", "bio_tools", "bio_surgical_razor"],
         8000,
@@ -376,16 +373,16 @@ fn integrated_tools_share_one_reserve() {
             }],
         ],
     };
-    assert!(w.check_requirements(&recipes, &req, 1).is_err());
+    assert!(w.check_requirements(recipes, &req, 1).is_err());
     w.set_bionic("bio_tools", true).unwrap();
     assert_eq!(
-        w.check_requirements(&recipes, &req, 1).unwrap().implant_j,
+        w.check_requirements(recipes, &req, 1).unwrap().implant_j,
         8000
     );
     let before = save(&w);
-    assert!(w.consume_requirements(&recipes, &req, 2).is_err());
+    assert!(w.consume_requirements(recipes, &req, 2).is_err());
     assert_eq!(before, save(&w));
-    let used = w.consume_requirements(&recipes, &req, 1).unwrap();
+    let used = w.consume_requirements(recipes, &req, 1).unwrap();
     assert_eq!(used.implant_j, 8000);
     assert!(used.tools.is_empty() && used.reusable.is_empty());
     assert_eq!(w.bionic_power_j(), 0);

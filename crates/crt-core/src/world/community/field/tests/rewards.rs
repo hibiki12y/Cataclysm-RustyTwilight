@@ -12,7 +12,7 @@ fn start(id: &str) -> World<'static> {
         .with_mission(id, None)
         .unwrap_or_else(|e| panic!("{id}: {e}"));
     let mut w = base(&rules, &owner);
-    w.set_survivor(Survivor::new(&d.data)).unwrap();
+    w.set_survivor(Survivor::new(d.data)).unwrap();
     w.enable_mutations(if id == "MISSION_KILL_NEMESIS" {
         &["HAS_NEMESIS"]
     } else {
@@ -188,14 +188,9 @@ fn mission_rewards_jesse_and_nemesis_use_the_real_hunt_target() {
     for id in ["MISSION_ISHERWOOD_JESSE_2", "MISSION_KILL_NEMESIS"] {
         let d = data();
         let initial = start(id);
-        let site = Building::assignment(
-            &d.data,
-            &d.maps,
-            &d.sites,
-            initial.npc_quest(1).unwrap(),
-            42,
-        )
-        .unwrap();
+        let site =
+            Building::assignment(d.data, d.maps, &d.sites, initial.npc_quest(1).unwrap(), 42)
+                .unwrap();
         let mut w = initial.clone();
         w.interact_npc(1, NpcAction::Accept).unwrap();
         w.enter_zone_at(
@@ -231,8 +226,8 @@ fn mission_rewards_dana_places_the_starter_in_the_original_bakery() {
     let initial = start(id);
     let map = initial.npc_quest(1).unwrap().mission_item_site().unwrap();
     assert_eq!(map, "bakery");
-    let site = Building::mission_item_section(&d.data, &d.maps, initial.npc_quest(1).unwrap(), 42)
-        .unwrap();
+    let site =
+        Building::mission_item_section(d.data, d.maps, initial.npc_quest(1).unwrap(), 42).unwrap();
     let at = site.sections(0).unwrap()[0]
         .translate(Point { x: 5, y: 16 })
         .unwrap();
@@ -309,7 +304,7 @@ fn return_barry(barry: &World<'static>) -> (World<'static>, Building<'static>) {
     w.interact_npc(1, NpcAction::Follow).unwrap();
     w.interact_npc(1, NpcAction::Accept).unwrap();
     let d = data();
-    let site = Building::quest_section(&d.data, &d.maps, "dairy_farm_isherwood_W", 42).unwrap();
+    let site = Building::quest_section(d.data, d.maps, "dairy_farm_isherwood_W", 42).unwrap();
     w.enter_zone_at(
         "east",
         Some(site.fresh(0).unwrap()),
@@ -425,8 +420,8 @@ fn mission_standing_barry_leaves_with_a_fresh_independent_faction() {
 fn mission_rewards_boris_places_the_laptop_and_bag_together() {
     let initial = start("MISSION_REFUGEE_Boris_LAPTOP");
     let d = data();
-    let site = Building::mission_item_section(&d.data, &d.maps, initial.npc_quest(1).unwrap(), 42)
-        .unwrap();
+    let site =
+        Building::mission_item_section(d.data, d.maps, initial.npc_quest(1).unwrap(), 42).unwrap();
     let square = site.sections(0).unwrap()[0]
         .translate(Point { x: 15, y: 12 })
         .unwrap();
@@ -507,7 +502,7 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
         let spec: MapSpec =
             serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
                 .unwrap();
-        World::new(spec.build(&data().data).unwrap(), Point { x: 2, y: 1 }).unwrap()
+        World::new(spec.build(data().data).unwrap(), Point { x: 2, y: 1 }).unwrap()
     };
     let reload = |w: &World<'static>| {
         let mut restored = initial.clone();

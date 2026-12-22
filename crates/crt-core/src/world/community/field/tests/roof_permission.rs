@@ -19,12 +19,12 @@ fn start() -> (World<'static>, Vec<Area>) {
         .community_catalog()
         .unwrap()
         .clone()
-        .with_roof_permission(Some(JOB), &d.data, &d.maps, 42)
+        .with_roof_permission(Some(JOB), d.data, d.maps, 42)
         .unwrap()
-        .with_mission_chains(JOB, None, &d.data, &d.maps, 42)
+        .with_mission_chains(JOB, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some(DAVE));
-    let route = Building::mission_route(&d.data, &d.maps, &rules, JOB, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, JOB, 42).unwrap();
     assert_eq!(
         route.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
         ["evac_center_19", "evac_center_8"]
@@ -185,7 +185,7 @@ fn roof_permission_requires_both_source_dialogues() {
     let mut rules = d.data.community_catalog().unwrap().clone();
     assert!(rules
         .clone()
-        .with_roof_permission(Some("MISSION_FREE_MERCHANTS_EVAC_4"), &d.data, &d.maps, 42)
+        .with_roof_permission(Some("MISSION_FREE_MERCHANTS_EVAC_4"), d.data, d.maps, 42)
         .unwrap()
         .permission_region()
         .is_none());
@@ -197,7 +197,7 @@ fn roof_permission_requires_both_source_dialogues() {
         let original = effects.remove(topic).unwrap();
         assert!(rules
             .clone()
-            .with_roof_permission(Some(JOB), &d.data, &d.maps, 42)
+            .with_roof_permission(Some(JOB), d.data, d.maps, 42)
             .is_err());
         std::sync::Arc::make_mut(&mut rules.0)
             .roof_effects
@@ -249,13 +249,13 @@ fn shopping(id: &str) -> (World<'static>, Vec<Area>) {
         .community_catalog()
         .unwrap()
         .clone()
-        .with_dave_permission_offer(Some(id), &d.data, &d.maps, 42)
+        .with_dave_permission_offer(Some(id), d.data, d.maps, 42)
         .unwrap()
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some(DAVE));
     assert_eq!(rules.missions()[LARGE].followup, None);
-    let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
     assert_eq!(
         route.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
         ["evac_center_19", "evac_center_8"]

@@ -10,16 +10,15 @@ use serde_json::json;
 use std::{path::Path, sync::OnceLock};
 
 struct Data {
-    data: Catalog,
-    maps: MapLibrary,
+    data: &'static Catalog,
+    maps: &'static MapLibrary,
     sites: SiteCatalog,
 }
 
 fn data() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        let (data, maps) = crate::catalog::checkout::checkout();
         let sites = data.site_catalog().unwrap();
         Data { data, maps, sites }
     })
@@ -29,7 +28,7 @@ fn base(rules: &CommunityCatalog, owner: &str) -> World<'static> {
     let spec: MapSpec =
         serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
             .unwrap();
-    let mut world = World::new(spec.build(&data().data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+    let mut world = World::new(spec.build(data().data).unwrap(), Point { x: 2, y: 1 }).unwrap();
     world.enable_lifecycle(42).unwrap();
     world.enable_community(rules).unwrap();
     world.spawn_npc(owner, Point { x: 3, y: 1 }).unwrap();
@@ -64,7 +63,7 @@ fn prepared_trip(
         .with_assignment(id, None)
         .unwrap();
     let building =
-        Building::assignment(&d.data, &d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
+        Building::assignment(d.data, d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
     let mut start = base(&rules, &owner);
     if events {
         start.enable_mission_events(None).unwrap();
@@ -265,7 +264,7 @@ fn all_assignments_progress_resume_and_pay_once() {
 fn animal_care_rescue_keeps_the_original_tack_at_the_capture_site() {
     use crate::{character::CharacterProfile, Calendar, Survivor};
     let (mut w, building, initial) = prepared_trip("MISSION_RESCUE_DOG", false, |w| {
-        let survivor = Survivor::new(&data().data);
+        let survivor = Survivor::new(data().data);
         w.set_survivor(survivor).unwrap();
         let mut profile = CharacterProfile::valley(survivor, 0);
         profile.skills.insert("survival".into(), 1);
@@ -526,7 +525,7 @@ fn mission_events_radio_report_assigns_the_real_hub_and_releases_the_escort() {
     assert!(w.interact_npc(1, NpcAction::Accept).is_err());
     assert!(w.interact_npc(1, report()).is_err());
     let d = data();
-    let hub = Building::quest_section(&d.data, &d.maps, "robofachq_surface_entrance", 42).unwrap();
+    let hub = Building::quest_section(d.data, d.maps, "robofachq_surface_entrance", 42).unwrap();
     w.enter_zone_at(
         "hub",
         Some(hub.fresh(0).unwrap()),
