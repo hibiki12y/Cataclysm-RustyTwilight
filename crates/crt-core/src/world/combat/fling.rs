@@ -178,11 +178,18 @@ impl World<'_> {
                     && bash.is_some_and(|b| {
                         tile.furniture.is_some()
                             || b.terrain.as_deref().is_some_and(|id| id != "t_null")
+                            || self.in_wave(2)
                     })
                 {
                     if self.bash_with_force(p, strength).is_err() {
                         return Outcome::Blocked;
                     }
+                    // What the cover carried can bury the creature.
+                    let Some(alive) = self.monster_index(slot) else {
+                        self.combat_state().record(report);
+                        return Outcome::Killed;
+                    };
+                    index = alive;
                     self.noise(p, 95, self.elapsed_moves);
                 }
                 through = !self.vehicle_obstacle(p) && self.map.standing_cost(p).is_some();
@@ -227,6 +234,11 @@ impl World<'_> {
                     .max(raw.min(u32::from(u16::MAX)) as u16)
                     / 4;
                 let _ = self.bash_with_force(landing, strength);
+                let Some(alive) = self.monster_index(slot) else {
+                    self.combat_state().record(report);
+                    return Outcome::Killed;
+                };
+                index = alive;
             }
         }
         report.trajectory = Some(AttackPath {

@@ -76,6 +76,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         self.repair_spell_edits(id, map, now);
         let fluids = self.trap_scripts_enabled();
+        let collapses = self.in_wave(super::smash::WAVE);
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -104,6 +105,14 @@ impl<'a> World<'a> {
                     .transpose()?,
             };
             map.rebuild_tile(p, tile);
+        }
+        // A snapshot taken in this process still knows the ceilings of its
+        // own map. The fresh one has all of them.
+        site.ceilings.clear();
+        for i in site.changes.keys().copied().collect::<Vec<_>>() {
+            if collapses {
+                site.sync_ceiling(map, i);
+            }
         }
         for (&i, crop) in &site.crops {
             ensure!(

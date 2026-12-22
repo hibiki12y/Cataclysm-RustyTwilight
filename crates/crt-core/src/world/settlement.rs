@@ -24,7 +24,7 @@ use super::{items::has_flag, World};
 use crate::{
     crafting::{Consumption, RecipeCatalog},
     random::Random,
-    Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
+    Calendar, Catalog, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
 pub use construction::BuildReport;
@@ -61,6 +61,10 @@ struct Site {
     tanks: BTreeMap<u32, fluid::Tank>,
     #[serde(skip)]
     devices: BTreeMap<u32, Device>,
+    /// Squares of an imported map whose saved ceiling is gone, and whether
+    /// they lay under the open sky before. Found again from the changes.
+    #[serde(skip)]
+    ceilings: BTreeMap<u32, bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -86,6 +90,17 @@ struct Edit {
     current: Tile,
 }
 
+impl Edit {
+    /// Whether this tile carried a roof before the work and no longer does.
+    fn lost_support(&self, data: &Catalog) -> bool {
+        let carries = |tile: &Tile| {
+            data.terrain(&tile.terrain)
+                .is_some_and(|t| t.flags.contains("SUPPORTS_ROOF"))
+        };
+        carries(&self.original) && !carries(&self.current)
+    }
+}
+
 pub(super) fn index(map: &Map<'_>, p: Point) -> u32 {
     u32::from(p.y) * u32::from(map.width()) + u32::from(p.x)
 }
@@ -96,6 +111,18 @@ pub(super) fn point(map: &Map<'_>, i: u32) -> Point {
         x: (i % width) as u16,
         y: (i / width) as u16,
     }
+}
+
+/// Change whether a square of an imported map is open to the sky, and return
+/// what it was. `None` for a map without a mask.
+fn expose(map: &mut Map<'_>, i: u32, open: bool) -> Option<bool> {
+    let p = point(map, i);
+    let native = std::sync::Arc::make_mut(map.native.as_mut()?);
+    let row = &mut native.sky.get_mut(&(p.x / 12, p.y / 12))?[usize::from(p.y % 12)];
+    let bit = 1 << (p.x % 12);
+    let was = *row & bit != 0;
+    *row = if open { *row | bit } else { *row & !bit };
+    Some(was)
 }
 
 fn range(a: Point, b: Point) -> u16 {
@@ -121,6 +148,7 @@ impl Settlement {
         site.check_fixture(i)?;
         site.set_tile(map, at, cell);
         site.changes.remove(&i);
+        site.close_ceiling(map, i);
         Ok(())
     }
 
@@ -187,7 +215,7 @@ impl Settlement {
     pub(super) fn replace_base_terrain(
         &mut self,
         zone: &str,
-        map: &Map<'_>,
+        map: &mut Map<'_>,
         at: Point,
         terrain: &str,
     ) -> Result<()> {
@@ -203,6 +231,7 @@ impl Settlement {
                 site.changes.remove(&i);
             }
         }
+        site.close_ceiling(map, i);
         Ok(())
     }
 }
@@ -230,6 +259,23 @@ impl Site {
             self.changes.remove(&i);
         }
         self.update_fixture(i, old, cell);
+    }
+
+    /// A roof that lost its support lets the sky in. Generated maps read
+    /// that from the terrain, but imported ones keep a mask of their ceilings.
+    fn sync_ceiling(&mut self, map: &mut Map<'_>, i: u32) {
+        let data = map.catalog();
+        if !self.changes.get(&i).is_some_and(|e| e.lost_support(data)) {
+            self.close_ceiling(map, i);
+        } else if let Some(was) = expose(map, i, true) {
+            self.ceilings.entry(i).or_insert(was);
+        }
+    }
+
+    fn close_ceiling(&mut self, map: &mut Map<'_>, i: u32) {
+        if let Some(was) = self.ceilings.remove(&i) {
+            expose(map, i, was);
+        }
     }
 
     fn update_fixture(&mut self, i: u32, old: Cell<'_>, cell: Cell<'_>) {
@@ -261,9 +307,14 @@ impl<'a> World<'a> {
                 && self.settlement.is_none(),
             "settlement requires a new world"
         );
+        let data = self.map.catalog();
+        let mut rules = data.site_hash(calendar)?;
+        if self.in_wave(smash::WAVE) {
+            rules = data.smash_hash(rules)?;
+        }
         self.settlement = Some(Settlement {
             calendar,
-            rules: self.map.catalog().site_hash(calendar)?,
+            rules,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6661_726d),
             water_rolls: None,
             zones: BTreeMap::new(),
@@ -378,17 +429,7 @@ impl<'a> World<'a> {
             if active {
                 self.edit_site(*p, cell);
             } else {
-                let map = &mut std::sync::Arc::make_mut(
-                    self.zones.parked.get_mut(zone).context("missing home")?,
-                )
-                .map;
-                let site = self
-                    .settlement
-                    .as_mut()
-                    .and_then(|s| s.zones.get_mut(zone))
-                    .context("missing settlement")?;
-                site.set_tile(map, *p, cell);
-                site.stored_kj = site.stored_kj.min(site.capacity());
+                self.edit_floor(zone, *p, cell)?;
             }
         }
         if self.has_native_networks() {
@@ -408,16 +449,28 @@ impl<'a> World<'a> {
     }
 
     fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
-        let id = self.zones.active.as_deref().unwrap_or("valley");
-        let site = self
-            .settlement
-            .as_mut()
-            .expect("settlement enabled")
-            .zones
-            .get_mut(id)
-            .expect("visited zone");
-        site.set_tile(&mut self.map, p, cell);
+        let id = self.active_zone().to_owned();
+        self.edit_floor(&id, p, cell).expect("visited zone");
+    }
+
+    /// Change a tile of any visited floor. Crops of a tile that turns into
+    /// something else are up to the caller.
+    fn edit_floor(&mut self, zone: &str, p: Point, cell: Cell<'a>) -> Result<()> {
+        let collapses = self.in_wave(smash::WAVE);
+        let map = if zone == self.zones.active.as_deref().unwrap_or("valley") {
+            &mut self.map
+        } else {
+            let parked = self.zones.parked.get_mut(zone).context("missing home")?;
+            &mut std::sync::Arc::make_mut(parked).map
+        };
+        let sites = &mut self.settlement.as_mut().context("no settlement")?.zones;
+        let site = sites.get_mut(zone).context("missing settlement")?;
+        site.set_tile(map, p, cell);
+        if collapses {
+            site.sync_ceiling(map, index(map, p));
+        }
         site.stored_kj = site.stored_kj.min(site.capacity());
+        Ok(())
     }
 
     pub(super) fn enter_settlement(&mut self, start: u64) {
@@ -438,7 +491,8 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn advance_settlement(&mut self, start: u64) {
-        let changed = self.advance_networks(start);
+        let mut changed = self.settle_floor();
+        changed |= self.advance_networks(start);
         if self.food_temperature_enabled()
             && start / (60 * SECOND) != self.elapsed_moves / (60 * SECOND)
         {
