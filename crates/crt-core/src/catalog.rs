@@ -886,9 +886,11 @@ impl Sources {
     fn resolve(mut self) -> Result<Catalog> {
         self.options.each(|record| {
             if record["name"] == "PLAYER_HEALING_RATE" {
-                let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
-                ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
-                self.healing_rate = Some(rate);
+                let rate = record["value"].as_f64().map(|n| n as f32);
+                self.healing_rate = Some(
+                    rate.filter(|n| n.is_finite() && *n >= 0.)
+                        .context("PLAYER_HEALING_RATE expected a number of at least zero")?,
+                );
             }
             self.stamina.add(record)?;
             self.magic.option(record)?;

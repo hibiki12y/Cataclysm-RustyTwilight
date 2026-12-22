@@ -176,18 +176,23 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
     assert!(error.to_string().contains("changed BN mod"), "{error:#}");
 }
 
+/// The type that the reader of an option in `ONCE` expects.
+fn declared(name: &str) -> &'static str {
+    match name {
+        "GUN_DISPERSION_DIVIDER"
+        | "PLAYER_BASE_STAMINA_REGEN_RATE"
+        | "PLAYER_FATIGUE_RATE"
+        | "PLAYER_HUNGER_RATE"
+        | "PLAYER_THIRST_RATE" => "float",
+        _ => "int",
+    }
+}
+
 /// Two rows in one mod stay an error for the options that always refused them.
 #[test]
 fn ambiguous_rows_in_one_mod_are_refused() {
     for name in ONCE {
-        let stype = match name {
-            "GUN_DISPERSION_DIVIDER"
-            | "PLAYER_BASE_STAMINA_REGEN_RATE"
-            | "PLAYER_FATIGUE_RATE"
-            | "PLAYER_HUNGER_RATE"
-            | "PLAYER_THIRST_RATE" => "float",
-            _ => "int",
-        };
+        let stype = declared(name);
         let valid = row(name, stype, json!(3));
         small(std::slice::from_ref(&valid)).unwrap();
         let pack = Pack::new(&[("core", json!([])), ("a", json!([valid, valid]))]);
@@ -284,6 +289,33 @@ fn a_refused_value_names_its_mod_and_entry() {
         let error = format!("{:#}", pack.load(&["good", "bad"]).unwrap_err());
         assert!(error.contains("mod bad: "), "{name}: {error}");
         assert!(error.contains("modinfo.json: entry 3: "), "{name}: {error}");
+    }
+}
+
+/// Stamina, needs and guns check the declared type of their options. A row
+/// with another type or with text in place of a number stops the load. The
+/// message must name the option and say what is wrong with it: `duplicate`
+/// would send the player to look for a second row that does not exist.
+#[test]
+fn a_wrong_type_of_a_rule_is_named_as_such() {
+    for name in ONCE {
+        let stype = declared(name);
+        for (row, reason) in [
+            (
+                row(name, "string", json!("fast")),
+                format!("{name} expected stype {stype}"),
+            ),
+            (row(name, stype, json!("fast")), format!("{name} expected ")),
+        ] {
+            let pack = Pack::new(&[("core", json!([])), ("a", json!([row]))]);
+            let error = format!("{:#}", pack.load(&["a"]).unwrap_err());
+            assert!(error.contains(&reason), "{error}");
+            assert!(!error.contains("duplicate"), "{error}");
+        }
+    }
+    for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
+        let error = small(&[row(name, "string", json!("fast"))]).unwrap_err();
+        assert!(format!("{error:#}").contains(name), "{error:#}");
     }
 }
 
