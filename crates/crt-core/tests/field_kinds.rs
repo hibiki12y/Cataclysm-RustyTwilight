@@ -684,11 +684,21 @@ fn altered(name: &str, id: &str, edit: impl Fn(&mut Value)) -> Catalog {
 }
 /// A new game on open soil that uses the rules of `data`.
 fn soil(data: &Catalog) -> World<'_> {
+    soil_in(data, Wave::CURRENT, Calendar::default())
+}
+/// The same at midnight with the rules of a release, for one that can see.
+fn soil_of<'a>(data: &'a Catalog, release: &str) -> World<'a> {
+    let midnight = Calendar::new(0, 0, 14).unwrap();
+    let mut world = soil_in(data, Wave::of_release(release).unwrap(), midnight);
+    world.enable_senses(midnight).unwrap();
+    world
+}
+fn soil_in(data: &Catalog, wave: Wave, clock: Calendar) -> World<'_> {
     let spec: MapSpec =
         serde_json::from_value(json!({"rows":open(5),"fill_ter":"t_dirt"})).unwrap();
     let mut world = World::new(spec.build(data).unwrap(), at(0, 0)).unwrap();
-    world.enable_wave(Wave::CURRENT).unwrap();
-    world.enable_environment(Calendar::default(), 5).unwrap();
+    world.enable_wave(wave).unwrap();
+    world.enable_environment(clock, 5).unwrap();
     world
 }
 
@@ -938,6 +948,27 @@ fn an_older_game_refuses_new_kinds_and_keeps_its_save() {
     let rules = [&mut old, &mut new].map(|state| state["rules"].take());
     assert_ne!(rules[0], rules[1]);
     assert_eq!(old, new);
+}
+
+/// Before wave 1 only fire and electricity gave light. A mod that makes a
+/// classic gas or web glow must not brighten a game that began earlier, but
+/// a new one follows the mod. Fire lights both alike.
+#[test]
+fn an_older_game_keeps_the_light_of_its_fields() {
+    let seen = |data: &Catalog, id: &str, release: &str| {
+        let mut world = soil_of(data, release);
+        world.place_field(at(2, 2), id, 3).unwrap();
+        world.light_at(at(2, 2))
+    };
+    for (id, old, new) in [("fd_toxic_gas", 1, 90), ("fd_fire", 90, 90)] {
+        let data = altered("glow", id, |row| {
+            for level in row["intensity_levels"].as_array_mut().unwrap() {
+                level["light_emitted"] = json!(90);
+            }
+        });
+        assert_eq!(seen(&data, id, "0.207.0"), old, "{id}");
+        assert_eq!(seen(&data, id, "0.208.0"), new, "{id}");
+    }
 }
 
 /// New kinds have a random stream of their own. Blood beside classic gas may

@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use self::field::{Field, Light, Signal};
 use super::{
-    environment::Environment, vehicles::VehicleSight, Monster, Outcome, World, MOVES_PER_TURN,
+    environment::{Environment, Glow},
+    vehicles::VehicleSight,
+    Monster, Outcome, World, MOVES_PER_TURN,
 };
 use crate::{Calendar, Direction, Map, Point};
 pub(super) use save::SenseSave;
@@ -203,7 +205,10 @@ impl Senses {
         sight: &Sight,
     ) -> u8 {
         let Sight {
-            player, implant, ..
+            player,
+            implant,
+            glow,
+            ..
         } = *sight;
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
@@ -240,7 +245,7 @@ impl Senses {
                 light = light.max(field::falloff(power, range));
             }
         }
-        env.map_or(light, |e| light.max(e.fire_light(map, p)))
+        env.map_or(light, |e| light.max(e.field_light(map, p, glow)))
     }
 
     fn visible(
@@ -280,6 +285,7 @@ struct Sight {
     implant: u16,
     shell: bool,
     night: f32,
+    glow: Glow,
 }
 
 impl World<'_> {
@@ -309,6 +315,7 @@ impl World<'_> {
             } else {
                 self.vision_bonus()
             },
+            glow: self.field_glow(),
         }
     }
 
