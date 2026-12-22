@@ -55,6 +55,8 @@ pub(super) struct SitePlan {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) whole_ranch: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) land: Vec<super::land::Claim>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) ranch_arrivals: Vec<super::ranch_works::Arrival>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) factory: Option<super::convoy::FactoryPlan>,
@@ -132,6 +134,7 @@ impl SitePlan {
                 .map(|_| row["end"]["update_mapgen"].clone()),
             ranch_works: false,
             whole_ranch: false,
+            land: vec![],
             ranch_arrivals: vec![],
             dialogue: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")

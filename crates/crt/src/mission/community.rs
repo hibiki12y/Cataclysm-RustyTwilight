@@ -96,6 +96,11 @@ impl<'a> Mission<'a> {
         } else {
             rules
         };
+        let rules = if self.world.in_wave(1) {
+            rules.with_mission_land(campaign.maps)?
+        } else {
+            rules
+        };
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {

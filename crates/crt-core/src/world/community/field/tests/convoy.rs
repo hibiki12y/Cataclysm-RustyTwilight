@@ -4,14 +4,19 @@ use crate::{character::CharacterProfile, overmap::RegionCoord, Calendar, Survivo
 
 const JOB: &str = "MISSION_ROBOFAC_INTERCOM_2";
 const PREVIOUS: &str = "MISSION_ROBOFAC_INTERCOM_1";
-type Area = Building<'static>;
+pub(super) type Area = Building<'static>;
 
 fn setup(seed: u64, firstaid: u8) -> (World<'static>, Vec<Area>) {
+    setup_with(data().data.community_catalog().unwrap(), seed, firstaid)
+}
+
+pub(super) fn setup_with(
+    jobs: &CommunityCatalog,
+    seed: u64,
+    firstaid: u8,
+) -> (World<'static>, Vec<Area>) {
     let d = data();
-    let (rules, issuer) = d
-        .data
-        .community_catalog()
-        .unwrap()
+    let (rules, issuer) = jobs
         .with_robofac_convoy(JOB, None, &d.data, &d.maps, seed)
         .unwrap();
     assert_eq!(issuer.as_deref(), Some("robofac_intercom"));
@@ -36,7 +41,7 @@ fn setup(seed: u64, firstaid: u8) -> (World<'static>, Vec<Area>) {
     (w, route)
 }
 
-fn accept(w: &mut World<'_>) {
+pub(super) fn accept(w: &mut World<'_>) {
     let issued = w.interact_npc(1, NpcAction::Accept).unwrap();
     assert_eq!(issued.received.len(), 2);
     for id in issued.received {
@@ -46,7 +51,7 @@ fn accept(w: &mut World<'_>) {
     assert!(w.interact_npc(1, report()).is_err());
 }
 
-fn enter(w: &mut World<'static>, route: &[Area], i: usize) {
+pub(super) fn enter(w: &mut World<'static>, route: &[Area], i: usize) {
     let b = &route[i];
     let zone = RegionCoord::new(i as i32 + 1, 0).zone_id();
     let initial = w.zone_map(&zone).is_none().then(|| b.fresh(0).unwrap());
@@ -56,7 +61,7 @@ fn enter(w: &mut World<'static>, route: &[Area], i: usize) {
     w.populate_vehicle_sections(b.sections(0), b.seed).unwrap();
 }
 
-fn approach_scene(w: &mut World<'static>, route: &[Area]) {
+pub(super) fn approach_scene(w: &mut World<'static>, route: &[Area]) {
     enter(w, route, 0);
     let at = w.convoy_status().unwrap().corpse.unwrap();
     assert_eq!(at, Point { x: 14, y: 17 });
@@ -285,7 +290,11 @@ fn convoy_minimum_duration_and_missing_kit() {
     assert_eq!(serde_json::to_vec(&w.snapshot().unwrap()).unwrap(), before);
 }
 
-fn resume_trip(w: &World<'_>, route: &[Area], initial: &World<'static>) -> World<'static> {
+pub(super) fn resume_trip(
+    w: &World<'_>,
+    route: &[Area],
+    initial: &World<'static>,
+) -> World<'static> {
     let mut next = initial.clone();
     let snap = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
     next.restore_snapshot(&serde_json::from_slice(&snap).unwrap(), |zone| {

@@ -103,6 +103,7 @@ impl World<'_> {
         for site in &sites {
             self.install_worksite(site)?;
         }
+        self.claim_land();
         Ok(())
     }
 
@@ -120,6 +121,9 @@ impl World<'_> {
                     .context("wrong restored mission work site")?;
                 site.paint(&mut floor.map, &section, None)?;
             }
+        }
+        for floor in zones.values_mut() {
+            self.restore_land(state, &mut floor.map);
         }
         Ok(())
     }

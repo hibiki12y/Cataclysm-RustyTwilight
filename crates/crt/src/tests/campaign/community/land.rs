@@ -103,3 +103,27 @@ fn the_road_into_the_whole_ranch_leads_to_the_foreman() {
         checkpoint::encode(data, &run).unwrap()
     );
 }
+
+/// Hand Eddie his stones and cross into the outbuilding. In a new campaign
+/// the yard is the family's, also after a load in the middle of the visit.
+/// A campaign of 0.207.0 builds the same kilns on ground without an owner.
+#[test]
+fn the_outbuilding_belongs_to_the_family_only_in_a_new_campaign() {
+    for (rules, owner) in [
+        (before(), None),
+        (CampaignRules::default(), Some("isherwood_family")),
+    ] {
+        let mut run = farm::opening(rules, true);
+        run.replay("aeddva").unwrap();
+        farm::east(&mut run);
+        assert_eq!(run.mission.region_name(), "rural_outbuilding");
+        let copy = resume(&run);
+        for session in [&run, &copy] {
+            let map = session.mission.world.map();
+            for at in [Point { x: 0, y: 0 }, Point { x: 19, y: 19 }] {
+                assert_eq!(map.faction_owner(at), owner);
+            }
+            assert_eq!(map.faction_owner(Point { x: 20, y: 19 }), None);
+        }
+    }
+}
