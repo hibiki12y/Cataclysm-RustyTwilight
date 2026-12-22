@@ -301,6 +301,7 @@ impl Title {
             paths.data,
             plan.as_ref().and_then(|p| p.root("MagicalNights")),
         )?;
+        crate::mod_notice::print(&data, &[], lang);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;
         window.campaign(paths, game, &data, &maps, true)

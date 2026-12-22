@@ -9,6 +9,7 @@ mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
 mod mission;
+mod mod_notice;
 mod residents;
 mod terminal;
 #[cfg(test)]
@@ -1781,6 +1782,7 @@ fn main() -> Result<()> {
                     plan.as_ref().and_then(|p| p.root("MagicalNights")),
                 )?;
             }
+            mod_notice::print(&data, approved, language);
             let mut session = match saved {
                 Some(saved) => {
                     checkpoint::restore_authorized(saved, &data, maps.as_ref(), approved)
