@@ -41,6 +41,8 @@ mod site_floors;
 mod start_sites;
 #[path = "../storm.rs"]
 mod storm;
+#[path = "../timed_events.rs"]
+mod timed_events;
 #[path = "../trap_maps.rs"]
 mod trap_maps;
 #[path = "../water_sources.rs"]

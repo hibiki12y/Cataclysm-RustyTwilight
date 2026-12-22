@@ -166,6 +166,11 @@ pub struct WorldSnapshot {
     tactics: Option<super::tactics::TacticsState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifecycle: Option<super::lifecycle::Lifecycle>,
+    #[serde(
+        default,
+        skip_serializing_if = "super::timed_events::TimedEvents::is_empty"
+    )]
+    timed_events: super::timed_events::TimedEvents,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     arts: Option<super::martial::Arts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,6 +314,7 @@ impl<'a> World<'a> {
             mounts: self.mounts,
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
+            timed_events: self.timed_events.clone(),
             arts: self.arts.clone(),
             magic: self.save_magic(),
             bionics: self.bionics.clone(),
@@ -591,6 +597,7 @@ impl<'a> World<'a> {
         next.restore_environment(s.environment.as_ref())?;
         next.check_field_kinds(s.field_kinds)?;
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
+        next.restore_timed_events(&s.timed_events)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
         next.validate_work_site()?;

@@ -20,7 +20,8 @@ mod tests;
 
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`].
-const APPLIED: [&str; 14] = [
+const APPLIED: [&str; 15] = [
+    "DISABLE_ROBOT_RESPONSE",
     "DISPERSION_PER_GUN_DAMAGE",
     "GUN_DISPERSION_DIVIDER",
     "MAGIC_STAT_SCALING_PERCENT",

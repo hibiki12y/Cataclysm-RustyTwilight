@@ -5,6 +5,8 @@ mod births;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;
+pub(super) use births::{BirthCause, Newborn};
+pub(super) use offspring::Side;
 mod decay;
 mod deployment;
 pub(super) use deployment::RobotOrigin;
