@@ -116,6 +116,8 @@ const HELP: &str =
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
+                   Choose 9 to catch your breath or # to wait for other weather.
+                   Both also stop when an enemy comes into sight.
                    Press 0 for traits (V), doses (D), implants (B), installation (I)
                    and battery fuel (F). Switch pages with [ ] and confirm with .
   --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
