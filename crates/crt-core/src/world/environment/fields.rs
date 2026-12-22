@@ -415,8 +415,10 @@ impl Fields {
 impl World<'_> {
     /// Each addition is bounded to the intensities in field_type.json.
     pub fn add_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
+        // Water, bile and milk once needed the rule that spills them.
+        let spilled = kind == FieldKind::Water || kind.companion_field();
         ensure!(
-            self.older_field(kind) || self.in_wave(1) && !kind.classic(),
+            self.older_field(kind) || self.in_wave(1) && (spilled || !kind.classic()),
             "invalid field"
         );
         self.lay_field(p, kind, intensity)

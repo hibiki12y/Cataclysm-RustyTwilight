@@ -237,9 +237,10 @@ const HELP: &str =
                    Use |, direction, G for a gate lever, U to climb a chain-link fence
                    or N to descend a ledge. Check drop height before confirming with .
   --hazard FIELD:INTENSITY   Start a new campaign in a field at intensity 1-3.
-                   Choose fd_fire, fd_acid, fd_electricity, fd_cold_air2, fd_smoke,
-                   fd_toxic_gas, fd_nuke_gas, fd_fungal_haze, fd_fungicidal_gas,
-                   fd_web or fd_fog.
+                   Any BN field type works, for example fd_fire, fd_acid, fd_water,
+                   fd_electricity, fd_cold_air2, fd_smoke, fd_toxic_gas, fd_nuke_gas,
+                   fd_fungal_haze, fd_web, fd_fog, fd_blood, fd_sludge or fd_plasma.
+                   Some have fewer than three intensities.
                    Use # for weather, field contact and exposure.
                    G/S scan the ground/self with a Geiger counter and light cell.
                    B reads an implanted dosimeter. # closes the panel.

@@ -195,6 +195,27 @@ fn old_grids_and_invalid_hazards_cannot_acquire_weather() {
     assert_eq!(grid, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
+/// A new campaign can start in every field type of BN. These three once had
+/// rules of their own that refused them. Start in each, save it, and compare
+/// a turn after loading with the same turn without a save.
+#[test]
+fn a_campaign_can_start_in_water_bile_or_milk() {
+    let crt = Sandbox::new("");
+    for (field, kind) in [
+        ("fd_water:1", "fd_water"),
+        ("fd_bile:3", "fd_bile"),
+        ("fd_milk:3", "fd_milk"),
+    ] {
+        let start = ["--campaign", "--seed", "9", "--hazard", field, "--replay"];
+        let first = crt.replay(&[&start[..], &["", "--save", SAVE]].concat());
+        assert!(first["fields"].get(kind).is_some(), "{}", first["fields"]);
+        assert_eq!(
+            crt.replay(&["--load", SAVE, "--replay", "."]),
+            crt.replay(&[&start[..], &["."]].concat())
+        );
+    }
+}
+
 /// A cold day must reject planting even after the ground is tilled. Check
 /// that the failed request leaves the seed, soil, clock and save untouched.
 #[test]
