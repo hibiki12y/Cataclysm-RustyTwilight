@@ -42,7 +42,7 @@ fn projected_records_give_the_same_catalogs() {
     let mut paths = Vec::new();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     collect_files(&root, &mut paths).unwrap();
-    paths.sort();
+    assert!(paths.windows(2).all(|pair| pair[0] < pair[1]));
     let texts = paths.into_iter().map(|path| {
         let text = read_data_file(&path).unwrap();
         (path, text)

@@ -143,7 +143,6 @@ impl ModInfo {
     fn files(&self) -> Result<Vec<PathBuf>> {
         let mut files = vec![];
         collect_files(&self.root, &mut files)?;
-        files.sort();
         Ok(files)
     }
     /// Validate JSON and JSONC record headers and inventory the entry points.

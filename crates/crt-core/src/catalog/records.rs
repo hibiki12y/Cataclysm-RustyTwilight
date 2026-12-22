@@ -70,9 +70,10 @@ impl Records {
         let Scanner {
             rows,
             runs,
-            members,
+            mut members,
             ..
         } = scan;
+        members.shrink_to_fit();
         Ok(Self {
             text,
             rows,

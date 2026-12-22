@@ -12,6 +12,7 @@ impl Fingerprint {
         Self(0xcbf2_9ce4_8422_2325)
     }
 
+    #[inline]
     pub(crate) fn update(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
@@ -31,6 +32,13 @@ impl Write for Fingerprint {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.update(bytes);
         Ok(bytes.len())
+    }
+
+    /// Most writes are a single quote or comma.
+    #[inline]
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.update(bytes);
+        Ok(())
     }
 
     fn flush(&mut self) -> io::Result<()> {

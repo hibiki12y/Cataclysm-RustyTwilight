@@ -182,7 +182,6 @@ impl Layers<'_> {
 pub(crate) fn load<T>(root: &Path, only: &Selection<T>) -> Result<Vec<T>> {
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
-    files.sort();
     let mut records = Vec::new();
     for path in files {
         read_data_file(&path)

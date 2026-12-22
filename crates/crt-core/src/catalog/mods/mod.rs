@@ -57,7 +57,6 @@ impl ModIndex {
         let mods = mods.canonicalize()?;
         let mut files = vec![];
         collect_files(&mods, &mut files)?;
-        files.sort();
         let mut entries = BTreeMap::new();
         for path in files
             .into_iter()

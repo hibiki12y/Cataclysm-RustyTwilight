@@ -340,7 +340,6 @@ impl Catalog {
     fn read(root: &Path, mut sources: Sources) -> Result<(Self, MapLibrary)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
-        files.sort();
         let mut data = optional::DataFiles::default();
         for path in files {
             let file = read_data_file(&path)
@@ -591,6 +590,7 @@ fn read_text(path: &Path) -> io::Result<String> {
                 let mut bytes = start[..len].to_vec();
                 if len == start.len() {
                     file.read_to_end(&mut bytes)?;
+                    bytes.shrink_to_fit();
                 }
                 break bytes;
             }
@@ -607,14 +607,22 @@ fn read_text(path: &Path) -> io::Result<String> {
     })
 }
 
+/// The data files of a directory and its subdirectories in the order of their
+/// paths. Later files can depend on this order.
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let mut entries = Vec::new();
     for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
-        let ty = entry.file_type()?;
+        entries.push((entry.file_name(), entry.file_type()?));
+    }
+    // Names of one directory are cheaper to compare than whole paths.
+    entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    for (name, ty) in entries {
+        let path = dir.join(name);
         if ty.is_dir() {
-            collect_files(&entry.path(), files)?;
-        } else if ty.is_file() && Catalog::is_data_file(&entry.path()) {
-            files.push(entry.path());
+            collect_files(&path, files)?;
+        } else if ty.is_file() && Catalog::is_data_file(&path) {
+            files.push(path);
         }
     }
     Ok(())
