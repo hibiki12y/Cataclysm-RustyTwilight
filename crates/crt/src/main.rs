@@ -59,7 +59,8 @@ const HELP: &str =
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
                    A BN import uses the mods.json of its world without this option.
-  --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
+  --mods-dir PATH  Use this directory in place of the standard mods directory. It
+                   must lie beside the BN JSON core and hold every mod, also bn.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
                    Use --campaign or --survival. Repeat the same list on --load.
@@ -1220,6 +1221,7 @@ fn main() -> Result<()> {
                 Command::ModInfo(id) => Some(id),
                 _ => None,
             },
+            language,
         );
     }
     if survival {
@@ -1260,7 +1262,14 @@ fn main() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
-    let plan = compatibility.plan(&data_dir, saved.as_ref(), language)?;
+    let choice = compatibility.choose(&data_dir, saved.as_ref(), language)?;
+    if matches!(
+        command,
+        Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap
+    ) {
+        choice.print(&compatibility, language);
+    }
+    let plan = choice.plan;
     let load_maps = || match &plan {
         Some(plan) => {
             let pair = plan.load_with_maps()?;
@@ -1808,7 +1817,8 @@ fn main() -> Result<()> {
                     .prepare(&data, maps.as_ref())?;
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
-                            eprintln!("BN import: {warning}");
+                            let source = language.text("BN 가져오기", "BN import");
+                            eprintln!("{source}: {}", compat::import_warning(warning, language));
                         }
                     }
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;

@@ -54,14 +54,21 @@ impl Rules {
             }
         } else if record["name"] == "DISPERSION_PER_GUN_DAMAGE" {
             ensure!(
-                self.wear_dispersion.is_none() && record["stype"] == "int",
-                "invalid DISPERSION_PER_GUN_DAMAGE"
+                self.wear_dispersion.is_none(),
+                "duplicate EXTERNAL_OPTION DISPERSION_PER_GUN_DAMAGE"
             );
-            self.wear_dispersion = Some(i32::try_from(
+            ensure!(
+                record["stype"] == "int",
+                "DISPERSION_PER_GUN_DAMAGE expected stype int"
+            );
+            self.wear_dispersion = Some(
                 record["value"]
                     .as_u64()
-                    .context("invalid DISPERSION_PER_GUN_DAMAGE")?,
-            )?);
+                    .and_then(|n| i32::try_from(n).ok())
+                    .context(
+                        "DISPERSION_PER_GUN_DAMAGE expected a whole number of at least zero",
+                    )?,
+            );
         } else if record["name"] == "GUN_DISPERSION_DIVIDER" {
             ensure!(self.divider.is_none(), "duplicate GUN_DISPERSION_DIVIDER");
             ensure!(

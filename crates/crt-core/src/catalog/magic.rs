@@ -6,7 +6,7 @@ mod classes;
 mod coverage;
 mod progression;
 use super::{Catalog, DamageType};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 pub use coverage::{Rite, RiteMutation};
 pub(crate) use progression::Followup;
 pub use progression::{SpellRules, SpellShape};
@@ -338,15 +338,21 @@ impl Default for MagicRules {
 }
 impl MagicRules {
     pub(super) fn option(&mut self, r: &Value) -> Result<()> {
-        let value = || serde_json::from_value(r["value"].clone());
-        match r["name"].as_str() {
-            Some("MANA_REGEN_HOURS_RATE") => {
-                self.hours = value()?;
+        let name = r["name"].as_str().unwrap_or_default();
+        self.set(name, &r["value"])
+            .with_context(|| format!("invalid {name}"))
+    }
+
+    fn set(&mut self, name: &str, value: &Value) -> Result<()> {
+        let number = || serde_json::from_value(value.clone());
+        match name {
+            "MANA_REGEN_HOURS_RATE" => {
+                self.hours = number()?;
                 ensure!(self.hours > 0, "zero mana recharge time");
             }
-            Some("MANA_REGEN_FLAT") => self.rate = value()?,
-            Some("MANA_REGEN_IS_FLAT") => self.flat = serde_json::from_value(r["value"].clone())?,
-            Some("MAGIC_STAT_SCALING_PERCENT") => self.scaling = value()?,
+            "MANA_REGEN_FLAT" => self.rate = number()?,
+            "MANA_REGEN_IS_FLAT" => self.flat = serde_json::from_value(value.clone())?,
+            "MAGIC_STAT_SCALING_PERCENT" => self.scaling = number()?,
             _ => {}
         }
         Ok(())

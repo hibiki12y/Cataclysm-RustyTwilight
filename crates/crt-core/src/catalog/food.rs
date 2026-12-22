@@ -164,14 +164,13 @@ impl Options {
             "PLAYER_FATIGUE_RATE" => (2, &mut self.rates.fatigue),
             _ => return Ok(()),
         };
-        ensure!(
-            !self.seen[i] && record["stype"] == "float",
-            "invalid or duplicate {name}"
-        );
+        ensure!(!self.seen[i], "duplicate EXTERNAL_OPTION {name}");
+        ensure!(record["stype"] == "float", "{name} expected stype float");
         let n = record["value"]
             .as_f64()
-            .with_context(|| format!("invalid {name}"))? as f32;
-        ensure!(n.is_finite() && n >= 0.0, "invalid {name}");
+            .map(|n| n as f32)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .with_context(|| format!("{name} expected a number of at least zero"))?;
         self.seen[i] = true;
         *rate = n;
         Ok(())

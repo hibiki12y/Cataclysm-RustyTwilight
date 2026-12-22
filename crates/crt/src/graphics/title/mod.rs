@@ -281,7 +281,7 @@ impl Title {
         let options = crate::compat::Options::default();
         // A saved title slot can select its JSON layers. Lua campaigns
         // require a direct launch with the same explicit script approval.
-        let plan = options.plan(paths.data, Some(&saved), lang)?;
+        let plan = options.choose(paths.data, Some(&saved), lang)?.plan;
         if plan.is_some() {
             let root = options.directory(paths.data)?;
             for output in window

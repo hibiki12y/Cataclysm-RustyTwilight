@@ -5,8 +5,9 @@
 //! and load_external_option lets the last row win. The readers in the other
 //! catalog modules see one final row per name.
 //!
-//! A row that BN would reject must not stop the load: earlier releases
-//! ignored every option without a reader, and their campaigns must resume.
+//! A row that BN would reject must not stop the load when no reader needs it:
+//! earlier releases ignored every option without a reader, and their campaigns
+//! must resume. A reader that cannot use its row stops the load and names it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -213,7 +214,8 @@ impl GameOptions {
     }
 
     /// Options with a row that was left out, because its value or its stype
-    /// does not match the type of the option.
+    /// does not match the type of the option. If a reader checks the type, such
+    /// a row stops the load unless a later mod replaces it.
     pub fn ignored(&self) -> impl Iterator<Item = &str> {
         self.ignored.iter().map(String::as_str)
     }
