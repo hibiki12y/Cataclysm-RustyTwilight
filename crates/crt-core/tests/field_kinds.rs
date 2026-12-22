@@ -125,27 +125,26 @@ fn every_native_type_has_a_kind_with_its_levels() {
 #[test]
 fn the_classic_kinds_keep_their_places() {
     let classic = [
+        Fire,
         Smoke,
         ToxicGas,
         NuclearGas,
-        ColdAir,
-        Fog,
-        Fire,
         Web,
         FungalHaze,
         Acid,
         Electricity,
-        FungicidalGas,
+        Fog,
+        ColdAir,
         Water,
+        FungicidalGas,
         Bile,
         Milk,
     ];
-    let first: Vec<_> = FieldKind::ALL[..14].to_vec();
-    for kind in classic {
-        assert!(first.contains(&kind) && kind.classic(), "{}", kind.id());
+    assert_eq!(FieldKind::ALL[..14], classic);
+    for (i, kind) in FieldKind::ALL.iter().enumerate() {
+        assert_eq!(*kind as usize, i, "{}", kind.id());
+        assert_eq!(kind.classic(), i < 14, "{}", kind.id());
     }
-    assert!(FieldKind::ALL[14..].iter().all(|kind| !kind.classic()));
-    assert!(FieldKind::ALL.windows(2).all(|w| w[0] < w[1]));
 }
 
 /// What BN measured in closed cells after one and after ten minutes, for a
@@ -298,6 +297,40 @@ fn closed_cells_decay_within_the_native_limits() {
             }
         }
     }
+}
+
+/// An odd ripple has no half-life. Every six hours it grows one level with a
+/// chance of one in ten, up to the third. Watch forty of them for five days,
+/// hour by hour. They may grow only at one hour of the six and never by two
+/// levels, and the share that grows must be near a tenth.
+#[test]
+fn a_ripple_in_reality_grows_every_six_hours_by_chance() {
+    let (rows, places) = cells(40);
+    let mut world = world(&rows, 3);
+    for &p in &places {
+        world.place_field(p, "fd_fatigue", 1).unwrap();
+    }
+    let level = |world: &World<'_>| -> Vec<u8> {
+        places.iter().map(|&p| world.field_at(p, Fatigue)).collect()
+    };
+    let mut before = level(&world);
+    let mut chances = [0; 6];
+    let mut grown = [0; 6];
+    for hour in 0..120 {
+        world.advance_time(60 * MINUTE).unwrap();
+        let now = level(&world);
+        for (old, new) in before.iter().zip(&now) {
+            assert!((*old..=3.min(old + 1)).contains(new), "{old} to {new}");
+            chances[hour % 6] += u32::from(*old < 3);
+            grown[hour % 6] += u32::from(new > old);
+        }
+        before = now;
+    }
+    let busy: Vec<_> = (0..6).filter(|&h| grown[h] > 0).collect();
+    assert_eq!(busy.len(), 1, "{grown:?}");
+    let share = f64::from(grown[busy[0]]) / f64::from(chances[busy[0]]);
+    assert!((0.05..0.16).contains(&share), "{grown:?} of {chances:?}");
+    assert!(before.contains(&3), "{before:?}");
 }
 
 /// Gas at its highest level in an open pen of nine tiles, with the total that

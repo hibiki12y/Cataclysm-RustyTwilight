@@ -145,6 +145,15 @@ impl FieldKind {
     }
 }
 
+/// What a dangerous field attacks with. A creature that resists it may enter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum Threat {
+    Fume,
+    Acid,
+    Fire,
+    Electricity,
+}
+
 /// What a field does apart from hurting: how it moves, what it leaves and
 /// whether BN draws it. The older fingerprints do not cover it.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -162,6 +171,10 @@ pub(crate) struct Nature {
     pub flammable: bool,
     /// One in `.0` to gain a level whenever `.1` seconds have passed.
     pub growth: Vec<(u32, u32)>,
+    /// `has_fume`, `has_acid`, `has_fire` or `has_elec`.
+    pub threat: Option<Threat>,
+    /// `immune_mtypes`: these monsters ignore a field without a threat.
+    pub immune_monsters: Vec<String>,
 }
 
 impl Nature {
@@ -202,6 +215,20 @@ impl Nature {
         }
         if let Some(n) = row.get("decay_amount_factor") {
             self.rain_divisor = serde_json::from_value(n.clone())?;
+        }
+        // BN asks for fumes first, so the last match here wins.
+        for (key, threat) in [
+            ("has_elec", Threat::Electricity),
+            ("has_fire", Threat::Fire),
+            ("has_acid", Threat::Acid),
+            ("has_fume", Threat::Fume),
+        ] {
+            if row.get(key) == Some(&Value::Bool(true)) {
+                self.threat = Some(threat);
+            }
+        }
+        if let Some(ids) = row.get("immune_mtypes") {
+            self.immune_monsters = serde_json::from_value(ids.clone())?;
         }
         if let Some(id) = row.get("wandering_field") {
             self.emits = id.as_str().and_then(FieldKind::from_id);

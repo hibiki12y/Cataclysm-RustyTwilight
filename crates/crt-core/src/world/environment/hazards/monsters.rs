@@ -1,7 +1,7 @@
 //! map::monster_in_field. Keep different field types independent, so
 //! a fireproof monster in mixed gas and flames can still inhale the gas.
 use super::{roll, DamageType, FieldKind, World};
-use crate::{world::death::KillCredit, MonsterDefinition};
+use crate::{catalog::Threat, world::death::KillCredit, MonsterDefinition};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -61,7 +61,20 @@ impl World<'_> {
             FieldKind::FungicidalGas => def.species.contains("FUNGUS"),
             FieldKind::Smoke | FieldKind::ToxicGas | FieldKind::NuclearGas => !flag("NO_BREATHE"),
             FieldKind::Acid => !flag("ACIDPROOF") && !flag("FLIES"),
-            _ => true,
+            FieldKind::InsecticidalGas => {
+                def.species.contains("INSECT") || def.species.contains("SPIDER")
+            }
+            _ if kind.classic() => true,
+            _ => {
+                let nature = &self.map.catalog().climate.fields[&kind].nature;
+                match nature.threat {
+                    Some(Threat::Fume) => !flag("NO_BREATHE"),
+                    Some(Threat::Acid) => !flag("ACIDPROOF") && !flag("FLIES"),
+                    Some(Threat::Fire) => !flag("FIREPROOF"),
+                    Some(Threat::Electricity) => !flag("ELECTRIC"),
+                    None => !nature.immune_monsters.contains(&def.id),
+                }
+            }
         })
     }
 

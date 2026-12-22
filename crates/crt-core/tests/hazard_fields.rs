@@ -2,7 +2,7 @@
 use crt_core::{
     Action, BodyPart, Calendar, Catalog, Direction,
     FieldKind::{self, *},
-    MapSpec, Outcome, Point, Posture, Survivor, ThermalPart, World,
+    MapSpec, Outcome, Point, Posture, Survivor, ThermalPart, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -11,8 +11,14 @@ fn p(x: u16) -> Point {
     Point { x, y: 0 }
 }
 
+const FIELD_TYPES: &str = include_str!("../../../data/json/field_type.json");
+
 fn fixture(material: &str, cold: i16, water: &str) -> Catalog {
-    Catalog::from_json(&json!([
+    fixture_with(material, cold, water, &[])
+}
+/// `extra` are more definitions, for example the field types of BN.
+fn fixture_with(material: &str, cold: i16, water: &str, extra: &[Value]) -> Catalog {
+    let mut rows = json!([
         {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
         {"type":"terrain","id":"t_floor","copy-from":"t_dirt","roof":"roof"},
         {"type":"terrain","id":"t_water_sh","copy-from":"t_dirt","flags":["TRANSPARENT","SWIMMABLE"]},
@@ -24,6 +30,11 @@ fn fixture(material: &str, cold: i16, water: &str) -> Catalog {
          "vision_day":10,"vision_night":10,"flags":["SEES"]},
         {"type":"MONSTER","id":"cautious","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2"]},
         {"type":"MONSTER","id":"airborne","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2","FLIES"]},
+        {"type":"MONSTER","id":"breathless","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2","NO_BREATHE"]},
+        {"type":"MONSTER","id":"fireproof","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2","FIREPROOF"]},
+        {"type":"MONSTER","id":"grounded","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2","ELECTRIC"]},
+        {"type":"MONSTER","id":"beetle","copy-from":"cautious","species":["INSECT"]},
+        {"type":"MONSTER","id":"mon_signal_maw","copy-from":"cautious"},
         {"type":"MONSTER","id":"wary","copy-from":"hunter","flags":["SEES","AVOID_DANGER_1"]},
         {"type":"MONSTER","id":"flier","copy-from":"target","flags":["IMMOBILE","FLIES"]},
         {"type":"MONSTER","id":"digging","copy-from":"target","flags":["IMMOBILE","DIGS"]},
@@ -41,7 +52,9 @@ fn fixture(material: &str, cold: i16, water: &str) -> Catalog {
          "material_thickness":1,"coverage":100,"environmental_protection":20,"resistance":{"acid":10,"heat":20}},
         {"type":"ARMOR","id":"proof","name":"protective coat","weight":"1 kg","volume":"1 L","covers":["torso"],
          "material_thickness":1,"coverage":100,"flags":["COLD_IMMUNE","HEAT_IMMUNE","ELECTRIC_IMMUNE","ACID_IMMUNE"]}
-    ]).to_string()).unwrap()
+    ]);
+    rows.as_array_mut().unwrap().extend_from_slice(extra);
+    Catalog::from_json(&rows.to_string()).unwrap()
 }
 
 fn data() -> &'static Catalog {
@@ -464,6 +477,75 @@ fn pursuit_uses_danger_awareness_instead_of_global_avoidance() {
     assert_eq!(chase("cautious", Acid), p(4));
     assert_eq!(chase("airborne", Acid), p(3));
     assert_eq!(chase("cautious", ToxicGas), p(4));
+}
+
+/// The kinds of rule wave 1 name their threat in the data. A cautious monster
+/// walks through the ones that BN calls harmless to it and stops at the rest.
+/// Every row lists the monsters that enter the field in the corridor.
+#[test]
+fn cautious_monsters_enter_new_fields_that_cannot_hurt_them() {
+    let hunters = [
+        "cautious",
+        "airborne",
+        "breathless",
+        "fireproof",
+        "grounded",
+        "beetle",
+        "mon_signal_maw",
+    ];
+    let ids = [
+        "fd_tear_gas",
+        "fd_smoke_vent",
+        "fd_incendiary",
+        "fd_insecticidal_gas",
+        "fd_physical_static",
+        "fd_plasma",
+        "fd_shock_vent",
+        "fd_acid_vent",
+        "fd_blood",
+    ];
+    let mut rows: Value = serde_json::from_str(FIELD_TYPES).unwrap();
+    let rows = rows.as_array_mut().unwrap();
+    // BN warns of no acid or electric vent, but a mod may.
+    for row in rows.iter_mut() {
+        if row["id"] == "fd_shock_vent" || row["id"] == "fd_acid_vent" {
+            row["intensity_levels"][0]["dangerous"] = json!(true);
+        }
+    }
+    let data = fixture_with("flesh", -6, "30 minutes", rows);
+    let enter = |id: &str, field: &str| {
+        let mut w = bare(&data, ".....");
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mobility(2).unwrap();
+        w.enable_environment(Calendar::default(), 23).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_radiation(0).unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.spawn_monster(p(4), id).unwrap();
+        w.place_field(p(3), field, 1).unwrap();
+        w.advance_time(100).unwrap();
+        w.monsters()[0].position == p(3)
+    };
+    let all_but_beetle = [0, 1, 2, 3, 4, 6].map(|i| hunters[i]);
+    for (field, expected) in ids.into_iter().zip([
+        &["breathless"][..],
+        &["breathless"],
+        &["fireproof"],
+        &all_but_beetle,
+        &["mon_signal_maw"],
+        &[],
+        &["grounded"],
+        &["airborne"],
+        &hunters,
+    ]) {
+        let entered: Vec<_> = hunters.into_iter().filter(|&id| enter(id, field)).collect();
+        assert_eq!(entered, expected, "{field}");
+    }
 }
 
 /// Dense smoke costs movement even when the actor starts with zero credit.

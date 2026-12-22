@@ -12,6 +12,7 @@ use super::duration;
 use crate::{fingerprint::Fingerprint, Calendar, Catalog};
 pub use fields::FieldKind;
 use fields::Nature;
+pub(crate) use fields::Threat;
 pub use forecast::Weather;
 
 #[derive(Clone, Debug, Serialize)]

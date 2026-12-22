@@ -322,6 +322,77 @@ fn a_known_trap_disappears_out_of_sight() {
     assert!(!foggy.ids.iter().any(|id| id == "tr_nailboard"));
 }
 
+/// The window describes one square in a single line. A stain must not replace
+/// the thing that lies in it, but gas that hurts must come first. Compare the
+/// line for an item, a trap, a vehicle and a corpse without a field, with
+/// blood and with tear gas.
+#[cfg(feature = "graphics")]
+#[test]
+fn a_stain_hides_nothing_from_the_inspection_line() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let north = Point { x, y: y - 1 };
+    game.mission
+        .world
+        .spawn_monster(north, "mon_zombie")
+        .unwrap();
+    for _ in 0..60 {
+        if game.mission.world.corpses().count() == 0 {
+            game.key('w').unwrap();
+        }
+    }
+    let world = &mut game.mission.world;
+    let body = world.corpses().next().unwrap().position;
+    let here = world.player();
+    let trap = Point { x: x + 1, y };
+    assert!(world.can_disarm_trap(trap));
+    let item = Point { x, y: y + 1 };
+    world.place_item_by_id(item, "rock", 1).unwrap();
+    let car = Point { x: x + 4, y };
+    world
+        .spawn_vehicle("bicycle", car, Direction::East, 0)
+        .unwrap();
+    let empty = Point { x: x + 1, y: y + 1 };
+    for (at, words) in [
+        (body, ["시체", "Corpse"]),
+        (car, ["차량", "Vehicle"]),
+        (trap, ["우클릭 해체 준비", "Right-click to inspect"]),
+        (item, ["×1", "×1"]),
+        (empty, ["", ""]),
+    ] {
+        assert_ne!(at, here);
+        let lines = |game: &Session| {
+            [Language::Ko, Language::En].map(|language| {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                view.inspect(&game.mission, at)
+            })
+        };
+        let clear = lines(&game);
+        for (line, word) in clear.iter().zip(words) {
+            assert!(line.contains(word), "{line}");
+        }
+        game.mission.world.place_field(at, "fd_blood", 1).unwrap();
+        let [ko, en] = lines(&game);
+        if at == empty {
+            assert_eq!(ko, format!("핏자국 1 / {}", clear[0]));
+            assert_eq!(en, format!("Blood 1 / {}", clear[1]));
+        } else {
+            assert_eq!(ko, format!("{} / 핏자국 1", clear[0]));
+            assert_eq!(en, format!("{} / Blood 1", clear[1]));
+        }
+        game.mission
+            .world
+            .place_field(at, "fd_tear_gas", 1)
+            .unwrap();
+        let [ko, en] = lines(&game);
+        assert!(ko.starts_with("최루 가스 1 / "), "{ko}");
+        assert!(en.starts_with("Tear gas 1 / "), "{en}");
+    }
+}
+
 /// The planner may lead across squares that nobody has seen. Compare its
 /// whole path with the marks before and after smoke hides the rest of it.
 #[test]
