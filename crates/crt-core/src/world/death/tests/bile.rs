@@ -416,8 +416,42 @@ fn a_glowing_resident_can_be_seen_at_night() {
     assert!(!w.can_see(BESIDE));
 }
 
-/// Goggles keep the bile out of the eyes, but the goo finds bare skin. A passenger in a sealed cabin stays clean, one in an open cart
-/// does not.
+/// The survivor waits in the dark while a robber beside the boomer starts to
+/// glow and later walks closer. Each time the light shows new ground, and the
+/// map memory must keep it at once. A reload looks around afresh, so `resume`
+/// finds every square that the running game forgot. The world has no passive
+/// lights, because the glow must not depend on that rule.
+#[test]
+fn the_light_of_a_glowing_resident_fills_the_map_memory() {
+    let mut start = camp(5, "mon_boomer_huge", &[("thug", BESIDE)]);
+    start.player = Point { x: 5, y: 8 };
+    start
+        .enable_senses(Calendar::new(0, 0, 14).unwrap())
+        .unwrap();
+    let known = |w: &World<'_>| {
+        let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let memory = &state["senses"]["zones"][w.active_zone()]["memory"];
+        memory.as_object().unwrap().len()
+    };
+    let mut w = start.clone();
+    let dark = known(&w);
+    assert!(w.kill_monster(0));
+    w.advance_time(100).unwrap();
+    let glowing = known(&resume(start.clone(), &w));
+    assert!(glowing > dark);
+
+    // Three more steps end beside the survivor, before the first blow.
+    w.advance_time(2300).unwrap();
+    for _ in 0..3 {
+        w.advance_time(100).unwrap();
+        resume(start.clone(), &w);
+    }
+    assert_ne!(w.npc(1).unwrap().position, BESIDE);
+    assert!(known(&w) > glowing);
+}
+
+/// Goggles keep the bile out of the eyes, but the goo finds bare skin. A
+/// passenger in a sealed cabin stays clean, one in an open cart does not.
 #[test]
 fn gear_and_a_sealed_cabin_protect_residents() {
     use CombatCondition::*;
