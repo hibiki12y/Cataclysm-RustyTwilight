@@ -9,7 +9,7 @@ import fcntl, json, os, pathlib, re, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 STEP = 4            # jobs in one slot
-LEAST, MOST = 8, 48  # one build gains nothing above 48 jobs
+LEAST, MOST = 12, 32  # most of the time of a build goes into one large crate, so more jobs than this stay idle
 WAIT = 180          # seconds to wait for a share before starting with the least
 
 

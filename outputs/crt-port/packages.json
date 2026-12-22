@@ -2,15 +2,15 @@
  "policy": {
   "root": "/home/deepsky/workspace/crt-port",
   "branch": "rusty-twilight",
-  "max_lanes": 12,
-  "lane_gib": 18,
+  "max_lanes": 15,
+  "lane_gib": 12,
   "integration_gib": 40,
   "reserve_gib": 60,
-  "wave_packages": 14,
-  "wave_load": 32,
-  "seam_users": 8,
-  "jobs_total": 80,
-  "memory_reserve_gib": 20
+  "wave_packages": 20,
+  "wave_load": 46,
+  "seam_users": 12,
+  "jobs_total": 128,
+  "memory_reserve_gib": 30
  },
  "merged_waves": 1,
  "integrator_files": [

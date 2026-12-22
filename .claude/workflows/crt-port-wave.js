@@ -17,8 +17,9 @@ const nn = String(a.wave).padStart(2, '0')
 const TOOL = `python3 ${a.repo}/outputs/crt-port/plan.py`
 const INT = `${a.root}/${a.integration || 'integration'}`
 const BRANCH = `crt-port/wave-${nn}`
-// Incremental builds halve the time of a rebuild after an edit. The last check of a wave builds without them.
-const target = (dir, incremental = 1) => `CARGO_TARGET_DIR=${dir}-${incremental ? 'target' : 'verify'} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=${incremental} RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
+// Everyday builds use the stable toolchain: it needs half the CPU time of 1.75. Incremental builds halve the time of a
+// rebuild again. The last check of a wave builds without them and with 1.75, the oldest version that CRT supports.
+const target = (dir, incremental = 1) => `${incremental ? `PATH=${a.root}/tools/stable/bin:$PATH ` : ''}CARGO_TARGET_DIR=${dir}-${incremental ? 'target' : 'verify'} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=${incremental} RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
 const TESTS = `python3 ${a.repo}/outputs/crt-port/run-tests.py`
 const JOBS = `python3 ${a.repo}/outputs/crt-port/jobs.py`
 
@@ -30,11 +31,14 @@ Rules for everyone:
 - Keep worktrees, build output and temporary files on this disk, below ${a.root}. Do not use /hdd or ~/.cache (it links to /hdd). Never use a build directory of another lane. Stop and report when less than 40 GiB is free.
 - Keep every script, log, settings file and other temporary file in <checkout>-tmp. Never use the shared scratchpad directory: agents have overwritten each other's files of the same name there.
 - No git log -S or -G: this partial clone would download history.
-- Prefix every cargo command with the environment given in your task. Use ${TESTS} [cargo test selection] instead of plain cargo test: it runs every selected test in parallel processes (the whole workspace takes about 6 minutes to build and 2 to run). Run only the tests that your change can affect, unless your task says otherwise.
-- cargo fmt and clippy live in ${a.root}/tools, not in the system: ${a.root}/tools/root/usr/bin (1.75, matches the installed rustc) and ${a.root}/tools/stable/bin (the stable toolchain that CI uses). Put one of them first in PATH for these commands only. Use CARGO_TARGET_DIR=<checkout>-clippy for clippy. Final checks of a package are cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings with 1.75. Do not install anything.
+- Prefix every cargo command with the environment given in your task. Use ${TESTS} [cargo test selection] instead of plain cargo test: it runs every selected test in parallel processes. Its --help shows how to select one file (-p crt-core --test NAME, also when the file belongs to a suite) and how to filter by a part of the test path. While you work, build and run only the tests that your change can affect; one executable rebuilds in less than a minute, the whole workspace needs many times the CPU time and slows every other lane down.
+- A new file crates/crt-core/tests/NAME.rs needs one line in the suite in crates/crt-core/tests/suites/ whose theme fits (crates/AGENTS.md).
+- Never build in a fresh copy of the checkout: a cold build is the most expensive thing you can do. Use the checkout and target directory of your task, which are warm. Put temporary tests there and remove them again. To compare with the code before a change, use git stash or git switch --detach in the same checkout.
+- Start slow commands in the background and do other work (reading, writing the next test) until they end. Wait with one command that also ends when the job fails.
+- cargo fmt and clippy live in ${a.root}/tools, not in the system: ${a.root}/tools/root/usr/bin (1.75, matches the installed rustc) and ${a.root}/tools/stable/bin (the stable toolchain that CI uses). Put one of them first in PATH for these commands only. Use CARGO_TARGET_DIR=<checkout>-clippy for clippy. The everyday builds use a newer compiler, so clippy 1.75 is what finds code that 1.75 cannot build. Final checks of a package are cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings with 1.75. Do not install anything.
 - Never change RUSTFLAGS or CARGO_INCREMENTAL between commands with the same target directory: that rebuilds everything.
 - All lanes share this computer through one pool of jobs. ${TESTS} takes its share by itself: pass no -j. Start every other build, clippy run, cmake build and smoke script with ${JOBS} in front (env VAR=... ${JOBS} cargo clippy ...). It sets CARGO_BUILD_JOBS, CMAKE_BUILD_PARALLEL_LEVEL and CRT_JOBS to the share; give scripts with a --jobs option the value of CRT_JOBS (${JOBS} sh -c 'script --jobs $CRT_JOBS'). Never set a number of jobs yourself. It may wait up to 3 minutes for a share, so run a build of the whole workspace in the background and wait for it to end.
-- Run independent slow steps (tests, clippy, a second build with other features) at the same time, each with its own target directory. A rebuild after an edit in crt-core takes about 90 seconds whatever the number of jobs, so collect several edits before you build, and use cargo check -p for quick feedback.
+- Run independent slow steps (tests, clippy, a second build with other features) at the same time, each with its own target directory. Collect several edits before you build, and use cargo check -p for quick feedback.
 - Code in crates/crt follows ${a.repo}/outputs/crt-port/client-boundary.md: a web front end will use the same boundary later. Read it before you change the client.
 - Never weaken, skip or delete a test to make it pass. Report failures as they are, with the output.
 - Commit messages: Conventional Commits in English without a body, ending with the line "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>".
@@ -162,21 +166,38 @@ const ids = merged.map(m => m.id).join(', ')
 const groups = []
 merged.forEach((x, i) => { const n = Math.ceil(merged.length / 3); (groups[i % n] = groups[i % n] || []).push(x.id) })
 const checks = [
-  ['tests', `Run all Rust tests from a build without incremental data: ${target(INT, 0)} ${TESTS}, then the doc tests. At the same time run ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua with CARGO_TARGET_DIR=${INT}-features, cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
+  ['tests', `Run all Rust tests from a build without incremental data and with the system rustc 1.75: ${target(INT, 0)} ${TESTS}, then the doc tests. Run ${TESTS} --release -- --ignored (the extended tests of CI) with CARGO_TARGET_DIR=${INT}-ignored. At the same time run ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua with CARGO_TARGET_DIR=${INT}-features, cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
   ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release, once for all of your steps. Run crates/scripts/native-save-smoke.py (it needs the BN test executable: ${a.root}/BUILD-NATIVE.md describes the existing build in ${a.root}/integration; use that build when its src/, data/ and tests/ equal those of ${BRANCH}, otherwise build in ${INT}), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
   ...groups.map((g, i) => [`client-${i + 1}`, `Build the client with ${JOBS} and CARGO_TARGET_DIR=${INT}-client (other agents use the same directory with the same settings, so only the first one builds; copy the finished executable to your temporary directory). Use every new screen, command and message of ${g.join(', ')} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Other agents check the other packages. Run the four combinations of language and size at the same time, each with its own save directory.`]),
   ['review', `Do not build or edit. Read the whole diff ${base}...${BRANCH} as one change. Look for interactions between packages that no single review could see: order of effects within a turn, two owners of one state, double damage or double time cost, mechanisms built twice, rules outside the wave gate, and fields that the restore check does not cover.`],
 ]
-const verify = round => parallel(checks.map(([k, t]) => () => agent(`${COMMON}
+const verify = (k, t, round) => agent(`${COMMON}
 Verify the integrated wave in ${INT} on ${BRANCH}. Merged packages: ${ids}. Report only; do not fix or commit anything. Temporary files: ${INT}-tmp/${k}. Report minor problems too, with their severity. passed is false only when a check failed or a problem is a blocker or major. List every step that you could not run under not_run.
-${t}`, { label: `verify:${k}${round ? `#${round + 1}` : ''}`, phase: 'Verify', schema: CHECK }).then(r => ({ check: k, ...(r || { passed: false, not_run: ['the agent failed'], failures: [] }) }))))
-let results = (await verify(0)).filter(Boolean)
-for (let round = 1; round < 3 && results.some(r => r.failures.length); round++) {
-  await agent(`${COMMON}
-Fix the failures found in the integrated wave in ${INT} on ${BRANCH}. Cargo environment: ${target(INT)}
-Reproduce each failure first. Fix the cause, add a test where one was missing, and commit atomically. Leave a failure that you cannot reproduce or solve, and say so. Failures: ${JSON.stringify(results.flatMap(r => r.failures))}`, { label: `repair#${round}`, phase: 'Verify' })
-  results = (await verify(round)).filter(Boolean)
+${t}`, { label: `verify:${k}${round ? `#${round + 1}` : ''}`, phase: 'Verify', schema: CHECK }).then(r => ({ check: k, ...(r || { passed: false, not_run: ['the agent failed'], failures: [] }) }))
+// Each check hands its findings to a repair in its own lane at once, without waiting for the slower checks.
+const LAST = 2
+const verifyAndRepair = async round => {
+  const fixes = []
+  const results = (await parallel(checks.map(([k, t], i) => async () => {
+    const r = await verify(k, t, round)
+    if (r.failures.length && round < LAST) {
+      const dir = `${a.root}/lane-${i}`, branch = `${BRANCH}-repair-${round + 1}-${k}`
+      const f = await agent(`${COMMON}
+Fix the failures that the check "${k}" found in the integrated wave ${BRANCH}. Checkout: ${dir}. Cargo environment: ${target(dir)}
+In ${dir} make sure the tree is clean, then git switch -c ${branch} ${BRANCH}. Never change ${INT}: other checks still use it.
+Reproduce each failure first. Fix the cause, look for the same mistake elsewhere, add a test where one was missing, and commit atomically. Leave a failure that you cannot reproduce or solve, and say so. Run the affected tests, clippy 1.75 and fmt. Failures: ${JSON.stringify(r.failures)}`, { label: `repair:${k}#${round + 1}`, phase: 'Verify' })
+      if (f) fixes.push({ branch, report: f })
+    }
+    return r
+  }))).filter(Boolean)
+  if (fixes.length) await agent(`${COMMON}
+Merge these repairs into ${BRANCH} in ${INT}, one after the other with git merge --no-ff. Cargo environment: ${target(INT)}
+Two checks may have found the same problem: then keep one solution. A branch without commits needs no merge. Afterwards run cargo check --workspace --all-targets --all-features and the tests that the repairs touch, and fix what does not fit together. All checks of the wave run again after you.
+Repairs: ${JSON.stringify(fixes)}`, { label: `merge-repairs#${round + 1}`, phase: 'Verify' })
+  return results
 }
+let results = await verifyAndRepair(0)
+for (let round = 1; round <= LAST && results.some(r => r.failures.length); round++) results = await verifyAndRepair(round)
 const green = results.length === checks.length && results.every(r => r.passed)
 
 phase('Document')
