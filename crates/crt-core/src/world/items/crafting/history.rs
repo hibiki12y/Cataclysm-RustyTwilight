@@ -89,9 +89,12 @@ impl History {
         let recipe = recipes
             .get(&self.recipe)
             .context("missing original recipe")?;
+        // A use can have changed the product into another type since.
+        let same = recipe.result == name
+            || w.in_wave(2) && w.map().catalog().transforms_into(&recipe.result, name);
         ensure!(
             depth < 12
-                && recipe.result == name
+                && same
                 && w.keeps_components(recipes, recipe)
                 && self.parts.len() == recipe.requirements.components.len(),
             "invalid recipe history"

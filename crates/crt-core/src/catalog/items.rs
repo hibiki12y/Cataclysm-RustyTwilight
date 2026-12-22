@@ -1,8 +1,10 @@
 //! Resolve the common BN item fields before interpreting mission-specific slots.
 //! As in Item_factory::load_definition, a copy observes the parent at load time.
 
+mod actions;
 #[cfg(feature = "lua")]
 mod callbacks;
+pub use actions::{Transform, UseAction, UseActions, UseRule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -160,6 +162,9 @@ pub struct ItemDefinition {
     pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
+    /// Every action of this item. World rules bind only what they use.
+    #[serde(skip)]
+    pub uses: UseActions,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -627,11 +632,11 @@ impl Sources {
         // obsoletion repeats its id without ALLOWS_REMOTE_USE. Preserve
         // legacy item fields and their checksums for earlier campaigns.
         if obsolete && !template {
-            if let Some(live) = self
-                .concrete
-                .get(&id)
-                .filter(|it| it.definition.robot_use.is_some())
-            {
+            let live = self.concrete.get(&id);
+            if let Some(live) = live {
+                loaded.definition.uses = live.definition.uses.clone();
+            }
+            if let Some(live) = live.filter(|it| it.definition.robot_use.is_some()) {
                 loaded.definition.robot_use = live.definition.robot_use.clone();
                 loaded.placement_flags = Some(live.placement_flags().clone());
             }
@@ -1050,6 +1055,7 @@ impl Loaded {
         if let Some(energy) = record["fuel"]["energy"].as_f64() {
             def.fuel_j = (1000. * energy).round() as u32;
         }
+        actions::apply(record, &mut def.uses);
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
             let actions = action

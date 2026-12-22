@@ -1,0 +1,349 @@
+//! The one registry of BN `use_action` entries, as in itype::use_methods.
+//!
+//! Every action of an item stays here under BN's key, whether CRT has a rule
+//! for it or not. `world::items::uses` decides which of them can be used. A
+//! new typed action is one variant of [`UseRule`] and one arm of `read_rule`.
+//!
+//! `ItemDefinition::use_actions` keeps only the plain strings of the item's
+//! own list. Earlier rules and their fingerprints read it, so it must not
+//! change.
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::Value;
+
+use super::Catalog;
+
+/// The actions of one item by their key: BN's `internal_name`, or the type.
+pub type UseActions = BTreeMap<String, UseAction>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UseAction {
+    /// The plain string, or the `type` of an object.
+    pub action: String,
+    /// BN `menu_text`.
+    pub label: Option<String>,
+    pub rule: UseRule,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub enum UseRule {
+    Transform(Box<Transform>),
+    /// The registry keeps the action, but CRT does not know its parameters.
+    Untyped,
+    /// The data contradicts BN's format. This must not stop campaigns that
+    /// never use the action.
+    Invalid(String),
+}
+
+/// iuse_transform. The texts are not part of the rules.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Transform {
+    pub target: String,
+    pub container: Option<String>,
+    pub target_ammo: Option<String>,
+    pub target_charges: Option<u32>,
+    pub random_charges: Vec<i32>,
+    pub active: bool,
+    pub set_timer: bool,
+    pub countdown: i32,
+    pub moves: u32,
+    pub need_charges: u32,
+    pub transform_charges: u32,
+    pub need_fire: u32,
+    pub need_worn: bool,
+    pub need_wielding: bool,
+    pub need_dry: bool,
+    pub qualities: BTreeMap<String, i16>,
+    /// `%s` stands for the name before the change.
+    #[serde(skip)]
+    pub message: Option<String>,
+    #[serde(skip)]
+    pub need_charges_message: Option<String>,
+    #[serde(skip)]
+    pub need_fire_message: Option<String>,
+}
+
+/// Apply one record to the inherited actions like set_use_methods_from_json.
+/// The first of two actions with the same key wins.
+pub(super) fn apply(record: &Value, uses: &mut UseActions) {
+    let own = record.get("use_action");
+    if own.is_some() {
+        uses.clear();
+    }
+    let list = own.or_else(|| record["extend"].get("use_action"));
+    let list = list.map_or(&[][..], |value| {
+        value
+            .as_array()
+            .map_or(std::slice::from_ref(value), Vec::as_slice)
+    });
+    for (key, action) in list.iter().filter_map(read) {
+        uses.entry(key).or_insert(action);
+    }
+}
+
+fn read(value: &Value) -> Option<(String, UseAction)> {
+    if let Some(id) = value.as_str() {
+        let action = UseAction {
+            action: id.to_owned(),
+            label: None,
+            rule: UseRule::Untyped,
+        };
+        return Some((id.to_owned(), action));
+    }
+    let mut kind = value["type"].as_str()?;
+    // Both the actor and the key of a repair kit are its item_action_type.
+    if kind == "repair_item" {
+        kind = value["item_action_type"].as_str().unwrap_or(kind);
+    }
+    let action = UseAction {
+        action: kind.to_owned(),
+        label: text(value, "menu_text"),
+        rule: read_rule(kind, value).unwrap_or_else(|e| UseRule::Invalid(format!("{e:#}"))),
+    };
+    let key = value["internal_name"].as_str().unwrap_or(kind);
+    Some((key.to_owned(), action))
+}
+
+fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
+    Ok(match kind {
+        "transform" => UseRule::Transform(Box::new(Transform::read(value)?)),
+        _ => UseRule::Untyped,
+    })
+}
+
+/// A translation is a string or an object with the English text.
+fn text(value: &Value, key: &str) -> Option<String> {
+    let value = value.get(key)?;
+    let text = value.as_str().or_else(|| value["str"].as_str())?;
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// JsonObject::read: a missing member keeps the default, a wrong type fails.
+fn field<T: DeserializeOwned>(value: &Value, key: &str) -> Result<Option<T>> {
+    value
+        .get(key)
+        .map(|v| T::deserialize(v))
+        .transpose()
+        .with_context(|| format!("invalid {key}"))
+}
+
+impl Transform {
+    fn read(value: &Value) -> Result<Self> {
+        let flag = |key| Ok::<_, anyhow::Error>(field(value, key)?.unwrap_or(false));
+        // BN raises a negative need to zero.
+        let need = |key| -> Result<u32> {
+            let n = field::<i32>(value, key)?.unwrap_or(0);
+            Ok(u32::try_from(n).unwrap_or(0))
+        };
+        let id = |key| -> Result<Option<String>> {
+            Ok(field::<String>(value, key)?.filter(|id| !id.is_empty() && id != "null"))
+        };
+        ensure!(
+            value.get("target_charges").is_none() || value.get("rand_target_charges").is_none(),
+            "both fixed and random target charges"
+        );
+        let random_charges: Vec<i32> = field(value, "rand_target_charges")?.unwrap_or_default();
+        ensure!(
+            value.get("rand_target_charges").is_none() || random_charges.len() > 1,
+            "random target charges need two values"
+        );
+        let moves = field::<i32>(value, "moves")?.unwrap_or(0);
+        let rule = Self {
+            target: id("target")?.context("missing target")?,
+            container: id("container")?,
+            target_ammo: id("target_ammo")?,
+            // The default is -1, which leaves the charges alone.
+            target_charges: field::<i32>(value, "target_charges")?
+                .and_then(|n| u32::try_from(n).ok()),
+            random_charges,
+            active: flag("active")?,
+            set_timer: flag("set_timer")?,
+            countdown: field(value, "countdown")?.unwrap_or(0),
+            moves: u32::try_from(moves).context("negative moves")?,
+            need_charges: need("need_charges")?,
+            transform_charges: need("transform_charges")?,
+            need_fire: need("need_fire")?,
+            need_worn: flag("need_worn")?,
+            need_wielding: flag("need_wielding")?,
+            need_dry: flag("need_dry")?,
+            qualities: field(value, "qualities_needed")?.unwrap_or_default(),
+            message: text(value, "msg"),
+            need_charges_message: text(value, "need_charges_msg"),
+            need_fire_message: text(value, "need_fire_msg"),
+        };
+        ensure!(
+            rule.target_ammo.is_none() || rule.container.is_none(),
+            "both ammunition and a container"
+        );
+        Ok(rule)
+    }
+}
+
+impl Catalog {
+    /// Whether one or more transformations turn the type `from` into `to`.
+    pub(crate) fn transforms_into(&self, from: &str, to: &str) -> bool {
+        let mut seen = BTreeSet::from([from]);
+        let mut next = vec![from];
+        while let Some(id) = next.pop() {
+            let uses = self.item_definition(id).into_iter().flat_map(|d| &d.uses);
+            for (_, action) in uses {
+                if let UseRule::Transform(rule) = &action.rule {
+                    if rule.target == to {
+                        return true;
+                    }
+                    if seen.insert(&rule.target) {
+                        next.push(&rule.target);
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn uses(rows: Value, id: &str) -> UseActions {
+        let data = Catalog::from_json(&rows.to_string()).unwrap();
+        data.item_definition(id).unwrap().uses.clone()
+    }
+
+    fn keys(uses: &UseActions) -> Vec<&str> {
+        uses.keys().map(String::as_str).collect()
+    }
+
+    fn row(id: &str, fields: Value) -> Value {
+        let mut row = json!({
+            "type": "TOOL", "id": id, "name": id, "symbol": "/", "weight": "1 kg", "volume": "1 L"
+        });
+        row.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        row
+    }
+
+    fn rule(uses: &UseActions, key: &str) -> Transform {
+        let UseRule::Transform(rule) = &uses[key].rule else {
+            panic!("{:?}", uses[key]);
+        };
+        (**rule).clone()
+    }
+
+    /// An item can name its actions by a string, by an object and by a list of
+    /// both. A child without actions keeps all of them, a child with its own
+    /// loses them, and `extend` adds to them. Two actions of one type need an
+    /// `internal_name`, otherwise the first one stays.
+    #[test]
+    fn strings_and_objects_survive_inheritance() {
+        let rows = json!([
+            row(
+                "parent",
+                json!({"use_action": ["HAMMER",
+                {"type": "transform", "target": "child", "menu_text": "Open", "moves": 5},
+                {"type": "transform", "target": "own", "internal_name": "second"},
+                {"type": "transform", "target": "lost"},
+                {"type": "repair_item", "item_action_type": "repair_metal"},
+                {"type": "firestarter", "moves": 9}]})
+            ),
+            row("child", json!({"copy-from": "parent"})),
+            row(
+                "own",
+                json!({"copy-from": "parent", "use_action": "CROWBAR"})
+            ),
+            row(
+                "more",
+                json!({"copy-from": "own", "extend": {"use_action": [
+                "CROWBAR", {"type": "transform", "target": "own", "menu_text": {"str": "Close"}}]}})
+            ),
+        ]);
+        let child = uses(rows.clone(), "child");
+        assert_eq!(child, uses(rows.clone(), "parent"));
+        let all = [
+            "HAMMER",
+            "firestarter",
+            "repair_metal",
+            "second",
+            "transform",
+        ];
+        assert_eq!(keys(&child), all);
+        assert_eq!(child["HAMMER"].rule, UseRule::Untyped);
+        assert_eq!(child["transform"].label.as_deref(), Some("Open"));
+        assert_eq!(rule(&child, "transform").target, "child");
+        assert_eq!(rule(&child, "transform").moves, 5);
+        assert_eq!(rule(&child, "second").target, "own");
+        assert_eq!(keys(&uses(rows.clone(), "own")), ["CROWBAR"]);
+        let more = uses(rows, "more");
+        assert_eq!(keys(&more), ["CROWBAR", "transform"]);
+        assert_eq!(more["transform"].label.as_deref(), Some("Close"));
+    }
+
+    /// BN refuses these values while it loads the item. The catalog must
+    /// still load here for older campaigns, but no wrong rule may be used.
+    #[test]
+    fn a_wrong_transform_is_kept_as_invalid() {
+        for (field, value) in [
+            ("moves", json!(-1)),
+            ("moves", json!("fast")),
+            ("need_worn", json!(1)),
+            ("target", json!(null)),
+            ("rand_target_charges", json!([3])),
+            ("qualities_needed", json!(["SCREW"])),
+        ] {
+            let mut action = json!({"type": "transform", "target": "tool"});
+            action[field] = value;
+            let uses = uses(
+                json!([row("tool", json!({ "use_action": action }))]),
+                "tool",
+            );
+            let kept = &uses["transform"].rule;
+            assert!(matches!(kept, UseRule::Invalid(_)), "{field}: {kept:?}");
+        }
+        let low = json!({"type": "transform", "target": "tool", "need_fire": -2,
+            "need_charges": -1, "target_charges": -1});
+        let uses = uses(json!([row("tool", json!({ "use_action": low }))]), "tool");
+        let low = rule(&uses, "transform");
+        assert_eq!((low.need_fire, low.need_charges), (0, 0));
+        assert_eq!(low.target_charges, None);
+    }
+
+    /// Read every item of BN. All transformations must parse and name an
+    /// existing type, and the plain strings that older rules read must all be
+    /// in the registry too. Three items show the parameters, the inheritance
+    /// and the second key.
+    #[test]
+    fn every_action_of_bn_is_in_the_registry() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let mut transforms = 0;
+        for id in data.item_ids() {
+            let def = data.item_definition(id).unwrap();
+            for name in &def.use_actions {
+                assert!(def.uses.contains_key(name), "{id}: {name}");
+            }
+            for (key, action) in &def.uses {
+                match &action.rule {
+                    UseRule::Transform(rule) => {
+                        assert!(data.item_kind(&rule.target).is_some(), "{id}: {rule:?}");
+                        transforms += 1;
+                    }
+                    UseRule::Untyped => {}
+                    UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
+                }
+            }
+        }
+        assert!(transforms > 250, "{transforms}");
+        let of = |id: &str| &data.item_definition(id).unwrap().uses;
+        assert_eq!(rule(of("roller_shoes_off"), "transform").moves, 500);
+        assert_eq!(keys(of("compbow")), ["loosen_limbs", "transform"]);
+        let needs = rule(of("compbow"), "loosen_limbs").qualities;
+        assert_eq!(needs, BTreeMap::from([("SCREW_FINE".to_owned(), 1)]));
+        assert!(data.transforms_into("compbow_low", "compbow_high"));
+        assert!(!data.transforms_into("compbow", "baton"));
+    }
+}

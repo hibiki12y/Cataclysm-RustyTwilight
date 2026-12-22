@@ -337,6 +337,7 @@ impl World<'_> {
                         .map(|m| (&m.modes, m.mode_difficulty)),
                 ))?;
             }
+            self.record_uses(kind, &mut hash)?;
             if self.ranged_enabled() {
                 hash.record(&(
                     data.gun_stats(kind),
@@ -755,6 +756,23 @@ impl World<'_> {
             );
         }
         Ok(batch)
+    }
+
+    /// Whether the save could hold this carried item as it is now. A rule that
+    /// changes an item asks here instead of repeating the checks above.
+    pub(super) fn check_item(&self, id: u64) -> Result<()> {
+        let (first, batch) = self.items.batch(id).context("missing item")?;
+        let record = self.save_record((first, batch));
+        let mut empty = self.clone();
+        empty.items = Items {
+            native_inventory: self.items.native_inventory,
+            exact_wrecks: self.items.exact_wrecks,
+            food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),
+            workshop: self.items.workshop.clone(),
+            last_id: self.items.last_id,
+            ..Default::default()
+        };
+        empty.restore_record(&record, &mut Ids::default()).map(drop)
     }
 
     pub(in crate::world) fn restore_ground(

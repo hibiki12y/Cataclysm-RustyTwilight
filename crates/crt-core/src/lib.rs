@@ -38,6 +38,7 @@ pub use catalog::{
     AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
 };
 pub use catalog::{GameOption, GameOptions, OptionValue};
+pub use catalog::{Transform, UseAction, UseActions, UseRule};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
@@ -67,6 +68,7 @@ pub use world::{
     WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
     PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
+pub use world::{ItemUse, UseDenial, UseReport};
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.
 fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
