@@ -56,6 +56,7 @@ const HELP: &str =
                    Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
+                   A BN import uses the mods.json of its world without this option.
   --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
   --include-obsolete  Include hidden mods in a query or new selection.
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.

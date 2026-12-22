@@ -1,5 +1,7 @@
 //! Select BN inputs explicitly. A checkpoint can name data dependencies,
 //! but never a filesystem path or permission to execute a Lua entry point.
+mod world_mods;
+
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids};
+use world_mods::WorldMods;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -25,6 +28,12 @@ pub(crate) struct Options {
     pub lua_training: bool,
     pub import: Option<PathBuf>,
     pub world: bool,
+}
+
+/// The mods to load and what the player should know about them.
+pub(crate) struct Choice {
+    pub plan: Option<ModPlan>,
+    pub notices: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,7 +71,7 @@ fn validate_ids(ids: &[String]) -> Result<()> {
                 && !id.starts_with('-')
                 && id
                     .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'+')),
             "invalid mod id {id:?}"
         );
         ensure!(seen.insert(id), "duplicate mod id {id}");
@@ -80,6 +89,18 @@ pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+fn check_approval(plan: &ModPlan, approved: &[String]) -> Result<()> {
+    let outside = approved
+        .iter()
+        .find(|id| !plan.ids().any(|active| active == *id));
+    ensure!(
+        outside.is_none(),
+        "--lua-mods must be part of the active mod plan. Select {} with --mods",
+        outside.map_or("it", String::as_str)
+    );
+    Ok(())
+}
+
 impl Options {
     pub fn directory(&self, data_dir: &Path) -> Result<PathBuf> {
         if let Some(root) = &self.root {
@@ -94,9 +115,14 @@ impl Options {
             .join("mods"))
     }
 
+    fn index(&self, data_dir: &Path) -> Result<ModIndex> {
+        let root = self.directory(data_dir)?;
+        ModIndex::discover(&root).with_context(|| format!("reading mods in {}", root.display()))
+    }
+
     pub fn describe(&self, data_dir: &Path, id: Option<&str>) -> Result<()> {
         ensure!(self.mods.is_none(), "choose a mod query or --mods");
-        let index = ModIndex::discover(&self.directory(data_dir)?)?;
+        let index = self.index(data_dir)?;
         if let Some(id) = id {
             let plan = if self.obsolete {
                 index.resolve_existing(&[id])?
@@ -121,6 +147,16 @@ impl Options {
     }
 
     pub fn plan(&self, data_dir: &Path, saved: Option<&Checkpoint>) -> Result<Option<ModPlan>> {
+        let choice = self.choose(data_dir, saved)?;
+        for notice in choice.notices {
+            eprintln!("BN import: {notice}");
+        }
+        Ok(choice.plan)
+    }
+
+    /// Order of precedence: --mods, the mods of the save, the mods of the
+    /// imported world, and last the mods that --lua-mods names.
+    pub fn choose(&self, data_dir: &Path, saved: Option<&Checkpoint>) -> Result<Choice> {
         let selection = saved
             .and_then(|s| s.compatibility.as_ref())
             .and_then(|c| c.mods.as_ref());
@@ -140,6 +176,32 @@ impl Options {
                 "cannot change saved mods"
             );
         }
+        let mut notices = vec![];
+        let world = match &self.import {
+            Some(path) => match WorldMods::read(path, || self.directory(data_dir)) {
+                // An explicit list also works beside a damaged one.
+                Err(e) if self.mods.is_some() => {
+                    notices.push(format!("cannot compare --mods with the world: {e:#}"));
+                    None
+                }
+                world => world.context("choose the mods with --mods instead")?,
+            },
+            None => None,
+        };
+        if let Some(world) = world.as_ref().filter(|_| self.mods.is_none()) {
+            // Without mods the world plays exactly like one without a list.
+            if !world.is_core_only() || self.lua.is_some() || self.root.is_some() || self.obsolete {
+                let index = self.index(data_dir)?;
+                let plan = world.resolve(&index)?;
+                validate_ids(&plan.ids().map(str::to_owned).collect::<Vec<_>>())?;
+                check_approval(&plan, approved)?;
+                notices.extend(world.applied(&index, &plan, approved));
+                return Ok(Choice {
+                    plan: Some(plan),
+                    notices,
+                });
+            }
+        }
         let requested = self
             .mods
             .as_ref()
@@ -150,9 +212,12 @@ impl Options {
                 self.root.is_none() && !self.obsolete,
                 "--mods-dir and --include-obsolete require a mod selection or query"
             );
-            return Ok(None);
+            return Ok(Choice {
+                plan: None,
+                notices,
+            });
         };
-        let index = ModIndex::discover(&self.directory(data_dir)?)?;
+        let index = self.index(data_dir)?;
         let ids = requested.iter().map(String::as_str).collect::<Vec<_>>();
         let plan = if self.obsolete || selection.is_some() {
             index.resolve_existing(&ids)?
@@ -165,13 +230,12 @@ impl Options {
                 "changed saved mod order or dependencies"
             );
         }
-        ensure!(
-            approved
-                .iter()
-                .all(|id| plan.ids().any(|active| active == id)),
-            "--lua-mods must be part of the active mod plan"
-        );
-        Ok(Some(plan))
+        check_approval(&plan, approved)?;
+        notices.extend(world.and_then(|w| w.difference(&index, &plan)));
+        Ok(Choice {
+            plan: Some(plan),
+            notices,
+        })
     }
 
     pub fn read_import(&self, data: &Catalog) -> Result<Option<BnSave>> {
