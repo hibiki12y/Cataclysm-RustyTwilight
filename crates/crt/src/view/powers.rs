@@ -7,6 +7,7 @@ use crate::{
     mission::Mission,
 };
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
+use unicode_width::UnicodeWidthStr;
 
 fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
     world
@@ -394,9 +395,9 @@ impl View {
                             let mut row = String::new();
                             for word in description.split_whitespace() {
                                 if !row.is_empty()
-                                    && unicode_width::UnicodeWidthStr::width(row.as_str())
+                                    && UnicodeWidthStr::width(row.as_str())
                                         + 1
-                                        + unicode_width::UnicodeWidthStr::width(word)
+                                        + UnicodeWidthStr::width(word)
                                         > width
                                 {
                                     details.push(std::mem::take(&mut row));
@@ -1273,13 +1274,16 @@ impl View {
                                 }
                                 _ => shape,
                             };
-                            details.push(format!(
-                                "{shape}  {name} ({},{})  {} {}{others}",
+                            // A long name gives way to the warning behind it.
+                            let rest = format!(
+                                " ({},{})  {} {}{others}",
                                 p.x,
                                 p.y,
                                 tr("가시 적", "seen foes"),
                                 reach.foes.len()
-                            ));
+                            );
+                            let room = width.saturating_sub(shape.width() + 2 + rest.width());
+                            details.push(format!("{shape}  {}{rest}", fit_name(name, room)));
                         } else {
                             details.push(format!(
                                 "{} {}/{}   {name} ({},{})",

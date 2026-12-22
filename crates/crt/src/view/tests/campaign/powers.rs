@@ -892,9 +892,11 @@ fn wave_lab(spells: &[(&str, u8)]) -> Mission<'static> {
 
 /// Before a new campaign casts, the spell page counts friends and the caster
 /// beside the enemies. The same spell of an earlier campaign names only the
-/// enemies, as it always did.
+/// enemies, as it always did. The long name of this zombie does not fit the
+/// smallest screen, and must not push the warning off the line.
 #[test]
 fn a_spell_page_warns_about_friends() {
+    const TARGET: &str = "mon_zombie_labsecurity";
     let spells = [("gravity_well", 0), ("mirror_image", 15)];
     let start = |new| {
         let mut game = if new {
@@ -911,7 +913,7 @@ fn a_spell_page_warns_about_friends() {
         }
         assert!(!w.monsters().is_empty());
         // The image can stand on one of these squares.
-        assert!((12..15).any(|x| w.spawn_monster(Point { x, y: 11 }, "mon_zombie").is_ok()));
+        assert!((12..15).any(|x| w.spawn_monster(Point { x, y: 11 }, TARGET).is_ok()));
         game
     };
     for new in [true, false] {
@@ -922,7 +924,7 @@ fn a_spell_page_warns_about_friends() {
             .iter()
             .position(|&p| {
                 let mut all = s.mission.world.monsters().iter();
-                all.any(|m| m.position == p && m.kind.id() == "mon_zombie")
+                all.any(|m| m.position == p && m.kind.id() == TARGET)
             })
             .unwrap();
         while s.powers.target != zombie {
