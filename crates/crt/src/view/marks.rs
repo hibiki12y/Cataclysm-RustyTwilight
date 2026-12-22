@@ -56,8 +56,8 @@ impl Tone {
 }
 
 impl Mark {
-    /// The letter on a text map. A creature stays visible under a dot or a
-    /// tint, but not under a frame or a sign with a glyph of its own.
+    /// The letter on a text map. A creature or a danger stays visible under a
+    /// dot or a tint, but not under a frame or a sign with its own glyph.
     pub(super) fn letter(&self, occupied: bool) -> Option<char> {
         self.glyph.or(match self.shape {
             Shape::Frame => Some('X'),

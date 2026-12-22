@@ -645,3 +645,74 @@ fn drawing_code_does_not_read_the_world() {
         assert!(!draw.contains(old), "{old}");
     }
 }
+
+/// The letter of a square on the text map, counted from the survivor.
+fn letter(game: &Session, cols: u16, at: Point) -> char {
+    let frame = sized_frame(game, Language::Ko, cols, 24);
+    let lines: Vec<Vec<char>> = frame.lines().map(|line| line.chars().collect()).collect();
+    let find = |line: &Vec<char>| line.iter().position(|&ch| ch == '@');
+    // The sidebar shows the position with an '@' further up.
+    let (row, col) = lines
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(row, line)| Some((row, find(line)?)))
+        .unwrap();
+    let player = game.mission.world.player();
+    let step = if cols >= 76 { 2 } else { 1 };
+    let row = row + usize::from(at.y) - usize::from(player.y);
+    let col = col + step * usize::from(at.x) - step * usize::from(player.x);
+    lines[row].get(col).copied().unwrap_or(' ')
+}
+
+/// A list marks squares with a dot or a tint while the player chooses one. A
+/// trap, a fire and a live grenade below such a mark must keep their signs on
+/// the text map. Smoke then hides the grenade: its square has to look like
+/// any other marked one, or the missing mark would betray it.
+#[test]
+fn a_danger_stays_visible_under_a_mark() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = |dx, dy| Point {
+        x: x + dx,
+        y: y + dy,
+    };
+    let (trap, fire, grenade, free) = (at(1, 0), at(0, 1), at(3, 0), at(2, 1));
+    game.replay(";/grenade.@ddd.").unwrap();
+    let live = game.mission.world.active_explosives();
+    assert_eq!(live[0].position, grenade);
+    let world = &mut game.mission.world;
+    world.add_field(fire, FieldKind::Fire, 3).unwrap();
+    assert!(world.dangerous_trap(trap));
+    let check = |game: &Session, shape: Shape, squares: &[(Point, char)]| {
+        let marks = scene(game).marks;
+        for &(at, sign) in squares {
+            let top = marks
+                .iter()
+                .rev()
+                .find(|mark| mark.at == at && mark.glyph.is_none());
+            assert_eq!(top.unwrap().shape, shape);
+            for cols in [56, 80] {
+                assert_eq!(
+                    letter(game, cols, at),
+                    sign,
+                    "{at:?}\n{}",
+                    sized_frame(game, Language::Ko, cols, 24)
+                );
+            }
+        }
+    };
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'm').unwrap();
+    game.move_cursor(at(4, 1)).unwrap();
+    check(&game, Shape::Dot { size: 6 }, &[(trap, '_'), (fire, '▲')]);
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'a').unwrap();
+    game.key('.').unwrap();
+    game.move_cursor(at(4, 1)).unwrap();
+    let signs = [(trap, '_'), (fire, '▲'), (grenade, '^'), (free, '▒')];
+    check(&game, Shape::Fill, &signs);
+    smoke(&mut game);
+    assert!(!game.mission.world.can_see(grenade));
+    check(&game, Shape::Fill, &[(grenade, '▒'), (fire, '▲')]);
+}

@@ -1435,6 +1435,14 @@ impl View {
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
+                let charge = pos != player
+                    && !hidden
+                    && game
+                        .world
+                        .active_explosives()
+                        .iter()
+                        .any(|it| it.position == pos);
+                let field = self.field_marker(&game.world, pos, in_sight);
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
                     .and_then(|s| s.marker(pos, monster.is_some()))
@@ -1443,7 +1451,10 @@ impl View {
                         let occupied = monster.is_some()
                             || pos == player
                             || self.visible_npc(game, pos, in_sight).is_some();
-                        let letter = sign.letter(occupied)?;
+                        let danger = charge
+                            || field.is_some()
+                            || (in_sight && game.world.dangerous_trap(pos));
+                        let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))
                     });
                 if let Some((color, symbol)) = marker {
@@ -1457,15 +1468,9 @@ impl View {
                     } else {
                         self.paint(color, symbol)
                     });
-                } else if pos != player
-                    && game
-                        .world
-                        .active_explosives()
-                        .iter()
-                        .any(|it| it.position == pos)
-                {
+                } else if charge {
                     row.push_str(&self.paint(DANGER, '^'));
-                } else if let Some(field) = self.field_marker(&game.world, pos, in_sight) {
+                } else if let Some(field) = field {
                     row.push_str(&field);
                 } else if let Some(hostile) = self.visible_npc(game, pos, in_sight) {
                     row.push_str(&self.paint(
