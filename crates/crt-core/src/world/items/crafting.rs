@@ -2,19 +2,32 @@
 //! construction, recipe previews and actual fabrication.
 mod freshness;
 mod history;
+mod outcome;
+mod speed;
 mod workshop;
 pub(super) use history::History;
+pub(in crate::world) use outcome::Unfinished;
 pub(super) use workshop::Workshop;
 mod planner;
 mod service;
 
 use super::{Item, LiquidStack, World};
 use crate::{
-    crafting::{Consumption, CraftActivity, CraftReport, RecipeCatalog, Requirements},
+    crafting::{Consumption, CraftActivity, CraftReport, Recipe, RecipeCatalog, Requirements},
     fingerprint::Fingerprint,
     Direction, Point,
 };
 use anyhow::{ensure, Context, Result};
+
+/// Where a finished batch goes and what it inherits from its ingredients.
+struct Delivery<'r> {
+    recipe: &'r Recipe,
+    batch: u16,
+    destination: Point,
+    rot: freshness::Rot,
+    fitted: bool,
+    history: Option<Vec<History>>,
+}
 
 impl World<'_> {
     /// Consume ingredients and charges without advancing time or creating
@@ -73,11 +86,15 @@ impl World<'_> {
         id: &str,
         batch: u16,
     ) -> Result<CraftReport> {
+        if self.in_wave(2) {
+            return self.clone().preview_work(recipes, id, batch);
+        }
         self.clone().fabricate(recipes, id, batch, None)
     }
 
-    /// Failed validation is free. Interruptible jobs spend their inputs only
-    /// on completion. Older campaigns pay before the final work interval.
+    /// Failed validation is free. From wave 2 a job takes its inputs when it
+    /// starts. Before that, interruptible jobs spend them on completion and
+    /// still older campaigns before the final work interval.
     pub fn craft(&mut self, recipes: &RecipeCatalog, id: &str, batch: u16) -> Result<CraftReport> {
         self.craft_for(recipes, id, batch, u32::MAX)
     }
@@ -101,10 +118,16 @@ impl World<'_> {
     }
 
     pub fn craft_remaining(&self, job: &CraftActivity) -> u32 {
-        job.remaining_at(self.craft_rate())
+        self.craft_time_left(job)
+            .unwrap_or_else(|| job.remaining_at(self.craft_rate()))
     }
 
     pub(super) fn valid_craft_work(&self, job: &CraftActivity) -> bool {
+        if self.in_wave(2) {
+            let done = (i64::from(job.worked) * 100).checked_add(job.adjustment);
+            return job.worked > 0
+                && done.is_some_and(|n| (0..=i64::from(job.total) * 100).contains(&n));
+        }
         if job.worked == 0 || job.remaining() == 0 {
             return false;
         }
@@ -156,9 +179,14 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Discard partial progress. No inputs were spent before the final step.
+    /// Discard partial progress. Before wave 2 no inputs were spent yet.
+    /// From wave 2 the solid ingredients come back out of the work.
     pub fn cancel_craft(&mut self) -> Option<CraftActivity> {
-        self.items.craft.take()
+        let job = self.items.craft.take()?;
+        if let Some(held) = self.items.unfinished.take() {
+            self.release_parts(&job, held);
+        }
+        Some(job)
     }
 
     /// Work for at most budget moves. On a partial step, leave the original
@@ -172,7 +200,11 @@ impl World<'_> {
     ) -> Result<CraftReport> {
         ensure!(budget > 0, "empty crafting interval");
         let mut next = self.clone();
-        let result = next.fabricate(recipes, id, batch, Some(budget))?;
+        let result = if self.in_wave(2) {
+            next.work_for(recipes, id, batch, budget)?
+        } else {
+            next.fabricate(recipes, id, batch, Some(budget))?
+        };
         *self = next;
         Ok(result)
     }
@@ -187,37 +219,7 @@ impl World<'_> {
         let recipe = recipes
             .get(id)
             .with_context(|| format!("unknown recipe {id}"))?;
-        let total = recipe.output(self.map.catalog(), batch)?;
-        let duration = recipe.batch_time(batch)?;
-        let mut hash = Fingerprint::new();
-        hash.record(recipe)?;
-        let rules = hash.finish();
-        let mut job = if let Some(job) = self.current_craft() {
-            ensure!(
-                job.recipe == id
-                    && job.batch == batch
-                    && job.total == duration
-                    && job.rules == rules,
-                "crafting job changed"
-            );
-            ensure!(
-                job.origin == self.player && job.zone == self.active_zone(),
-                "return to the crafting site"
-            );
-            job.clone()
-        } else {
-            CraftActivity {
-                recipe: id.to_owned(),
-                batch,
-                worked: 0,
-                adjustment: 0,
-                total: duration,
-                origin: self.player,
-                zone: self.active_zone().to_owned(),
-                started: self.elapsed_moves,
-                rules,
-            }
-        };
+        let mut job = self.open_job(recipe, batch)?;
         let rate = self.craft_rate();
         let moves = job.remaining_at(rate);
         let interruptible = self.mobility_enabled();
@@ -254,16 +256,10 @@ impl World<'_> {
                 byproducts: Vec::new(),
                 consumption: Consumption::default(),
                 completed: false,
+                outcome: None,
             });
         }
-        let destination = std::iter::once(self.player)
-            .chain(
-                Direction::ALL
-                    .into_iter()
-                    .filter_map(|d| self.player.neighbor(d)),
-            )
-            .find(|&p| self.can_drop_at(p))
-            .context("no place for products")?;
+        let destination = self.product_square()?;
         let consumption = self.check_requirements(recipes, &recipe.requirements, batch)?;
         let history = self.component_history(recipes, recipe, batch, &consumption)?;
         let rot = self.oldest_ingredient(&consumption);
@@ -276,6 +272,7 @@ impl World<'_> {
             byproducts: vec![],
             consumption,
             completed: false,
+            outcome: None,
         };
         if budget.is_some() {
             self.items.craft = None;
@@ -286,6 +283,75 @@ impl World<'_> {
                 return Ok(report);
             }
         }
+        let goods = Delivery {
+            recipe,
+            batch,
+            destination,
+            rot,
+            fitted,
+            history,
+        };
+        self.deliver(goods, &mut report)?;
+        Ok(report)
+    }
+
+    /// The job at hand, or a new one at this place. It must still be the same
+    /// recipe, batch and square.
+    fn open_job(&self, recipe: &Recipe, batch: u16) -> Result<CraftActivity> {
+        recipe.output(self.map.catalog(), batch)?;
+        let total = recipe.batch_time(batch)?;
+        let mut hash = Fingerprint::new();
+        hash.record(recipe)?;
+        let rules = hash.finish();
+        let Some(job) = self.current_craft() else {
+            return Ok(CraftActivity {
+                recipe: recipe.id.clone(),
+                batch,
+                worked: 0,
+                adjustment: 0,
+                total,
+                origin: self.player,
+                zone: self.active_zone().to_owned(),
+                started: self.elapsed_moves,
+                rules,
+            });
+        };
+        ensure!(
+            job.recipe == recipe.id
+                && job.batch == batch
+                && job.total == total
+                && job.rules == rules,
+            "crafting job changed"
+        );
+        ensure!(
+            job.origin == self.player && job.zone == self.active_zone(),
+            "return to the crafting site"
+        );
+        Ok(job.clone())
+    }
+
+    fn product_square(&self) -> Result<Point> {
+        std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&p| self.can_drop_at(p))
+            .context("no place for products")
+    }
+
+    /// Create the products and byproducts of a finished batch.
+    fn deliver(&mut self, goods: Delivery<'_>, report: &mut CraftReport) -> Result<()> {
+        let Delivery {
+            recipe,
+            batch,
+            destination,
+            rot,
+            fitted,
+            history,
+        } = goods;
+        let total = recipe.output(self.map.catalog(), batch)?;
         let container = if recipe.contained {
             Some(
                 recipe
@@ -350,7 +416,7 @@ impl World<'_> {
             self.fit_products(&report.byproducts);
         }
         report.completed = true;
-        Ok(report)
+        Ok(())
     }
 
     pub(in crate::world) fn make_product(

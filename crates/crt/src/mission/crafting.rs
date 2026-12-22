@@ -2,7 +2,7 @@
 use super::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    crafting::{CraftReport, ItemWork, RecipeCatalog, WorkReport},
+    crafting::{CraftOutcome, CraftReport, CraftStop, ItemWork, Recipe, RecipeCatalog, WorkReport},
     Direction, Point, World, MOVES_PER_TURN,
 };
 use std::collections::BTreeSet;
@@ -59,6 +59,25 @@ pub(super) fn stock_workshop(world: &mut World, shelter: Point) -> Result<()> {
     world.set_initial_charge(kit, 50)?;
     world.place_single_by_id(shelf, "pillow")?;
     Ok(())
+}
+
+/// A stored outcome can only name losses of this recipe, and it says why the
+/// work stopped only if it did stop.
+fn valid_outcome(report: &CraftReport, outcome: &CraftOutcome, recipe: &Recipe) -> bool {
+    let destroyed = matches!(outcome.stop, Some(CraftStop::Materials | CraftStop::Ruined));
+    *outcome != CraftOutcome::default()
+        && outcome.setback <= 600 * 10_000
+        && (outcome.stop.is_none() || !report.completed)
+        && destroyed != outcome.lost.is_empty()
+        && outcome.lost.iter().all(|(id, &count)| {
+            count > 0
+                && recipe
+                    .requirements
+                    .components
+                    .iter()
+                    .flatten()
+                    .any(|c| c.id == *id)
+        })
 }
 
 impl<'a> Mission<'a> {
@@ -355,7 +374,8 @@ impl<'a> Mission<'a> {
             .craft_for(recipes, id, batch, 600 * MOVES_PER_TURN)?;
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
-        } else if report.completed {
+        } else if report.completed && !self.world.in_wave(2) {
+            // From wave 2 the core gives practice while the work goes on.
             if let Some(skill) = &recipe.skill_used {
                 let points = recipe.batch_time(batch)?.div_ceil(600).clamp(1, 300);
                 self.world
@@ -381,12 +401,22 @@ impl<'a> Mission<'a> {
             ensure!(self.knows_recipe(&job.recipe), "unknown saved craft");
         }
         if let Some(r) = &report {
+            let ruined = r.outcome.as_ref().is_some_and(|o| {
+                o.stop == Some(CraftStop::Ruined) && self.world.current_craft().is_none()
+            });
             ensure!(
                 self.knows_recipe(&r.recipe)
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.moves <= 600 * MOVES_PER_TURN
+                    && r.outcome.as_ref().map_or(true, |outcome| {
+                        self.world.in_wave(2)
+                            && recipes
+                                .get(&r.recipe)
+                                .is_some_and(|recipe| valid_outcome(r, outcome, recipe))
+                    })
                     && (r.completed
                         || self.world.hp() == 0
+                        || ruined
                         || self
                             .world
                             .current_craft()

@@ -1,6 +1,6 @@
 //! BN cooking transfers the greatest fraction of shelf life already spent.
 //! A two-hour-old berry can be less fresh than a day-old smoked cut of meat.
-use super::World;
+use super::{history::Part, World};
 use crate::{
     crafting::{Consumption, Usage},
     Catalog,
@@ -13,6 +13,20 @@ pub(super) struct Rot {
 }
 
 impl Rot {
+    fn oldest(rots: impl Iterator<Item = Self>) -> Self {
+        let fresh = Self {
+            seconds: 0,
+            shelf: 1,
+        };
+        rots.fold(fresh, |oldest, next| {
+            if next.older_than(oldest) {
+                next
+            } else {
+                oldest
+            }
+        })
+    }
+
     fn older_than(self, other: Self) -> bool {
         u128::from(self.seconds) * u128::from(other.shelf)
             > u128::from(other.seconds) * u128::from(self.shelf)
@@ -42,22 +56,22 @@ impl World<'_> {
     }
 
     pub(super) fn oldest_ingredient(&self, usage: &Consumption) -> Rot {
-        usage
-            .components
-            .iter()
-            .filter_map(|used| self.ingredient_rot(used))
-            .fold(
-                Rot {
-                    seconds: 0,
-                    shelf: 1,
-                },
-                |oldest, next| {
-                    if next.older_than(oldest) {
-                        next
-                    } else {
-                        oldest
-                    }
-                },
-            )
+        Rot::oldest(
+            usage
+                .components
+                .iter()
+                .filter_map(|used| self.ingredient_rot(used)),
+        )
+    }
+
+    /// The same for parts that a started job already holds.
+    pub(super) fn oldest_part<'p>(&self, parts: impl Iterator<Item = &'p Part>) -> Rot {
+        let data = self.map().catalog();
+        Rot::oldest(parts.filter_map(|part| {
+            Some(Rot {
+                seconds: part.age_seconds?,
+                shelf: data.food_stats(data.item_kind(&part.kind)?)?.spoils_seconds,
+            })
+        }))
     }
 }

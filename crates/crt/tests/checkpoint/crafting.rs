@@ -1,7 +1,8 @@
 //! A new process must find the same table, physical components and knowledge.
 use super::*;
 
-/// Restore the menu in the middle of typing a batch. Move away during
+/// Restore the menu in the middle of typing a batch. The lamp gives enough
+/// light. The sticks go into the work at its start. Move away during the
 /// work, fail to resume and return to finish only the unpaid time.
 #[test]
 fn batch_menu_and_work_site_survive_a_file_rewrite() {
@@ -9,7 +10,7 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
     let menu = crt.replay(&[
         "--campaign",
         "--replay",
-        "+/pointy_stick.*1",
+        "^+/pointy_stick.*1",
         "--save",
         SAVE,
     ]);
@@ -17,14 +18,16 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
     assert_eq!(menu["crafting"]["entry"], "batch");
     assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
     let partial = crt.replay(&["--load", SAVE, "--replay", "3.", "--save", SAVE]);
-    assert_eq!(partial["elapsed_moves"], 60_000);
+    // The lamp took one turn.
+    assert_eq!(partial["elapsed_moves"], 60_100);
     assert_eq!(partial["current_craft"]["total"], 62_400);
-    assert_eq!(
-        partial["craft_report"]["consumption"]["components"],
-        json!([])
-    );
-    for id in 19..=31 {
-        assert_eq!(instance(&partial, id)["id"], "stick");
+    let used = partial["craft_report"]["consumption"]["components"]
+        .as_array()
+        .unwrap();
+    let used: Vec<_> = used.iter().map(|part| part["id"].as_u64()).collect();
+    assert_eq!(used, (19..=31).map(Some).collect::<Vec<_>>());
+    for it in partial["item_instances"].as_array().unwrap() {
+        assert!(!(19..=31).contains(&it["instance"].as_u64().unwrap()));
     }
     let before = fs::read(crt.dir.join(SAVE)).unwrap();
     crt.reject(&["--load", SAVE, "--replay", "d+>", "--save", SAVE]);
@@ -32,7 +35,11 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
     let moved = crt.replay(&["--load", SAVE, "--replay", "d+", "--save", SAVE]);
     assert_eq!(moved["current_craft"], partial["current_craft"]);
     let finished = crt.replay(&["--load", SAVE, "--replay", "+a+>", "--save", SAVE]);
-    assert_eq!(finished["craft_report"]["moves"], 2400);
+    // Thirteen sticks weigh 22.1 kg and fill 16.25 l. Hands can hold 5 kg
+    // and 10 l at full speed, and a quarter of it remains at 1000 kg or 1000 l.
+    let load = (1. - 0.75 * 17.1 / 995.) * (1. - 0.75 * 6.25 / 990.);
+    let left = finished["craft_report"]["moves"].as_f64().unwrap();
+    assert!((left - (62_400. / load - 60_000.)).abs() < 10., "{left}");
     assert_eq!(finished["training"]["skills"]["fabrication"], 1);
     assert!(finished["current_craft"].is_null());
     let items = finished["craft_report"]["produced"].as_array().unwrap();
@@ -45,20 +52,22 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
     assert_eq!(finished, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         finished,
-        crt.replay(&["--campaign", "--replay", "+/pointy_stick.*13.da+>"])
+        crt.replay(&["--campaign", "--replay", "^+/pointy_stick.*13.da+>"])
     );
 }
 
-/// A cancelled job must leave no reserved ingredients behind. Continue
-/// in the same slot to exercise the history check before overwriting it.
+/// A cancelled job must return its sticks. The heater pays for the meal and
+/// the meat stops to rot when the work starts, not when it ends. Continue in
+/// the same slot to exercise the history check before overwriting it.
 #[test]
 fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
     let crt = Sandbox::new("");
-    let keys = "+/pointy_stick.*13.+x+/water_clean.*2.";
+    let keys = "^+/pointy_stick.*13.+x+/water_clean.*2.";
     let water = crt.replay(&["--campaign", "--replay", keys, "--save", SAVE]);
     assert!(water["current_craft"].is_null());
-    assert_eq!(water["elapsed_moves"], 107_110);
-    assert_eq!(instance(&water, 19)["id"], "stick");
+    assert_eq!(water["elapsed_moves"], 107_210);
+    let sticks = water["item_instances"].as_array().unwrap().iter();
+    assert_eq!(sticks.filter(|it| it["id"] == "stick").count(), 13);
     assert_eq!(instance(&water, 57)["battery"]["charges"], 94);
     assert_eq!(instance(&water, 58)["contents"]["charges"], 2);
     assert_eq!(instance(&water, 58)["contents"]["id"], "water_clean");
@@ -72,13 +81,17 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
         SAVE,
     ]);
     assert_eq!(pending["current_craft"]["worked"], 60_000);
-    assert_eq!(instance(&pending, 57)["battery"]["charges"], 94);
+    assert_eq!(instance(&pending, 57)["battery"]["charges"], 87);
     let cooked = crt.replay(&["--load", SAVE, "--replay", "+>", "--save", SAVE]);
     let product = cooked["craft_report"]["produced"][0].as_u64().unwrap();
     assert_eq!(instance(&cooked, product)["id"], "meat_cooked");
-    // At this temperature 620 seconds of raw-meat rot have accrued.
-    // Cooked meat keeps twice as long, so its equivalent age doubles.
-    assert_eq!(instance(&cooked, product)["food"]["age_seconds"], 1_240);
+    // The raw meat aged until the work started. Cooked meat keeps twice as
+    // long, so its equivalent age doubles.
+    let mut raw = water["item_instances"].as_array().unwrap().iter();
+    let raw = raw.find(|it| it["id"] == "meat").unwrap();
+    let age = raw["food"]["age_seconds"].as_u64().unwrap();
+    assert!(age > 0);
+    assert_eq!(instance(&cooked, product)["food"]["age_seconds"], 2 * age);
     assert_eq!(instance(&cooked, 57)["battery"]["charges"], 87);
     assert_eq!(cooked, crt.replay(&["--load", SAVE, "--replay", ""]));
     let full = crt.replay(&[

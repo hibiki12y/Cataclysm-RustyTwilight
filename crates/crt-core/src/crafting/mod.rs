@@ -264,10 +264,119 @@ pub struct CraftReport {
     pub byproducts: Vec<u64>,
     pub consumption: Consumption,
     pub completed: bool,
+    /// Losses and the reason for a stop. Games before wave 2 have neither.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub outcome: Option<CraftOutcome>,
 }
 
-/// Work done at a particular square. Ingredients remain physical and are
-/// rechecked at the work site on each continuation, then consumed once.
+/// What went wrong in one work interval.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftOutcome {
+    /// Destroyed ingredients by item id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lost: BTreeMap<String, u32>,
+    /// Progress lost to mistakes, in hundredths of a percent of the job.
+    #[serde(default, skip_serializing_if = "no_setback")]
+    pub setback: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<CraftStop>,
+}
+
+fn no_setback(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Why the work ended before the product was finished.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CraftStop {
+    Dark,
+    Morale,
+    Bench,
+    /// A mistake destroyed ingredients that the job still needs.
+    Materials,
+    /// The product is ready but has nowhere to go.
+    Storage,
+    /// Nothing is left of the job.
+    Ruined,
+}
+
+impl CraftStop {
+    /// The error of a request that would stop before it begins.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Dark => "too dark to craft",
+            Self::Morale => "morale is too low to craft",
+            Self::Bench => "the work is too large for this place",
+            Self::Materials => "ingredients were destroyed",
+            Self::Storage => "no place for products",
+            Self::Ruined => "nothing is left of the work",
+        }
+    }
+}
+
+/// Where the work lies, as chosen by find_best_bench.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkPlace {
+    Hands,
+    Ground,
+    Bench,
+}
+
+/// The multipliers of crafting speed. One is normal speed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CraftSpeed {
+    pub light: f32,
+    pub place: WorkPlace,
+    pub bench: f32,
+    pub morale: f32,
+    /// Mutations and RPG classes.
+    pub traits: f32,
+    /// The walking speed of the survivor: load, pain, hunger and so on.
+    pub body: f32,
+}
+
+impl CraftSpeed {
+    /// Progress in ten-thousandths of a normal move for each move.
+    pub fn rate(&self) -> u32 {
+        let rate = self.ability() * self.body * 10_000.;
+        (rate.round() as u32).clamp(1, 100_000_000)
+    }
+
+    /// The part that BN compares with the limits below.
+    fn ability(&self) -> f32 {
+        self.light * self.bench * self.morale * self.traits
+    }
+
+    /// crafting_speed_multiplier gives up when one cause is too strong.
+    pub fn stop(&self) -> Option<CraftStop> {
+        let low = |n: f32, floor: f32| n <= floor || (n <= 0.33 && self.ability() <= 0.2);
+        if self.light <= 0. {
+            Some(CraftStop::Dark)
+        } else if low(self.bench, 0.1) {
+            Some(CraftStop::Bench)
+        } else if low(self.morale, 0.2) {
+            Some(CraftStop::Morale)
+        } else {
+            None
+        }
+    }
+
+    /// Moves that `base` moves of normal work take at this speed.
+    pub fn time(&self, base: u32) -> u32 {
+        (u64::from(base) * 10_000)
+            .div_ceil(u64::from(self.rate()))
+            .min(u64::from(u32::MAX)) as u32
+    }
+}
+
+/// Work done at a particular square. Up to wave 1 the ingredients remain
+/// physical and are consumed once at the end. From wave 2 the job holds them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CraftActivity {

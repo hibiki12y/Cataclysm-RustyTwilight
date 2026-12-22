@@ -21,7 +21,10 @@ fn patient(effects: &[&str]) -> Value {
 }
 
 fn start(raw: Value, seed: u64) -> World<'static> {
-    let imported = BnSave::parse(&encoded(raw), data()).unwrap();
+    open(BnSave::parse(&encoded(raw), data()).unwrap(), seed)
+}
+
+fn open(imported: BnSave, seed: u64) -> World<'static> {
     assert!(imported.includes_parasites());
     let mut w = fresh();
     w.seed_combat(seed);
@@ -150,24 +153,32 @@ fn parasites_respect_immune_traits_and_digestive_implants() {
 }
 
 /// BN's tenth-minute boundary comes from the imported turn. A single cough
-/// interrupts an actual recipe before any component has been spent.
+/// interrupts an actual recipe. Before 0.209.0 no component has been spent by
+/// then. Now the paused work holds the apple and gives it back.
 #[test]
 fn parasites_cough_pauses_work_and_suppression_expires_after_the_turn() {
     let mut raw = patient(&["bloodworms"]);
     raw["turn"] = json!(90599);
-    let mut w = start(raw, 89);
-    w.enable_mobility(0).unwrap();
-    let apple = pack(&w, "apple");
+    let import = BnSave::parse(&encoded(raw), data()).unwrap();
     let recipes = RecipeCatalog::from_json(
         r#"{"type":"recipe","result":"rag","time":"1m","components":[[["apple",1]]]}"#,
     )
     .unwrap();
-    let result = w.craft(&recipes, "rag", 1).unwrap();
-    assert!(!result.completed);
-    assert_eq!(w.current_craft().unwrap().worked, 100);
-    assert!(w.instance(apple).is_some());
-    assert_eq!(state(&w).last_cough_turn, 1);
-    assert_eq!(w.needs().unwrap().thirst, 31);
+    for release in ["0.208.0", "0.209.0"] {
+        let mut import = serde_json::to_value(&import).unwrap();
+        older::rewind(&mut import, release);
+        let mut w = open(serde_json::from_value(import).unwrap(), 89);
+        w.enable_mobility(0).unwrap();
+        let apple = pack(&w, "apple");
+        let result = w.craft(&recipes, "rag", 1).unwrap();
+        assert!(!result.completed);
+        assert_eq!(w.current_craft().unwrap().worked, 100);
+        assert_eq!(w.instance(apple).is_some(), release == "0.208.0");
+        assert_eq!(state(&w).last_cough_turn, 1);
+        assert_eq!(w.needs().unwrap().thirst, 31);
+        w.cancel_craft().unwrap();
+        pack(&w, "apple");
+    }
     let mut suppressed = start(patient(&["bloodworms", "cough_suppress"]), 89);
     suppressed.advance_time(100).unwrap();
     assert_eq!(state(&suppressed).last_cough_turn, 0);

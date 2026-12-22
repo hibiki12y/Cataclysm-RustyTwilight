@@ -7,11 +7,41 @@ fn shelter() -> Session<'static> {
     campaign(None)
 }
 
+/// A campaign of 0.208.0, where work keeps its ingredients on the floor and
+/// always runs at full speed.
+fn earlier() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.208.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
+fn encode(game: &Session) -> Vec<u8> {
+    crate::checkpoint::encode(&populated_catalog().0, game).unwrap()
+}
+
+fn reload(game: &Session) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    crate::checkpoint::decode_with_maps(&encode(game), data, maps).unwrap()
+}
+
+fn sticks(game: &Session) -> usize {
+    let world = &game.mission.world;
+    let own = world.instances();
+    own.filter(|it| world.item_id(it.kind) == "stick").count()
+}
+
 /// Filter to a basic carving recipe. The quantities, duration and product
-/// ids from a two-stick batch must agree before, after and on replay.
+/// ids from a two-stick batch must agree before, after and on replay. The rules
+/// before wave 2 give this and the next two tests their exact times.
 #[test]
 fn batch_selection_and_canonical_replay_use_the_same_recipe() {
-    let mut game = shelter();
+    let mut game = earlier();
     let initial = game.mission.clone();
     game.replay("+/pointy_stick.]").unwrap();
     screens(&game, |lang, screen| {
@@ -51,7 +81,7 @@ fn batch_selection_and_canonical_replay_use_the_same_recipe() {
 /// progress stays at the original site, then finish only the remaining time.
 #[test]
 fn pending_craft_can_only_finish_at_the_original_site() {
-    let mut game = shelter();
+    let mut game = earlier();
     let initial = game.mission.clone();
     game.replay("+/pointy_stick.*13.").unwrap();
     let current = game.mission.world.current_craft().unwrap();
@@ -96,7 +126,7 @@ fn pending_craft_can_only_finish_at_the_original_site() {
 /// Full original time and available inputs distinguish cancellation from pause.
 #[test]
 fn abandoning_work_releases_the_ingredients_and_is_replayable() {
-    let mut game = shelter();
+    let mut game = earlier();
     let initial = game.mission.clone();
     game.replay("+/pointy_stick.*13.+x").unwrap();
     assert!(game.mission.world.current_craft().is_none());
@@ -107,11 +137,239 @@ fn abandoning_work_releases_the_ingredients_and_is_replayable() {
     game.replay("+/pointy_stick.*13").unwrap();
     screens(&game, |lang, screen| {
         assert!(screen.contains("624.00s"), "{screen}");
+        assert!(!screen.contains(lang.text("속도", "Speed")), "{screen}");
         assert!(
             screen.contains(lang.text("제작 가능", "Ready to craft")),
             "{screen}"
         );
     });
+}
+
+/// The shelter is dark, so the menu names light as the cause of the slow
+/// work. The lamp brings back full speed. The time on the screen is the time
+/// that the work takes, and light and lamp survive a save.
+#[test]
+fn the_menu_names_the_speed_and_what_changes_it() {
+    let mut dark = shelter();
+    dark.replay("+/pointy_stick.]").unwrap();
+    shows(
+        &dark,
+        &[
+            ("속도 80%   조명 80%", "Speed 80%   Light 80%"),
+            ("×2   120.00s", "×2   120.00s"),
+            ("제작 가능", "Ready to craft"),
+            ("(1/4)  ×2   stick", "(1/4)  ×2   stick"),
+        ],
+    );
+    let mut lit = shelter();
+    lit.replay("^+/pointy_stick.]").unwrap();
+    screens(&lit, |lang, screen| {
+        let line = lang.text("속도 100%", "Speed 100%");
+        assert!(screen.contains(line), "{screen}");
+        assert!(!screen.contains(lang.text("조명", "Light ")), "{screen}");
+        assert!(screen.contains("×2   96.00s"), "{screen}");
+    });
+    for (mut game, moves) in [(dark, 12_000), (lit, 9_600)] {
+        let mut copy = reload(&game);
+        for session in [&mut game, &mut copy] {
+            let start = session.mission.world.elapsed_moves();
+            session.key('.').unwrap();
+            assert_eq!(session.mission.world.elapsed_moves() - start, moves);
+            assert_eq!(session.mission.craft_report().unwrap().produced.len(), 2);
+        }
+        assert_eq!(encode(&game), encode(&copy));
+    }
+}
+
+/// A novice cannot mix a heat pack in a dark room, and very bad morale
+/// refuses any work. The menu says why, shows no time, and nothing is spent.
+/// The lamp lets the novice go on to the next reason.
+#[test]
+fn the_menu_refuses_work_without_light_or_courage() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{
+        "name":"Novice","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "learned_recipes":["heatpack"]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    game.replay("+/heatpack.").unwrap();
+    let before = encode(&game);
+    assert!(game.key('.').is_err());
+    assert_eq!(encode(&game), before);
+    screens(&game, |lang, screen| {
+        for label in [
+            "×1   ?s",
+            lang.text("속도 0%   조명 0%", "Speed 0%   Light 0%"),
+            lang.text(
+                "너무 어두워서 제작할 수 없습니다.",
+                "Too dark to craft this.",
+            ),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.replay("+^+/heatpack.").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("속도 100%", "Speed 100%"),
+            lang.text("재료·도구·전력이 부족", "Missing materials"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+
+    let mut game = shelter();
+    game.mission.world.adjust_morale(-250);
+    game.replay("+/pointy_stick.").unwrap();
+    let before = encode(&game);
+    assert!(game.key('.').is_err());
+    assert_eq!(encode(&game), before);
+    shows(
+        &game,
+        &[
+            ("속도 0%", "Speed 0%"),
+            ("사기", "Morale"),
+            (
+                "사기가 너무 낮아 제작할 수 없습니다.",
+                "Your morale is too low to craft this.",
+            ),
+        ],
+    );
+}
+
+/// Thirteen sticks leave the floor when the work starts. The pause shows the
+/// progress, a save in the middle changes nothing, and the abandoned copy
+/// gets its sticks back.
+#[test]
+fn unfinished_work_keeps_its_ingredients_across_a_save() {
+    let mut game = shelter();
+    let initial = game.mission.clone();
+    let all = sticks(&game);
+    game.replay("^+/pointy_stick.*13.").unwrap();
+    assert_eq!(sticks(&game), all - 13);
+    let job = game.mission.world.current_craft().unwrap();
+    let share = 100 - job.remaining() * 100 / job.total;
+    assert!((90..100).contains(&share), "{job:?}");
+    shows(&game, &[("+> 계속", "+> resume")]);
+    game.key('+').unwrap();
+    screens(&game, |lang, screen| {
+        let done = format!("{} {share}%", lang.text("진행", "Done"));
+        assert!(screen.contains(&done), "{screen}");
+        for (ko, en) in [("남은 작업", "Remaining"), ("X 작업 포기", "X abandon")] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    let mut copy = reload(&game);
+    assert_eq!(frame(&copy, Language::Ko), frame(&game, Language::Ko));
+    for session in [&mut game, &mut copy] {
+        session.key('>').unwrap();
+        assert_eq!(session.mission.craft_report().unwrap().produced.len(), 13);
+        assert_eq!(sticks(session), all - 13);
+    }
+    assert_eq!(encode(&game), encode(&copy));
+    let mut replay = Session::new(initial.clone());
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.craft_report(), game.mission.craft_report());
+
+    let mut game = Session::new(initial);
+    game.replay("+/pointy_stick.*13.+x").unwrap();
+    assert!(game.mission.world.current_craft().is_none());
+    assert_eq!(sticks(&game), all);
+    let copy = reload(&game);
+    assert_eq!(encode(&game), encode(&copy));
+}
+
+/// Liver and onions is a hard dish from a book. Without cooking skill the
+/// first turn destroys an ingredient. The report and the menu name it, the
+/// request refuses without a replacement, and a save keeps all of this. An
+/// edited report is refused.
+#[test]
+fn a_mistake_shows_the_lost_ingredient_and_takes_a_new_one() {
+    let mut game = shelter();
+    game.replay("^,56b").unwrap();
+    let world = &mut game.mission.world;
+    let shelf = world.instance(19).unwrap().position.unwrap();
+    // One piece of liver has four charges.
+    for (id, count) in [("liver", 2), ("onion", 1)] {
+        world.place_item_by_id(shelf, id, count).unwrap();
+    }
+    let charges = |world: &crt_core::World<'_>, id: &str| -> u32 {
+        let all = world.instances().filter(|it| world.item_id(it.kind) == id);
+        all.map(|it| u32::from(world.pack_charges(it.id).unwrap()))
+            .sum()
+    };
+    assert_eq!(charges(world, "liver"), 8);
+    game.replay("+/liver_onion..").unwrap();
+    let report = game.mission.craft_report().unwrap().clone();
+    let outcome = report.outcome.clone().unwrap();
+    assert!(!report.completed && outcome.setback > 0, "{report:?}");
+    let (id, count) = outcome.lost.first_key_value().unwrap();
+    let part = format!("{id} ×{count}");
+    screens(&game, |lang, screen| {
+        let line = format!("{} {part}", lang.text("재료 손실", "Destroyed"));
+        assert!(screen.contains(&line), "{screen}");
+        assert!(
+            screen.contains(lang.text("+> 계속", "+> resume")),
+            "{screen}"
+        );
+    });
+    game.replay("+").unwrap();
+    screens(&game, |lang, screen| {
+        let line = format!(
+            "{} {part}",
+            lang.text("재료나 도구 부족", "Missing parts or tools")
+        );
+        assert!(screen.contains(&line), "{screen}");
+    });
+    let before = encode(&game);
+    assert!(game.key('>').is_err());
+    assert_eq!(encode(&game), before);
+
+    let mut copy = reload(&game);
+    assert_eq!(copy.mission.craft_report(), Some(&report));
+    for session in [&mut game, &mut copy] {
+        let world = &mut session.mission.world;
+        assert_eq!(charges(world, id), 0);
+        world.place_item_by_id(shelf, id, 2).unwrap();
+        screens(session, |lang, screen| {
+            let line = format!("{} {part}", lang.text("보충할 재료", "Will add"));
+            assert!(screen.contains(&line), "{screen}");
+        });
+        session.key('>').unwrap();
+    }
+    assert_eq!(encode(&game), encode(&copy));
+
+    let (data, maps) = populated_catalog();
+    for (path, value) in [
+        ("/lost", serde_json::json!({"rock": 1})),
+        ("/lost", serde_json::json!({})),
+        ("/setback", serde_json::json!(6_000_001)),
+        ("/stop", serde_json::json!(null)),
+    ] {
+        let mut file: serde_json::Value = serde_json::from_slice(&before).unwrap();
+        let report = &mut file["game"]["state"]["craft_report"]["outcome"];
+        *report.pointer_mut(path).unwrap() = value;
+        let bytes = crate::checkpoint::signed(file).unwrap();
+        assert!(crate::checkpoint::decode_with_maps(&bytes, data, maps).is_err());
+    }
+}
+
+/// Water that boils cannot go back into its bottle. The menu says so before
+/// the survivor abandons the work.
+#[test]
+fn the_menu_warns_before_the_water_is_lost() {
+    let mut game = shelter();
+    game.mission.world.adjust_morale(-20);
+    game.replay("+/water_clean.*2.+").unwrap();
+    assert!(game.mission.world.craft_spills());
+    shows(
+        &game,
+        &[("X 포기 (액체는 버림)", "X abandon (spills liquid)")],
+    );
+    game.key('x').unwrap();
+    assert!(!game.mission.world.craft_spills());
+    assert!(game.mission.world.contents(58).is_none());
 }
 
 /// A blocked request spends no time. Long lists of alternative heat

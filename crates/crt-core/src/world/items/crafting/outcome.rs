@@ -1,0 +1,664 @@
+//! Work from wave 2 on. The job takes its ingredients at the start, moves at
+//! the speed of the place, and fails at points that BN rolls ahead of time.
+use super::{history::Part, Delivery, World};
+use crate::{
+    crafting::{
+        Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop, Recipe,
+        RecipeCatalog, Requirements,
+    },
+    random::Random,
+    Direction, Point, MOVES_PER_TURN,
+};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// Progress counts ten-thousandths of a normal move, so a speed in
+/// hundredths of a percent never has to be rounded.
+const MOVE: u64 = 10_000;
+/// Skill grows after every twentieth of the job.
+const STEPS: u64 = 20;
+/// Keeps these rolls apart from the other streams with the same seed.
+const STREAM: u64 = 0x6372_6166_745f_7732;
+
+/// BN skills with the tag `combat_skill`. They never grow from crafting as
+/// the second skill of a recipe.
+const COMBAT: &[&str] = &[
+    "archery", "gun", "launcher", "pistol", "rifle", "shotgun", "smg", "throw", "melee", "bashing",
+    "cutting", "dodge", "stabbing", "unarmed",
+];
+
+/// The ingredients inside a started job and what fate has in store for it.
+/// The progress itself is in [`CraftActivity`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Unfinished {
+    groups: Vec<Group>,
+    /// Progress below a hundredth of a move.
+    #[serde(default, skip_serializing_if = "none")]
+    carry: u8,
+    /// Twentieths of the job that already gave practice.
+    #[serde(default, skip_serializing_if = "none")]
+    steps: u8,
+    /// The progress at which the next mistake happens, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<u64>,
+    rolls: Random,
+}
+
+/// One component group of the recipe: the chosen alternative and what is
+/// left of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    choice: usize,
+    parts: Vec<Part>,
+}
+
+fn none(n: &u8) -> bool {
+    *n == 0
+}
+
+impl Unfinished {
+    pub(super) fn parts(&self) -> impl DoubleEndedIterator<Item = &Part> {
+        self.groups.iter().flat_map(|g| &g.parts)
+    }
+
+    fn progress(&self, job: &CraftActivity) -> u64 {
+        let done = i64::from(job.worked) * 100 + job.adjustment;
+        done.max(0) as u64 * (MOVE / 100) + u64::from(self.carry)
+    }
+
+    fn set_progress(&mut self, job: &mut CraftActivity, done: u64) {
+        job.adjustment = (done / (MOVE / 100)) as i64 - i64::from(job.worked) * 100;
+        self.carry = (done % (MOVE / 100)) as u8;
+    }
+
+    /// The chosen component of each group and the amount that is missing.
+    fn missing<'r>(&self, recipe: &'r Recipe, batch: u16) -> Vec<(usize, &'r Component, u32)> {
+        let options = &recipe.requirements.components;
+        self.groups
+            .iter()
+            .zip(options)
+            .enumerate()
+            .filter_map(|(i, (group, options))| {
+                let choice = options.get(group.choice)?;
+                let needed = choice.count.unsigned_abs() * u32::from(batch);
+                let held: u32 = group.parts.iter().map(|p| p.count).sum();
+                let lack = needed.saturating_sub(held);
+                (lack > 0).then_some((i, choice, lack))
+            })
+            .collect()
+    }
+
+    /// destroy_random_component. Counted charges are one component, every
+    /// other object counts on its own.
+    fn destroy_one(&mut self, world: &World<'_>) -> Option<(String, u32)> {
+        let units: Vec<(usize, Option<usize>)> = self
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(i, group)| {
+                let n = group.parts.len();
+                let stack = group.parts.first().is_some_and(|p| world.is_stack(&p.kind));
+                let whole = (stack && n > 0).then_some((i, None));
+                let single = (0..if stack { 0 } else { n }).map(move |j| (i, Some(j)));
+                whole.into_iter().chain(single)
+            })
+            .collect();
+        if units.is_empty() {
+            return None;
+        }
+        let (i, j) = units[self.rolls.below(units.len() as u64) as usize];
+        let parts = &mut self.groups[i].parts;
+        let gone = match j {
+            Some(j) => vec![parts.remove(j)],
+            None => std::mem::take(parts),
+        };
+        let count = gone.iter().map(|p| p.count).sum();
+        Some((gone.into_iter().next()?.kind, count))
+    }
+
+    fn component_count(&self, world: &World<'_>) -> usize {
+        self.groups
+            .iter()
+            .filter_map(|g| Some((g.parts.first()?, g.parts.len())))
+            .map(|(first, n)| if world.is_stack(&first.kind) { 1 } else { n })
+            .sum()
+    }
+
+    /// Whole numbers stay, the rest is the chance of one more.
+    fn round(&mut self, value: f64) -> u32 {
+        let whole = value.floor();
+        whole as u32 + u32::from(self.rolls.uniform() < value - whole)
+    }
+
+    fn dice(&mut self, count: i32, sides: u64) -> u64 {
+        (0..count).map(|_| 1 + self.rolls.below(sides)).sum()
+    }
+}
+
+/// Everything that one request starts or continues.
+struct Work<'r> {
+    recipe: &'r Recipe,
+    batch: u16,
+    job: CraftActivity,
+    held: Unfinished,
+    /// Ingredients and charges that this request spent.
+    spent: Consumption,
+}
+
+impl World<'_> {
+    /// The ingredients that a paused job needs before it can go on.
+    pub fn craft_missing(&self, recipes: &RecipeCatalog) -> Vec<(String, u32)> {
+        let Some((job, held)) = self.current_craft().zip(self.items.unfinished.as_ref()) else {
+            return Vec::new();
+        };
+        recipes.get(&job.recipe).map_or_else(Vec::new, |recipe| {
+            held.missing(recipe, job.batch)
+                .into_iter()
+                .map(|(_, c, n)| (c.id.clone(), n))
+                .collect()
+        })
+    }
+
+    /// Whether the paused job contains a liquid, which is lost when the
+    /// survivor takes the work apart.
+    pub fn craft_spills(&self) -> bool {
+        self.items
+            .unfinished
+            .as_ref()
+            .is_some_and(|held| held.parts().any(|p| self.is_liquid(&p.kind)))
+    }
+
+    /// Mutations give or take dice, see crafting_success_roll.
+    pub fn craft_dice(&self, skill: &str) -> i16 {
+        #[cfg(feature = "lua")]
+        {
+            self.craft_mutations()
+                .flat_map(|m| &m.perks.craft_skill_bonus)
+                .filter(|(id, _)| id == skill)
+                .fold(0, |n: i16, (_, more)| n.saturating_add(*more))
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            let _ = skill;
+            0
+        }
+    }
+
+    pub(super) fn craft_time_left(&self, job: &CraftActivity) -> Option<u32> {
+        let recipes = self.map().catalog().recipe_catalog().ok()?;
+        let speed = self.craft_speed(recipes, &job.recipe, job.batch)?;
+        let held = self.items.unfinished.as_ref()?;
+        let left = (u64::from(job.total) * MOVE).saturating_sub(held.progress(job));
+        Some(
+            left.div_ceil(u64::from(speed.rate()))
+                .min(u64::from(u32::MAX)) as u32,
+        )
+    }
+
+    /// The finished product of this request, on a copy of the world.
+    pub(super) fn preview_work(
+        mut self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+    ) -> Result<CraftReport> {
+        let work = self.open_work(recipes, id, batch)?;
+        let speed = self.work_speed(&work);
+        let left = (u64::from(work.job.total) * MOVE).saturating_sub(work.held.progress(&work.job));
+        let moves = left.div_ceil(u64::from(speed.rate()));
+        let mut report = report(&work, u32::try_from(moves).unwrap_or(u32::MAX));
+        self.finish_work(recipes, &work, &mut report)?;
+        Ok(report)
+    }
+
+    /// Start or continue a job for at most `budget` moves.
+    pub(super) fn work_for(
+        &mut self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+        budget: u32,
+    ) -> Result<CraftReport> {
+        let mut work = self.open_work(recipes, id, batch)?;
+        let mut report = report(&work, 0);
+        // Never lock ingredients into a job that has no room for its result.
+        self.clone()
+            .finish_work(recipes, &work, &mut report.clone())?;
+        let mut outcome = CraftOutcome::default();
+        let total = u64::from(work.job.total) * MOVE;
+        while self.hp > 0 {
+            let done = work.held.progress(&work.job);
+            if done >= total {
+                let (mut next, mut finished) = (self.clone(), report.clone());
+                if next.finish_work(recipes, &work, &mut finished).is_ok() {
+                    (*self, report) = (next, finished);
+                } else {
+                    outcome.stop = Some(CraftStop::Storage);
+                }
+                break;
+            }
+            if report.moves >= budget {
+                break;
+            }
+            let speed = self.work_speed(&work);
+            outcome.stop = speed.stop();
+            if outcome.stop.is_some() {
+                break;
+            }
+            let rate = u64::from(speed.rate());
+            // BN reads the speed again and checks for mistakes every turn.
+            let turn = self.elapsed_moves % u64::from(MOVES_PER_TURN);
+            let slice = (u64::from(MOVES_PER_TURN) - turn)
+                .min(u64::from(budget - report.moves))
+                .min((total - done).div_ceil(rate)) as u32;
+            let before = self.elapsed_moves;
+            let undisturbed = self.advance_guided_activity(slice, |_| true)?;
+            let passed = (self.elapsed_moves - before) as u32;
+            report.moves += passed;
+            work.job.worked = work
+                .job
+                .worked
+                .checked_add(passed)
+                .context("craft time overflow")?;
+            let done = (done + u64::from(passed) * rate).min(total);
+            work.held.set_progress(&mut work.job, done);
+            if self.hp == 0 {
+                break;
+            }
+            if done >= total || self.elapsed_moves % u64::from(MOVES_PER_TURN) == 0 {
+                self.practise_craft(&mut work)?;
+                if done < total && work.held.failure.is_some_and(|at| done >= at) {
+                    self.botch(&mut work, &mut outcome);
+                    if outcome.stop.is_some() {
+                        break;
+                    }
+                }
+            }
+            if !undisturbed && done < total {
+                break;
+            }
+        }
+        let over = report.completed || self.hp == 0 || outcome.stop == Some(CraftStop::Ruined);
+        report.outcome = (outcome != CraftOutcome::default()).then_some(outcome);
+        self.items.craft = (!over).then_some(work.job);
+        self.items.unfinished = (!over).then_some(work.held);
+        Ok(report)
+    }
+
+    /// Check the place, take the ingredients and decide the first mistake.
+    /// A job in progress only takes what a mistake destroyed.
+    fn open_work<'r>(
+        &mut self,
+        recipes: &'r RecipeCatalog,
+        id: &str,
+        batch: u16,
+    ) -> Result<Work<'r>> {
+        let recipe = recipes
+            .get(id)
+            .with_context(|| format!("unknown recipe {id}"))?;
+        let job = self.open_job(recipe, batch)?;
+        // Light and morale do not depend on the ingredients. Name them first.
+        let bare = self.speed_of_work(recipe, self.bulk(std::iter::empty()));
+        if let Some(stop) = bare.stop() {
+            bail!(stop.reason());
+        }
+        let (held, spent) = match self.items.unfinished.take() {
+            Some(held) => self.refill(recipes, recipe, batch, held)?,
+            None => self.take_ingredients(recipes, recipe, batch, &job)?,
+        };
+        self.items.craft = None;
+        let work = Work {
+            recipe,
+            batch,
+            job,
+            held,
+            spent,
+        };
+        if let Some(stop) = self.work_speed(&work).stop() {
+            bail!(stop.reason());
+        }
+        Ok(work)
+    }
+
+    fn take_ingredients(
+        &mut self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+        job: &CraftActivity,
+    ) -> Result<(Unfinished, Consumption)> {
+        let spent = self.check_requirements(recipes, &recipe.requirements, batch)?;
+        let groups = self
+            .chosen_parts(recipe, batch, &spent)?
+            .into_iter()
+            .map(|(choice, parts)| Group { choice, parts })
+            .collect();
+        self.apply_consumption(&spent);
+        let mut held = Unfinished {
+            groups,
+            carry: 0,
+            steps: 0,
+            failure: None,
+            rolls: Random(self.combat.0 ^ STREAM ^ job.started.rotate_left(17)),
+        };
+        self.roll_failure(recipe, job, &mut held);
+        Ok((held, spent))
+    }
+
+    /// Character::can_continue_craft: replace lost components with the same
+    /// alternative and look for the tools. Their charges are already paid.
+    fn refill(
+        &mut self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+        mut held: Unfinished,
+    ) -> Result<(Unfinished, Consumption)> {
+        let missing = held.missing(recipe, batch);
+        let needs = Requirements {
+            components: missing
+                .iter()
+                .map(|&(_, component, count)| {
+                    Ok(vec![Component {
+                        count: i32::try_from(count)?,
+                        ..component.clone()
+                    }])
+                })
+                .collect::<Result<_>>()?,
+            tools: recipe
+                .requirements
+                .tools
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .map(|tool| Component {
+                            count: tool.count.min(-1),
+                            ..tool.clone()
+                        })
+                        .collect()
+                })
+                .collect(),
+            qualities: recipe.requirements.qualities.clone(),
+        };
+        let spent = self.check_requirements(recipes, &needs, 1)?;
+        let mut inputs = spent.components.iter();
+        for (group, _, mut count) in missing {
+            while count > 0 {
+                let used = inputs.next().context("missing physical component")?;
+                count = count
+                    .checked_sub(used.count)
+                    .context("excess physical component")?;
+                held.groups[group].parts.push(self.spent_part(used)?);
+            }
+        }
+        self.apply_consumption(&spent);
+        Ok((held, spent))
+    }
+
+    fn work_speed(&self, work: &Work<'_>) -> crate::crafting::CraftSpeed {
+        let parts = work.held.parts().map(|p| (p.kind.as_str(), p.count));
+        self.speed_of_work(work.recipe, self.bulk(parts))
+    }
+
+    fn is_stack(&self, kind: &str) -> bool {
+        self.map()
+            .catalog()
+            .item_definition(kind)
+            .is_some_and(|d| d.count_by_charges)
+    }
+
+    fn is_liquid(&self, kind: &str) -> bool {
+        self.map()
+            .catalog()
+            .item_definition(kind)
+            .is_some_and(|d| d.liquid)
+    }
+
+    /// Character::crafting_success_roll. One or more is a success. CRT keeps
+    /// no skills of companions, so nobody lends a hand here.
+    fn success_roll(&self, recipe: &Recipe, held: &mut Unfinished) -> f64 {
+        let primary = recipe.skill_used.as_deref();
+        let level = i32::from(primary.map_or(0, |id| self.skill(id)));
+        let (mut skill, mut difficulty) = (0, 0);
+        for (id, &needed) in &recipe.required_skills {
+            skill += i32::from(self.skill(id));
+            difficulty += i32::from(needed);
+        }
+        let weight = if difficulty > 0 { 3 } else { 4 };
+        if difficulty == 0 {
+            skill = 0;
+        }
+        skill += level * weight + primary.map_or(0, |id| i32::from(self.craft_dice(id)));
+        difficulty += i32::from(recipe.difficulty) * weight;
+        if self.farsighted() {
+            skill -= match primary {
+                Some("electronics") => 8,
+                Some("tailor") => 4,
+                _ => 0,
+            };
+        }
+        let base = self.training().map_or(8, |t| t.stats.intelligence);
+        let sides = 16 + u64::from(self.effective_intelligence(base));
+        let skill = held.dice(skill, sides);
+        match held.dice(difficulty, 24) {
+            0 => 2.,
+            challenge => skill as f64 / challenge as f64,
+        }
+    }
+
+    fn farsighted(&self) -> bool {
+        (self.has_mutation("HYPEROPIC")
+            || self.training().is_some_and(|t| t.has_trait("HYPEROPIC")))
+            && !self.items.worn.ids().any(|id| {
+                self.instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(|def| def.flags.contains("FIX_FARSIGHT"))
+            })
+    }
+
+    /// item::set_next_failure_point: the roll is the share of the remaining
+    /// work that goes well.
+    fn roll_failure(&self, recipe: &Recipe, job: &CraftActivity, held: &mut Unfinished) {
+        let roll = self.success_roll(recipe, held);
+        let done = held.progress(job);
+        let left = (u64::from(job.total) * MOVE).saturating_sub(done);
+        held.failure = (roll < 1.).then_some(done + (roll * left as f64) as u64);
+    }
+
+    /// item::handle_craft_failure
+    fn botch(&self, work: &mut Work<'_>, outcome: &mut CraftOutcome) {
+        let roll = self.success_roll(work.recipe, &mut work.held);
+        let before = work.held.component_count(self);
+        for _ in 0..(before * 3 / 4).max(1) {
+            if work.held.rolls.uniform() <= roll {
+                continue;
+            }
+            if let Some((kind, count)) = work.held.destroy_one(self) {
+                *outcome.lost.entry(kind).or_default() += count;
+                outcome.stop = Some(CraftStop::Materials);
+            }
+        }
+        if before > 0 && work.held.component_count(self) == 0 {
+            outcome.stop = Some(CraftStop::Ruined);
+            return;
+        }
+        // At least a quarter of the progress, 35 percent on average.
+        let share = 0.25 - 0.1 * (1. - work.held.rolls.uniform()).ln();
+        let done = work.held.progress(&work.job);
+        let lost = (done as f64 * share * (1. - roll.min(1.))) as u64;
+        let done = done - lost.min(done);
+        let total = u64::from(work.job.total) * MOVE;
+        outcome.setback += (lost * 10_000 / total) as u32;
+        work.held.set_progress(&mut work.job, done);
+        work.held.steps = (done * STEPS / total) as u8;
+        self.roll_failure(work.recipe, &work.job, &mut work.held);
+    }
+
+    /// Character::craft_skill_gain
+    fn practise_craft(&mut self, work: &mut Work<'_>) -> Result<()> {
+        let (recipe, held) = (work.recipe, &mut work.held);
+        let total = u64::from(work.job.total) * MOVE;
+        let reached = (held.progress(&work.job) * STEPS / total) as u8;
+        let steps = u32::from(reached.saturating_sub(held.steps));
+        held.steps = reached;
+        let Some(primary) = recipe.skill_used.as_deref().filter(|_| steps > 0) else {
+            return Ok(());
+        };
+        let time = f64::from(recipe.batch_time(work.batch)?);
+        let scale = (f64::from(work.batch) + time / 30_000.) / STEPS as f64;
+        let cap = |level: u8| (f64::from(level) * 1.25) as u8;
+        let points = held.round(f64::from(u32::from(recipe.difficulty) * 15 + 10) * scale);
+        self.practice(
+            primary,
+            points.saturating_mul(steps),
+            cap(recipe.difficulty),
+        );
+        for (id, &needed) in &recipe.required_skills {
+            if id != primary && !COMBAT.contains(&id.as_str()) {
+                let level = u32::from(self.skill(id));
+                let points = held.round(f64::from(level * 15 + 10) * scale);
+                self.practice(id, points.saturating_mul(steps) / 2, cap(needed));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_work(
+        &mut self,
+        recipes: &RecipeCatalog,
+        work: &Work<'_>,
+        report: &mut CraftReport,
+    ) -> Result<()> {
+        let parts: Vec<_> = work.held.groups.iter().map(|g| g.parts.clone()).collect();
+        self.deliver(
+            Delivery {
+                recipe: work.recipe,
+                batch: work.batch,
+                destination: self.product_square()?,
+                rot: self.oldest_part(work.held.parts()),
+                fitted: self.parts_fit(work.recipe, &work.held),
+                history: self.divide_parts(recipes, work.recipe, work.batch, &parts)?,
+            },
+            report,
+        )
+    }
+
+    /// craft_fits for parts that are no longer in the inventory.
+    fn parts_fit(&self, recipe: &Recipe, held: &Unfinished) -> bool {
+        self.tailoring_enabled()
+            && (!recipe.flags.contains("NO_RESIZE")
+                || held
+                    .parts()
+                    .rev()
+                    .find_map(|part| {
+                        let def = self.map().catalog().item_definition(&part.kind)?;
+                        def.flags.contains("VARSIZE").then(|| {
+                            def.flags.contains("FIT") || part.alterations.is_some_and(|a| a.fitted)
+                        })
+                    })
+                    .unwrap_or(true))
+    }
+
+    /// Take the work apart. Solid ingredients stay at its place, liquids are
+    /// gone. Work in another zone is left behind with everything in it.
+    pub(super) fn release_parts(&mut self, job: &CraftActivity, held: Unfinished) {
+        if job.zone != self.active_zone() {
+            return;
+        }
+        let mut next = self.clone();
+        let Some(place) = next.drop_square(job.origin) else {
+            return;
+        };
+        let released = held
+            .groups
+            .into_iter()
+            .flat_map(|g| g.parts)
+            .filter(|part| !self.is_liquid(&part.kind))
+            .try_for_each(|part| part.drop_part(&mut next, place, &mut Vec::new()));
+        if released.is_ok() {
+            *self = next;
+        }
+    }
+
+    fn drop_square(&self, origin: Point) -> Option<Point> {
+        std::iter::once(origin)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| origin.neighbor(d)),
+            )
+            .find(|&p| {
+                self.map().at(p).is_some_and(|cell| {
+                    self.map().supported(cell)
+                        && !super::super::has_flag(cell, "NOITEM")
+                        && !super::super::has_flag(cell, "SEALED")
+                })
+            })
+    }
+
+    pub(in crate::world) fn unfinished_craft(&self) -> Option<Unfinished> {
+        self.items.unfinished.clone()
+    }
+
+    /// Accept only a job that this recipe can really be in.
+    pub(in crate::world) fn restore_unfinished(
+        &mut self,
+        saved: Option<&Unfinished>,
+    ) -> Result<()> {
+        let job = self.current_craft().filter(|_| self.in_wave(2));
+        ensure!(
+            job.is_some() == saved.is_some(),
+            "unexpected or missing ingredients of a craft"
+        );
+        let Some((job, held)) = job.zip(saved) else {
+            return Ok(());
+        };
+        let recipes = self.map().catalog().recipe_catalog()?;
+        let recipe = recipes.get(&job.recipe).context("missing saved recipe")?;
+        let options = &recipe.requirements.components;
+        let total = u64::from(job.total) * MOVE;
+        ensure!(
+            total > 0
+                && held.carry < 100
+                && held.progress(job) <= total
+                && u64::from(held.steps) <= held.progress(job) * STEPS / total
+                && held.failure.map_or(true, |at| at <= total)
+                && held.groups.len() == options.len()
+                && (options.is_empty() || held.parts().next().is_some()),
+            "invalid progress of a craft"
+        );
+        for (group, options) in held.groups.iter().zip(options) {
+            let choice = options.get(group.choice).context("unknown component")?;
+            let needed = u64::from(choice.count.unsigned_abs()) * u64::from(job.batch);
+            let count: u64 = group.parts.iter().map(|p| u64::from(p.count)).sum();
+            ensure!(
+                count <= needed
+                    && group
+                        .parts
+                        .iter()
+                        .all(|p| p.kind == choice.id && p.recoverable == choice.recoverable),
+                "invalid ingredients of a craft"
+            );
+            if !group.parts.is_empty() {
+                Part::validate_group(&group.parts, self, recipes, 0)?;
+            }
+        }
+        self.items.unfinished = Some(held.clone());
+        Ok(())
+    }
+}
+
+fn report(work: &Work<'_>, moves: u32) -> CraftReport {
+    CraftReport {
+        recipe: work.recipe.id.clone(),
+        moves,
+        produced: Vec::new(),
+        byproducts: Vec::new(),
+        consumption: work.spent.clone(),
+        completed: false,
+        outcome: None,
+    }
+}

@@ -540,3 +540,6 @@ mod workshop;
 
 #[path = "crafting/ingredients.rs"]
 mod ingredients;
+
+#[path = "crafting/outcome.rs"]
+mod outcome;

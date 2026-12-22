@@ -5,6 +5,7 @@ mod armor;
 mod batteries;
 mod commerce;
 mod crafting;
+pub(in crate::world) use crafting::Unfinished;
 mod durability;
 mod fire;
 mod firing;
@@ -194,6 +195,8 @@ pub(super) struct Items {
     ammo: ammunition::Ammunition,
     found: Vec<(u64, u16, crate::FoundFirearm)>,
     craft: Option<crate::crafting::CraftActivity>,
+    /// What the current craft holds, from wave 2 on.
+    unfinished: Option<crafting::Unfinished>,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
     alterations: BTreeMap<u64, crate::crafting::Alterations>,
