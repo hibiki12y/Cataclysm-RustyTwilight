@@ -1718,7 +1718,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 ## v0.208.0 날씨, 필드, 주문과 월드 모드
 
-병렬 작업의 웨이브 1이다. 묶음 14개 중 12개를 합쳤다. 새 규칙은 v0.208.0부터 새로 시작한 캠페인과 새로 가져온 월드에만 적용한다.
+병렬 작업의 웨이브 1이다. 묶음 14개를 모두 합쳤다. 새 규칙은 v0.208.0부터 새로 시작한 캠페인과 새로 가져온 월드에만 적용한다.
 
 - [x] [눈과 뇌우](crates/crt-core/src/world/environment/storm.rs)를 날씨의 `effects`에서 읽는다. 눈과 눈보라가 BN 세기(10, 40)로 야외의 생존자를 적신다. 지붕, 방수 옷, 우산과 깃털이 막는다. 천둥은 깨어 있고 들을 수 있을 때 알리고, 번개는 한 턴 동안 야외를 밝힌다.
 - [x] [필드 71종](crates/crt-core/src/world/environment/fields/kinds.rs)을 더해 `fd_null`을 뺀 85종을 모두 읽고 계산하고 가져온다. 종류마다 두 언어의 이름과 화면 기호가 있다. 번지거나 움직이는 필드가 있으면 대기와 수면을 1초마다 검사한다. `--hazard`에도 모든 종류를 쓸 수 있다.
@@ -1731,19 +1731,17 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] [의뢰가 넘겨준 땅](crates/crt-core/src/world/community/land.rs)의 주인을 바꾼다. 에디의 돌 의뢰와 본부 호송 의뢰가 대상이다. 완료한 의뢰에서 다시 계산하므로 저장 필드는 없다.
 - [x] [변이의 신체 필드](crates/crt-core/src/catalog/mutations/traits.rs)를 `copy-from`까지 풀어 읽는다. 아직 규칙에는 쓰지 않는다.
 
+- [x] [부머의 담즙 폭발](crates/crt-core/src/world/death/clouds/bile.rs)이 옆의 생존자를 실명시키고 몬스터를 비틀거리게 하며 창문과 얇은 문을 부순다. 거대한 부머는 빛나는 점액도 묻히고 옆의 주민까지 실명시킨다. 막는 정도는 눈과 몸을 덮은 장비의 환경 보호로 정한다.
+
 이후 묶음이 함께 쓰는 기반:
 
+- [x] [공용 목록 화면](crates/crt/src/controls/panels.rs)을 만들었다. 목록 하나를 한 줄로 등록하면 두 클라이언트에서 열리고 저장과 재생에 남는다. 아직 등록된 목록은 없다.
 - [x] [물품의 개별 상태](crates/crt-core/src/world/items/native.rs)를 물리 번호마다 하나씩 보관한다. 가져온 이름, 메모와 변수가 이동, 구역 전환과 저장 뒤에도 남는다. [가져오기 단계](crates/crt-core/src/world/bn_save/items.rs)도 나눴다.
 - [x] 몬스터의 [기능별 상태 칸](crates/crt-core/src/world/actor_state.rs)과 [탄생·시체 변화 기록](crates/crt-core/src/world/lifecycle/births.rs)을 만들었다. 생성 번호의 범위를 표 하나에서 관리한다. 아직 이 칸을 쓰는 기능은 없다.
 - [x] 주민의 [기능별 상태, 턴 단계와 복원 검사](crates/crt-core/src/world/community/features.rs)를 한 줄씩 등록한다. 검사가 없는 상태가 든 저장은 거부한다.
 
-합치지 않은 묶음:
-
-- 공용 목록 화면(`f-client-panel`)과 담즙 폭발의 실명·방사선(`combat-bile-release`)은 이 릴리스에 없다. 작업은 각 묶음의 브랜치에 남아 있다.
-
 남은 문제:
 
-- 검토에서 찾은 결함 두 건이 남았다. 코드를 읽어 찾았고 재현하지는 않았다. 하나는 웨이브 1의 [범위 주문](crates/crt-core/src/world/magic/rites.rs)이 폭발이나 자기 주문으로 생존자가 죽은 뒤에도 남은 칸을 계속 공격하는 문제이다. 다른 하나는 가져온 `overcharge_burn_scar`를 착용해도 [실명하지 않는](crates/crt-core/src/world/magic/arcana.rs) 문제이다. CRT에서 직접 시전하면 실명한다.
 - 번개는 전기 몬스터를 충전하지 않는다. 천둥의 효과음, 날씨에 따른 사기와 눈부심도 없다. 흠뻑 젖어도 몸에 붙은 불이 꺼지지 않는다.
 - 모드 옵션과 월드 모드의 알림은 표준 오류에만 나온다. SDL 창에서는 볼 수 없다.
 - 이름을 새긴 물품이나 메모가 든 물품도 화면에서 구별되지 않는다. 의뢰에 USB 드라이브나 도구를 낼 때 묻지 않고 소모할 수 있다.
@@ -1753,6 +1751,8 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 Rust 1.75.0에서 기본 시험을 통과했다. 시험 도구가 센 3,064건에는 실행하지 않은 확장 시험 33건이 들어 있다. `graphics`와 `lua` 기능을 켠 클라이언트 시험도 통과했다. Clippy는 1.75.0의 기본 기능과 stable의 전체 기능에서 통과했다. BN 원본 저장 67개 시나리오의 484단계를 대조하고 v0.207.0 저장 135건을 승계했다. 가져오기 예제 171개에서 원본 파일 579개를 보존했다. 새 화면과 명령은 한영 56×21과 80×24의 터미널에서 직접 조작하고, 도중에 저장해 새 프로세스에서 이어 했다.
 
 [이식 현황](crates/README.md)의 실행 예제 중 결과를 출력하는 566개를 다시 실행했다. 목장 입구가 바뀌어 막힌 [차고 예제의 입력](crates/docs/refugee-gate.keys)은 새 경로로 다시 기록했다. Lua 예제를 뺀 나머지는 v0.207.0의 결과와 비교해 달라진 수치를 고쳤다.
+
+공용 목록 화면, 담즙 폭발과 검토 결함의 수정은 위의 확인 뒤에 합쳤다. 합친 뒤에는 기본 시험(확장 시험을 포함해 센 3,130건), `graphics`와 `lua` 기능을 켠 클라이언트 시험, 두 Clippy만 다시 실행했다. 원본 저장 대조, v0.207.0 저장 승계, 가져오기와 문서의 예제는 다시 실행하지 않았다.
 
 다음은 확인하지 않았다.
 
@@ -1856,7 +1856,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [ ] **C03** [사망 함수](src/mondeath.cpp)의 남은 효과를 이식한다.
   - 기본 JSON·JSONC에서 상속을 푼 631종 중 `NORMAL` 단독이 아닌 몬스터는 171종이다. 한 종류가 둘 이상의 효과를 가질 수 있다.
   - v0.206.0까지 잔해·잔탄, 시체의 유무, 산과 구름, 분열과 새 개체 생성, 폭발·발화(EXPLODE, FOCUSEDBEAM, CONFLAGRATION, FIREBALL)를 처리했다. [지원 범위와 원본 대조](crates/README.md#사망-처리와-원본-대조)와 [폭발과 화재의 규칙](crates/README.md#사망-시-폭발과-화재의-규칙)을 참고한다.
-  - DETONATE의 내장 폭탄, 뇌 블롭의 지배 해제, 균류의 지형 변화와 포자, 담즙의 실명·방사선 효과가 남았다. 연결된 개체를 없애는 KILL_VINES, VINE_CUT, TRIFFID_HEART, KILL_BREATHERS와 임무·보스용 GAMEOVER, AMIGARA, JABBERWOCKY, JACKSON, DARKMAN도 남았다.
+  - DETONATE의 내장 폭탄, 뇌 블롭의 지배 해제, 균류의 지형 변화와 포자가 남았다. 담즙 폭발(BOOMER, BOOMER_GLOW)은 생존자와 주민의 실명과 발광까지 처리했다. 몬스터에게 효과를 저장하는 것, 담즙과 점액으로 인한 구토, 수건과 안약으로 닦아 내는 동작이 남았다. 연결된 개체를 없애는 KILL_VINES, VINE_CUT, TRIFFID_HEART, KILL_BREATHERS와 임무·보스용 GAMEOVER, AMIGARA, JABBERWOCKY, JACKSON, DARKMAN도 남았다.
 - [ ] **C04** [이동·표적 플래그](src/monmove.cpp)를 반영한다.
   - 몬스터 수: STUMBLES 122, PUSH_MON 95, NOHEAD 82, PRIORITIZE_TARGETS 45, HIT_AND_RUN 44, CAN_OPEN_DOORS 32, ATTACKMON 20, PUSH_VEH 17, LOUDMOVES 16, CAN_DIG 6.
   - CRT: 이 플래그는 가져오기 허용 목록에만 있다.
