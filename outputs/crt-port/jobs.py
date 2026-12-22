@@ -51,7 +51,8 @@ def take():
             want = min(max(len(free) // 2, LEAST // STEP), MOST // STEP)
             late = time.time() - start > WAIT
             fits = available_gib() > cfg["memory_reserve_gib"]
-            if (len(free) >= want and fits) or late:
+            # A lack of jobs only slows a build down, but a lack of memory can kill programs of the user: wait longer for it.
+            if fits and (len(free) >= want or late) or time.time() - start > 5 * WAIT:
                 for fd in free[want:]:
                     os.close(fd)
                 for fd in free[:want]:
