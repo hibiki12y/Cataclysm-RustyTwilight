@@ -4,6 +4,7 @@
 mod advanced;
 mod effects;
 pub use effects::CombatCondition;
+pub(in crate::world) use effects::GOO_GLOW;
 
 use super::{actor_state::ActorState, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};

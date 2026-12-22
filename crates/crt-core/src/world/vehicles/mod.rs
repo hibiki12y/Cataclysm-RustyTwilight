@@ -118,7 +118,7 @@ pub(super) struct State {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     passenger_only: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    passengers: BTreeMap<u32, [i16; 2]>,
+    pub(super) passengers: BTreeMap<u32, [i16; 2]>,
     populated: BTreeSet<String>,
 }
 

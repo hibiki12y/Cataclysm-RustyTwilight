@@ -3,7 +3,7 @@
 use crate::{
     random::Random,
     world::{items::has_flag, senses::square, CombatCondition},
-    BodyPart, Cell, Direction, FieldKind, Monster, MonsterDefinition, Point, World,
+    BodyPart, Cell, Direction, FieldKind, Item, Monster, MonsterDefinition, Point, World,
 };
 
 /// Strength of the pressure against windows, thin doors and furniture.
@@ -79,6 +79,9 @@ impl World<'_> {
             }
             self.stagger_neighbors(center, !young, &mut rolls);
             self.splash_survivor(center, &burst, &mut rolls);
+            if burst.glows {
+                self.splash_residents(center, &burst, &mut rolls);
+            }
             self.spread_release(actor, FieldKind::Bile, burst.bile, burst.depth);
         }
     }
@@ -192,17 +195,46 @@ impl World<'_> {
         if seeps_through(burst.strength, self.sealing(BodyPart::Eyes), rolls) {
             self.inflict(CombatCondition::Blinded, now, burst.blind_seconds);
         }
-        if !burst.glows {
-            return;
+        if burst.glows && self.goo_sticks(|part| self.sealing(part), rolls) {
+            self.inflict(CombatCondition::Glowing, now, GLOW_SECONDS);
         }
-        // Two to four splashes, until the first one sticks.
+    }
+
+    /// Two to four splashes, until the first one sticks.
+    fn goo_sticks(&self, sealing: impl Fn(BodyPart) -> u16, rolls: &mut Random) -> bool {
         let mut splashes = 0;
         while splashes < 2 + rolls.below(3) {
             splashes += 1;
             let part = self.splashed_part(rolls);
-            if seeps_through(4, self.sealing(part), rolls) {
-                self.inflict(CombatCondition::Glowing, now, GLOW_SECONDS);
-                break;
+            if seeps_through(4, sealing(part), rolls) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// In BN the bile of a huge boomer hits everybody in reach, but that of
+    /// an ordinary one only the survivor.
+    fn splash_residents(&mut self, center: Point, burst: &Burst, rolls: &mut Random) {
+        let splashed: Vec<_> = self
+            .npcs()
+            .filter(|n| n.alive() && n.zone == self.active_zone() && touches(n.position, center))
+            .filter(|n| {
+                !(self.is_vehicle_passenger(n.id)
+                    && self.vehicle_mount_flag(n.position, "NOFIELDS"))
+            })
+            .map(|n| n.id)
+            .collect();
+        for id in splashed {
+            if seeps_through(
+                burst.strength,
+                self.resident_sealing(id, BodyPart::Eyes),
+                rolls,
+            ) {
+                self.soil_resident(id, CombatCondition::Blinded);
+            }
+            if self.goo_sticks(|part| self.resident_sealing(id, part), rolls) {
+                self.soil_resident(id, CombatCondition::Glowing);
             }
         }
     }
@@ -240,12 +272,27 @@ impl World<'_> {
         };
         self.worn_armor_ids()
             .filter_map(|id| {
-                let kind = self.instance(id)?.kind;
-                let stats = self.armor_stats(kind)?;
-                (stats.covers(part) || eyes && stats.covers(BodyPart::Head)).then_some(())?;
                 let damage = self.armor_damage(id).unwrap_or(0);
-                Some(self.armor_profile(kind)?.environmental_protection(damage))
+                self.garment_sealing(self.instance(id)?.kind, damage, part)
             })
             .fold(implants + lids, u16::saturating_add)
+    }
+
+    fn resident_sealing(&self, id: u32, part: BodyPart) -> u16 {
+        let gear = self.npc(id).and_then(|n| n.gear.as_ref());
+        gear.into_iter()
+            .flat_map(|gear| &gear.worn)
+            .filter_map(|&id| {
+                let damage = self.cargo_damage(id).unwrap_or(0);
+                self.garment_sealing(self.cargo_item(id)?.kind, damage, part)
+            })
+            .fold(0, u16::saturating_add)
+    }
+
+    fn garment_sealing(&self, kind: Item, damage: u32, part: BodyPart) -> Option<u16> {
+        let stats = self.armor_stats(kind)?;
+        let covers = stats.covers(part) || part == BodyPart::Eyes && stats.covers(BodyPart::Head);
+        covers.then_some(())?;
+        Some(self.armor_profile(kind)?.environmental_protection(damage))
     }
 }

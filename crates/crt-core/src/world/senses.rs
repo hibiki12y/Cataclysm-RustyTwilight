@@ -283,11 +283,12 @@ struct Sight {
 
 impl World<'_> {
     fn sight(&self) -> Sight {
-        let passive = self
+        let mut passive = self
             .senses
             .as_ref()
             .and_then(|s| s.passive.as_ref())
             .map_or_else(passive::Sources::default, |lights| lights.sources(self));
+        passive.ground.extend(self.glowing_residents());
         Sight {
             blinded: self.bile_blinded()
                 || self.conjured_blindness()

@@ -25,6 +25,9 @@ pub enum CombatCondition {
 use CombatCondition::*;
 mod gas;
 
+/// The strength of glowing goo as a light source.
+pub(in crate::world) const GOO_GLOW: u16 = 5;
+
 impl Affliction {
     fn condition(self) -> Option<CombatCondition> {
         match self {
@@ -205,7 +208,7 @@ impl World<'_> {
     /// Goo on the skin lights the survivor's own square and little more.
     pub(in crate::world) fn goo_light(&self) -> u16 {
         if self.afflicted(Glowing, self.elapsed_moves) {
-            5
+            GOO_GLOW
         } else {
             0
         }

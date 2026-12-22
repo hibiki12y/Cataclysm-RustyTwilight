@@ -49,29 +49,33 @@ fn one_free_square_keeps_the_bile_away() {
     }
 }
 
+/// One seat, with or without an NBC seal.
+fn cart(seal: &str) -> VehicleCatalog {
+    VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"frame","item":"frame","durability":40},
+            {"type":"vehicle_part","id":"seat","item":"frame","durability":40,
+             "flags":["BOARDABLE","CONTROLS"]},
+            {"type":"vehicle_part","id":"seal","item":"frame","durability":40,
+             "flags":[seal]},
+            {"type":"vehicle","id":"cart","parts":[
+                {"x":0,"y":0,"parts":["frame","seat","seal"]}
+            ]}
+        ])
+        .to_string(),
+    )
+    .unwrap()
+}
+
 /// An open cart does not protect its driver. The same seat with an NBC seal
 /// does.
 #[test]
 fn only_a_sealed_cabin_keeps_the_driver_clean() {
     use CombatCondition::*;
     for (seal, expected) in [("", vec![Blinded, Glowing]), ("NOFIELDS", vec![])] {
-        let cart = VehicleCatalog::from_json(
-            &json!([
-                {"type":"vehicle_part","id":"frame","item":"frame","durability":40},
-                {"type":"vehicle_part","id":"seat","item":"frame","durability":40,
-                 "flags":["BOARDABLE","CONTROLS"]},
-                {"type":"vehicle_part","id":"seal","item":"frame","durability":40,
-                 "flags":[seal]},
-                {"type":"vehicle","id":"cart","parts":[
-                    {"x":0,"y":0,"parts":["frame","seat","seal"]}
-                ]}
-            ])
-            .to_string(),
-        )
-        .unwrap();
         let mut w = game(1);
         w.player = Point { x: 4, y: 5 };
-        w.enable_vehicles(&cart, Calendar::default()).unwrap();
+        w.enable_vehicles(&cart(seal), Calendar::default()).unwrap();
         let id = w
             .spawn_vehicle("cart", Point { x: 5, y: 5 }, Direction::East, 0)
             .unwrap();
@@ -82,20 +86,26 @@ fn only_a_sealed_cabin_keeps_the_driver_clean() {
     }
 }
 
+fn people() -> CommunityCatalog {
+    CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"faction","id":"gang","name":"gang","likes_u":0,"respects_u":0,
+             "relations":{"your_followers":{"kill on sight":true}}},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"},
+            {"type":"npc","id":"thug","name_suffix":"thug","class":"helper","faction":"gang"}
+        ])
+        .to_string(),
+    )
+    .unwrap()
+}
+
 /// The pressure breaks planks over deep water, but never under a person. The
 /// guard and the survivor keep their planks in every death, and the free
 /// squares beside them lose theirs in some.
 #[test]
 fn planks_hold_under_people() {
-    let people = CommunityCatalog::from_json(
-        &json!([
-            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
-            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
-            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"}
-        ])
-        .to_string(),
-    )
-    .unwrap();
     let guard = Point { x: 6, y: 4 };
     let mut broken = 0;
     for seed in 0..100 {
@@ -108,7 +118,7 @@ fn planks_hold_under_people() {
         for p in (4..7).flat_map(|y| (5..8).map(move |x| Point { x, y })) {
             w.map.rebuild_tile(p, planks);
         }
-        w.enable_community(&people).unwrap();
+        w.enable_community(&people()).unwrap();
         w.spawn_npc("guard", guard).unwrap();
         assert!(w.kill_monster(0));
         assert!(w.npc_at(guard).is_some());
@@ -270,5 +280,167 @@ fn a_seal_moves_with_the_vehicle() {
             assert_eq!(run_over(&mut w), moved, "{vehicle} {x}");
             assert_eq!(!effects(&w).is_empty(), blind, "{vehicle} {x}");
         }
+    }
+}
+
+/// Out of reach of the survivor, with one resident beside it and one at two
+/// squares.
+const LAIR: Point = Point { x: 9, y: 5 };
+const BESIDE: Point = Point { x: 9, y: 4 };
+const APART: Point = Point { x: 9, y: 7 };
+
+/// A boomer in its lair and residents at the given places.
+fn camp(seed: u64, source: &str, residents: &[(&str, Point)]) -> World<'static> {
+    let mut w = seeded(4, seed);
+    w.zombies.clear();
+    w.spawn_monster(LAIR, source).unwrap();
+    w.enable_community(&people()).unwrap();
+    for &(who, at) in residents {
+        w.spawn_npc(who, at).unwrap();
+    }
+    w
+}
+
+/// A huge boomer blinds the resident beside it for 25 seconds and makes them
+/// glow for four minutes, as in BN. An ordinary boomer leaves residents
+/// clean. The effects survive a reload and leave nothing behind in the save.
+#[test]
+fn a_huge_burst_soils_the_residents_beside_it() {
+    use CombatCondition::*;
+    let residents = [("guard", BESIDE), ("guard", APART)];
+    let mut plain = camp(5, "mon_boomer", &residents);
+    assert!(plain.kill_monster(0));
+    assert!(plain.resident_conditions(1).is_empty());
+
+    let start = camp(5, "mon_boomer_huge", &residents);
+    let mut w = start.clone();
+    assert!(w.kill_monster(0));
+    let expected = [(Blinded, 2500), (Glowing, 24_000)];
+    assert!(w.resident_conditions(1).into_iter().eq(expected));
+    assert!(w.resident_conditions(2).is_empty());
+    let mut w = resume(start.clone(), &w);
+    w.advance_time(2400).unwrap();
+    assert!(w
+        .resident_conditions(1)
+        .into_iter()
+        .eq([(Blinded, 100), (Glowing, 21_600)]));
+    w.advance_time(100).unwrap();
+    let mut w = resume(start.clone(), &w);
+    assert!(w.resident_conditions(1).into_iter().eq([(Glowing, 21_500)]));
+    w.advance_time(21_500).unwrap();
+    let w = resume(start, &w);
+    assert!(w.resident_conditions(1).is_empty());
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(saved["community"]["npcs"][0].get("features").is_none());
+}
+
+/// No burst can explain a longer effect, an effect without bile, one that is
+/// already over or one on a dead resident. The same save loads unchanged.
+#[test]
+fn impossible_bile_on_a_resident_is_refused() {
+    let start = camp(5, "mon_boomer_huge", &[("guard", BESIDE)]);
+    let mut w = start.clone();
+    assert!(w.kill_monster(0));
+    w.advance_time(300).unwrap();
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let load = |row: Option<Value>, hp: Option<u16>| {
+        let mut saved = saved.clone();
+        let npc = &mut saved["community"]["npcs"][0];
+        if let Some(row) = row {
+            npc["features"]["bile"] = row;
+        }
+        if let Some(hp) = hp {
+            npc["hp"] = json!(hp);
+        }
+        let mut next = start.clone();
+        next.restore_snapshot(&serde_json::from_value(saved)?, |_| unreachable!())
+    };
+    load(None, None).unwrap();
+    load(Some(json!({"blinded":2800,"glowing":24_300})), None).unwrap();
+    for row in [
+        json!({"blinded":2801}),
+        json!({"glowing":24_301}),
+        json!({"blinded":300}),
+        json!({"dazed":400}),
+        json!({}),
+    ] {
+        let error = load(Some(row.clone()), None).unwrap_err().to_string();
+        assert_eq!(error, "invalid bile on a resident", "{row}");
+    }
+    assert!(load(None, Some(0)).is_err());
+}
+
+/// A robber with bile in the eyes stands still until it wears off. Beside an
+/// ordinary boomer the same robber comes at once.
+#[test]
+fn a_blinded_robber_loses_sight_of_the_survivor() {
+    let after = |source: &str, moves: &[u32]| {
+        let mut w = camp(5, source, &[("thug", BESIDE)]);
+        assert!(w.kill_monster(0));
+        assert!(w.npc(1).unwrap().hostile);
+        for &moves in moves {
+            w.advance_time(moves).unwrap();
+        }
+        w.npc(1).unwrap().position
+    };
+    assert_ne!(after("mon_boomer", &[300]), BESIDE);
+    assert_eq!(after("mon_boomer_huge", &[2400]), BESIDE);
+    assert_ne!(after("mon_boomer_huge", &[2400, 300]), BESIDE);
+}
+
+/// The goo shows a resident in the dark. The survivor sees them four squares
+/// away until the glow ends, but not the one who stood apart.
+#[test]
+fn a_glowing_resident_can_be_seen_at_night() {
+    let mut w = camp(5, "mon_boomer_huge", &[("guard", BESIDE), ("guard", APART)]);
+    w.player = Point { x: 5, y: 4 };
+    w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
+    assert!(!w.can_see(BESIDE));
+    assert!(w.kill_monster(0));
+    assert!(w.can_see(BESIDE));
+    assert!(!w.can_see(APART));
+    w.advance_time(24_000).unwrap();
+    assert!(!w.can_see(BESIDE));
+}
+
+/// Goggles keep the bile out of the eyes, but the goo finds bare skin. A passenger in a sealed cabin stays clean, one in an open cart
+/// does not.
+#[test]
+fn gear_and_a_sealed_cabin_protect_residents() {
+    use CombatCondition::*;
+    let mut blinded = [0; 2];
+    for seed in 0..40 {
+        for goggles in [false, true] {
+            let mut w = camp(seed, "mon_boomer_huge", &[("guard", BESIDE)]);
+            w.enable_vehicles(&cart(""), Calendar::default()).unwrap();
+            if goggles {
+                let id = w
+                    .place_single_by_id(Point { x: 5, y: 6 }, "survivor_goggles")
+                    .unwrap();
+                w.store_cargo(id).unwrap();
+                w.npc_mut(1).gear = Some(crate::world::community::NpcGear {
+                    worn: vec![id],
+                    ..Default::default()
+                });
+            }
+            assert!(w.kill_monster(0));
+            let effects = w.resident_conditions(1);
+            blinded[usize::from(goggles)] += u32::from(effects.contains_key(&Blinded));
+            assert!(effects.contains_key(&Glowing));
+        }
+    }
+    assert_eq!(blinded, [40, 0]);
+
+    for (seal, clean) in [("", false), ("NOFIELDS", true)] {
+        let mut w = camp(5, "mon_boomer_huge", &[("guard", BESIDE)]);
+        w.enable_vehicles(&cart(seal), Calendar::default()).unwrap();
+        w.npc_mut(1).position = APART;
+        w.spawn_vehicle("cart", BESIDE, Direction::East, 0).unwrap();
+        w.npc_mut(1).position = BESIDE;
+        let seat = w.vehicle_at(BESIDE).unwrap().parts[0].offset;
+        let fleet = w.fleet.as_mut().unwrap();
+        fleet.state.passengers.insert(1, seat);
+        assert!(w.kill_monster(0));
+        assert_eq!(w.resident_conditions(1).is_empty(), clean, "{seal}");
     }
 }

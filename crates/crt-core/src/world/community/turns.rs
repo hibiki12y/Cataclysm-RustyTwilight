@@ -61,11 +61,11 @@ pub(super) const WALK: Feature = Feature {
         );
         Ok(())
     }),
-    busy: |w, npc| (npc.hostile && w.hostile_sees_player(npc.position)) || w.companion_strays(npc),
+    busy: |w, npc| (npc.hostile && w.hostile_sees_player(npc)) || w.companion_strays(npc),
     act: |w, &Actor { id, at, .. }| {
         let npc = w.resident(id);
         let walks = w.companion_strays(npc)
-            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(at));
+            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(npc));
         walks.then(|| {
             w.walk_npc(id, at, w.player);
             Turn::Done
@@ -75,9 +75,12 @@ pub(super) const WALK: Feature = Feature {
 };
 
 impl World<'_> {
-    fn hostile_sees_player(&self, at: Point) -> bool {
+    fn hostile_sees_player(&self, npc: &Npc) -> bool {
+        let at = npc.position;
         let d = distance(at, self.player);
-        let range = if self.rpg_traits_enabled() {
+        let range = if self.blind_resident(npc) {
+            1
+        } else if self.rpg_traits_enabled() {
             12 * self.survivor_visibility() / 100
         } else {
             12
