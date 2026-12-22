@@ -610,38 +610,56 @@ impl View {
         Some(self.paint(color, fit_name(&status, usize::from(cols))))
     }
 
+    /// The row below the map. A storm has it to itself when the last action
+    /// left nothing to tell. Otherwise it is noted behind the other report.
+    fn event_line(&self, session: &Session, cols: u16) -> String {
+        let game = &session.mission;
+        let report = |cols| {
+            self.gun_warning(game, cols)
+                .or_else(|| self.flame_line(game, cols))
+                .or_else(|| self.temporary_ally(game, cols))
+                .or_else(|| self.action_line(game, cols))
+        };
+        let storm = self.storm_news(session).filter(|_| !game.phase.finished());
+        let Some([line, note]) = storm else {
+            return report(cols).unwrap_or_else(|| self.supplies_line(game, cols));
+        };
+        let room = cols.saturating_sub(painted_width(&note) as u16);
+        report(room).map_or(line, |text| text + &note)
+    }
+
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
-    fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+    fn action_line(&self, game: &Mission, cols: u16) -> Option<String> {
         if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return format!("  {feedback}");
+            return Some(format!("  {feedback}"));
         }
         if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.powers_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.tactics_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.homestead_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
-            return self.paint(WATER, format!("  {feedback}"));
+            return Some(self.paint(WATER, format!("  {feedback}")));
         }
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {
                 let action = self.language.text("바닷물 부식", "Salt water corrosion");
                 let (_, name) = self.item(game, item.kind);
-                return self.paint(
+                return Some(self.paint(
                     PINK,
                     fit_name(&format!("  #{id}  {action}  {name}"), usize::from(cols)),
-                );
+                ));
             }
         }
         if let Some(event) = game.world.last_weapon_wear() {
@@ -670,18 +688,18 @@ impl View {
                 DANGER
             };
             let (_, name) = self.item(game, event.kind);
-            return self.paint(
+            return Some(self.paint(
                 color,
                 fit_name(&format!("{status}   {name}"), usize::from(cols)),
-            );
+            ));
         }
         let stacks = game.world.last_pickups();
         if stacks.is_empty() {
             if let Some(impact) = self.impact_line(game, cols) {
-                return impact;
+                return Some(impact);
             }
             if let Some(summary) = self.combat_summary(game, cols) {
-                return summary;
+                return Some(summary);
             }
         }
         if stacks.is_empty()
@@ -689,55 +707,7 @@ impl View {
                 && !game.world.stopped_running()
                 && !matches!(stacks[0].0, Item::Dynamic(_)))
         {
-            if game.phase.finished() {
-                return String::new();
-            }
-            if let Some(line) = self.storm_line(game, cols) {
-                return line;
-            }
-            let nearby = game
-                .world
-                .instances()
-                .filter(|it| {
-                    it.position
-                        .is_some_and(|pos| game.world.can_access_items(pos))
-                })
-                .count();
-            if game.world.ranged_enabled() {
-                return self.ranged_supplies(game, nearby, cols);
-            }
-            let mode = if game.world.manual_pickup() {
-                self.language.text("수동", "Manual")
-            } else {
-                self.language.text("자동", "Auto")
-            };
-            if mapgen_area(game) && game.world.injuries().is_none() {
-                let carried = game
-                    .world
-                    .instances()
-                    .filter(|it| it.position.is_none())
-                    .count();
-                return self.paint(
-                    DIM,
-                    format!(
-                        "  {mode}   {} {nearby}   {} {carried}",
-                        self.language.text("주변 물건", "Nearby"),
-                        self.language.text("소지품", "Carried")
-                    ),
-                );
-            }
-            return self.paint(
-                DIM,
-                format!(
-                    "  {mode}   [,] {} {nearby}   [;] {}",
-                    self.language.text("주변", "Nearby"),
-                    if game.survival {
-                        self.language.text("내려놓기·장착", "Drop / equip")
-                    } else {
-                        self.language.text("내려놓기", "Drop")
-                    }
-                ),
-            );
+            return None;
         }
         let mut names = String::new();
         let mut icons = String::new();
@@ -764,7 +734,57 @@ impl View {
         } else {
             fit_name(&icons, usize::from(cols))
         };
-        self.paint(MINT, line)
+        Some(self.paint(MINT, line))
+    }
+
+    /// What lies nearby, while there is nothing to report.
+    fn supplies_line(&self, game: &Mission, cols: u16) -> String {
+        if game.phase.finished() {
+            return String::new();
+        }
+        let nearby = game
+            .world
+            .instances()
+            .filter(|it| {
+                it.position
+                    .is_some_and(|pos| game.world.can_access_items(pos))
+            })
+            .count();
+        if game.world.ranged_enabled() {
+            return self.ranged_supplies(game, nearby, cols);
+        }
+        let mode = if game.world.manual_pickup() {
+            self.language.text("수동", "Manual")
+        } else {
+            self.language.text("자동", "Auto")
+        };
+        if mapgen_area(game) && game.world.injuries().is_none() {
+            let carried = game
+                .world
+                .instances()
+                .filter(|it| it.position.is_none())
+                .count();
+            return self.paint(
+                DIM,
+                format!(
+                    "  {mode}   {} {nearby}   {} {carried}",
+                    self.language.text("주변 물건", "Nearby"),
+                    self.language.text("소지품", "Carried")
+                ),
+            );
+        }
+        self.paint(
+            DIM,
+            format!(
+                "  {mode}   [,] {} {nearby}   [;] {}",
+                self.language.text("주변", "Nearby"),
+                if game.survival {
+                    self.language.text("내려놓기·장착", "Drop / equip")
+                } else {
+                    self.language.text("내려놓기", "Drop")
+                }
+            ),
+        )
     }
 
     /// Keep the preview and the outcome after confirming a failed operation in sync.
@@ -1976,10 +1996,7 @@ impl View {
             } else if let Some(cursor) = session.map_cursor() {
                 self.cursor_hint(game, cursor.at, cols)
             } else if session.mode == Mode::Move {
-                self.gun_warning(game, cols)
-                    .or_else(|| self.flame_line(game, cols))
-                    .or_else(|| self.temporary_ally(game, cols))
-                    .unwrap_or_else(|| self.pickup_line(game, cols))
+                self.event_line(session, cols)
             } else {
                 String::new()
             });

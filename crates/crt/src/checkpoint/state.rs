@@ -39,6 +39,10 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
     last: Option<(Outcome<String>, u64)>,
+    /// When an action without an outcome began. Only the line that tells of
+    /// a storm needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<u64>,
     committed: usize,
 }
 
@@ -110,6 +114,11 @@ impl MissionState {
             battery: game.battery,
             sector_battery: game.sector_battery,
             last,
+            began: Some(session.action_start()).filter(|&at| {
+                game.last.is_none()
+                    && game.world.storm_report().is_some()
+                    && at < game.world.elapsed_moves()
+            }),
             committed,
         })
     }
@@ -503,6 +512,12 @@ impl MissionState {
                 Ok((outcome, cost))
             })
             .transpose()?;
+        ensure!(
+            self.began.map_or(true, |at| {
+                at < now && game.last.is_none() && game.world.storm_report().is_some()
+            }),
+            "invalid start of the last action"
+        );
         if let Some(id) = saved.legacy_pickup {
             ensure!(
                 game.last == Some((Outcome::NoStorage, 0))
@@ -513,6 +528,7 @@ impl MissionState {
         }
         session.legacy_pickup = saved.legacy_pickup;
         session.report = self.message.clone();
+        session.resume_clock(self.began);
         session.restore_commands(&saved.actions, self.committed)
     }
 }
@@ -548,6 +564,11 @@ mod tests {
             |s| s.battery.x = u16::MAX,
             |s| s.sector_battery = Some(s.battery),
             |s| s.last.as_mut().unwrap().1 = 201,
+            |s| s.began = Some(0),
+            |s| {
+                s.last = None;
+                s.began = Some(0);
+            },
             |s| s.committed = 3,
             |s| s.last = Some((Outcome::PickedUp("unknown_test_item".to_owned()), 1)),
         ] {

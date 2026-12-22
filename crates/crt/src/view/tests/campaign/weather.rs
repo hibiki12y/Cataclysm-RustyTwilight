@@ -392,6 +392,71 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
     assert!(hud.unwrap().contains("fd_tear_gas"));
 }
 
+const THUNDER: (&str, &str) = (
+    "멀리서 천둥소리가 들립니다.",
+    "You hear a distant rumble of thunder.",
+);
+const LIGHTNING: (&str, &str) = (
+    "번개가 번쩍이며 주위를 밝힙니다!",
+    "A flash of lightning illuminates your surroundings!",
+);
+
+/// Crafting and lists report in their own words and leave no plain outcome.
+/// In the storm of seed 42, repeat each until it thunders or flashes. The row
+/// under the map must still tell of it: behind the report when that uses the
+/// same row, else in full. A reload keeps the row, and an action that takes no
+/// time clears it.
+#[test]
+fn an_action_with_its_own_report_still_tells_of_the_storm() {
+    use crate::view::snapshot::Snapshot;
+    let event = |game: &Session, lang| {
+        let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+        data["hud"]["event"].as_str().unwrap().trim().to_owned()
+    };
+    let mut storm = campaign(None);
+    storm.replay("~3~3~3~1").unwrap();
+    for (keys, shares_row) in [("+/pointy_stick.*13.", true), ("{test-list:0:e}", false)] {
+        let mut game = Session::new(storm.mission.clone());
+        let before = game.mission.world.storm_report().unwrap();
+        let mut after = before;
+        for _ in 0..300 {
+            game.replay(keys).unwrap();
+            after = game.mission.world.storm_report().unwrap();
+            if after != before {
+                break;
+            }
+        }
+        assert_ne!(after, before, "{keys}");
+        assert_eq!(game.mission.last, None, "{keys}");
+        let (line, note) = if after.lightning != before.lightning {
+            (LIGHTNING, ("번개!", "Lightning!"))
+        } else {
+            (THUNDER, ("천둥!", "Thunder!"))
+        };
+        let told = if shares_row { note } else { line };
+        shows(&game, &[told]);
+        for lang in [Language::Ko, Language::En] {
+            let text = event(&game, lang);
+            let told = lang.text(told.0, told.1);
+            assert!(text.ends_with(told), "{keys}: {text}");
+            assert_eq!(text != told, shares_row, "{keys}: {text}");
+        }
+        let (data, maps) = populated_catalog();
+        let bytes = crate::checkpoint::encode(data, &game).unwrap();
+        let loaded = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for lang in [Language::Ko, Language::En] {
+            assert_eq!(event(&loaded, lang), event(&game, lang), "{keys}");
+        }
+        game.replay("{test-list:0:t}").unwrap();
+        for lang in [Language::Ko, Language::En] {
+            let text = event(&game, lang);
+            for (ko, en) in [line, note] {
+                assert!(!text.contains(lang.text(ko, en)), "{keys}: {text}");
+            }
+        }
+    }
+}
+
 /// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
 /// a rumble, then for a flash. The line under the map must name the later one
 /// at both sizes, reach a client that reads only data, and go with the next
@@ -399,14 +464,6 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
 #[test]
 fn the_action_line_tells_of_thunder_and_lightning() {
     use crate::view::snapshot::Snapshot;
-    const THUNDER: (&str, &str) = (
-        "멀리서 천둥소리가 들립니다.",
-        "You hear a distant rumble of thunder.",
-    );
-    const LIGHTNING: (&str, &str) = (
-        "번개가 번쩍이며 주위를 밝힙니다!",
-        "A flash of lightning illuminates your surroundings!",
-    );
     let silent = |game: &Session| {
         screens(game, |lang, screen| {
             for (ko, en) in [THUNDER, LIGHTNING] {

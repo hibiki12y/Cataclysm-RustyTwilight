@@ -253,6 +253,10 @@ pub struct Session<'a> {
     panel: PanelMenu,
     /// What the last recorded action told the player, if it used `tell`.
     pub(crate) report: Option<crate::messages::Message>,
+    /// When the last recorded action began and ended, in moves of the world.
+    /// Read the first with [`Session::action_start`].
+    began: u64,
+    ended: u64,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -265,6 +269,7 @@ pub struct Session<'a> {
 
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
+        let now = mission.world.elapsed_moves();
         Self {
             initial: mission.clone(),
             mission,
@@ -290,6 +295,8 @@ impl<'a> Session<'a> {
             question: None,
             panel: PanelMenu::default(),
             report: None,
+            began: now,
+            ended: now,
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -311,6 +318,20 @@ impl<'a> Session<'a> {
     /// Rises with every recorded action.
     pub(crate) fn action_number(&self) -> u64 {
         self.action
+    }
+
+    /// When the last action began. An action with a report of its own leaves
+    /// no outcome in `Mission::last`, so its time is kept here.
+    pub(crate) fn action_start(&self) -> u64 {
+        self.mission.last.map_or(self.began, |(_, cost)| {
+            self.mission.world.elapsed_moves().saturating_sub(cost)
+        })
+    }
+
+    /// The time runs on from here after a load or a restart.
+    pub(crate) fn resume_clock(&mut self, began: Option<u64>) {
+        self.ended = self.mission.world.elapsed_moves();
+        self.began = began.unwrap_or(self.ended);
     }
 
     /// A loaded game goes on counting where the replaced one stopped.
@@ -346,6 +367,7 @@ impl<'a> Session<'a> {
         }
         self.committed = self.commands.len();
         self.report = None;
+        self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
         self.action += 1;
     }
 
@@ -1003,6 +1025,7 @@ impl<'a> Session<'a> {
             }
             'r' => {
                 self.mission = self.initial.clone();
+                self.resume_clock(None);
                 self.guide = false;
                 self.guide_exit = None;
                 self.guide_stair = None;
