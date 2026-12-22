@@ -1076,6 +1076,7 @@
    "saved_state": "none",
    "acceptance": [
     "luminance를 가진 55종이 어두운 곳에서 자기 칸과 주변을 밝힌다.",
+    "불붙은 몬스터는 BN처럼 세기 8의 빛을 내고, 불이 꺼지면 다음 관찰에서 빛이 사라진다.",
     "몬스터가 움직이거나 죽으면 다음 관찰에서 빛도 옮겨지거나 사라진다.",
     "NIGHT_INVISIBILITY와 CAMOUFLAGE 몬스터는 조건 거리 밖에서 화면, 사격 표적과 위협 목록에 나오지 않는다.",
     "규칙을 끈 캠페인의 시야와 조명이 같다."
@@ -1659,14 +1660,16 @@
    "bn_sources": [
     "src/ballistics.cpp: projectile_attack, apply_ammo_effects 호출",
     "src/ammo_effect.cpp: ammo_effect::load",
-    "data/json/ammo_effects.json"
+    "data/json/ammo_effects.json",
+    "src/creature.cpp: Creature::deal_damage_handle_type, Creature::deal_projectile_attack"
    ],
    "saved_state": "none",
    "acceptance": [
     "ammo_effect 레코드의 필드, 궤적, 폭발과 섬광 자료를 모두 읽고 미지원 항목을 시험이 나열한다.",
     "INCENDIARY, IGNITE, FLAME과 NAPALM이 표적이나 칸에 불을 붙인다.",
     "STREAM, JET, 산성과 가스 탄약이 궤적이나 착탄 칸에 맞는 필드를 남긴다.",
-    "기존 폭발탄, 재생탄과 흑색 화약의 결과가 같다."
+    "기존 폭발탄, 재생탄과 흑색 화약의 결과가 같다.",
+    "열 피해는 피해량에 비례한 확률로 몬스터에 불을 붙인다. VOLATILE 몬스터는 열 피해에 늘, 총알에 1/16, 전기에 1/8 확률로 불이 붙고, BN의 조건에 맞을 때 피해가 10배가 된다. 근접 공격과 주문의 피해도 같은 규칙을 쓴다."
    ],
    "review_notes": [
     "The parent dependency S09 also includes S09:contact. → Depend on the kinds only."
