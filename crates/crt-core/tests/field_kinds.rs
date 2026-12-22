@@ -4,7 +4,7 @@
 use crt_core::{
     BnSave, Calendar, Catalog,
     FieldKind::{self, *},
-    MapSpec, Point, Wave, World,
+    MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path, path::PathBuf, sync::OnceLock};
@@ -147,7 +147,44 @@ fn the_classic_kinds_keep_their_places() {
     }
 }
 
-/// What BN measured in closed cells after one and after ten minutes, for a
+/// Kinds that keep every level for ten minutes in BN, in a closed cell.
+const LASTING: &[FieldKind] = &[
+    AcidWater,
+    Alcohol,
+    AlcoholStrong,
+    Blood,
+    BloodInsect,
+    BloodInvertebrate,
+    BloodVeggy,
+    Chemical,
+    Condiment,
+    CookingOil,
+    Fatigue,
+    Fuel,
+    GibsFlesh,
+    GibsInsect,
+    GibsInvertebrate,
+    GibsVeggy,
+    Glue,
+    IndustrialLubricant,
+    Juice,
+    Mutagen,
+    Oil,
+    PlutoniumSlurry,
+    SaltWater,
+    Sewage,
+    Slime,
+    SoapyWater,
+    Soda,
+    StickyFuel,
+    Syrup,
+    Tea,
+];
+/// These fill other tiles, so BN measured them outside of the cells. See
+/// `vents_burst_like_their_native_models` and the tests of the bees.
+const SOURCES: &[FieldKind] = &[GasVent, SmokeVent, TindalosRift, ShockVent, Bees];
+
+/// What BN measured for the others after one and after ten minutes, for a
 /// field that starts at the given intensity.
 const CELLS: &[(u8, (u8, u8), &[FieldKind])] = &[
     (
@@ -193,8 +230,15 @@ const CELLS: &[(u8, (u8, u8), &[FieldKind])] = &[
         1,
         (1, 1),
         &[
-            Blood, GibsFlesh, Slime, Foamcrete, Fatigue, PushItems, Cigsmoke, Bluntsmoke, Fuel,
-            SaltWater, Oil, SoapyWater, FogKraken, RelaxGas,
+            Bluntsmoke,
+            Cigsmoke,
+            Foamcrete,
+            FogKraken,
+            Incendiary,
+            InsecticidalGas,
+            PushItems,
+            RelaxGas,
+            TindalosGas,
         ],
     ),
     (2, (0, 0), &[FireVent, Laser, Plasma]),
@@ -203,7 +247,12 @@ const CELLS: &[(u8, (u8, u8), &[FieldKind])] = &[
         (1, 0),
         &[
             ColdAir1,
+            ColdAir3,
+            ColdAir4,
             Cracksmoke,
+            HotAir1,
+            HotAir2,
+            HotAir3,
             HotAir4,
             HotAirSauna,
             Methsmoke,
@@ -228,20 +277,21 @@ const CELLS: &[(u8, (u8, u8), &[FieldKind])] = &[
     ),
     (2, (2, 0), &[Sap, TearGas]),
     (2, (2, 1), &[Sludge]),
+    (2, (2, 2), &[Foamcrete]),
     (2, (2, 3), &[AcidVent]),
-    (
-        2,
-        (2, 2),
-        &[Blood, GibsVeggy, Foamcrete, PlutoniumSlurry, StickyFuel],
-    ),
     (3, (0, 0), &[FireVent, Laser, Plasma]),
     (
         3,
         (1, 0),
         &[
+            ColdAir1,
+            ColdAir3,
             ColdAir4,
             Cracksmoke,
             HotAir1,
+            HotAir2,
+            HotAir3,
+            HotAir4,
             HotAirSauna,
             Methsmoke,
             MigoAtmosphere,
@@ -263,14 +313,30 @@ const CELLS: &[(u8, (u8, u8), &[FieldKind])] = &[
     (3, (2, 1), &[RelaxGas, SwampGas]),
     (3, (3, 0), &[Sap, TearGas]),
     (3, (3, 2), &[AcidVent, Sludge]),
-    (3, (3, 3), &[Blood, GibsInsect, Mutagen, Glue, Sewage]),
 ];
 
 /// The half-life rolls differ between the games. The level that BN measured
-/// must therefore lie between the least and the most of several seeds.
+/// must therefore lie between the least and the most of several seeds. The
+/// table has to name every new kind at every level it can start with.
 #[test]
 fn closed_cells_decay_within_the_native_limits() {
-    for &(start, native, kinds) in CELLS {
+    let table: Vec<_> = CELLS
+        .iter()
+        .copied()
+        .chain((1..=3).map(|n| (n, (n, n), LASTING)))
+        .collect();
+    for level in 1..=3 {
+        let mut named: Vec<_> = table
+            .iter()
+            .filter(|row| row.0 == level)
+            .flat_map(|row| row.2.iter().copied())
+            .collect();
+        named.sort_unstable();
+        let mut expected = FieldKind::ALL[14..].to_vec();
+        expected.retain(|kind| !SOURCES.contains(kind) && levels(*kind) >= level);
+        assert_eq!(named, expected, "level {level}");
+    }
+    for (start, native, kinds) in table {
         let (rows, places) = cells(kinds.len());
         let mut spread = vec![[(u8::MAX, 0); 2]; kinds.len()];
         for seed in seeds() {
@@ -459,6 +525,51 @@ fn bees_keep_their_number_until_something_kills_them() {
     world.advance_time(200).unwrap();
     assert_eq!(world.field_at(places[0], Bees), 2);
     assert_eq!(world.field_at(places[1], Bees), 0);
+}
+
+/// A swarm loses a level when two dice with as many sides as its age in
+/// seconds exceed its half-life of 100 minutes. That cannot happen in the
+/// first 50 minutes and is almost certain within an hour. A swarm that flies
+/// about must fade on the same schedule as one in a closed cell.
+#[test]
+fn a_flying_swarm_fades_like_a_caged_one() {
+    for seed in 1..5 {
+        let (cage, places) = cells(1);
+        for (rows, p) in [(open(21), at(10, 10)), (cage, places[0])] {
+            let mut world = world(&rows, seed);
+            world.place_field(p, "fd_bees", 3).unwrap();
+            let mut minutes = 0;
+            for (now, level) in [(50, 3), (100, 2), (150, 1), (180, 0)] {
+                world.advance_time((now - minutes) * MINUTE).unwrap();
+                minutes = now;
+                let swarms = usize::from(level > 0);
+                assert_eq!(
+                    total(&world, Bees),
+                    (swarms, level),
+                    "{seed}: {now} minutes"
+                );
+            }
+            assert!(!world.restless_fields(), "nothing is left to simulate");
+        }
+    }
+}
+
+/// A vent two tiles away fills the survivor's tile with toxic gas in its
+/// second turn, and the gas first hurts in the fifth second. That must wake a
+/// sleeper at once, and not at the end of the minute.
+#[test]
+fn a_vent_wakes_a_sleeper_in_the_second_it_hurts() {
+    let mut world = bare(&open(9));
+    world.seed_combat(7);
+    world.set_survivor(Survivor::new(data())).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_needs().unwrap();
+    world.enable_environment(Calendar::default(), 7).unwrap();
+    world.place_field(at(2, 2), "fd_gas_vent", 3).unwrap();
+    world.sleep(10 * MINUTE).unwrap();
+    assert!(world.damage_taken() > 0);
+    assert_eq!(world.elapsed_moves(), 500);
 }
 
 /// Incendiary smoke lights fuel and burning walls beside it. Bare rock stays
@@ -654,8 +765,7 @@ fn a_save_in_the_middle_continues_the_same() {
         game.advance_time(77 * 100).unwrap();
     }
     assert_eq!(saved(&world), saved(&resumed));
-    // Other rules for the held kinds, a level that no rule has and a missing
-    // checksum are all damage.
+    // Other rules for the held kinds and a missing checksum are damage.
     for (path, value) in [
         ("/field_kinds", json!(1)),
         ("/field_kinds", Value::Null),
@@ -669,6 +779,43 @@ fn a_save_in_the_middle_continues_the_same() {
                 .is_err()
         });
         assert!(refused, "{path}");
+    }
+}
+
+/// Edit one field of a save. A level that its kind does not have and an age
+/// that BN cannot store are damage, and the game must say that it was the
+/// field. The same edit with allowed numbers loads, so nothing else is wrong.
+#[test]
+fn a_save_with_an_impossible_field_is_refused() {
+    let mut world = world(&open(5), 5);
+    world.place_field(at(2, 2), "fd_fuel", 1).unwrap();
+    let state = saved(&world);
+    let load = |id: &str, intensity: u32, age: i64| {
+        let mut edited = state.clone();
+        let cell = &mut edited["environment"]["here"]["12"];
+        assert!(cell["fd_fuel"].is_object());
+        cell[id] = json!({"intensity": intensity, "age": age});
+        let edited = serde_json::from_value(edited).unwrap();
+        self::world(&open(5), 5).restore_snapshot(&edited, |_| unreachable!())
+    };
+    let (first, last) = (i64::from(i32::MIN), i64::from(i32::MAX));
+    for (id, most) in [("fd_blood", 3), ("fd_foamcrete", 2), ("fd_shadow", 1)] {
+        for (level, age) in [(1, 0), (most, first), (most, last)] {
+            load(id, level, age).unwrap();
+        }
+        for (level, age) in [
+            (0, 0),
+            (most + 1, 0),
+            (255, 0),
+            (1, first - 1),
+            (1, last + 1),
+        ] {
+            let error = load(id, level, age).expect_err(id);
+            assert!(
+                format!("{error:#}").contains("invalid field state"),
+                "{id} {level} {age}: {error:#}"
+            );
+        }
     }
 }
 

@@ -117,6 +117,7 @@ impl World<'_> {
             return moves;
         };
         let tick = if e.here.felt(&self.map, self.player)
+            || self.restless_fields()
             || e.hazards.as_ref().is_some_and(hazards::Hazards::corroding)
             || self.radiation_tick_needed()
         {
@@ -164,10 +165,7 @@ impl World<'_> {
                 .environment
                 .as_ref()
                 .is_some_and(|e| e.here.felt(&self.map, self.player));
-            let restless = self
-                .environment
-                .as_ref()
-                .is_some_and(|e| e.here.restless(&self.map));
+            let restless = self.restless_fields();
             let radiation = self.radiation_tick_needed();
             let corroding = self
                 .environment

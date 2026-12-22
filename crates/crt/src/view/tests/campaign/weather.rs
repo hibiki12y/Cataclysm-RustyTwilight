@@ -81,6 +81,29 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     assert!(game.mission.world.damage_taken() > 0);
 }
 
+/// Nobody stands in a harmful field when this wait begins. A vent two tiles
+/// away then fills the survivor's square with toxic gas, which first hurts in
+/// the fifth second. The wait must stop there and not at the next minute.
+#[test]
+fn a_wait_stops_when_a_vent_reaches_the_survivor() {
+    // An imported pen without creatures. They make every wait check each
+    // second, which would hide the fault.
+    let mut game = super::mobility::leash::pen_with("vent", Start::default(), |raw| {
+        raw["active_monsters"] = serde_json::json!([]);
+    });
+    let world = &mut game.mission.world;
+    assert!(world.monsters().is_empty());
+    let vent = Direction::ALL
+        .into_iter()
+        .find_map(|d| world.player().neighbor(d)?.neighbor(d))
+        .unwrap();
+    world.place_field(vent, "fd_gas_vent", 3).unwrap();
+    assert!(!world.harmful_field(world.player()));
+    game.replay("~3").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 500);
+    assert!(game.mission.world.damage_taken() > 0);
+}
+
 /// Show the selected tile's real fields beside the two fire commands.
 /// The controls must remain reachable at minimum terminal size.
 #[test]

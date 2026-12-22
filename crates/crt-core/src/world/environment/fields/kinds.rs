@@ -311,17 +311,23 @@ impl Fields {
             if cloud.age != 0 {
                 self.act(map, clock, i, kind, out);
             }
-            let Some(before) = self.cloud(i, kind) else {
-                continue;
-            };
-            let place = Place::new(map, i, kind);
-            self.change(i, kind, |c| c.mature(rules(map, kind), &clock, &place));
-            let after = self.cloud(i, kind).map_or(0, |c| c.intensity);
-            out.changed |= before.intensity != after;
-            if after == 0 {
-                self.erase(i, kind);
-            }
+            out.changed |= self.finish(map, &clock, i, kind);
         }
+    }
+
+    /// End the turn of a field on its tile, unless it is gone. Only this step
+    /// ages a field for its second and rolls its half-life.
+    fn finish(&mut self, map: &Map<'_>, clock: &Clock, i: u32, kind: FieldKind) -> bool {
+        let Some(before) = self.cloud(i, kind) else {
+            return false;
+        };
+        let place = Place::new(map, i, kind);
+        self.change(i, kind, |c| c.mature(rules(map, kind), clock, &place));
+        let after = self.cloud(i, kind).map_or(0, |c| c.intensity);
+        if after == 0 {
+            self.erase(i, kind);
+        }
+        before.intensity != after
     }
 
     fn act(&mut self, map: &Map<'_>, clock: Clock, i: u32, kind: FieldKind, out: &mut Turn) {
@@ -394,7 +400,7 @@ impl Fields {
                 self.discharge(map, p, &mut rng);
                 out.changed = true;
             }
-            FieldKind::Bees => out.changed |= self.swarm(map, p, &mut rng),
+            FieldKind::Bees => out.changed |= self.swarm(map, &clock, p, &mut rng),
             _ => {}
         }
     }
@@ -533,9 +539,10 @@ impl Fields {
         }
     }
 
-    /// The swarm flies to one free neighbor. BN also leaves a new swarm on
-    /// each of the others, which fills the whole map within a minute.
-    fn swarm(&mut self, map: &Map<'_>, p: Point, rng: &mut Random) -> bool {
+    /// The swarm flies to one free neighbor and gets older there. BN also
+    /// leaves a new swarm on each of the others, which fills the whole map
+    /// within a minute. There only swarms without a free neighbor get older.
+    fn swarm(&mut self, map: &Map<'_>, clock: &Clock, p: Point, rng: &mut Random) -> bool {
         let i = index(map, p);
         if self.cells[&i].keys().any(|kind| BEE_KILLERS.contains(kind)) {
             self.erase(i, FieldKind::Bees);
@@ -549,8 +556,8 @@ impl Fields {
         let bees = self.cloud(i, FieldKind::Bees).expect("active field");
         self.erase(i, FieldKind::Bees);
         self.stack(map, q, FieldKind::Bees, bees);
-        // The turn of this swarm ends here, so count its second now.
-        self.change(index(map, q), FieldKind::Bees, |c| c.grow_older(1));
+        // `turn` looks for the swarm where it started, so end its second here.
+        self.finish(map, clock, index(map, q), FieldKind::Bees);
         true
     }
 }
@@ -648,6 +655,15 @@ impl World<'_> {
                 .environment
                 .as_ref()
                 .is_some_and(|e| e.here.felt(&self.map, p))
+    }
+
+    /// Whether a field can move, grow others or strike within the next second.
+    /// A wait or an activity then has to look for injuries every second, since
+    /// it may reach a survivor who started it on a clean tile.
+    pub fn restless_fields(&self) -> bool {
+        self.environment
+            .as_ref()
+            .is_some_and(|e| e.here.restless(&self.map))
     }
 
     /// The field that a client draws on this tile. A new kind covers a classic
