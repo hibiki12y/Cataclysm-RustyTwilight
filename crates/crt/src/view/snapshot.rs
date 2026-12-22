@@ -7,6 +7,7 @@ use serde::Serialize;
 pub(crate) use super::actions::ActionItem;
 use super::{
     panels::{self, ListPanel},
+    question::{self, Prompt},
     scene::Scene,
     screen::{map_mode, plain, scrollable, Screen},
     sight::Seen,
@@ -21,6 +22,11 @@ pub(crate) struct Snapshot {
     /// Rises with every recorded action and never goes down. An event with a
     /// new number is played once. Nothing is played for the first snapshot.
     pub action: u64,
+    /// Covers everything below, which stays as it was. Any command that is
+    /// not one of its answers cancels it and does nothing else, except for
+    /// save, load, slot and quit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<Prompt>,
     /// Draw the scene. Otherwise the screen replaces it.
     pub map: bool,
     pub editing: bool,
@@ -185,6 +191,7 @@ impl Snapshot {
             language,
             mode: game.mode,
             action: game.action_number(),
+            question: question::prompt(game, language),
             map: map_mode(game),
             editing: game.editing(),
             scrollable: scrollable(game),

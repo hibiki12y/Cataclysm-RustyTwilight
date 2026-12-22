@@ -557,8 +557,19 @@ fn every_button_carries_its_command() {
             if game.mode == Mode::Panel {
                 continue;
             }
-            // Every list that this game has follows the older actions.
+            // Every list that this game has follows the older actions. The
+            // main list ends with the restart, which only asks.
             let (older, lists) = snapshot.actions.split_at(actions.len());
+            let lists = if current {
+                lists
+            } else {
+                let (restart, lists) = lists.split_last().unwrap();
+                assert_eq!(
+                    (restart.key, &restart.pick),
+                    (Some('r'), &Command::Restart {})
+                );
+                lists
+            };
             let wanted: Vec<_> = game.lists().filter(|_| !current).collect();
             assert_eq!(lists.len(), wanted.len(), "{name}");
             for (item, def) in lists.iter().zip(wanted) {
@@ -582,7 +593,7 @@ fn every_button_carries_its_command() {
             let json = serde_json::to_value(&snapshot).unwrap();
             for list in ["actions", "navigation"] {
                 for item in json[list].as_array().unwrap() {
-                    if item["pick"]["cmd"] == "panel" {
+                    if item["pick"]["cmd"] == "panel" || item["pick"]["cmd"] == "restart" {
                         continue;
                     }
                     assert!(["key", "open"]

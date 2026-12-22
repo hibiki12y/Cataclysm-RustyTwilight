@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::ResetColor;
 use crossterm::terminal::{
     self, Clear, ClearType, DisableLineWrap, EnableLineWrap, EnterAlternateScreen,
@@ -116,6 +116,65 @@ fn input(code: KeyCode) -> Option<Input> {
     })
 }
 
+fn too_small((cols, rows): (u16, u16)) -> bool {
+    cols < MIN_COLS || rows < MIN_ROWS
+}
+
+/// What a key asks of the game. None means that it changed the F1 overlay
+/// or nothing at all.
+fn request(
+    key: KeyEvent,
+    actions: &mut Option<Actions>,
+    session: &Session,
+    language: Language,
+    size: (u16, u16),
+) -> Option<Command> {
+    let small = too_small(size);
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        return Some(Command::Quit {});
+    }
+    if session.question.is_some() && !small {
+        let held = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
+        let plain = !key.modifiers.intersects(held);
+        return Some(keys::answer(input(key.code).filter(|_| plain)));
+    }
+    if key.code == KeyCode::F(1) && !small {
+        *actions = if actions.is_some() {
+            None
+        } else {
+            Some(Actions::new(language, session)).filter(|menu| !menu.entries.is_empty())
+        };
+        return None;
+    }
+    if let Some(menu) = actions {
+        return match key.code {
+            KeyCode::Esc => {
+                *actions = None;
+                None
+            }
+            KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
+            KeyCode::Enter if !small => {
+                let cmd = menu.entries[menu.index].pick.clone();
+                *actions = None;
+                Some(cmd)
+            }
+            code => {
+                menu.navigate(code, size.1);
+                None
+            }
+        };
+    }
+    if small {
+        // The game is hidden. Do not answer a prompt nobody can read.
+        return match key.code {
+            KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
+            KeyCode::Esc if keys::prompt_exit(session).is_none() => Some(Command::Back {}),
+            _ => None,
+        };
+    }
+    input(key.code).map(|key| Command::Press { key })
+}
+
 struct Screen;
 
 impl Drop for Screen {
@@ -144,9 +203,8 @@ pub(crate) fn play<'a>(
     let mut slots = Slots::new(storage.manual.path);
     let mut walk = None;
     loop {
-        let (cols, rows) = terminal::size()?;
-        let small = cols < MIN_COLS || rows < MIN_ROWS;
-        let frame = if small {
+        let size @ (cols, rows) = terminal::size()?;
+        let frame = if too_small(size) {
             format!(
                 "{} {MIN_COLS}x{MIN_ROWS}   Q",
                 view.language.text("터미널 최소 크기", "Minimum size")
@@ -166,44 +224,7 @@ pub(crate) fn play<'a>(
         if key.kind == KeyEventKind::Release {
             continue;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            break;
-        }
-        if key.code == KeyCode::F(1) && !small {
-            actions = if actions.is_some() {
-                None
-            } else {
-                Some(Actions::new(view.language, session)).filter(|menu| !menu.entries.is_empty())
-            };
-            continue;
-        }
-        let cmd = if let Some(menu) = &mut actions {
-            match key.code {
-                KeyCode::Esc => {
-                    actions = None;
-                    continue;
-                }
-                KeyCode::Char('q' | 'Q') => Command::Quit {},
-                KeyCode::Enter if !small => {
-                    let cmd = menu.entries[menu.index].pick.clone();
-                    actions = None;
-                    cmd
-                }
-                code => {
-                    menu.navigate(code, rows);
-                    continue;
-                }
-            }
-        } else if small {
-            // The game is hidden. Do not answer a prompt nobody can read.
-            match key.code {
-                KeyCode::Char('q' | 'Q') => Command::Quit {},
-                KeyCode::Esc if keys::prompt_exit(session).is_none() => Command::Back {},
-                _ => continue,
-            }
-        } else if let Some(key) = input(key.code) {
-            Command::Press { key }
-        } else {
+        let Some(cmd) = request(key, &mut actions, session, view.language, size) else {
             continue;
         };
         // A refused key shows nothing in live play. Replays report it as an error.
@@ -230,6 +251,56 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Play real terminal keys. R only asks, Y restarts, and F1 or Ctrl+Y
+    /// cancel although the game knows no such keys. The last entry of the F1
+    /// list asks as well. While the window is too small to show the question,
+    /// Y does nothing and Esc cancels.
+    #[test]
+    fn r_and_the_action_list_ask_before_a_restart() {
+        use crate::client::tests::{campaign, encode, Table};
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let mut game = campaign(crate::mission::CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let mut menu = None;
+        let fresh = encode(&game);
+        table.type_keys("a5", &mut game);
+        let played = encode(&game);
+        let mut press = |game: &mut Session<'static>, code, held, size| {
+            let key = KeyEvent::new(code, held);
+            if let Some(cmd) = request(key, &mut menu, game, Language::Ko, size) {
+                table.done(cmd, game);
+            }
+            assert!(game.question.is_none() || menu.is_none());
+            game.question.is_some()
+        };
+        let none = KeyModifiers::NONE;
+        for (code, held) in [
+            (KeyCode::F(1), none),
+            (KeyCode::Tab, none),
+            (KeyCode::Char('y'), KeyModifiers::CONTROL),
+            (KeyCode::Char('q'), none),
+            (KeyCode::Char('r'), none),
+            (KeyCode::Enter, none),
+        ] {
+            assert!(press(&mut game, KeyCode::Char('r'), none, SIZE));
+            assert!(!press(&mut game, code, held, SIZE), "{code:?}");
+            assert!(encode(&game) == played, "{code:?}");
+        }
+        assert!(press(&mut game, KeyCode::Char('R'), none, SIZE));
+        assert!(press(&mut game, KeyCode::Char('y'), none, (40, 10)));
+        assert!(!press(&mut game, KeyCode::Esc, none, (40, 10)));
+        assert!(encode(&game) == played);
+        for answer in ['n', 'Y'] {
+            for code in [KeyCode::F(1), KeyCode::End] {
+                assert!(!press(&mut game, code, none, SIZE));
+            }
+            assert!(press(&mut game, KeyCode::Enter, none, SIZE));
+            assert!(encode(&game) == played);
+            assert!(!press(&mut game, KeyCode::Char(answer), none, SIZE));
+        }
+        assert!(encode(&game) == fresh);
     }
 
     /// Navigate both trap modes via actual terminal key translation.

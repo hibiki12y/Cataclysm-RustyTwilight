@@ -262,7 +262,8 @@ impl Span {
 
 impl View {
     pub(crate) fn screen(&self, game: &Session, cols: u16, rows: u16) -> Screen {
-        self.assemble(game, (cols, rows), true)
+        self.question(game, cols, rows)
+            .unwrap_or_else(|| self.assemble(game, (cols, rows), true))
     }
 
     fn assemble(&self, game: &Session, size: (u16, u16), draw_map: bool) -> Screen {
