@@ -9,7 +9,7 @@ import fcntl, json, os, pathlib, re, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 STEP = 4            # jobs in one slot
-LEAST, MOST = 8, 48  # one build gains nothing above 48 jobs
+LEAST, MOST = 12, 32  # most of the time of a build goes into one large crate, so more jobs than this stay idle
 WAIT = 180          # seconds to wait for a share before starting with the least
 
 
@@ -20,7 +20,7 @@ def available_gib():
 
 def own_target():
     """Stop when a lane is about to build into the directory of another lane, for example after sourcing its settings."""
-    lane = lambda path: re.search(r"/(lane-\d+|integration(?:-\d+)?)(?=[-/]|$)", path or "")
+    lane = lambda path: re.search(r"/(lane-\d+|repair-\d+|integration(?:-(?:\d+|b)(?=[-/]|$))?)(?=[-/]|$)", path or "")
     here, target = lane(os.getcwd()), lane(os.environ.get("CARGO_TARGET_DIR"))
     if here and target and here[1] != target[1]:
         sys.exit(f"jobs.py: this is {here[1]}, but CARGO_TARGET_DIR belongs to {target[1]}. "

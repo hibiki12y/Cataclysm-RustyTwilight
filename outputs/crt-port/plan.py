@@ -137,7 +137,7 @@ def main():
         waves, _ = schedule()
         if not waves:
             sys.exit("no package is left")
-        row = lambda k: {f: pk[k][f] for f in ("title", "size", "native_capture", "risk", "owns_integrator_files")} | {"id": k}
+        row = lambda k: {f: pk[k][f] for f in ("title", "size", "native_capture", "risk", "owns_integrator_files")} | {"id": k} | {f: pk[k][f] for f in ["carry"] if f in pk[k]}
         print(json.dumps({"wave": plan["merged_waves"], "repo": str(REPO), "root": cfg["root"], "branch": cfg["branch"],
                           "lanes": min(room, len(waves[0])), "packages": [row(k) for k in waves[0]]},
                          ensure_ascii=False))
