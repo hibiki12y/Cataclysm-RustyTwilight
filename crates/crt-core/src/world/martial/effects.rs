@@ -16,13 +16,19 @@ fn offset(p: Point, from: Point) -> (i32, i32) {
     )
 }
 
+/// Somebody a sweep will hit, and how far away they stood when it began.
+pub(in crate::world) struct Swept {
+    slot: usize,
+    distance: u16,
+}
+
 impl World<'_> {
-    pub(in crate::world) fn area_targets(&self, index: usize, area: AttackArea) -> Vec<usize> {
-        let mut slots = Vec::new();
+    pub(in crate::world) fn area_targets(&self, index: usize, area: AttackArea) -> Vec<Swept> {
+        let mut targets = Vec::new();
         let primary = &self.zombies[index];
         let (dx, dy) = offset(primary.position, self.player);
         if dx.abs().max(dy.abs()) != 1 {
-            return slots;
+            return targets;
         }
         for other in &self.zombies {
             let p = other.position;
@@ -48,24 +54,31 @@ impl World<'_> {
                 }
             };
             if include {
-                slots.push(other.spawn_index);
+                targets.push(Swept {
+                    slot: other.spawn_index,
+                    distance: x.abs().max(y.abs()) as u16,
+                });
             }
         }
-        if area == AttackArea::Spin && slots.len() < 2 {
-            slots.clear();
+        if area == AttackArea::Spin && targets.len() < 2 {
+            targets.clear();
         }
-        slots
+        targets
     }
 
-    pub(in crate::world) fn additional_strikes(&mut self, slots: &[usize]) {
+    /// The whole sweep is one motion. In BN these blows even land before the
+    /// one on the primary target, so nobody escapes because a boomer that the
+    /// sweep kills staggers them out of reach.
+    pub(in crate::world) fn additional_strikes(&mut self, targets: &[Swept]) {
         let target = self.last_target;
-        for &slot in slots {
+        for &Swept { slot, distance } in targets {
             if self.hp == 0 {
                 break;
             }
             if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+                let aimed = self.in_wave(1).then_some(distance);
                 let outcome =
-                    self.strike_with_technique(index, None, self.elapsed_moves, None, false);
+                    self.strike_with_technique(index, None, self.elapsed_moves, None, false, aimed);
                 if matches!(outcome, Outcome::Hit | Outcome::Killed) {
                     self.contact_retaliation();
                 }

@@ -457,3 +457,49 @@ fn gear_and_a_sealed_cabin_protect_residents() {
         assert_eq!(w.resident_conditions(1).is_empty(), clean, "{seal}");
     }
 }
+
+/// A spinning strike hits everybody who stood beside the survivor when it
+/// began. The boomer dies first or second, and its burst can stagger a zombie
+/// out of reach before the blow on that zombie. BN strikes it all the same.
+/// The outcome is equal for bare hands and for a weapon with named attacks,
+/// and the save with the reported attack loads.
+#[test]
+fn a_sweep_hits_the_neighbors_that_its_burst_staggers() {
+    let spin = checkout().technique("SPIN").unwrap();
+    let ring = [(6, 5), (6, 4), (6, 6)].map(|(x, y)| Point { x, y });
+    for weapon in [None, Some("radiant_blade")] {
+        for boomer in 0..2 {
+            let mut escaped = 0;
+            for seed in 0..80 {
+                let mut start = seeded(4, seed);
+                start.zombies.clear();
+                start.enable_weapon_attacks().unwrap();
+                if let Some(id) = weapon {
+                    let kind = checkout().item_kind(id).unwrap();
+                    let id = start.give_starting_item(kind).unwrap();
+                    start.wield_starting_item(id).unwrap();
+                }
+                for (i, at) in ring.into_iter().enumerate() {
+                    let kind = ["mon_zombie", "mon_boomer"][usize::from(i == boomer)];
+                    start.spawn_monster(at, kind).unwrap();
+                }
+                start.zombies[boomer].hp = 1;
+                let mut w = start.clone();
+                w.combat_state().rolls = crate::random::Random(seed);
+                let outcome = w.strike_with_technique(0, Some(spin), 0, Some(&mut 0), false, None);
+                if outcome == Outcome::Missed {
+                    continue;
+                }
+                let attacks = &w.combat_report().unwrap().attacks;
+                assert_eq!(attacks.len(), 3, "{weapon:?} {boomer} {seed}");
+                escaped += w
+                    .monsters()
+                    .iter()
+                    .filter(|m| m.position.x.abs_diff(w.player.x) > 1)
+                    .count();
+                resume(start, &w);
+            }
+            assert!(escaped > 0, "{weapon:?} {boomer}");
+        }
+    }
+}

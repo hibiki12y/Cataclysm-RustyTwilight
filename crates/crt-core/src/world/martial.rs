@@ -492,7 +492,7 @@ impl<'a> World<'a> {
             return;
         };
         let load = self.load();
-        let outcome = self.strike_with_technique(index, Some(t), now, None, false);
+        let outcome = self.strike_with_technique(index, Some(t), now, None, false, None);
         if outcome == Outcome::Blocked {
             if let Some(rolls) = before {
                 self.combat_state().rolls = rolls;

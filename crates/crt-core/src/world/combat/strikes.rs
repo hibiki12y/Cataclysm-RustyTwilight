@@ -484,6 +484,7 @@ impl<'a> World<'a> {
         now: u64,
         buffs: &Bonuses,
         item: Option<Item>,
+        distance: u16,
     ) -> Option<Weapon<'a>> {
         if !self.weapon_attacks_enabled()
             || !item
@@ -493,8 +494,6 @@ impl<'a> World<'a> {
             return Some(self.melee_weapon(item, None));
         }
         let target = &self.zombies[index];
-        let p = target.position;
-        let distance = self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y));
         if distance > u16::from(self.reach()) {
             return None;
         }
@@ -614,9 +613,18 @@ impl<'a> World<'a> {
             .filter(|_| !reach)
             .filter(|t| self.technique_target(t, index, self.elapsed_moves))
             .filter(|t| !t.effects.disarm || self.zombies[index].armed());
-        self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost), reach)
+        self.strike_with_technique(
+            index,
+            technique,
+            self.elapsed_moves,
+            Some(cost),
+            reach,
+            None,
+        )
     }
 
+    /// A sweep passes the distance at which it aimed at its target. Any other
+    /// blow uses the present one.
     pub(in crate::world) fn strike_with_technique(
         &mut self,
         index: usize,
@@ -624,7 +632,11 @@ impl<'a> World<'a> {
         now: u64,
         cost: Option<&mut u32>,
         reach: bool,
+        aimed: Option<u16>,
     ) -> Outcome {
+        let p = self.zombies[index].position;
+        let distance =
+            aimed.unwrap_or_else(|| self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)));
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
         let swung = if reach {
@@ -632,7 +644,8 @@ impl<'a> World<'a> {
         } else {
             self.martial_weapon(self.weapon())
         };
-        let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs, swung) else {
+        let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs, swung, distance)
+        else {
             return Outcome::Blocked;
         };
         let mut technique = technique.filter(|t| {
@@ -659,13 +672,12 @@ impl<'a> World<'a> {
             dodge,
         );
         if let Some(profile) = weapon.profile {
-            let p = target.position;
             report.weapon_attack = Some(crate::WeaponAttackUse {
                 id: profile.id.clone(),
                 weapon: self
                     .item_id(self.weapon().expect("profiled weapon"))
                     .to_owned(),
-                range: self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)),
+                range: distance,
             });
         }
         let mut extra = Vec::new();
