@@ -12,14 +12,16 @@ export const meta = {
   ],
 }
 const a = args
-if (!a || !Array.isArray(a.packages) || !a.packages.length) throw new Error('pass the JSON printed by outputs/crt-port/plan.py args')
+if (!a || a.mode !== 'check' && !(a.packages || []).length) throw new Error('pass the JSON printed by outputs/crt-port/plan.py args')
 // mode 'build' ends after the merge and mode 'check' does the rest, so that the next wave can start from the merged branch
 // (args.start) in another integration checkout (args.integration) while this one is being verified and repaired.
 // 'check' needs base, merged (package ids) and result, the file with the result of the 'build' run. Without a mode, do both.
 const nn = String(a.wave).padStart(2, '0')
 const TOOL = `python3 ${a.repo}/outputs/crt-port/plan.py`
 const INT = `${a.root}/${a.integration || 'integration'}`
-const BRANCH = `crt-port/wave-${nn}`
+const BRANCH = a.target || `crt-port/wave-${nn}`
+// Numbers of the lane checkouts: lane_ids leaves out those that other work still uses.
+const LANES = a.lane_ids || Array.from({ length: a.lanes || 1 }, (_, i) => i)
 // Everyday builds use the stable toolchain: it needs half the CPU time of 1.75. Incremental builds halve the time of a
 // rebuild again. The last check of a wave builds without them and with 1.75, the oldest version that CRT supports.
 const target = (dir, incremental = 1) => `${incremental ? `PATH=${a.root}/tools/stable/bin:$PATH ` : ''}CARGO_TARGET_DIR=${dir}-${incremental ? 'target' : 'verify'} CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_INCREMENTAL=${incremental} RUSTFLAGS="-C link-arg=-fuse-ld=mold -D warnings"`
@@ -73,7 +75,7 @@ const prep = await agent(`${COMMON}
 Prepare the wave. Change nothing if a check fails; return ok=false with the reason.
 1. In ${a.repo} (read only): the branch is ${a.branch}, and git status shows no modified or untracked files under crates/, tests/, Cargo.toml or Cargo.lock. Uncommitted work there would be missing from every lane, so stop if there is any.
 2. ${TOOL} check prints ok. If the branch ${BRANCH} already exists, stop and report it.
-3. The commit to start from is ${a.start ? `${a.start}, not the HEAD of ${a.branch}` : `the HEAD of ${a.branch}`}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${a.root}/lane-0 to ${a.root}/lane-${a.lanes - 1}. Stop if a worktree to reuse has uncommitted changes.
+3. The commit to start from is ${a.start ? `${a.start}, not the HEAD of ${a.branch}` : `the HEAD of ${a.branch}`}. Create ${a.root} if needed. ${INT} is a worktree on the new branch ${BRANCH}. Reuse the existing worktree directory (git switch) when it is clean, otherwise create it with git worktree add. Create or reuse detached worktrees ${LANES.map(i => `${a.root}/lane-${i}`).join(', ')}. Stop if a worktree to reuse has uncommitted changes.
 4. ${a.wave === 0 ? 'Wave 0 builds the gate itself, so open none.' : `In ${INT}, open the gate of this wave as described in world/rules.rs, raise the workspace version by one minor release in Cargo.toml and Cargo.lock, and commit.`}
 5. Run in ${INT}: ${target(INT)} ${TESTS}. It must pass.
 Return the resulting commit of ${BRANCH} as base.`, { label: `prepare:${nn}`, phase: 'Prepare', schema: PREP })
@@ -82,7 +84,7 @@ if (!prep || !prep.ok) return { wave: a.wave, stopped: 'prepare', reason: prep ?
 // A fixed number of lanes keeps disk and CPU use bounded and reuses each lane's build output.
 const inLanes = async (jobs, work) => {
   const queue = jobs.slice(), out = []
-  await parallel(Array.from({ length: Math.min(a.lanes, jobs.length) }, (_, lane) => async () => {
+  await parallel(LANES.slice(0, jobs.length).map(lane => async () => {
     while (queue.length) {
       const job = queue.shift()
       try { out.push(await work(job, lane)) } catch (e) { log(`${job.id}: ${e.message}`); out.push({ id: job.id, error: e.message }) }
