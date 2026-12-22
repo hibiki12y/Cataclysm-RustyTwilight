@@ -170,6 +170,9 @@ impl SiteFloor<'_> {
                 .into_iter()
                 .map(|trap| trap.offset(station.origin)),
         );
+        self.generated
+            .map
+            .annotate(station.origin, change.map.annotations);
         for mut spawn in change.spawns {
             spawn.position.x += station.origin.x;
             spawn.position.y += station.origin.y;

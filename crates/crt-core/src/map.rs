@@ -7,7 +7,7 @@ pub(crate) use snapshot::MapDelta;
 
 pub use route::Route;
 
-use crate::{Catalog, Definition, Direction, FieldKind, Point};
+use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
 
 /// One BN mapgen field before weather, elapsed time and overlapping clouds are applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -130,6 +130,8 @@ pub struct Map<'a> {
     /// Cosmetic BN fd_blood marks carried by the seeded encounter layout.
     blood: std::collections::BTreeMap<(u16, u16), u8>,
     pub(crate) initial_traps: Vec<TrapPlacement<'a>>,
+    /// Text, terminals and fuel from mapgen. Neither saved nor part of the map's checksum.
+    pub(crate) annotations: Annotations,
     pub(crate) conditions: Option<std::sync::Arc<conditions::Conditions>>,
     // A standalone map or a scenario projected onto the valley. Connected
     // buildings keep all sections on the corresponding Building floor.
@@ -171,6 +173,7 @@ impl<'a> Map<'a> {
             initial_fields: Vec::new(),
             blood: Default::default(),
             initial_traps: Vec::new(),
+            annotations: Default::default(),
             conditions: None,
             section: None,
             section_seed: None,
@@ -328,6 +331,7 @@ impl<'a> Map<'a> {
             let length = usize::from(site.width);
             self.cells[row..row + length].copy_from_slice(&site.cells[first..first + length]);
         }
+        self.install_annotations(origin, site);
     }
 
     pub fn width(&self) -> u16 {

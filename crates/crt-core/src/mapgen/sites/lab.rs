@@ -107,6 +107,7 @@ fn layout<'a>(
     let mut radiation = crate::map::radiation::Radiation::default();
     let mut fields = Vec::new();
     let mut traps = Vec::new();
+    let mut notes = Vec::new();
     let boundary = |p: Point| p.x == 0 || matches!(p.y, 0 | 23) || p.x % SECTOR_SIZE == 23;
     for (i, mut room) in rooms.into_iter().enumerate() {
         let origin = Point {
@@ -129,6 +130,7 @@ fn layout<'a>(
                 .filter(|t| !boundary(t.position)),
         );
         radiation.append(origin, &room.map);
+        notes.push((origin, std::mem::take(&mut room.map.annotations)));
         fields.extend(room.map.initial_fields.iter().map(|f| f.offset(origin)));
         cells.push(room.map);
     }
@@ -169,6 +171,17 @@ fn layout<'a>(
     map.radiation = radiation;
     map.initial_fields = fields;
     map.initial_traps = traps;
+    for (origin, room) in notes {
+        // The outer wall and the stairs cover whatever the room had there.
+        let kept = room.relocate(|p| {
+            let q = Point {
+                x: origin.x + p.x,
+                y: p.y,
+            };
+            (!boundary(q) && q != at).then_some(p)
+        });
+        map.annotate(origin, kept);
+    }
     Ok(GeneratedMap { map, spawns })
 }
 

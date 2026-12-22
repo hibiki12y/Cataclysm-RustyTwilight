@@ -16,7 +16,7 @@ use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::start::{self, Fixture};
 use super::weights::{weighted_ids, Weighted};
-use super::{palette, GeneratedMap, MapSpec, Palette, Streams};
+use super::{annotations, palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
 const MAX_DEPTH: usize = 16;
@@ -90,6 +90,7 @@ pub(super) struct Template {
     spec: MapSpec,
     ops: Operations,
     fixtures: Vec<Fixture>,
+    placed: Vec<annotations::Placed>,
     radiation: Vec<super::radiation::Stroke>,
     pub(super) clip: bool,
     damage: Vec<rooms::Damage>,
@@ -171,11 +172,13 @@ impl Template {
             return None;
         }
         spec.palette.fixtures = fixtures.symbols;
+        spec.palette.placed = fixtures.placed.symbols;
         Some(Self {
             size,
             spec,
             ops,
             fixtures: fixtures.coordinates,
+            placed: fixtures.placed.coordinates,
             radiation,
             clip: false,
             damage: Vec::new(),
@@ -267,6 +270,7 @@ pub(super) struct Library {
     wing: Chunks,
     chunks: Chunks,
     pub(super) palettes: Option<BTreeMap<String, Palette>>,
+    pub(super) snippets: annotations::Snippets,
 }
 
 impl Library {
@@ -430,6 +434,8 @@ impl Library {
                 rng: Random(seed ^ 0x6669_656c_6473_0001),
                 placements: Vec::new(),
             },
+            notes: annotations::Rolls::new(seed, &self.snippets),
+            depth: 0,
             streams: Streams::new(seed),
             rolls: SpawnRolls::default(),
             budget: 1 << 20,
@@ -493,6 +499,7 @@ impl Library {
             .spawns
             .retain(|s| catalog.spawn_enabled(s.kind, &s.id));
         map.resolve_region(&mut run.rng);
+        map.annotate(Point { x: 0, y: 0 }, run.notes.finish());
         let turns = root
             .ops
             .rotation
@@ -516,6 +523,8 @@ struct Run<'a> {
     radiation: Random,
     radiation_budget: usize,
     fields: start::FieldRolls,
+    notes: annotations::Rolls<'a>,
+    depth: usize,
     streams: Streams,
     rolls: SpawnRolls,
     budget: usize,
@@ -570,6 +579,7 @@ impl Run<'_> {
         let mut pieces = Vec::new();
         let mut nests = Vec::new();
         let mut fixtures = Vec::new();
+        let mut placed = Vec::new();
         for (at, key) in
             points(canvas.size).zip(spec.rows.iter().flat_map(|row| row.graphemes(true)))
         {
@@ -579,6 +589,7 @@ impl Run<'_> {
                 palette.pieces(key).len() + palette.nests(key).len() + palette.fixtures(key).len(),
             )?;
             fixtures.extend(palette.fixtures(key).iter().map(|&f| (Some(at), f)));
+            placed.extend(palette.placed(key).iter().map(|&p| (Some(at), p)));
             for &piece in palette.pieces(key) {
                 pieces.push((Some(at), piece));
             }
@@ -598,7 +609,12 @@ impl Run<'_> {
                 &mut self.fixtures,
                 &mut self.rolls,
                 &mut self.fields,
+                &mut self.notes,
             )?;
+        }
+        placed.extend(template.placed.iter().map(|p| (None, p)));
+        for (at, rule) in placed {
+            self.notes.place(rule, at, canvas.size, self.depth > 0);
         }
         pieces.extend(spec.coordinate_rules().map(|rule| (None, rule)));
         if !pieces.is_empty() {
@@ -671,8 +687,11 @@ impl Run<'_> {
                 };
                 let start = self.rolls.spawns.len();
                 let first_field = self.fields.placements.len();
+                let first_note = self.notes.len();
+                self.depth += 1;
                 self.apply(template, &mut child)
                     .with_context(|| format!("nested map {id} at {origin:?}"))?;
+                self.depth -= 1;
                 for (p, tile) in points(size).zip(child.tiles) {
                     let q = transform(p);
                     if inside(q) {
@@ -682,6 +701,10 @@ impl Run<'_> {
                 for field in &mut self.fields.placements[first_field..] {
                     field.position = transform(field.position);
                 }
+                self.notes.relocate(first_note, |p| {
+                    let p = transform(p);
+                    inside(p).then_some(p)
+                });
                 for spawn in &mut self.rolls.spawns[start..] {
                     spawn.position = transform(spawn.position);
                 }
@@ -737,6 +760,7 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
     for field in &mut fields {
         field.position = rotate(field.position, size, turns);
     }
+    let annotations = std::mem::take(&mut result.map.annotations).turn(size, turns);
     let radiation = result
         .map
         .radiation
@@ -749,6 +773,7 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
     result.map.radiation = radiation;
     result.map.initial_fields = fields;
     result.map.initial_traps = traps;
+    result.map.annotations = annotations;
     for spawn in &mut result.spawns {
         spawn.position = rotate(spawn.position, size, turns);
     }

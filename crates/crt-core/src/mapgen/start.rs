@@ -4,7 +4,7 @@
 use super::paint::{index, Canvas, Size};
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::weights::Selection;
-use super::{ItemPlacement, Spawn, SpawnKind, SpawnRule};
+use super::{annotations, ItemPlacement, Spawn, SpawnKind, SpawnRule};
 use crate::{random::Random, Catalog, FieldKind, FieldPlacement, Point};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 pub(super) struct Fixtures {
     pub symbols: BTreeMap<String, Vec<Fixture>>,
     pub coordinates: Vec<Fixture>,
+    /// Graffiti and vehicles, which change no tile.
+    pub placed: annotations::PlacedRules,
 }
 
 #[derive(Debug, Deserialize)]
@@ -25,6 +27,9 @@ pub(super) struct Fixture {
     repeat: Option<Range>,
     #[serde(flatten)]
     object: Object,
+    /// The text, commands or fuel that come with the tile.
+    #[serde(skip)]
+    note: Option<annotations::Rule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,6 +93,7 @@ fn supported(name: &str, rule: &Value) -> bool {
 }
 
 fn read(name: &str, mut value: Value) -> Option<Fixture> {
+    let note = annotations::Rule::read(name, &value);
     let rule = value.as_object_mut()?;
     if name == "vendingmachines" {
         let id = rule
@@ -96,7 +102,9 @@ fn read(name: &str, mut value: Value) -> Option<Fixture> {
         rule.insert("stock".into(), json!({"item":id,"chance":100}));
     }
     rule.insert("fixture".into(), name.into());
-    serde_json::from_value(value).ok()
+    let mut fixture: Fixture = serde_json::from_value(value).ok()?;
+    fixture.note = note;
+    Some(fixture)
 }
 
 /// BN's trap array is one weighted choice for each marker. Object entries
@@ -131,17 +139,10 @@ fn trap_symbol(value: Value) -> Option<Fixture> {
 /// the strict map parser, including predecessor maps and conditional nesting.
 pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
     let object = value.as_object_mut()?;
-    for name in [
-        "faction_owner",
-        "place_npcs",
-        "npcs",
-        "place_graffiti",
-        "place_vehicles",
-        "vehicles",
-        "place_zones",
-    ] {
+    for name in ["faction_owner", "place_npcs", "npcs", "place_zones"] {
         object.remove(name);
     }
+    let placed = annotations::PlacedRules::take(object);
     // A scenario is embedded in the standalone valley, with no neighboring BN
     // mapgen ids. Use only the explicit fallback of a neighbor-dependent chunk.
     if let Some(nests) = object.get_mut("place_nested").and_then(Value::as_array_mut) {
@@ -158,7 +159,10 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
             true
         });
     }
-    let mut fixtures = Fixtures::default();
+    let mut fixtures = Fixtures {
+        placed,
+        ..Fixtures::default()
+    };
     // As in load_place_mapings, mapping precedes the explicit dictionary.
     if let Some(mapping) = object.get_mut("mapping").and_then(Value::as_object_mut) {
         for (key, row) in mapping {
@@ -329,6 +333,7 @@ impl Fixture {
         rng: &mut Random,
         out: &mut SpawnRolls,
         fields: &mut FieldRolls,
+        notes: &mut annotations::Rolls<'_>,
     ) -> Result<()> {
         // Adding a trap or field cannot perturb existing terrain, loot or actors.
         let rng = match &self.object {
@@ -360,6 +365,7 @@ impl Fixture {
                 },
             };
             let tile = &mut canvas.tiles[index(p, canvas.size.0)];
+            let mut filled = "";
             let mut liquid_stack = |id: &str, count: u16| {
                 if count > 0 {
                     out.spawns.push(Spawn {
@@ -416,12 +422,9 @@ impl Fixture {
                     let diesel = fuel
                         .as_deref()
                         .map_or_else(|| rng.below(4) == 0, |id| id == "diesel");
-                    tile.terrain = catalog.terrain(if diesel {
-                        "t_diesel_pump"
-                    } else {
-                        "t_gas_pump"
-                    });
+                    tile.terrain = catalog.terrain(annotations::pump_terrain(diesel));
                     tile.furniture = None;
+                    filled = if diesel { "diesel" } else { "gasoline" };
                 }
                 Object::Sign => tile.furniture = catalog.furniture("f_sign"),
                 Object::Computer => {
@@ -460,6 +463,9 @@ impl Fixture {
                         rule.roll(Some(p), catalog, rng, out)?;
                     }
                 }
+            }
+            if let Some(rule) = &self.note {
+                notes.fixture(rule, p, filled);
             }
         }
         Ok(())

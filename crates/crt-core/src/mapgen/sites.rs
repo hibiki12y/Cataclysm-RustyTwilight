@@ -422,6 +422,7 @@ impl Plan {
         let mut fields = Vec::new();
         let mut traps = Vec::new();
         let mut blood = Vec::new();
+        let mut notes = Vec::new();
         for (&(x, y), part) in &plan.cells {
             let origin = Point {
                 x: (x - left) as u16 * SECTOR_SIZE,
@@ -464,6 +465,7 @@ impl Plan {
                 )
             }));
             radiation.append(origin, &local.map);
+            notes.push((origin, std::mem::take(&mut local.map.annotations)));
             traps.extend(
                 local
                     .map
@@ -500,6 +502,9 @@ impl Plan {
         map.radiation = radiation;
         map.initial_fields = fields;
         map.initial_traps = traps;
+        for (origin, room) in notes {
+            map.annotate(origin, room);
+        }
         map.floor_sections = sections.clone().into();
         map.set_elevation(z);
         Ok(SiteFloor {
