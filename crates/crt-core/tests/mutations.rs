@@ -254,3 +254,5 @@ mod progression;
 
 #[path = "mutations/purification.rs"]
 mod purification;
+#[path = "mutations/traits.rs"]
+mod traits;
