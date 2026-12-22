@@ -1439,6 +1439,8 @@ impl View {
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
+                let resident = self.visible_npc(game, pos, in_sight);
+                let someone = monster.is_some() || resident.is_some();
                 let charge = pos != player
                     && !hidden
                     && game
@@ -1456,12 +1458,10 @@ impl View {
                 let covered = vehicle || body || exit.is_some();
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
-                    .and_then(|s| s.marker(pos, monster.is_some()))
+                    .and_then(|s| s.marker(pos, someone))
                     .or_else(|| {
                         let sign = signs.iter().rev().find(|mark| mark.at == pos)?;
-                        let occupied = monster.is_some()
-                            || pos == player
-                            || self.visible_npc(game, pos, in_sight).is_some();
+                        let occupied = someone || pos == player;
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
                             || (in_sight && !covered && game.world.dangerous_trap(pos));
@@ -1479,15 +1479,15 @@ impl View {
                     } else {
                         self.paint(color, symbol)
                     });
-                } else if charge {
-                    row.push_str(&self.paint(DANGER, '^'));
-                } else if let Some(field) = field {
-                    row.push_str(&field);
-                } else if let Some(hostile) = self.visible_npc(game, pos, in_sight) {
+                } else if let Some(hostile) = resident {
                     row.push_str(&self.paint(
                         if hostile { DANGER } else { MINT },
                         if hostile { 'X' } else { 'N' },
                     ));
+                } else if charge {
+                    row.push_str(&self.paint(DANGER, '^'));
+                } else if let Some(field) = field {
+                    row.push_str(&field);
                 } else if vehicle {
                     row.push_str(&self.paint(WATER, 'V'));
                 } else if body {

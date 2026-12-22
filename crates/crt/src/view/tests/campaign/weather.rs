@@ -48,6 +48,14 @@ fn forecast_matches_the_campaign_clock_without_advancing_it() {
     assert_eq!(game.mission.world.weather(), Some(&expected));
 }
 
+/// The square beyond the one next to the survivor. The resident of the shelter
+/// stands on the first one and is drawn above a field there.
+fn past_the_resident(world: &crt_core::World) -> Point {
+    let next = world.player().neighbor(Direction::East).unwrap();
+    assert!(world.npc_at(next).is_some_and(|npc| !npc.hostile));
+    next.neighbor(Direction::East).unwrap()
+}
+
 /// An obscured square must not reveal its contents. The player marker
 /// stays visible in a fire and waiting stops at the first damaging second.
 #[test]
@@ -55,10 +63,11 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     let mut game = climate();
     let world = &mut game.mission.world;
     let here = world.player();
-    let east = here.neighbor(Direction::East).unwrap();
-    let beyond = east.neighbor(Direction::East).unwrap();
+    let plume = past_the_resident(world);
+    let beyond = plume.neighbor(Direction::East).unwrap();
     world.add_field(beyond, FieldKind::NuclearGas, 1).unwrap();
-    world.add_field(east, FieldKind::Smoke, 3).unwrap();
+    assert!(world.can_see(beyond));
+    world.add_field(plume, FieldKind::Smoke, 3).unwrap();
     world.add_field(here, FieldKind::Fire, 3).unwrap();
     assert!(!world.can_see(beyond));
     screens(&game, |lang, screen| {
@@ -66,7 +75,10 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
             screen.contains(lang.text("# ▲ 불 3", "# ▲ Fire 3")),
             "{screen}"
         );
-        assert!(screen.contains("@≋") || screen.contains("@ ≋"), "{screen}");
+        assert!(
+            screen.contains("@N≋") || screen.contains("@ N ≋"),
+            "{screen}"
+        );
         assert!(!screen.contains('☢'), "{screen}");
     });
     game.key('#').unwrap();
@@ -267,28 +279,31 @@ fn fungicidal_gas_has_its_own_name_and_symbol_after_reload() {
     }
 }
 
-/// A dense cloud is visible on the neighboring tile. Neither client may
+/// A dense cloud is visible beside the resident. Neither client may
 /// reveal the radioactive field behind the cloud through remembered terrain.
 #[test]
 fn fungicidal_gas_hides_the_field_behind_it() {
     let mut run = climate();
     let world = &mut run.mission.world;
-    let east = world.player().neighbor(Direction::East).unwrap();
-    let behind = east.neighbor(Direction::East).unwrap();
+    let cloud = past_the_resident(world);
+    let behind = cloud.neighbor(Direction::East).unwrap();
     world.add_field(behind, FieldKind::NuclearGas, 1).unwrap();
     assert!(world.can_see(behind));
-    world.add_field(east, FieldKind::FungicidalGas, 3).unwrap();
+    world.add_field(cloud, FieldKind::FungicidalGas, 3).unwrap();
     assert!(!world.can_see(behind));
     #[cfg(feature = "graphics")]
     {
         assert_eq!(
-            crate::view::graphical::hazard(world, east),
+            crate::view::graphical::hazard(world, cloud),
             Some((FieldKind::FungicidalGas, 3))
         );
         assert_eq!(crate::view::graphical::hazard(world, behind), None);
     }
     screens(&run, |_, screen| {
-        assert!(screen.contains("@8") || screen.contains("@ 8"), "{screen}");
+        assert!(
+            screen.contains("@N8") || screen.contains("@ N 8"),
+            "{screen}"
+        );
         assert!(!screen.contains('☢'), "{screen}");
     });
 }
