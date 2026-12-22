@@ -1,6 +1,8 @@
 //! Spawn outside the survivor's field of view. Roaming monsters that
 //! later leave active play rejoin at their own square, never the player's.
+//! As in BN only the ground level takes them back. Below it they stay put.
 use super::*;
+use crate::overmap::LevelCoord;
 
 fn can_rejoin(m: &Monster<'_>, now: u64) -> bool {
     m.hp > 0
@@ -48,6 +50,7 @@ impl Hordes {
         } else {
             self.packs.push(Pack {
                 pos,
+                z: 0,
                 target: pos,
                 interest: 15,
                 city: self.rolls.below(2) == 0,
@@ -98,21 +101,20 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn arrive_hordes(&mut self) {
-        if !self.senses_enabled()
-            || self.hp == 0
-            || self.map.elevation() != 0
-            || self.map.width() < 24
-            || self.map.height() < 24
+        if !self.senses_enabled() || self.hp == 0 || self.map.width() < 24 || self.map.height() < 24
         {
             return;
         }
         let Some(hordes) = self.lifecycle.as_ref().and_then(|l| l.hordes.as_ref()) else {
             return;
         };
-        let Some(region) = RegionCoord::from_zone_id(self.active_zone()) else {
+        let Some(LevelCoord { region, z }) = LevelCoord::travel_zone(self.active_zone())
+            .filter(|level| level.z <= 0 && level.z == self.map.elevation())
+        else {
             return;
         };
-        if !hordes.packs.iter().any(|pack| pack.pos.region() == region) {
+        let here = |pack: &Pack| pack.z == z && pack.pos.region() == region;
+        if !hordes.packs.iter().chain(hordes.below()).any(here) {
             return;
         }
         let mut life = self.lifecycle.take().expect("enabled");
@@ -124,16 +126,20 @@ impl World<'_> {
         let mut arrivals = Vec::new();
         let data = self.map.catalog();
         let base = Submap::center(region);
-        let mut packs = std::mem::take(&mut hordes.packs);
+        // The packs below ground keep their own random stream.
+        let (mut packs, mut rolls) = match &mut hordes.underground {
+            Some(below) if z < 0 => (std::mem::take(&mut below.packs), below.rolls),
+            _ => (std::mem::take(&mut hordes.packs), hordes.rolls),
+        };
         for pack in &mut packs {
-            if pack.pos.region() != region {
+            if !here(pack) {
                 continue;
             }
             let mut sites = (0..144)
                 .map(|i| submap_tile(&self.map, pack.pos, i))
                 .filter(|&p| {
                     p != self.player
-                        && self.map.outdoors(p)
+                        && (z < 0 || self.map.outdoors(p))
                         && self.map.standing_cost(p).is_some()
                         && self
                             .map
@@ -160,7 +166,7 @@ impl World<'_> {
                     if sites.is_empty() {
                         return None;
                     }
-                    let p = sites.swap_remove(hordes.rolls.below(sites.len() as u64) as usize);
+                    let p = sites.swap_remove(rolls.below(sites.len() as u64) as usize);
                     self.map
                         .at(p)
                         .filter(|&c| def.allows_water_depth(c))
@@ -175,9 +181,8 @@ impl World<'_> {
                 // A group investigates its last target. Never refresh that
                 // target from the player's current location after spawning.
                 let mut axis = |n: i64, size: u16| -> u16 {
-                    (n * i64::from(size / 2) + i64::from(size / 4) + hordes.rolls.below(12) as i64
-                        - 6)
-                    .clamp(0, i64::from(size - 1)) as u16
+                    (n * i64::from(size / 2) + i64::from(size / 4) + rolls.below(12) as i64 - 6)
+                        .clamp(0, i64::from(size - 1)) as u16
                 };
                 let goal = Point {
                     x: axis(pack.target.0 - base.0, self.map.width()),
@@ -199,7 +204,10 @@ impl World<'_> {
             });
         }
         packs.retain(|p| !p.members.is_empty());
-        hordes.packs = packs;
+        match &mut hordes.underground {
+            Some(below) if z < 0 => (below.packs, below.rolls) = (packs, rolls),
+            _ => (hordes.packs, hordes.rolls) = (packs, rolls),
+        }
         self.lifecycle = Some(life);
         let now = self.elapsed_moves;
         for slot in arrivals {

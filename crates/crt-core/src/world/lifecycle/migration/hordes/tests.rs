@@ -1,7 +1,7 @@
-use super::*;
+use super::{underground::Underground, *};
 use crate::{
-    community::CommunityCatalog, Action, Calendar, Cell, Direction, Outcome, Survivor,
-    WorldSnapshot,
+    community::CommunityCatalog, overmap::LevelCoord, Action, Calendar, Cell, Direction, Outcome,
+    Survivor, WorldSnapshot,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 const START: Point = Point { x: 11, y: 11 };
 const EAST: &str = "frontier/1/0";
 const BELOW: &str = "level/0/0/-1";
+const PLATFORM: &str = "level/0/0/-2";
 
 fn catalog() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -85,6 +86,7 @@ fn stage(w: &mut World<'_>, pos: Submap, n: u16) {
         Pack {
             members: (0..n).collect(),
             pos,
+            z: 0,
             target: Submap(0, 0),
             interest: 100,
             city: false,
@@ -412,4 +414,297 @@ fn overmap_information_is_limited_to_sight_or_one_local_rumor() {
     );
     stage(&mut night, Submap(8, 0), 7);
     assert!(night.horde_sightings().is_empty());
+}
+
+/// A new game of this release, with packs below ground as well.
+fn modern(hour: u8) -> World<'static> {
+    let mut w = start(hour, false);
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    w.enable_hordes().unwrap();
+    w
+}
+fn dug(id: &str) -> World<'static> {
+    let mut floor = fresh(true);
+    floor
+        .map
+        .set_elevation(LevelCoord::from_zone_id(id).unwrap().z);
+    floor
+}
+fn descend(w: &mut World<'_>, id: &str) {
+    let floor = w.zone_map(id).is_none().then(|| dug(id));
+    w.enter_zone(id, floor).unwrap();
+}
+fn restored(snapshot: Value, hour: u8) -> Result<World<'static>> {
+    let mut next = modern(hour);
+    let snapshot: WorldSnapshot = serde_json::from_value(snapshot)?;
+    next.restore_snapshot(&snapshot, |id| Ok(dug(id)))?;
+    Ok(next)
+}
+fn resumed(w: &World<'_>, hour: u8) -> World<'static> {
+    let next = restored(saved(w), hour).unwrap();
+    assert_eq!(saved(&next), saved(w));
+    next
+}
+fn deep<'w>(w: &'w mut World<'_>) -> &'w mut Underground {
+    state_mut(w).underground.as_mut().unwrap()
+}
+fn dug_out(w: &World<'_>) -> Tunnels {
+    let life = w.lifecycle.as_ref().unwrap();
+    Tunnels::new(Frontier::new(life.seed), life.zones.keys())
+}
+/// Keep the first pack of a floor and put it somewhere else.
+fn alone(w: &mut World<'_>, z: i8, pos: Submap) -> Vec<u16> {
+    let pack = deep(w).packs.iter_mut().find(|p| p.z == z).unwrap();
+    (pack.pos, pack.target, pack.interest) = (pos, pos, 100);
+    pack.city = false;
+    pack.members.clone()
+}
+
+/// The packs above ground must not notice the ones below. Play the same six
+/// hours and shots by the rules of an earlier release and by the new ones.
+/// The old save has no new field, and neither game accepts the other's.
+#[test]
+fn packs_below_ground_leave_the_surface_hordes_alone() {
+    let mut old = start(12, true);
+    let mut new = modern(12);
+    let count = state(&old).roster.len();
+    assert!(state(&new).roster.len() > count);
+    let surface = |w: &World<'_>| {
+        let mut hordes = saved(w)["lifecycle"]["hordes"].clone();
+        let fields = hordes.as_object_mut().unwrap();
+        fields.remove("rules");
+        fields.remove("underground");
+        (hordes, saved(w)["monsters"].clone())
+    };
+    for shot in 0..6 {
+        for w in [&mut old, &mut new] {
+            w.emit_sound(Point { x: 3, y: 20 }, 110 + 16 * shot)
+                .unwrap();
+            w.advance_time(24 * PERIOD as u32).unwrap();
+        }
+        assert_eq!(surface(&old), surface(&new));
+    }
+    let hordes = &saved(&old)["lifecycle"]["hordes"];
+    assert!(hordes.get("underground").is_none());
+    assert!(!hordes.to_string().contains("\"z\""));
+    let packs = &saved(&new)["lifecycle"]["hordes"]["underground"]["packs"];
+    for pack in packs.as_array().unwrap() {
+        assert!([-1, -2].contains(&pack["z"].as_i64().unwrap()), "{pack}");
+    }
+    reload(&old, 12);
+    resumed(&new, 12);
+    assert!(restored(saved(&old), 12).is_err());
+    let snapshot = serde_json::from_value(saved(&new)).unwrap();
+    assert!(start(12, true)
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
+}
+
+/// Let every pack wander for five days. It has to travel, but each square it
+/// passes lies in the tunnels of its own floor, and it never slips between
+/// two closed regions. The sewer ends at the edge of its city.
+#[test]
+fn tunnel_packs_walk_on_their_floor_and_never_enter_the_rock() {
+    let mut w = modern(12);
+    let frontier = Frontier::new(42);
+    let tunnels = dug_out(&w);
+    let forest = (1..=3)
+        .map(|y| RegionCoord::new(2, y))
+        .find(|&r| frontier.kind(r) == RegionKind::Wilderness)
+        .unwrap();
+    assert!(!tunnels.open(forest, -1) && !tunnels.open(forest, -2));
+    assert!(!tunnels.open(RegionCoord::VALLEY, -1) && tunnels.open(RegionCoord::VALLEY, -2));
+    assert!(!tunnels.open(RegionCoord::VALLEY, -3));
+    let starts = deep(&mut w)
+        .packs
+        .iter()
+        .map(|p| (p.members.clone(), p.z, p.pos))
+        .collect::<Vec<_>>();
+    let mut far = BTreeMap::<i8, u64>::new();
+    let roster = Arc::clone(&state(&w).roster);
+    for _ in 0..2880 {
+        let before = deep(&mut w).packs.iter().map(|p| p.pos).collect::<Vec<_>>();
+        deep(&mut w).advance(&tunnels, &roster);
+        for ((pack, old), (members, z, home)) in deep(&mut w).packs.iter().zip(before).zip(&starts)
+        {
+            assert_eq!((&pack.members, pack.z), (members, *z));
+            let now = pack.pos;
+            assert!(now.0.abs_diff(old.0) <= 1 && now.1.abs_diff(old.1) <= 1);
+            for at in [now, pack.target, Submap(now.0, old.1), Submap(old.0, now.1)] {
+                assert!(tunnels.open(at.region(), *z), "{pack:?} from {old:?}");
+            }
+            let trip = far.entry(*z).or_default();
+            *trip = home.distance(now).max(*trip);
+        }
+    }
+    assert!((3..=5).contains(&far[&-1]), "{far:?}");
+    assert!(far[&-2] > 14, "{far:?}");
+}
+
+/// A shot on the platform reaches the pack in the same subway, which turns
+/// two corners to get there. Neither the sewer above nor the ground hears
+/// it. A shot in the open reaches the sewer, but not the floor below that.
+#[test]
+fn a_tunnel_pack_follows_a_sound_on_its_own_floor() {
+    let mut w = modern(12);
+    let hub = Frontier::new(42).city_center(RegionCoord::new(7, 7));
+    let city = Submap::center(hub);
+    alone(&mut w, -2, Submap(city.0, 6));
+    alone(&mut w, -1, city);
+    stage(&mut w, Submap(4, 0), 3);
+    descend(&mut w, PLATFORM);
+    let surface = |w: &World<'_>| {
+        let hordes = &saved(w)["lifecycle"]["hordes"];
+        (hordes["packs"].clone(), hordes["rolls"].clone())
+    };
+    let old = (surface(&w), saved(&w));
+    w.emit_sound(START, 109).unwrap();
+    assert_eq!(old.1["lifecycle"], saved(&w)["lifecycle"]);
+    w.emit_sound(START, 130).unwrap();
+    assert_eq!(old.0, surface(&w));
+    let targets = |w: &mut World<'_>| {
+        [-1, -2].map(|z| {
+            let pack = deep(w).packs.iter().find(|p| p.z == z).unwrap();
+            pack.target
+        })
+    };
+    assert_eq!(targets(&mut w), [city, Submap(0, 0)]);
+    // Stop halfway and compare the resumed walk with the uninterrupted one.
+    let walk = |w: &mut World<'_>, ticks| w.advance_time(ticks * PERIOD as u32).unwrap();
+    walk(&mut w, 8);
+    let pack = deep(&mut w).packs.iter().find(|p| p.z == -2).unwrap();
+    assert!(pack.pos != Submap(city.0, 6) && pack.pos != Submap(0, 0));
+    let mut next = resumed(&w, 12);
+    for w in [&mut w, &mut next] {
+        walk(w, 60);
+    }
+    assert_eq!(saved(&next), saved(&w));
+    assert!(w.monsters().iter().any(|m| w.from_horde(m)));
+
+    let mut w = modern(12);
+    let near = Submap::center(RegionCoord::new(1, 1));
+    alone(&mut w, -1, near);
+    alone(&mut w, -2, Submap(6, 0));
+    w.emit_sound(START, 180).unwrap();
+    let [sewer, subway] = targets(&mut w);
+    assert_eq!(subway, Submap(6, 0));
+    // The valley has no sewer. The pack comes as close as the pipes allow.
+    assert_ne!(sewer, near);
+    assert!(dug_out(&w).open(sewer.region(), -1));
+}
+
+/// Sounds cross floors at 42 dB each and meet no snow inside a tunnel.
+#[test]
+fn sound_loses_its_strength_between_floors() {
+    use movement::{power, power_below};
+    use RegionKind::{Road, Wilderness};
+    use Season::{Summer, Winter};
+    assert_eq!(power_below(110, Wilderness, Winter, -2, -2), Some(23));
+    assert_eq!(power_below(109, Road, Summer, -2, -2), None);
+    assert_eq!(power_below(151, Road, Summer, -2, -1), None);
+    assert_eq!(power_below(152, Road, Summer, -2, -1), Some(23));
+    for volume in 0..=255 {
+        for z in [-1, -2] {
+            assert_eq!(
+                power_below(volume, Wilderness, Winter, 0, z),
+                power(volume, Wilderness, Winter, z)
+            );
+        }
+    }
+}
+
+/// A pack appears only on its own floor and out of sight. Leave the platform
+/// and return: BN lets nobody below ground rejoin a horde, so the wounded
+/// zombie waits there, and a save in between keeps it.
+#[test]
+fn a_tunnel_pack_arrives_on_its_floor_and_stays_there() {
+    let mut w = modern(12);
+    let members = alone(&mut w, -2, Submap(1, 1));
+    w.advance_travel(1).unwrap();
+    assert!(w.monsters().is_empty());
+    descend(&mut w, BELOW);
+    w.advance_travel(1).unwrap();
+    assert!(w.monsters().is_empty());
+    descend(&mut w, PLATFORM);
+    let rolls = state(&w).rolls;
+    w.arrive_hordes();
+    assert_eq!(state(&w).rolls, rolls);
+    assert_eq!(w.monsters().len(), members.len());
+    for (m, uid) in w.monsters().iter().zip(&members) {
+        assert_eq!(w.monster_origin(m), (ORIGIN, usize::from(*uid)));
+        assert!(m.position.x >= 12 && m.position.y >= 12);
+        assert!(!w.can_see(m.position));
+    }
+    assert!(!deep(&mut w).packs.iter().any(|p| p.members == members));
+    assert!(w.horde_sightings().is_empty());
+    w.zombies[0].hp = 2;
+    let mut w = resumed(&w, 12);
+    w.enter_zone("valley", None).unwrap();
+    w.advance_time(3 * PERIOD as u32).unwrap();
+    assert!(state(&w).wounded.is_empty());
+    let left = &w.zones.parked[PLATFORM].monsters;
+    assert_eq!(left.len(), members.len());
+    assert_eq!(left[0].hp, 2);
+    resumed(&w, 12);
+}
+
+/// A pack near the surface city must not betray itself on the map of the
+/// surface, where a horde of the same size would be marked.
+#[test]
+fn the_region_map_does_not_show_packs_below_ground() {
+    let mut w = modern(12);
+    let members = alone(&mut w, -2, Submap(2, 0));
+    let pack = deep(&mut w).packs.iter_mut().find(|p| p.members == members);
+    pack.unwrap().members = (0..9).collect();
+    assert!(w.horde_sightings().is_empty());
+    stage(&mut w, Submap(2, 0), 9);
+    assert_eq!(w.horde_sightings().len(), 1);
+}
+
+/// Refuse a pack in the rock, on another floor or among the packs above
+/// ground, a lost or doubled member and a missing tunnel section.
+#[test]
+fn invalid_underground_packs_are_refused() {
+    let mut w = modern(12);
+    w.advance_time(PERIOD as u32).unwrap();
+    let original = saved(&w);
+    restored(original.clone(), 12).unwrap();
+    let packs = original["lifecycle"]["hordes"]["underground"]["packs"].clone();
+    let at = |z: i64| {
+        let mut rows = packs.as_array().unwrap().iter();
+        rows.position(|p| p["z"] == z).unwrap()
+    };
+    let (sewer, subway) = (at(-1), at(-2));
+    for error in 0..11 {
+        let mut input = original.clone();
+        let hordes = &mut input["lifecycle"]["hordes"];
+        let below = &mut hordes["underground"]["packs"];
+        match error {
+            0 => below[sewer]["pos"] = json!([0, 0]),
+            1 => below[subway]["pos"] = json!([4, 4]),
+            2 => below[subway]["target"] = json!([4, 4]),
+            3 => below[subway]["target"] = json!([0, 4096]),
+            4 => below[sewer]["z"] = json!(-2),
+            5 => below[sewer]["z"] = json!(-3),
+            6 => {
+                below[sewer].as_object_mut().unwrap().remove("z");
+            }
+            7 => {
+                let pack = below.as_array_mut().unwrap().remove(subway);
+                hordes["packs"].as_array_mut().unwrap().push(pack);
+            }
+            8 => {
+                below.as_array_mut().unwrap().remove(subway);
+            }
+            9 => below[subway]["interest"] = json!(14),
+            _ => {
+                hordes.as_object_mut().unwrap().remove("underground");
+            }
+        }
+        assert!(restored(input, 12).is_err(), "case {error}");
+    }
+    let mut early = saved(&modern(12));
+    let pack = &mut early["lifecycle"]["hordes"]["underground"]["packs"][subway];
+    pack["pos"] = pack["target"].clone();
+    assert!(restored(early, 12).is_err());
 }
