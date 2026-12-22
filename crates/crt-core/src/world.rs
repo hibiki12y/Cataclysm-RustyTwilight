@@ -109,6 +109,9 @@ use crate::{
 pub const MOVES_PER_TURN: u32 = 100;
 pub const PLAYER_MAX_HP: u16 = 100;
 pub const PLAYER_DAMAGE: u16 = 40;
+/// Vanished items that a world remembers. A line that tells of them has no
+/// room for more.
+const FADED_LIMIT: usize = 8;
 
 // Hit location and coverage must not change the sequence of damage dice.
 const HIT_SEED: u64 = 0x6869_745f_7061_7274;
@@ -441,6 +444,8 @@ pub struct World<'a> {
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
     last_rust: Vec<u64>,
+    /// See [`World::faded_items`].
+    faded: Vec<(u64, Item)>,
 }
 
 impl<'a> World<'a> {
@@ -538,6 +543,7 @@ impl<'a> World<'a> {
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
             last_rust: Vec::new(),
+            faded: Vec::new(),
         })
     }
 

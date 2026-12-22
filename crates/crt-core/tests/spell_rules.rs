@@ -941,7 +941,8 @@ fn a_storm_aims_by_itself() {
 }
 
 /// The tentacle takes the free hands and lasts 7500 turns. A fist of stone
-/// finds them full and goes to the pack for 4000 turns. Both end on time.
+/// finds them full and goes to the pack for 4000 turns. Both end on time, and
+/// the world records the turn of each, however long the waits are.
 #[test]
 fn conjured_weapons_leave_the_hands() {
     let trial = Trial {
@@ -969,6 +970,14 @@ fn conjured_weapons_leave_the_hands() {
     assert_eq!(held(&w).as_deref(), Some("tentacle_whip"));
     let fist = left(&w, "stonefist").unwrap();
     assert!((3990..=4000).contains(&fist), "{fist}");
+    let now = w.elapsed_moves() / 100;
+    let ends = ["stonefist", "tentacle_whip"].map(|name| {
+        let end = now + u64::from(left(&w, name).unwrap());
+        (end, w.map().catalog().item_kind(name).unwrap())
+    });
+    let mut long = w.clone();
+    long.advance_time(8000 * 100).unwrap();
+    assert_eq!(long.faded_items(), ends);
     w.advance_time((fist - 1) * 100).unwrap();
     assert_eq!(left(&w, "stonefist"), Some(1));
     let mut w = resumed(start(), &w);
@@ -978,6 +987,7 @@ fn conjured_weapons_leave_the_hands() {
     let whip = left(&w, "tentacle_whip").unwrap();
     w.advance_time(whip * 100).unwrap();
     assert_eq!(held(&w), None);
+    assert_eq!(resumed(start(), &w).faded_items(), ends);
 }
 
 /// A save belongs to one set of rules. Neither an earlier nor a later game

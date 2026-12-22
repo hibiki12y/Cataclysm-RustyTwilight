@@ -588,7 +588,7 @@ impl View {
                                     menu.index + 1,
                                     vessels.len(),
                                     it.id,
-                                    world.item_id(it.kind)
+                                    self.own_name(world, it.id, world.item_id(it.kind))
                                 )),
                             ));
                             let mut label = format!("+{n}  {}", world.item_id(kind));

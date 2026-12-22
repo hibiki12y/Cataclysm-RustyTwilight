@@ -16,7 +16,7 @@ use self::{
 use super::{
     items::snapshot::{resolve, Ids, Inventory},
     ranged::RangedState,
-    Injuries, Survivor, WeaponWear, WeaponWearEvent, World, PLAYER_MAX_HP,
+    Injuries, Survivor, WeaponWear, WeaponWearEvent, World, FADED_LIMIT, PLAYER_MAX_HP,
 };
 use crate::{random::Random, BodyPart, Distance};
 
@@ -34,6 +34,8 @@ struct Feedback {
     wear: Option<(u64, String, bool)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rust: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    faded: Vec<(u64, String)>,
     healed: u16,
     treated: Option<BodyPart>,
     stopped_running: bool,
@@ -343,6 +345,11 @@ impl<'a> World<'a> {
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
                 rust: self.last_rust.clone(),
+                faded: self
+                    .faded
+                    .iter()
+                    .map(|&(turn, kind)| (turn, self.item_id(kind).to_owned()))
+                    .collect(),
                 wear: self
                     .last_weapon_wear
                     .map(|e| (e.id, self.item_id(e.kind).to_owned(), e.destroyed)),
@@ -809,6 +816,19 @@ impl<'a> World<'a> {
             "invalid salt water damage record"
         );
         self.last_rust.clone_from(&f.rust);
+        let now = s.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+        ensure!(
+            (f.faded.is_empty() || self.in_wave(1))
+                && f.faded.len() <= FADED_LIMIT
+                && f.faded.windows(2).all(|pair| pair[0] <= pair[1])
+                && f.faded.iter().all(|&(turn, _)| turn <= now),
+            "invalid record of vanished items"
+        );
+        self.faded = f
+            .faded
+            .iter()
+            .map(|(turn, id)| Ok((*turn, resolve(data, id)?)))
+            .collect::<Result<_>>()?;
         self.last_weapon_wear = if let Some((id, name, destroyed)) = &f.wear {
             ensure!(*id > 0 && *id <= last, "invalid weapon wear record");
             Some(WeaponWearEvent {

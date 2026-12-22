@@ -320,7 +320,7 @@ impl View {
                 detail
             };
             let room = width.saturating_sub(prefix.width() + detail.width());
-            let label = fit_name(name, room);
+            let label = name.fit(room);
             let gap = " ".repeat(room.saturating_sub(label.width()));
             let color = if active {
                 AMBER
@@ -453,7 +453,8 @@ impl View {
                 let name = fit_name(name, width.saturating_sub(prefix.width() + cost.width()));
                 format!("{prefix}{name}{cost}")
             } else {
-                format!("{action} ×{count}  {time}   #{}  {name}", it.id)
+                let note = self.note(world, it.id);
+                format!("{action} ×{count}  {time}   #{}  {name}{note}", it.id)
             }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))

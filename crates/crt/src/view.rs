@@ -16,6 +16,7 @@ mod items;
 mod maintenance;
 pub(crate) mod marks;
 mod mobility;
+mod names;
 mod needs;
 pub(crate) mod notices;
 pub(crate) mod panels;
@@ -157,15 +158,6 @@ fn fit_name(name: &str, width: usize) -> String {
 }
 
 impl View {
-    /// BN item::tname shows an inactive robot's label in place of the
-    /// type name.
-    fn instance_name<'a>(&self, game: &'a Mission, it: crt_core::ItemInstance) -> &'a str {
-        game.world
-            .robot_item(it.id)
-            .and_then(|state| state.label.as_deref())
-            .unwrap_or_else(|| self.item(game, it.kind).1)
-    }
-
     /// Map, pickup report and equipment shortcuts share the same glyphs.
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
@@ -1358,10 +1350,11 @@ impl View {
         } else {
             (PALE, String::new())
         };
+        let faded = self.faded(game, since).unwrap_or_default();
         // Measure before adding ANSI escapes. A long strike can accumulate many blocked hits.
         let mut time = format!("  {} s", seconds(cost));
-        let width =
-            1 + text.width() + effect.width() + wound.width() + guard.width() + time.width();
+        let effects = effect.width() + faded.width();
+        let width = 1 + text.width() + effects + wound.width() + guard.width() + time.width();
         if width > usize::from(cols) {
             if taken > 0 {
                 wound = format!("  @-{taken}");
@@ -1371,14 +1364,19 @@ impl View {
         let text = fit_name(
             text,
             usize::from(cols)
-                .saturating_sub(1 + effect.width() + wound.width() + guard.width() + time.width()),
+                .saturating_sub(1 + effects + wound.width() + guard.width() + time.width()),
         );
         let effect = if effect.is_empty() {
             effect
         } else {
             self.paint(color, effect)
         };
-        format!("{text}{effect}{}{time}", wounds(&wound))
+        let faded = if faded.is_empty() {
+            faded
+        } else {
+            self.paint(AMBER, faded)
+        };
+        format!("{text}{effect}{faded}{}{time}", wounds(&wound))
     }
 
     fn guide(session: &Session, exits: &[campaign::Exit]) -> Option<Guide> {

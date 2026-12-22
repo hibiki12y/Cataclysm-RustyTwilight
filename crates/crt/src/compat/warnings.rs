@@ -70,7 +70,7 @@ const WARNINGS: &[(&str, &str)] = &[
     // Monsters and pets
     ("Negative moves of non-friendly monsters were omitted.", "우호적이지 않은 몬스터의 음수 이동력은 제외했습니다."),
     ("Fractions below a hundredth of a monster move were omitted.", "몬스터 이동력의 100분의 1 미만은 제외했습니다."),
-    ("Temporary allies do not acquire pet or payment permissions.", "일시적인 아군은 애완동물 권한이나 지불 권한을 얻지 않습니다."),
+    ("Temporary allies do not acquire pet or payment permissions.", "일시적인 아군은 반려동물 권한이나 지불 권한을 얻지 않습니다."),
     ("Long monster stuns and knockdowns were limited to 255 seconds.", "몬스터의 긴 기절과 넘어짐을 255초로 제한했습니다."),
     ("Unsupported monster effects were omitted.", "지원하지 않는 몬스터 효과는 제외했습니다."),
     ("Some firearm timers were shortened to the current weapon limits.", "일부 총기 타이머를 현재 무기의 한도로 줄였습니다."),
@@ -78,9 +78,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unsupported monster attack timers were omitted.", "지원하지 않는 몬스터의 공격 타이머는 제외했습니다."),
     ("Unknown robot ammunition was omitted.", "알 수 없는 로봇 탄약은 제외했습니다."),
     ("An unsupported BN milking or shearing activity was omitted.", "지원하지 않는 BN 젖 짜기나 털 깎기 작업은 제외했습니다."),
-    ("An unsupported BN pet training activity was omitted.", "지원하지 않는 BN 애완동물 훈련 작업은 제외했습니다."),
-    ("An unsupported BN pet play activity was omitted.", "지원하지 않는 BN 애완동물 놀이 작업은 제외했습니다."),
-    ("An unsupported BN pet stash activity was omitted.", "지원하지 않는 BN 애완동물 가방 보관 작업은 제외했습니다."),
+    ("An unsupported BN pet training activity was omitted.", "지원하지 않는 BN 반려동물 훈련 작업은 제외했습니다."),
+    ("An unsupported BN pet play activity was omitted.", "지원하지 않는 BN 반려동물 놀이 작업은 제외했습니다."),
+    ("An unsupported BN pet stash activity was omitted.", "지원하지 않는 BN 반려동물 가방 보관 작업은 제외했습니다."),
     // Residents and missions
     ("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "NPC는 몸통 체력을 씁니다. 온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
     ("Followers in other areas guard their original position until recruited.", "다른 구역의 동료는 다시 합류할 때까지 원래 자리를 지킵니다."),

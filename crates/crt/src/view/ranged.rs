@@ -534,7 +534,7 @@ impl View {
         ];
         if let Some(id) = sight.thrown {
             if let Some(it) = world.instance(id) {
-                let (_, name) = self.item(game, it.kind);
+                let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
                 if let Some(blast) = world.explosion_stats(it.kind) {
                     rows.push(self.paint(
