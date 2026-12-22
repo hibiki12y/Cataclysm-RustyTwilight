@@ -175,10 +175,9 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut spells = BTreeMap::new();
         for &(id, level) in known {
-            let spell = self.spell(id).context("unknown spell")?;
+            let spell = data.playable_spell(id, |wave| self.in_wave(wave));
             ensure!(
-                self.playable_spells().any(|s| s.id == id)
-                    && level <= spell.level_cap
+                spell.is_some_and(|s| level <= s.level_cap)
                     && spells.insert(id.to_owned(), level).is_none(),
                 "unsupported, duplicate or over-level spell {id}"
             );

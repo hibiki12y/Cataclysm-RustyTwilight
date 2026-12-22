@@ -327,6 +327,15 @@ impl Catalog {
         open(later.since).then_some(&later.spell)
     }
 
+    /// The definition of a spell that a character can know in the open waves.
+    pub(crate) fn playable_spell(&self, id: &str, open: impl Fn(u16) -> bool) -> Option<&Spell> {
+        let early = self.spell(id).filter(|spell| spell.supported());
+        early.or_else(|| {
+            let later = self.magic.later.spells.get(id)?;
+            (later.learnable && open(later.since)).then_some(&later.spell)
+        })
+    }
+
     /// The spells of the open waves, and whether each can be learned.
     pub(crate) fn later_spells(
         &self,

@@ -323,7 +323,13 @@ impl BnSave {
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
         ]);
-        let progress = Some(progress::Progress::read(&mut player, data, &mut warnings)?);
+        let wave = super::rules::Wave::CURRENT;
+        let progress = Some(progress::Progress::read(
+            &mut player,
+            data,
+            wave,
+            &mut warnings,
+        )?);
         let actors = Some(actors::Actors::read(
             &player,
             turn,
@@ -469,7 +475,7 @@ impl BnSave {
         }
         Ok(Self {
             version,
-            wave: Some(super::rules::Wave::CURRENT),
+            wave: Some(wave),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
