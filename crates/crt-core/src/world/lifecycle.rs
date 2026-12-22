@@ -376,12 +376,18 @@ impl World<'_> {
     /// New campaigns keep concrete death effects separate from periodic
     /// evolution and decay so earlier snapshots retain their corpse rules.
     pub fn enable_death_effects(&mut self) -> Result<()> {
+        let bile = self.in_wave(1);
         let life = self.lifecycle.as_mut().context("missing lifecycle")?;
         ensure!(
             self.elapsed_moves == 0 && self.hp > 0 && life.death_rules.is_none(),
             "death effects require a new world"
         );
-        life.death_rules = Some(self.map.catalog().death_hash()?);
+        let data = self.map.catalog();
+        let mut rules = data.death_hash()?;
+        if bile {
+            rules = data.bile_hash(rules)?;
+        }
+        life.death_rules = Some(rules);
         self.items.exact_wrecks = true;
         Ok(())
     }
