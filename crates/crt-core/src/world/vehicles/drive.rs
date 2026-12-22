@@ -416,6 +416,11 @@ impl World<'_> {
             let damage = severity * 10;
             if let Some(at) = point {
                 if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
+                    // Older games resolve the death around the place that
+                    // the vehicle left.
+                    if self.in_wave(1) {
+                        self.settle_drive(v, data)?;
+                    }
                     ensure!(
                         self.finish_strike(index, u32::from(damage) * 2) != Outcome::Blocked,
                         "blocked collision loot"
@@ -462,6 +467,17 @@ impl World<'_> {
         }
         Ok(turns)
     }
+
+    /// A drive moves a copy of the vehicle. Put that copy and its riders into
+    /// the world before an event that asks what stands on a square.
+    pub(super) fn settle_drive(&mut self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
+        self.player = v.seat(data).context("lost driver's seat")?;
+        self.move_passengers(v);
+        *self.vehicle_mut(v.id) = v.clone();
+        self.refresh_vehicle_sight();
+        Ok(())
+    }
+
     pub(super) fn driving_obstacle(&self, at: Point, id: u32) -> bool {
         !road(&self.map, at)
             || self

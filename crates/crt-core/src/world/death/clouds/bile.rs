@@ -45,6 +45,14 @@ impl Burst {
     }
 }
 
+impl MonsterDefinition {
+    /// How many times one death of this creature staggers its neighbors.
+    pub(in crate::world) fn bile_bursts(&self) -> u64 {
+        let deaths = self.life.death_functions.iter();
+        deaths.filter_map(|id| Burst::read(id)).count() as u64
+    }
+}
+
 /// Compare one three-sided die per point. Bare skin has none and always loses.
 fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
     let mut dice = |n: u16| (0..n).map(|_| 1 + rolls.below(3)).sum::<u64>();

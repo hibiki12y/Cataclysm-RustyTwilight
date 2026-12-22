@@ -407,6 +407,17 @@ fn impossible_effects_are_refused() {
         zombie["timers"]["pet_push_debt"] = json!(debt);
         refused(HUGE, wrong);
     }
+    // A dead zombie explains none, although it is a recorded death.
+    let zombie = Scene {
+        source: "mon_zombie",
+        ..HUGE
+    };
+    let mut wrong = save(&zombie.burst());
+    let neighbor = &mut wrong["zones"][0]["monsters"][1];
+    neighbor["credit"] = json!(0);
+    neighbor["timers"] = timers;
+    neighbor["timers"]["pet_push_debt"] = json!(1);
+    refused(zombie, wrong);
     let old = Scene {
         wave: false,
         ..HUGE

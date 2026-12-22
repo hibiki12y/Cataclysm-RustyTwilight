@@ -168,7 +168,8 @@ impl World<'_> {
             // The cage stores timers only. A positive balance from before
             // capture cannot coexist with a later unpaid step.
             check.credit = 0;
-            self.validate_move_balance(&check)?;
+            // The dead have no species yet when a load reads the cages.
+            self.validate_move_balance(&check, self.ended_lives())?;
             self.validate_gun_clocks(&check, self.elapsed_moves)?;
             check.clear_pursuit();
             ensure!(&check.timers == timers, "invalid captured pursuit");

@@ -39,7 +39,8 @@ impl Monster<'_> {
 }
 
 impl World<'_> {
-    pub(super) fn validate_move_balance(&self, m: &Monster<'_>) -> Result<()> {
+    /// `bursts` limits how often a boomer can have delayed this creature.
+    pub(super) fn validate_move_balance(&self, m: &Monster<'_>, bursts: u64) -> Result<()> {
         let debt = m.move_debt_hundredths();
         let initial = m.native.as_ref().map_or(0, |n| n.move_debt);
         // A swimming step costs at most twice 50 times a u16 endpoint.
@@ -54,9 +55,9 @@ impl World<'_> {
             .map(|gun| u64::from(gun.fire_cost.max(gun.aim.cost)) * SCALE)
             .max()
             .unwrap_or(0);
-        // Every boomer that burst beside it can add to what it already owed.
+        // Every burst beside it can add to what it already owed.
         let daze = if self.in_wave(1) {
-            self.ended_lives() * u64::from(BURST_DAZE) * SCALE
+            bursts * u64::from(BURST_DAZE) * SCALE
         } else {
             0
         };
