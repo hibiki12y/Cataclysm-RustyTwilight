@@ -213,6 +213,47 @@ fn existing_class_does_not_reteach_missing_grants() {
     assert!(resumed.inactive_class_spells().is_none());
 }
 
+/// The spell that burns the eyes conjures a scar over them. BN saves the worn
+/// scar with its remaining turns. Import one, and the survivor sees only the
+/// next square until it disappears, also after a reload.
+#[test]
+fn an_imported_overcharge_burn_blinds_until_it_disappears() {
+    let files = books(json!([]), json!([]));
+    let open = |worn: Value| {
+        edit_native(&files, "test.sav", |s| s["player"]["worn"] = worn);
+        opening(&read(&files).unwrap()).unwrap()
+    };
+    let far = |w: &World| {
+        let p = w.player();
+        Point { x: p.x + 2, y: p.y }
+    };
+    let healthy = open(json!([{"typeid":"backpack"}]));
+    assert!(healthy.can_see(far(&healthy)));
+    let first = open(json!([
+        {"typeid":"backpack"},
+        {"typeid":"overcharge_burn_scar","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"4"}}
+    ]));
+    let mut w = first.clone();
+    let mut items = w.instances();
+    let scar = items.find(|it| w.item_id(it.kind) == "overcharge_burn_scar");
+    let scar = scar.unwrap().id;
+    drop(items);
+    assert_eq!(w.conjured_seconds(scar), Some(4));
+    for left in (1..=4).rev() {
+        assert_eq!(w.conjured_seconds(scar), Some(left));
+        assert!(!w.can_see(far(&w)), "{left}");
+        let mut copy = first.clone();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&copy), bytes(&w));
+        assert!(!copy.can_see(far(&copy)), "{left}");
+        w = copy;
+        w.advance_time(100).unwrap();
+    }
+    assert!(w.instance(scar).is_none());
+    assert!(w.can_see(far(&w)));
+}
+
 #[path = "spell_books.rs"]
 mod spell_books;
 

@@ -665,6 +665,9 @@
 - A creature that appears during play, a change of a body's species and a
   revival need a cause in `BIRTHS` or `BODIES` in `lifecycle/births.rs`.
   Spawn number ranges live only in `RANGES` there and may never move.
+- A conjured item is in `Magic::creations` when a spell of this game made it
+  and in `NativeItemState::conjured` when BN did. Ask `conjured_seconds`, or
+  read `imported_conjurations` as well, also when a save is checked.
 - Before you count an imported item variable as special, compare it with
   `ItemDefinition::item_vars`: BN copies those into every item of the type.
   An item with a record cannot be sold, because stock is a count.

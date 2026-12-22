@@ -73,14 +73,20 @@ impl World<'_> {
     pub fn conjuration(&self, id: u64) -> Option<&SpellStatus> {
         self.magic.as_ref()?.creations.get(&id)
     }
+
+    /// A carried burn covers the eyes, whether this game or BN conjured it.
     pub(in crate::world) fn conjured_blindness(&self) -> bool {
+        const BURN: &str = "overcharge_burn";
+        let carried = |id| self.instance(id).filter(|it| it.position.is_none());
+        let made = self.magic.iter().flat_map(|m| &m.creations);
         self.map.catalog().extended_spells()
-            && self.magic.as_ref().is_some_and(|m| {
-                m.creations.iter().any(|(&id, effect)| {
-                    effect.spell == "overcharge_burn"
-                        && self.instance(id).is_some_and(|it| it.position.is_none())
-                })
-            })
+            && (made
+                .filter(|(_, effect)| effect.spell == BURN)
+                .any(|(&id, _)| carried(id).is_some())
+                || self
+                    .imported_conjurations()
+                    .filter_map(|(id, _)| carried(id))
+                    .any(|it| self.spell(BURN).and_then(|s| self.product(s)) == Some(it.kind)))
     }
 
     pub(in crate::world) fn conjured_light(&self) -> u16 {

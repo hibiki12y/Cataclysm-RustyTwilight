@@ -70,17 +70,20 @@ impl World<'_> {
         Some(turns.saturating_sub(passed))
     }
 
+    /// The conjured items of the BN save on every floor, with the turn on
+    /// which each disappears.
+    pub(in crate::world) fn imported_conjurations(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let states = self.items.native.0.iter();
+        states.filter_map(|(&id, state)| Some((id, u64::from(state.conjured?.max(1)))))
+    }
+
     /// Remove the imported conjured items whose last turn has passed. They end
     /// on every floor, like those of this game.
     pub(in crate::world) fn end_imported_conjurations(&mut self) {
         let turn = self.elapsed_moves / SECOND;
         let ended: Vec<_> = self
-            .items
-            .native
-            .0
-            .iter()
-            .filter(|(_, state)| state.conjured.is_some_and(|n| u64::from(n.max(1)) <= turn))
-            .map(|(&id, _)| id)
+            .imported_conjurations()
+            .filter_map(|(id, last)| (last <= turn).then_some(id))
             .collect();
         for id in ended {
             self.dismiss_item(id);
