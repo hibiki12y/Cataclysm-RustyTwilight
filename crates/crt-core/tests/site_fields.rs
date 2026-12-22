@@ -186,7 +186,7 @@ fn actual_lower_zone_receives_mapgen_gas() {
     let region = Overmap::new(43);
     let home = region.landmark(Site::Shelter).unwrap();
     let loc = "sloc_basement_meth";
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let fresh = || {
         let mut w = World::new(region.generate(data).unwrap(), home).unwrap();
         let start = sites

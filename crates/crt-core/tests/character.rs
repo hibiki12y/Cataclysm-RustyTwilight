@@ -512,16 +512,21 @@ fn traits_intelligence_and_fatigue_affect_learning() {
 #[test]
 fn start_location_variants_resolve_supported_map_ids() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (_, maps) = Catalog::load_with_maps(&root).unwrap();
+    let (data, maps) = Catalog::load_with_maps(&root).unwrap();
     let (_, characters) = checkout();
-    let houses = characters.start_maps("sloc_house", &maps);
+    let houses = characters.start_maps("sloc_house", &data, &maps);
     assert!(houses.contains(&"house_01".to_owned()));
-    assert_eq!(houses, characters.start_maps("sloc_house_boarded", &maps));
-    let sites = characters.start_maps("sloc_cemetery", &maps);
+    assert_eq!(
+        houses,
+        characters.start_maps("sloc_house_boarded", &data, &maps)
+    );
+    let sites = characters.start_maps("sloc_cemetery", &data, &maps);
     assert!(sites.contains(&"cemetery_4square_00".to_owned()));
     assert!(sites.contains(&"Cemetery_1b".to_owned()));
     assert!(!sites.contains(&"cemetery_small".to_owned()));
-    assert!(characters.start_maps("sloc_hospital", &maps).is_empty());
+    assert!(characters
+        .start_maps("sloc_hospital", &data, &maps)
+        .is_empty());
 }
 
 /// Install every scenario site on several valley layouts. An unsupported
@@ -539,7 +544,7 @@ fn all_scenario_locations_leave_a_route_out_of_the_valley() {
     let (_, characters) = checkout();
     let sites: Vec<_> = characters
         .start_locations()
-        .map(|loc| (loc, characters.start_maps(loc, &maps)))
+        .map(|loc| (loc, characters.start_maps(loc, &data, &maps)))
         .collect();
     let supported = sites.iter().filter(|(_, ids)| !ids.is_empty()).count();
     eprintln!(

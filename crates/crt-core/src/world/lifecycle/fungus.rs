@@ -162,18 +162,15 @@ impl World<'_> {
                 .bionic("bio_taste_blocker")
                 .map(|b| (b, b.taste_blocker())),
         )?;
-        for id in data.item_ids() {
-            if let Some(filter) = data
-                .item_kind(id)
-                .and_then(|kind| data.gas_mask_filter(kind))
-            {
-                let def = data.item_definition(id).expect("gas mask");
+        for (item, def) in data.item_entries() {
+            let id = &def.id;
+            if let Some(filter) = data.gas_mask_filter(item) {
                 hash.record(&(id, filter, def.charges_per_use))?;
-                if let Some(hood) = data.item_kind(id).and_then(|kind| data.filter_hood(kind)) {
+                if let Some(hood) = data.filter_hood(item) {
                     hash.record(&(hood, def.wind_resist, def.wet_loss, &def.flags))?;
                 }
             }
-            if let Some(stats) = data.item_definition(id).and_then(|def| def.fungicide) {
+            if let Some(stats) = def.fungicide {
                 hash.record(&(id, stats))?;
             }
         }

@@ -1,7 +1,8 @@
 //! Project BN item groups onto item ids and quantities before containers, charges and damage.
 //! See Item_factory::load_item_group and Item_group::create in the BN checkout.
 
-use std::collections::BTreeMap;
+mod text;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
@@ -229,18 +230,22 @@ impl Group {
 
     fn extend(&mut self, values: &[Value], field: &str, outfit: bool) -> Result<()> {
         for (i, value) in values.iter().enumerate() {
-            if let Some(mut entry) = Entry::parse(value, field, outfit)
+            if let Some(entry) = Entry::parse(value, field, outfit)
                 .with_context(|| format!("{field} entry {}", i + 1))?
             {
-                if self.collection {
-                    entry.probability = entry.probability.min(100);
-                }
-                entry.inherit(self.ammo, self.magazine);
-                self.total += u64::from(entry.probability);
-                self.entries.push(entry);
+                self.push(entry);
             }
         }
         Ok(())
+    }
+
+    fn push(&mut self, mut entry: Entry) {
+        if self.collection {
+            entry.probability = entry.probability.min(100);
+        }
+        entry.inherit(self.ammo, self.magazine);
+        self.total += u64::from(entry.probability);
+        self.entries.push(entry);
     }
 
     fn load(value: &Value, default: &str, previous: Option<Self>, outfit: bool) -> Result<Self> {
@@ -321,7 +326,7 @@ impl Group {
 
     fn validate<'a>(
         &'a self,
-        data: &Catalog,
+        has_item: &dyn Fn(&str) -> bool,
         groups: &ItemGroups,
         edges: &mut Vec<&'a String>,
     ) -> Result<()> {
@@ -332,13 +337,13 @@ impl Group {
         {
             match target {
                 Target::Item(name) => {
-                    ensure!(name == "null" || data.has_item(name), "unknown item {name}")
+                    ensure!(name == "null" || has_item(name), "unknown item {name}")
                 }
                 Target::Group(name) => {
                     ensure!(groups.contains(name), "unknown item group {name}");
                     edges.push(name);
                 }
-                Target::Inline(group) => group.validate(data, groups, edges)?,
+                Target::Inline(group) => group.validate(has_item, groups, edges)?,
             }
         }
         Ok(())
@@ -383,6 +388,13 @@ impl ItemGroups {
     }
 
     pub(crate) fn add(&mut self, text: &str) -> Result<()> {
+        if let Ok(text::Named { id, group }) = serde_json::from_str(text) {
+            // A repeated id edits the older group.
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(id) {
+                slot.insert(group);
+                return Ok(());
+            }
+        }
         let value: Value = serde_json::from_str(text)?;
         self.insert(&value, false)
     }
@@ -451,11 +463,14 @@ impl ItemGroups {
     }
 
     pub(crate) fn validate(&self, catalog: &Catalog) -> Result<()> {
+        // The groups name each item several times.
+        let items: HashSet<_> = catalog.item_ids().collect();
+        let has_item = |id: &str| items.contains(id);
         let mut edges = BTreeMap::new();
         for (name, group) in &self.0 {
             let links = edges.entry(name.clone()).or_insert_with(Vec::new);
             group
-                .validate(catalog, self, links)
+                .validate(&has_item, self, links)
                 .with_context(|| format!("item group {name}"))?;
         }
         check_cycles("item group", &edges, |links| links.iter().copied())
@@ -496,7 +511,7 @@ impl Catalog {
                 Value::Array(entries) => Group::nested(entries, false, false)?,
                 _ => Group::load(value, "distribution", None, false)?,
             };
-            group.validate(self, &self.item_groups, &mut Vec::new())?;
+            group.validate(&|id| self.has_item(id), &self.item_groups, &mut Vec::new())?;
             draw.group(&group, 0)?;
         }
         Ok(draw.items)
@@ -522,9 +537,11 @@ impl ItemSource {
                 catalog.item_groups.contains(name) || catalog.has_item(name),
                 "unknown item group or item {name}"
             ),
-            Source::Inline(group) => {
-                group.validate(catalog, &catalog.item_groups, &mut Vec::new())?
-            }
+            Source::Inline(group) => group.validate(
+                &|id| catalog.has_item(id),
+                &catalog.item_groups,
+                &mut Vec::new(),
+            )?,
         }
         Ok(())
     }
@@ -686,7 +703,6 @@ impl<'a> Draw<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::path::Path;
 
     fn catalog(defs: Vec<Value>) -> Result<Catalog> {
         let mut records = vec![
@@ -908,7 +924,7 @@ mod tests {
     /// Exercise all named BN groups, including sparse, empty and multiply defined ones.
     #[test]
     fn checkout_item_group_draws_reference_concrete_items() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let data = Catalog::load(&root).unwrap();
         let groups = &data.item_groups;
         assert_eq!(groups.len(), 2828);

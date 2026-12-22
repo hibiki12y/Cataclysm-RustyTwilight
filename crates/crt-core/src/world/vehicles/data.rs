@@ -1,6 +1,11 @@
 //! BN vehicle parts, directional shapes, assembly lists and mapgen groups.
+mod assembly;
 use crate::{
-    catalog::{self, optional},
+    catalog::{
+        self,
+        optional::{self, Layers, Selection},
+        records::Record,
+    },
     fingerprint::Fingerprint,
 };
 use anyhow::{ensure, Context, Result};
@@ -11,6 +16,52 @@ use std::{
     path::Path,
     sync::Arc,
 };
+
+/// Only few members of the frequent mapgen, ammunition and construction
+/// records concern vehicles.
+pub(crate) const RECORDS: Selection<Row> = Selection {
+    kinds: KINDS,
+    project,
+    whole: Row::Other,
+};
+
+/// A record that this catalog reads.
+pub(crate) enum Row {
+    /// A vehicle in the usual form, with a list of its parts.
+    Vehicle(String, VehiclePrototype),
+    Other(Value),
+}
+
+fn project(row: Record<'_>) -> Result<Option<Row>> {
+    let value = match row.kind() {
+        "mapgen" => {
+            if row.get("om_terrain").is_none() {
+                return Ok(None);
+            }
+            let mut map =
+                row.pick(|key| matches!(key, "type" | "weight" | "disabled" | "om_terrain"))?;
+            if row.inner("place_vehicles").is_some() {
+                map["object"] = row.pick_inner(|key| key == "place_vehicles")?;
+            }
+            map
+        }
+        "AMMO" => {
+            if row.get("fuel").is_none() {
+                return Ok(None);
+            }
+            row.pick(|key| matches!(key, "type" | "id" | "ident" | "abstract" | "fuel"))?
+        }
+        "construction" if row.get("vehicle_start") != Some("true") => return Ok(None),
+        "vehicle" => {
+            if let Some((id, vehicle)) = assembly::read(row) {
+                return Ok(Some(Row::Vehicle(id, vehicle)));
+            }
+            row.value()?
+        }
+        _ => row.value()?,
+    };
+    Ok(Some(Row::Other(value)))
+}
 
 const KINDS: &[&str] = &[
     "vehicle_part",
@@ -55,6 +106,19 @@ pub struct Mount {
 pub struct VehiclePrototype {
     pub name: String,
     pub parts: Vec<Mount>,
+}
+
+impl VehiclePrototype {
+    fn check(&self, rules: &Rules) -> Result<()> {
+        for (index, Mount { part, .. }) in self.parts.iter().enumerate() {
+            ensure!(
+                rules.parts.contains_key(part),
+                "unknown vehicle part {part}"
+            );
+            ensure!(index < super::MAX_PARTS, "too many vehicle parts");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -265,15 +329,16 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
 }
 
 impl VehicleCatalog {
-    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
-        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
+    pub(crate) fn load_layers(data: Layers) -> Result<Self> {
+        let (rows, base_len) = data.rows_and_base_len(&RECORDS)?;
         Self::build_with_overlays(rows, base_len)
     }
     pub fn load(root: &Path) -> Result<Self> {
-        Self::build(optional::load(root, KINDS)?)
+        Self::build(optional::load(root, &RECORDS)?)
     }
     pub fn from_json(text: &str) -> Result<Self> {
-        Self::build(optional::parse(text, KINDS)?)
+        let rows = optional::parse(text, KINDS)?;
+        Self::build(rows.into_iter().map(Row::Other).collect())
     }
     pub fn parts(&self) -> &BTreeMap<String, PartDefinition> {
         &self.0.parts
@@ -284,16 +349,23 @@ impl VehicleCatalog {
     pub fn groups(&self) -> &BTreeMap<String, Vec<(String, u32)>> {
         &self.0.groups
     }
-    fn build(rows: Vec<Value>) -> Result<Self> {
+    fn build(rows: Vec<Row>) -> Result<Self> {
         let n = rows.len();
         Self::build_with_overlays(rows, n)
     }
-    fn build_with_overlays(rows: Vec<Value>, base_len: usize) -> Result<Self> {
+    fn build_with_overlays(rows: Vec<Row>, base_len: usize) -> Result<Self> {
         let mut rules = Rules::default();
         let mut raw = BTreeMap::new();
         let mut prototypes = vec![];
-        for (index, mut row) in rows.into_iter().enumerate() {
+        for (index, row) in rows.into_iter().enumerate() {
             let overlay = index >= base_len;
+            let mut row = match row {
+                Row::Vehicle(id, vehicle) => {
+                    prototypes.push((id, Ok(vehicle), overlay));
+                    continue;
+                }
+                Row::Other(row) => row,
+            };
             if row["type"] == "construction" {
                 if row["vehicle_start"] == true && row["post_special"] == "done_vehicle" {
                     ensure!(
@@ -316,7 +388,7 @@ impl VehicleCatalog {
                     ensure!(overlay || !raw.contains_key(&id), "duplicate vehicle part");
                     optional::insert_revision(&mut raw, id, row)?;
                 }
-                Some("vehicle") => prototypes.push((id, row, overlay)),
+                Some("vehicle") => prototypes.push((id, Err(row), overlay)),
                 Some("vehicle_group") => {
                     rules
                         .groups
@@ -360,7 +432,11 @@ impl VehicleCatalog {
             }
         }
         for (id, row, overlay) in prototypes {
-            let p = prototype(&row, &rules).with_context(|| format!("vehicle {id}"))?;
+            let p = match row {
+                Ok(vehicle) => vehicle.check(&rules).map(|()| vehicle),
+                Err(row) => prototype(&row, &rules),
+            }
+            .with_context(|| format!("vehicle {id}"))?;
             ensure!(
                 rules.prototypes.insert(id, p).is_none() || overlay,
                 "duplicate vehicle"

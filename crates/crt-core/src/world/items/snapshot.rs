@@ -248,7 +248,7 @@ impl World<'_> {
             // An empty pack may already have disappeared. Its action, dose,
             // flags and serving stats still matter when resuming an illness.
             hash.record(&"BN oral disease treatments")?;
-            for def in data.item_ids().filter_map(|id| data.item_definition(id)) {
+            for def in data.item_definitions() {
                 if let Some(dose) = def.medicine {
                     hash.record(&(def, dose))?;
                 }

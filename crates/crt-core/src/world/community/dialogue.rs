@@ -2,8 +2,10 @@
 //! invokes the associated mission effects, checks a trial or changes a reward.
 
 use super::{data::text, MissionDefinition, World};
+use crate::catalog::records::Record;
+use anyhow::Result;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -54,6 +56,26 @@ impl MissionDefinition {
     }
 }
 
+/// Keep only the line of a snippet that `snippets` would choose.
+pub(super) fn snippet(row: Record<'_>) -> Result<Option<Value>> {
+    let Some(list) = row.get("text").filter(|list| list.starts_with('[')) else {
+        return row.value().map(Some);
+    };
+    for line in serde_json::from_str::<Vec<&RawValue>>(list)? {
+        let line = serde_json::from_str(line.get())?;
+        if readable(text(&line)) {
+            let mut value = row.pick(|key| matches!(key, "type" | "category"))?;
+            value["text"] = line;
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+fn readable(line: &str) -> bool {
+    !line.trim().is_empty() && !line.contains(['<', '>']) && !line.chars().any(char::is_control)
+}
+
 /// Resolve just the tags used by a mission. Prefer a concrete variant so a
 /// recursive snippet cannot change the length of a reopened reading page.
 pub(super) fn snippets(rows: &[Value]) -> BTreeMap<String, String> {
@@ -81,9 +103,9 @@ pub(super) fn snippets(rows: &[Value]) -> BTreeMap<String, String> {
             if !used.contains(tag) {
                 return None;
             }
-            let line = super::data::effects(&row["text"]).map(text).find(|s| {
-                !s.trim().is_empty() && !s.contains(['<', '>']) && !s.chars().any(char::is_control)
-            })?;
+            let line = super::data::effects(&row["text"])
+                .map(text)
+                .find(|s| readable(s))?;
             Some((tag.to_owned(), line.to_owned()))
         })
         .collect()
@@ -117,7 +139,11 @@ mod tests {
     #[test]
     fn mission_dialogue_matches_the_checkout() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let rows = crate::catalog::optional::load(&root, &["mission_definition"]).unwrap();
+        let rows = crate::catalog::optional::load(
+            &root,
+            &crate::catalog::optional::all(&["mission_definition"]),
+        )
+        .unwrap();
         let mut scripted = 0;
         for row in &rows {
             let catalog = CommunityCatalog::from_json(&row.to_string()).unwrap();

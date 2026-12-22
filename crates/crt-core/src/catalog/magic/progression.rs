@@ -1,5 +1,6 @@
 //! Expand only an explicitly selected spell pack. Legacy spellbooks and
 //! fingerprints must retain their original set of supported definitions.
+use super::super::optional::{all, id, load};
 pub(crate) use super::chains::Followup;
 use super::coverage::Roster;
 use super::{damage, energy, Catalog, Scale, Spell, SpellEffect, SpellEnergy};
@@ -168,16 +169,15 @@ impl Catalog {
             !self.spell_progression(),
             "spell progression already enabled"
         );
-        for row in
-            super::super::optional::load(&root.join("ter_fur_transform"), &["ter_furn_transform"])?
-        {
+        for row in load(
+            &root.join("ter_fur_transform"),
+            &all(&["ter_furn_transform"]),
+        )? {
             if matches!(
                 row["id"].as_str(),
                 Some("druidic_renewal" | "move_earth" | "fungicide")
             ) {
-                self.magic
-                    .transformations
-                    .insert(super::super::optional::id(&row)?.to_owned(), row);
+                self.magic.transformations.insert(id(&row)?.to_owned(), row);
             }
         }
         let objects = self
@@ -210,8 +210,8 @@ impl Catalog {
             &root.join("requirements/spell_requirements.json"),
         )?)?;
         let mut effects = BTreeMap::new();
-        for row in super::super::optional::load(&root.join("effects"), &["effect_type"])? {
-            effects.insert(super::super::optional::id(&row)?.to_owned(), row);
+        for row in load(&root.join("effects"), &all(&["effect_type"]))? {
+            effects.insert(id(&row)?.to_owned(), row);
         }
         let mut spells = BTreeMap::new();
         let pack = Expansion {

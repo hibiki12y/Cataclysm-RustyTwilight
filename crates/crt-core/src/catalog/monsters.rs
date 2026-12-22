@@ -545,8 +545,7 @@ impl Sources {
     pub(super) fn begin_layer(&mut self) {
         self.fixed.clear();
     }
-    pub(super) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
-        let record: Value = serde_json::from_str(text)?;
+    pub(super) fn add(&mut self, record: Value, file: &Path, index: usize) -> Result<()> {
         let (id, template) = match (record.get("id"), record.get("abstract")) {
             (Some(id), None) => (identifier(id)?, false),
             (None, Some(id)) => (identifier(id)?, true),
@@ -794,6 +793,9 @@ impl super::Catalog {
                     def.apply(&row)?;
                 }
                 id.clone_into(&mut def.id);
+                if !self.has_monster(id) {
+                    self.late.insert(id.to_owned());
+                }
                 self.monsters.definitions.insert(id.to_owned(), def);
             }
         }
@@ -823,7 +825,7 @@ mod pet_training_tests {
         .into_iter()
         .enumerate()
         {
-            sources.add(&row.to_string(), Path::new("training.json"), index)?;
+            sources.add(row, Path::new("training.json"), index)?;
         }
         let defs = sources.resolve(&Factions::default())?.definitions;
         let child = defs["inherited"].pet_training.as_ref().unwrap();

@@ -235,8 +235,7 @@ impl NativeSpellStudy {
                 && world.spell_progression()
                 && eligible
                 && data
-                    .item_ids()
-                    .filter_map(|id| data.item_definition(id))
+                    .item_definitions()
                     .any(|item| item.teaches_spells.contains(&self.spell)),
             "unavailable imported spell study"
         );

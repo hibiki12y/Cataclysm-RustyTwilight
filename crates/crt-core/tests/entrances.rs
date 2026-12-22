@@ -148,7 +148,7 @@ fn all_expedition_locations() {
                 assert_eq!(b.sections(-1).unwrap()[0].map, "water_tower_-1zl");
                 w.validate_layered_zones().unwrap();
             } else {
-                let ids = chars.projected_start_maps(loc, maps);
+                let ids = chars.projected_start_maps(loc, data, maps);
                 let start = sites
                     .prepare_expedition(&mut w, &region, maps, loc, &ids)
                     .unwrap();

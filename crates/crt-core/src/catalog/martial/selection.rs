@@ -101,11 +101,7 @@ impl Catalog {
         for t in self.techniques() {
             h.record(&(&t.id, t.selection))?;
         }
-        for d in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
-            .filter(|d| !d.techniques.is_empty())
-        {
+        for d in self.item_definitions().filter(|d| !d.techniques.is_empty()) {
             h.record(&(&d.id, &d.techniques))?;
         }
         Ok(h.finish())

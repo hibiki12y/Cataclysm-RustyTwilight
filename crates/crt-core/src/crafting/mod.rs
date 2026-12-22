@@ -12,14 +12,52 @@ pub use service::{
     RepairResult, TailoringPreview, WorkReport,
 };
 mod requirements;
+use requirements::Needs;
 
-use crate::catalog::optional;
-use anyhow::{Context, Result};
+use crate::catalog::optional::{self, Layers, Selection};
+use anyhow::{ensure, Context, Result};
 pub use recipe::Recipe;
 pub use requirements::{Component, Quality, Requirements};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+pub(crate) const RECORDS: Selection<Row> = Selection {
+    kinds: KINDS,
+    project: |row| match row.kind() {
+        "recipe" | "uncraft" => {
+            let needs = Needs::read(row);
+            let known = |key: &str| needs.is_some() && Needs::holds(key);
+            let value = row.pick(|key| !known(key) && !key.starts_with("//"))?;
+            Ok(Some(Row { value, needs }))
+        }
+        "fault" | "material" | "MIGRATION" | "requirement" => {
+            let value = row.pick(|key| !key.starts_with("//"))?;
+            Ok(Some(value.into()))
+        }
+        _ => Ok(Some(capabilities::pick(row)?.into())),
+    },
+    whole: |mut row| {
+        if let Some(members) = row.as_object_mut() {
+            members.retain(|key, _| !key.starts_with("//"));
+        }
+        row.into()
+    },
+};
+
+/// A record. The usual form of its own requirements is already decoded and
+/// not in the value. No other record inherits them.
+#[derive(Debug)]
+pub(crate) struct Row {
+    value: Value,
+    needs: Option<Needs>,
+}
+
+impl From<Value> for Row {
+    fn from(value: Value) -> Self {
+        Self { value, needs: None }
+    }
+}
 
 const KINDS: &[&str] = &[
     "recipe",
@@ -72,16 +110,17 @@ fn ensure_reversible(recipe: &Recipe) -> Result<()> {
 }
 
 impl RecipeCatalog {
-    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
-        Self::build(optional::layers(root, extra, KINDS)?)
+    pub(crate) fn load_layers(data: Layers) -> Result<Self> {
+        Self::build(data.rows_and_base_len(&RECORDS)?.0)
     }
     pub fn load(root: &Path) -> Result<Self> {
-        Self::build(optional::load(root, KINDS)?)
+        Self::build(optional::load(root, &RECORDS)?)
     }
     pub fn from_json(text: &str) -> Result<Self> {
-        Self::build(optional::parse(text, KINDS)?)
+        let rows = optional::parse(text, KINDS)?;
+        Self::build(rows.into_iter().map(Row::from).collect())
     }
-    fn build(rows: Vec<Value>) -> Result<Self> {
+    fn build(rows: Vec<Row>) -> Result<Self> {
         let mut faults = BTreeMap::new();
         let mut recipes = BTreeMap::new();
         let mut explicit = BTreeMap::new();
@@ -89,7 +128,14 @@ impl RecipeCatalog {
         let mut raw = BTreeMap::new();
         let mut items = BTreeMap::new();
         let mut migrations = BTreeMap::new();
-        for row in rows {
+        // The requirements of each recipe and each explicit disassembly.
+        let mut own = [BTreeMap::new(), BTreeMap::new()];
+        for Row { value: row, needs } in rows {
+            if let Value::String(id) = row {
+                ensure!(!id.is_empty(), "missing record id");
+                items.insert(id, Value::Object(Map::new()));
+                continue;
+            }
             match row["type"].as_str() {
                 Some("fault") => {
                     if let Some(id) = row["id"].as_str().filter(|id| id.starts_with("fault_gun_")) {
@@ -103,14 +149,18 @@ impl RecipeCatalog {
                 }
                 Some("uncraft") => {
                     if row["obsolete"] != true {
-                        explicit.insert(recipe::id(&row)?, row);
+                        let id = recipe::id(&row)?;
+                        own[1].insert(id.clone(), needs);
+                        explicit.insert(id, row);
                     }
                 }
                 Some("recipe") => {
                     if row["obsolete"] == true {
                         recipes.remove(&recipe::id(&row)?);
                     } else {
-                        optional::insert_revision(&mut recipes, recipe::id(&row)?, row)?;
+                        let id = recipe::id(&row)?;
+                        own[0].insert(id.clone(), needs);
+                        optional::insert_revision(&mut recipes, id, row)?;
                     }
                 }
                 Some("MIGRATION") => {
@@ -144,7 +194,7 @@ impl RecipeCatalog {
         };
         catalog.tools.migrations = migrations;
         for (id, row) in &raw {
-            let needs = Requirements::read(row, &raw, &catalog.tools)
+            let needs = Requirements::read(row, None, &raw, &catalog.tools)
                 .with_context(|| format!("requirement {id}"))?;
             catalog.requirements.insert(id.clone(), needs);
         }
@@ -156,12 +206,14 @@ impl RecipeCatalog {
         let mut rules = crate::fingerprint::Fingerprint::new();
         rules.record(&(&catalog.gun_methods, &catalog.tools.qualities))?;
         catalog.maintenance_rules = rules.finish();
+        // Fill the table at once. Its nodes are large, and the ids are sorted.
+        let mut known = Vec::with_capacity(recipes.len());
         for (id, row) in optional::inherit(recipes, recipe::inherit)? {
             if row.get("abstract").is_some() {
                 continue;
             }
             let needs = catalog
-                .resolve(&row)
+                .resolve_needs(&row, own[0].remove(&id).flatten())
                 .with_context(|| format!("requirements for {id}"))?;
             let reversible = row["reversible"] == true;
             let recipe =
@@ -174,14 +226,15 @@ impl RecipeCatalog {
                     .entry(recipe.result.clone())
                     .or_insert_with(|| recipe.clone());
             }
-            catalog.recipes.insert(id, recipe);
+            known.push((id, recipe));
         }
+        catalog.recipes = known.into_iter().collect();
         for (id, row) in optional::inherit(explicit, recipe::inherit)? {
             if row.get("abstract").is_some() {
                 continue;
             }
             let needs = catalog
-                .resolve(&row)
+                .resolve_needs(&row, own[1].remove(&id).flatten())
                 .with_context(|| format!("uncraft requirements for {id}"))?;
             let recipe =
                 Recipe::read(id.clone(), row, needs).with_context(|| format!("uncraft {id}"))?;

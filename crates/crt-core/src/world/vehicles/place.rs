@@ -4,14 +4,24 @@ mod office;
 use super::{data::Rules, World, FACINGS};
 use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Variant {
     origin: [u16; 2],
     weight: u32,
-    entries: Vec<Placement>,
+    /// All sections of one map share this list.
+    #[serde(serialize_with = "serialize_entries")]
+    entries: Arc<[Placement]>,
+}
+
+fn serialize_entries<S: Serializer>(
+    entries: &Arc<[Placement]>,
+    out: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    entries.as_ref().serialize(out)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -42,7 +52,7 @@ pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
         return Ok(());
     }
     let weight = weight.try_into()?;
-    let entries = read_vehicles(&row["object"]["place_vehicles"])?;
+    let entries: Arc<[_]> = read_vehicles(&row["object"]["place_vehicles"])?.into();
     let mut register = |v: &Value, x: usize, y: usize| -> Result<()> {
         if let Some(id) = v.as_str().filter(|s| *s != "null") {
             let origin = [u16::try_from(x * 24)?, u16::try_from(y * 24)?];
@@ -53,7 +63,7 @@ pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
                 .push(Variant {
                     origin,
                     weight,
-                    entries: entries.clone(),
+                    entries: Arc::clone(&entries),
                 });
         }
         Ok(())
@@ -180,7 +190,7 @@ impl World<'_> {
             .map(|entries| Variant {
                 origin: [0, 0],
                 weight: 1,
-                entries,
+                entries: entries.into(),
             });
         for tile in layout {
             let ordinary = data
@@ -198,7 +208,7 @@ impl World<'_> {
                 .chain(camp.as_ref().filter(|_| tile.map == "field"))
             {
                 let mut rng = Random(seed ^ 0x7665_6869_636c_6573);
-                for entry in &section.entries {
+                for entry in section.entries.iter() {
                     for _ in 0..pick(entry.repeat, &mut rng) {
                         if rng.below(100) >= u64::from(entry.chance) {
                             continue;

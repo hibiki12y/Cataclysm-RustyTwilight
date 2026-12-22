@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::super::{
-    items::{assigned, tags},
+    items::{assigned, tags, Members},
     positive, string_set, weapon,
 };
 use super::{
@@ -127,7 +127,7 @@ fn number<T: TryFrom<i64>>(data: &Value, key: &str, fallback: T) -> Result<T> {
 impl Slot {
     pub(in crate::catalog) fn apply(
         &mut self,
-        record: &Value,
+        record: Members,
         kind: &str,
         slot: &mut Value,
     ) -> Result<()> {
@@ -147,7 +147,7 @@ impl Slot {
             return self
                 .modification
                 .get_or_insert_with(Default::default)
-                .apply(record);
+                .apply(record.row);
         }
         if kind == "GUN" {
             ensure!(
@@ -155,18 +155,18 @@ impl Slot {
                 "cannot specify both burst and modes"
             );
             // Item_factory reads the nested gun_data after the outer fields.
-            for row in [record, &record["gun_data"]] {
+            for row in [record.row, &record["gun_data"]] {
                 if let Some(value) =
                     assigned(row, "durability", self.firing_durability, Value::as_i64)?
                 {
                     self.firing_durability = value;
                 }
             }
-            tags(record, "faults", &mut self.faults)?;
-            tags(record, "ammo_effects", &mut self.effects)?;
+            tags(&record, "faults", &mut self.faults)?;
+            tags(&record, "ammo_effects", &mut self.effects)?;
             self.mounts
                 .get_or_insert_with(Default::default)
-                .apply(record)?;
+                .apply(record.row)?;
         }
         if matches!(kind, "GUN" | "AMMO") {
             let ammo = kind == "AMMO";
@@ -182,17 +182,17 @@ impl Slot {
                 ("dispersion", &mut shot.dispersion),
                 ("recoil", &mut shot.recoil),
             ] {
-                if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
+                if let Some(n) = assigned(&record, key, i64::from(*field), Value::as_i64)? {
                     *field = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
             }
             damage::assign(
-                record,
+                record.row,
                 if ammo { "damage" } else { "ranged_damage" },
                 &mut shot.damage,
             )?;
             if ammo {
-                tags(record, "effects", &mut self.effects)?;
+                tags(&record, "effects", &mut self.effects)?;
             }
         }
 
@@ -218,13 +218,13 @@ impl Slot {
         };
         for &(key, default) in fields {
             let base = number(slot, key, default)?;
-            if let Some(n) = assigned(record, key, base, Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, base, Value::as_i64)? {
                 slot[key] = n.into();
             }
         }
         if kind == "GUN" {
             if let Some(ml) = assigned(
-                record,
+                &record,
                 "magazine_well",
                 number(slot, "magazine_well", 0)?,
                 weapon::volume_ml,

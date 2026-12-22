@@ -147,7 +147,7 @@ fn exercise(seed: u64, extended: bool) {
         {
             continue;
         }
-        let ids = chars.projected_start_maps(loc, maps);
+        let ids = chars.projected_start_maps(loc, data, maps);
         let mut w = initial.clone();
         let start = sites
             .prepare_start(&mut w, &region, maps, loc, &ids)
@@ -312,7 +312,7 @@ fn a_house_basement_is_not_the_shelter() {
     let region = Overmap::new(43);
     let home = region.landmark(Site::Shelter).unwrap();
     let loc = "sloc_basement_meth";
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let fresh = || {
         let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
         let start = sites

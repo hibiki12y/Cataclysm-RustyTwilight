@@ -29,7 +29,7 @@ fn fresh(seed: u64, loc: &str) -> (World<'static>, SiteStart, Point) {
     let region = Overmap::new(seed);
     let home = region.landmark(Site::Shelter).unwrap();
     let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
-    let ids = chars.projected_start_maps(loc, maps);
+    let ids = chars.projected_start_maps(loc, data, maps);
     let start = sites
         .prepare_expedition(&mut w, &region, maps, loc, &ids)
         .unwrap();
@@ -217,7 +217,7 @@ fn forage_after_leaving_the_basement() {
         )
         .unwrap();
     let region = Overmap::new(seed);
-    let ids = chars.projected_start_maps(&profile.location, maps);
+    let ids = chars.projected_start_maps(&profile.location, data, maps);
     let mut w = World::new(
         region.generate_layered(data).unwrap(),
         region.landmark(Site::Shelter).unwrap(),

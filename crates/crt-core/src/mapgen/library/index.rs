@@ -1,0 +1,258 @@
+//! Maps with nested chunks or scenario projections. Each record is decoded and
+//! checked once, when one of its ids is requested.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use anyhow::{Context, Result};
+
+use super::source::Body;
+use super::{nested, Section, Targets};
+use crate::{Catalog, GeneratedMap, MapSpec, Point};
+
+#[derive(Debug)]
+struct Extra {
+    file: PathBuf,
+    index: usize,
+    weight: u32,
+    size: (u16, u16),
+    locations: Vec<(String, Point)>,
+    repair: Repair,
+    body: Body,
+    state: OnceLock<State>,
+}
+
+/// How to treat a projected record that needs more than its own section.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Repair {
+    #[default]
+    None,
+    /// Admit only as a special section, without any change.
+    Special,
+    OmitRows,
+    Clip,
+}
+
+#[derive(Debug)]
+enum State {
+    Supported(nested::Template),
+    Special(nested::Template),
+    /// Floors and fixed stairs of an unsupported section.
+    Base(MapSpec),
+    Unsupported,
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Index {
+    extra: Vec<Extra>,
+    sections: BTreeMap<String, Vec<Section>>,
+    pub(super) nested: nested::Library,
+}
+
+impl Repair {
+    fn new(locations: &[(String, Point)]) -> Self {
+        let all = |ids: fn(&str) -> bool| locations.iter().all(|(id, _)| ids(id));
+        if all(|id| id == "lab_finale_1level_ice") {
+            return Self::Special;
+        }
+        // Two Necropolis templates contain markers wholly below the
+        // declared OMT grid. BN loads only placements inside a sibling.
+        if all(|id| {
+            matches!(
+                id,
+                "necropolis_a_1"
+                    | "necropolis_a_2"
+                    | "necropolis_a_3"
+                    | "necropolis_a_10"
+                    | "necropolis_a_11"
+                    | "necropolis_a_12"
+                    | "necropolis_d_79"
+                    | "necropolis_d_80"
+                    | "necropolis_d_81"
+            )
+        }) {
+            return Self::OmitRows;
+        }
+        if all(|id| {
+            matches!(
+                id,
+                "island_sand"
+                    | "mi-go_camp1"
+                    | "mi-go_camp2"
+                    | "loffice_tower_13"
+                    | "loffice_tower_14"
+                    | "loffice_tower_15"
+                    | "loffice_tower_16"
+            )
+        }) {
+            return Self::Clip;
+        }
+        Self::None
+    }
+}
+
+impl Index {
+    pub(super) fn projection() -> Self {
+        Self {
+            nested: nested::Library::projection(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn candidates(&self) -> impl Iterator<Item = &str> {
+        self.sections.keys().map(String::as_str)
+    }
+
+    /// The targets must be valid and match the size of the map, if it has one.
+    pub(super) fn add(
+        &mut self,
+        body: Body,
+        targets: Targets,
+        size: (u16, u16),
+        weight: u32,
+        (file, index): (&Path, usize),
+    ) {
+        self.extra.push(Extra {
+            file: file.to_owned(),
+            index,
+            weight,
+            size,
+            locations: targets.origins(),
+            repair: Repair::None,
+            body,
+            state: OnceLock::new(),
+        });
+    }
+
+    /// Index the records after all ids of the strict library are known.
+    pub(super) fn finish<T>(&mut self, excluded: &BTreeMap<String, T>) {
+        self.extra.retain_mut(|entry| {
+            entry
+                .locations
+                .retain(|(id, _)| id != "null" && !excluded.contains_key(id));
+            !entry.locations.is_empty()
+        });
+        for (record, entry) in self.extra.iter_mut().enumerate() {
+            if self.nested.projected() {
+                entry.repair = Repair::new(&entry.locations);
+            }
+            for (id, origin) in &entry.locations {
+                let section = Section {
+                    record,
+                    origin: *origin,
+                };
+                match self.sections.get_mut(id) {
+                    Some(sections) => sections.push(section),
+                    None => {
+                        self.sections.insert(id.clone(), vec![section]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn state(&self, record: usize, catalog: &Catalog) -> &State {
+        let entry = &self.extra[record];
+        entry
+            .state
+            .get_or_init(|| self.check(entry, catalog).unwrap_or(State::Unsupported))
+    }
+
+    fn check(&self, entry: &Extra, catalog: &Catalog) -> Option<State> {
+        let projected = self.nested.projected();
+        let mut spec = nested::Template::read(entry.body.value(), Some(entry.size), projected)?;
+        if spec.size() != entry.size {
+            return None;
+        }
+        let loaded = entry.body.uses_only_loaded(catalog);
+        if entry.repair != Repair::Special && loaded && self.nested.supports(catalog, &spec) {
+            return Some(State::Supported(spec));
+        }
+        match entry.repair {
+            Repair::None => return spec.into_base().map(State::Base),
+            Repair::Special => {}
+            Repair::OmitRows => spec.omit_external_rows(),
+            Repair::Clip => spec.clip = true,
+        }
+        (loaded && self.nested.supports(catalog, &spec)).then_some(State::Special(spec))
+    }
+
+    fn select<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &str,
+        wanted: fn(&State) -> bool,
+    ) -> impl Iterator<Item = (Section, u32)> + 'a {
+        self.sections
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(move |section| wanted(self.state(section.record, catalog)))
+            .map(|&section| (section, self.extra[section.record].weight))
+    }
+
+    /// The weighted variants of an id. The list is empty for an unknown id.
+    pub(super) fn variants<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &str,
+    ) -> impl Iterator<Item = (Section, u32)> + 'a {
+        self.select(catalog, id, |state| matches!(state, State::Supported(_)))
+    }
+
+    pub(super) fn special<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &str,
+    ) -> impl Iterator<Item = (Section, u32)> + 'a {
+        self.select(catalog, id, |state| matches!(state, State::Special(_)))
+    }
+
+    /// Keep an explicit base projection only for a single 24×24 section.
+    /// A fully supported variant in MapLibrary always takes precedence.
+    pub(super) fn base<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        id: &'a str,
+    ) -> impl Iterator<Item = (&'a MapSpec, u32)> + 'a {
+        let sections = self.sections.get(id).into_iter().flatten();
+        sections.filter_map(|section| {
+            let entry = &self.extra[section.record];
+            match self.state(section.record, catalog) {
+                State::Base(spec) if entry.locations.len() == 1 => Some((spec, entry.weight)),
+                _ => None,
+            }
+        })
+    }
+
+    /// Sorted ids with at least one supported variant.
+    pub(super) fn ids<'a>(&'a self, catalog: &'a Catalog) -> impl Iterator<Item = &'a str> + 'a {
+        self.sections
+            .keys()
+            .map(String::as_str)
+            .filter(|id| self.variants(catalog, id).next().is_some())
+    }
+
+    pub(super) fn supported(&self, catalog: &Catalog) -> impl Iterator<Item = usize> + '_ {
+        let known: Vec<_> = (0..self.extra.len())
+            .filter(|&n| matches!(self.state(n, catalog), State::Supported(_)))
+            .collect();
+        known.into_iter()
+    }
+
+    pub(super) fn generate<'a>(
+        &self,
+        record: usize,
+        catalog: &'a Catalog,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let entry = &self.extra[record];
+        let (State::Supported(spec) | State::Special(spec)) = self.state(record, catalog) else {
+            anyhow::bail!("unsupported map record");
+        };
+        self.nested
+            .generate(spec, catalog, seed)
+            .with_context(|| format!("{}: mapgen entry {}", entry.file.display(), entry.index))
+    }
+}

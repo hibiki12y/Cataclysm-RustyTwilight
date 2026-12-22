@@ -7,14 +7,50 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{catalog::optional, fingerprint::Fingerprint, Point};
+use crate::{
+    catalog::{
+        optional::{self, Layers, Selection},
+        records::Record,
+    },
+    fingerprint::Fingerprint,
+    mapgen::ItemGroups,
+    Point,
+};
 
+pub(crate) const RECORDS: Selection = Selection {
+    kinds: KINDS,
+    project: |row| match row.kind() {
+        "mapgen" => section(row),
+        "snippet" => super::dialogue::snippet(row),
+        _ => row.value().map(Some),
+    },
+    whole: |row| row,
+};
+
+/// Of a map, only the target sections and the survivors matter here.
+fn section(row: Record<'_>) -> Result<Option<Value>> {
+    if row.get("om_terrain").is_none() {
+        return Ok(None);
+    }
+    let mut map = row.pick(|key| matches!(key, "type" | "om_terrain"))?;
+    let glyphs = row.inner("npcs").is_some();
+    if glyphs || row.inner("place_npcs").is_some() {
+        map["object"] = row.pick_inner(|key| match key {
+            "place_npcs" | "npcs" => true,
+            "rows" => glyphs,
+            _ => false,
+        })?;
+    }
+    Ok(Some(map))
+}
+
+/// The item groups come first, so that they are easy to leave out.
 const KINDS: &[&str] = &[
+    "item_group",
     "npc",
     "npc_class",
     "skill",
     "mission_definition",
-    "item_group",
     "faction",
     "talk_topic",
     "snippet",
@@ -352,7 +388,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
 
 /// Accept only objectives that have enough data for the game to resolve.
 /// In particular, a named NPC anywhere on the map is not proof of a rescue.
-fn extended_goal(row: &Value, rules: &Rules, groups: &crate::mapgen::ItemGroups) -> Option<Goal> {
+fn extended_goal(row: &Value, rules: &Rules, groups: &ItemGroups) -> Option<Goal> {
     let count = || {
         u32::try_from(row.get("count").map_or(Some(1), Value::as_u64)?)
             .ok()
@@ -472,12 +508,18 @@ fn placements(rules: &mut Rules, row: &Value) {
 }
 
 impl CommunityCatalog {
-    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
-        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
-        Self::build_layers(rows, base_len)
+    /// `groups` are the item groups that the catalog has read from the same
+    /// files. Without them they are part of the rows.
+    pub(crate) fn load_layers(data: Layers, groups: Option<&ItemGroups>) -> Result<Self> {
+        let mut records = RECORDS;
+        if groups.is_some() {
+            records.kinds = &KINDS[1..];
+        }
+        let (rows, base_len) = data.rows_and_base_len(&records)?;
+        Self::build_shared(rows, base_len, groups)
     }
     pub fn load(root: &Path) -> Result<Self> {
-        Self::build(optional::load(root, KINDS)?)
+        Self::build(optional::load(root, &RECORDS)?)
     }
     pub fn from_json(text: &str) -> Result<Self> {
         Self::build(optional::parse(text, KINDS)?)
@@ -514,11 +556,18 @@ impl CommunityCatalog {
         Self::build_layers(rows, n)
     }
     fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
+        Self::build_shared(rows, base_len, None)
+    }
+    fn build_shared(
+        rows: Vec<Value>,
+        base_len: usize,
+        shared: Option<&ItemGroups>,
+    ) -> Result<Self> {
         let mut rules = Rules {
             mission_snippets: super::dialogue::snippets(&rows),
             ..Rules::default()
         };
-        let mut groups = crate::mapgen::ItemGroups::default();
+        let mut groups = ItemGroups::default();
         let mut pending = BTreeMap::new();
         let mut maps = std::collections::BTreeSet::new();
         for (index, row) in rows.into_iter().enumerate() {
@@ -700,8 +749,9 @@ impl CommunityCatalog {
         let mut fingerprint = Fingerprint::new();
         fingerprint.record(&rules)?;
         rules.legacy_hash = fingerprint.finish();
+        let groups = shared.unwrap_or(&groups);
         for (id, row) in &pending {
-            if let Some(goal) = extended_goal(row, &rules, &groups) {
+            if let Some(goal) = extended_goal(row, &rules, groups) {
                 // A target in a procedural wilderness needs the corresponding
                 // generator before a player can actually enter its section.
                 if matches!(&goal, Goal::Visit(map) | Goal::Person{map,..} if !maps.contains(map)) {

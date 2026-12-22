@@ -93,8 +93,9 @@ impl MapLibrary {
         );
         let (mut generated, turns) = library.generate(&template, data, seed)?;
         ensure!(turns == 0, "rotated tower grid");
+        grid.check(size)?;
         let sections = grid
-            .locations(size.0, size.1)?
+            .origins()
             .into_iter()
             .map(|(map, origin)| SiteSection {
                 map,

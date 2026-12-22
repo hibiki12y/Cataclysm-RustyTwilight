@@ -5,7 +5,10 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{items::assigned, Catalog, ItemDefinition};
+use super::{
+    items::{assigned, Members},
+    Catalog, ItemDefinition,
+};
 use crate::Item;
 
 /// Only always-on, inline enchantments confer food immunity here.
@@ -194,7 +197,7 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+    pub(super) fn apply(&mut self, record: Members) -> Result<()> {
         if let Some(tool) = record.get("tool") {
             self.requires_tool = !matches!(tool.as_str(), Some("null" | ""));
         }
@@ -209,19 +212,19 @@ impl Slot {
             ("fun", &mut self.fun),
             ("parasites", &mut self.parasites),
         ] {
-            if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, i64::from(*field), Value::as_i64)? {
                 *field = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
             }
         }
         ensure!(self.parasites >= 0, "negative parasites");
-        if let Some(n) = assigned(record, "spoils_in", self.spoilage, duration)? {
+        if let Some(n) = assigned(&record, "spoils_in", self.spoilage, duration)? {
             ensure!(n >= 0, "negative shelf life");
             self.spoilage = n;
         }
         let kcal = if let Some(value) = record.get("calories") {
             Some(value.as_i64().context("invalid calories")?)
         } else {
-            assigned(record, "calories", i64::from(self.kcal), Value::as_i64)?
+            assigned(&record, "calories", i64::from(self.kcal), Value::as_i64)?
         };
         if let Some(n) = kcal {
             ensure!(

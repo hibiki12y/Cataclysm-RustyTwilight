@@ -1,7 +1,8 @@
 //! Vertical associations from city buildings and overmap specials. This
 //! index never contributes variants to standalone maps or surface selection.
-use super::{Catalog, Extra, GeneratedMap, MapLibrary, MapSpec, Random, Weighted};
-use anyhow::{Context, Result};
+use super::{Catalog, GeneratedMap, MapLibrary, Random, Weighted};
+use anyhow::{ensure, Result};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,44 +10,48 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Levels {
     columns: BTreeMap<String, BTreeMap<i8, String>>,
     destinations: BTreeSet<String>,
-    base: BTreeMap<String, Vec<(MapSpec, u32)>>,
 }
 
-impl Levels {
-    /// Keep an explicit base projection only for a single 24×24 section.
-    /// A fully supported variant in MapLibrary always takes precedence.
-    pub(super) fn keep_base(&mut self, entry: Extra) {
-        let [(id, _)] = entry.locations.as_slice() else {
-            return;
-        };
-        if self.destinations.contains(id) {
-            if let Some(spec) = entry.spec.into_base() {
-                self.base
-                    .entry(id.clone())
-                    .or_default()
-                    .push((spec, entry.weight));
-            }
-        }
+/// The sections of a special and their places. Anything unusual in it is left
+/// to the general decoder, which skips just the invalid sections.
+fn pieces(text: &str) -> Result<Vec<(String, [i32; 3])>> {
+    #[derive(Deserialize)]
+    struct Special {
+        overmaps: Vec<Piece>,
     }
+    #[derive(Deserialize)]
+    struct Piece {
+        overmap: String,
+        point: [i32; 3],
+    }
+    if let Ok(row) = serde_json::from_str::<Special>(text) {
+        let pieces = row.overmaps.into_iter();
+        return Ok(pieces.map(|p| (p.overmap, p.point)).collect());
+    }
+    let row: Value = serde_json::from_str(text)?;
+    Ok(row["overmaps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|piece| {
+            Some((
+                piece["overmap"].as_str()?.to_owned(),
+                serde_json::from_value(piece["point"].clone()).ok()?,
+            ))
+        })
+        .collect())
 }
 
 impl MapLibrary {
     /// Associate floors using each footprint's relative x and y rather
     /// than guessing from a name ending in "basement" or "roof".
     pub(crate) fn add_levels(&mut self, text: &str) -> Result<()> {
-        let row: Value = serde_json::from_str(text)?;
         let mut columns = BTreeMap::<(i32, i32), BTreeMap<i8, String>>::new();
-        for piece in row["overmaps"].as_array().into_iter().flatten() {
-            let Some(name) = piece["overmap"].as_str() else {
-                continue;
-            };
-            let Ok([x, y, z]) = serde_json::from_value::<[i32; 3]>(piece["point"].clone()) else {
-                continue;
-            };
+        for (name, [x, y, z]) in pieces(text)? {
             if !(-10..=10).contains(&z) {
                 continue;
             }
-            let name = name.strip_suffix("_north").unwrap_or(name);
+            let name = name.strip_suffix("_north").unwrap_or(&name);
             columns
                 .entry((x, y))
                 .or_default()
@@ -80,16 +85,15 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, bool)> {
-        if self.sections.contains_key(id) || self.extended.additional.contains_key(id) {
+        if self.has_map(data, id) {
             return Ok((self.build_populated(data, id, seed)?, false));
         }
-        let variants = self
-            .levels
-            .base
-            .get(id)
-            .with_context(|| format!("unsupported floor {id}"))?;
-        let choices = Weighted::from_counts(variants.iter().map(|(spec, w)| (spec, *w)))
-            .map_err(anyhow::Error::msg)?;
+        let mut variants = Vec::new();
+        if self.levels.destinations.contains(id) {
+            variants.extend(self.extended.base(data, id));
+        }
+        ensure!(!variants.is_empty(), "unsupported floor {id}");
+        let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
         let selected = choices.pick(&mut Random(!seed));
         let mut floor = selected.build_populated(data, seed)?;
         floor.map.section_seed = Some(seed);

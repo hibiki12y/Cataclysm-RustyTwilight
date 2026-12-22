@@ -20,7 +20,7 @@ mod spawn;
 mod start;
 pub(crate) mod weights;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -35,6 +35,7 @@ use loot::{ItemPlacement, LootPlacement};
 use monster_placement::MonsterPlacement;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
+pub(crate) use sites::RECORDS as SITE_RECORDS;
 pub use sites::{SiteCatalog, SiteFloor, SiteSection, SiteStairs, SiteStart};
 use spawn::SpawnRule;
 pub use spawn::{Spawn, SpawnKind};
@@ -49,20 +50,32 @@ fn check_cycles<'a, T, I>(
 where
     I: Iterator<Item = &'a String>,
 {
-    let mut complete = BTreeSet::new();
-    let mut visiting = BTreeSet::new();
-    for root in entries.keys() {
-        let mut pending = vec![(root, false)];
-        while let Some((id, exit)) = pending.pop() {
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum Visit {
+        New,
+        Open,
+        Done,
+    }
+    let ids: Vec<_> = entries.keys().collect();
+    let table: Vec<_> = entries.values().collect();
+    let mut states = vec![Visit::New; ids.len()];
+    let mut pending = Vec::new();
+    for root in 0..ids.len() {
+        pending.push((root, false));
+        while let Some((at, exit)) = pending.pop() {
             if exit {
-                visiting.remove(id);
-                complete.insert(id);
-            } else if !complete.contains(id) {
-                if let Some(entry) = entries.get(id) {
-                    ensure!(visiting.insert(id), "{name} cycle involving {id}");
-                    pending.push((id, true));
-                    pending.extend(edges(entry).map(|id| (id, false)));
-                }
+                states[at] = Visit::Done;
+            } else if states[at] != Visit::Done {
+                ensure!(
+                    states[at] == Visit::New,
+                    "{name} cycle involving {}",
+                    ids[at]
+                );
+                states[at] = Visit::Open;
+                pending.push((at, true));
+                // The caller reports an unknown id, or permits it.
+                let known = edges(table[at]).filter_map(|id| ids.binary_search(&id).ok());
+                pending.extend(known.map(|id| (id, false)));
             }
         }
     }
@@ -246,5 +259,30 @@ impl MapSpec {
             map,
             spawns: rolls.spawns,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A group may use another one twice and may name an unknown id, which the
+    /// caller reports. Only a way back to itself is a cycle, also a far one.
+    #[test]
+    fn only_a_way_back_is_a_cycle() {
+        let check = |rows: &[(&str, &[&str])]| {
+            let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+            let rows = rows.iter().map(|&(id, used)| (id.to_owned(), owned(used)));
+            check_cycles("test", &rows.collect(), |used: &Vec<_>| used.iter())
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            check(&[("a", &["b", "c"]), ("b", &["c", "c", "?"]), ("c", &[])]),
+            Ok(())
+        );
+        let own = check(&[("a", &[]), ("b", &["a", "b"])]);
+        assert_eq!(own.unwrap_err(), "test cycle involving b");
+        let far = check(&[("a", &["b"]), ("b", &["c"]), ("c", &["d"]), ("d", &["b"])]);
+        assert_eq!(far.unwrap_err(), "test cycle involving b");
     }
 }

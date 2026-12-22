@@ -282,8 +282,7 @@ impl Catalog {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.arts)?;
         for d in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
+            .item_definitions()
             .filter(|i| !i.weapon_categories.is_empty() || i.martial_art.is_some())
         {
             h.record(&(&d.id, &d.weapon_categories, &d.martial_art, d.study_minutes))?;

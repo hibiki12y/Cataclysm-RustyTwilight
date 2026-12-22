@@ -18,6 +18,7 @@ pub(crate) mod optional;
 mod options;
 mod protection;
 mod ranged;
+pub(crate) mod records;
 mod settlement;
 mod stamina;
 pub(crate) mod status;
@@ -29,8 +30,9 @@ mod weapon;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -85,6 +87,7 @@ use crate::mapgen::{
     RegionSettings,
 };
 use crate::Item;
+use optional::{DataFile, Layers, Row};
 
 /// item::damage_level(4) subtracts one internal point from each scaled
 /// value before dividing. This matters for short weapon and garment lifetimes.
@@ -218,6 +221,10 @@ pub struct Definition {
 #[derive(Debug)]
 pub struct Catalog {
     source: Option<PathBuf>,
+    /// What `source` and `mod_files` held when this catalog was read.
+    files: Option<optional::DataFiles>,
+    /// Items and monsters added after the maps of this catalog were read.
+    pub(crate) late: BTreeSet<String>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
     #[cfg(feature = "lua")]
@@ -255,6 +262,8 @@ pub struct Catalog {
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
+    /// The item groups are complete and no migration has replaced their ids.
+    original_groups: bool,
     pub(crate) palettes: BTreeMap<String, Palette>,
     pub(crate) region: Region,
 }
@@ -332,18 +341,20 @@ impl Catalog {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
         files.sort();
-        for file in files {
-            let text = read_data_file(&file).with_context(|| file.display().to_string())?;
-            sources
-                .add(&text, &file)
-                .with_context(|| file.display().to_string())?;
+        let mut data = optional::DataFiles::default();
+        for path in files {
+            let file = read_data_file(&path)
+                .and_then(|text| sources.read(text, &path))
+                .with_context(|| path.display().to_string())?;
+            data.push(path, file, false);
         }
         let mut maps = sources.maps.take().unwrap_or_default();
         let mut catalog = sources
             .resolve()
             .with_context(|| format!("loading {}", root.display()))?;
         catalog.source = Some(root.to_owned());
-        maps.finish(&catalog);
+        catalog.files = Some(data);
+        maps.finish();
         Ok((catalog, maps))
     }
 
@@ -360,14 +371,27 @@ impl Catalog {
         self.source.as_deref()
     }
 
+    /// Build an optional catalog from the files of this one. A failure can
+    /// come from a file that was repaired since, so it reads the disk again.
+    fn optional<T>(&self, name: &str, build: impl Fn(Layers) -> Result<T>) -> Result<T> {
+        let root = self
+            .source()
+            .with_context(|| format!("{name} data directory is missing"))?;
+        if let Some(files) = &self.files {
+            if let Ok(catalog) = build(Layers::Files(files)) {
+                return Ok(catalog);
+            }
+        }
+        build(Layers::Disk(root, &self.mod_files))
+    }
+
     /// Share the resolved tool and recipe tables across campaigns using this
     /// data root. A failed read can be retried and never poisons the cache.
     pub fn recipe_catalog(&self) -> Result<&crate::crafting::RecipeCatalog> {
         if let Some(recipes) = self.recipes.get() {
             return Ok(recipes);
         }
-        let root = self.source().context("recipe data directory is missing")?;
-        let recipes = crate::crafting::RecipeCatalog::load_layers(root, &self.mod_files)?;
+        let recipes = self.optional("recipe", crate::crafting::RecipeCatalog::load_layers)?;
         Ok(self.recipes.get_or_init(|| recipes))
     }
 
@@ -376,10 +400,13 @@ impl Catalog {
         if let Some(catalog) = self.community.get() {
             return Ok(catalog);
         }
-        let root = self
-            .source()
-            .context("community data directory is missing")?;
-        let catalog = crate::community::CommunityCatalog::load_layers(root, &self.mod_files)?;
+        let catalog = self.optional("community", |data| {
+            let shared = matches!(data, Layers::Files(_)) && self.original_groups;
+            crate::community::CommunityCatalog::load_layers(
+                data,
+                shared.then_some(&self.item_groups),
+            )
+        })?;
         Ok(self.community.get_or_init(|| catalog))
     }
 
@@ -388,8 +415,7 @@ impl Catalog {
         if let Some(catalog) = self.vehicles.get() {
             return Ok(catalog);
         }
-        let root = self.source().context("vehicle data directory is missing")?;
-        let catalog = crate::vehicles::VehicleCatalog::load_layers(root, &self.mod_files)?;
+        let catalog = self.optional("vehicle", crate::vehicles::VehicleCatalog::load_layers)?;
         Ok(self.vehicles.get_or_init(|| catalog))
     }
 
@@ -537,7 +563,7 @@ impl Catalog {
 }
 
 fn read_data_file(path: &Path) -> Result<String> {
-    let text = fs::read_to_string(path)?;
+    let text = read_text(path)?;
     if !path.extension().is_some_and(|ext| ext == "jsonc") {
         return Ok(text);
     }
@@ -551,6 +577,34 @@ fn read_data_file(path: &Path) -> Result<String> {
         .context("invalid JSONC comment or string")?;
     json_strip_comments::strip_comments_in_place(&mut stripped, settings, true)?;
     Ok(stripped)
+}
+
+/// Like `fs::read_to_string`, but a small file needs no questions about its
+/// size and the position in it. There are thousands of them.
+fn read_text(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut start = [0; 1 << 14];
+    let mut len = 0;
+    let bytes = loop {
+        match file.read(&mut start[len..]) {
+            Ok(0) => {
+                let mut bytes = start[..len].to_vec();
+                if len == start.len() {
+                    file.read_to_end(&mut bytes)?;
+                }
+                break bytes;
+            }
+            Ok(n) => len += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    };
+    String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
 }
 
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -592,6 +646,24 @@ pub(crate) fn string_set<'de, D: serde::Deserializer<'de>>(
         Strings::Single(tag) => BTreeSet::from([tag]),
         Strings::Multiple(tags) => tags,
     })
+}
+
+/// Members of items and monsters that only describe them. No rule reads them,
+/// and they are more than a third of these records.
+fn described(key: &str) -> bool {
+    matches!(
+        key,
+        "description" | "conditional_names" | "snippet_category" | "color" | "looks_like"
+    ) || key.starts_with("//")
+}
+
+/// The largest members of terrain and furniture that `Source` does not hold.
+fn unused_site_member(key: &str) -> bool {
+    described(key)
+        || matches!(
+            key,
+            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
+        )
 }
 
 #[derive(Default, Deserialize)]
@@ -679,6 +751,22 @@ struct Sources {
 }
 
 impl Sources {
+    /// Add all records of one file and keep its text for later passes.
+    fn read(&mut self, text: String, path: &Path) -> Result<Arc<DataFile>> {
+        let file = Arc::new(DataFile::new(text));
+        match &*file {
+            DataFile::Split(records) => {
+                for (index, record) in records.iter().enumerate() {
+                    let row = Row::Split(&file, index);
+                    self.add_record(record.kind(), record.text(), &row, path, index + 1)
+                        .with_context(|| format!("entry {}", index + 1))?;
+                }
+            }
+            DataFile::Whole(text) => self.add(text, path)?,
+        }
+        Ok(file)
+    }
+
     fn add(&mut self, text: &str, file: &Path) -> Result<()> {
         // Borrow unrelated objects (recipes, scenarios, etc.) instead of building a JSON tree.
         let records: Vec<&RawValue> = if text.trim_start().starts_with('[') {
@@ -687,27 +775,40 @@ impl Sources {
             vec![serde_json::from_str(text)?]
         };
         for (index, record) in records.into_iter().enumerate() {
-            self.add_record(record.get(), file, index + 1)
+            serde_json::from_str(record.get())
+                .map_err(Into::into)
+                .and_then(|header: Header| {
+                    let row = Row::Whole(record.get());
+                    self.add_record(&header.kind, record.get(), &row, file, index + 1)
+                })
                 .with_context(|| format!("entry {}", index + 1))?;
         }
         Ok(())
     }
 
-    fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
-        let header: Header = serde_json::from_str(text)?;
-        let table = match header.kind.as_ref() {
-            "MONSTER" | "SPECIES" => return self.monsters.add(text, file, index),
+    fn add_record(
+        &mut self,
+        kind: &str,
+        text: &str,
+        input: &Row,
+        file: &Path,
+        index: usize,
+    ) -> Result<()> {
+        let table = match kind {
+            "MONSTER" | "SPECIES" => {
+                let record = input.value_without(described)?;
+                return self.monsters.add(record, file, index);
+            }
             "MONSTER_FACTION" => return self.factions.add(text),
             // Item types registered by DynamicDataLoader in src/init.cpp.
             "material" => return self.items.materials.add(&serde_json::from_str(text)?),
             "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
-                return self.items.add(text, file, index)
+                let record = input.value_without(described)?;
+                return self.items.add(record, file, index);
             }
-            "base_weather" | "weather_type" | "field_type" => {
-                return self.climate.add(header.kind.as_ref(), text)
-            }
+            "base_weather" | "weather_type" | "field_type" => return self.climate.add(kind, text),
             "monster_attack" => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = row["id"].as_str() {
@@ -715,7 +816,7 @@ impl Sources {
                 }
                 return Ok(());
             }
-            "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
+            "martial_art" | "technique" => return self.arts.add(kind, text),
             "enchantment" => {
                 let record: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = record["id"].as_str() {
@@ -819,13 +920,13 @@ impl Sources {
             }
             "mapgen" => {
                 if let Some(maps) = &mut self.maps {
-                    maps.add(text, file, index)?;
+                    maps.add(input, file, index)?;
                 }
                 return Ok(());
             }
             "palette" => {
                 if let Some(maps) = &mut self.maps {
-                    maps.add_start_palette(text)?;
+                    maps.add_start_palette(input)?;
                 }
                 let (id, mut palette) = serde_json::from_str::<NamedPalette>(text)?.into_parts();
                 if self.mission_only {
@@ -852,7 +953,7 @@ impl Sources {
             "furniture" => &mut self.furniture,
             _ => return Ok(()),
         };
-        let mut source: Source = serde_json::from_str(text)?;
+        let mut source: Source = input.typed_without(unused_site_member)?;
         let id = match (&source.id, &source.template) {
             (Some(id), None) | (None, Some(id)) if !id.is_empty() => id,
             _ => bail!("expected exactly one non-empty id or abstract"),
@@ -861,8 +962,7 @@ impl Sources {
         if let Some(mut previous) = table.remove(id) {
             ensure!(
                 previous.layer != self.layer,
-                "duplicate {} {id} (first in {})",
-                header.kind,
+                "duplicate {kind} {id} (first in {})",
                 previous.file.display()
             );
             // A self-copy in a later mod inherits the previous definition,
@@ -923,6 +1023,8 @@ impl Sources {
         }
         let mut catalog = Catalog {
             source: None,
+            files: None,
+            late: BTreeSet::new(),
             mod_files: vec![],
             mod_hash: None,
             #[cfg(feature = "lua")]
@@ -940,6 +1042,7 @@ impl Sources {
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,
             item_groups: self.item_groups,
+            original_groups: !self.mission_only && self.migrations.is_empty(),
             monsters,
             injuries: injuries.rules,
             status: self.status,

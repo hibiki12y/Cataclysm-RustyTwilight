@@ -337,7 +337,7 @@ impl Catalog {
                 b.remote_j,
             ))?;
         }
-        for d in self.item_ids().filter_map(|id| self.item_definition(id)) {
+        for d in self.item_definitions() {
             if d.kind == "BIONIC_ITEM" || d.fuel_j != 0 || d.id == "anesthetic_kit" {
                 h.record(&(
                     &d.id,
