@@ -8,6 +8,7 @@ mod creation;
 mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
+mod import_notes;
 mod messages;
 mod mission;
 mod mod_notice;
@@ -1807,9 +1808,7 @@ fn main() -> Result<()> {
                     }
                     .prepare(&data, maps.as_ref())?;
                     if let Some(save) = &imported {
-                        for warning in save.warnings() {
-                            eprintln!("BN import: {warning}");
-                        }
+                        import_notes::print(save, language);
                     }
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
                     compat::activate(&mut game, &data, setup, approved)?;
