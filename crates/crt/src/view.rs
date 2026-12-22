@@ -871,10 +871,6 @@ impl View {
             | Mode::Panel
             | Mode::Aim => {}
         }
-        if let Some(report) = &session.report {
-            let text = plain(&report.line(self.language));
-            return fit_name(&text, usize::from(cols).saturating_sub(1));
-        }
         if session.mode == Mode::Move {
             if let Some(fall) = game.world.last_mount_fall() {
                 return format!(
@@ -935,6 +931,17 @@ impl View {
                 "Grabbed! @G break free or attack the holder",
             )
             .into();
+        }
+        // Like an outcome: a danger comes first, and wounds are added.
+        if let Some(report) = &session.report {
+            let text = plain(&report.line(self.language));
+            let room = usize::from(cols).saturating_sub(1);
+            if taken > 0 && text.width() + wound.width() + guard.width() > room {
+                wound = format!("  @-{taken}");
+            }
+            let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
+            let text = self.paint(report.tone().ink(), text);
+            return format!("{text}{}", wounds(&wound));
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -1755,11 +1762,6 @@ impl View {
                     self.sector_hint(game, cols)
                 }
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
-                None if session.mode == Mode::Panel && session.report.is_some() => {
-                    let report = session.report.as_ref().expect("a report");
-                    let text = format!(" {}", plain(&report.line(self.language)));
-                    self.paint(report.tone().ink(), fit_name(&text, usize::from(cols)))
-                }
                 None if matches!(
                     session.mode,
                     Mode::Move
@@ -1778,6 +1780,9 @@ impl View {
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
+                }
+                None if session.mode == Mode::Panel && session.report.is_some() => {
+                    format!(" {}", self.message(session, cols))
                 }
                 None if matches!(
                     session.mode,

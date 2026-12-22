@@ -79,6 +79,8 @@ fn sample(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         ('.', tr("살피기", "Look")),
         ('d', tr("버리기", "Drop")),
         ('e', tr("기다리기", "Wait")),
+        ('t', tr("알림", "Tell")),
+        ('g', tr("연기", "Smoke")),
         ('n', tr("메모", "Note")),
         ('m', tr("칸 표시", "Mark a square")),
         ('a', tr("구역 표시", "Mark an area")),
@@ -127,6 +129,15 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             Ok(Step::Changed)
         }
         Deed::Act('e') => wait("기다렸습니다.", "You wait."),
+        // Two changes that take no time, with and without a report.
+        Deed::Act('t') => {
+            game.tell(Message::new(Tone::Good, "알렸습니다.", "Told."));
+            Ok(Step::Changed)
+        }
+        Deed::Act('g') => {
+            game.mission.world.add_field(at, FieldKind::Smoke, 1)?;
+            Ok(Step::Changed)
+        }
         Deed::Act('n') => Ok(Step::Text {
             field: "note",
             label: ("메모", "Note"),
@@ -897,6 +908,61 @@ fn a_report_stays_until_the_next_action() {
         assert_same(&game, &reload(&game), "long");
         table.done(Command::Back {}, &mut game);
         frames(&game);
+    }
+}
+
+/// Wait through the list between zombies. Their blows must be added to the
+/// report, and on the map a grab must come before it, as after an ordinary
+/// wait. A refused or free action keeps the wounds on the screen. A recorded
+/// choice that takes no time removes them, because they are old news.
+#[test]
+fn a_report_does_not_hide_a_wound_or_a_grab() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let at = game.mission.world.player();
+    let world = &mut game.mission.world;
+    for beside in crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|dir| at.neighbor(dir))
+    {
+        if world.map().standing_cost(beside).is_some() {
+            // Somebody of the shelter already stands on one of them.
+            let _ = world.spawn_monster(beside, "mon_zombie");
+        }
+    }
+    let all = |game: &Session, ko: &str, en: &str| {
+        let mut shown = frames(game).into_iter().zip([ko, ko, en, en]);
+        shown.all(|(frame, words)| frame.contains(words))
+    };
+    let (mut wounded, mut grabbed) = (false, false);
+    while !(wounded && grabbed) {
+        table.done(open(ID), &mut game);
+        table.done(act(0, 'e'), &mut game);
+        assert!(all(&game, "기다렸습니다.", "You wait."));
+        let taken = game.mission.world.damage_taken();
+        let hurt = (format!("피격 -{taken} HP"), format!("You -{taken} HP"));
+        if taken > 0 {
+            assert!(all(&game, &hurt.0, &hurt.1));
+            table.refused(act(0, 'f'), &mut game, Refused::NotNow);
+            table.done(act(0, '.'), &mut game);
+            assert!(all(&game, &hurt.0, &hurt.1));
+        }
+        table.done(Command::Back {}, &mut game);
+        if game.mission.world.grabbed() {
+            assert!(all(&game, "붙잡힘!", "Grabbed!"));
+            grabbed = true;
+        } else {
+            assert!(all(&game, "기다렸습니다.", "You wait."));
+            assert!(taken == 0 || all(&game, &hurt.0, &hurt.1));
+        }
+        if taken > 0 {
+            wounded = true;
+            table.done(open(ID), &mut game);
+            table.done(act(0, 't'), &mut game);
+            assert!(all(&game, "알렸습니다.", "Told."));
+            assert!(!all(&game, "피격", "You -"));
+            table.done(Command::Back {}, &mut game);
+        }
     }
 }
 

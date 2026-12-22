@@ -50,6 +50,7 @@ pub(crate) struct PanelDef {
     pub content: fn(&Session, &PanelMenu, Language) -> ListPanel,
     /// Decides from the row and the deed alone and checks everything itself,
     /// also the length of a text: a replay calls it without an open screen.
+    /// Wounds, hits and other feedback of the action before are cleared first.
     /// It returns `Changed` if and only if the state of the game changed. It
     /// may use `Mission::apply` and, as its last step, `Session::tell`. An
     /// error has to leave the game as it was.
@@ -401,13 +402,20 @@ impl Session<'_> {
                 "outside the map"
             );
         }
-        let before = (self.mission.last.take(), self.report.take());
+        let before = (
+            self.mission.world.clone(),
+            self.mission.last.take(),
+            self.report.take(),
+        );
+        // A choice that takes no time must not show the wounds or the wheel
+        // contact of the action before it.
+        self.mission.world.clear_action_feedback();
         let step = (def.choose)(self, row, &deed).and_then(|step| {
             self.check(&step)?;
             Ok(step)
         });
         if !matches!(step, Ok(Step::Changed)) {
-            (self.mission.last, self.report) = before;
+            (self.mission.world, self.mission.last, self.report) = before;
             return step;
         }
         if self.report.is_none() && self.mission.last.is_none() {

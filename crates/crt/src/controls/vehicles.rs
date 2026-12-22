@@ -649,7 +649,7 @@ impl Mission<'_> {
             };
             (id, report)
         };
-        self.clear_work_reports();
+        self.drop_reports();
         self.campaign.as_mut().expect("campaign").vehicle_report = Some(VehicleFeedback {
             id,
             input: menu.input,
