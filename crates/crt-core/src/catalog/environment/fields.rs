@@ -4,6 +4,7 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use super::FieldRules;
 use crate::{catalog::duration, fingerprint::Fingerprint, Catalog};
@@ -305,11 +306,12 @@ impl FieldRules {
 }
 
 impl Catalog {
-    /// The rules of every kind that rule wave 1 added. A save records this
-    /// number only while one of them is on a map.
-    pub(crate) fn field_kinds_hash(&self) -> Result<u64> {
+    /// The rules of every kind that rule wave 1 added, and of the classic
+    /// kinds in `held`.
+    pub(crate) fn field_kinds_hash(&self, held: &BTreeSet<FieldKind>) -> Result<u64> {
         let mut hash = Fingerprint::new();
-        for (kind, rules) in self.climate.fields.iter().filter(|(k, _)| !k.classic()) {
+        let bound = |kind: &FieldKind| !kind.classic() || held.contains(kind);
+        for (kind, rules) in self.climate.fields.iter().filter(|(k, _)| bound(k)) {
             hash.record(&(
                 kind,
                 rules,

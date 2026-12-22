@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{catalog::FieldRules, world::items::has_flag, Calendar, Catalog, Direction};
 use anyhow::Context;
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range};
 
 /// Rain ages an open field by this many seconds each second. The index is
 /// `Weather::precipitation`, the factors come from handle_weather_effects.
@@ -684,14 +684,21 @@ impl World<'_> {
         }
     }
 
-    /// A checksum of the new kinds' rules, for a save that holds such a field.
+    /// A checksum of the field rules that only wave 1 lets this game use, for a
+    /// save that holds such a field. The older rules that create a classic kind
+    /// have checksums of their own, and older games never record this one.
     pub(in crate::world) fn field_kinds(&self) -> Result<Option<u64>> {
-        let held = self.environment.as_ref().is_some_and(|e| {
-            std::iter::once(&e.here)
-                .chain(e.parked.values())
-                .any(|fields| fields.recent().next().is_some())
-        });
-        held.then(|| self.map.catalog().field_kinds_hash())
+        let Some(e) = self.environment.as_ref().filter(|_| self.in_wave(1)) else {
+            return Ok(None);
+        };
+        let held: BTreeSet<_> = std::iter::once(&e.here)
+            .chain(e.parked.values())
+            .flat_map(|fields| fields.cells.values())
+            .flat_map(|cell| cell.keys().copied())
+            .filter(|&kind| !self.older_field(kind))
+            .collect();
+        (!held.is_empty())
+            .then(|| self.map.catalog().field_kinds_hash(&held))
             .transpose()
     }
 

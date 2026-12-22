@@ -842,6 +842,43 @@ fn a_save_in_the_middle_continues_the_same() {
     }
 }
 
+/// The older rules that spill milk or grow webs bind the definitions of their
+/// fields. Without those rules a new game can still hold every kind, so its
+/// save must bind them itself. Change the half-life of each one: a save that
+/// holds the field is refused, and a save without it still loads.
+#[test]
+fn a_save_binds_the_classic_kinds_that_no_older_rule_covers() {
+    let original = altered("original", "fd_milk", |_| ());
+    for kind in [
+        Web,
+        FungalHaze,
+        Acid,
+        Electricity,
+        Fog,
+        ColdAir,
+        Water,
+        FungicidalGas,
+        Bile,
+        Milk,
+    ] {
+        let id = kind.id();
+        let changed = altered("changed", id, |row| row["half_life"] = json!("7 hours"));
+        let mut world = soil(&original);
+        let load = |world: &World<'_>, data| {
+            soil(data).restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        };
+        assert!(saved(&world).get("field_kinds").is_none());
+        load(&world, &changed).unwrap();
+        world.place_field(at(2, 2), id, 3).unwrap();
+        load(&world, &original).unwrap();
+        let error = load(&world, &changed).expect_err(id);
+        assert!(
+            format!("{error:#}").contains("field kinds changed"),
+            "{id}: {error:#}"
+        );
+    }
+}
+
 /// Edit one field of a save. A level that its kind does not have and an age
 /// that BN cannot store are damage, and the game must say that it was the
 /// field. The same edit with allowed numbers loads, so nothing else is wrong.
