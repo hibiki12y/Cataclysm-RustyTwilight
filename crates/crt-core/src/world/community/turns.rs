@@ -1,6 +1,6 @@
 //! Companion movement and combat share the live grid, monster list, doors
 //! and loot. Housekeeping also runs for residents of unloaded settlements.
-use super::features::{Actor, Feature};
+use super::features::{Actor, Feature, Turn};
 use super::{distance, Community, Duty, Goal, Npc, Quest, QuestStatus, World, FEATURES};
 use crate::{
     BodyPart, Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind,
@@ -43,11 +43,10 @@ pub(super) const FORAGE: Feature = Feature {
     }),
     busy: |_, npc| npc.duty == Duty::Forage,
     act: |w, &Actor { id, at, .. }| {
-        let foraging = w.resident(id).duty == Duty::Forage;
-        if foraging {
+        (w.resident(id).duty == Duty::Forage).then(|| {
             w.forage(id, at);
-        }
-        foraging
+            Turn::Done
+        })
     },
     ..Feature::NONE
 };
@@ -67,10 +66,10 @@ pub(super) const WALK: Feature = Feature {
         let npc = w.resident(id);
         let walks = w.companion_strays(npc)
             || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(at));
-        if walks {
+        walks.then(|| {
             w.walk_npc(id, at, w.player);
-        }
-        walks
+            Turn::Done
+        })
     },
     ..Feature::NONE
 };
@@ -313,11 +312,10 @@ impl World<'_> {
                 at,
                 strength: strength.saturating_add(might),
             };
-            if !FEATURES.iter().any(|f| (f.act)(self, &actor)) {
-                self.npc_mut(id).moves = 0;
-            }
-            if self.hp == 0 {
-                return;
+            match FEATURES.iter().find_map(|f| (f.act)(self, &actor)) {
+                Some(Turn::Done) => {}
+                Some(Turn::Murder) => return,
+                None => self.npc_mut(id).moves = 0,
             }
         }
     }
@@ -327,7 +325,7 @@ impl World<'_> {
     }
 
     /// A monster within reach comes first, then a hostile strikes the player.
-    fn strike_neighbor(&mut self, &Actor { id, at, strength }: &Actor) -> bool {
+    fn strike_neighbor(&mut self, &Actor { id, at, strength }: &Actor) -> Option<Turn> {
         if let Some(index) = self.zombies.iter().position(|z| {
             distance(z.position, at) == 1 && z.attitude(at) == MonsterAttitude::Attack
         }) {
@@ -341,15 +339,19 @@ impl World<'_> {
                 #[cfg(feature = "lua")]
                 self.lua_rpg_kill(maximum, Some(id));
             }
-            return true;
+            return Some(Turn::Done);
         }
         if !self.resident(id).hostile || distance(at, self.player) != 1 {
-            return false;
+            return None;
         }
         self.npc_mut(id).moves -= MOVES_PER_TURN;
         let damage = strength.saturating_sub(self.mutation_physical_armor(crate::DamageType::Bash));
         self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
-        true
+        Some(if self.hp == 0 {
+            Turn::Murder
+        } else {
+            Turn::Done
+        })
     }
 
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {

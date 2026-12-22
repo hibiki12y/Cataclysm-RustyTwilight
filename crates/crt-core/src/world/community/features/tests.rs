@@ -1,7 +1,7 @@
 //! A small made-up camp, so that no edit of the BN data changes a result.
 //! Its drill is a feature like any other, but only the tests have it.
 use super::super::*;
-use super::Feature;
+use super::{keeper, Feature, Turn};
 use crate::{
     vehicles::VehicleCatalog,
     Action, Calendar, Catalog,
@@ -26,7 +26,6 @@ pub(in crate::world::community) struct Drill {
 pub(in crate::world::community) const DRILL: Feature = Feature {
     name: "drill",
     wave: 1,
-    kept: |features| features.drill.is_some(),
     check: Some(|case| {
         let begun = |n: &Npc| n.features.drill.as_ref().map(|d| d.begun);
         if let Some(start) = case.start.and_then(begun) {
@@ -62,11 +61,11 @@ pub(in crate::world::community) const DRILL: Feature = Feature {
     act: |w, actor| {
         let npc = w.npc_mut(actor.id);
         let Some(drill) = npc.features.drill.as_mut().filter(|d| d.turns_left > 0) else {
-            return false;
+            return None;
         };
         drill.turns_left -= 1;
         npc.moves -= MOVES_PER_TURN;
-        true
+        Some(Turn::Done)
     },
 };
 
@@ -98,7 +97,9 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"COMESTIBLE","comestible_type":"FOOD","id":"ration","name":"ration","volume":"1 ml","weight":"1 g","calories":300,"quench":20,"price":100},
             {"type":"MONSTER","id":"raider","hp":30,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
-                "melee_dice":2,"melee_dice_sides":1,"flags":["SEES"]}
+                "melee_dice":2,"melee_dice_sides":1,"flags":["SEES"]},
+            {"type":"MONSTER","id":"bomb","hp":1,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
+                "size":"TINY","flags":["SEES"],"death_function":["EXPLODE"]}
         ]);
         let people = json!([
             {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
@@ -107,8 +108,11 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
             {"type":"npc","id":"cook","name_suffix":"cook","class":"helper","faction":"camp"},
             {"type":"npc","id":"clerk","name_suffix":"clerk","class":"helper","faction":"camp","mission_offered":"job"},
+            {"type":"npc","id":"debtor","name_suffix":"debtor","class":"helper","faction":"camp","mission_offered":"last_job"},
             {"type":"npc","id":"thug","name_suffix":"thug","class":"helper","faction":"gang"},
             {"type":"mission_definition","id":"job","name":"supply","value":10,
+                "goal":"MGOAL_FIND_ITEM","item":"ration","deadline_low":1,"deadline_high":1},
+            {"type":"mission_definition","id":"last_job","name":"ransom","value":10,"fail":{"effect":["npc_die"]},
                 "goal":"MGOAL_FIND_ITEM","item":"ration","deadline_low":1,"deadline_high":1}
         ]);
         (
@@ -274,6 +278,106 @@ fn residents_of_an_earlier_campaign_take_the_same_turns() {
     );
 }
 
+/// A companion kills a bomb whose blast takes the player along, or a thug
+/// strikes the player down. Only the thug ends the turns of the residents: the
+/// second companion walks on after the blast, as in every earlier release.
+/// The next second of a player who is revived depends on it. The expected
+/// lines were written down before the turns moved into features.
+#[test]
+fn only_a_blow_against_the_player_ends_the_turns_of_the_others() {
+    let mut end = Vec::new();
+    for (first, bomb) in [("cook", true), ("thug", false)] {
+        let mut w = empty_camp();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_death_effects().unwrap();
+        w.enable_death_spawns().unwrap();
+        w.enable_death_blasts().unwrap();
+        w.spawn_npc(first, at(1, 1)).unwrap();
+        let second = w.spawn_npc("cook", at(5, 0)).unwrap();
+        w.npc_mut(second).duty = Duty::Follow;
+        if bomb {
+            w.spawn_monster(at(2, 1), "bomb").unwrap();
+        }
+        w.hp = 5;
+        w.apply(Action::Wait);
+        end.push(format!("player hp{} foes{}", w.hp(), w.monsters().len()));
+        end.extend(w.npcs().map(|n| {
+            format!(
+                "{} {},{} hp{} moves{} kills{}",
+                n.template, n.position.x, n.position.y, n.hp, n.moves, n.kills
+            )
+        }));
+    }
+    assert_eq!(
+        end,
+        [
+            "player hp0 foes0",
+            "cook 1,1 hp84 moves0 kills1",
+            "cook 4,0 hp84 moves0 kills0",
+            "player hp0 foes0",
+            "thug 1,1 hp84 moves0 kills0",
+            "cook 5,0 hp84 moves0 kills0"
+        ]
+    );
+}
+
+/// Two residents of an earlier campaign die while a day passes: one of thirst
+/// and one because a job with a deadly end ran out. Both leave what they
+/// carried on their square, and each failed job costs trust once. The expected
+/// lines were written down before these rules moved into features.
+#[test]
+fn residents_of_an_earlier_campaign_die_as_they_did() {
+    let start = || {
+        let mut w = empty_camp();
+        let cars = VehicleCatalog::from_json("[]").unwrap();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        for (kind, x) in [("cook", 3), ("debtor", 1), ("clerk", 5)] {
+            let id = w.spawn_npc(kind, at(x, 2)).unwrap();
+            let item = w.place_single_by_id(at(0, 0), "ration").unwrap();
+            w.store_cargo(item).unwrap();
+            w.npc_mut(id).gear = Some(NpcGear {
+                carried: vec![item],
+                ..NpcGear::default()
+            });
+        }
+        w.npc_mut(1).needs.thirst = 1100;
+        w.enable_mission_events(None).unwrap();
+        w
+    };
+    let mut w = start();
+    for x in [0, 4] {
+        w.player = at(x, 1);
+        let id = if x == 0 { 2 } else { 3 };
+        w.interact_npc(id, NpcAction::Accept).unwrap();
+    }
+    w.advance_time(9_000_000).unwrap();
+    let mut end: Vec<_> = w
+        .npcs()
+        .map(|n| {
+            let job = n.quest.as_ref().map(|q| q.status);
+            format!("{} hp{} {:?} {:?}", n.template, n.hp, n.needs.death, job)
+        })
+        .collect();
+    end.extend(
+        w.instances()
+            .filter_map(|it| Some((it.id, it.position?)))
+            .map(|(id, p)| format!("ration {id} at {},{}", p.x, p.y)),
+    );
+    end.push(format!("trust{}", w.reputation("camp").unwrap().likes));
+    assert_eq!(bytes(&load(start(), &bytes(&w)).unwrap()), bytes(&w));
+    assert_eq!(
+        end,
+        [
+            "cook hp0 Some(Dehydration) None",
+            "debtor hp0 None Some(Failed)",
+            "clerk hp84 None Some(Failed)",
+            "ration 1 at 3,2",
+            "ration 2 at 1,2",
+            "trust3"
+        ]
+    );
+}
+
 /// A companion on a drill lets the player walk away and follows afterwards.
 /// Saving and loading after every step must lead to the same game, bytes
 /// included, as playing on. A game without a drill never mentions one.
@@ -362,6 +466,25 @@ fn a_save_explains_every_change_of_a_resident() {
     for (path, value) in [("/hostile", json!(true)), ("/gear", Value::Null)] {
         let error = refusal(new_game(), &calm, path, value);
         assert_eq!(error, "invalid NPC statistics", "{path}");
+    }
+}
+
+/// Whoever adds a field to `Features` and forgets its row, the wave or the
+/// check must notice here, not when players load their saves. The names come
+/// from the reader, which lists every field when it meets an unknown one.
+#[test]
+fn every_state_has_a_row_that_checks_it() {
+    let error = serde_json::from_value::<Features>(json!({ "?": 0 })).unwrap_err();
+    let text = error.to_string();
+    let fields: Vec<_> = text.split('`').skip(3).step_by(2).collect();
+    assert!(fields.contains(&"drill"), "{text}");
+    for field in fields {
+        assert_eq!(keeper(field).unwrap().name, field);
+    }
+    // No row at all, one without a check and one without a wave.
+    for name in ["march", "brawl", "needs"] {
+        let error = keeper(name).err().unwrap().to_string();
+        assert!(error.contains("no row with a wave and a check"), "{error}");
     }
 }
 

@@ -176,7 +176,8 @@ pub struct NativeContact {
     pub unavailable: usize,
 }
 
-/// State of single features. See `features.rs` for how to add one.
+/// State of single features. See `features.rs` for how to add one. A field
+/// has the name of its row and is left out of the save while it is empty.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {

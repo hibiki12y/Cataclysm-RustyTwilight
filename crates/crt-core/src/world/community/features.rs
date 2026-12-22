@@ -2,25 +2,27 @@
 //!
 //! Every feature is one row of [`FEATURES`](super::FEATURES) in `mod.rs`.
 //! A new one brings its rules in its own module and adds an optional field to
-//! [`Features`] and a row to the table. The loop over the residents and the
-//! comparison with the starting residents then stay as they are.
+//! [`Features`](super::Features) and a row to the table. The loop over the
+//! residents and the comparison with the starting residents then stay as they
+//! are.
 //!
 //! - State belongs to a wave. It stays out of the snapshot until a resident
 //!   has some, and a game without the rules of that wave cannot load it.
 //! - A save is trusted only as far as it explains itself. A feature that makes
 //!   somebody hostile or changes what they carry repeats that from its state.
 //! - Credit, debt and missions are not explained here: `events/restore.rs`
-//!   replays them in order. A feature that pays somebody uses `record_trade`.
-use super::{Features, Npc, NpcGear, State, World, FEATURES};
+//!   replays them in order, and `save.rs` lets a debt only shrink. A feature
+//!   that pays somebody uses `record_trade`. One that lends or that adds
+//!   missions must extend both files.
+use super::{Npc, NpcGear, State, World, FEATURES};
 use anyhow::{ensure, Context, Result};
 
 /// One row of the table. The defaults in [`Feature::NONE`] do nothing.
 pub(super) struct Feature {
+    /// The same as the field in [`Features`](super::Features), if it keeps state.
     pub name: &'static str,
-    /// The first wave whose games may hold this state.
+    /// The first wave whose games may hold this state. Zero means no state.
     pub wave: u16,
-    /// Whether the resident has state of this feature.
-    pub kept: fn(&Features) -> bool,
     /// Runs for every resident of a loaded save, with or without state. Only
     /// a feature that keeps no state can do without.
     pub check: Option<fn(&Case<'_, '_>) -> Result<()>>,
@@ -33,22 +35,32 @@ pub(super) struct Feature {
     pub pass: fn(&mut World<'_>, u32, u64),
     /// Wants its turns even when no monster is near.
     pub busy: fn(&World<'_>, &Npc) -> bool,
-    /// Take the turn of a resident on the player's floor, pay its moves and
-    /// return true, or change nothing and leave the turn to the next row.
-    pub act: fn(&mut World<'_>, &Actor) -> bool,
+    /// Take the turn of a resident on the player's floor and pay its moves,
+    /// or change nothing and return `None` to leave the turn to the next row.
+    pub act: fn(&mut World<'_>, &Actor) -> Option<Turn>,
+}
+
+/// How a resident's turn ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Turn {
+    Done,
+    /// The resident struck down the player, so the others lose their turns.
+    /// An accident is no such blow: when the monster that a resident kills
+    /// explodes and takes the player along, the others still act. Something
+    /// may revive the player, so campaigns depend on the difference.
+    Murder,
 }
 
 impl Feature {
     pub const NONE: Self = Self {
         name: "",
         wave: 0,
-        kept: |_| false,
         check: None,
         hostile: |_| None,
         gear: |_, _| {},
         pass: |_, _, _| {},
         busy: |_, _| false,
-        act: |_, _| false,
+        act: |_, _| None,
     };
 }
 
@@ -71,23 +83,29 @@ pub(super) struct Actor {
     pub strength: u16,
 }
 
+/// The row that answers for a field of [`Features`](super::Features). Without one, nobody
+/// would check that state, so it cannot be loaded.
+fn keeper(field: &str) -> Result<&'static Feature> {
+    FEATURES
+        .iter()
+        .find(|f| f.name == field && f.wave > 0 && f.check.is_some())
+        .with_context(|| format!("resident state {field} has no row with a wave and a check"))
+}
+
 impl Case<'_, '_> {
     pub fn check(&self) -> Result<()> {
-        for feature in FEATURES {
-            let name = feature.name;
-            if (feature.kept)(&self.npc.features) {
-                ensure!(
-                    self.world.in_wave(feature.wave),
-                    "resident state {name} needs the rules of wave {}",
-                    feature.wave
-                );
-                feature.check.context("resident state without a check")?;
-            }
-            if let Some(check) = feature.check {
-                check(self)?;
-            }
+        let kept = serde_json::to_value(&self.npc.features)?;
+        for name in kept.as_object().expect("a struct").keys() {
+            let wave = keeper(name)?.wave;
+            ensure!(
+                self.world.in_wave(wave),
+                "resident state {name} needs the rules of wave {wave}"
+            );
         }
-        Ok(())
+        FEATURES
+            .iter()
+            .filter_map(|feature| feature.check)
+            .try_for_each(|check| check(self))
     }
 
     /// What the resident must carry, given what is left of the starting gear
