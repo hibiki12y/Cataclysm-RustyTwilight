@@ -1390,6 +1390,7 @@ impl View {
             return lines;
         }
         let rep = world.reputation(&npc.faction).expect("known faction");
+        let soiled = world.resident_conditions(npc.id);
         let mut lines = vec![
             title,
             self.paint(
@@ -1428,6 +1429,14 @@ impl View {
                         npc.web_speed_penalty()
                     )),
                 )
+            } else if !soiled.is_empty() {
+                let effects: Vec<_> = soiled
+                    .iter()
+                    .map(|(&kind, &left)| {
+                        format!("{} {}s", lang.combat_condition(kind), seconds(left))
+                    })
+                    .collect();
+                self.paint(AMBER, line(&effects.join("   ")))
             } else if let Some(status) = world
                 .mission_rewards()
                 .and_then(|r| r.residents.get(&npc.id))

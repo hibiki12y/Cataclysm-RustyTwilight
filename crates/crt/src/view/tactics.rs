@@ -61,25 +61,27 @@ impl Language {
             Effects => self.text("상태 효과", "Effects"),
         }
     }
-    fn conditions(self, game: &Mission) -> Vec<String> {
+    pub(super) fn combat_condition(self, kind: crt_core::CombatCondition) -> &'static str {
         use crt_core::CombatCondition::*;
+        match kind {
+            Downed => self.text("넘어짐", "Down"),
+            Dazed => self.text("멍함", "Dazed"),
+            Poisoned => self.text("중독", "Poisoned"),
+            BadlyPoisoned => self.text("심한 중독", "Badly poisoned"),
+            Weakened => self.text("쇠약", "Weakened"),
+            Unsteady => self.text("휘청임", "Unsteady"),
+            Blinded => self.text("담즙 실명", "Bile blindness"),
+            Sapped => self.text("수액에 덮임", "Sap-coated"),
+            Glowing => self.text("빛나는 점액", "Glowing goo"),
+        }
+    }
+    fn conditions(self, game: &Mission) -> Vec<String> {
         let mut conditions = game
             .world
             .combat_conditions()
             .into_iter()
             .map(|(kind, remaining)| {
-                let name = match kind {
-                    Downed => self.text("넘어짐", "Down"),
-                    Dazed => self.text("멍함", "Dazed"),
-                    Poisoned => self.text("중독", "Poisoned"),
-                    BadlyPoisoned => self.text("심한 중독", "Badly poisoned"),
-                    Weakened => self.text("쇠약", "Weakened"),
-                    Unsteady => self.text("휘청임", "Unsteady"),
-                    Blinded => self.text("담즙 실명", "Bile blindness"),
-                    Sapped => self.text("수액에 덮임", "Sap-coated"),
-                    Glowing => self.text("빛나는 점액", "Glowing goo"),
-                };
-                format!("{name} {}s", seconds(remaining))
+                format!("{} {}s", self.combat_condition(kind), seconds(remaining))
             })
             .collect::<Vec<_>>();
         for (name, moves) in [
