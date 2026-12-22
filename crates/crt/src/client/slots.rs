@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use crt_core::MapLibrary;
 
-use super::{Autosave, Session, Slot};
-use crate::checkpoint;
+use super::{Command, Input};
+use crate::{
+    checkpoint::{self, Autosave, Slot},
+    controls::Session,
+};
 
-pub(super) struct Storage<'a, 'b> {
+pub(crate) struct Storage<'a, 'b> {
     pub manual: &'b Slot<'a>,
     pub autosave: &'b mut Autosave<'a>,
     pub maps: Option<&'a MapLibrary>,
@@ -17,12 +20,12 @@ pub(super) struct Storage<'a, 'b> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Write,
     Read,
 }
 
-pub(super) struct Slots {
+pub(crate) struct Slots {
     pub paths: [PathBuf; 4],
     pub active: usize,
     pub selected: Option<usize>,
@@ -51,12 +54,30 @@ impl Slots {
         self.pending = None;
     }
 
-    pub fn change(&mut self, delta: i32) {
-        if let Some(index) = self.selected {
-            self.select(Some(
-                (index as i32 + delta).rem_euclid(self.paths.len() as i32) as usize,
-            ));
-        }
+    /// The slot that many rows further down, starting again at the top.
+    pub fn neighbor(&self, delta: i32) -> usize {
+        let index = self.selected.unwrap_or(self.active) as i32;
+        (index + delta).rem_euclid(self.paths.len() as i32) as usize
+    }
+
+    /// Keys of the slot screen. It covers the game, so no other key acts.
+    pub(super) fn press(&self, key: Input) -> Option<Command> {
+        let slot = |index: usize| Command::Slot {
+            index: u8::try_from(index).ok(),
+        };
+        Some(match key {
+            Input::Esc => Command::Back {},
+            Input::Up => slot(self.neighbor(-1)),
+            Input::Down => slot(self.neighbor(1)),
+            Input::Char('p' | 'P') => Command::Save {},
+            Input::Char('l' | 'L') => Command::Load {},
+            Input::Char(ch @ '1'..='4') => slot(ch as usize - '1' as usize),
+            Input::Enter => match self.pending? {
+                Action::Write => Command::Save {},
+                Action::Read => Command::Load {},
+            },
+            _ => return None,
+        })
     }
 
     /// A failed read leaves both the live session and the quick-save target
@@ -269,10 +290,10 @@ mod tests {
         assert_eq!(slots.paths[3], Path::new("saves/캠페인.json.slot4"));
         slots.select(Some(0));
         slots.pending = Some(Action::Write);
-        slots.change(-1);
+        slots.select(Some(slots.neighbor(-1)));
         assert_eq!(slots.selected, Some(3));
         assert_eq!(slots.pending, None);
-        slots.change(1);
+        slots.select(Some(slots.neighbor(1)));
         assert_eq!(slots.selected, Some(0));
     }
 }

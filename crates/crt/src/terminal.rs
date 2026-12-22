@@ -9,12 +9,13 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 
-use crate::checkpoint::{Autosave, Slot};
-use crate::controls::{Mode, Notice, Session, VehicleInput};
+use crate::client::slots::{Slots, Storage};
+use crate::client::{self, keys, Command, Desk, Input, Reply};
+use crate::controls::{Mode, Session};
 use crate::view::{Language, View, MIN_COLS, MIN_ROWS};
 
 /// F1 is a local overlay. Opening, paging or canceling does not touch the
-/// session. Only a confirmed selection goes through the normal key handler.
+/// session. Only a confirmed selection sends a command.
 struct Actions {
     contextual: bool,
     entries: Vec<(char, &'static str)>,
@@ -99,36 +100,19 @@ impl Actions {
     }
 }
 
-/// Site directions are keypad inputs. WASD would select wiring, sowing
-/// or construction details instead of moving the target cursor.
-fn arrow_key(session: &Session, code: KeyCode) -> Option<char> {
-    if session.mode.item_list() && code == KeyCode::Left {
-        return session.menu.item_left_arrow();
-    }
-    // Only vehicle lists use J/K for navigation. On the drive screen K
-    // switches every freezer and advances the clock.
-    if session.mode == Mode::Vehicle
-        && session.vehicle.input == VehicleInput::Drive
-        && matches!(code, KeyCode::Up | KeyCode::Down)
-    {
-        return None;
-    }
-    let (up, left, down, right) = match session.mode {
-        Mode::Community if session.community.field && session.mission.choosing_cat_direction() => {
-            ('8', '4', '2', '6')
-        }
-        Mode::Mobility if session.mobility.arrows_cycle_rows() => ('[', '[', ']', ']'),
-        Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
-        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
-        _ => ('w', 'a', 's', 'd'),
-    };
-    match code {
-        KeyCode::Up => Some(up),
-        KeyCode::Left => Some(left),
-        KeyCode::Down => Some(down),
-        KeyCode::Right => Some(right),
-        _ => None,
-    }
+/// Physical keys only. Their meaning comes from the shared table in client/keys.rs.
+fn input(code: KeyCode) -> Option<Input> {
+    Some(match code {
+        KeyCode::Char(ch) => Input::Char(ch),
+        KeyCode::Up => Input::Up,
+        KeyCode::Down => Input::Down,
+        KeyCode::Left => Input::Left,
+        KeyCode::Right => Input::Right,
+        KeyCode::Enter => Input::Enter,
+        KeyCode::Esc => Input::Esc,
+        KeyCode::Backspace => Input::Backspace,
+        _ => return None,
+    })
 }
 
 struct Screen;
@@ -146,17 +130,18 @@ impl Drop for Screen {
     }
 }
 
-pub fn play(
-    session: &mut Session,
+pub(crate) fn play<'a>(
+    session: &mut Session<'a>,
     view: View,
-    slot: &Slot,
-    autosave: &mut Autosave,
+    storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut actions: Option<Actions> = None;
+    let mut slots = Slots::new(storage.manual.path);
+    let mut walk = None;
     loop {
         let (cols, rows) = terminal::size()?;
         let small = cols < MIN_COLS || rows < MIN_ROWS;
@@ -191,91 +176,48 @@ pub fn play(
             };
             continue;
         }
-        let ch = if let Some(menu) = &mut actions {
+        let cmd = if let Some(menu) = &mut actions {
             match key.code {
                 KeyCode::Esc => {
                     actions = None;
                     continue;
                 }
-                KeyCode::Char('q' | 'Q') => break,
+                KeyCode::Char('q' | 'Q') => Command::Quit {},
                 KeyCode::Enter if !small => {
-                    let ch = menu.entries[menu.index].0;
-                    if !menu.contextual {
-                        session.cancel();
-                    }
+                    let key = menu.entries[menu.index].0;
+                    let contextual = menu.contextual;
                     actions = None;
-                    ch
+                    if contextual {
+                        Command::Key { key }
+                    } else {
+                        Command::Open { key }
+                    }
                 }
                 code => {
                     menu.navigate(code, rows);
                     continue;
                 }
             }
-        } else {
+        } else if small {
+            // The game is hidden. Do not answer a prompt nobody can read.
             match key.code {
-                KeyCode::Char(ch) if session.editing() && !small => ch,
-                KeyCode::Char('q' | 'Q') => break,
-                KeyCode::Char('p' | 'P') if !small => {
-                    session.notice = Some(match slot.save(session) {
-                        Ok(()) => Notice::Saved,
-                        Err(_) => Notice::SaveFailed,
-                    });
-                    continue;
-                }
-                KeyCode::Esc if session.mobility.submenu() || session.stair_push.is_some() => {
-                    '\u{1b}'
-                }
-                KeyCode::Esc if session.start_menu_visible() => '0',
-                KeyCode::Esc => {
-                    if session.mode == Mode::Move {
-                        break;
-                    }
-                    session.cancel();
-                    continue;
-                }
-                #[cfg(feature = "lua")]
-                KeyCode::Enter if session.lua_skill_selection().is_some() => '.',
-                KeyCode::Enter
-                    if session.mobility.submenu()
-                        || session.mode.item_list()
-                        || matches!(
-                            session.mode,
-                            Mode::Aim
-                                | Mode::Crafting
-                                | Mode::Homestead
-                                | Mode::Tactics
-                                | Mode::Vehicle
-                                | Mode::Powers
-                                | Mode::Community
-                        ) =>
-                {
-                    '.'
-                }
-                KeyCode::Backspace
-                    if session.mobility.pet_name.is_some()
-                        || session.mobility.stash.is_some()
-                        || session.mobility.typing_minutes()
-                        || session.mode.item_list()
-                        || matches!(
-                            session.mode,
-                            Mode::Crafting | Mode::Homestead | Mode::Vehicle | Mode::Powers
-                        ) =>
-                {
-                    '\u{8}'
-                }
-                _ if session.editing() => continue,
-                KeyCode::Char(ch) => ch,
-                code => match arrow_key(session, code) {
-                    Some(ch) => ch,
-                    None => continue,
-                },
+                KeyCode::Char('q' | 'Q') => Command::Quit {},
+                KeyCode::Esc if keys::prompt_exit(session).is_none() => Command::Back {},
+                _ => continue,
             }
+        } else if let Some(key) = input(key.code) {
+            Command::Press { key }
+        } else {
+            continue;
         };
-        if !small {
-            // Ignore unmapped keys in live play. Replays report them as input errors.
-            if session.key(ch).is_ok() && autosave.after_input(session).is_err() {
-                session.notice = Some(Notice::SaveFailed);
-            }
+        // A refused key shows nothing in live play. Replays report it as an error.
+        let desk = Desk {
+            slots: &mut slots,
+            walk: &mut walk,
+            storage: &mut *storage,
+        };
+        if matches!(client::apply(cmd, session, desk), Reply::Quit) {
+            break;
         }
     }
     Ok(())
@@ -285,6 +227,14 @@ pub fn play(
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// The session key that a real terminal key stands for, if any.
+    fn session_key(session: &Session, code: KeyCode) -> Option<char> {
+        match keys::translate(input(code)?, session)? {
+            Command::Key { key } => Some(key),
+            other => panic!("{code:?} was {other:?}"),
+        }
+    }
 
     /// Navigate both trap modes via actual terminal key translation.
     /// Only the target changes, even on imported maps with power grids.
@@ -302,7 +252,7 @@ mod tests {
                 (KeyCode::Up, Direction::North),
                 (KeyCode::Right, Direction::East),
             ] {
-                s.key(arrow_key(&s, code).unwrap()).unwrap();
+                s.key(session_key(&s, code).unwrap()).unwrap();
                 assert_eq!(s.homestead.input, input);
                 assert_eq!(s.homestead.target, dir);
                 assert!(s.homestead.valid(&s.mission, s.mode));
@@ -321,18 +271,20 @@ mod tests {
         let kind = world.map().catalog().item_kind("mask_gas").unwrap();
         let id = world.give_starting_item(kind).unwrap();
         s.replay(&format!(";{id}")).unwrap();
-        assert_eq!(arrow_key(&s, KeyCode::Left), None);
+        assert_eq!(session_key(&s, KeyCode::Left), None);
         assert!(s.mission.world.can_prepare_gas_mask(id));
         s.key('a').unwrap();
         assert!(s.mission.world.gas_mask(id).unwrap().active);
         assert_eq!(s.commands(), format!(";{id}a"));
         assert_eq!(s.mission.world.elapsed_moves(), 0);
         s.replay(&format!(";{id}d")).unwrap();
-        assert_eq!(arrow_key(&s, KeyCode::Left), Some('a'));
+        assert_eq!(session_key(&s, KeyCode::Left), Some('a'));
     }
 
-    /// Open a parked food truck. Vertical arrows must only move the
-    /// cooler list cursor, while a deliberate K still powers the freezer.
+    /// Open a parked food truck. All four arrows are driving keys, which a
+    /// survivor outside cannot use: no time passes and the power stays as it
+    /// was. In the cooler list the vertical arrows still move the cursor,
+    /// and a deliberate K still powers the freezer.
     #[test]
     fn vehicle_arrows_do_not_toggle_the_freezer() {
         let mut s = crate::tests::traps::imported_hazards(None, 0, 8);
@@ -345,14 +297,23 @@ mod tests {
             .spawn_vehicle("food_truck", origin, crt_core::Direction::East, 50)
             .unwrap();
         s.key('$').unwrap();
-        assert_eq!(arrow_key(&s, KeyCode::Up), None);
-        assert_eq!(arrow_key(&s, KeyCode::Down), None);
-        assert_eq!(arrow_key(&s, KeyCode::Left), Some('['));
-        assert_eq!(arrow_key(&s, KeyCode::Right), Some(']'));
+        let parked = s.mission.world.vehicle(id).unwrap().clone();
+        for (code, key) in [
+            (KeyCode::Up, 'w'),
+            (KeyCode::Left, 'a'),
+            (KeyCode::Down, 's'),
+            (KeyCode::Right, 'd'),
+        ] {
+            assert_eq!(session_key(&s, code), Some(key));
+            assert!(s.key(key).is_err());
+            assert_eq!(s.mode, Mode::Vehicle);
+            assert_eq!(s.mission.world.elapsed_moves(), 0);
+            assert_eq!(s.mission.world.vehicle(id).unwrap(), &parked);
+        }
         s.key('j').unwrap();
-        s.key(arrow_key(&s, KeyCode::Down).unwrap()).unwrap();
+        s.key(session_key(&s, KeyCode::Down).unwrap()).unwrap();
         assert_eq!(s.vehicle.index, 1);
-        s.key(arrow_key(&s, KeyCode::Up).unwrap()).unwrap();
+        s.key(session_key(&s, KeyCode::Up).unwrap()).unwrap();
         assert_eq!(s.vehicle.index, 0);
         assert_eq!(s.mission.world.elapsed_moves(), 0);
         assert!(s.commands().is_empty());

@@ -296,9 +296,8 @@ impl<'a> Autosave<'a> {
         })
     }
 
-    /// An alternate graphics slot must never overwrite an autosave or
+    /// An alternate slot must never overwrite an autosave or
     /// silently turn a backup into a primary checkpoint.
-    #[cfg(feature = "graphics")]
     pub(crate) fn check_alternate(&self, path: &Path, load: Option<&Path>) -> Result<()> {
         if let Some(auto) = &self.slot {
             distinct_backups(path, auto.path)?;
@@ -313,7 +312,6 @@ impl<'a> Autosave<'a> {
         Ok(())
     }
 
-    #[cfg(feature = "graphics")]
     pub(crate) fn reset_interval(&mut self, game: &Session) {
         self.saved_at = game.mission.world.elapsed_moves();
         game.mission.world.active_zone().clone_into(&mut self.zone);

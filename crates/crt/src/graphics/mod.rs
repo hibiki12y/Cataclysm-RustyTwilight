@@ -7,10 +7,7 @@ mod draw;
 mod projection;
 use projection::{map_rect, Projection, Viewport};
 mod settings;
-mod slots;
 mod terrain;
-mod travel;
-use travel::Walk;
 pub(crate) mod title;
 
 /// The three alternate slots have their own primary and backup paths.
@@ -24,7 +21,6 @@ pub(crate) fn protect_slots(
     }
     Ok(())
 }
-use slots::{Action, Slots, Storage};
 
 use std::{
     path::{Path, PathBuf},
@@ -41,7 +37,12 @@ use sdl2::{
 };
 
 use crate::{
-    checkpoint::{Autosave, Slot},
+    client::{
+        self, keys,
+        slots::{self, Slots, Storage},
+        walk::Walk,
+        Button, Desk, Input, Refused, Reply,
+    },
     controls::{Mode, Notice, Session},
     view::{graphical::Panel, Language},
 };
@@ -49,22 +50,18 @@ use audio::Audio;
 use draw::{Display, HEIGHT, WIDTH};
 use settings::{key_char, Settings, TILESETS, ZOOMS};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a button of this window does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Key(char),
     Open(char),
-    Inspect(char, u64),
-    Preview(Point),
-    Aim(Point),
     Walk,
     Stop,
-    Stride,
     Back,
     Save,
     Load,
     Slots,
     Select(usize),
-    Cycle(i32),
     Actions,
     Scroll(i32),
     Settings,
@@ -79,7 +76,27 @@ enum Command {
     Motion,
     Rebind(usize),
     Defaults,
-    Quit,
+}
+
+/// An event either asks something of the game or changes only this window.
+#[derive(Debug, PartialEq, Eq)]
+enum Request {
+    Game(client::Command),
+    Window(Command),
+}
+
+/// Physical keys only. Their meaning comes from the shared table in client/keys.rs.
+fn input(key: Keycode, modifiers: Mod) -> Option<Input> {
+    Some(match key {
+        Keycode::UP => Input::Up,
+        Keycode::DOWN => Input::Down,
+        Keycode::LEFT => Input::Left,
+        Keycode::RIGHT => Input::Right,
+        Keycode::RETURN | Keycode::KP_ENTER => Input::Enter,
+        Keycode::ESCAPE => Input::Esc,
+        Keycode::BACKSPACE => Input::Backspace,
+        _ => Input::Char(key_char(key, modifiers)?),
+    })
 }
 
 #[derive(Default)]
@@ -170,18 +187,57 @@ impl Client {
         }
     }
 
-    fn keyboard(&mut self, key: Keycode, modifiers: Mod, session: &Session) -> Option<Command> {
+    /// Buttons share one table with the other clients except for the
+    /// settings page, the camera and the sound of this window.
+    fn request(&self, cmd: Command) -> Request {
+        let slot = |index: usize| client::Command::Slot {
+            index: u8::try_from(index).ok(),
+        };
+        Request::Game(match cmd {
+            Command::Back
+                if self.slots.selected.is_none() && (self.binding.is_some() || self.settings) =>
+            {
+                return Request::Window(cmd)
+            }
+            Command::Key(key) => client::Command::Key { key },
+            Command::Open(key) => client::Command::Open { key },
+            Command::Walk => client::Command::Walk {},
+            Command::Stop => client::Command::Stop {},
+            Command::Back => client::Command::Back {},
+            Command::Save => client::Command::Save {},
+            Command::Load => client::Command::Load {},
+            Command::Slots => slot(self.slots.active),
+            Command::Select(index) => slot(index),
+            Command::Scroll(rows) => client::Command::Scroll { rows },
+            Command::Actions
+            | Command::Settings
+            | Command::Language
+            | Command::Tiles
+            | Command::Zoom(_)
+            | Command::Center
+            | Command::ToggleCamera
+            | Command::Music
+            | Command::Sounds
+            | Command::Volume(_)
+            | Command::Motion
+            | Command::Rebind(_)
+            | Command::Defaults => return Request::Window(cmd),
+        })
+    }
+
+    fn keyboard(&mut self, key: Keycode, modifiers: Mod, session: &Session) -> Option<Request> {
         use Command::*;
         if key == Keycode::C && modifiers.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
-            return Some(Quit);
+            return Some(Request::Game(client::Command::Quit {}));
         }
         if key == Keycode::ESCAPE {
-            return Some(Back);
+            return Some(self.request(Back));
         }
+        let press = |key| Some(Request::Game(client::Command::Press { key }));
         if self.walk.is_some()
             && matches!(key, Keycode::RETURN | Keycode::KP_ENTER | Keycode::SPACE)
         {
-            return Some(Walk);
+            return press(input(key, modifiers)?);
         }
         if let Some(index) = self.binding {
             if key.into_i32() < 128
@@ -201,34 +257,21 @@ impl Client {
         }
         if self.slots.selected.is_some() {
             return match key {
-                Keycode::F2 => Some(Language),
-                Keycode::F3 => Some(Back),
-                Keycode::UP => Some(Cycle(-1)),
-                Keycode::DOWN => Some(Cycle(1)),
-                Keycode::P => Some(Save),
-                Keycode::L => Some(Load),
-                Keycode::RETURN | Keycode::KP_ENTER => {
-                    self.slots.pending.map(|action| match action {
-                        Action::Write => Save,
-                        Action::Read => Load,
-                    })
-                }
-                _ => key_char(key, modifiers).and_then(|ch| match ch {
-                    '1'..='4' => Some(Select(ch as usize - '1' as usize)),
-                    _ => None,
-                }),
+                Keycode::F2 => Some(Request::Window(Language)),
+                Keycode::F3 => Some(self.request(Back)),
+                _ => press(input(key, modifiers)?),
             };
         }
         match key {
-            Keycode::F4 if !self.settings => return Some(Actions),
-            Keycode::F3 if !self.settings => return Some(Slots),
-            Keycode::F1 => return Some(Settings),
-            Keycode::F2 => return Some(Language),
-            Keycode::HOME => return Some(Center),
-            Keycode::F5 => return Some(ToggleCamera),
-            Keycode::F6 => return Some(Tiles),
-            Keycode::PAGEUP => return Some(Zoom(1)),
-            Keycode::PAGEDOWN => return Some(Zoom(-1)),
+            Keycode::F4 if !self.settings => return Some(Request::Window(Actions)),
+            Keycode::F3 if !self.settings => return Some(self.request(Slots)),
+            Keycode::F1 => return Some(Request::Window(Settings)),
+            Keycode::F2 => return Some(Request::Window(Language)),
+            Keycode::HOME => return Some(Request::Window(Center)),
+            Keycode::F5 => return Some(Request::Window(ToggleCamera)),
+            Keycode::F6 => return Some(Request::Window(Tiles)),
+            Keycode::PAGEUP => return Some(Request::Window(Zoom(1))),
+            Keycode::PAGEDOWN => return Some(Request::Window(Zoom(-1))),
             _ => {}
         }
         if self.settings {
@@ -244,163 +287,132 @@ impl Client {
         {
             return None;
         }
-        let ch = key_char(key, modifiers)?;
-        if session.editing() {
-            if matches!(
-                key,
-                Keycode::UP | Keycode::DOWN | Keycode::LEFT | Keycode::RIGHT
-            ) {
-                return None;
-            }
-            return Some(Key(ch));
-        }
-        let ch = match (session.mode, key) {
-            (Mode::Carried | Mode::Nearby, Keycode::LEFT) => session.menu.item_left_arrow()?,
-            (Mode::Homestead, Keycode::UP) => '8',
-            (Mode::Homestead, Keycode::DOWN) => '2',
-            (Mode::Homestead, Keycode::LEFT) => '4',
-            (Mode::Homestead, Keycode::RIGHT) => '6',
-            (Mode::Mobility, Keycode::UP | Keycode::LEFT)
-                if session.mobility.arrows_cycle_rows() =>
-            {
-                '['
-            }
-            (Mode::Mobility, Keycode::DOWN | Keycode::RIGHT)
-                if session.mobility.arrows_cycle_rows() =>
-            {
-                ']'
-            }
-            (Mode::Mobility, Keycode::UP) => '8',
-            (Mode::Mobility, Keycode::DOWN) => '2',
-            (Mode::Mobility, Keycode::LEFT) => '4',
-            (Mode::Mobility, Keycode::RIGHT) => '6',
-            (Mode::Community, _)
-                if session.community.field && session.mission.choosing_cat_direction() =>
-            {
-                match key {
-                    Keycode::UP => '8',
-                    Keycode::DOWN => '2',
-                    Keycode::LEFT => '4',
-                    Keycode::RIGHT => '6',
-                    _ => ch,
-                }
-            }
-            (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::UP) => 'k',
-            (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::DOWN) => 'j',
-            (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::LEFT) => '[',
-            (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::RIGHT) => ']',
-            (Mode::Vehicle, Keycode::UP) if draw::scrollable(session) => 'k',
-            (Mode::Vehicle, Keycode::DOWN) if draw::scrollable(session) => 'j',
-            _ => ch,
-        };
-        match ch {
-            'p' => Some(Save),
-            'q' => Some(Quit),
-            _ if session.mode == Mode::Move
+        let mut cmd = keys::translate(input(key, modifiers)?, session)?;
+        // Remapping applies to printable keys on the map, after P, Q and R.
+        if let client::Command::Key { key: ch } = &mut cmd {
+            if session.mode == Mode::Move
                 && !session.start_menu_visible()
                 && session.stair_push.is_none()
-                && key.into_i32() < 128 =>
+                && key.into_i32() < 128
             {
-                Some(Key(self.prefs.mapping(ch)))
+                *ch = self.prefs.mapping(*ch);
             }
-            _ => Some(Key(ch)),
         }
+        Some(Request::Game(cmd))
     }
 
-    fn command<'a>(
+    /// False ends the game.
+    fn handle<'a>(
         &mut self,
-        cmd: Command,
+        request: Request,
         game: &mut Session<'a>,
         storage: &mut Storage<'a, '_>,
+        panel: &mut Panel,
     ) -> bool {
-        let mut valid = true;
-        self.error = None;
-        let prior = self.prefs.clone();
-        let mode = game.mode;
-        let vehicle_tab = game.vehicle.input;
-        let editing = game.editing();
-        if self.walk.is_some() && !matches!(cmd, Command::Walk | Command::Stride | Command::Zoom(_))
-        {
-            self.walk = None;
-            if cmd == Command::Back {
-                return true;
+        match request {
+            Request::Window(cmd) => {
+                self.adjust(cmd, game);
+                if cmd == Command::Language {
+                    *panel = Panel::new(game, self.language);
+                }
+            }
+            Request::Game(cmd) => match self.send(cmd, game, storage) {
+                Reply::Quit => return false,
+                Reply::Ignored => {}
+                Reply::Done | Reply::Confirm | Reply::Refused(_) => {
+                    *panel = Panel::new(game, self.language);
+                }
+            },
+        }
+        true
+    }
+
+    /// Pass one command to the game, then follow the survivor with the
+    /// camera and play a sound for the result.
+    fn send<'a>(
+        &mut self,
+        cmd: client::Command,
+        game: &mut Session<'a>,
+        storage: &mut Storage<'a, '_>,
+    ) -> Reply {
+        let from = client::place(game);
+        let before = (game.mode, game.vehicle.input, game.editing());
+        let load = cmd == client::Command::Load {};
+        let restart = cmd == client::Command::Restart {};
+        let secondary = matches!(
+            cmd,
+            client::Command::Click {
+                button: Button::Secondary,
+                ..
+            }
+        );
+        let desk = Desk {
+            slots: &mut self.slots,
+            walk: &mut self.walk,
+            storage,
+        };
+        let reply = client::apply(cmd, game, desk);
+        let mut valid = game.notice != Some(Notice::SaveFailed);
+        let mut silent = false;
+        match &reply {
+            Reply::Quit => return reply,
+            Reply::Ignored => {
+                if secondary {
+                    self.adjust(Command::Center, game);
+                }
+                return reply;
+            }
+            Reply::Done | Reply::Confirm => self.error = None,
+            Reply::Refused(refusal) => {
+                valid = false;
+                silent = refusal.kind == Refused::WalkStopped;
+                let tr = |ko, en| self.language.text(ko, en);
+                self.error = Some(match (refusal.kind, self.language) {
+                    (Refused::Unreachable, _) => tr(
+                        "아는 지형에 이동 가능한 칸을 선택하세요.",
+                        "Choose a reachable tile on known terrain.",
+                    )
+                    .into(),
+                    (Refused::WalkStopped, _) => tr(
+                        "이동 중지. 앞쪽 상황을 확인하세요.",
+                        "Walk stopped. Check the way ahead.",
+                    )
+                    .into(),
+                    (Refused::Slot, _) => {
+                        format!("{}  {}", tr("슬롯 오류", "Slot error"), refusal.detail)
+                    }
+                    (Refused::NotNow | Refused::Text, Language::Ko) => {
+                        "지금은 이 조작을 할 수 없습니다.".into()
+                    }
+                    (Refused::NotNow | Refused::Text, Language::En) => refusal.detail.to_string(),
+                });
             }
         }
+        let to = client::place(game);
+        if matches!(reply, Reply::Done) && (load || restart) || from.zone != to.zone {
+            self.camera = Camera::default();
+        } else {
+            self.camera.track(from.player, to.player, &self.prefs);
+        }
+        if load || before != (game.mode, game.vehicle.input, game.editing()) {
+            self.page = 0;
+        }
+        if let Some(audio) = self.audio.as_ref().filter(|_| !silent) {
+            audio.cue(&self.prefs, valid);
+        }
+        reply
+    }
+
+    /// Settings, camera and sound. The game does not notice any of these.
+    fn adjust(&mut self, cmd: Command, game: &Session) {
+        self.error = None;
+        let prior = self.prefs.clone();
+        if !matches!(cmd, Command::Zoom(_)) {
+            self.walk = None;
+        }
         match cmd {
-            Command::Quit => return false,
-            Command::Stop => {}
-            Command::Aim(target) => {
-                if let Err(err) = travel::aim(game, target) {
-                    self.error = Some(err.to_string());
-                    valid = false;
-                }
-            }
-            Command::Preview(target) => {
-                self.walk = Walk::plan(game, target);
-                if self.walk.is_none() {
-                    self.error = Some(
-                        self.language
-                            .text(
-                                "아는 지형에 이동 가능한 칸을 선택하세요.",
-                                "Choose a reachable tile on known terrain.",
-                            )
-                            .into(),
-                    );
-                    valid = false;
-                }
-            }
-            Command::Walk => {
-                if let Some(walk) = &mut self.walk {
-                    if walk.due.is_some() {
-                        self.walk = None;
-                    } else {
-                        walk.due = Some(Instant::now());
-                    }
-                }
-            }
-            Command::Stride => {
-                if let Some(mut walk) = self.walk.take() {
-                    if let Some(key) = walk.next(game) {
-                        self.command(Command::Key(key), game, storage);
-                        if self.error.is_none()
-                            && game.notice != Some(Notice::SaveFailed)
-                            && walk.advance(game)
-                        {
-                            self.walk = Some(walk);
-                        }
-                    } else {
-                        self.error = Some(
-                            self.language
-                                .text(
-                                    "이동 중지. 앞쪽 상황을 확인하세요.",
-                                    "Walk stopped. Check the way ahead.",
-                                )
-                                .into(),
-                        );
-                    }
-                }
-                return true;
-            }
-            Command::Inspect(key, id) => {
-                if let Err(err) = travel::inspect(game, key, id) {
-                    self.error = Some(err.to_string());
-                    valid = false;
-                }
-            }
-            Command::Back if self.slots.selected.is_some() => self.slots.select(None),
-            Command::Slots => self.slots.select(Some(self.slots.active)),
-            Command::Select(i) => self.slots.select(Some(i)),
-            Command::Cycle(delta) => self.slots.change(delta),
             Command::Back if self.binding.is_some() => self.binding = None,
-            Command::Back if self.settings => self.settings = false,
-            Command::Back if game.start_menu_visible() => {
-                return self.command(Command::Key('0'), game, storage);
-            }
-            Command::Back if game.mobility.submenu() || game.stair_push.is_some() => {
-                return self.command(Command::Key('\u{1b}'), game, storage);
-            }
-            Command::Back if game.mode == Mode::Move => return false,
-            Command::Back => game.cancel(),
+            Command::Back => self.settings = false,
             Command::Settings => {
                 self.settings = !self.settings;
                 self.binding = None;
@@ -422,10 +434,8 @@ impl Client {
                 self.prefs.fixed_camera = !self.prefs.fixed_camera;
                 self.camera = Camera::default();
                 if self.prefs.fixed_camera {
-                    self.camera.anchor = Some(
-                        game.aim
-                            .map_or_else(|| game.mission.world.player(), |a| a.target),
-                    );
+                    let place = client::place(game);
+                    self.camera.anchor = Some(place.focus.unwrap_or(place.player));
                 }
             }
             Command::Center => self.camera = Camera::default(),
@@ -445,151 +455,49 @@ impl Client {
                 self.camera = Camera::default();
                 self.binding = None;
             }
-            Command::Save | Command::Load => {
-                let action = if cmd == Command::Save {
-                    Action::Write
-                } else {
-                    Action::Read
-                };
-                match self.slots.apply(action, game, storage) {
-                    Ok(false) => {}
-                    Ok(true) if action == Action::Write => game.notice = Some(Notice::Saved),
-                    Ok(true) => self.camera = Camera::default(),
-                    Err(err) => {
-                        self.error = Some(format!(
-                            "{}  {err}",
-                            self.language.text("슬롯 오류", "Slot error")
-                        ));
-                        valid = false;
-                    }
-                }
-            }
             Command::Actions => self.page = self.page.wrapping_add(1),
-            Command::Scroll(delta) => {
-                // Scrolling a list never confirms an action. Reuse the same
-                // free cursor moves as replay, including its physical IDs.
-                for _ in 0..delta.unsigned_abs() {
-                    if game.key(if delta < 0 { 'k' } else { 'j' }).is_err() {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            Command::Key(key) | Command::Open(key) => {
-                if matches!(cmd, Command::Open(_)) {
-                    game.cancel();
-                }
-                let from = game.mission.world.player();
-                let zone = game.mission.world.active_zone().to_owned();
-                if let Err(error) = game.key(key) {
-                    valid = false;
-                    self.error = Some(match self.language {
-                        Language::Ko => "지금은 이 조작을 할 수 없습니다.".into(),
-                        Language::En => error.to_string(),
-                    });
-                } else if storage.autosave.after_input(game).is_err() {
-                    game.notice = Some(Notice::SaveFailed);
-                    valid = false;
-                }
-                if (key == 'r' && !editing) || zone != game.mission.world.active_zone() {
-                    self.camera = Camera::default();
-                } else {
-                    self.camera
-                        .track(from, game.mission.world.player(), &self.prefs);
-                }
-            }
-        }
-        if mode != game.mode
-            || vehicle_tab != game.vehicle.input
-            || editing != game.editing()
-            || matches!(cmd, Command::Load)
-        {
-            self.page = 0;
+            Command::Key(_)
+            | Command::Open(_)
+            | Command::Walk
+            | Command::Stop
+            | Command::Save
+            | Command::Load
+            | Command::Slots
+            | Command::Select(_)
+            | Command::Scroll(_) => unreachable!("request sends these to the game"),
         }
         if prior != self.prefs {
             self.persist();
         }
         if let Some(audio) = &self.audio {
-            audio.cue(&self.prefs, valid);
+            audio.cue(&self.prefs, true);
         }
-        true
     }
 
-    fn mouse(&mut self, point: (i32, i32), game: &Session, display: &Display) -> Option<Command> {
-        self.cursor = point;
-        if let Some(cmd) = display
-            .buttons
-            .iter()
-            .rev()
-            .find_map(|(rect, cmd)| rect.contains_point(point).then_some(*cmd))
-        {
-            return Some(cmd);
-        }
-        if self.settings || self.slots.selected.is_some() || !draw::map_mode(game) {
-            return None;
-        }
-        if game.mission.world.pet_stash_activity().is_some()
-            || game.mission.world.animal_work().is_some()
-        {
-            return None;
-        }
-        let pos = display.map_tile(game, point)?;
-        let here = game
-            .aim
-            .map_or_else(|| game.mission.world.player(), |aim| aim.target);
-        let dx = i32::from(pos.x) - i32::from(here.x);
-        let dy = i32::from(pos.y) - i32::from(here.y);
-        if game.mode == Mode::Move && game.mission.world.boarded_vehicle().is_some() {
-            if game.mission.world.passenger_only() {
-                return (dx == 0 && dy == 0).then_some(Command::Key('$'));
-            }
-            return match (dx, dy) {
-                (0, 0) => Some(Command::Key('5')),
-                (0, -1) => Some(Command::Key('w')),
-                (0, 1) => Some(Command::Key('s')),
-                (-1, 0) => Some(Command::Key('a')),
-                (1, 0) => Some(Command::Key('d')),
-                _ => None,
-            };
-        }
-        if game.mode == Mode::Move && !game.mission.phase.finished() {
-            if self.walk.as_ref().is_some_and(|walk| walk.target == pos) {
-                return Some(Command::Walk);
-            }
-            if let Some(action) = travel::interaction(&game.mission.world, pos, false) {
-                return Some(action);
-            }
-            if dx.abs().max(dy.abs()) > 1 {
-                return Some(Command::Preview(pos));
-            }
-        }
-        if dx == 0 && dy == 0 {
-            return Some(Command::Key('.'));
-        }
-        if game.mode == Mode::Aim {
-            return Some(Command::Aim(pos));
-        }
-        if dx.abs().max(dy.abs()) <= 1 {
-            let index = ((dy + 1) * 3 + dx + 1) as usize;
-            return Some(Command::Key(b"789456123"[index] as char));
-        }
-        // Directional prompts accept the clicked bearing even at reach.
-        if matches!(game.mode, Mode::Open | Mode::Close | Mode::Reach)
-            && (dx == 0 || dy == 0 || dx.abs() == dy.abs())
-        {
-            let index = ((dy.signum() + 1) * 3 + dx.signum() + 1) as usize;
-            return Some(Command::Key(b"789456123"[index] as char));
-        }
-        None
+    /// The map square under the pointer, unless a button or page covers it.
+    fn square(&self, point: (i32, i32), game: &Session, display: &Display) -> Option<Point> {
+        let covered = self.settings
+            || self.slots.selected.is_some()
+            || !draw::map_mode(game)
+            || display.buttons.iter().any(|(r, _)| r.contains_point(point));
+        (!covered).then(|| display.map_tile(game, point))?
     }
 
-    fn event(&mut self, event: Event, session: &Session, display: &Display) -> Option<Command> {
+    fn click(at: Point, button: Button) -> Request {
+        Request::Game(client::Command::Click {
+            x: at.x,
+            y: at.y,
+            button,
+        })
+    }
+
+    fn event(&mut self, event: Event, session: &Session, display: &Display) -> Option<Request> {
         match event {
             Event::Quit { .. }
             | Event::Window {
                 win_event: WindowEvent::Close,
                 ..
-            } => Some(Command::Quit),
+            } => Some(Request::Game(client::Command::Quit {})),
             Event::KeyDown {
                 keycode: Some(k),
                 keymod,
@@ -611,22 +519,30 @@ impl Client {
                 self.keyboard(k, keymod, session)
             }
             Event::MouseWheel { y, .. } if self.slots.selected.is_some() => {
-                Some(Command::Cycle(-y.signum()))
+                Some(self.request(Command::Select(self.slots.neighbor(-y.signum()))))
             }
             Event::MouseWheel { y, .. } if !self.settings && draw::map_mode(session) => {
-                Some(Command::Zoom(y))
+                Some(Request::Window(Command::Zoom(y)))
             }
             Event::MouseWheel { y, .. }
                 if !self.settings && !session.editing() && draw::scrollable(session) =>
             {
-                Some(Command::Key(if y > 0 { 'k' } else { 'j' }))
+                Some(self.request(Command::Scroll(if y > 0 { -1 } else { 1 })))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
                 x,
                 y,
                 ..
-            } => self.mouse((x, y), session, display),
+            } => {
+                self.cursor = (x, y);
+                let button = display.buttons.iter().rev();
+                if let Some(&(_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
+                    return Some(self.request(cmd));
+                }
+                let at = self.square((x, y), session, display)?;
+                Some(Self::click(at, Button::Primary))
+            }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Right,
                 x,
@@ -635,43 +551,36 @@ impl Client {
             } => {
                 self.cursor = (x, y);
                 if self.walk.is_some() {
-                    return Some(Command::Stop);
+                    return Some(self.request(Command::Stop));
                 }
                 if self.settings
                     || self.slots.selected.is_some()
                     || session.mode != Mode::Move
                     || session.stair_push.is_some()
                 {
-                    return Some(Command::Back);
+                    return Some(self.request(Command::Back));
                 }
-                if !session.mission.phase.finished()
-                    && session.mission.world.boarded_vehicle().is_none()
-                    && session.mission.world.pet_stash_activity().is_none()
-                    && session.mission.world.animal_work().is_none()
+                if !map_rect().contains_point((x, y))
+                    || display
+                        .buttons
+                        .iter()
+                        .any(|(r, _)| r.contains_point((x, y)))
                 {
-                    if !map_rect().contains_point((x, y))
-                        || display
-                            .buttons
-                            .iter()
-                            .any(|(r, _)| r.contains_point((x, y)))
-                    {
-                        return None;
-                    }
-                    if let Some(action) = display
-                        .map_tile(session, (x, y))
-                        .and_then(|pos| travel::interaction(&session.mission.world, pos, true))
-                    {
-                        return Some(action);
-                    }
+                    return None;
                 }
-                Some(Command::Center)
+                Some(
+                    self.square((x, y), session, display)
+                        .map_or(Request::Window(Command::Center), |at| {
+                            Self::click(at, Button::Secondary)
+                        }),
+                )
             }
             Event::Window {
                 win_event: WindowEvent::FocusLost | WindowEvent::Minimized,
                 ..
             } => {
                 self.camera.drag = None;
-                self.walk.is_some().then_some(Command::Stop)
+                self.walk.is_some().then(|| self.request(Command::Stop))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Middle,
@@ -730,22 +639,14 @@ fn asset_root(data: &Path) -> Result<PathBuf> {
     .context("cannot find BN gfx/ and data/font/ beside the data directory")
 }
 
-pub fn play<'a>(
+pub(crate) fn play<'a>(
     session: &mut Session<'a>,
     language: Language,
-    slot: &Slot<'a>,
-    autosave: &mut Autosave<'a>,
-    maps: Option<&'a crt_core::MapLibrary>,
-    load: Option<&Path>,
+    storage: &mut Storage<'a, '_>,
 ) -> Result<()> {
-    let mut storage = Storage {
-        manual: slot,
-        autosave,
-        maps,
-        load,
-    };
+    let slot = storage.manual;
     with_window(slot.data_dir, language, slot.path, |window| {
-        window.play(session, &mut storage)
+        window.play(session, storage)
     })
 }
 
@@ -848,46 +749,22 @@ impl Window<'_, '_, '_> {
             } else {
                 Some(events.wait_event())
             };
-            if let Some(event) = event {
-                if let Event::TextInput { text, .. } = event {
-                    if naming {
-                        for ch in text.chars() {
-                            client.command(Command::Key(ch), session, storage);
-                            if session.mobility.pet_name.is_none() {
-                                break;
-                            }
-                        }
-                        panel = Panel::new(session, client.language);
-                    }
-                } else if let Some(cmd) = client.event(event, session, display) {
-                    if !client.command(cmd, session, storage) {
-                        break;
-                    }
-                    // Camera animation, dragging and hovering leave the game unchanged.
-                    if matches!(
-                        cmd,
-                        Command::Scroll(_)
-                            | Command::Key(_)
-                            | Command::Open(_)
-                            | Command::Aim(_)
-                            | Command::Inspect(_, _)
-                            | Command::Back
-                            | Command::Load
-                            | Command::Save
-                            | Command::Language
-                    ) {
-                        panel = Panel::new(session, client.language);
-                    }
+            let request = match event {
+                Some(Event::TextInput { text, .. }) => {
+                    naming.then_some(Request::Game(client::Command::Text { text }))
+                }
+                Some(event) => client.event(event, session, display),
+                None => None,
+            };
+            if let Some(request) = request {
+                if !client.handle(request, session, storage, &mut panel) {
+                    break;
                 }
             }
-            if client
-                .walk
-                .as_ref()
-                .and_then(|walk| walk.due)
-                .is_some_and(|due| Instant::now() >= due)
-            {
-                client.command(Command::Stride, session, storage);
-                panel = Panel::new(session, client.language);
+            let due = client.walk.as_ref().and_then(|walk| walk.due);
+            if due.is_some_and(|due| Instant::now() >= due) {
+                let stride = Request::Game(client::Command::Stride {});
+                client.handle(stride, session, storage, &mut panel);
             }
         }
         Ok(())
@@ -955,5 +832,151 @@ mod camera_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+    use crate::client::tests::{campaign, encode, Table};
+    use crate::mission::CampaignRules;
+
+    /// The state of the window without a window, sound or saved settings.
+    fn client() -> Client {
+        Client {
+            prefs: Settings::default(),
+            path: None,
+            language: Language::Ko,
+            camera: Camera::default(),
+            cursor: (-1, -1),
+            settings: false,
+            slots: Slots::new(Path::new("manual")),
+            page: 0,
+            walk: None,
+            binding: None,
+            audio: None,
+            error: None,
+        }
+    }
+
+    fn game(cmd: client::Command) -> Option<Request> {
+        Some(Request::Game(cmd))
+    }
+
+    fn key(key: char) -> Option<Request> {
+        game(client::Command::Key { key })
+    }
+
+    /// Enter on the map used to send '.', which waits a turn. It must stay
+    /// without a meaning here, while it still confirms in a list. The
+    /// arrows drive on the vehicle screen as in the terminal.
+    #[test]
+    fn sdl_keys_use_the_shared_table() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        for enter in [Keycode::RETURN, Keycode::KP_ENTER] {
+            assert_eq!(client.keyboard(enter, Mod::empty(), &session), None);
+        }
+        let arrows = [Keycode::UP, Keycode::LEFT, Keycode::DOWN, Keycode::RIGHT];
+        for mode in [Mode::Move, Mode::Vehicle] {
+            session.mode = mode;
+            for (code, letter) in arrows.into_iter().zip("wasd".chars()) {
+                assert_eq!(client.keyboard(code, Mod::empty(), &session), key(letter));
+            }
+        }
+        session.mode = Mode::Carried;
+        let press = |client: &mut Client, code, session: &Session| {
+            client.keyboard(code, Mod::empty(), session)
+        };
+        assert_eq!(press(&mut client, Keycode::RETURN, &session), key('.'));
+        assert_eq!(press(&mut client, Keycode::LEFT, &session), None);
+        assert_eq!(
+            press(&mut client, Keycode::P, &session),
+            game(client::Command::Save {})
+        );
+        assert_eq!(
+            press(&mut client, Keycode::R, &session),
+            game(client::Command::Restart {})
+        );
+        assert_eq!(
+            press(&mut client, Keycode::F3, &session),
+            game(client::Command::Slot { index: Some(0) })
+        );
+        // A button P of the action list is the letter, not the save key.
+        assert_eq!(Some(client.request(Command::Key('p'))), key('p'));
+        // SDL sends the letters of a pet name as text.
+        session.mode = Mode::Mobility;
+        session.mobility.pet_name = Some(String::new());
+        assert_eq!(press(&mut client, Keycode::P, &session), None);
+        assert_eq!(
+            press(&mut client, Keycode::BACKSPACE, &session),
+            key('\u{8}')
+        );
+        client.settings = true;
+        assert_eq!(
+            press(&mut client, Keycode::ESCAPE, &session),
+            Some(Request::Window(Command::Back))
+        );
+        assert_eq!(press(&mut client, Keycode::RETURN, &session), None);
+    }
+
+    /// Assigned keys apply to letters on the map alone. Lists, the arrows
+    /// and P, Q and R keep their meaning.
+    #[test]
+    fn assigned_keys_apply_on_the_map_only() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let old = client.prefs.bindings().next().unwrap();
+        let free = ('a'..='z')
+            .find(|&ch| {
+                !client.prefs.bindings().any(|key| key == ch) && client.prefs.clone().bind(0, ch)
+            })
+            .unwrap();
+        assert!(client.prefs.bind(0, free));
+        let code = Keycode::from_i32(free as i32).unwrap();
+        assert_eq!(client.keyboard(code, Mod::empty(), &session), key(old));
+        assert_eq!(
+            client.keyboard(Keycode::UP, Mod::empty(), &session),
+            key('w')
+        );
+        session.mode = Mode::Carried;
+        assert_eq!(client.keyboard(code, Mod::empty(), &session), key(free));
+    }
+
+    /// Send an accepted, a refused and a meaningless key through the window.
+    /// The refusal is shown in both languages and the game keeps its bytes.
+    #[test]
+    fn a_refusal_is_shown_and_changes_nothing() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        let before = encode(&session);
+        let refused = client::Command::Key { key: 'r' };
+        let enter = client::Command::Press { key: Input::Enter };
+        table.with_storage(|_, _, storage| {
+            for (language, text) in [
+                (Language::Ko, "지금은 이 조작을 할 수 없습니다."),
+                (Language::En, "restart has its own command"),
+            ] {
+                client.language = language;
+                let reply = client.send(refused.clone(), &mut session, storage);
+                assert!(matches!(reply, Reply::Refused(_)));
+                assert_eq!(client.error.as_deref(), Some(text));
+            }
+            assert!(matches!(
+                client.send(enter, &mut session, storage),
+                Reply::Ignored
+            ));
+        });
+        assert!(encode(&session) == before);
+        table.with_storage(|_, _, storage| {
+            let step = client::Command::Key { key: 'a' };
+            assert!(matches!(
+                client.send(step, &mut session, storage),
+                Reply::Done
+            ));
+        });
+        assert_eq!(client.error, None);
+        assert_eq!(session.commands(), "a");
     }
 }

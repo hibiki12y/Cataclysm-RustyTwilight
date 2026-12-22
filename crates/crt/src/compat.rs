@@ -45,7 +45,6 @@ struct Selection {
     lua_training: bool,
 }
 
-#[cfg(feature = "graphics")]
 impl Compatibility {
     /// These scripts already passed explicit approval for the live session.
     /// Never use ids from the candidate slot to authorize its own scripts.
