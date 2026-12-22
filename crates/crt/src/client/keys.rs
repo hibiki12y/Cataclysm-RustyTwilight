@@ -17,9 +17,20 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     }
 }
 
+/// The answer to an open question. Only Y agrees. None stands for a key
+/// without an [`Input`], which cancels like any other.
+pub(crate) fn answer(key: Option<Input>) -> Command {
+    Command::Answer {
+        yes: matches!(key, Some(Input::Char('y' | 'Y'))),
+    }
+}
+
 /// None means that the key does nothing in this state. P, Q and R belong to
-/// save, quit and restart unless they are letters of a text.
+/// save, quit and restart unless they are letters of a text or an answer.
 pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
+    if game.question.is_some() {
+        return Some(answer(Some(key)));
+    }
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
@@ -441,6 +452,13 @@ mod tests {
             table.click(here, super::super::Button::Primary, &mut game),
             Reply::Ignored
         ));
+        // R does not belong to this prompt, so no second question covers it.
+        table.refused(
+            Command::Restart {},
+            &mut game,
+            super::super::Refused::NotNow,
+        );
+        assert!(game.stair_push.is_some() && game.question.is_none());
         table.press(Input::Esc, &mut game);
         assert!(game.stair_push.is_none());
         assert!(encode(&game) == before);

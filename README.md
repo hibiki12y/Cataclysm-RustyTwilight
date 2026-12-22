@@ -75,6 +75,7 @@ Walking pauses at hazards, nearby enemies and the edge of sight. Only steps and 
 Click an adjacent resident or vehicle to interact. Right-click a nearby stack to choose an item.
 Use **F4** to page through available actions. While driving, click above or below the driver to change speed, left or right to steer and the driver to brake.
 In the terminal, press **F1** to choose an action with the arrow keys and **Enter**. **Esc** cancels.
+**R**, or **Restart** at the end of the action list, asks before it restarts, because progress since the last save is lost. **Y** restarts. Any other key, or a click outside the two buttons, only cancels.
 
 - **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets, animation, sound effects, music and volume.
 - **F2** switches between Korean and English. Names and dialogue from BN keep their original text.
@@ -2917,7 +2918,7 @@ default stats, normal speed, at least 25% stamina and no gloves or shield. The l
 | C / U in the `;` list       | Charge / discharge the selected battery in survival mode.                      |
 | P                           | Save the current mission                                                       |
 | . or 5                      | Wait for 100 moves (one second at normal speed)                                |
-| R / Q                       | Restart with the same map / quit                                               |
+| R / Q                       | Restart with the same map (asks first) / quit                                  |
 
 In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon, one jacket or vest, one set of gloves and one shield at a time. With the bat equipped and the
@@ -3013,7 +3014,7 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
-**R** restarts at a walk with your original stamina.
+**R** asks first, then restarts at a walk with your original stamina. An `r` in `--replay` restarts without a question.
 Omit `--seed`, `--survival`, `--campaign`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Resume with the same BN data you used to save. CRT checks the file for corruption before restoring the world. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.

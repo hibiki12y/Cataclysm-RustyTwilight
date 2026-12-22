@@ -3,6 +3,8 @@
 
 pub(crate) mod keys;
 pub(crate) mod pointer;
+#[cfg(test)]
+mod restart_tests;
 pub(crate) mod slots;
 pub(crate) mod walk;
 
@@ -61,8 +63,12 @@ pub(crate) enum Command {
     Stop {},
     /// Esc: leave a prompt, a screen or, on the map, the game.
     Back {},
-    /// The only way to restart.
+    /// Ask whether to restart. Sent again, it cancels like any other command.
     Restart {},
+    /// Answer the open question. Only a yes to it restarts the game.
+    Answer {
+        yes: bool,
+    },
     /// Select a save slot from zero, or leave the slot screen with None.
     Slot {
         index: Option<u8>,
@@ -104,6 +110,13 @@ pub(crate) enum Input {
 pub(crate) enum Button {
     Primary,
     Secondary,
+}
+
+/// What the player is asked before a command that cannot be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Question {
+    Restart,
 }
 
 #[must_use]
@@ -215,8 +228,28 @@ pub(crate) fn place(game: &Session) -> Place {
 /// No list needs more rows at once. The limit keeps one command short.
 const SCROLL_LIMIT: u32 = 1024;
 
+/// An open question covers the game. Files and the end of the game do not
+/// belong to it, so these commands only close the question on their way.
+/// Everything else is an answer, and what is not a clear yes is a no.
+fn answering(cmd: Command) -> Command {
+    match cmd {
+        Command::Answer { .. }
+        | Command::Slot { .. }
+        | Command::Save {}
+        | Command::Load {}
+        | Command::Quit {} => cmd,
+        Command::Press { key } => keys::answer(Some(key)),
+        _ => keys::answer(None),
+    }
+}
+
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    let cmd = if game.question.is_some() {
+        answering(cmd)
+    } else {
+        cmd
+    };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
             desk.slots.press(key)
@@ -270,6 +303,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     {
         return Ok(Reply::Done);
     }
+    let question = game.question.take();
     // Only the same command again may confirm an overwrite.
     if !matches!(act, Act::Command(Command::Save {} | Command::Load {})) {
         slots.pending = None;
@@ -368,8 +402,17 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if editing {
                 return Err(Refused::NotNow.because("close the text field first"));
             }
-            saved = press_key('r', game, storage)?;
+            if game.stair_push.is_some() {
+                return Err(Refused::NotNow.because("answer the stair prompt first"));
+            }
+            slots.select(None);
+            game.question = Some(Question::Restart);
         }
+        Command::Answer { yes } => match question {
+            Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
+            Some(Question::Restart) => {}
+            None => return Err(Refused::NotNow.because("no question is open")),
+        },
         Command::Slot { index } => {
             let index = index.map(usize::from);
             if index.is_some_and(|i| i >= slots.paths.len()) {
@@ -645,6 +688,7 @@ pub(crate) mod tests {
             same(&table, &typed);
 
             table.done(Command::Restart {}, &mut game);
+            table.done(Command::Answer { yes: true }, &mut game);
             assert!(encode(&game) == fresh);
             assert!(matches!(
                 table.send(Command::Quit {}, &mut game),
@@ -793,9 +837,9 @@ pub(crate) mod tests {
 
     /// In every mode the letter r in Key or Open would run into the restart.
     /// Both are refused before anything changes, in either case. Restart and
-    /// the physical key give the same result as r has always given.
+    /// the physical key ask, and a yes gives the result that r has always given.
     #[test]
-    fn only_restart_restarts() {
+    fn only_restart_asks_and_only_a_yes_restarts() {
         let mut game = campaign(CampaignRules::default(), None);
         let mut table = Table::new(&game);
         let fresh = encode(&game);
@@ -824,6 +868,9 @@ pub(crate) mod tests {
                 run.key('a').unwrap();
                 run.mode = mode;
                 table.done(cmd, &mut run);
+                assert_eq!((run.mode, run.commands()), (mode, "a"));
+                assert_eq!(run.question, Some(Question::Restart));
+                table.done(Command::Answer { yes: true }, &mut run);
                 assert!(encode(&run) == fresh, "{mode:?}");
             }
         }
@@ -1176,6 +1223,7 @@ pub(crate) mod tests {
             Command::Stop {},
             Command::Back {},
             Command::Restart {},
+            Command::Answer { yes: true },
             Command::Slot { index: Some(3) },
             Command::Slot { index: None },
             Command::Save {},
@@ -1215,6 +1263,7 @@ pub(crate) mod tests {
             Command::Quit {} => 14,
             Command::Panel { .. } => 15,
             Command::Choose { .. } => 16,
+            Command::Answer { .. } => 17,
         };
         let mut seen = std::collections::BTreeSet::new();
         for cmd in samples() {
@@ -1235,7 +1284,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..17).collect::<Vec<_>>()
+            (0..18).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),
@@ -1248,6 +1297,7 @@ pub(crate) mod tests {
             r#"{"cmd":"key","key":"ab"}"#,
             r#"{"cmd":"click","x":-1,"y":0,"button":"primary"}"#,
             r#"{"cmd":"press","key":"tab"}"#,
+            r#"{"cmd":"answer"}"#,
             r#"{"key":"a"}"#,
             r#""save""#,
         ] {
@@ -1283,6 +1333,7 @@ pub(crate) mod tests {
                 ".select(",
                 ".after_input(",
                 ".notice=Some",
+                ".question=",
                 "slot.save(",
                 "manual.save(",
                 "autosave.save(",

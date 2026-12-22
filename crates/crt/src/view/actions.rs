@@ -38,7 +38,7 @@ impl Language {
     }
 
     /// Everything that F1 and the sidebar offer now: the actions of the open
-    /// screen, or the ways into every screen and every list.
+    /// screen, or the ways into every screen and every list and the restart.
     pub(crate) fn choices(self, game: &Session) -> Vec<ActionItem> {
         let item = |key, label: &str, pick| ActionItem {
             key,
@@ -69,7 +69,12 @@ impl Language {
             let id = def.id.into();
             item(def.key, self.text(ko, en), Command::Panel { id })
         });
-        keys.chain(lists).collect()
+        // The key means this in every screen. The button is on the main list.
+        let restart = (!current).then(|| {
+            let label = self.text("다시 시작", "Restart");
+            item(Some('r'), label, Command::Restart {})
+        });
+        keys.chain(lists).chain(restart).collect()
     }
 
     pub(crate) fn actions(self, game: &Session) -> (bool, Vec<(char, &'static str)>) {

@@ -20,6 +20,7 @@ mod needs;
 pub(crate) mod panels;
 mod powers;
 mod preview;
+pub(crate) mod question;
 mod ranged;
 mod rest;
 #[cfg(any(test, feature = "graphics"))]
