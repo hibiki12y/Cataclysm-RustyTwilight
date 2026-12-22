@@ -26,13 +26,13 @@ def available_gib():
 
 def promised_gib(room, add=0):
     """Memory that commands started in the last SETTLE seconds may still take. "add" records one more. Call it with the gate locked."""
-    log = room / "started"
+    log = room / "promised"
     now = time.time()
     recent = []
     for line in log.read_text().splitlines() if log.exists() else []:
-        at, gib = (line.split() + ["7"])[:2]
-        if 0 <= now - float(at) < SETTLE:
-            recent.append((float(at), int(gib)))
+        at, gib = map(float, line.split())
+        if 0 <= now - at < SETTLE:
+            recent.append((at, int(gib)))
     if add:
         log.write_text("".join(f"{at} {gib}\n" for at, gib in recent + [(now, add)]))
     return sum(gib for _, gib in recent)
