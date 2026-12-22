@@ -286,6 +286,37 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     });
 }
 
+/// The conversation screen first shows how a resident greets the player. After
+/// a reply it follows the open topic, in both languages and both sizes.
+#[test]
+fn a_resident_says_the_line_of_the_open_topic() {
+    use crt_core::community::NpcAction;
+    let plea = "Please, help me.";
+    let mut game = neighbors(&["refugee_beggar1"]);
+    let wave = crt_core::Wave::CURRENT;
+    game.mission.world.enable_wave(wave).unwrap();
+    game.replay("\"i").unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains(plea), "{screen}")
+    });
+    let w = &mut game.mission.world;
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    let replies = w.conversation(1).unwrap().replies;
+    let question = replies
+        .iter()
+        .position(|r| r.text == "What are you doing here?");
+    w.interact_npc(1, NpcAction::Reply(question.unwrap()))
+        .unwrap();
+    let line = w.conversation(1).unwrap().line;
+    let start: String = line.split(' ').take(3).collect::<Vec<_>>().join(" ");
+    screens(&game, |_, screen| {
+        assert!(
+            screen.contains(&start) && !screen.contains(plea),
+            "{start} in {screen}"
+        );
+    });
+}
+
 /// Read the real BN inquiry and failure via paid actions and the ordinary
 /// menu. Opening and scrolling the conversation must never reapply a phase.
 #[test]
