@@ -105,21 +105,17 @@ impl World<'_> {
             }
             let (home, original, _) =
                 super::migration::origin(&population.visitors, &id, slot, population.born(slot));
+            let key = identity(home, original);
             let mut next = actor.clone();
-            if !next.age_native(
-                self.map.catalog(),
-                clock,
-                at,
-                identity(home, original),
-                effects,
-                projectiles,
-            ) {
+            if !next.age_native(self.map.catalog(), clock, at, key, effects, projectiles) {
                 continue;
             }
-            let before = std::mem::replace(actor, next);
-            if actor.hp == 0 {
-                lost.push(before);
-            } else if at > 0 {
+            if next.hp == 0 {
+                lost.push((slot, key));
+                continue;
+            }
+            *actor = next;
+            if at > 0 {
                 population
                     .changed
                     .entry(slot)
@@ -129,9 +125,13 @@ impl World<'_> {
             }
         }
         let mut blasts = Default::default();
-        for before in lost.into_iter().rev() {
-            let slot = before.spawn_index;
+        for (slot, key) in lost.into_iter().rev() {
             let index = self.monster_index(slot).expect("pending evolution");
+            // The burst of an earlier one may have moved or delayed this
+            // actor. Only the change itself may be taken back below.
+            let actor = &mut self.zombies[index];
+            let before = actor.clone();
+            actor.age_native(self.map.catalog(), clock, at, key, effects, projectiles);
             let body = (at == 0).then(|| self.zombies[index].clone());
             if self.hit_in(
                 index,
@@ -256,5 +256,86 @@ impl Monster<'_> {
             .as_ref()
             .and_then(|m| m.evolution)
             .is_some_and(|e| e.upgrades)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Wave};
+    use serde_json::json;
+    use std::sync::OnceLock;
+
+    const PUP: Point = Point { x: 3, y: 3 };
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let rows = json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+                {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
+                {"type":"MONSTER","id":"dog","hp":10,"speed":100},
+                {"type":"MONSTER","id":"pup","hp":20,"speed":100,"upgrades":{"age_grow":1,"into":"dog"}},
+                {"type":"MONSTER","id":"boomer","hp":10,"speed":100,"death_function":["BOOMER"]},
+                {"type":"MONSTER","id":"fat","hp":20,"speed":100,"upgrades":{"age_grow":1,"into":"boomer"}}
+            ]);
+            Catalog::from_json(&rows.to_string()).unwrap()
+        })
+    }
+
+    /// Two creatures with one health point, too few to live on in the next
+    /// form. The pup drops a coin, and the world has no room for another one.
+    fn yard(seed: u64) -> World<'static> {
+        let rows = vec!["........"; 8];
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt"})).unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_lifecycle(seed).unwrap();
+        w.enable_death_effects().unwrap();
+        let coin = data().item_kind("coin").unwrap();
+        w.place_item(Point { x: 0, y: 7 }, coin, u16::MAX).unwrap();
+        for (p, id) in [(PUP, "pup"), (Point { x: 4, y: 3 }, "fat")] {
+            w.spawn_monster(p, id).unwrap();
+            let actor = w.zombies.last_mut().unwrap();
+            actor.hp = 1;
+            let native = json!({
+                "position":p,"kind":id,"speed":null,"credit":0,
+                "mood":{"anger":null,"morale":null,"aggro_character":null,"player_anger":0,"friendly":false},
+                "evolution":{"upgrades":true,"upgrade_time":0,"last_updated":0},
+                "bleeding":0,"bleed_seconds":0,"stunned":0,"downed":0,"cooldowns":{},"disabled":[],
+                "no_extra_death_drops":false,"items":[]
+            });
+            actor.native = Some(Arc::new(serde_json::from_value(native).unwrap()));
+        }
+        w.zombies[0].loot = vec![(coin, 1)];
+        w
+    }
+
+    /// The boomer bursts first and may push the pup to another square. Then
+    /// the coin of the pup finds no room, which cancels its change. The pup
+    /// must stay the young animal that it was, but where the burst left it
+    /// and with the moves that the burst cost, like any other neighbor.
+    #[test]
+    fn a_cancelled_change_keeps_what_a_burst_did() {
+        let clock: NativeEvolution = serde_json::from_value(json!({
+            "turn":0,"calendar_start":0,"day_offset":0,"factor":100,"max_iters":5,
+            "always_evolve":false,"animal_scaling":0,"season_days":14
+        }))
+        .unwrap();
+        let mut pushed = 0;
+        for seed in 0..60 {
+            let mut w = yard(seed);
+            w.advance_native(clock, 100, true);
+            let [pup] = &w.zombies[..] else {
+                panic!("{seed}: only the boomer dies")
+            };
+            assert_eq!((pup.kind.id(), pup.hp), ("pup", 1), "{seed}");
+            assert!(pup.move_debt_hundredths() > 0, "{seed}");
+            let fate = &w.lifecycle.as_ref().unwrap().zones["valley"].changed;
+            assert!(fate.get(&0).map_or(true, |f| f.native_checks.is_empty()));
+            pushed += usize::from(pup.position != PUP);
+        }
+        assert!(pushed > 0);
     }
 }
