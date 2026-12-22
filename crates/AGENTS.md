@@ -607,8 +607,10 @@
   of an empty mask that remains worn. Test a cowl's final activation
   charge across the next whole second, including a turn in clean air.
 - Test vehicle arrows by sending real terminal keys. On the drive screen
-  the up arrow must leave the freezer, power and clock unchanged. In a
-  component list both vertical arrows still select rows.
+  the arrows send W, A, S and D and never change the freezer or power
+  settings. A drive takes time. An arrow is refused without time only
+  when the survivor is not aboard or the engine is off. In a component
+  list both vertical arrows still select rows.
 - With water quality disabled, try both transfer directions with poison
   at each end. Keep a clean bottle available and verify refused transfers
   preserve the liquid quantities and clock.

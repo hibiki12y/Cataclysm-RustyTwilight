@@ -944,7 +944,7 @@ pub(crate) mod tests {
 
     /// Ride a real bicycle from its console. The arrows have to write the
     /// same checkpoint as WASD, also after a save in the middle of the ride.
-    /// Before boarding they take no time.
+    /// Before boarding and before the engine runs they take no time.
     #[test]
     fn drive_screen_arrows_equal_wasd() {
         const PARKED: &str = "aeddvawssssssssssssss1aaa$";
@@ -963,7 +963,13 @@ pub(crate) mod tests {
             assert_eq!(game.mode, Mode::Vehicle);
             assert!(encode(&game) == parked, "{key:?}");
         }
-        table.type_keys("b$ew$", &mut game);
+        table.type_keys("b$", &mut game);
+        let boarded = encode(&game);
+        for (key, _) in arrows {
+            table.refused(Command::Press { key }, &mut game, Refused::NotNow);
+            assert!(encode(&game) == boarded, "{key:?}");
+        }
+        table.type_keys("ew$", &mut game);
         screens(&game, ("차량", "VEHICLE"));
         table.done(Command::Save {}, &mut game);
         for (key, letter) in arrows {
