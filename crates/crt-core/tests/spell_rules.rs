@@ -3,8 +3,8 @@
 //! without another source come from that test.
 use crt_core::{
     community::CommunityCatalog, Calendar, Catalog, CombatCondition, DamageType, FieldKind,
-    MapSpec, Monster, MonsterAttitude, Point, Rite, RiteMutation, SpellReport, Survivor, Wave,
-    World, ZombieStats,
+    MapSpec, Monster, MonsterAttitude, Point, Rite, RiteMutation, SpellEffect, SpellReport,
+    Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
@@ -825,6 +825,55 @@ fn a_wonder_draws_one_entry_of_its_list() {
     assert!((150..=250).contains(&vines), "{vines}");
     assert!((100..=200).contains(&mended), "{mended}");
     assert!((16..=84).contains(&beasts), "{beasts}");
+}
+
+/// The save check of a summoned creature follows the lists of extra spells.
+/// That is no wider than before: no spell of an earlier campaign summons
+/// through another one, and in wave 1 only the caster of the list may own the
+/// creature, up to the level that the list gives it.
+#[test]
+fn a_summon_needs_a_spell_that_calls_it() {
+    for spell in data().spells().filter(|s| s.supported()) {
+        for (id, _) in spell.rules.iter().flat_map(|r| r.followups()) {
+            let child = data().spell(id).unwrap();
+            assert_ne!(child.effect, Some(SpellEffect::Summon), "{}", spell.id);
+        }
+    }
+    let start = |seed, known: &str| {
+        let trial = Trial {
+            seed,
+            ..Trial::default()
+        };
+        trial.game(&[known])
+    };
+    let (seed, w) = (0..100)
+        .find_map(|seed| {
+            let mut w = start(seed, "far_shaman");
+            cast(&mut w, "far_shaman", at(4, 0));
+            (!w.monsters().is_empty()).then_some((seed, w))
+        })
+        .expect("no seed calls a crocodile");
+    let good = save(&w);
+    restore(&mut start(seed, "far_shaman"), good.clone()).unwrap();
+    let summon = &good["zones"][0]["monsters"][0]["summon"];
+    assert_eq!(summon["spell"], "spell_summon_crocodile");
+    for (key, value) in [
+        ("level", json!(summon["level"].as_u64().unwrap() + 1)),
+        ("spell", json!("summon_zombie")),
+        ("until", json!(summon["until"].as_u64().unwrap() - 1)),
+    ] {
+        let mut bad = good.clone();
+        bad["zones"][0]["monsters"][0]["summon"][key] = value;
+        let error = restore(&mut start(seed, "far_shaman"), bad).unwrap_err();
+        assert!(format!("{error:#}").contains("invalid summon"), "{error:#}");
+    }
+    // The same creature next to a survivor who knows another spell.
+    let mut other = save(&start(seed, "gravity_well"));
+    let mut bad = good;
+    bad["magic"]["known"] = other["magic"]["known"].take();
+    bad["magic"]["progression"] = other["magic"]["progression"].take();
+    let error = restore(&mut start(seed, "gravity_well"), bad).unwrap_err();
+    assert!(format!("{error:#}").contains("invalid summon"), "{error:#}");
 }
 
 /// The storm of the artifact throws two to four bolts, and each looks for a
