@@ -203,13 +203,17 @@ mod tests {
     #[cfg(feature = "lua")]
     #[test]
     fn slot_selection_does_not_grant_script_permission() {
-        use crate::{compat, mission::Start};
+        use crate::{compat, mission::Start, view::Language};
         let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let options = compat::Options {
             mods: Some(vec!["speedydex".into()]),
             ..Default::default()
         };
-        let plan = options.choose(&data_dir, None).unwrap().plan.unwrap();
+        let plan = options
+            .choose(&data_dir, None, Language::En)
+            .unwrap()
+            .plan
+            .unwrap();
         let (data, maps) = plan.load_with_maps().unwrap();
         let start = |lua| {
             let mut mission = Start {

@@ -3,6 +3,7 @@
 mod load;
 #[cfg(feature = "lua")]
 mod lua;
+mod misfit;
 pub use load::ModAudit;
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{
@@ -13,6 +14,7 @@ pub(crate) use lua::events::{
 pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
+pub use misfit::Misfit;
 
 use super::{collect_files, read_data_file};
 use anyhow::{ensure, Context, Result};
@@ -115,58 +117,61 @@ impl ModIndex {
     pub fn entries(&self) -> &BTreeMap<String, ModInfo> {
         &self.entries
     }
-    pub fn resolve(&self, ids: &[&str]) -> Result<ModPlan> {
+    pub fn resolve(&self, ids: &[&str]) -> Result<ModPlan, Misfit> {
         self.plan(ids, false)
     }
     /// Existing worlds can explicitly name mods hidden from new-game lists.
-    pub fn resolve_existing(&self, ids: &[&str]) -> Result<ModPlan> {
+    pub fn resolve_existing(&self, ids: &[&str]) -> Result<ModPlan, Misfit> {
         self.plan(ids, true)
     }
-    fn plan(&self, ids: &[&str], allow_obsolete: bool) -> Result<ModPlan> {
+    fn plan(&self, ids: &[&str], allow_obsolete: bool) -> Result<ModPlan, Misfit> {
         let mut ordered = vec![];
+        // A mod, whether its dependencies are done, and the mod that needs it.
         let mut stack: Vec<_> = ids
             .iter()
             .rev()
-            .map(|id| ((*id).to_owned(), false))
+            .map(|id| ((*id).to_owned(), false, None))
             .collect();
         let mut active = BTreeSet::new();
         let mut done = BTreeSet::new();
-        while let Some((id, finish)) = stack.pop() {
+        while let Some((id, finish, needed_by)) = stack.pop() {
             if done.contains(&id) {
                 continue;
             }
-            let info = self
-                .entries
-                .get(&id)
-                .with_context(|| format!("unknown mod dependency {id}"))?;
-            ensure!(allow_obsolete || !info.obsolete, "obsolete mod {id}");
+            let Some(info) = self.entries.get(&id) else {
+                return Err(Misfit::Missing { id, needed_by });
+            };
+            if info.obsolete && !allow_obsolete {
+                return Err(Misfit::Obsolete { id });
+            }
             if finish {
                 active.remove(&id);
                 done.insert(id);
                 ordered.push(info.clone());
             } else {
-                ensure!(
-                    active.insert(id.clone()),
-                    "mod dependency cycle involving {id}"
-                );
-                stack.push((id, true));
+                if !active.insert(id.clone()) {
+                    return Err(Misfit::Cycle { id });
+                }
+                stack.push((id.clone(), true, needed_by));
                 stack.extend(
                     info.dependencies
                         .iter()
                         .rev()
-                        .cloned()
-                        .map(|name| (name, false)),
+                        .map(|name| (name.clone(), false, Some(id.clone()))),
                 );
             }
         }
-        ensure!(
-            ordered.iter().filter(|m| m.core).count() == 1
-                && ordered.first().is_some_and(|m| m.core),
-            "expected one core mod first"
-        );
+        if ordered.iter().filter(|m| m.core).count() != 1
+            || !ordered.first().is_some_and(|m| m.core)
+        {
+            return Err(Misfit::Core);
+        }
         for info in &ordered {
-            for id in &info.conflicts {
-                ensure!(!done.contains(id), "mod {} conflicts with {id}", info.id);
+            if let Some(other) = info.conflicts.iter().find(|id| done.contains(*id)) {
+                return Err(Misfit::Conflict {
+                    id: info.id.clone(),
+                    other: other.clone(),
+                });
             }
         }
         Ok(ModPlan { ordered })
