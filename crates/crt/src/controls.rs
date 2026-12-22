@@ -310,6 +310,8 @@ impl<'a> Session<'a> {
             commands.is_ascii()
                 && committed <= commands.len()
                 && committed <= COMMAND_TAIL
+                // The next action cuts the history here.
+                && panels::record::boundary(commands, committed) == committed
                 && commands.len() - committed <= 1024,
             "invalid saved command boundary"
         );

@@ -772,9 +772,10 @@ fn an_earlier_campaign_does_not_get_the_new_list() {
 }
 
 /// Save after a choice that left a report, then edit the file and sign it
-/// again. A cut or changed record, an unknown list, texts over the limit,
-/// control characters, a cursor outside the map and an older version must be
-/// refused. The slot screen then keeps the running game as it was.
+/// again. A cut or changed record, a history that ends inside a record, an
+/// unknown list, texts over the limit, control characters, a cursor outside
+/// the map and an older version must be refused. The slot screen then keeps
+/// the running game as it was.
 #[test]
 fn an_edited_save_is_refused() {
     let mut game = game();
@@ -821,6 +822,10 @@ fn an_edited_save_is_refused() {
     };
     let map = json!({"at": {"x": 65_000, "y": 1}, "area": false});
     let lone = json!({"at": {"x": 1, "y": 1}, "area": false, "anchor": {"x": 1, "y": 1}});
+    // The next action cuts the history at this place.
+    for inside in 1..actions.len() {
+        assert!(refused(&menu("/state/committed", json!(inside))));
+    }
     for edit in [
         menu("/panel/id", json!("no-such-list")),
         menu("/panel/edit/text", json!("x".repeat(61))),
