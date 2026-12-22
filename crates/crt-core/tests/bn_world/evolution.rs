@@ -233,6 +233,57 @@ fn native_evolution_reloads_a_day_zero_archive_exactly_once() {
     );
 }
 
+/// Dormant zombies on their last hit point become boomers on arrival and
+/// die of it. The bursts delay their neighbors before the first action, and
+/// a save from that moment has to load.
+#[test]
+fn native_evolution_accounts_for_bursts_during_the_import() {
+    let files = Files::new();
+    let mut fat = Vec::new();
+    let mut neighbors = Vec::new();
+    for (x, y) in [(-11, -11), (-2, -11), (-11, -2), (-2, -2)] {
+        fat.push(json!([359, 359, 0]));
+        fat.push(json!({"typeid":"mon_zombie_fat","pos_abs":[x,y,0],"hp":1,
+            "upgrades":true,"upgrade_time":0,"last_updated":0}));
+        neighbors
+            .push(json!({"typeid":"mon_zombie","pos_abs":[x,y+1,0],"hp":80,"speed":1,"moves":0}));
+    }
+    edit_native(&files, "test.sav", |row| {
+        row["active_monsters"] = json!(neighbors);
+    });
+    edit_native(&files, "o.-1.-1", |m| m["monster_map"] = json!(fat));
+    let save = files.load().unwrap();
+    drop(files);
+    let start = || {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_lifecycle(81).unwrap();
+        w.enable_death_effects().unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        w
+    };
+    let w = start();
+    let delayed = |m: &&crt_core::Monster<'_>| m.move_debt_hundredths() > 0;
+    assert!(w.monsters().iter().filter(delayed).count() > 0);
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut copy = start();
+    copy.restore_snapshot(
+        &serde_json::from_value(state.clone()).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        state
+    );
+}
+
 /// A friendly original without the pet effect is checked on map arrival
 /// only. The pet grows during an ordinary move without waiting a day.
 #[test]
