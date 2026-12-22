@@ -918,3 +918,31 @@
   waits and a reload at the fatal tick. New creatures earn moves only
   after birth. Keep ordinary movement decisions independent of calendar
   ticks and replay the seed 42 shore errand through the return trip.
+- A BN monster fire of D seconds burns once when it starts and then D + 1
+  more times, because `effect::decay` removes it one turn after zero.
+  Import a zero-duration `onfire` row as a live fire. Armor that stops the
+  first tick does not end the fire. Compare whole-tick counts, not rolls.
+- Resolve a `BlastQueue` once, after an attack has recorded all of its
+  direct hits. `apply_monster_hit` does this itself; a caller of `hit_in`
+  passes its own queue and looks the actor up again by its spawn slot. A
+  death blast can also kill the survivor, so stop later shots and strikes.
+- Deaths by fire, fields or another monster's blast have no player credit.
+  Check saved mission targets against all creature deaths, not `kills`.
+- Put a rule that changes old results behind a campaign marker such as
+  `death_blasts`, bind its data to a hash, and test the old result, the new
+  result and an old checkpoint. When an older revision is rebuilt in a
+  fixture, remove the new marker there as well.
+- An edit of a tile that a terrain spell already changed must record the
+  generated tile as its original. Save and load both orders: spell then
+  edit, and edit then spell.
+- Let a monster act before capturing its death. A stunned searchlight hides
+  the processors it stores as aiming state. Read `monster::die` as well as
+  the death function: the inventory drops first and can change the result.
+- Use an armored target and one behind a wall in every damage capture.
+  Unarmored zombies cannot tell flat penetration from a multiplier.
+- `generate` in `native-save-smoke.py` links `gfx` only for listed cases,
+  so decide this for every new case. Rebuild the release binary after the
+  last code change and before the smoke scripts: they test the file given.
+- `flame_deaths` covers the last action, like the combat log. One long wait
+  and the same wait in parts can differ there after a fire death; compare
+  the rest of the snapshot.

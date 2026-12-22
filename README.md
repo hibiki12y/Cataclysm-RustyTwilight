@@ -2089,7 +2089,7 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 
 ## When a dying monster explodes or burns
 
-In a new campaign or a BN world first imported with v0.206.0 or later, some monsters explode or spread fire when they die. Shoot them from a distance or put a wall between you. The side panel shows `On fire` for a burning target. The terminal map draws it on a red background, or with ▲ beside it when colors are off.
+In a new campaign or a BN world first imported with v0.206.0 or later, some monsters explode or spread fire when they die. Shoot them from a distance or put a wall between you. The side panel shows `On fire` if the nearest monster is burning. The terminal map draws burning monsters on a red background. With colors off, it puts ▲ beside them on screens at least 76 columns wide. The tile window draws a small flame over them.
 
 ```sh
 cargo run --quiet --locked -- --import-bn-world demo/blast_chain/test.sav --seed 317 --replay 'd'
