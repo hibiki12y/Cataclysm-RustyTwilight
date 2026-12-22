@@ -1,6 +1,7 @@
 //! BN overmap::move_hordes, overmap::signal_hordes and
 //! sounds::get_signal_for_hordes. Distances are in submaps.
 use super::*;
+use crate::overmap::LevelCoord;
 
 impl Submap {
     pub(super) fn offset(self, rolls: &mut Random, radius: i64) -> Self {
@@ -15,7 +16,7 @@ impl Submap {
 }
 
 impl Pack {
-    fn retarget(&mut self, frontier: Frontier, rolls: &mut Random) {
+    pub(super) fn retarget(&mut self, frontier: Frontier, rolls: &mut Random) {
         if self.city {
             // Prefer the closest real intersection. Adjacent bands can
             // be closer when their arterial has a one-tile offset.
@@ -46,7 +47,7 @@ impl Pack {
         self.target = self.pos.offset(rolls, 10);
         self.interest = 30;
     }
-    fn signal(&mut self, rolls: &mut Random, source: Submap, power: u64) {
+    pub(super) fn signal(&mut self, rolls: &mut Random, source: Submap, power: u64) {
         let distance = self.pos.distance(source);
         if distance > power {
             return;
@@ -68,6 +69,17 @@ impl Pack {
             self.interest = initial.min(100) as u8;
         }
     }
+
+    /// Compare to the exact mean, preserving fractional speeds.
+    pub(super) fn sets_out(&self, roster: &[roster::Entry], rolls: &mut Random) -> bool {
+        let speed = self
+            .members
+            .iter()
+            .map(|&uid| u64::from(roster[usize::from(uid)].speed))
+            .sum::<u64>();
+        rolls.below(101) < u64::from(self.interest)
+            && rolls.below(201) * (self.members.len() as u64) < speed
+    }
 }
 
 impl Hordes {
@@ -77,18 +89,11 @@ impl Hordes {
             if pack.interest <= 15 || pack.target == pack.pos {
                 pack.retarget(frontier, &mut self.rolls);
             }
-            let speed = pack
-                .members
-                .iter()
-                .map(|&uid| u64::from(self.roster[usize::from(uid)].speed))
-                .sum::<u64>();
-            // Compare to the exact mean, preserving fractional speeds.
             // Wilderness is the frontier's forest class. It has no
             // separate dense forest or river-center terrain classes.
             if frontier.kind(pack.pos.region()) == RegionKind::Wilderness
                 && self.rolls.below(3) != 0
-                || self.rolls.below(101) >= u64::from(pack.interest)
-                || self.rolls.below(201) * pack.members.len() as u64 >= speed
+                || !pack.sets_out(&self.roster, &mut self.rolls)
             {
                 continue;
             }
@@ -99,16 +104,37 @@ impl Hordes {
 }
 
 pub(super) fn power(volume: u8, region: RegionKind, season: Season, z: i8) -> Option<u64> {
-    let adjusted = i32::from(volume) - i32::from(z.min(0)).abs() * 42;
-    if adjusted < 110 {
-        return None;
-    }
     let absorption = match region {
         RegionKind::Road => 0,
         RegionKind::Wilderness if season == Season::Autumn => 20,
         RegionKind::Wilderness => 26,
         _ => 12,
     } + if season == Season::Winter { 42 } else { 0 };
+    carry(volume, absorption, z.min(0).unsigned_abs())
+}
+
+/// BN weighs every sound by its way up to the ground, even for a group that
+/// stands beside it in the same sewer. Count the floors to the pack instead.
+/// A sound made in a tunnel meets walls, but no leaves and no snow.
+pub(super) fn power_below(
+    volume: u8,
+    region: RegionKind,
+    season: Season,
+    z: i8,
+    pack: i8,
+) -> Option<u64> {
+    if z == 0 {
+        power(volume, region, season, pack)
+    } else {
+        carry(volume, 12, z.abs_diff(pack))
+    }
+}
+
+fn carry(volume: u8, absorption: i32, floors: u8) -> Option<u64> {
+    let adjusted = i32::from(volume) - i32::from(floors) * 42;
+    if adjusted < 110 {
+        return None;
+    }
     let outgoing = adjusted - 50 - absorption;
     // Weather already attenuates the input in World::noise. BN compares
     // the remaining sound with a 35 dB ground-level ambient baseline.
@@ -128,16 +154,23 @@ impl World<'_> {
         };
         let Some(senses) = &self.senses else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        let Some(level) = crate::overmap::LevelCoord::on_map(id, &self.map) else {
+        let Some(level) = LevelCoord::on_map(id, &self.map) else {
             return;
         };
-        let kind = Frontier::new(life.seed).kind(level.region);
-        let Some(power) = power(volume, kind, senses.calendar.at(at).season, level.z) else {
-            return;
-        };
+        let frontier = Frontier::new(life.seed);
+        let kind = frontier.kind(level.region);
+        let season = senses.calendar.at(at).season;
         let pos = Submap::at(level.region, &self.map, source);
-        for pack in &mut hordes.packs {
-            pack.signal(&mut hordes.rolls, pos, power);
+        if let Some(power) = power(volume, kind, season, level.z) {
+            for pack in &mut hordes.packs {
+                pack.signal(&mut hordes.rolls, pos, power);
+            }
+        }
+        if let Some(below) = &mut hordes.underground {
+            let tunnels = Tunnels::new(frontier, life.zones.keys());
+            below.signal(&tunnels, pos, |z| {
+                power_below(volume, kind, season, level.z, z)
+            });
         }
     }
 }
