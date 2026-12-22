@@ -695,7 +695,11 @@ impl<'a> World<'a> {
 
     /// Resolve a data-defined transition before changing the map or rolling
     /// any dice. Only pressure can collapse a structural wall to bare floor.
-    fn bash_result(&self, p: Point, collapse: bool) -> Result<(Cell<'a>, &'a crate::Bash)> {
+    pub(super) fn bash_result(
+        &self,
+        p: Point,
+        collapse: bool,
+    ) -> Result<(Cell<'a>, &'a crate::Bash)> {
         let mut cell = self.map.at(p).context("outside the map")?;
         let target = cell.furniture.unwrap_or(cell.terrain);
         let bash = target.site.bash.as_ref().context("nothing to bash")?;

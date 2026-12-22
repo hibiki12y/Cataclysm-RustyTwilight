@@ -546,6 +546,16 @@ impl<'a> World<'a> {
             }
         }
     }
+    /// Environmental protection of one part. An implant with a switch
+    /// protects only while it runs.
+    pub(super) fn implant_sealing(&self, part: BodyPart) -> u16 {
+        self.installed_bionics()
+            .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
+            .flat_map(|(b, _)| &b.env_protec)
+            .filter(|(id, _)| id == part.id())
+            .map(|&(_, n)| n)
+            .fold(0, u16::saturating_add)
+    }
     pub(super) fn change_implant_power(&mut self, delta: i64) {
         if let Some(s) = &mut self.bionics {
             s.power = s.power.saturating_add_signed(delta).min(s.capacity);

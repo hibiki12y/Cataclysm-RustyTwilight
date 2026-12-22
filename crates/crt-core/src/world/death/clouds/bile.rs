@@ -2,8 +2,8 @@
 //! glowing goo, and the pressure staggers creatures and breaks weak cover.
 use crate::{
     random::Random,
-    world::{senses::square, CombatCondition},
-    BodyPart, Direction, FieldKind, Monster, MonsterDefinition, Point, World,
+    world::{items::has_flag, senses::square, CombatCondition},
+    BodyPart, Cell, Direction, FieldKind, Monster, MonsterDefinition, Point, World,
 };
 
 /// Strength of the pressure against windows, thin doors and furniture.
@@ -70,34 +70,53 @@ impl World<'_> {
             let center = actor.position;
             let mut rolls = self.lifecycle_rolls(actor.spawn_index, self.elapsed_moves, b"bile");
             self.noise(center, VOLUME, self.elapsed_moves);
+            // The young of this creature already have their squares.
+            let young = def.death_spawn().is_some();
             if self.settlement_enabled() {
                 for p in square(&self.map, center, 1).collect::<Vec<_>>() {
-                    self.rattle_cover(p, &mut rolls);
+                    self.rattle_cover(p, young, &mut rolls);
                 }
             }
-            // The young of this creature already have their squares.
-            self.stagger_neighbors(center, def.death_spawn().is_none(), &mut rolls);
+            self.stagger_neighbors(center, !young, &mut rolls);
             self.splash_survivor(center, &burst, &mut rolls);
             self.spread_release(actor, FieldKind::Bile, burst.bile, burst.depth);
         }
     }
 
     /// Lend the dice of this death to the ordinary bash, so the survivor's
-    /// own bashing rolls stay where they were.
-    fn rattle_cover(&mut self, p: Point, rolls: &mut Random) {
-        let weak = self.map.at(p).is_some_and(|cell| {
-            let target = cell.furniture.unwrap_or(cell.terrain);
-            target.site.bash.as_ref().is_some_and(|b| b.min <= FORCE)
-        });
-        if !weak || self.vehicle_at(p).is_some() {
+    /// own bashing rolls stay where they were. A bridge holds as long as
+    /// somebody on it would have no footing below.
+    fn rattle_cover(&mut self, p: Point, young: bool, rolls: &mut Random) {
+        let Ok((rest, bash)) = self.bash_result(p, false) else {
+            return;
+        };
+        if bash.min > FORCE || self.vehicle_at(p).is_some() || !self.keeps_footing(p, rest, young) {
             return;
         }
         let state = self.settlement.as_mut().expect("settlement");
         let kept = std::mem::replace(&mut state.rolls, *rolls);
-        // A result this map cannot hold leaves the cover standing.
+        // Debris that does not fit leaves the cover standing.
         let _ = self.bash_with_force(p, FORCE);
         let state = self.settlement.as_mut().expect("settlement");
         *rolls = std::mem::replace(&mut state.rolls, kept);
+    }
+
+    /// Whether everybody on this square, or about to be born there, could
+    /// stay if it turned into the given cell. People need a floor or shallow
+    /// water, and so does the center of a camp.
+    fn keeps_footing(&self, p: Point, cell: Cell<'_>, young: bool) -> bool {
+        let people = young
+            || p == self.player
+            || self.npc_at(p).is_some()
+            || self.camp().is_some_and(|camp| camp.position == p);
+        let mut monsters = self.zombies.iter().filter(|m| m.position == p).peekable();
+        if !people && monsters.peek().is_none() {
+            return true;
+        }
+        self.map.supported(cell)
+            && cell.move_cost().is_some()
+            && !(people && has_flag(cell, "DEEP_WATER"))
+            && monsters.all(|m| m.definition.map_or(true, |d| d.allows_water_depth(cell)))
     }
 
     /// A ridden animal acts on the rider's time and stays under the rider.
@@ -210,10 +229,11 @@ impl World<'_> {
     /// Environmental protection of one part. Headgear also shields the eyes.
     fn sealing(&self, part: BodyPart) -> u16 {
         let eyes = part == BodyPart::Eyes;
+        let implants = self.implant_sealing(part);
         if let Some(gear) = self.environmental_protection().filter(|_| eyes) {
-            return gear.eyes;
+            return gear.eyes.saturating_add(implants);
         }
-        let bare = if eyes && self.has_mutation("SEESLEEP") {
+        let lids = if eyes && self.has_mutation("SEESLEEP") {
             8
         } else {
             0
@@ -226,6 +246,6 @@ impl World<'_> {
                 let damage = self.armor_damage(id).unwrap_or(0);
                 Some(self.armor_profile(kind)?.environmental_protection(damage))
             })
-            .fold(bare, u16::saturating_add)
+            .fold(implants + lids, u16::saturating_add)
     }
 }

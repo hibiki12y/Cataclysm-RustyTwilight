@@ -49,6 +49,8 @@ pub struct Bionic {
     #[serde(skip_serializing)]
     pub stat_bonus: Vec<(String, i16)>,
     #[serde(skip_serializing)]
+    pub env_protec: Vec<(String, u16)>,
+    #[serde(skip_serializing)]
     pub fuel_options: BTreeSet<String>,
     #[serde(skip_serializing)]
     pub fuel_efficiency: f64,

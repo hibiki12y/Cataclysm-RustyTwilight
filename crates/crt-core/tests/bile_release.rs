@@ -33,6 +33,10 @@ struct Scene {
     wave: bool,
     goggles: bool,
     zombies: bool,
+    /// The kind of the creatures on the squares in `ZOMBIES`.
+    neighbor: &'static str,
+    ground: &'static str,
+    implant: Option<&'static str>,
     /// Decides the splashes, the staggering and the broken cover.
     seed: u64,
     hour: u8,
@@ -47,6 +51,9 @@ const HUGE: Scene = Scene {
     wave: true,
     goggles: false,
     zombies: true,
+    neighbor: "mon_zombie",
+    ground: "t_dirt",
+    implant: None,
     seed: 5,
     hour: 12,
     pond: false,
@@ -67,7 +74,7 @@ impl Scene {
             rows[5].replace_range(4..5, "~");
         }
         let mut spec = json!({
-            "rows":rows,"fill_ter":"t_dirt","terrain":{"~":"t_water_dp"}
+            "rows":rows,"fill_ter":self.ground,"terrain":{"~":"t_water_dp"}
         });
         if let Some(id) = self.cover {
             spec["furniture"] = json!({ "c": id });
@@ -119,13 +126,16 @@ impl Scene {
         if self.pond {
             w.enable_mobility(10).unwrap();
         }
+        if let Some(id) = self.implant {
+            w.enable_bionics(&[id], 0).unwrap();
+        }
         let [sword, _] = ["nodachi", "survivor_goggles"]
             .map(|id| w.give_starting_item(data().item_kind(id).unwrap()).unwrap());
         w.wield_starting_item(sword).unwrap();
         w.spawn_monster(SOURCE, self.source).unwrap();
         if self.zombies {
             for p in ZOMBIES {
-                w.spawn_monster(p, "mon_zombie").unwrap();
+                w.spawn_monster(p, self.neighbor).unwrap();
             }
         }
         w
@@ -372,6 +382,78 @@ fn pressure_breaks_weak_cover() {
     };
     assert_eq!(broken(false), 0);
     assert!((1..40).contains(&broken(true)));
+}
+
+/// The pressure also breaks weak bridges. The creatures on them must be able
+/// to stay where they are, because a save with a drowned dog or with a dog
+/// inside a tree cannot be loaded. The plank or shelter under such a creature
+/// holds. A zombie does not breathe, so its bridge may break. The survivor
+/// always keeps dry feet.
+#[test]
+fn nobody_loses_the_ground_below() {
+    for (ground, rest) in [
+        ("t_pontoon_dp", "t_water_dp"),
+        ("t_riverbridge_dp", "t_water_dp"),
+        ("t_leanto", "t_tree_pine"),
+    ] {
+        for (neighbor, sinks) in [
+            ("mon_dog", false),
+            ("mon_cow", false),
+            ("mon_zombie", rest == "t_water_dp"),
+        ] {
+            let (mut empty, mut taken) = (0, 0);
+            for seed in 0..60 {
+                let scene = Scene {
+                    neighbor,
+                    ground,
+                    seed,
+                    ..BOOMER
+                };
+                let w = scene.burst();
+                for p in (4..7).flat_map(|y| (5..8).map(move |x| Point { x, y })) {
+                    if w.map().at(p).unwrap().terrain.id != rest {
+                        continue;
+                    }
+                    assert_ne!(p, w.player(), "{ground} {neighbor} {seed}");
+                    if w.monsters().iter().any(|m| m.position == p) {
+                        taken += 1;
+                    } else {
+                        empty += 1;
+                    }
+                }
+                scene.resume(&w);
+            }
+            assert!(empty > 0, "{ground} {neighbor}");
+            assert_eq!(taken > 0, sinks, "{ground} {neighbor}");
+        }
+    }
+}
+
+/// Protective lenses roll seven dice against the bile. The two dice of a
+/// boomer cannot beat them, and the five dice of a huge one seldom do. Bare
+/// eyes always lose. The lenses do not keep the goo off the rest of the body.
+#[test]
+fn implanted_lenses_keep_the_eyes_clean() {
+    let hits = |base: Scene, implant, effect| {
+        (0..40)
+            .filter(|&seed| {
+                let scene = Scene {
+                    implant,
+                    seed,
+                    zombies: false,
+                    ..base
+                };
+                let w = scene.burst();
+                scene.resume(&w);
+                w.combat_conditions().contains_key(&effect)
+            })
+            .count()
+    };
+    let lenses = Some("bio_armor_eyes");
+    assert_eq!(hits(BOOMER, None, Blinded), 40);
+    assert_eq!(hits(BOOMER, lenses, Blinded), 0);
+    assert!(hits(HUGE, lenses, Blinded) < 15);
+    assert_eq!(hits(HUGE, lenses, Glowing), 40);
 }
 
 /// A save cannot stretch the effects or the delay beyond what a burst gives,

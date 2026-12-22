@@ -1,11 +1,16 @@
 //! Shelter from a bile burst that a sword fight cannot set up.
 use super::*;
 use crate::{
+    community::CommunityCatalog,
     vehicles::{VehicleAction, VehicleCatalog},
     Calendar, CombatCondition, Direction, Survivor, Wave,
 };
 
 fn game(gap: u16) -> World<'static> {
+    seeded(gap, 5)
+}
+
+fn seeded(gap: u16, seed: u64) -> World<'static> {
     let data = checkout();
     let cell = Cell {
         terrain: data.terrain("t_dirt").unwrap(),
@@ -20,7 +25,7 @@ fn game(gap: u16) -> World<'static> {
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
     w.enable_combat_effects().unwrap();
-    w.enable_lifecycle(5).unwrap();
+    w.enable_lifecycle(seed).unwrap();
     w.enable_death_effects().unwrap();
     w.spawn_monster(Point { x: 5 + gap, y: 5 }, "mon_boomer_huge")
         .unwrap();
@@ -75,6 +80,47 @@ fn only_a_sealed_cabin_keeps_the_driver_clean() {
         assert!(w.kill_monster(0));
         assert_eq!(effects(&w), expected, "{seal}");
     }
+}
+
+/// The pressure breaks planks over deep water, but never under a person. The
+/// guard and the survivor keep their planks in every death, and the free
+/// squares beside them lose theirs in some.
+#[test]
+fn planks_hold_under_people() {
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let guard = Point { x: 6, y: 4 };
+    let mut broken = 0;
+    for seed in 0..100 {
+        let mut w = seeded(1, seed);
+        w.enable_settlement(Calendar::default()).unwrap();
+        let planks = Cell {
+            terrain: checkout().terrain("t_pontoon_dp").unwrap(),
+            furniture: None,
+        };
+        for p in (4..7).flat_map(|y| (5..8).map(move |x| Point { x, y })) {
+            w.map.rebuild_tile(p, planks);
+        }
+        w.enable_community(&people).unwrap();
+        w.spawn_npc("guard", guard).unwrap();
+        assert!(w.kill_monster(0));
+        assert!(w.npc_at(guard).is_some());
+        for p in [guard, w.player] {
+            assert_eq!(w.map.at(p).unwrap().terrain.id, "t_pontoon_dp", "{seed}");
+        }
+        broken += (4..7)
+            .flat_map(|y| (5..8).map(move |x| Point { x, y }))
+            .filter(|&p| w.map.at(p).unwrap().terrain.id == "t_water_dp")
+            .count();
+    }
+    assert!(broken > 0);
 }
 
 /// Three-square bicycles with real parts. The first has its rider in the
