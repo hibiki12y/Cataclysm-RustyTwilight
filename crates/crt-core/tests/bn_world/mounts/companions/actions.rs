@@ -4,6 +4,7 @@ use super::*;
 use crt_core::{
     CellRecharge, CombatCondition, Direction::North, FieldKind, MilkUse, Point, SpecialAttack,
 };
+use std::collections::HashSet;
 
 fn current(s: &BnSave) -> World<'static> {
     let mut w = game(s);
@@ -467,11 +468,16 @@ fn parked_ground_and_installed_packs_recharge_before_travel() {
 /// One outdoor submap with a configurable obstacle two squares east.
 /// No map files survive the import.
 fn arena(raw: Value, obstacle: &str) -> BnSave {
+    arena_at(raw, obstacle, 0)
+}
+
+/// The same with the obstacle some squares farther east.
+fn arena_at(raw: Value, obstacle: &str, farther: usize) -> BnSave {
     let files = Files::new();
     fs::remove_file(files.0.join("master.gsav")).unwrap();
     fs::remove_file(files.0.join("o.-1.-1")).unwrap();
     files.map(&json!([{"version":30,"coordinates":[-1,-1,0],
-        "terrain":[["t_grass",67],obstacle,["t_grass",76]]}]));
+        "terrain":[["t_grass",67+farther],obstacle,["t_grass",76-farther]]}]));
     files.write("test.sav", raw);
     files.load().unwrap()
 }
@@ -598,6 +604,58 @@ fn hydraulic_creature_collisions_stop_or_continue_after_a_kill() {
         let thrown = w.monsters().last().unwrap();
         assert_eq!(thrown.position, path.landing);
         assert_eq!(thrown.hp, 480 - first.dealt);
+    }
+}
+
+/// A hulk is thrown into a boomer that dies of it. In some of these deaths a
+/// zombie staggers onto the square of the boomer before the hulk gets there.
+/// The hulk then hits the zombie instead of sharing its square, in front of a
+/// bulkhead as well as on open ground. The start time decides the staggering.
+#[test]
+fn a_flung_creature_never_lands_on_a_neighbor_of_the_burst() {
+    let boomer = Point { x: 67, y: 65 };
+    for obstacle in ["t_wall_bulkhead", "t_grass"] {
+        let mut raw = frame("mon_mech_lifter", 90001);
+        let actors = raw["active_monsters"].as_array_mut().unwrap();
+        let slow = |kind: &str, [x, y]: [i8; 2], hp: u16| json!({"typeid":kind,"hp":hp,"pos_abs":[x,y,0],"speed":1,"moves":0});
+        actors.push(slow("mon_boomer", [-5, -7], 1));
+        for at in [[-5, -8], [-4, -8], [-5, -6], [-4, -6]] {
+            actors.push(slow("mon_zombie", at, 80));
+        }
+        actors.push(hulk(-6, -7, 480));
+        let s = arena_at(raw, obstacle, 1);
+        let mut start = outside(&s);
+        start.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        start.enable_death_effects().unwrap();
+        let mut taken = 0;
+        for wait in 0..160 {
+            let mut w = start.clone();
+            w.advance_time(wait).unwrap();
+            w.seed_combat(u64::from(wait));
+            assert_eq!(w.monsters()[1].position, boomer);
+            w.apply(Action::Step(East));
+            let Some(log) = w.combat_report().filter(|_| w.kills() > 0) else {
+                continue;
+            };
+            let path = log.attacks[0].trajectory.as_ref().unwrap();
+            assert_eq!(path.path[0], boomer);
+            // The second victim stood in the way only after the burst.
+            let hit = |id: &str| Combatant::Monster(id.into());
+            assert_eq!(log.attacks[1].defender, hit("mon_boomer"));
+            taken += u32::from(
+                log.attacks
+                    .get(2)
+                    .is_some_and(|a| a.defender == hit("mon_zombie")),
+            );
+            let squares: HashSet<_> = w.monsters().iter().map(|m| m.position).collect();
+            assert_eq!(
+                squares.len(),
+                w.monsters().len(),
+                "{obstacle} after {wait} moves"
+            );
+            resume_from(start.clone(), &w);
+        }
+        assert!(taken > 0, "{obstacle}");
     }
 }
 
