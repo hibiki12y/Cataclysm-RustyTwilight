@@ -54,8 +54,11 @@ fn row(extended: bool, wave: Option<&str>, seed: u64, wounds: i32) -> World<'sta
     w.enable_death_effects().unwrap();
     w.enable_death_spawns().unwrap();
     w.enable_death_blasts().unwrap();
-    w.enable_magic(20, &[("magus_mana_blast", 15), ("fireball", 15)])
-        .unwrap();
+    let mut spells = vec![("magus_mana_blast", 15), ("fireball", 15)];
+    if extended {
+        spells.push(("traveling_strike", 10));
+    }
+    w.enable_magic(20, &spells).unwrap();
     for (dx, id) in [(1, RAPTOR), (2, "mon_zombie"), (3, "mon_zombie")] {
         w.spawn_monster(at(dx), id).unwrap();
     }
@@ -118,4 +121,30 @@ fn a_caster_killed_by_the_own_spell_hits_nobody_else() {
         }
     }
     assert!(deaths > 5, "{deaths}");
+}
+
+/// A traveling strike moves its caster to the square of the victim. A caster
+/// who dies in the explosion of the victim must stay where they fell. The
+/// living still arrive, and so do the dead of an earlier release.
+#[test]
+fn a_dead_caster_does_not_trade_places() {
+    let armed = |wave, seed, wounds| {
+        let mut w = row(true, wave, seed, wounds);
+        let blade = w.map.catalog().item_kind("machete").unwrap();
+        let blade = w.give_starting_item(blade).unwrap();
+        w.wield_starting_item(blade).unwrap();
+        w
+    };
+    for (wave, wounds, moved) in [
+        (Some("0.208.0"), 0, true),
+        (Some("0.208.0"), 80, false),
+        (Some("0.207.0"), 80, true),
+        (None, 80, true),
+    ] {
+        let case = format!("{wave:?} {wounds}");
+        let (w, r) = cast("traveling_strike", |seed| armed(wave, seed, wounds));
+        assert!(r.hits[0].killed, "{case}");
+        assert_eq!(w.hp == 0, wounds > 0, "{case}");
+        assert_eq!(w.player == at(1), moved, "{case}");
+    }
 }
