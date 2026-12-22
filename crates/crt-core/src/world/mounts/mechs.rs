@@ -234,7 +234,7 @@ impl<'a> World<'a> {
             .filter(|it| {
                 it.position.is_none()
                     && it.count == 1
-                    && self.conjuration(it.id).is_none()
+                    && self.conjured_seconds(it.id).is_none()
                     && (!it.equipped
                         || self.drop_cost(it.id, 1).is_ok() && self.can_drop_at(self.player))
                     && self.item_id(it.kind) == m.battery

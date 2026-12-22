@@ -53,7 +53,9 @@ impl Inventory<'_> {
                 .insert("Unknown NPC equipment was omitted.".into());
             return Ok(());
         }
-        into.push(self.item(row, Some("no_auto_equip"), 0)?);
+        if !self.omits_conjured(row) {
+            into.push(self.item(row, Some("no_auto_equip"), 0)?);
+        }
         Ok(())
     }
 }

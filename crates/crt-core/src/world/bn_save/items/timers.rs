@@ -3,8 +3,21 @@ use super::{Inventory, Row, Vars};
 use crate::{character::StartingItem, GasMask};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
+use serde_json::Value;
 
 impl Inventory<'_> {
+    /// CRT lets no conjured item into a vehicle or a resident's hands, where
+    /// nothing would count its turns. An import leaves it out as well.
+    pub(in crate::world::bn_save) fn omits_conjured(&mut self, raw: &Value) -> bool {
+        let tags = raw["item_tags"].as_array();
+        let conjured = tags.is_some_and(|tags| tags.iter().any(|tag| tag == "ETHEREAL_ITEM"));
+        if conjured {
+            self.warnings
+                .insert("Conjured items in vehicles and with residents were omitted.".into());
+        }
+        conjured
+    }
+
     pub(super) fn read_timers(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         let (data, def) = (self.data, row.def);
         let counter = row
@@ -62,6 +75,17 @@ impl Inventory<'_> {
 }
 
 impl Row<'_> {
+    /// Turns until a conjured item disappears. item::process_internal counts
+    /// them down for each item with this tag, and removes one without a count.
+    pub(super) fn conjured(&self) -> Option<u32> {
+        let left = || match self.vars.get("ethereal")? {
+            Value::String(text) => text.parse::<f64>().ok(),
+            number => number.as_f64(),
+        };
+        self.tagged(&["ETHEREAL_ITEM"])
+            .then(|| left().unwrap_or(0.) as u32)
+    }
+
     fn gas_mask(&self, filter: u16, powered: bool) -> Result<Option<GasMask>> {
         Vars::well_formed(self.raw, "invalid BN mask variables")?;
         let read = |name| self.vars.number::<u16>(name, "invalid BN mask variable");

@@ -97,6 +97,7 @@ impl Inventory<'_> {
             }
             "last_relic_process" | "relic_was_in_inventory" => row.def.self_charge.is_some(),
             "item_label" => row.robot,
+            "ethereal" => row.conjured().is_some(),
             // Marks armor that an animal wears, until it is taken off.
             "pet_armor" => row.def.pet_armor.is_some(),
             // contain_monster describes the captive with these. The animal is
@@ -132,7 +133,7 @@ impl Inventory<'_> {
     /// count cannot stand for it.
     pub(in crate::world::bn_save) fn keeps_state(&self, raw: &Value) -> Result<bool> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
-        let keeps = self.unread(&row).any(|(_, text)| text.is_some());
+        let keeps = row.conjured().is_some() || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
     }
 
@@ -154,6 +155,7 @@ impl Inventory<'_> {
         }
         let state = NativeItemState {
             vars,
+            conjured: row.conjured(),
             ..Default::default()
         }
         .nonempty()?;

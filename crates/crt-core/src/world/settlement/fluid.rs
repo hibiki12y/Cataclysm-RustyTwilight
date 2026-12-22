@@ -76,7 +76,7 @@ impl World<'_> {
         let kind = self.item_id(liquid.kind);
         if !self
             .instance(id)
-            .is_some_and(|it| it.position.is_none() && self.conjuration(id).is_none())
+            .is_some_and(|it| it.position.is_none() && self.conjured_seconds(id).is_none())
             || self.fluid_at(p).is_some_and(|(name, _)| name != kind)
         {
             return 0;

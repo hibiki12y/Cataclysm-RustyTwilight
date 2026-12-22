@@ -388,6 +388,67 @@ fn native_items_accept_state_from_rules_on_new_items() {
     assert!(!before.to_string().contains("\"native\""));
 }
 
+/// BN counts the turns of a conjured item in `ethereal` and removes it at
+/// zero. One without a count goes on the first turn. Import three, save and
+/// reload between the steps, and leave the last one on another floor. The
+/// ordinary hammer with the same variable, but without the tag, must stay.
+#[test]
+fn native_items_conjured_in_bn_disappear_on_time() {
+    let conjured = |kind: &str, vars: Value| json!({"typeid":kind,"item_tags":["ETHEREAL_ITEM"],"item_vars":vars});
+    let save = source(
+        json!([
+            conjured("knife_combat", json!({"ethereal":"3"})),
+            {"typeid":"hammer","item_vars":{"ethereal":"1"}}
+        ]),
+        json!([
+            conjured("rock", json!({"ethereal":"60"})),
+            conjured("ax", json!({}))
+        ]),
+    );
+    let mut w = layered(&save);
+    let (knife, rock) = (one(&w, "knife_combat"), one(&w, "rock"));
+    assert_eq!(w.conjured_seconds(knife), Some(3));
+    assert_eq!(w.conjured_seconds(one(&w, "hammer")), None);
+    w.advance_time(200).unwrap();
+    assert!(all(&w, "ax").is_empty());
+    let mut w = resume(&save, &w);
+    assert_eq!(w.conjured_seconds(knife), Some(1));
+    w.advance_time(100).unwrap();
+    assert!(all(&w, "knife_combat").is_empty() && w.item_state(knife).is_none());
+    w.travel_native(Vertical::Down).unwrap();
+    assert!(w.item_state(rock).is_some(), "still on the upper floor");
+    let mut w = resume(&save, &w);
+    w.advance_time(6_000).unwrap();
+    let mut w = resume(&save, &w);
+    assert!(w.item_state(rock).is_none());
+    w.travel_native(Vertical::Up).unwrap();
+    assert!(all(&w, "rock").is_empty());
+    one(&w, "hammer");
+}
+
+/// CRT keeps its own conjured items out of vehicles and away from residents,
+/// so nothing there counts their turns. The import leaves them out as well,
+/// says so, and keeps the ordinary rock beside them.
+#[test]
+fn native_items_conjured_for_others_are_left_out() {
+    let files = Files::new();
+    let sword = json!({"typeid":"knife_combat","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"900"}});
+    outfit(&files, |n| {
+        n["weapon"] = sword.clone();
+        n["inv"] = json!([sword]);
+    });
+    let mut row = map();
+    row[0]["vehicles"][0]["parts"][1]["items"] = json!([sword, {"typeid":"rock"}]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    drop(files);
+    let omitted = "Conjured items in vehicles and with residents were omitted.";
+    assert!(save.warnings().contains(omitted));
+    assert!(!json!(save).to_string().contains("knife_combat"));
+    let w = start(&save);
+    assert_eq!(w.vehicle(1).unwrap().cargo.len(), 1);
+}
+
 /// Items without individual state must not add a field, and a campaign of an
 /// earlier wave saves the same bytes as before. Such a campaign also refuses
 /// a record that only a later release can have written.

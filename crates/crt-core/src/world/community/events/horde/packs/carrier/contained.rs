@@ -97,7 +97,7 @@ impl<'a> World<'a> {
             .find(|i| {
                 i.position.is_none()
                     && self.item_id(i.kind) == CAGE
-                    && self.conjuration(i.id).is_none()
+                    && self.conjured_seconds(i.id).is_none()
                     && !self.occupied_carrier(i.id)
                     && (!weigh
                         || self.weapon_instance() != Some(i.id)
@@ -143,7 +143,7 @@ impl<'a> World<'a> {
                             && i.count == 1
                             && self.item_id(i.kind) == CAGE
                     })
-                    && self.conjuration(cage).is_none(),
+                    && self.conjured_seconds(cage).is_none(),
                 "invalid occupied BN chicken cage"
             );
             ensure!(

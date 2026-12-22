@@ -144,7 +144,7 @@ impl World<'_> {
         if it.position.is_some()
             || it.equipped
             || def.id != "plut_cell"
-            || self.conjuration(id).is_some()
+            || self.conjured_seconds(id).is_some()
         {
             return None;
         }

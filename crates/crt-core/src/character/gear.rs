@@ -91,6 +91,14 @@ pub struct NativeItemState {
     /// value that every new item of the type has is in its definition.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
+    /// Turns that a conjured item had left in the BN save. Every import is
+    /// at turn zero, so the item is gone when the game has run that long.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub conjured: Option<u32>,
     /// The magazine in an imported gun has no row of its own, so the gun
     /// brings its state along. In play, each has a record for its own id.
     #[serde(

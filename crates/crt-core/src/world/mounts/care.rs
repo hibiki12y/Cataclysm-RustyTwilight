@@ -133,7 +133,7 @@ impl World<'_> {
             item.position.is_none()
                 && !item.equipped
                 && item.count == 1
-                && self.conjuration(item.id).is_none()
+                && self.conjured_seconds(item.id).is_none()
                 && self.item_definition(item.kind).is_some_and(&suitable)
         })
     }

@@ -126,7 +126,7 @@ impl PetStashEntry {
         it.position.is_none()
             && w.item_id(it.kind) == self.kind
             && w.pet_supply(it)
-            && w.conjuration(self.id).is_none()
+            && w.conjured_seconds(self.id).is_none()
             && (self.quantity == amount || w.validate_cargo_split(self.id, self.quantity).is_ok())
             && (!it.equipped || w.can_drop_at(w.player))
     }

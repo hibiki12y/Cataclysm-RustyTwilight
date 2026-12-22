@@ -237,7 +237,7 @@ impl<'a> World<'a> {
         let item = data.definition_for_item(it.kind)?;
         let (rule, def) = robot(data, item)?;
         if it.count != 1
-            || self.conjuration(id).is_some()
+            || self.conjured_seconds(id).is_some()
             || self.contents(id).is_some()
             || it.equipped && self.weapon_instance() != Some(id)
             || it

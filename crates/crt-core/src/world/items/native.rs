@@ -12,9 +12,11 @@
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
 use super::World;
-use crate::character::NativeItemState;
+use crate::{character::NativeItemState, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use std::{collections::BTreeMap, sync::Arc};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
 
 /// Records are shared until one changes, because every preview clones the
 /// world and divided packs start with the same state.
@@ -55,6 +57,34 @@ impl World<'_> {
     /// State that belongs to this copy alone, wherever the item is.
     pub fn item_state(&self, id: u64) -> Option<&NativeItemState> {
         self.items.native.get(id)
+    }
+
+    /// Seconds until a conjured item disappears. One that a spell made in this
+    /// game has a status with the spells, and an imported one has only a count.
+    pub fn conjured_seconds(&self, id: u64) -> Option<u32> {
+        if let Some(status) = self.conjuration(id) {
+            return Some(status.seconds);
+        }
+        let turns = self.item_state(id)?.conjured?;
+        let passed = u32::try_from(self.elapsed_moves / SECOND).unwrap_or(u32::MAX);
+        Some(turns.saturating_sub(passed))
+    }
+
+    /// Remove the imported conjured items whose last turn has passed. They end
+    /// on every floor, like those of this game.
+    pub(in crate::world) fn end_imported_conjurations(&mut self) {
+        let turn = self.elapsed_moves / SECOND;
+        let ended: Vec<_> = self
+            .items
+            .native
+            .0
+            .iter()
+            .filter(|(_, state)| state.conjured.is_some_and(|n| u64::from(n.max(1)) <= turn))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ended {
+            self.dismiss_item(id);
+        }
     }
 
     /// Change the state of one item on this floor, carried, stowed or
