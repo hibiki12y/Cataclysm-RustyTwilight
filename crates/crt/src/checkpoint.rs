@@ -16,7 +16,9 @@ use crt_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::controls::{gear_for_key, AimCursor, ItemMenu, Mode, Session};
+use crate::controls::{
+    gear_for_key, panels::record::without_records, AimCursor, ItemMenu, Mode, Session,
+};
 use crate::mission::{CampaignRules, InjuryStart, Mission, PickupMode, ShelterKit, Start};
 
 const LEGACY_FORMAT: &str = "crt-save-v1";
@@ -707,6 +709,8 @@ pub(crate) struct Checkpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     powers_menu: Option<crate::controls::PowersMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel: Option<crate::controls::PanelMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guide_exit: Option<crt_core::Direction>,
@@ -1379,11 +1383,33 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::NativeRobotItems)),
         "invalid saved item menu"
     );
-    // In particular, reject restart commands before replaying any untrusted input.
-    let keys = if vehicles {
-        vehicle_keys(&game.actions)
+    // Lists, their records and the reports they leave came with this release.
+    let lists = revision >= Revision::of("0.208.0")?;
+    ensure!(
+        game.panel.is_some() == (game.mode == Mode::Panel)
+            && game
+                .panel
+                .as_ref()
+                .map_or(true, |menu| lists && menu.valid()),
+        "invalid saved list"
+    );
+    ensure!(
+        game.state
+            .as_ref()
+            .and_then(|state| state.message())
+            .map_or(true, |message| lists && message.valid()),
+        "invalid saved report"
+    );
+    let plain = if lists {
+        without_records(&game.actions).context("invalid saved choice in a list")?
     } else {
         std::borrow::Cow::Borrowed(game.actions.as_str())
+    };
+    // In particular, reject restart commands before replaying any untrusted input.
+    let keys = if vehicles {
+        vehicle_keys(&plain)
+    } else {
+        std::borrow::Cow::Borrowed(plain.as_ref())
     };
     ensure!(
         keys.chars()
@@ -1394,6 +1420,17 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     && key == '#')
                 || (vehicles && matches!(key, '$' | 'e'))
                 || (game.powers.smart_purifier && key == 'p')
+                // The buyer of a supply drop can be persuaded.
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::SupplyDrop)
+                    && key == 'p')
+                // A script can sell skills on the character screen.
+                || (key == '%'
+                    && game
+                        .compatibility
+                        .as_ref()
+                        .is_some_and(|setup| !setup.approved_scripts().is_empty()))
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
@@ -1660,6 +1697,7 @@ pub fn restore_authorized<'a>(
         );
         session.tactics = menu;
     }
+    let list = saved.panel;
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -1676,6 +1714,9 @@ pub fn restore_authorized<'a>(
     );
     session.guide_stair = saved.guide_stair;
     session.sleeping = saved.sleeping;
+    if let Some(menu) = list {
+        session.restore_panel(menu)?;
+    }
     Ok(session)
 }
 
@@ -1703,6 +1744,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
         tactics: (session.mode == Mode::Tactics).then_some(session.tactics),
         powers_menu: (session.mode == Mode::Powers).then_some(session.powers),
+        panel: session.panel().cloned(),
         powers: session
             .initial
             .campaign

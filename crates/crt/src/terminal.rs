@@ -12,34 +12,33 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
-use crate::view::{Language, View, MIN_COLS, MIN_ROWS};
+use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
 
 /// F1 is a local overlay. Opening, paging or canceling does not touch the
 /// session. Only a confirmed selection sends a command.
 struct Actions {
-    contextual: bool,
-    entries: Vec<(char, &'static str)>,
+    entries: Vec<ActionItem>,
     index: usize,
 }
 
 impl Actions {
     fn new(language: Language, session: &Session) -> Self {
-        let (contextual, mut entries) = language.actions(session);
+        let mut entries = language.choices(session);
         if !session.editing()
             && !session.conversation_prompt()
             && matches!(
                 session.mode,
                 Mode::Community | Mode::Powers | Mode::Tactics | Mode::Homestead
             )
-            && !entries.iter().any(|(key, _)| *key == '.')
+            && !entries.iter().any(|item| item.key == Some('.'))
         {
-            entries.push(('.', language.text("실행", "Confirm")));
+            entries.push(ActionItem {
+                key: Some('.'),
+                label: language.text("실행", "Confirm").into(),
+                pick: Command::Key { key: '.' },
+            });
         }
-        Self {
-            contextual,
-            entries,
-            index: 0,
-        }
+        Self { entries, index: 0 }
     }
 
     fn page(rows: u16) -> usize {
@@ -58,15 +57,17 @@ impl Actions {
             ),
             String::new(),
         ];
-        for (i, &(key, name)) in self.entries.iter().enumerate().skip(start).take(page) {
-            let key = if key == '\u{8}' {
-                '←'
-            } else {
-                key.to_ascii_uppercase()
+        for (i, item) in self.entries.iter().enumerate().skip(start).take(page) {
+            // A list without a key of its own opens from here.
+            let key = match item.key {
+                Some('\u{8}') => '←',
+                Some(key) => key.to_ascii_uppercase(),
+                None => ' ',
             };
             lines.push(format!(
-                "  {}   {key}    {name}",
-                if i == self.index { '>' } else { ' ' }
+                "  {}   {key}    {}",
+                if i == self.index { '>' } else { ' ' },
+                item.label
             ));
         }
         lines.extend([
@@ -172,7 +173,7 @@ pub(crate) fn play<'a>(
             actions = if actions.is_some() {
                 None
             } else {
-                Some(Actions::new(view.language, session))
+                Some(Actions::new(view.language, session)).filter(|menu| !menu.entries.is_empty())
             };
             continue;
         }
@@ -184,14 +185,9 @@ pub(crate) fn play<'a>(
                 }
                 KeyCode::Char('q' | 'Q') => Command::Quit {},
                 KeyCode::Enter if !small => {
-                    let key = menu.entries[menu.index].0;
-                    let contextual = menu.contextual;
+                    let cmd = menu.entries[menu.index].pick.clone();
                     actions = None;
-                    if contextual {
-                        Command::Key { key }
-                    } else {
-                        Command::Open { key }
-                    }
+                    cmd
                 }
                 code => {
                     menu.navigate(code, rows);
@@ -340,8 +336,8 @@ mod tests {
         session.key(';').unwrap();
         for language in [Language::Ko, Language::En] {
             let mut actions = Actions::new(language, &session);
-            assert!(actions.contextual);
-            assert_eq!(actions.entries[0].0, 'e');
+            assert_eq!(actions.entries[0].key, Some('e'));
+            assert_eq!(actions.entries[0].pick, Command::Key { key: 'e' });
             actions.navigate(KeyCode::Up, MIN_ROWS);
             assert_eq!(actions.index, actions.entries.len() - 1);
             actions.navigate(KeyCode::Down, MIN_ROWS);

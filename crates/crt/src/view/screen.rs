@@ -4,8 +4,11 @@
 //! anything that is missing from the data.
 use serde::Serialize;
 
-use super::View;
-use crate::controls::{Mode, Session, VehicleInput};
+use super::{panels, View};
+use crate::{
+    client::Command,
+    controls::{Mode, Session, VehicleInput},
+};
 
 /// Letters that share their colours. A missing colour is the default one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -25,26 +28,13 @@ pub(crate) fn plain(line: &[Span]) -> String {
     line.iter().map(|span| span.text.as_str()).collect()
 }
 
-/// What to send back when the player chooses a row or a button. The JSON is
-/// that of the client command with the same name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "cmd", rename_all = "snake_case")]
-pub(crate) enum Pick {
-    /// Press a session key on the current screen.
-    Key { key: char },
-    /// Leave the current screen first, then press the key.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
-    Open { key: char },
-    /// Move the free cursor of a list. This never confirms an action.
-    Scroll { rows: i32 },
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Row {
     pub line: Line,
     pub selected: bool,
+    /// What to send back when the player chooses the row.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pick: Option<Pick>,
+    pub pick: Option<Command>,
 }
 
 /// One text screen by name, not by row number.
@@ -67,6 +57,7 @@ pub(crate) fn map_mode(game: &Session) -> bool {
             game.mode,
             Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
         )
+        || game.map_cursor().is_some()
 }
 
 /// The screen has a free cursor that K and J move. In a text field, on the
@@ -85,6 +76,7 @@ pub(crate) fn scrollable(game: &Session) -> bool {
         Mode::Powers | Mode::Tactics => true,
         Mode::Community => !game.community.field,
         Mode::Vehicle => game.vehicle.input != VehicleInput::Drive,
+        Mode::Panel => game.map_cursor().is_none() && !panels::visible(game).is_empty(),
         _ => false,
     }
 }
@@ -138,9 +130,9 @@ fn body(lines: Vec<Line>, game: &Session) -> Vec<Row> {
         if map || game.editing() {
             None
         } else if game.start_menu_visible() || matches!(game.mode, Mode::Rest | Mode::Treat) {
-            row_key(game, &texts[index]).map(|key| Pick::Key { key })
-        } else if scrollable(game) {
-            row_delta(&texts, index, game.mode.item_list()).map(|rows| Pick::Scroll { rows })
+            row_key(game, &texts[index]).map(|key| Command::Key { key })
+        } else if game.mode != Mode::Panel && scrollable(game) {
+            row_delta(&texts, index, game.mode.item_list()).map(|rows| Command::Scroll { rows })
         } else {
             None
         }
@@ -258,7 +250,7 @@ impl Screen {
 }
 
 impl Span {
-    fn escaped(&self) -> String {
+    pub(super) fn escaped(&self) -> String {
         let text = &self.text;
         match (self.fg, self.bg) {
             (None, _) => text.clone(),
@@ -270,21 +262,24 @@ impl Span {
 
 impl View {
     pub(crate) fn screen(&self, game: &Session, cols: u16, rows: u16) -> Screen {
-        Screen::parse(
-            &self.frame_content(game, cols, rows, true),
-            game,
-            (cols, rows),
-        )
+        self.assemble(game, (cols, rows), true)
+    }
+
+    fn assemble(&self, game: &Session, size: (u16, u16), draw_map: bool) -> Screen {
+        let raw = self.frame_content(game, size.0, size.1, draw_map);
+        let mut screen = Screen::parse(&raw, game, size);
+        // The rows of a list already know what they are and what they send.
+        let made = self.list_rows(game, size.0, size.1);
+        for (row, made) in screen.body.iter_mut().zip(made.into_iter().flatten()) {
+            (row.selected, row.pick) = (made.selected, made.pick);
+        }
+        screen
     }
 
     /// The same screen for a client that draws the map by itself.
     #[cfg(any(test, feature = "graphics"))]
     pub(super) fn screen_without_map(&self, game: &Session, cols: u16, rows: u16) -> Screen {
-        Screen::parse(
-            &self.frame_content(game, cols, rows, false),
-            game,
-            (cols, rows),
-        )
+        self.assemble(game, (cols, rows), false)
     }
 }
 

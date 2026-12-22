@@ -28,16 +28,6 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 
-/// Use the same priority as the terminal hazard marker. Never reveal
-/// fire or gas at a remembered square behind a wall or smoke plume.
-#[cfg(feature = "graphics")]
-pub(crate) fn hazard(world: &World, pos: Point) -> Option<(crt_core::FieldKind, u8)> {
-    if !world.can_see(pos) {
-        return None;
-    }
-    world.shown_field(pos)
-}
-
 pub(super) struct Seen<'s, 'a> {
     game: &'s Session<'a>,
     /// One answer of `World::can_see` per square, row by row. Links ask for

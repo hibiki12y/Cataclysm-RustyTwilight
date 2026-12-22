@@ -686,6 +686,12 @@
   `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
   `outputs/crt-port/client-boundary.md` before you change either client.
+- A new list screen is a `PanelDef` in its own file, its `mod` line and one
+  entry in `PANELS` (`crt/src/controls.rs`). Do not add a `Mode`, a command
+  or a drawing branch. `choose` checks everything itself, because a replay
+  calls it without an open list, and returns `Step::Changed` only when the
+  game changed. Report with `Session::tell` and never with a new `Notice`.
+  Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
 - Never use `p`, `q` or `r` as the key of a menu action: outside text input
   they save, quit and restart. Where a replay file already uses such a
   letter, keep it there and add another key for play (selective

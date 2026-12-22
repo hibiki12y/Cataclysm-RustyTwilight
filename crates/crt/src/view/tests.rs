@@ -1288,3 +1288,38 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
         "{screen}"
     );
 }
+
+/// Emoji with a variation selector are wider than the sum of their letters.
+/// Shorten such names, and some with joined or zero-width signs, to every
+/// width. The result must fit as a whole, because callers subtract its width
+/// from the room they gave.
+#[test]
+fn a_shortened_name_fits_by_its_real_width() {
+    let heart = "❤\u{fe0f}";
+    assert!(heart.width() > heart.chars().map(|ch| ch.width().unwrap_or(0)).sum());
+    for sign in [
+        heart,
+        "a☠\u{fe0f}",
+        "1\u{fe0f}\u{20e3}",
+        "👩\u{200d}🚀",
+        "🇰🇷",
+        "e\u{301}",
+        "긴 ",
+        "\u{7}x",
+    ] {
+        let name = sign.repeat(40);
+        for width in 0..=name.width() + 1 {
+            let short = fit_name(&name, width);
+            assert!(short.width() <= width, "{short:?} in {width}");
+            if name.width() <= width {
+                assert_eq!(short, name);
+            } else {
+                assert_eq!(short.ends_with('…'), width > 0);
+                assert!(
+                    short.width() + 2 >= width,
+                    "{short:?} wastes room in {width}"
+                );
+            }
+        }
+    }
+}

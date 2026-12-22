@@ -88,7 +88,15 @@ impl<'a> Mission<'a> {
             })
     }
 
+    /// A wheel contact belongs to the drive report. A save with only one of
+    /// them could not be loaded.
     pub(crate) fn clear_work_reports(&mut self) {
+        self.world.clear_wheel_hit();
+        self.drop_reports();
+    }
+
+    /// Only for the drive report itself, which keeps the new contact.
+    pub(crate) fn drop_reports(&mut self) {
         if let Some(c) = self.campaign.as_mut() {
             c.craft_report = None;
             c.work_report = None;

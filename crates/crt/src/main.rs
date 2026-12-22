@@ -8,6 +8,7 @@ mod creation;
 mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
+mod messages;
 mod mission;
 mod mod_notice;
 mod residents;
@@ -2013,6 +2014,9 @@ fn main() -> Result<()> {
                             state["sleeping"] = true.into();
                         }
                     }
+                }
+                if let Some(menu) = session.panel() {
+                    state["panel"] = serde_json::to_value(menu)?;
                 }
                 if let Some(aim) = session.aim {
                     state["aim"] = serde_json::to_value(aim)?;

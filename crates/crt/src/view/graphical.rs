@@ -1,11 +1,27 @@
-//! What the SDL client uses beside the snapshot: the text about one square
-//! and the names that its event loop still expects.
-pub(crate) use super::{flames::on_fire, sight::hazard};
+//! The text about one square for both clients, and the names that the event
+//! loop of the SDL client still expects.
+use crt_core::{FieldKind, World};
+
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) use super::flames::on_fire;
+#[cfg(not(any(test, feature = "graphics")))]
+use super::flames::on_fire;
 use super::{Mission, Point, View};
 
+/// Use the same priority as the terminal hazard marker. Never reveal
+/// fire or gas at a remembered square behind a wall or smoke plume.
+pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
+    if !world.can_see(pos) {
+        return None;
+    }
+    world.shown_field(pos)
+}
+
 /// Remove this name together with the last use in `graphics/mod.rs`.
+#[cfg(feature = "graphics")]
 pub(crate) type Panel = super::snapshot::Snapshot;
 
+#[cfg(feature = "graphics")]
 pub(crate) fn heading(d: crt_core::Direction) -> char {
     super::valley::arrow(d)
 }

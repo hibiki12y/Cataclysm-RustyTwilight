@@ -7,11 +7,11 @@ use super::{
 };
 use crate::{
     checkpoint,
+    client::Command,
     mission::{CampaignRules, Start},
     view::{
         marks::{Mark, Shape, Tone},
         scene::{Cell, Scene, Sprite},
-        screen::Pick,
         snapshot::{Pace, Snapshot},
         weather::field_look,
     },
@@ -158,6 +158,13 @@ fn a_scene_names_only_squares_in_sight() {
 /// A saved BN world on an open road. It has the survivor's trap, a
 /// vehicle, residents and all other current rules of a campaign.
 fn floor() -> Session<'static> {
+    floor_beside(None)
+}
+
+/// The same world. With `edge`, the road goes on to the west beyond the loaded
+/// map, 50 squares from the survivor, and the last 12 columns before the way
+/// out hold these traps.
+fn floor_beside(edge: Option<Value>) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
         "crt-scene-{}-{:?}",
@@ -176,6 +183,19 @@ fn floor() -> Session<'static> {
         "furniture":[[5,8,"f_table"],[6,8,"f_table"]],
         "traps":[[3,5,"tr_nailboard"]]}]);
     std::fs::write(map.join("0.0.0.map"), cells.to_string()).unwrap();
+    if let Some(traps) = edge {
+        let map = dir.join("maps/-1.0.0");
+        std::fs::create_dir(&map).unwrap();
+        for x in -3..0 {
+            let mut cells = [2 * x, 2 * x + 1].map(
+                |x| json!({"version":30,"coordinates":[x,0,0],"terrain":[["t_pavement",144]]}),
+            );
+            if x == -2 {
+                cells[0]["traps"] = traps.clone();
+            }
+            std::fs::write(map.join(format!("{x}.0.0.map")), json!(cells).to_string()).unwrap();
+        }
+    }
     let save = BnSave::load_world(&path, data).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     let mut mission = Start {
@@ -533,24 +553,38 @@ fn every_button_carries_its_command() {
         for language in [Language::Ko, Language::En] {
             let snapshot = Snapshot::new(&game, language);
             let (current, actions) = language.actions(&game);
-            assert_eq!(actions.len(), snapshot.actions.len(), "{name}");
-            for (item, (key, label)) in snapshot.actions.iter().zip(actions) {
+            // An open list brings its own actions, which its own tests check.
+            if game.mode == Mode::Panel {
+                continue;
+            }
+            // Every list that this game has follows the older actions.
+            let (older, lists) = snapshot.actions.split_at(actions.len());
+            let wanted: Vec<_> = game.lists().filter(|_| !current).collect();
+            assert_eq!(lists.len(), wanted.len(), "{name}");
+            for (item, def) in lists.iter().zip(wanted) {
+                let id = def.id.into();
+                assert_eq!((item.key, &item.pick), (def.key, &Command::Panel { id }));
+            }
+            for (item, (key, label)) in older.iter().zip(actions) {
                 let pick = match current {
-                    true => Pick::Key { key },
-                    false => Pick::Open { key },
+                    true => Command::Key { key },
+                    false => Command::Open { key },
                 };
-                assert_eq!((item.key, item.pick), (Some(key), pick), "{name}");
+                assert_eq!((item.key, &item.pick), (Some(key), &pick), "{name}");
                 assert_eq!(item.label, label);
             }
             assert!(!snapshot.map || snapshot.navigation.is_empty());
             for item in &snapshot.navigation {
                 let key = item.key.unwrap();
-                assert_eq!(item.pick, Pick::Key { key }, "{name}");
+                assert_eq!(item.pick, Command::Key { key }, "{name}");
                 paging += usize::from("[]kj".contains(key));
             }
             let json = serde_json::to_value(&snapshot).unwrap();
             for list in ["actions", "navigation"] {
                 for item in json[list].as_array().unwrap() {
+                    if item["pick"]["cmd"] == "panel" {
+                        continue;
+                    }
                     assert!(["key", "open"]
                         .map(Value::from)
                         .contains(&item["pick"]["cmd"]));
@@ -571,6 +605,8 @@ fn a_restored_game_gives_the_same_snapshot() {
     game.replay(";/grenade.@ddddd.*").unwrap();
     let bytes = checkpoint::encode(data, &game).unwrap();
     let mut copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    // A client carries the number of actions over when it loads a game.
+    copy.continue_from(game.action_number());
     for key in [None, Some('*'), Some('.'), Some('d'), Some('~'), Some('1')] {
         if let Some(key) = key {
             assert_eq!(game.key(key).is_ok(), copy.key(key).is_ok());
@@ -740,4 +776,146 @@ fn drawing_code_does_not_read_the_world() {
     for old in ["row_delta", "row_key", ".text.lines()"] {
         assert!(!draw.contains(old), "{old}");
     }
+}
+
+/// The letter of a square on the text map, counted from the survivor.
+fn letter(game: &Session, cols: u16, at: Point) -> char {
+    let frame = sized_frame(game, Language::Ko, cols, 24);
+    let lines: Vec<Vec<char>> = frame.lines().map(|line| line.chars().collect()).collect();
+    let find = |line: &Vec<char>| line.iter().position(|&ch| ch == '@');
+    // The sidebar shows the position with an '@' further up.
+    let (row, col) = lines
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(row, line)| Some((row, find(line)?)))
+        .unwrap();
+    let player = game.mission.world.player();
+    let step = if cols >= 76 { 2 } else { 1 };
+    let row = row + usize::from(at.y) - usize::from(player.y);
+    let col = col + step * usize::from(at.x) - step * usize::from(player.x);
+    lines[row].get(col).copied().unwrap_or(' ')
+}
+
+/// A list marks squares with a dot or a tint while the player chooses one. A
+/// trap, a fire and a live grenade below such a mark must keep their signs on
+/// the text map. Smoke then hides the grenade: its square has to look like
+/// any other marked one, or the missing mark would betray it. A blood stain is
+/// no danger, so the mark covers it.
+#[test]
+fn a_danger_stays_visible_under_a_mark() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = |dx, dy| Point {
+        x: x + dx,
+        y: y + dy,
+    };
+    let (trap, fire, grenade, free) = (at(1, 0), at(0, 1), at(3, 0), at(2, 1));
+    game.replay(";/grenade.@ddd.").unwrap();
+    let live = game.mission.world.active_explosives();
+    assert_eq!(live[0].position, grenade);
+    let world = &mut game.mission.world;
+    world.add_field(fire, FieldKind::Fire, 3).unwrap();
+    assert!(world.dangerous_trap(trap));
+    let stain = at(1, 1);
+    world.add_field(stain, FieldKind::Blood, 1).unwrap();
+    assert_eq!(letter(&game, 80, stain), '%');
+    let check = |game: &Session, shape: Shape, squares: &[(Point, char)]| {
+        let marks = scene(game).marks;
+        for &(at, sign) in squares {
+            let top = marks
+                .iter()
+                .rev()
+                .find(|mark| mark.at == at && mark.glyph.is_none());
+            assert_eq!(top.unwrap().shape, shape);
+            for cols in [56, 80] {
+                assert_eq!(
+                    letter(game, cols, at),
+                    sign,
+                    "{at:?}\n{}",
+                    sized_frame(game, Language::Ko, cols, 24)
+                );
+            }
+        }
+    };
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'm').unwrap();
+    game.move_cursor(at(4, 1)).unwrap();
+    check(&game, Shape::Dot { size: 6 }, &[(trap, '_'), (fire, '▲')]);
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'a').unwrap();
+    game.key('.').unwrap();
+    game.move_cursor(at(4, 1)).unwrap();
+    let signs = [
+        (trap, '_'),
+        (fire, '▲'),
+        (grenade, '^'),
+        (stain, '▒'),
+        (free, '▒'),
+    ];
+    check(&game, Shape::Fill, &signs);
+    smoke(&mut game);
+    assert!(!game.mission.world.can_see(grenade));
+    check(&game, Shape::Fill, &[(grenade, '▒'), (fire, '▲')]);
+}
+
+/// The text map draws a vehicle, a corpse and a way off the map above a trap.
+/// The trap has no sign there, so it must not take the mark of a list away:
+/// the player would see neither of the two. Put a trap under each of them and
+/// one on a free square, and compare the letters with and without the marks.
+#[test]
+fn a_covered_trap_leaves_the_mark_on_its_square() {
+    let row = |x, y| json!([x, y, "tr_nailboard"]);
+    let traps = json!([row(3, 5), row(2, 4), row(0, 5), row(6, 5)]);
+    let mut game = floor_beside(Some(traps));
+    // Go around the traps to the western edge.
+    let steps = format!("sss{}www", "a".repeat(48));
+    game.replay(&steps).unwrap();
+    let Point { x, y } = game.mission.world.player();
+    assert_eq!(x, 2);
+    let (car, body, exit, free) = (
+        Point { x: x + 1, y },
+        Point { x, y: y - 1 },
+        Point { x: x - 2, y },
+        Point { x: x + 4, y },
+    );
+    let world = &mut game.mission.world;
+    world.spawn_monster(body, "mon_zombie").unwrap();
+    for _ in 0..60 {
+        if game.mission.world.corpses().count() == 0 {
+            game.key('w').unwrap();
+        }
+    }
+    let world = &mut game.mission.world;
+    assert_eq!(world.corpses().next().unwrap().position, body);
+    world
+        .spawn_vehicle("bicycle", car, Direction::South, 0)
+        .unwrap();
+    assert!(world.vehicle_at(car).is_some());
+    assert_eq!(game.mission.region_exit(Direction::West), Some(exit));
+    let check = |game: &Session, signs: &[(Point, char)]| {
+        for &(at, sign) in signs {
+            assert!(game.mission.world.dangerous_trap(at), "{at:?}");
+            for cols in [56, 80] {
+                assert_eq!(
+                    letter(game, cols, at),
+                    sign,
+                    "{at:?}\n{}",
+                    sized_frame(game, Language::Ko, cols, 24)
+                );
+            }
+        }
+    };
+    check(&game, &[(car, 'V'), (body, '%'), (exit, '←'), (free, '_')]);
+    // The list puts its dot on the square in the east.
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'm').unwrap();
+    game.move_cursor(Point { x: x + 2, y: y + 2 }).unwrap();
+    check(&game, &[(car, '•'), (body, '%'), (exit, '←'), (free, '_')]);
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'a').unwrap();
+    game.move_cursor(Point { x: x - 2, y: y - 1 }).unwrap();
+    game.key('.').unwrap();
+    game.move_cursor(Point { x: x + 5, y }).unwrap();
+    check(&game, &[(car, '▒'), (body, '▒'), (exit, '▒'), (free, '_')]);
 }

@@ -65,6 +65,12 @@ impl<'a> World<'a> {
     pub fn wheel_hit(&self) -> Option<&WheelHit> {
         self.traps.as_ref()?.wheels.as_ref()?.last.as_ref()
     }
+    /// Forget the contact when its drive report is replaced by other news.
+    pub fn clear_wheel_hit(&mut self) {
+        if let Some(state) = self.traps.as_mut().and_then(|s| s.wheels.as_mut()) {
+            state.last = None;
+        }
+    }
     pub(in crate::world) fn note_wheel_hit(&mut self, hit: WheelHit) {
         let state = self
             .traps
