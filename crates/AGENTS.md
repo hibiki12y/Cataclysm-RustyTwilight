@@ -511,8 +511,8 @@
   then resume. Check both the instructor's next offer and the student's
   experience. No credit or repeat report should appear on resumption.
 - Check new menu shortcuts through Session::key and both live clients.
-  R restarts play even in a conversation. Save with a reward selected,
-  then use Z to resume the lesson and verify that R still restarts.
+  R asks for a restart even in a conversation. Save with a reward selected,
+  then use Z to resume the lesson and verify that R and Y still restart.
 - Compare elapsed time and completed work separately for long lessons.
   A lightly dressed student can lose speed in the cold. Verify both the
   partial progress and the last tick through the normal campaign controls.
@@ -696,6 +696,10 @@
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.
   Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
+- A restart needs two commands: `Restart` opens the question and only
+  `Answer { yes: true }` restarts. While it is open, every key except Y only
+  cancels and must not act. `Session::question` belongs to `client::apply`.
+  `Session::key('r')` and `--replay` never ask.
 - Never use `p`, `q` or `r` as the key of a menu action: outside text input
   they save, quit and restart. Where a replay file already uses such a
   letter, keep it there and add another key for play (selective
