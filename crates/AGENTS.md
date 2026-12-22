@@ -658,6 +658,14 @@
   raise the workspace version in `Cargo.toml` and `Cargo.lock` and append
   one row to `RELEASES` in `crt-core/src/world/rules.rs`. Keep state that a
   new rule needs out of the snapshot while it is empty.
+- A front end changes a session only through `client::apply` and draws from
+  `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
+  sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
+  `outputs/crt-port/client-boundary.md` before you change either client.
+- Never use `r` as the key of a menu action: outside text input it restarts
+  the game. The homestead security task still has this defect.
+- Test frames drawn with `sized_frame` also check that the text survives
+  `Screen`. A new colour code that `Screen::parse` does not know fails there.
 - Build an older import with `older::rewind(&mut value, "0.205.0")` from
   `crt-core/tests/common/older.rs`, or with `checkpoint::imported_by` in
   the client. Name a single flag only to build an invalid mixed revision.

@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.206.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.207.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -68,7 +68,7 @@ Use **L** or **F3** on the title screen to pick a slot, then press **Enter** to 
 To skip the title, append `--campaign` for a new game or `--load my-slot.json` to continue an existing one.
 Supply any required Lua approvals on the command line.
 
-Click a neighboring tile to step, or your current tile to wait. Use the wheel to zoom and **Home** to center the view.
+Click a neighboring tile to step, or your current tile to wait. **.** and **5** also wait. **Enter** no longer waits a turn on the map. Use the wheel to zoom and **Home** to center the view.
 Click a distant known tile to preview a route. Click again or press **Enter** to walk. Right-click to stop.
 Walking pauses at hazards, nearby enemies and the edge of sight. Only steps and actions already taken enter the save.
 
@@ -300,7 +300,7 @@ The saved garden holds three zucchini. `--replay-file` reads multiple lines of U
 ## Drive and service a vehicle
 
 Stand beside a `V` on the map and press **$**. Press **B** to board, **E** to start the engine and **L** to toggle the headlights.
-Drive with **W/S** for forward or reverse, **A/D** to steer by 45 degrees, and **.** to coast.
+Drive with **W/S** for forward or reverse, **A/D** to steer by 45 degrees, and **.** to coast. On the vehicle's drive screen the arrow keys do the same as **WASD**.
 Press **5** to brake, then **$E** to stop the engine and **$B** to get out. Nearby followers board if there is a free seat.
 
 In the vehicle menu, use **O** to stow cargo and **T** to retrieve it. Use **F** to refuel, **C** to charge a portable cell or **U** to power the vehicle from a cell.
@@ -1373,7 +1373,7 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_ROBOFAC_IN
 cargo run --quiet --locked -- --load epsilon-v121.json --replay ''
 ```
 
-On B2 and B4 stand next to a fire door console and press **|**, the direction, **R** and **.**. On B6 step on a pressure plate to reveal the second elevator. Recover the document on B10 and report at the intercom.
+The fire door consoles on B2 and B4 cannot be used by hand yet: their key in the **|** menu is **R**, which restarts the campaign instead. On B6 step on a pressure plate to reveal the second elevator. Recover the document on B10 and report at the intercom.
 
 ## Check suppressor wear
 
@@ -1418,7 +1418,7 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCIENCE_RE
 cargo run --quiet --locked -- --load rooms-v125.json --replay ''
 ```
 
-At seed 42 the cells are on B1 and the kennels are on B2. If you find an armory on another seed, stand beside its console and press **|**, the direction, **R** and **.** to unlock the door.
+At seed 42 the cells are on B1 and the kennels are on B2. Another seed may place an armory. Its console cannot be used by hand yet: the key in the **|** menu is **R**, which restarts the campaign instead.
 
 ## Report a hunt completed in BN
 
@@ -2978,8 +2978,9 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.206.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
-It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
+CRT v0.207.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+A game keeps the rules of the release it started in, also after an upgrade.
+CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
