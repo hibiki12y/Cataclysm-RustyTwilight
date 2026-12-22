@@ -1,7 +1,13 @@
 //! Effects travel with their actor, including on suspended maps. Store the
 //! source rather than a mutable copy of its modifiers, and validate on load.
-use super::{rites::corrosion_seconds, Spell, SpellEffect, World};
-use crate::{Catalog, DamageType, DamageUnit, Monster, SpellRules, Survivor};
+use super::{
+    rites::{corrosion_seconds, Occupant},
+    Spell, SpellEffect, World,
+};
+use crate::{
+    Catalog, CombatCondition, DamageType, DamageUnit, Monster, Point, SpellRules, Survivor,
+    MOVES_PER_TURN,
+};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -72,6 +78,27 @@ impl World<'_> {
             .and_then(|m| m.progression.as_ref())
             .map_or(&[], |p| p.effects.as_slice())
     }
+    /// The seconds left of the status that this spell puts on whoever stands
+    /// at `target`. Nobody in sight there can have it when this is `None`.
+    /// The caster has one daze for every cause, so the longest one counts.
+    pub fn spell_time_left(&self, spell: &Spell, target: Point) -> Option<u32> {
+        spell.rules.as_ref()?.status.as_ref()?;
+        let enchants = spell.effect == Some(SpellEffect::Enchant);
+        let effects = match self.occupant(target).filter(|_| self.can_see(target)) {
+            Some(Occupant::Monster(index)) => self.zombies[index].spell_effects(),
+            Some(Occupant::Npc(id, _)) if enchants => self.companion_spells(id),
+            Some(Occupant::Caster) if !enchants => {
+                return self.dazes_caster(spell).then(|| {
+                    let left = self.combat_conditions().remove(&CombatCondition::Dazed);
+                    left.map_or(0, |moves| moves.div_ceil(MOVES_PER_TURN.into()) as u32)
+                });
+            }
+            _ if enchants => self.spell_effects(),
+            _ => return None,
+        };
+        let own = effects.iter().find(|e| e.spell == spell.id);
+        Some(own.map_or(0, |e| e.seconds))
+    }
     pub(in crate::world) fn validate_spell_effects(
         &self,
         effects: &[SpellStatus],
@@ -85,7 +112,7 @@ impl World<'_> {
         for e in effects {
             let spell = self.spell(&e.spell).context("unknown effect source")?;
             let r = spell.rules.as_ref().context("missing spell rules")?;
-            let mut longest = r.longest(e.level, spell.flags.contains("RANDOM_DURATION"));
+            let mut longest = *spell.seconds(e.level).end();
             if r.status.as_deref() == Some("corroding") {
                 longest = corrosion_seconds(longest);
             }
@@ -173,9 +200,7 @@ impl World<'_> {
     }
     /// How long this cast lasts. Only a random duration spends a roll.
     pub(super) fn spell_seconds(&mut self, spell: &Spell, level: u8) -> u32 {
-        let r = spell.rules.as_ref().expect("timed spell");
-        let lo = r.duration(level);
-        let hi = r.longest(level, spell.flags.contains("RANDOM_DURATION"));
+        let (lo, hi) = spell.seconds(level).into_inner();
         if lo == hi {
             lo
         } else {

@@ -981,3 +981,75 @@ fn random_spells_and_accuracy_are_described() {
     assert!(s.mission.world.elapsed_moves() > 0);
     replayed(start(), &s);
 }
+
+/// The page of a stunning spell shows every time that the cast can roll, and
+/// how long whoever stands on the target stays stunned. Read the page of the
+/// trap spell before and after it hits its caster, and then the page of a
+/// spell that holds a monster.
+#[test]
+fn a_stun_shows_its_range_and_the_time_left() {
+    let spells = [("spell_trap_tripwire_shock", 0), ("druid_veggrasp", 0)];
+    let zombie = Point { x: 12, y: 10 };
+    let start = || {
+        let mut game = wave_lab(&spells);
+        let w = &mut game.world;
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        // Without the skill, the spell of the trap always fails.
+        let survivor = w.survivor().unwrap();
+        let mut profile = crt_core::character::CharacterProfile::valley(survivor, 15);
+        profile.skills.insert("spellcraft".into(), 10);
+        w.enable_training(&profile).unwrap();
+        w.spawn_monster(zombie, "mon_zombie_hulk").unwrap();
+        game
+    };
+    let mut s = Session::new(start());
+    let row = |s: &Session, id| {
+        let at = PowersMenu::spells(&s.mission.world).position(|(spell, _)| spell.id == id);
+        char::from_digit(at.unwrap() as u32 + 1, 10).unwrap()
+    };
+    let shows = |s: &Session, status: &str, left: u32| {
+        screens(s, |lang, screen| {
+            let text = format!("{status}  {} {left}s", lang.text("남음", "Left"));
+            assert!(screen.contains(&text), "{text} in {screen}");
+        });
+    };
+    let open = |s: &mut Session, id, target| {
+        s.cancel();
+        s.replay("0s").unwrap();
+        s.key(row(s, id)).unwrap();
+        let targets = PowersMenu::targets(&s.mission.world);
+        while targets[s.powers.target] != target {
+            s.key(';').unwrap();
+        }
+    };
+
+    let trap = spells[0].0;
+    let me = s.mission.world.player();
+    open(&mut s, trap, me);
+    shows(&s, "stunned 3..9s", 0);
+    let dazed = |s: &Session| {
+        let all = s.mission.world.combat_conditions();
+        all.get(&crt_core::CombatCondition::Dazed).copied()
+    };
+    while dazed(&s).is_none() {
+        s.key('.').unwrap();
+        open(&mut s, trap, me);
+    }
+    let left = dazed(&s).unwrap().div_ceil(100) as u32;
+    assert!((1..=9).contains(&left), "{left}");
+    shows(&s, "stunned 3..9s", left);
+
+    let vines = spells[1].0;
+    open(&mut s, vines, zombie);
+    shows(&s, "entangled 85s", 0);
+    while s.mission.world.monsters()[0].spell_effects().is_empty() {
+        s.key('.').unwrap();
+        open(&mut s, vines, zombie);
+    }
+    let left = s.mission.world.monsters()[0].spell_effects()[0].seconds;
+    assert_eq!(left, 85);
+    // The first cast raised the level, so the next one lasts longer.
+    shows(&s, "entangled 95s", left);
+    replayed(start(), &s);
+}

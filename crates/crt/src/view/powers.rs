@@ -1360,18 +1360,17 @@ impl View {
                             } else if let Some(r) =
                                 spell.rules.as_ref().filter(|r| r.status.is_some())
                             {
-                                let left = w
-                                    .npc_at(p)
-                                    .map_or_else(|| w.spell_effects(), |n| w.companion_spells(n.id))
-                                    .iter()
-                                    .find(|e| e.spell == spell.id)
-                                    .map_or(0, |e| e.seconds);
-                                details.push(format!(
-                                    "{} {}s  {} {left}s",
-                                    r.status.as_deref().unwrap_or_default(),
-                                    r.duration(level),
-                                    tr("남음", "Left")
-                                ));
+                                let (short, long) = spell.seconds(level).into_inner();
+                                let mut line = r.status.clone().unwrap_or_default();
+                                if short == long {
+                                    line.push_str(&format!(" {short}s"));
+                                } else {
+                                    line.push_str(&format!(" {short}..{long}s"));
+                                }
+                                if let Some(left) = w.spell_time_left(spell, p) {
+                                    line.push_str(&format!("  {} {left}s", tr("남음", "Left")));
+                                }
+                                details.push(line);
                             } else {
                                 details.push(format!(
                                     "{} {}  {} {}  {} ({},{})",
