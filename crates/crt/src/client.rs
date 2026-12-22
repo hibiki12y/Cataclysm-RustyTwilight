@@ -107,6 +107,8 @@ pub(crate) enum Reply {
     Confirm,
     /// Nothing was recorded for the refused part. Letters typed before a
     /// refused one stay, and a route has ended.
+    // The terminal shows no reason, so only SDL and the tests read it.
+    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
     Quit,
 }
