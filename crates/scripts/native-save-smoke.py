@@ -3753,9 +3753,7 @@ def native_burst(stage, report, source, cells, slot):
         for offset in range(0, len(rows), 3):
             x, y, entries = rows[offset : offset + 3]
             for kind, density, age in zip(*[iter(entries)] * 3):
-                # CRT keeps neither blood stains nor the beam of a searchlight.
-                if kind not in ("fd_blood", "fd_spotlight"):
-                    fields[sx * 12 + x, sy * 12 + y, kind] = (density, age)
+                fields[sx * 12 + x, sy * 12 + y, kind] = (density, age)
     body = source["player"]["body"]
     x, y, _ = source["player"]["abs_pos"]
     # `cells` holds the 24x24 tiles around the survivor. Wrecks elsewhere in
@@ -3840,6 +3838,8 @@ def continue_bursts(stages, play, initial, folder, say):
             }
             for at, r in ((start, result), (stage, native))
         )
+        # A creature that dies in CRT leaves no blood. BN's mdeath::normal does.
+        expected = {at: n for at, n in expected.items() if at[2] != "fd_blood"}
         if stage in FLAMES:
             _, outcome, dead = FLAMES[stage]
             check(
@@ -3851,14 +3851,20 @@ def continue_bursts(stages, play, initial, folder, say):
                 f"{stage} fire {released}, BN {expected}",
             )
         else:
-            # Both games leave random smoke on the outer half of a blast.
+            # Both games leave random smoke on the outer half of a blast. The
+            # light of the searchlight stays where its last beam fell.
             def core(cloud):
                 return {p for p in cloud if max(abs(p[0]), abs(p[1])) <= 1}
+
+            def lit(cloud):
+                return {at: n for at, n in cloud.items() if at[2] == "fd_spotlight"}
 
             reach = {"chain": 5, "raptor": 2, "light": 2, "beam": 2}.get(stage, 3)
             check(
                 core(released) == core(expected) != set()
-                and {(k, n) for (_, _, k), n in released.items()} == {("fd_smoke", 3)}
+                and lit(released) == lit(expected)
+                and {(k, n) for (_, _, k), n in released.items()}
+                == {("fd_smoke", 3)} | ({("fd_spotlight", 1)} if stage == "beam" else set())
                 and all(-3 <= x <= reach and abs(y) <= 3 for x, y, _ in released),
                 f"{stage} smoke {released}, BN {expected}",
             )
