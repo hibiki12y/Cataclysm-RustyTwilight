@@ -817,6 +817,24 @@ def examples(minor):
             ".",
             "..",
         )
+    if minor == 207:
+        # Each of these worlds plays differently under the rules of wave 1.
+        # A v0.207 campaign keeps its clear sight, the lasting harm of the
+        # vines, the gas that its import left out and its dry clothes.
+        yield "old_bile", ["--import-bn-world", "demo/bile_burst/test.sav"], "", "d."
+        yield (
+            "old_vines",
+            ["--magical-nights", "--import-bn-world", "demo/spell_vines/test.sav"],
+            "0s;.",
+            ".....",
+        )
+        yield (
+            "old_gas",
+            ["--import-bn-world", "demo/strange_gas/test.sav"],
+            ".",
+            ".....",
+        )
+        yield "old_snow", ["--import-bn-world", "demo/snow_day/test.sav"], "", "~1"
     if minor == 205:
         # Reload just before the killing blow. In v0.205 the cleaner bot
         # left a body and did not explode, and a burning zombie arrived
@@ -904,6 +922,34 @@ def mount_cables(world):
     path.write_text(json.dumps([chunk]), encoding="utf-8")
 
 
+def wave_one(case, report):
+    """The values that show whether a campaign follows the rules of wave 1."""
+    if case == "old_bile":
+        return (
+            report["kills"],
+            sorted(report["tactics"]["conditions"]),
+            [m.get("move_debt_hundredths") for m in report["monsters"]],
+        )
+    if case == "old_vines":
+        (zombie,) = report["monsters"]
+        (held,) = report["powers"]["magic"]["affected"]
+        return zombie["hp"], [effect["spell"] for effect in held["effects"]]
+    if case == "old_gas":
+        omitted = "Unsupported field types were omitted."
+        return report["fields"], omitted in report["bn_import"]["warnings"]
+    skin = report["exposure"]["parts"]
+    return report["weather"]["id"], max(part["wetness"] for part in skin)
+
+
+# What the previous release and the new one measure in the same world.
+WAVE_ONE = {
+    "old_bile": ((1, [], [None, None]), (1, ["blinded", "glowing"], [25000, None])),
+    "old_vines": ((61, ["druid_veggrasp"]), (67, ["druid_veggrasp"])),
+    "old_gas": (({}, True), ({"fd_relax_gas": 3}, False)),
+    "old_snow": (("snowstorm", 0), ("snowstorm", 79)),
+}
+
+
 def flushed(line):
     print(line, flush=True)
 
@@ -951,6 +997,12 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         mount_cables(folder / "demo" / "cables")
     opening = replay(old, [*options, "--seed", "42"], first, source)
     original = source.read_bytes()
+    if case in WAVE_ONE:
+        fresh = folder / "wave.json"
+        updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
+        if wave_one(case, updated) != WAVE_ONE[case][1]:
+            raise RuntimeError(f"a new campaign got {wave_one(case, updated)}")
+        refuse(old, fresh, "", source, b"save requires CRT")
     if case == "old_blast":
         fresh = folder / "blast.json"
         updated = replay(new, [*options, "--seed", "42"], first + second, fresh)
@@ -1036,6 +1088,8 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
     if (folder / "demo").exists():
         shutil.rmtree(folder / "demo")
     expected = replay(old, ["--load", source], second)
+    if case in WAVE_ONE and wave_one(case, expected) != WAVE_ONE[case][0]:
+        raise RuntimeError(f"the old campaign got {wave_one(case, expected)}")
     if case == "old_blast":
         (body,) = expected["tactics"]["corpses"]
         if (
