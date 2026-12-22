@@ -110,6 +110,7 @@ impl World<'_> {
             self.items.portions.insert(new_id, count);
         }
         self.items.last_id = new_id;
+        self.items.native.divide(id, new_id);
         self.items.cargo.insert(new_id, batch);
         Ok(new_id)
     }

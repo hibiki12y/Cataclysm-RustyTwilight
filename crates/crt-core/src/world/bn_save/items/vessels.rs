@@ -6,6 +6,7 @@ use serde_json::Value;
 
 impl Inventory<'_> {
     /// A drink replaces its vessel in the list and names it as `container`.
+    /// The state in `native` stays that of the vessel, the outer object.
     pub(super) fn read_liquid(
         &mut self,
         row: &Row<'_>,
@@ -60,6 +61,7 @@ impl Inventory<'_> {
             );
         }
         item.container = Some(row.id.into());
+        item.native = vessel.native.take();
         Ok(Some(item))
     }
 
@@ -74,10 +76,13 @@ impl Inventory<'_> {
             gear.id.clone_from(opened);
         }
         for child in row.contents {
-            let item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+            let mut item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
             if !self.stored_file(row, child) {
                 self.warnings
                     .insert(format!("{}: nested solid items separated", row.id));
+            } else if item.native.take().is_some() {
+                self.warnings
+                    .insert("Variables saved on a digital file were omitted.".into());
             }
             gear.contents.push(item);
         }

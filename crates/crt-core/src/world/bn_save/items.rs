@@ -8,7 +8,7 @@
 //! - `timers`: active items, countdowns, gas masks and the relic clock.
 //! - `food`: rot, poisoned water and unsafe food.
 //! - `vessels`: contained liquids, opened packages and nested solid items.
-//! - `vars`: `item_vars`, and the label of a robot item.
+//! - `vars`: `item_vars`, and what no other module reads.
 //!
 //! The walk itself and the loaded parts of guns are in this file.
 mod food;
@@ -146,6 +146,7 @@ impl Inventory<'_> {
             charges: count(raw)?,
             mission_uid: mission_tag(raw.get("mission_id"))?,
             flags: flag.into_iter().map(str::to_owned).collect(),
+            native: self.unread_state(&row),
             ..Default::default()
         };
         self.read_wear(&row, &mut gear)?;
@@ -287,6 +288,10 @@ impl Inventory<'_> {
                 if magazine.damage.is_some() {
                     self.warnings
                         .insert("Installed magazine wear was omitted.".into());
+                }
+                if let Some(state) = magazine.native {
+                    gear.native.get_or_insert_with(Default::default).magazine =
+                        Some(Box::new(state));
                 }
                 gear.magazine = Some(magazine.id);
                 gear.ammo = magazine.ammo;

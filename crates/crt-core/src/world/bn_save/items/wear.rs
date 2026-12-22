@@ -127,7 +127,8 @@ fn alterations(row: &Row<'_>) -> Option<Alterations> {
 }
 
 /// item::set_side stores the side enum as a decimal string in `item_vars` and
-/// erases it when the side is unspecified. Only a worn shield has one in CRT.
+/// erases it when the side is unspecified. Only a worn shield has one in CRT,
+/// which then replaces the variable.
 pub(in crate::world::bn_save) fn read_shield_side(
     raw: &Value,
     data: &Catalog,
@@ -147,6 +148,10 @@ pub(in crate::world::bn_save) fn read_shield_side(
             Some("0") => None,
             _ => anyhow::bail!("invalid BN shield side"),
         };
+        gear.native = gear.native.take().and_then(|mut state| {
+            state.vars.remove("lateral");
+            state.nonempty()
+        });
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ mod found;
 mod gas_mask;
 mod liquids;
 mod modifications;
+mod native;
 mod overflow;
 pub(super) use overflow::ItemDrop;
 mod profile;
@@ -198,6 +199,8 @@ pub(super) struct Items {
     alterations: BTreeMap<u64, crate::crafting::Alterations>,
     /// monster::to_item damage, label and SPAWN_FRIENDLY of one robot item.
     robot_items: BTreeMap<u64, crate::character::RobotItemState>,
+    /// All other state that belongs to a single physical item.
+    native: native::NativeStates,
     /// Remaining servings or loose rounds in an opened pack.
     portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,
@@ -348,6 +351,7 @@ impl Items {
                 self.provenance.remove(&id);
                 self.alterations.remove(&id);
                 self.robot_items.remove(&id);
+                self.native.remove(id);
                 if let Some(w) = self.workshop.as_mut() {
                     w.forget(id);
                 }
@@ -790,6 +794,7 @@ impl World<'_> {
                 .expect("item quantity")
                 .total -= 1;
             self.items.portions.remove(&id);
+            self.items.native.remove(id);
         }
     }
 
@@ -966,6 +971,7 @@ impl World<'_> {
             };
             self.items.isolate(id).count -= count;
             self.items.last_id = new_id;
+            self.items.native.divide(id, new_id);
             self.items.batches.insert(
                 new_id,
                 Batch {

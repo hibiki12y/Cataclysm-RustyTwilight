@@ -60,6 +60,7 @@ impl Items {
                 .into_iter()
                 .map(|(id, state)| (id + offset, state)),
         );
+        self.native.import_ground(incoming.native, offset);
         self.native_tags.extend(
             incoming
                 .native_tags

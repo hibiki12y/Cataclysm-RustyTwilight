@@ -670,6 +670,9 @@ impl BnSave {
                             && !a.reinforced
                             && (a.fitted || a.size.is_some())
                             && item.container.is_none())
+                        && item.native.as_ref().map_or(true, |s| save.in_wave(1)
+                            && s.valid()
+                            && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

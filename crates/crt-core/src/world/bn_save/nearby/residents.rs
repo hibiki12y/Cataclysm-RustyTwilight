@@ -1,5 +1,6 @@
-//! A merchant's abstract stock cannot represent wear, a specific load or
-//! a half-empty tool. Such objects stay with the resident as physical gear.
+//! A merchant's abstract stock cannot represent wear, a specific load, a
+//! half-empty tool or item variables. Such objects stay with the resident as
+//! physical gear.
 use super::{Inventory, StartingItem};
 use crate::world::bn_save::{actors::effects, effects::Shared};
 use crate::world::community::{InstructorRecord, ResidentState};
@@ -214,6 +215,7 @@ impl ResidentState {
                 "curammo",
                 "rot",
                 "item_tags",
+                "item_vars",
                 "poison",
                 "active",
                 "item_counter",
