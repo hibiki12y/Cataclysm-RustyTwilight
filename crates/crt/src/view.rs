@@ -1,6 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
-mod actions;
+pub(crate) mod actions;
 mod campaign;
 mod character;
 mod combat;
@@ -8,17 +8,16 @@ mod community;
 mod crafting;
 mod encounter;
 mod flames;
-#[cfg(feature = "graphics")]
 pub(crate) mod graphical;
 mod hands;
 mod homestead;
 mod inventory;
 mod items;
 mod maintenance;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod marks;
 mod mobility;
 mod needs;
+pub(crate) mod panels;
 mod powers;
 mod preview;
 mod ranged;
@@ -52,6 +51,7 @@ use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 use flames::on_fire;
 use ranged::Sight;
+use screen::plain;
 
 const RUST: u8 = 209;
 const AMBER: u8 = 221;
@@ -868,7 +868,12 @@ impl View {
             | Mode::Vehicle
             | Mode::Weather
             | Mode::Combat
+            | Mode::Panel
             | Mode::Aim => {}
+        }
+        if let Some(report) = &session.report {
+            let text = plain(&report.line(self.language));
+            return fit_name(&text, usize::from(cols).saturating_sub(1));
         }
         if session.mode == Mode::Move {
             if let Some(fall) = game.world.last_mount_fall() {
@@ -1376,7 +1381,11 @@ impl View {
             (cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 }).min(map.width());
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
-        let focus = sight.map_or(player, |s| s.target);
+        let signs = panels::signs(session);
+        let focus = sight
+            .map(|s| s.target)
+            .or(session.map_cursor().map(|cursor| cursor.at))
+            .unwrap_or(player);
         let left = focus.x.saturating_sub(width / 2).min(map.width() - width);
         let top = focus
             .y
@@ -1419,7 +1428,12 @@ impl View {
                 let monster = visible.iter().find(|m| m.position == pos);
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
-                    .and_then(|s| s.marker(pos, monster.is_some()));
+                    .and_then(|s| s.marker(pos, monster.is_some()))
+                    .or_else(|| {
+                        let sign = signs.iter().rev().find(|mark| mark.at == pos)?;
+                        let letter = sign.letter(monster.is_some() || pos == player)?;
+                        Some((sign.tone.ink(), letter))
+                    });
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
                 } else if hidden {
@@ -1741,6 +1755,11 @@ impl View {
                     self.sector_hint(game, cols)
                 }
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
+                None if session.mode == Mode::Panel && session.report.is_some() => {
+                    let report = session.report.as_ref().expect("a report");
+                    let text = format!(" {}", plain(&report.line(self.language)));
+                    self.paint(report.tone().ink(), fit_name(&text, usize::from(cols)))
+                }
                 None if matches!(
                     session.mode,
                     Mode::Move
@@ -1755,6 +1774,7 @@ impl View {
                         | Mode::Community
                         | Mode::Vehicle
                         | Mode::Weather
+                        | Mode::Panel
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
@@ -1772,6 +1792,7 @@ impl View {
                         | Mode::Community
                         | Mode::Vehicle
                         | Mode::Weather
+                        | Mode::Panel
                 ) =>
                 {
                     self.paused_clock(game)
@@ -1873,6 +1894,9 @@ impl View {
             lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {
             lines.extend(self.treatment_panel(game, cols));
+        } else if let Some(rows) = self.list_rows(session, cols, rows) {
+            lines.extend(rows.iter().map(|row| self.painted(&row.line)));
+            lines.push(self.list_keys(session));
         } else if session.mode.item_list() {
             let items = session.menu.rows(&game.world, session.mode);
             if session.notice.is_none() && hands::has_hand_gear(game) {
@@ -1926,6 +1950,8 @@ impl View {
             }
             lines.push(if let Some(sight) = &sight {
                 self.aim_hint(sight)
+            } else if let Some(cursor) = session.map_cursor() {
+                self.cursor_hint(game, cursor.at, cols)
             } else if session.mode == Mode::Move {
                 self.gun_warning(game, cols)
                     .or_else(|| self.flame_line(game, cols))
@@ -1934,7 +1960,10 @@ impl View {
             } else {
                 String::new()
             });
-            let mut message = self.message(session, cols);
+            let mut message = match session.map_cursor() {
+                Some(cursor) => self.cursor_task(session, cursor, cols),
+                None => self.message(session, cols),
+            };
             if draw_map
                 && !hint_in_header
                 && message.width() + action_hint.width() < usize::from(cols)
@@ -1944,6 +1973,8 @@ impl View {
             lines.push(format!(" {}", self.paint(PALE, message)));
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor, &game.world));
+            } else if session.map_cursor().is_some() {
+                lines.extend(self.cursor_keys());
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(

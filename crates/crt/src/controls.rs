@@ -16,6 +16,8 @@ pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
 mod tactics;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
+pub(crate) mod panels;
+pub(crate) use panels::{MapCursor, PanelDef, PanelMenu};
 mod ranged;
 mod rest;
 pub(crate) mod riding;
@@ -31,6 +33,15 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
 use crate::mission::Mission;
+
+/// Every list that the shared list screen can show. A new list is its own
+/// file, its `mod` line above and one entry here.
+pub(crate) const PANELS: &[&PanelDef] = &[
+    #[cfg(test)]
+    &panels::tests::SAMPLE,
+    #[cfg(test)]
+    &panels::tests::WAVE,
+];
 
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
@@ -61,6 +72,8 @@ pub enum Mode {
     Inventory,
     Nearby,
     Carried,
+    /// A list of `PANELS`. The menu names it.
+    Panel,
 }
 
 /// Display, live keys and replay all use the same six main HP pools.
@@ -185,8 +198,10 @@ const COMMAND_TAIL: usize = 128 * 1024;
 
 /// Direct checkpoints keep a diagnostic suffix. Never emit a partial part id
 /// whose literal letters could be mistaken for commands during validation.
+/// The same holds for the record of a list.
 fn history_offset(commands: &str) -> usize {
     let offset = commands.len().saturating_sub(COMMAND_TAIL);
+    let offset = panels::record::boundary(commands, offset);
     let Some(start) = commands[..offset].rfind('$') else {
         return offset;
     };
@@ -221,6 +236,14 @@ pub struct Session<'a> {
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
     pub notice: Option<Notice>,
+    /// The state of the open list. Read it with `Session::panel`, because an
+    /// old one stays here after the list is closed.
+    panel: PanelMenu,
+    /// What the last recorded action told the player, if it used `tell`.
+    pub(crate) report: Option<crate::messages::Message>,
+    /// Counts recorded actions. A client uses it to play an event once. It
+    /// never goes down and is not saved.
+    action: u64,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
@@ -252,6 +275,9 @@ impl<'a> Session<'a> {
             stair_push: None,
             sleeping: false,
             notice: None,
+            panel: PanelMenu::default(),
+            report: None,
+            action: 0,
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
@@ -267,6 +293,16 @@ impl<'a> Session<'a> {
     pub(crate) fn recent_commands(&self) -> (&str, usize) {
         let offset = history_offset(&self.commands[..self.committed]);
         (&self.commands[offset..], self.committed - offset)
+    }
+
+    /// Rises with every recorded action.
+    pub(crate) fn action_number(&self) -> u64 {
+        self.action
+    }
+
+    /// A loaded game goes on counting where the replaced one stopped.
+    pub(crate) fn continue_from(&mut self, action: u64) {
+        self.action = self.action.max(action);
     }
 
     pub(crate) fn restore_commands(&mut self, commands: &str, committed: usize) -> Result<()> {
@@ -294,6 +330,8 @@ impl<'a> Session<'a> {
             self.commands.drain(..history_offset(&self.commands));
         }
         self.committed = self.commands.len();
+        self.report = None;
+        self.action += 1;
     }
 
     /// A crossing is a mission operation shared by two maps. On a rejected
@@ -328,6 +366,8 @@ impl<'a> Session<'a> {
             return;
         }
         self.legacy_pickup = None;
+        // A failed attempt replaces the report as well.
+        self.report = None;
         self.commands.truncate(self.committed);
         match action {
             Action::Open(_) => self.commands.push('o'),
@@ -550,6 +590,7 @@ impl<'a> Session<'a> {
             || self.homestead.editing
             || self.vehicle.editing
             || self.mobility.pet_name.is_some()
+            || self.text_field().is_some()
     }
 
     pub(crate) fn start_menu_visible(&self) -> bool {
@@ -581,6 +622,11 @@ impl<'a> Session<'a> {
 
     pub fn key(&mut self, key: char) -> Result<()> {
         self.dispatch_key(key)?;
+        self.settle()
+    }
+
+    /// A choice can make the survivor pass out.
+    fn settle(&mut self) -> Result<()> {
         if self.mission.world.resolve_effect_sleep()? {
             if self.mission.world.hp() == 0 {
                 self.mission.phase = crate::mission::Phase::Dead;
@@ -598,6 +644,9 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
             return self.mobility_key(key);
         }
+        if self.text_field().is_some() {
+            return self.panel_key(key);
+        }
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
         if key != 'r' && self.mission.world.lua_start_menu().is_some() {
@@ -611,6 +660,12 @@ impl<'a> Session<'a> {
             self.commands.push(key);
             self.commit_commands();
             return Ok(());
+        }
+        if self.mode == Mode::Panel && key != 'r' {
+            return self.panel_key(key);
+        }
+        if let Some(def) = panels::bound_to(key).filter(|_| self.mode == Mode::Move) {
+            return self.open_panel(def.id);
         }
         if self.mode == Mode::Move && self.mission.world.animal_work().is_some() {
             ensure!(
@@ -908,6 +963,7 @@ impl<'a> Session<'a> {
                 self.legacy_pickup = None;
                 self.commands.clear();
                 self.committed = 0;
+                self.report = None;
                 return Ok(());
             }
             '.' | '5' => {
@@ -937,7 +993,8 @@ impl<'a> Session<'a> {
             | Mode::Combat
             | Mode::Aim
             | Mode::Nearby
-            | Mode::Carried => {
+            | Mode::Carried
+            | Mode::Panel => {
                 unreachable!("modal input handled above")
             }
         };
@@ -955,8 +1012,20 @@ impl<'a> Session<'a> {
             {
                 self.replay_pet_name(&mut characters)
                     .with_context(|| format!("replay character {}", i + 1))?;
+            } else if key == '{' && !self.editing() {
+                let mut record = String::from(key);
+                while !record.ends_with('}') && record.len() <= panels::record::RECORD_LIMIT {
+                    let Some((_, next)) = characters.next() else {
+                        break;
+                    };
+                    record.push(next);
+                }
+                self.notice = None;
+                self.replay_record(&record)
+                    .with_context(|| format!("replay character {}", i + 1))?;
             } else if !key.is_whitespace()
                 || ((self.editing() || self.mobility.stash.is_some()) && key == ' ')
+                || (self.text_field().is_some() && key == '\n')
             {
                 self.key(key)
                     .with_context(|| format!("replay character {}", i + 1))?;

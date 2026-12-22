@@ -12,7 +12,7 @@ use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::{Mode, Notice, Session},
+    controls::{panels::Gone, Mode, Notice, Session},
     view::screen::scrollable,
 };
 use pointer::Act;
@@ -71,6 +71,18 @@ pub(crate) enum Command {
     /// Read the selected slot.
     Load {},
     Quit {},
+    /// Open a registered list by its id. This is free and not recorded.
+    Panel {
+        id: String,
+    },
+    /// Act on a row of the open list. Rows have physical or stored ids, so a
+    /// late choice can never reach another row. The action ' ' only moves
+    /// the cursor to the row, and row 0 stands for the whole list.
+    Choose {
+        panel: String,
+        row: u64,
+        action: char,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +142,8 @@ pub(crate) enum Refused {
     WalkStopped,
     Slot,
     Text,
+    /// The list is closed or not available, or the row is no longer in it.
+    Gone,
 }
 
 impl Refused {
@@ -138,6 +152,16 @@ impl Refused {
             kind: self,
             detail: detail.into(),
         }
+    }
+
+    /// An error of the session as a refusal.
+    fn session(error: anyhow::Error) -> Refusal {
+        let kind = if error.is::<Gone>() {
+            Self::Gone
+        } else {
+            Self::NotNow
+        };
+        kind.with(error)
     }
 
     fn because(self, detail: &'static str) -> Refusal {
@@ -180,7 +204,10 @@ pub(crate) fn place(game: &Session) -> Place {
     Place {
         zone: world.active_zone().to_owned(),
         player: world.player(),
-        focus: game.aim.map(|aim| aim.target),
+        focus: game
+            .map_cursor()
+            .map(|cursor| cursor.at)
+            .or(game.aim.map(|aim| aim.target)),
     }
 }
 
@@ -217,12 +244,16 @@ fn press_key<'a>(
     game: &mut Session<'a>,
     storage: &mut Storage<'a, '_>,
 ) -> Result<bool, Refusal> {
-    game.key(key).map_err(|e| Refused::NotNow.with(e))?;
+    game.key(key).map_err(Refused::session)?;
+    Ok(autosaved(game, storage))
+}
+
+fn autosaved<'a>(game: &mut Session<'a>, storage: &mut Storage<'a, '_>) -> bool {
     let saved = storage.autosave.after_input(game).is_ok();
     if !saved {
         game.notice = Some(Notice::SaveFailed);
     }
-    Ok(saved)
+    saved
 }
 
 fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<Reply, Refusal> {
@@ -297,6 +328,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             game.cancel();
             saved = press_key(key, game, storage)?;
         }
+        Command::Panel { id } => game.open_panel(&id).map_err(Refused::session)?,
+        Command::Choose { panel, row, action } => {
+            game.pick(&panel, row, action).map_err(Refused::session)?;
+            game.notice = None;
+            saved = autosaved(game, storage);
+        }
         Command::Scroll { rows } => {
             let count = rows.unsigned_abs();
             if !scrollable(game) || count > SCROLL_LIMIT {
@@ -349,10 +386,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             return Err(Refused::Slot.because("select a save slot first"));
         }
         Command::Load {} => {
+            let action = game.action_number();
             let read = slots.apply(Action::Read, game, storage);
             if !read.map_err(|e| Refused::Slot.with(e))? {
                 return Ok(Reply::Confirm);
             }
+            game.continue_from(action);
         }
         Command::Save {} => match slots.apply(Action::Write, game, storage) {
             Ok(true) => game.notice = Some(Notice::Saved),
@@ -544,7 +583,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) const MODES: [Mode; 21] = [
+    pub(crate) const MODES: [Mode; 22] = [
         Mode::Move,
         Mode::Rest,
         Mode::Character,
@@ -566,6 +605,7 @@ pub(crate) mod tests {
         Mode::Inventory,
         Mode::Nearby,
         Mode::Carried,
+        Mode::Panel,
     ];
 
     /// Play a whole session without a screen: move, open a list, save inside
@@ -1142,6 +1182,12 @@ pub(crate) mod tests {
             Command::Save {},
             Command::Load {},
             Command::Quit {},
+            Command::Panel { id: "diary".into() },
+            Command::Choose {
+                panel: "diary".into(),
+                row: u64::MAX,
+                action: 'e',
+            },
         ]);
         samples
     }
@@ -1168,6 +1214,8 @@ pub(crate) mod tests {
             Command::Save {} => 12,
             Command::Load {} => 13,
             Command::Quit {} => 14,
+            Command::Panel { .. } => 15,
+            Command::Choose { .. } => 16,
         };
         let mut seen = std::collections::BTreeSet::new();
         for cmd in samples() {
@@ -1188,14 +1236,15 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..15).collect::<Vec<_>>()
+            (0..17).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),
             r#"{"cmd":"save"}"#
         );
         for text in [
-            r#"{"cmd":"panel","id":"diary"}"#,
+            r#"{"cmd":"panel"}"#,
+            r#"{"cmd":"choose","panel":"diary","row":-1,"action":"e"}"#,
             r#"{"cmd":"Save"}"#,
             r#"{"cmd":"key","key":"ab"}"#,
             r#"{"cmd":"click","x":-1,"y":0,"button":"primary"}"#,
@@ -1229,6 +1278,9 @@ pub(crate) mod tests {
                 ".key(",
                 ".cancel(",
                 ".replay(",
+                ".open_panel(",
+                ".choose(",
+                ".move_cursor(",
                 ".select(",
                 ".after_input(",
                 ".notice=Some",

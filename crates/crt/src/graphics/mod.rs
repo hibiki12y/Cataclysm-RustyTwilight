@@ -51,10 +51,10 @@ use draw::{Display, HEIGHT, WIDTH};
 use settings::{key_char, Settings, TILESETS, ZOOMS};
 
 /// What a button of this window does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
-    Key(char),
-    Open(char),
+    /// The snapshot says what to send, so a new list needs no new button.
+    Send(client::Command),
     Walk,
     Stop,
     Back,
@@ -63,7 +63,6 @@ enum Command {
     Slots,
     Select(usize),
     Actions,
-    Scroll(i32),
     Settings,
     Language,
     Tiles,
@@ -83,6 +82,11 @@ enum Command {
 enum Request {
     Game(client::Command),
     Window(Command),
+}
+
+/// The open text field takes every letter, so the input method is on.
+fn composing(game: &Session) -> bool {
+    game.mobility.pet_name.is_some() || game.text_field().is_some()
 }
 
 /// Physical keys only. Their meaning comes from the shared table in client/keys.rs.
@@ -199,8 +203,7 @@ impl Client {
             {
                 return Request::Window(cmd)
             }
-            Command::Key(key) => client::Command::Key { key },
-            Command::Open(key) => client::Command::Open { key },
+            Command::Send(cmd) => cmd,
             Command::Walk => client::Command::Walk {},
             Command::Stop => client::Command::Stop {},
             Command::Back => client::Command::Back {},
@@ -208,7 +211,6 @@ impl Client {
             Command::Load => client::Command::Load {},
             Command::Slots => slot(self.slots.active),
             Command::Select(index) => slot(index),
-            Command::Scroll(rows) => client::Command::Scroll { rows },
             Command::Actions
             | Command::Settings
             | Command::Language
@@ -279,7 +281,7 @@ impl Client {
         }
         // SDL sends composed Unicode once in TextInput. Handle only
         // editing controls here so letters never arrive twice.
-        if session.mobility.pet_name.is_some()
+        if composing(session)
             && !matches!(
                 key,
                 Keycode::RETURN | Keycode::KP_ENTER | Keycode::BACKSPACE
@@ -311,8 +313,9 @@ impl Client {
     ) -> bool {
         match request {
             Request::Window(cmd) => {
+                let language = cmd == Command::Language;
                 self.adjust(cmd, game);
-                if cmd == Command::Language {
+                if language {
                     *panel = Panel::new(game, self.language);
                 }
             }
@@ -374,6 +377,11 @@ impl Client {
                     (Refused::WalkStopped, _) => tr(
                         "이동 중지. 앞쪽 상황을 확인하세요.",
                         "Walk stopped. Check the way ahead.",
+                    )
+                    .into(),
+                    (Refused::Gone, _) => tr(
+                        "목록이 바뀌었습니다. 다시 고르세요.",
+                        "The list has changed. Choose again.",
                     )
                     .into(),
                     (Refused::Slot, _) => {
@@ -455,15 +463,13 @@ impl Client {
                 self.binding = None;
             }
             Command::Actions => self.page = self.page.wrapping_add(1),
-            Command::Key(_)
-            | Command::Open(_)
+            Command::Send(_)
             | Command::Walk
             | Command::Stop
             | Command::Save
             | Command::Load
             | Command::Slots
-            | Command::Select(_)
-            | Command::Scroll(_) => unreachable!("request sends these to the game"),
+            | Command::Select(_) => unreachable!("request sends these to the game"),
         }
         if prior != self.prefs {
             self.persist();
@@ -524,7 +530,8 @@ impl Client {
                 Some(Request::Window(Command::Zoom(y)))
             }
             Event::MouseWheel { y, .. } if !self.settings && draw::scrollable(session) => {
-                Some(self.request(Command::Scroll(if y > 0 { -1 } else { 1 })))
+                let rows = if y > 0 { -1 } else { 1 };
+                Some(Request::Game(client::Command::Scroll { rows }))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -534,8 +541,8 @@ impl Client {
             } => {
                 self.cursor = (x, y);
                 let button = display.buttons.iter().rev();
-                if let Some(&(_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
-                    return Some(self.request(cmd));
+                if let Some((_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
+                    return Some(self.request(cmd.clone()));
                 }
                 let at = self.square((x, y), session, display)?;
                 Some(Self::click(at, Button::Primary))
@@ -700,9 +707,7 @@ impl Window<'_, '_, '_> {
         let mut panel = Panel::new(session, client.language);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
-            let naming = session.mobility.pet_name.is_some()
-                && !client.settings
-                && client.slots.selected.is_none();
+            let naming = composing(session) && !client.settings && client.slots.selected.is_none();
             if naming != text_input.is_active() {
                 if naming {
                     text_input.start();
@@ -907,7 +912,8 @@ mod keyboard_tests {
             game(client::Command::Slot { index: Some(0) })
         );
         // A button P of the action list is the letter, not the save key.
-        assert_eq!(Some(client.request(Command::Key('p'))), key('p'));
+        let persuade = Command::Send(client::Command::Key { key: 'p' });
+        assert_eq!(Some(client.request(persuade)), key('p'));
         // SDL sends the letters of a pet name as text.
         session.mode = Mode::Mobility;
         session.mobility.pet_name = Some(String::new());
@@ -922,6 +928,59 @@ mod keyboard_tests {
             Some(Request::Window(Command::Back))
         );
         assert_eq!(press(&mut client, Keycode::RETURN, &session), None);
+    }
+
+    /// The window has no code for a single list. Its button opens the test
+    /// list, the wheel and the arrows move in it, a text field takes letters
+    /// from the input method alone, and the cursor on the map uses the keys
+    /// of the terminal. A choice that comes too late gets its own message.
+    #[test]
+    fn a_registered_list_needs_no_code_in_the_window() {
+        let mut client = client();
+        let mut session = crate::controls::panels::tests::game();
+        let mut table = Table::new(&session);
+        let actions = crate::view::snapshot::Snapshot::new(&session, Language::Ko).actions;
+        let button = actions.iter().find(|item| item.label == "시험 목록");
+        let open = Command::Send(button.unwrap().pick.clone());
+        let Request::Game(cmd) = client.request(open) else {
+            panic!("the button belongs to the game");
+        };
+        table.done(cmd, &mut session);
+        assert_eq!(session.mode, Mode::Panel);
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        assert_eq!(press(Keycode::DOWN), key('j'));
+        assert_eq!(press(Keycode::LEFT), None);
+        assert_eq!(press(Keycode::N), key('n'));
+        assert_eq!(press(Keycode::RETURN), key('.'));
+        while session.panel().unwrap().edit.is_none() {
+            let _ = table.send(client::Command::Key { key: 'j' }, &mut session);
+            let _ = table.send(client::Command::Key { key: 'n' }, &mut session);
+        }
+        assert!(composing(&session));
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        for code in [Keycode::N, Keycode::Q, Keycode::P, Keycode::SLASH] {
+            assert_eq!(press(code), None);
+        }
+        assert_eq!(press(Keycode::RETURN), key('\n'));
+        assert_eq!(press(Keycode::BACKSPACE), key('\u{8}'));
+        table.done(client::Command::Back {}, &mut session);
+        assert!(!composing(&session));
+        table.done(client::Command::Key { key: 'm' }, &mut session);
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        assert_eq!(press(Keycode::UP), key('8'));
+        assert_eq!(press(Keycode::RETURN), key('.'));
+
+        let late = client::Command::Choose {
+            panel: "test-list".into(),
+            row: u64::MAX,
+            action: 'd',
+        };
+        table.with_storage(|_, _, storage| {
+            let reply = client.send(late, &mut session, storage);
+            assert!(matches!(reply, Reply::Refused(_)));
+        });
+        let text = "목록이 바뀌었습니다. 다시 고르세요.";
+        assert_eq!(client.error.as_deref(), Some(text));
     }
 
     /// Assigned keys apply to letters on the map alone. Lists, the arrows

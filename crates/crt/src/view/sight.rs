@@ -6,11 +6,12 @@
 //! also in a game without senses, where the whole terrain is known.
 use std::cell::RefCell;
 
-use crt_core::{Direction, FieldKind, Item, Point, World};
+use crt_core::{Direction, Item, Point, World};
 
 use super::{
     campaign,
     flames::on_fire,
+    graphical::strongest,
     marks::{Mark, Shape, Tone},
     scene::{
         Avatar, Body, Cell, Contents, Creature, Field, Id, Ids, Part, Resident, Sprite, Trap,
@@ -27,22 +28,6 @@ const SIDES: [Direction; 4] = [
     Direction::South,
     Direction::West,
 ];
-
-/// Use the same priority as the terminal hazard marker. Never reveal
-/// fire or gas at a remembered square behind a wall or smoke plume.
-#[cfg(feature = "graphics")]
-pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    if !world.can_see(pos) {
-        return None;
-    }
-    strongest(world, pos)
-}
-
-fn strongest(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    world
-        .fields_at(pos)
-        .max_by_key(|(kind, n)| (*kind == FieldKind::Fire, *n, *kind))
-}
 
 pub(super) struct Seen<'s, 'a> {
     game: &'s Session<'a>,

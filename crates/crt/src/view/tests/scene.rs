@@ -7,11 +7,11 @@ use super::{
 };
 use crate::{
     checkpoint,
+    client::Command,
     mission::{CampaignRules, Start},
     view::{
         marks::{Mark, Shape, Tone},
         scene::{Cell, Scene, Sprite},
-        screen::Pick,
         snapshot::{Pace, Snapshot},
         weather::field_look,
     },
@@ -462,24 +462,38 @@ fn every_button_carries_its_command() {
         for language in [Language::Ko, Language::En] {
             let snapshot = Snapshot::new(&game, language);
             let (current, actions) = language.actions(&game);
-            assert_eq!(actions.len(), snapshot.actions.len(), "{name}");
-            for (item, (key, label)) in snapshot.actions.iter().zip(actions) {
+            // An open list brings its own actions, which its own tests check.
+            if game.mode == Mode::Panel {
+                continue;
+            }
+            // Every list that this game has follows the older actions.
+            let (older, lists) = snapshot.actions.split_at(actions.len());
+            let wanted: Vec<_> = game.lists().filter(|_| !current).collect();
+            assert_eq!(lists.len(), wanted.len(), "{name}");
+            for (item, def) in lists.iter().zip(wanted) {
+                let id = def.id.into();
+                assert_eq!((item.key, &item.pick), (def.key, &Command::Panel { id }));
+            }
+            for (item, (key, label)) in older.iter().zip(actions) {
                 let pick = match current {
-                    true => Pick::Key { key },
-                    false => Pick::Open { key },
+                    true => Command::Key { key },
+                    false => Command::Open { key },
                 };
-                assert_eq!((item.key, item.pick), (Some(key), pick), "{name}");
+                assert_eq!((item.key, &item.pick), (Some(key), &pick), "{name}");
                 assert_eq!(item.label, label);
             }
             assert!(!snapshot.map || snapshot.navigation.is_empty());
             for item in &snapshot.navigation {
                 let key = item.key.unwrap();
-                assert_eq!(item.pick, Pick::Key { key }, "{name}");
+                assert_eq!(item.pick, Command::Key { key }, "{name}");
                 paging += usize::from("[]kj".contains(key));
             }
             let json = serde_json::to_value(&snapshot).unwrap();
             for list in ["actions", "navigation"] {
                 for item in json[list].as_array().unwrap() {
+                    if item["pick"]["cmd"] == "panel" {
+                        continue;
+                    }
                     assert!(["key", "open"]
                         .map(Value::from)
                         .contains(&item["pick"]["cmd"]));
@@ -500,6 +514,8 @@ fn a_restored_game_gives_the_same_snapshot() {
     game.replay(";/grenade.@ddddd.*").unwrap();
     let bytes = checkpoint::encode(data, &game).unwrap();
     let mut copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    // A client carries the number of actions over when it loads a game.
+    copy.continue_from(game.action_number());
     for key in [None, Some('*'), Some('.'), Some('d'), Some('~'), Some('1')] {
         if let Some(key) = key {
             assert_eq!(game.key(key).is_ok(), copy.key(key).is_ok());

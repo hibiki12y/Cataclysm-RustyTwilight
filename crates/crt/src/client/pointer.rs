@@ -50,14 +50,17 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
             && matches!(
                 game.mode,
                 Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
-            ))
+            )
+            || on_map && game.map_cursor().is_some())
         .then(|| select(game, walk, at))?,
     }
 }
 
 fn select(game: &Session, walk: Option<&Walk>, at: Point) -> Option<Act> {
     let world = &game.mission.world;
-    let here = game.aim.map_or_else(|| world.player(), |aim| aim.target);
+    let cursor = game.map_cursor().map(|cursor| cursor.at);
+    let aim = game.aim.map(|aim| aim.target);
+    let here = cursor.or(aim).unwrap_or(world.player());
     let dx = i32::from(at.x) - i32::from(here.x);
     let dy = i32::from(at.y) - i32::from(here.y);
     let near = dx.abs().max(dy.abs()) <= 1;
@@ -88,7 +91,7 @@ fn select(game: &Session, walk: Option<&Walk>, at: Point) -> Option<Act> {
     if dx == 0 && dy == 0 {
         return Some(Act::key('.'));
     }
-    if game.mode == Mode::Aim {
+    if game.mode == Mode::Aim || cursor.is_some() {
         return Some(Act::Aim(at));
     }
     // Directional prompts accept the clicked bearing even at reach.
@@ -129,10 +132,14 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
     None
 }
 
-/// Move the free aiming cursor through the normal input path. Confirming
-/// a target still requires a separate click or the ordinary fire key.
+/// Move the free cursor of a list or of a weapon. The aiming cursor goes
+/// through the normal input path. Confirming a target still requires a
+/// separate click or the ordinary fire key.
 pub(super) fn aim(game: &mut Session, target: Point) -> anyhow::Result<()> {
     use anyhow::{ensure, Context};
+    if game.map_cursor().is_some() {
+        return game.move_cursor(target);
+    }
     let mut from = game.aim.context("missing aiming cursor")?.target;
     ensure!(
         game.mode == Mode::Aim && game.mission.world.map().at(target).is_some(),
