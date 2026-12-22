@@ -299,6 +299,7 @@ fn native_items_with_a_label_are_not_sold() {
         .partition(|&id| w.item_state(id).is_some());
     let before = state(&w);
     assert_eq!(w.npc_sell_price(1, labeled[0]), None);
+    assert!(w.npc_refuses_state(1, labeled[0]) && !w.npc_refuses_state(1, plain[0]));
     assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
     assert_eq!(state(&w), before);
     let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);

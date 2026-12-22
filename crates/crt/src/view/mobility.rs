@@ -383,7 +383,7 @@ impl View {
                                 } else {
                                     tr("길들이기", "Tame")
                                 },
-                                fit_name(name, 18)
+                                self.own_name(world, id, name).fit(18)
                             )
                         }
                     };

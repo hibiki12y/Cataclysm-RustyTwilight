@@ -319,7 +319,7 @@ impl View {
                 ""
             };
             let tail = format!("  {quantity}{worn}");
-            let label = fit_name(name, width.saturating_sub(prefix.width() + tail.width()));
+            let label = name.fit(width.saturating_sub(prefix.width() + tail.width()));
             lines.push(self.paint(
                 if it.equipped { MINT } else { PALE },
                 line(&format!("{prefix}{label}{tail}")),

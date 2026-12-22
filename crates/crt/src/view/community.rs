@@ -1575,6 +1575,24 @@ impl View {
             )));
             reserved += 1;
         }
+        // A stock is a count without room for a label. Say why these wait.
+        let refused: Vec<_> = world
+            .instances()
+            .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
+            .filter(|it| world.npc_refuses_state(npc.id, it.id))
+            .map(|it| format!("#{}", it.id))
+            .collect();
+        if !refused.is_empty() {
+            lines.push(self.paint(
+                DIM,
+                line(&format!(
+                    "{}: {}",
+                    tr("고유 정보가 있어 못 팖", "Not sold, own label or data"),
+                    refused.join(" ")
+                )),
+            ));
+            reserved += 1;
+        }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
             let goods = menu.goods(world, npc);
@@ -1596,7 +1614,10 @@ impl View {
                         "{marker} {}   {price}{id}×{}  {}",
                         i + 1,
                         row.quantity,
-                        row.name
+                        match row.physical {
+                            Some(id) => self.own_name(world, id, &row.name).to_string(),
+                            None => row.name.clone(),
+                        }
                     )),
                 ));
             }

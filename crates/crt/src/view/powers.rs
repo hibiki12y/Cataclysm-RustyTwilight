@@ -169,6 +169,7 @@ impl View {
         use PowersPage::*;
         let game = &s.mission;
         let w = &game.world;
+        let own = |it: &crt_core::ItemInstance| self.own_name(w, it.id, w.item_id(it.kind));
         let menu = s.powers;
         let tr = |ko, en| self.language.text(ko, en);
         let width = usize::from(cols.saturating_sub(3));
@@ -859,11 +860,7 @@ impl View {
                         .map(|(b, _)| b.id.as_str())
                 } else {
                     let items = menu.items(w);
-                    entries.extend(
-                        items
-                            .iter()
-                            .map(|it| format!("#{}  {}", it.id, w.item_id(it.kind))),
-                    );
+                    entries.extend(items.iter().map(|it| format!("#{}  {}", it.id, own(it))));
                     items.get(menu.index).map(|it| w.item_id(it.kind))
                 };
                 if let Some(p) = selected.and_then(|id| w.surgery_preview(id, removal).ok()) {
@@ -920,11 +917,7 @@ impl View {
             Remove => unreachable!("removal needs surgery"),
             Sterilize => {
                 let items = menu.items(w);
-                entries.extend(
-                    items
-                        .iter()
-                        .map(|it| format!("#{}  {}", it.id, w.item_id(it.kind))),
-                );
+                entries.extend(items.iter().map(|it| format!("#{}  {}", it.id, own(it))));
                 if let Some((method, moves)) = items
                     .get(menu.index)
                     .and_then(|it| w.sterilization_preview(it.id))
@@ -969,7 +962,7 @@ impl View {
             }
             Install => {
                 for it in menu.items(w) {
-                    entries.push(format!("#{}  {}", it.id, w.item_id(it.kind)));
+                    entries.push(format!("#{}  {}", it.id, own(&it)));
                 }
                 details.push(format!(
                     "{} {}s",
@@ -1005,7 +998,7 @@ impl View {
                             "#{}  ×{}  {}  (+{})",
                             it.id,
                             w.pack_charges(it.id).unwrap_or(1),
-                            w.item_id(it.kind),
+                            own(&it),
                             ratio
                         ));
                         continue;
@@ -1016,7 +1009,7 @@ impl View {
                         it.id,
                         cell.charges,
                         cell.capacity,
-                        w.item_id(it.kind)
+                        own(&it)
                     ));
                 }
                 let n = menu
@@ -1132,7 +1125,7 @@ impl View {
                     } else {
                         tr("학습 ", "Learn ")
                     };
-                    entries.push(format!("{action}#{id}  {name}  ({})", w.item_id(it.kind)));
+                    entries.push(format!("{action}#{id}  {name}  ({})", own(&it)));
                     if idx == menu.index && w.spell_progression() {
                         if let Some(duration) = duration {
                             let choice = self.language.practice_time(duration);

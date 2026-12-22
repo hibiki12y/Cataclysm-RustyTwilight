@@ -226,7 +226,18 @@ impl World<'_> {
     /// None if the merchant does not take this item. A stock is a mere count,
     /// so an item with a label or other state of its own cannot join it.
     pub fn npc_sell_price(&self, id: u32, item: u64) -> Option<u32> {
-        if self.occupied_carrier(item) || self.item_state(item).is_some() {
+        self.plain_price(id, item)
+            .filter(|_| self.item_state(item).is_none())
+    }
+
+    /// Whether only a label, a note or other state of its own keeps this
+    /// item from a sale.
+    pub fn npc_refuses_state(&self, id: u32, item: u64) -> bool {
+        self.item_state(item).is_some() && self.plain_price(id, item).is_some()
+    }
+
+    fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
+        if self.occupied_carrier(item) {
             return None;
         }
         let name = self.trader_item(item)?;

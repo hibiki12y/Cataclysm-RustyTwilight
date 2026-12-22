@@ -303,9 +303,10 @@ impl View {
         ];
         let (index, len) = menu.companion_cursor(w).expect("valid companion");
         let id_name = |id| {
-            w.instance(id)
-                .map(|item| self.item(&session.mission, item.kind).1)
-                .unwrap_or("?")
+            w.instance(id).map_or_else(
+                || "?".to_owned(),
+                |item| self.instance_name(&session.mission, item).to_string(),
+            )
         };
         if let CompanionChoice::PourMilk {
             direction, charges, ..

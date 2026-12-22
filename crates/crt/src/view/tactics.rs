@@ -813,7 +813,11 @@ impl View {
                 for it in TacticsMenu::manuals(world) {
                     let def = world.item_definition(it.kind).expect("book");
                     let id = def.martial_art.as_deref().expect("manual");
-                    choices.push(format!("#{}  {}  {id}", it.id, self.item(game, it.kind).1));
+                    choices.push(format!(
+                        "#{}  {}  {id}",
+                        it.id,
+                        self.instance_name(game, it)
+                    ));
                     if menu.index + 1 == choices.len() {
                         details.push(if world.known_styles().any(|s| s.id == id) {
                             tr("이미 습득", "Already known").into()

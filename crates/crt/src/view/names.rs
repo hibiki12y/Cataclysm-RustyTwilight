@@ -1,0 +1,105 @@
+//! The name of one physical item, which can differ from that of its type.
+use std::fmt;
+
+use crt_core::{ItemInstance, World};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, View};
+use crate::mission::Mission;
+
+/// A BN save can hold a megabyte of text. No line shows more letters.
+const LETTERS: usize = 128;
+
+pub(super) struct ItemName {
+    name: String,
+    /// The time left and the sign of a note. They stay when the name is cut.
+    tail: String,
+}
+
+impl fmt::Display for ItemName {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}{}", self.name, self.tail)
+    }
+}
+
+impl ItemName {
+    pub fn width(&self) -> usize {
+        self.name.width() + self.tail.width()
+    }
+
+    pub fn fit(&self, room: usize) -> String {
+        match room.checked_sub(self.tail.width()) {
+            Some(space) if space > 0 => format!("{}{}", fit_name(&self.name, space), self.tail),
+            _ => fit_name(&self.to_string(), room),
+        }
+    }
+}
+
+/// Text that a player wrote in BN, on one line. None if it is blank.
+fn written(text: &str) -> Option<String> {
+    let line: String = text
+        .chars()
+        .take(LETTERS)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    Some(line.trim().to_owned()).filter(|line| !line.is_empty())
+}
+
+impl View {
+    /// BN item::tname shows an inactive robot's label in place of the
+    /// type name.
+    pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
+        let robot = game.world.robot_item(it.id);
+        let label = robot.and_then(|state| state.label.as_deref());
+        let plain = label.unwrap_or_else(|| self.item(game, it.kind).1);
+        self.own_name(&game.world, it.id, plain)
+    }
+
+    /// As in BN, a label replaces `plain`, the time that a conjured item has
+    /// left follows, and stars around both tell of a note.
+    pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
+        let state = world.item_state(id);
+        let label = state.and_then(|s| s.label()).and_then(written);
+        let mut item = ItemName {
+            name: label.unwrap_or_else(|| plain.to_owned()),
+            tail: world
+                .conjured_seconds(id)
+                .map_or_else(String::new, |n| format!(" ({n}s)")),
+        };
+        if state.is_some_and(|s| s.note().is_some()) {
+            item.name.insert(0, '*');
+            item.tail.push('*');
+        }
+        item
+    }
+
+    /// The note on an item, to stand behind its name.
+    pub(super) fn note(&self, world: &World, id: u64) -> String {
+        let note = world.item_state(id).and_then(|s| s.note());
+        note.and_then(written).map_or_else(String::new, |text| {
+            format!("   {}: {text}", self.language.text("메모", "Note"))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A label from BN can be long, blank or hold line breaks. The time left
+    /// and the star must stay when a narrow list cuts the name, and no result
+    /// may be wider than its room.
+    #[test]
+    fn a_cut_name_keeps_the_time_left() {
+        let item = ItemName {
+            name: "*볼트볼트볼트".into(),
+            tail: " (30s)*".into(),
+        };
+        assert_eq!(item.fit(40), "*볼트볼트볼트 (30s)*");
+        assert_eq!(item.fit(14), "*볼트… (30s)*");
+        assert!((0..40).all(|room| item.fit(room).width() <= room));
+        assert_eq!(written(" Ada\n\u{1b}B "), Some("Ada  B".into()));
+        assert_eq!(written(" \n"), None);
+        assert_eq!(written(&"x".repeat(1 << 20)).unwrap().len(), LETTERS);
+    }
+}

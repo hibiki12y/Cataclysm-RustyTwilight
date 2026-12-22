@@ -28,7 +28,7 @@ impl View {
             format!("{ml}ml")
         };
         let name = self.instance_name(game, it);
-        let name = fit_name(name, width.saturating_sub(amount.width() + 1));
+        let name = name.fit(width.saturating_sub(amount.width() + 1));
         format!("{name} {amount}")
     }
 
