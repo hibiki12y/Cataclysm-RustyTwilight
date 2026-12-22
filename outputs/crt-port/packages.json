@@ -12,7 +12,7 @@
   "jobs_total": 80,
   "memory_reserve_gib": 20
  },
- "merged_waves": 0,
+ "merged_waves": 1,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -12735,7 +12735,7 @@
   },
   "f-wave-gate": {
    "title": "웨이브 번호 하나로 켜는 규칙 관문",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -13005,7 +13005,7 @@
   },
   "f-client-input": {
    "title": "터미널과 SDL이 함께 쓰는 명령 경계",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -13076,7 +13076,7 @@
   },
   "f-client-output": {
    "title": "화면, 보이는 지도와 상태를 데이터로 내보내는 경계",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
