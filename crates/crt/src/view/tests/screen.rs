@@ -168,14 +168,18 @@ pub(super) fn check(game: &Session, language: Language, size: (u16, u16)) {
         assert_eq!(cells(&hued.0), cells(&hued.1.render(true)));
         let json = serde_json::to_string(&hued.1).unwrap();
         assert!(!json.contains("\\u00"), "control character in {json}");
-        if !draw_map {
-            // The window shows the coloured text. A colour code must never
-            // count as a letter when a panel measures its width.
-            let text = hued.1.render(false);
-            assert_eq!(bare.0.lines().count(), text.lines().count());
-            for (a, b) in bare.0.lines().zip(text.lines()) {
-                assert_eq!(a.trim_end(), b.trim_end());
-            }
+        // A colour code must never count as a letter when a line or a panel
+        // measures its width. Only the map differs: without colours a sign
+        // beside a burning creature stands for its red square.
+        let text = hued.1.render(false);
+        assert_eq!(bare.0.lines().count(), text.lines().count());
+        for (a, b) in bare.0.lines().zip(text.lines()) {
+            let mut painted = b.chars();
+            let same = a.chars().all(|sign| {
+                let shown = painted.next().unwrap_or(' ');
+                sign == shown || draw_map && sign == '▲'
+            });
+            assert!(same && painted.all(|ch| ch == ' '), "{a:?} is not {b:?}");
         }
     }
 }

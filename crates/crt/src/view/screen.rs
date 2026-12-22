@@ -3,6 +3,7 @@
 //! those codes, and every client draws the result, so no client can show
 //! anything that is missing from the data.
 use serde::Serialize;
+use unicode_width::UnicodeWidthStr;
 
 use super::{panels, View};
 use crate::{
@@ -26,6 +27,12 @@ pub(crate) type Line = Vec<Span>;
 /// The letters of a line without its colours.
 pub(crate) fn plain(line: &[Span]) -> String {
     line.iter().map(|span| span.text.as_str()).collect()
+}
+
+/// The columns of one painted line. Its colour codes take none.
+pub(super) fn painted_width(raw: &str) -> usize {
+    let (lines, _) = spans(raw);
+    lines.iter().map(|line| plain(line).width()).sum()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

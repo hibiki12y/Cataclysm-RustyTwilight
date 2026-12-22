@@ -51,7 +51,7 @@ use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 use flames::on_fire;
 use ranged::Sight;
-use screen::plain;
+use screen::{painted_width, plain};
 
 const RUST: u8 = 209;
 const AMBER: u8 = 221;
@@ -1988,7 +1988,7 @@ impl View {
             };
             if draw_map
                 && !hint_in_header
-                && message.width() + action_hint.width() < usize::from(cols)
+                && painted_width(&message) + action_hint.width() < usize::from(cols)
             {
                 message.push_str(action_hint);
             }
