@@ -1,6 +1,6 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
-use super::{road, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES};
+use super::{afloat, road, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES};
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -174,6 +174,13 @@ impl World<'_> {
             let aboard = saved.boarded == Some(v.id);
             ensure!(aboard || !v.engine_on, "unattended engine");
             let mut driver = false;
+            // BN leaves boats on lakes and rivers, and zombies in the aisles
+            // of parked trucks. Such a vehicle is valid only where BN saved it.
+            let parked = map.native.is_some()
+                && fleet.state.vehicles.get(i).is_some_and(|source| {
+                    source.zone == v.zone && source.origin == v.origin && source.facing == v.facing
+                });
+            let moored = parked && !aboard && v.speed == 0;
             for p in &v.parts {
                 let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                 let at = v.position(p.offset).context("mount outside map")?;
@@ -185,7 +192,7 @@ impl World<'_> {
                     );
                 } else {
                     ensure!(
-                        road(map, at)
+                        (road(map, at) || moored && afloat(map, at))
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
                                 && saved.passengers.get(&n.id) == Some(&p.offset))
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
@@ -194,19 +201,13 @@ impl World<'_> {
                         v.zone
                     );
                     if let Some(actor) = actors.iter().find(|m| m.position == at) {
-                        // BN map extras can leave an active zombie standing in
-                        // the aisle of a parked SWAT truck. Only the original
-                        // actor on the same unobstructed aisle may remain there.
+                        // Only the original actor on the same unobstructed aisle
+                        // may remain there.
                         ensure!(
-                            map.native.is_some()
+                            parked
                                 && actor.native.as_ref().is_some_and(|m| m.started_at(at))
                                 && self.monster_origin_in(&v.zone, actor).0 == v.zone
-                                && fleet.state.vehicles.get(i).is_some_and(|source| {
-                                    source.zone == v.zone
-                                        && source.origin == v.origin
-                                        && source.facing == v.facing
-                                        && self.vehicle_aisle(source, at)
-                                })
+                                && self.vehicle_aisle(&fleet.state.vehicles[i], at)
                                 && self.vehicle_aisle(v, at),
                             "vehicle {} overlaps a monster at {at:?} in {}",
                             v.id,

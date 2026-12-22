@@ -594,6 +594,7 @@ cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 
 [지역 변환](crt-core/src/world/bn_save/nearby.rs)은 가져온 각 구역에서 지형과 가구, 물품, 활성 몬스터, 주민과 의뢰, 차량 부품과 화물을 연결합니다.
 [원본 읽기](crt-core/src/world/bn_save/nearby/source.rs)는 미반영된 SQLite 로그, 심볼릭 링크와 과도한 압축 데이터를 거부합니다.
+깊은 물에 떠 있는 빈 배는 BN이 저장한 자리에 묶어 둡니다. 옆에서 짐을 싣거나 내릴 수 있지만 타거나 몰 수는 없습니다. 생존자가 깊은 물 위의 배에 탄 채 저장한 월드는 아직 가져오지 못합니다.
 미저장 지형은 만들지 않으며 연결되지 않은 구역은 제외합니다. [회귀 검사](crt-core/tests/bn_world.rs)는 음수 좌표의 서브맵과 저장 후 원본을 삭제한 경우를 포함합니다.
 
 ## 기존 생존자의 기술과 주문 확인하기

@@ -1,6 +1,6 @@
 //! Rotations sweep each mount in 45 degree steps before travelling.
 //! Every traversed square is checked, even at top speed or in reverse.
-use super::{hazards::Sweep, road, Vehicle, VehicleCatalog, World, FACINGS};
+use super::{afloat, hazards::Sweep, road, Vehicle, VehicleCatalog, World, FACINGS};
 use crate::{BodyPart, Direction, InjuryKind, Outcome, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -128,6 +128,13 @@ impl World<'_> {
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
                 ensure!(aboard.is_none(), "already aboard");
+                ensure!(
+                    !v.parts
+                        .iter()
+                        .filter_map(|p| v.position(p.offset))
+                        .any(|at| afloat(&self.map, at)),
+                    "cannot operate a boat on deep water"
+                );
                 next.player = v.seat(&data).context("no working driver's seat")?;
                 next.running = false;
                 if let Some(mobility) = &mut next.mobility {
