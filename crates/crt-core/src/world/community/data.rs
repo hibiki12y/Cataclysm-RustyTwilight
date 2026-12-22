@@ -19,6 +19,9 @@ const KINDS: &[&str] = &[
     "talk_topic",
     "snippet",
     "mapgen",
+    "trait_group",
+    "mutation",
+    "effect_type",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +173,9 @@ pub(super) struct Rules {
     pub greetings: BTreeMap<String, String>,
     #[serde(skip)]
     pub mission_snippets: BTreeMap<String, String>,
+    // Only conversations of a later wave read these, so no fingerprint does.
+    #[serde(skip)]
+    pub topics: super::talk::Topics,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
     pub supply_topic: Option<Value>,
@@ -516,6 +522,7 @@ impl CommunityCatalog {
     fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut rules = Rules {
             mission_snippets: super::dialogue::snippets(&rows),
+            topics: super::talk::Topics::read(&rows),
             ..Rules::default()
         };
         let mut groups = crate::mapgen::ItemGroups::default();
@@ -534,7 +541,7 @@ impl CommunityCatalog {
                 }
                 continue;
             }
-            if kind == "snippet" {
+            if matches!(kind, "snippet" | "trait_group" | "mutation" | "effect_type") {
                 continue;
             }
             if kind == "item_group" {

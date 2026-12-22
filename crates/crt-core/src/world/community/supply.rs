@@ -291,23 +291,23 @@ impl World<'_> {
         };
         let base = match choice {
             Approach::Persuade => i32::from(self.legacy_social_score(choice)),
-            Approach::Intimidate => {
-                let force = 2 * i32::from(self.spell_survivor().map_or(8, |s| s.strength));
-                let gun = self
-                    .weapon()
-                    .and_then(|w| self.item_definition(w))
-                    .is_some_and(|d| d.kind == "GUN");
-                let stim = self.needs().is_some_and(|n| n.stimulant > 20);
-                let drunk = self.native_modifier_active("drunk") || self.has_spell_effect("drunk");
-                force
-                    + 10 * i32::from(gun)
-                    + 5 * i32::from(self.threatening_weapon())
-                    + 2 * i32::from(stim)
-                    - 4 * i32::from(drunk)
-            }
+            Approach::Intimidate => self.force(),
             Approach::Buy => return 0,
         };
         base + modifiers.bonus(self, choice)
+    }
+
+    /// How threatening the survivor looks, without mutations and implants.
+    pub(super) fn force(&self) -> i32 {
+        let force = 2 * i32::from(self.spell_survivor().map_or(8, |s| s.strength));
+        let gun = self
+            .weapon()
+            .and_then(|w| self.item_definition(w))
+            .is_some_and(|d| d.kind == "GUN");
+        let stim = self.needs().is_some_and(|n| n.stimulant > 20);
+        let drunk = self.native_modifier_active("drunk") || self.has_spell_effect("drunk");
+        force + 10 * i32::from(gun) + 5 * i32::from(self.threatening_weapon()) + 2 * i32::from(stim)
+            - 4 * i32::from(drunk)
     }
 
     // BN awards a single five-point bonus for any qualifying damage type.

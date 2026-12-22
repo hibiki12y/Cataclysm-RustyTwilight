@@ -54,6 +54,8 @@ pub(crate) use start_sites::StartSite;
 mod sites;
 mod solar_array;
 mod supply;
+mod talk;
+pub use talk::{TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
 pub use teachers::{TeacherSkill, TeacherSpell, TeacherStyle};
@@ -84,6 +86,7 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    talk::TALK,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -186,6 +189,8 @@ pub struct NativeContact {
 struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    talk: Option<talk::Talk>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
@@ -339,6 +344,8 @@ pub(super) struct State {
     cabin_stocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    talk: Option<talk::Memory>,
     npcs: Vec<Npc>,
     factions: BTreeMap<String, Reputation>,
     // Only ordinary gifts and failures can change these after a departure.

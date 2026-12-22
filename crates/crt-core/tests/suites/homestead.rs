@@ -3,6 +3,8 @@
 
 #[path = "../community.rs"]
 mod community;
+#[path = "../dialogue_topics.rs"]
+mod dialogue_topics;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_refrigeration.rs"]

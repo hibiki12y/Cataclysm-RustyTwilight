@@ -35,7 +35,7 @@ impl Instructor {
         }
     }
 
-    pub(super) fn stats(&self, seed: u64, id: u32) -> (u8, u8) {
+    pub(in crate::world::community) fn stats(&self, seed: u64, id: u32) -> (u8, u8) {
         match self {
             // Do not replace a missing field in a native save with class
             // rolls. Use the character baseline only for the estimate.
