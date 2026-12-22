@@ -228,7 +228,7 @@ mod tests {
             tests::{assert_same, campaign, checkout, encode},
         },
         mission::{CampaignRules, InjuryStart, Start},
-        view::{snapshot::Snapshot, Language, View},
+        view::{actions::ActionItem, snapshot::Snapshot, Language, View},
     };
     use crt_core::{FieldKind, Survivor, Wave};
     use unicode_width::UnicodeWidthStr;
@@ -392,6 +392,45 @@ mod tests {
             assert!(enemies(w).any(|(p, _)| near(me, p)));
             assert_eq!(w.damage_taken(), 0);
             assert!(w.combat_report().is_none());
+        }
+    }
+
+    /// F1 and the buttons of the window have to offer every row of the wait
+    /// menu, and nothing that the menu refuses. A rested survivor cannot catch
+    /// breath, sleep has no waits for an event, and earlier campaigns have
+    /// eight waits. Each entry must carry the words of its row.
+    #[test]
+    fn the_action_list_offers_every_wait() {
+        let tired = open(start(0));
+        let rested = open(start(checkout().0.stamina_rules().maximum));
+        let mut asleep = open(start(0));
+        asleep.sleeping = true;
+        let old = open(Start {
+            campaign_rules: CampaignRules::DeathBlasts,
+            ..start(0)
+        });
+        for (mut game, waits) in [
+            (tired, "123456789#"),
+            (rested, "12345678#"),
+            (asleep, "12345678"),
+            (old, "12345678"),
+        ] {
+            let asleep = game.sleeping;
+            game.key('~').unwrap();
+            game.sleeping = asleep;
+            for language in [Language::Ko, Language::En] {
+                let list = language.choices(&game);
+                let keys: String = list.iter().filter_map(|item| item.key).collect();
+                assert_eq!(keys, format!("{waits}z"));
+                let screen = Snapshot::new(&game, language).screen;
+                let rows: Vec<_> = screen.body.iter().filter(|r| r.pick.is_some()).collect();
+                assert_eq!(rows.len(), waits.len());
+                for (row, ActionItem { label, pick, .. }) in rows.iter().zip(&list) {
+                    assert_eq!(row.pick.as_ref(), Some(pick));
+                    let words: String = row.line.iter().map(|s| s.text.as_str()).collect();
+                    assert!(words.contains(label.as_str()), "{label}: {words}");
+                }
+            }
         }
     }
 
