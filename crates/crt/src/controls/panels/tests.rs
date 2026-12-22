@@ -157,7 +157,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let text = format!("[{},{}]-[{},{}]", a.x, a.y, b.x, b.y);
             wait(&text, &text)
         }
-        _ => bail!("this action always fails"),
+        // The worst refusal: time has passed and the old reports are gone.
+        Deed::Act('f') => {
+            wait("실패", "Failed")?;
+            bail!("this action always fails")
+        }
+        _ => bail!("no such action"),
     }
 }
 

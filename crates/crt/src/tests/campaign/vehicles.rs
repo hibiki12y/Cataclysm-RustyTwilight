@@ -251,7 +251,8 @@ fn companion_car_crosses_and_returns_from_a_moving_save() {
 /// Ride a bicycle over a trap, then report something else: with a list choice
 /// that takes no time, with one that says nothing, and with a plain report.
 /// The wheel contact belongs to the drive report, so it has to go with it, or
-/// the next load would refuse the save. A refused choice keeps both.
+/// the next load would refuse the save. A choice that is refused after time
+/// has passed keeps both, and the save has the same bytes as before.
 #[test]
 fn other_news_after_a_wheel_contact_can_be_saved() {
     use crate::{controls::panels::tests::SAMPLE, messages::Message, view::marks::Tone};
@@ -271,12 +272,11 @@ fn other_news_after_a_wheel_contact_can_be_saved() {
     for action in ['t', 'g', 'e'] {
         let mut run = resume(&ride);
         run.open_panel(SAMPLE.id).unwrap();
+        let before = checkpoint::encode(&checkout().0, &run).unwrap();
         assert!(run.pick(SAMPLE.id, 0, 'f').is_err());
-        assert_eq!(
-            run.mission.world.wheel_hit(),
-            ride.mission.world.wheel_hit()
-        );
+        assert!(checkpoint::encode(&checkout().0, &run).unwrap() == before);
         assert!(run.mission.vehicle_report().is_some());
+        resume(&run);
         run.pick(SAMPLE.id, 0, action).unwrap();
         assert!(run.mission.world.wheel_hit().is_none(), "{action}");
         let copy = resume(&run);
