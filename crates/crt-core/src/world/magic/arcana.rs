@@ -76,17 +76,20 @@ impl World<'_> {
 
     /// A carried burn covers the eyes, whether this game or BN conjured it.
     pub(in crate::world) fn conjured_blindness(&self) -> bool {
-        const BURN: &str = "overcharge_burn";
-        let carried = |id| self.instance(id).filter(|it| it.position.is_none());
-        let made = self.magic.iter().flat_map(|m| &m.creations);
-        self.map.catalog().extended_spells()
-            && (made
-                .filter(|(_, effect)| effect.spell == BURN)
-                .any(|(&id, _)| carried(id).is_some())
-                || self
-                    .imported_conjurations()
-                    .filter_map(|(id, _)| carried(id))
-                    .any(|it| self.spell(BURN).and_then(|s| self.product(s)) == Some(it.kind)))
+        let data = self.map.catalog();
+        // Every query of a square asks this, so look for the item only when
+        // the survivor carries one.
+        data.extended_spells()
+            && data
+                .item_kind("overcharge_burn_scar")
+                .filter(|&scar| self.count(scar) > 0)
+                .is_some_and(|scar| {
+                    self.instances().any(|it| {
+                        it.kind == scar
+                            && it.position.is_none()
+                            && self.conjured_seconds(it.id).is_some()
+                    })
+                })
     }
 
     pub(in crate::world) fn conjured_light(&self) -> u16 {
