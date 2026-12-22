@@ -1394,6 +1394,17 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     && key == '#')
                 || (vehicles && matches!(key, '$' | 'e'))
                 || (game.powers.smart_purifier && key == 'p')
+                // The buyer of a supply drop can be persuaded.
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::SupplyDrop)
+                    && key == 'p')
+                // A script can sell skills on the character screen.
+                || (key == '%'
+                    && game
+                        .compatibility
+                        .as_ref()
+                        .is_some_and(|setup| !setup.approved_scripts().is_empty()))
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)

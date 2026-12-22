@@ -865,6 +865,77 @@ pub(crate) mod tests {
         table.press(Input::Enter, &mut game);
         assert_eq!(game.commands(), typed.commands());
         assert_same(&game, &typed, ());
+
+        // The recorded p must not make the save unreadable. A slot is read
+        // before it is written again, so save twice into the same file.
+        assert!(game.commands().ends_with("\"p."));
+        table.done(Command::Save {}, &mut game);
+        table.done(Command::Save {}, &mut game);
+        let (data, maps) = checkout();
+        let copy = checkpoint::decode_with_maps(&table.file(0), data, maps).unwrap();
+        assert_same(&game, &copy, "loaded");
+    }
+
+    /// Give the survivor experience and buy a skill from the script of a mod.
+    /// The purchase records a percent sign. The game must still be saved
+    /// twice into one file and loaded again with the same approved script.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn a_bought_skill_can_be_saved_and_loaded() {
+        let mods = ["skills_through_kills"];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let plan = crt_core::mods::ModIndex::discover(&root)
+            .unwrap()
+            .resolve_existing(&mods)
+            .unwrap();
+        let ids: Vec<_> = plan.ids().map(str::to_owned).collect();
+        let (data, maps) = Box::leak(Box::new(plan.load_with_start_maps().unwrap()));
+        let approved = mods.map(str::to_owned);
+        let setup: crate::compat::Compatibility = serde_json::from_value(serde_json::json!({
+            "imported": null,
+            "mods": {
+                "ids": ids,
+                "hash": data.mod_hash(),
+                "lua_ids": approved,
+                "lua_hash": data.start_lua(&mods).unwrap().hash(),
+            },
+        }))
+        .unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        crate::compat::activate(&mut mission, data, Some(setup.clone()), &approved).unwrap();
+        mission.compatibility = Some(std::sync::Arc::new(setup));
+        let mut game = Session::new(mission);
+        let mut table = Table::new(&game);
+        // Kills give experience as a stored value of the script.
+        let mut file: serde_json::Value = serde_json::from_slice(&encode(&game)).unwrap();
+        let values = &mut file["game"]["state"]["world"]["lua_storage"]["@avatar"];
+        values["skills_through_kills_xp"] = serde_json::json!({"text": "20"});
+        let earned = checkpoint::signed(file).unwrap();
+        std::fs::write(&table.slots.paths[0], earned).unwrap();
+        let load = |table: &Table| {
+            let saved = checkpoint::load(&table.slots.paths[0]).unwrap();
+            checkpoint::restore_authorized(saved, data, Some(maps), &approved).unwrap()
+        };
+        game = load(&table);
+        table.type_keys("%]", &mut game);
+        assert!(game.lua_skill_selection().is_some());
+        table.press(Input::Enter, &mut game);
+        assert!(game.commands().ends_with("%]y%"), "{}", game.commands());
+        table.done(Command::Save {}, &mut game);
+        table.done(Command::Save {}, &mut game);
+        assert_same(&game, &load(&table), "loaded");
+        // Without a script the same key is still no recorded action.
+        let mut file: serde_json::Value = serde_json::from_slice(&table.file(0)).unwrap();
+        file["game"]["compatibility"] = serde_json::Value::Null;
+        let edited = checkpoint::signed(file).unwrap();
+        assert!(checkpoint::decode_with_maps(&edited, data, maps).is_err());
     }
 
     /// Text is refused without an open field and with a control character.
