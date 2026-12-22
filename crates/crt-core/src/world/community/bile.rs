@@ -88,11 +88,10 @@ impl World<'_> {
     fn wear_off_bile(&mut self, id: u32) {
         let now = self.elapsed_moves;
         let npc = self.npc_mut(id);
-        let alive = npc.alive();
         let Some(Bile(effects)) = &mut npc.features.bile else {
             return;
         };
-        effects.retain(|_, until| alive && *until > now);
+        effects.retain(|_, until| *until > now);
         if effects.is_empty() {
             npc.features.bile = None;
         }

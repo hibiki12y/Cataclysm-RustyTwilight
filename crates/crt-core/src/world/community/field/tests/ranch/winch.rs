@@ -204,3 +204,29 @@ fn ranch_winch_jams_when_a_burst_pushes_somebody_under_it() {
     }
     assert!(results.iter().all(|&n| n > 0), "{results:?}");
 }
+
+/// The time of the work is over when the shutters come down. They crush a
+/// resident who still has bile in the eyes, and no later turn could wipe it
+/// off before the game is saved. The dead must not keep it, or the save does
+/// not load.
+#[test]
+fn ranch_winch_leaves_no_bile_on_a_crushed_resident() {
+    use crate::CombatCondition::*;
+    let (initial, route, mut w) = ready_with(|w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+    });
+    let at = point(&w, 17, 1);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Opened);
+    let under = point(&w, 10, 2);
+    let id = w.spawn_npc("ranch_construction_1", under).unwrap();
+    w.npc_mut(id).hp = 30;
+    w.soil_resident(id, Blinded);
+    w.soil_resident(id, Glowing);
+    let mut w = resume(&w, &route, &initial);
+    assert_eq!(w.resident_conditions(id).len(), 2);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Closed);
+    assert!(!w.npc(id).unwrap().alive());
+    let w = resume(&w, &route, &initial);
+    assert!(w.resident_conditions(id).is_empty());
+    panels(&w, false);
+}

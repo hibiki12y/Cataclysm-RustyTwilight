@@ -370,6 +370,19 @@ fn impossible_bile_on_a_resident_is_refused() {
     assert!(load(None, Some(0)).is_err());
 }
 
+/// A resident who dies with bile on them loses it at once, not with the next
+/// passing of time. A save made in between must load.
+#[test]
+fn the_dead_lose_their_bile_at_once() {
+    let start = camp(5, "mon_boomer_huge", &[("guard", BESIDE)]);
+    let mut w = start.clone();
+    assert!(w.kill_monster(0));
+    assert!(!w.resident_conditions(1).is_empty());
+    w.hurt_npc(1, u16::MAX);
+    let w = resume(start, &w);
+    assert!(w.resident_conditions(1).is_empty());
+}
+
 /// A robber with bile in the eyes stands still until it wears off. Beside an
 /// ordinary boomer the same robber comes at once.
 #[test]
