@@ -670,6 +670,66 @@ fn deep_nuclear_waste_contaminates_the_ground() {
     assert_eq!(world.radiation_at(places[1]), Some(0));
 }
 
+/// A small catalog with the field types of BN after `edit` changed one.
+fn altered(name: &str, id: &str, edit: impl Fn(&mut Value)) -> Catalog {
+    let mut rows = types().to_vec();
+    edit(rows.iter_mut().find(|row| row["id"] == id).unwrap());
+    rows.push(json!({"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2}));
+    let dir = std::env::temp_dir().join(format!("crt-{name}-{id}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let files = Files(dir);
+    fs::create_dir(&files.0).unwrap();
+    fs::write(files.0.join("data.json"), Value::Array(rows).to_string()).unwrap();
+    Catalog::load(&files.0).unwrap()
+}
+/// A new game on open soil that uses the rules of `data`.
+fn soil(data: &Catalog) -> World<'_> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":open(5),"fill_ter":"t_dirt"})).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), at(0, 0)).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.enable_environment(Calendar::default(), 5).unwrap();
+    world
+}
+
+/// Every kind that contaminates the ground can lie on one tile, and a mod can
+/// make a new kind much stronger than nuclear gas. A save must load with all
+/// that they leave there, but not with more than they can leave.
+#[test]
+fn a_save_keeps_the_fallout_of_every_field_on_a_tile() {
+    let data = altered("fallout", "fd_plutonium_slurry", |row| {
+        row["intensity_levels"][2]["extra_radiation_max"] = json!(1000);
+    });
+    let fresh = || {
+        let mut world = soil(&data);
+        world.enable_radiation(0).unwrap();
+        world
+    };
+    let (mut world, p) = (fresh(), at(2, 2));
+    for id in ["fd_plutonium_slurry", "fd_nuke_gas"] {
+        world.place_field(p, id, 3).unwrap();
+    }
+    world.advance_time(10 * 100).unwrap();
+    let left = world.radiation_at(p).unwrap();
+    assert!(left > 4 * 10, "{left} is more than nuclear gas can leave");
+    let state = saved(&world);
+    let load = |amount: u32| {
+        let mut edited = state.clone();
+        let tile = &mut edited["environment"]["radiation"]["deposits"]["valley"]["12"];
+        assert_eq!(*tile, json!(left));
+        *tile = json!(amount);
+        let mut resumed = fresh();
+        resumed
+            .restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+            .map(|()| resumed.radiation_at(p))
+    };
+    assert_eq!(load(left).unwrap(), Some(left));
+    // In a second the waste leaves 1000, the gas 3 and a radioactive body 1.
+    assert!(load(10 * 1004).is_ok());
+    let error = load(10 * 1004 + 1).expect_err("too much fallout");
+    assert!(format!("{error:#}").contains("invalid fallout square"));
+}
+
 /// A stain is no reason to stop a walk or a rest. Gas and a vent are.
 #[test]
 fn only_harmful_fields_keep_a_survivor_away() {

@@ -105,15 +105,19 @@ impl Radiation {
                 "unexpected starting exposure"
             );
         }
-        let worst = w.map.catalog().climate.fields[&FieldKind::NuclearGas]
-            .radiation
+        // Each second the body leaves at most 1 on a tile, and every kind
+        // there its own share. Only nuclear gas is older than rule wave 1.
+        let all = w.in_wave(1);
+        let worst = w
+            .map
+            .catalog()
+            .climate
+            .fields
             .iter()
-            .copied()
-            .max()
-            .unwrap_or(0);
-        let bound = seconds
-            .saturating_mul(1 + u64::from(worst))
-            .min(u64::from(MAX));
+            .filter(|(&kind, _)| kind == FieldKind::NuclearGas || all && !kind.classic())
+            .filter_map(|(_, rules)| rules.radiation.iter().max())
+            .fold(1u64, |sum, &n| sum.saturating_add(u64::from(n)));
+        let bound = seconds.saturating_mul(worst).min(u64::from(MAX));
         for (id, cells) in &self.deposits {
             let map = w.zone_map(id).context("unknown fallout zone")?;
             let size = u32::from(map.width()) * u32::from(map.height());
