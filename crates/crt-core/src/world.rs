@@ -1,6 +1,7 @@
 //! Player actions and deterministic, speed-based monster turns.
 
 mod action_points;
+mod actor_state;
 mod allies;
 mod bionics;
 mod bn_save;

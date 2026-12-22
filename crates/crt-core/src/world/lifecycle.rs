@@ -206,7 +206,10 @@ impl<'a> Monster<'a> {
                 def.flags.contains("CANPLAY")
             }
         });
+        let mut state = std::mem::take(&mut self.timers.state);
+        state.change_species(def);
         self.timers = Default::default();
+        self.timers.state = state;
         self.timers.disarmed = disarmed;
         self.timers.friendly_until = friendly_until;
         if def.flammable() {
