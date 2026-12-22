@@ -1438,7 +1438,10 @@ impl View {
                     .and_then(|s| s.marker(pos, monster.is_some()))
                     .or_else(|| {
                         let sign = signs.iter().rev().find(|mark| mark.at == pos)?;
-                        let letter = sign.letter(monster.is_some() || pos == player)?;
+                        let occupied = monster.is_some()
+                            || pos == player
+                            || self.visible_npc(game, pos, in_sight).is_some();
+                        let letter = sign.letter(occupied)?;
                         Some((sign.tone.ink(), letter))
                     });
                 if let Some((color, symbol)) = marker {

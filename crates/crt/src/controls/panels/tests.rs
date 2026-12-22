@@ -2,7 +2,7 @@
 //! list: one definition here and one entry in `PANELS`. Everything below
 //! reaches them through the commands and the data that both clients use.
 use anyhow::{bail, ensure};
-use crt_core::{Action, FieldKind, ItemInstance, Outcome, Survivor, Wave};
+use crt_core::{Action, Direction, FieldKind, ItemInstance, Outcome, Survivor, Wave};
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
@@ -89,12 +89,11 @@ fn sample(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     ] {
         list.action(key, label);
     }
-    list.marks = game
-        .mission
-        .world
-        .player()
-        .neighbor(crt_core::Direction::East)
+    // On the start map a resident of the shelter stands in the east.
+    let at = game.mission.world.player();
+    list.marks = [Direction::East, Direction::South]
         .into_iter()
+        .filter_map(|dir| at.neighbor(dir))
         .map(|at| Mark {
             at,
             shape: Shape::Dot { size: 6 },
@@ -486,6 +485,40 @@ fn squares_and_areas_are_chosen_on_the_map() {
     assert!(typed.map_cursor().is_none() && typed.panel().is_some());
     table.done(Command::Back {}, &mut typed);
     assert_same(&typed, &replayed(&typed), "replayed");
+}
+
+/// A dot or a tint of a list must not hide a survivor on the text map, just as
+/// it does not hide a monster. The resident of the shelter stands beside the
+/// player, under a dot of the list and then inside an area.
+#[test]
+fn a_resident_stays_visible_under_a_mark() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let at = game.mission.world.player();
+    let resident = at.neighbor(Direction::East).unwrap();
+    let npc = game.mission.world.npc_at(resident).unwrap();
+    assert!(!npc.hostile && game.mission.world.can_see(resident));
+    let shown = |game: &Session, shape: Shape| {
+        let marks = Snapshot::new(game, Language::Ko).scene.marks;
+        let top = marks.iter().rev().find(|mark| mark.at == resident);
+        assert_eq!(top.unwrap().shape, shape);
+        for frame in frames(game) {
+            let mut after = frame.lines().filter_map(|line| line.split_once('@'));
+            let beside = after.any(|(_, rest)| rest.trim_start().starts_with('N'));
+            assert!(beside, "{frame}");
+        }
+    };
+    table.done(open(ID), &mut game);
+    table.done(act(0, 'm'), &mut game);
+    // The cursor starts on the player and would cover it.
+    table.press(Input::Up, &mut game);
+    shown(&game, Shape::Dot { size: 6 });
+    table.press(Input::Esc, &mut game);
+    table.done(act(0, 'a'), &mut game);
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Right, &mut game);
+    table.press(Input::Right, &mut game);
+    shown(&game, Shape::Fill);
 }
 
 /// Smoke hides the square under the cursor. Fire and an item lie there in
@@ -921,7 +954,7 @@ fn a_report_does_not_hide_a_wound_or_a_grab() {
     let mut table = Table::new(&game);
     let at = game.mission.world.player();
     let world = &mut game.mission.world;
-    for beside in crt_core::Direction::ALL
+    for beside in Direction::ALL
         .into_iter()
         .filter_map(|dir| at.neighbor(dir))
     {
