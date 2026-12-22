@@ -5,7 +5,7 @@ Build with just build tiles --tests and cargo build --release --locked --feature
 On Linux, run python3 crates/scripts/native-save-smoke.py --bn-tests
 out/build/linux-full/tests/cata_test-tiles. Repeat --case to select several scenarios.
 Use --jobs N (-j N) to run N scenarios at once; the default fits CPUs and memory.
-The spells case loads MagicalNights in BN and --magical-nights
+The cases in MAGIC load MagicalNights in BN and --magical-nights
 in CRT. All worlds and checkpoints live in fresh temporary directories.
 """
 
@@ -60,6 +60,8 @@ FLAMES = {
     "ember": ("burning", "exploded", 0),
 }
 BURSTS = ("death_blasts", "death_armor", "death_chain", "death_beam", "death_fire")
+BILE = ("boomer", "huge", "boomer_goggles", "huge_goggles")
+MAGIC = ("spells", "spell_rules")
 DEATH_SPAWNS = ("worm", "rats", "sealed", "split", "ally", "truce", "glob", "nymphs")
 STAGES = {
     **{
@@ -82,6 +84,51 @@ STAGES = {
         "smother_out",
         "ember_alive",
         "ember",
+    ),
+    "bile_release": tuple(name + suffix for name in BILE for suffix in ("_alive", "")),
+    "field_kinds": (
+        "every",
+        *(
+            f"cells_{level}_{time}"
+            for level in (1, 2, 3)
+            for time in ("start", "minute", "ten")
+        ),
+        "plume_start",
+        "plume_minute",
+        "plume_ten",
+        "sources_start",
+        "sources_burst",
+        "sources_minute",
+    ),
+    "spell_rules": (
+        *(
+            f"{spell}_{time}"
+            for spell in ("grasp", "roots", "flame")
+            for time in ("before", "hit", "later")
+        ),
+        "acid_before",
+        "acid_hit",
+        "acid_out",
+        "shock_before",
+        "shock_hit",
+        "wonder_before",
+        "wonder_grasp",
+        "wonder_heal",
+        "wonder_beast",
+        *(
+            f"{shape}_{time}"
+            for shape in ("blast", "cone", "line", "hostile", "everyone", "others")
+            for time in ("before", "after")
+        ),
+        "mend_before",
+        "mend_allies",
+        "mend_all",
+        "conjure_before",
+        "conjure_held",
+        "conjure_bag",
+        "conjure_last",
+        "conjure_gone",
+        "conjure_after",
     ),
     "death_spawns": tuple(
         name + suffix for name in DEATH_SPAWNS for suffix in ("_alive", "")
@@ -454,6 +501,9 @@ def generate(binary, root, case):
     if case in (
         *BURSTS,
         "burning",
+        "bile_release",
+        "field_kinds",
+        "spell_rules",
         "dog_leash",
         "husbandry",
         "mechs",
@@ -494,7 +544,7 @@ def generate(binary, root, case):
     )
     user = home / "bn-test-user"
     command = [binary, f"[crt_native_{case}]", "-w", "NoTests", "--rng-seed", "42"]
-    if case == "spells":
+    if case in MAGIC:
         command.append("--mods=MagicalNights")
     run([*command, f"--user-dir={user}"], home, env)
     return user
@@ -545,9 +595,11 @@ def copy_world(source, target, case):
         )
 
         def read(key):
-            codec, data = db.execute(
+            row = db.execute(
                 "SELECT compression,data FROM files WHERE path=?", (key,)
             ).fetchone()
+            check(row, f"no {key} in {source}")
+            codec, data = row
             check(codec in (None, "", "zlib"), f"unsupported compression {codec}")
             return unpack(zlib.decompress(data) if codec == "zlib" else data)
 
@@ -555,6 +607,15 @@ def copy_world(source, target, case):
         if case == "cables":
             # The northern pair is across the y=2400 submap boundary.
             cells.extend(read("maps/3.3.0/100.99.0.map"))
+        if case == "field_kinds":
+            # The test area is south of the survivor's room. Its clouds drift
+            # over the rest of the area that CRT imports.
+            for (key,) in db.execute(
+                "SELECT path FROM files WHERE path GLOB 'maps/*.0.map'"
+            ).fetchall():
+                x, y, _ = map(int, Path(key).stem.split("."))
+                if (x, y) != (100, 100) and max(abs(x - 100), abs(y - 100)) <= 2:
+                    cells.extend(read(key))
         return read("o.0.0")["npcs"], cells
 
 
@@ -3619,6 +3680,19 @@ def saved_fields(slot, report):
     }
 
 
+def bn_fields(cells, floor):
+    """Index the fields of BN submaps like `saved_fields`."""
+    fields = {}
+    for cell in cells:
+        sx, sy, z = cell["coordinates"]
+        rows = cell.get("fields", []) if z == floor else []
+        for offset in range(0, len(rows), 3):
+            x, y, entries = rows[offset : offset + 3]
+            for kind, density, age in zip(*[iter(entries)] * 3):
+                fields[sx * 12 + x, sy * 12 + y, kind] = (density, age)
+    return fields
+
+
 def native_death_spawns(stage, report, source, cells):
     """Import both generations, including the original split's individual HP."""
     ox, oy, z = report["bn_import"]["world"]["origin"]
@@ -3746,14 +3820,6 @@ def native_burst(stage, report, source, cells, slot):
     check(
         sorted(actual) == sorted(expected), f"{stage} victims {actual}, BN {expected}"
     )
-    fields = {}
-    for cell in cells:
-        sx, sy, sz = cell["coordinates"]
-        rows = cell.get("fields", []) if sz == z else []
-        for offset in range(0, len(rows), 3):
-            x, y, entries = rows[offset : offset + 3]
-            for kind, density, age in zip(*[iter(entries)] * 3):
-                fields[sx * 12 + x, sy * 12 + y, kind] = (density, age)
     body = source["player"]["body"]
     x, y, _ = source["player"]["abs_pos"]
     # `cells` holds the 24x24 tiles around the survivor. Wrecks elsewhere in
@@ -3764,7 +3830,7 @@ def native_burst(stage, report, source, cells, slot):
         if ((x + row[1]) // 24, (y + row[2]) // 24) == (x // 24, y // 24)
     ]
     check(
-        saved_fields(slot, report) == fields
+        saved_fields(slot, report) == bn_fields(cells, z)
         and ground == ground_ids(bn_ground(source, cells))
         and all(
             part["hp"] == body[name]["hp_cur"]
@@ -3934,6 +4000,284 @@ def continue_burning(play, initial, folder, say):
     say("Verified six ticks of a 4-turn fire and one of a stopped fire")
 
 
+def omits(report, warning):
+    return warning in report["bn_import"]["warnings"]
+
+
+def native_bile(stage, report, source, cells, slot):
+    """Compare the blindness, the goo and the bile right after a boomer burst."""
+    native_burst(stage, report, source, cells, slot)
+    player = source["player"]
+    expected = {
+        name: 100 * effect["duration"]
+        for name, effect in (
+            ("blinded", bn_effect(player, "boomered")),
+            ("glowing", bn_effect(player, "glowing")),
+        )
+        if effect
+    }
+    worn = [it["typeid"] for it in player["worn"]]
+    monsters = source["active_monsters"]
+    check(
+        report["tactics"]["conditions"] == expected
+        and all(report["inventory"].get(kind) == 1 for kind in worn)
+        # CRT has no goo on monsters and drops the time that a wild one owes.
+        # It must say so.
+        and omits(report, "Unsupported monster effects were omitted.")
+        == any("glowing" in m["effects"] for m in monsters)
+        and omits(report, "Negative moves of non-friendly monsters were omitted.")
+        == any(m["moves"] < 0 for m in monsters)
+        == (not stage.endswith("_alive")),
+        f"{stage} conditions {report['tactics']['conditions']}, BN {expected}",
+    )
+
+
+def continue_bile(play, initial, folder, say):
+    """Kill each boomer after deleting BN, then let the effects of BN run out."""
+
+    def actors(report):
+        return sorted((m["position"], m["id"], m["hp"]) for m in report["monsters"])
+
+    for stage in BILE:
+        native = initial[stage]
+        result = play("burst", ["--load", stage + "_alive"], "d")
+        left = {
+            name: moves - result["elapsed_moves"]
+            for name, moves in native["tactics"]["conditions"].items()
+        }
+        check(
+            result["kills"] == 1
+            and actors(result) == actors(native)
+            and result["tactics"]["conditions"] == left
+            and result["injuries"]["parts"] == native["injuries"]["parts"]
+            and not result["tactics"]["corpses"]
+            and not crt_ground(result),
+            f"{stage} left {actors(result)} and {result['tactics']['conditions']}",
+        )
+        # Both games fill the first ring and scatter the rest over the second.
+        ox, oy, _ = native["bn_import"]["world"]["origin"]
+        x, y = ox + native["player"][0] + 1, oy + native["player"][1]
+        clouds = [
+            {
+                (px - x, py - y, kind): density
+                for (px, py, kind), (density, _) in saved_fields(folder / at, r).items()
+            }
+            for at, r in (("burst", result), (stage, native))
+        ]
+        inner, outer = (
+            [
+                {p: n for p, n in cloud.items() if (max(map(abs, p[:2])) <= 1) == near}
+                for cloud in clouds
+            ]
+            for near in (True, False)
+        )
+        peak = 2 if stage.startswith("huge") else 1
+        check(
+            inner[0] == inner[1]
+            and len(inner[0]) == 9
+            and set(inner[0].values()) == {peak}
+            and all(0 < sum(ring.values()) <= 6 * peak for ring in outer)
+            and all(
+                kind == "fd_bile" and max(abs(px), abs(py)) == 2 and n <= peak
+                for ring in outer
+                for (px, py, kind), n in ring.items()
+            ),
+            f"{stage} bile {clouds[0]}, BN {clouds[1]}",
+        )
+        check(play("again", ["--load", "burst"], "") == result, f"{stage} reload")
+    # The zombies are still stunned when the eyes are clean again.
+    for stage in ("boomer", "huge"):
+        conditions = initial[stage]["tactics"]["conditions"]
+        turns = conditions["blinded"] // 100
+        last = play("blind", ["--load", stage], "." * (turns - 1))
+        clear = play("clear", ["--load", "blind"], ".")
+        goo = {k: n - 100 * turns for k, n in conditions.items() if k == "glowing"}
+        check(
+            last["tactics"]["conditions"].get("blinded") == 100
+            and clear["elapsed_moves"] == 100 * turns
+            and clear["tactics"]["conditions"] == goo,
+            f"{stage} effects end at the wrong time",
+        )
+    say("Verified four bile bursts on both sides of the killing blow")
+
+
+# These kinds keep the minute tick and the random stream of older campaigns.
+CLASSIC_FIELDS = {
+    "fd_fire",
+    "fd_smoke",
+    "fd_toxic_gas",
+    "fd_nuke_gas",
+    "fd_web",
+    "fd_fungal_haze",
+    "fd_acid",
+    "fd_electricity",
+    "fd_fog",
+    "fd_cold_air2",
+    "fd_water",
+    "fd_fungicidal_gas",
+    "fd_bile",
+    "fd_milk",
+}
+
+
+def native_field_kinds(stage, report, source, cells, slot):
+    """Compare the tile, intensity and age of every field in the imported area."""
+    expected = bn_fields(cells, source["player"]["abs_pos"][2])
+    actual = saved_fields(slot, report)
+    wrong = sorted(expected.items() ^ actual.items())
+    kinds = {kind for _, _, kind in expected}
+    check(
+        expected
+        and not wrong
+        and (stage != "every" or len(kinds) == len(expected) == 85)
+        and not report["weather"]["precipitation"]
+        and not report["monsters"],
+        f"{stage} changed a BN field during import: {wrong[:8]}",
+    )
+
+
+def continue_field_kinds(play, initial, folder, say):
+    """Let the fields of BN age in CRT and meet each later BN save on its turn."""
+
+    def later(slot, start, keys, moves):
+        report = play(slot, ["--load", start], keys)
+        check(report["elapsed_moves"] == moves, f"{start} waited for the wrong time")
+        return saved_fields(folder / slot, report)
+
+    def native(stage):
+        return saved_fields(folder / stage, initial[stage])
+
+    def levels(fields):
+        return {at: n for at, (n, _) in fields.items() if at[2] not in CLASSIC_FIELDS}
+
+    # In a closed cell only the half-life and the outdoor age count.
+    for level in (1, 2, 3):
+        stage = f"cells_{level}"
+        for start, keys, moves, end in (
+            (f"{stage}_start", "~1", 6_000, "minute"),
+            (f"{stage}_minute_crt", "~1" * 9, 60_000, "ten"),
+        ):
+            actual = levels(later(f"{stage}_{end}_crt", start, keys, moves))
+            expected = levels(native(f"{stage}_{end}"))
+            wrong = sorted(actual.items() ^ expected.items())
+            check(expected and not wrong, f"{stage} after {end}: {wrong[:8]}")
+    # A gas in an open pen moves by chance. BN and CRT may lose a level of it
+    # on different turns, but none of it may leave the pen or grow.
+    pens = {kind: (x, y) for x, y, kind in native("plume_start")}
+    for start, keys, moves, end in (
+        ("plume_start", "~1", 6_000, "minute"),
+        ("plume_minute_crt", "~1" * 9, 60_000, "ten"),
+    ):
+        actual, expected = (
+            levels(fields)
+            for fields in (
+                later(f"plume_{end}_crt", start, keys, moves),
+                native(f"plume_{end}"),
+            )
+        )
+        for kind, (x, y) in pens.items():
+            if kind in CLASSIC_FIELDS:
+                continue
+            mine, theirs = (
+                sum(n for (*_, name), n in cloud.items() if name == kind)
+                for cloud in (actual, expected)
+            )
+            check(
+                abs(mine - theirs) <= 1
+                and all(
+                    max(abs(px - x), abs(py - y)) <= 1
+                    for px, py, name in actual
+                    if name == kind
+                ),
+                f"{kind} plume after {end} at ({x}, {y}): {mine}, BN {theirs}",
+            )
+    # A vent waits for one turn and then fills 25 tiles. The bolts of a shock
+    # vent are random, and CRT moves a swarm of bees instead of copying it. The
+    # new gas can be a second older in BN, which visits the tiles in its order.
+    check(
+        later("vents", "sources_start", ".", 100).keys()
+        == native("sources_start").keys(),
+        "a vent opened on its first turn",
+    )
+    actual, expected = (
+        {
+            at: n
+            for at, (n, _) in cloud.items()
+            if at[2] not in ("fd_electricity", "fd_bees")
+        }
+        for cloud in (later("vents", "vents", ".", 200), native("sources_burst"))
+    )
+    wrong = sorted(actual.items() ^ expected.items())
+    check(len(expected) == 79 and not wrong, f"the vents differ: {wrong[:8]}")
+    say("Verified the age and spread of imported fields for ten minutes")
+
+
+def conjured(slot):
+    """The turns that are left for each conjured item when BN is imported."""
+    world = json.loads(slot.read_bytes())["game"]["state"]["world"]
+    return {
+        row["object"]["kind"]: row["object"]["native"]["conjured"]
+        for row in world["inventory"]["carried"]
+        if "conjured" in row["object"].get("native", {})
+    }
+
+
+def native_spell_rules(stage, report, source, cells, slot):
+    """Compare what a spell did to its targets, the ground and the hands."""
+    native_burst(stage, report, source, cells, slot)
+    ox, oy, z = report["bn_import"]["world"]["origin"]
+    player = source["player"]
+    pets = [m["pos_abs"] for m in source["active_monsters"] if m["friendly"] < 0]
+    friends = [
+        [ox + m["position"][0], oy + m["position"][1], z]
+        for m in report["monsters"]
+        if m["attitude"] == "friend"
+    ]
+    weapon = [player["weapon"]] if "typeid" in player.get("weapon", {}) else []
+    items = [*weapon, *player["worn"], *player["inv"]]
+    lasting = {
+        it["typeid"]: int(it["item_vars"]["ethereal"])
+        for it in items
+        if "ethereal" in it.get("item_vars", {})
+    }
+    effects = {name for m in source["active_monsters"] for name in m["effects"]}
+    check(
+        friends == pets
+        and report["inventory"] == {it["typeid"]: 1 for it in items}
+        and report["equipment"]["weapon"] == (weapon[0]["typeid"] if weapon else None)
+        and conjured(slot) == lasting,
+        f"{stage} changed a pet or a conjured item during import",
+    )
+    # CRT does not keep these effects on a monster of a BN save. It must say so.
+    check(
+        omits(report, "Unsupported monster effects were omitted.")
+        == bool(effects & {"entangled", "root_impale", "corroding", "zapped"})
+        and effects
+        <= {"entangled", "root_impale", "corroding", "zapped", "stunned", "pet"},
+        f"{stage} lost {effects} in silence",
+    )
+
+
+def continue_spell_rules(play, initial, say):
+    """Hold the conjured weapons of BN until their last turn."""
+
+    def hands(report):
+        return report["inventory"], report["equipment"]["weapon"]
+
+    for start, keys, end in (
+        ("conjure_last", ".", "conjure_gone"),
+        ("conjure_gone", "~1" * 58, "conjure_gone"),
+        ("conjure_wait", "~1", "conjure_after"),
+    ):
+        after = play("conjure_wait", ["--load", start], keys)
+        check(
+            hands(after) == hands(initial[end]),
+            f"{start} left {hands(after)}, BN {hands(initial[end])}",
+        )
+    check(after["elapsed_moves"] == 354_000, "the conjured whip was not waited out")
+    say("Verified the last turn of two conjured weapons")
+
+
 def native_death_fields(stage, report, source, cells, slot):
     """Compare every intensity and age, including tiles outside player sight."""
     actual = saved_fields(slot, report)
@@ -3947,19 +4291,10 @@ def native_death_fields(stage, report, source, cells, slot):
             f"{stage} expected an injured creature on clear ground",
         )
         return
-    expected = {}
-    for cell in cells:
-        sx, sy, z = cell["coordinates"]
-        if z != source["player"]["abs_pos"][2]:
-            continue
-        rows = cell.get("fields", [])
-        for offset in range(0, len(rows), 3):
-            x, y, entries = rows[offset : offset + 3]
-            # Each capture has a single material on an initially clear map.
-            kind, density, age = entries
-            expected[sx * 12 + x, sy * 12 + y, kind] = (density, age)
+    expected = bn_fields(cells, source["player"]["abs_pos"][2])
     check(
-        expected
+        # Each capture has a single material on an initially clear map.
+        len({kind for _, _, kind in expected}) == 1
         and expected == actual
         and not report["monsters"]
         and not source["active_monsters"]
@@ -6332,14 +6667,17 @@ def compare(case, args, folder, say):
             # The full-health mission cat evades the first roll and is caught on retry.
             # Seed 2 recovers the same damaged chassis as BN's EMP capture.
             # Seed 42 loses both coin flips that seed 317 wins.
-            seed = {"cat_carrier": "21", "robot_pulses": "2"}.get(case, "317")
+            # Seed 317 starts in a storm, and rain washes open fields away.
+            seeds = {"cat_carrier": "21", "robot_pulses": "2", "field_kinds": "42"}
+            seed = seeds.get(case, "317")
             seed = {"fuel_alive": "42", "fizzle_alive": "42"}.get(stage, seed)
             start = ["--import-bn-world", avatar, "--seed", seed]
             keys = ""
             if case == "claims":
                 keys = '"c' if stage == "complete" else '"!'
-            if case == "spells":
+            if case in MAGIC:
                 start.append("--magical-nights")
+            if case == "spells":
                 if player["activity"]["type"] == "ACT_TRAIN" or player["backlog"]:
                     keys = '"z'
             if case in ("pet_training", "pet_horse"):
@@ -6405,6 +6743,12 @@ def compare(case, args, folder, say):
                 native_pulses(stage, report, source_save, cells)
             elif case in BURSTS or case == "burning":
                 native_burst(stage, report, source_save, cells, folder / stage)
+            elif case == "bile_release":
+                native_bile(stage, report, source_save, cells, folder / stage)
+            elif case == "field_kinds":
+                native_field_kinds(stage, report, source_save, cells, folder / stage)
+            elif case == "spell_rules":
+                native_spell_rules(stage, report, source_save, cells, folder / stage)
             elif case == "death_fields":
                 native_death_fields(stage, report, source_save, cells, folder / stage)
             elif case == "death_spawns":
@@ -6543,6 +6887,12 @@ def compare(case, args, folder, say):
     if case == "burning":
         continue_bursts(["ember"], play, initial, folder, say)
         continue_burning(play, initial, folder, say)
+    if case == "bile_release":
+        continue_bile(play, initial, folder, say)
+    if case == "field_kinds":
+        continue_field_kinds(play, initial, folder, say)
+    if case == "spell_rules":
+        continue_spell_rules(play, initial, say)
     if case == "death_fields":
         continue_death_fields(play, initial, folder, say)
     if case == "death_spawns":
