@@ -11,6 +11,9 @@ mod map;
 mod mapgen;
 pub mod overmap;
 mod random;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod save_formats;
 mod world;
 
 pub use attitude::{FactionRelation, MonsterAttitude};
