@@ -1,5 +1,5 @@
 //! A merchant's abstract stock cannot represent wear, a specific load, a
-//! half-empty tool or item variables. Such objects stay with the resident as
+//! half-empty tool or a label. Such objects stay with the resident as
 //! physical gear.
 use super::{Inventory, StartingItem};
 use crate::world::bn_save::{actors::effects, effects::Shared};
@@ -215,13 +215,13 @@ impl ResidentState {
                 "curammo",
                 "rot",
                 "item_tags",
-                "item_vars",
                 "poison",
                 "active",
                 "item_counter",
             ]
             .iter()
             .all(|k| item.get(k).is_none())
+                && !inventory.keeps_state(item)?
             {
                 inventory.remaining = inventory
                     .remaining

@@ -1,9 +1,8 @@
 //! Items that were running when BN saved, and the clocks they carry.
-use super::{Inventory, Row};
+use super::{Inventory, Row, Vars};
 use crate::{character::StartingItem, GasMask};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
-use serde_json::Value;
 
 impl Inventory<'_> {
     pub(super) fn read_timers(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
@@ -44,6 +43,9 @@ impl Inventory<'_> {
         if !self.native_world || row.def.self_charge.is_none() {
             return Ok(None);
         }
+        if !row.raw["item_vars"].is_null() {
+            Vars::well_formed(row.raw, "invalid BN battery variables")?;
+        }
         let last = row
             .vars
             .number::<u32>("last_relic_process", "invalid BN battery clock")?
@@ -61,10 +63,7 @@ impl Inventory<'_> {
 
 impl Row<'_> {
     fn gas_mask(&self, filter: u16, powered: bool) -> Result<Option<GasMask>> {
-        ensure!(
-            self.raw.get("item_vars").map_or(true, Value::is_object),
-            "invalid BN mask variables"
-        );
+        Vars::well_formed(self.raw, "invalid BN mask variables")?;
         let read = |name| self.vars.number::<u16>(name, "invalid BN mask variable");
         let absorbed = read("gas_absorbed")?.unwrap_or(0);
         let expected = if self.active { filter } else { 0 };

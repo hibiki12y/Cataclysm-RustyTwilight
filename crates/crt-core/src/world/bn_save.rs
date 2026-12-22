@@ -388,6 +388,7 @@ impl BnSave {
             data,
             warnings: &mut warnings,
             remaining: 4096,
+            state_bytes: items::MAX_STATE_BYTES,
         };
         let mut items = vec![];
         let mut cages = Vec::new();

@@ -16,6 +16,7 @@ mod timers;
 mod vars;
 mod vessels;
 mod wear;
+pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
 use super::StartingItem;
@@ -26,14 +27,17 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use vars::Vars;
 
-/// Shared by all items that one importer reads, so that the limit on their
-/// number and the list of warnings cover the whole save.
+/// Shared by all items that one importer reads, so that the limits on their
+/// number and state and the list of warnings cover the whole save.
 pub(super) struct Inventory<'a> {
     pub(super) turn: u32,
     pub(super) native_world: bool,
     pub(super) data: &'a Catalog,
     pub(super) warnings: &'a mut BTreeSet<String>,
     pub(super) remaining: usize,
+    /// Room left for records of item variables. Unlike too many items, more
+    /// text than this does not stop the import.
+    pub(super) state_bytes: usize,
 }
 
 /// One saved item together with the definitions every step asks for.
@@ -80,10 +84,6 @@ fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
 impl<'r> Row<'r> {
     fn read(raw: &'r Value, data: &'r Catalog, native_world: bool, depth: u8) -> Result<Self> {
         let vars = Vars::read(raw);
-        ensure!(
-            vars.get("contained_json").is_none() && vars.get("contained_name").is_none(),
-            "occupied BN carriers require a top-level player slot and world import"
-        );
         let id = raw["typeid"].as_str().context("missing BN item typeid")?;
         let def = data
             .item_definition(id)
@@ -140,6 +140,10 @@ impl Inventory<'_> {
         self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
         ensure!(depth < 24, "BN item nesting too deep");
         let row = Row::read(raw, self.data, self.native_world, depth)?;
+        ensure!(
+            row.vars.get("contained_json").is_none() && row.vars.get("contained_name").is_none(),
+            "occupied BN carriers require a top-level player slot and world import"
+        );
         let mut gear = StartingItem {
             id: row.id.to_owned(),
             count: 1,

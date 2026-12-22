@@ -246,6 +246,116 @@ fn native_items_keep_state_in_vehicles_and_on_residents() {
     }
 }
 
+/// BN writes `magazine_converted` on nearly every gun and tool, dirt on most
+/// guns, and the variables of its type on every memory card. The neighbor
+/// must still sell such goods, and none of them may carry a record. Only the
+/// engraved pistol leaves the stock.
+#[test]
+fn native_items_keep_ordinary_goods_in_a_merchants_stock() {
+    let goods = json!([
+        {"typeid":"glock_19","item_vars":{"magazine_converted":"1","dirt":"900"}},
+        {"typeid":"grenade_emp","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"flashlight","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"geiger_off","item_vars":{"magazine_converted":"1"}},
+        {"typeid":"usb_drive","item_vars":{"digital_storage_ports":"USB"}},
+        {"typeid":"glock_19","item_vars":{"magazine_converted":"1","item_label":"Ruth"}}
+    ]);
+    let files = Files::new();
+    outfit(&files, |n| n["inv"] = goods.clone());
+    edit_native(&files, "test.sav", |s| s["player"]["inv"] = goods);
+    let save = files.load().unwrap();
+    drop(files);
+    let w = start(&save);
+    let n = w.npc(1).unwrap();
+    assert_eq!(
+        json!(n.stock),
+        json!({"flashlight":1,"geiger_off":1,"glock_19":1,"grenade_emp":1,"usb_drive":1})
+    );
+    let carried = &n.gear.as_ref().unwrap().carried;
+    assert_eq!(carried.len(), 1);
+    assert_eq!(vars(&w, carried[0]), json!({"item_label":"Ruth"}));
+    let records = json!(save).to_string().matches("\"native\"").count();
+    assert_eq!(records, 2, "one engraved pistol each");
+}
+
+/// A stock is a count and cannot keep a label. The neighbor refuses the
+/// labeled hammer, and it stays with its owner. The plain one is sold.
+#[test]
+fn native_items_with_a_label_are_not_sold() {
+    use crt_core::community::NpcAction;
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([
+            {"typeid":"hammer","item_vars":{"item_label":"Ada"}},
+            {"typeid":"hammer"}
+        ]);
+    });
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = start(&save);
+    let (labeled, plain): (Vec<_>, Vec<_>) = all(&w, "hammer")
+        .into_iter()
+        .partition(|&id| w.item_state(id).is_some());
+    let before = state(&w);
+    assert_eq!(w.npc_sell_price(1, labeled[0]), None);
+    assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
+    assert_eq!(state(&w), before);
+    let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);
+    w.interact_npc(1, NpcAction::Sell(plain[0])).unwrap();
+    assert_eq!(w.npc(1).unwrap().stock["hammer"], stock + 1);
+    assert_eq!(vars(&w, labeled[0]), json!({"item_label":"Ada"}));
+}
+
+/// Cameras can hold much more text than a checkpoint. Import nine with
+/// almost 1 MiB each, six in the pack and three on the ground. Every camera
+/// must arrive, a part of them without photos, and the import and a snapshot
+/// together must leave half of the 32 MiB of a checkpoint to the world.
+#[test]
+fn native_items_limit_the_text_of_a_whole_save() {
+    let photos = "\"".repeat(1_000_000);
+    let camera = json!({"typeid":"camera_pro","item_vars":{"CAMERA_MONSTER_PHOTOS":photos}});
+    let save = source(json!(vec![&camera; 6]), json!(vec![&camera; 3]));
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("beyond the limit for one save")));
+    let w = layered(&save);
+    let cameras = all(&w, "camera_pro");
+    assert_eq!(cameras.len(), 9);
+    let kept = cameras.iter().filter(|&&id| w.item_state(id).is_some());
+    assert_eq!(kept.count(), 4, "two of 2 MB from each importer");
+    let size = json!(save).to_string().len() + state(&w).to_string().len();
+    assert!(size < 16 << 20, "{size}");
+}
+
+/// Required state must not turn into a default when its variables are
+/// damaged. Refuse a self-charging cell, a gas mask and a worn shield whose
+/// `item_vars` is a list.
+#[test]
+fn native_items_refuse_damaged_variables_of_required_state() {
+    for (slot, item, error) in [
+        (
+            "inv",
+            "huge_atomic_battery_cell",
+            "invalid BN battery variables",
+        ),
+        ("inv", "mask_gas", "invalid BN mask variables"),
+        ("worn", "shield_riot", "invalid BN shield variables"),
+    ] {
+        let load = |vars: Value| {
+            let files = Files::new();
+            edit_native(&files, "test.sav", |s| {
+                s["player"][slot] = json!([{"typeid":item,"item_vars":vars}]);
+            });
+            files.load()
+        };
+        assert!(load(json!({})).is_ok(), "{item}");
+        let refused = format!("{:#}", load(json!([])).unwrap_err());
+        assert!(refused.contains(error), "{refused}");
+    }
+}
+
 /// A new item gets the same kind of record as an imported one. Write to one
 /// of two identical items, clear it again, and refuse what a checkpoint
 /// could not hold.

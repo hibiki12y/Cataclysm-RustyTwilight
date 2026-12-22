@@ -87,7 +87,8 @@ pub struct StartingItem {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeItemState {
-    /// `item_vars` that no other rule reads, exactly as BN wrote them.
+    /// `item_vars` that no other rule reads, exactly as BN wrote them. A
+    /// value that every new item of the type has is in its definition.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
     /// The magazine in an imported gun has no row of its own, so the gun
@@ -101,7 +102,9 @@ pub struct NativeItemState {
 }
 
 impl NativeItemState {
-    /// Photo collections and recipes are the longest variables in BN.
+    /// Photo collections and recipes are the longest variables in BN. The
+    /// importer also limits the sum over all items. A rule that writes long
+    /// text during play must do the same, or the game cannot be saved.
     pub const MAX_BYTES: usize = 1 << 20;
 
     /// The state, or None when it holds nothing.

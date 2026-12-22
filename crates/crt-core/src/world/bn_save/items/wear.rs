@@ -1,5 +1,5 @@
 //! Damage, and what tailoring or the wearer changed on one garment.
-use super::{Inventory, Row};
+use super::{Inventory, Row, Vars};
 use crate::{
     character::{RobotItemState, StartingItem},
     crafting::{Alterations, GarmentSize},
@@ -141,7 +141,8 @@ pub(in crate::world::bn_save) fn read_shield_side(
     {
         return Ok(());
     }
-    if let Some(side) = super::Vars::read(raw).get("lateral") {
+    Vars::well_formed(raw, "invalid BN shield variables")?;
+    if let Some(side) = Vars::read(raw).get("lateral") {
         gear.shield_side = match side.as_str() {
             Some("1") => Some(Side::Left),
             Some("2") => Some(Side::Right),

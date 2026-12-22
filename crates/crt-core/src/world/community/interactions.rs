@@ -223,8 +223,10 @@ impl World<'_> {
         u32::try_from(raw.div_ceil(100)).ok()
     }
 
+    /// None if the merchant does not take this item. A stock is a mere count,
+    /// so an item with a label or other state of its own cannot join it.
     pub fn npc_sell_price(&self, id: u32, item: u64) -> Option<u32> {
-        if self.occupied_carrier(item) {
+        if self.occupied_carrier(item) || self.item_state(item).is_some() {
             return None;
         }
         let name = self.trader_item(item)?;
