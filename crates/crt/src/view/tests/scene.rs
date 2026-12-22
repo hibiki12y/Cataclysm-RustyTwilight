@@ -158,6 +158,13 @@ fn a_scene_names_only_squares_in_sight() {
 /// A saved BN world on an open road. It has the survivor's trap, a
 /// vehicle, residents and all other current rules of a campaign.
 fn floor() -> Session<'static> {
+    floor_beside(None)
+}
+
+/// The same world. With `edge`, the road goes on to the west beyond the loaded
+/// map, 50 squares from the survivor, and the last 12 columns before the way
+/// out hold these traps.
+fn floor_beside(edge: Option<Value>) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
         "crt-scene-{}-{:?}",
@@ -176,6 +183,19 @@ fn floor() -> Session<'static> {
         "furniture":[[5,8,"f_table"],[6,8,"f_table"]],
         "traps":[[3,5,"tr_nailboard"]]}]);
     std::fs::write(map.join("0.0.0.map"), cells.to_string()).unwrap();
+    if let Some(traps) = edge {
+        let map = dir.join("maps/-1.0.0");
+        std::fs::create_dir(&map).unwrap();
+        for x in -3..0 {
+            let mut cells = [2 * x, 2 * x + 1].map(
+                |x| json!({"version":30,"coordinates":[x,0,0],"terrain":[["t_pavement",144]]}),
+            );
+            if x == -2 {
+                cells[0]["traps"] = traps.clone();
+            }
+            std::fs::write(map.join(format!("{x}.0.0.map")), json!(cells).to_string()).unwrap();
+        }
+    }
     let save = BnSave::load_world(&path, data).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     let mut mission = Start {
@@ -837,4 +857,65 @@ fn a_danger_stays_visible_under_a_mark() {
     smoke(&mut game);
     assert!(!game.mission.world.can_see(grenade));
     check(&game, Shape::Fill, &[(grenade, '▒'), (fire, '▲')]);
+}
+
+/// The text map draws a vehicle, a corpse and a way off the map above a trap.
+/// The trap has no sign there, so it must not take the mark of a list away:
+/// the player would see neither of the two. Put a trap under each of them and
+/// one on a free square, and compare the letters with and without the marks.
+#[test]
+fn a_covered_trap_leaves_the_mark_on_its_square() {
+    let row = |x, y| json!([x, y, "tr_nailboard"]);
+    let traps = json!([row(3, 5), row(2, 4), row(0, 5), row(6, 5)]);
+    let mut game = floor_beside(Some(traps));
+    // Go around the traps to the western edge.
+    let steps = format!("sss{}www", "a".repeat(48));
+    game.replay(&steps).unwrap();
+    let Point { x, y } = game.mission.world.player();
+    assert_eq!(x, 2);
+    let (car, body, exit, free) = (
+        Point { x: x + 1, y },
+        Point { x, y: y - 1 },
+        Point { x: x - 2, y },
+        Point { x: x + 4, y },
+    );
+    let world = &mut game.mission.world;
+    world.spawn_monster(body, "mon_zombie").unwrap();
+    for _ in 0..60 {
+        if game.mission.world.corpses().count() == 0 {
+            game.key('w').unwrap();
+        }
+    }
+    let world = &mut game.mission.world;
+    assert_eq!(world.corpses().next().unwrap().position, body);
+    world
+        .spawn_vehicle("bicycle", car, Direction::South, 0)
+        .unwrap();
+    assert!(world.vehicle_at(car).is_some());
+    assert_eq!(game.mission.region_exit(Direction::West), Some(exit));
+    let check = |game: &Session, signs: &[(Point, char)]| {
+        for &(at, sign) in signs {
+            assert!(game.mission.world.dangerous_trap(at), "{at:?}");
+            for cols in [56, 80] {
+                assert_eq!(
+                    letter(game, cols, at),
+                    sign,
+                    "{at:?}\n{}",
+                    sized_frame(game, Language::Ko, cols, 24)
+                );
+            }
+        }
+    };
+    check(&game, &[(car, 'V'), (body, '%'), (exit, '←'), (free, '_')]);
+    // The list puts its dot on the square in the east.
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'm').unwrap();
+    game.move_cursor(Point { x: x + 2, y: y + 2 }).unwrap();
+    check(&game, &[(car, '•'), (body, '%'), (exit, '←'), (free, '_')]);
+    game.open_panel("test-list").unwrap();
+    game.pick("test-list", 0, 'a').unwrap();
+    game.move_cursor(Point { x: x - 2, y: y - 1 }).unwrap();
+    game.key('.').unwrap();
+    game.move_cursor(Point { x: x + 5, y }).unwrap();
+    check(&game, &[(car, '▒'), (body, '▒'), (exit, '▒'), (free, '_')]);
 }

@@ -1446,6 +1446,13 @@ impl View {
                         .iter()
                         .any(|it| it.position == pos);
                 let field = self.field_marker(&game.world, pos, in_sight);
+                let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
+                let body = pos != player && in_sight && bodies.contains(&pos);
+                let exit = exits
+                    .iter()
+                    .find(|exit| exit.position == pos && pos != player);
+                // Each of these is drawn above a trap and hides its sign.
+                let covered = vehicle || body || exit.is_some();
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
                     .and_then(|s| s.marker(pos, monster.is_some()))
@@ -1456,7 +1463,7 @@ impl View {
                             || self.visible_npc(game, pos, in_sight).is_some();
                         let danger = charge
                             || field.is_some() && game.world.harmful_field(pos)
-                            || (in_sight && game.world.dangerous_trap(pos));
+                            || (in_sight && !covered && game.world.dangerous_trap(pos));
                         let letter = sign.letter(occupied || danger)?;
                         Some((sign.tone.ink(), letter))
                     });
@@ -1480,14 +1487,11 @@ impl View {
                         if hostile { DANGER } else { MINT },
                         if hostile { 'X' } else { 'N' },
                     ));
-                } else if pos != player && in_sight && game.world.vehicle_at(pos).is_some() {
+                } else if vehicle {
                     row.push_str(&self.paint(WATER, 'V'));
-                } else if pos != player && in_sight && bodies.contains(&pos) {
+                } else if body {
                     row.push_str(&self.paint(PINK, '%'));
-                } else if let Some(exit) = exits
-                    .iter()
-                    .find(|exit| exit.position == pos && pos != player)
-                {
+                } else if let Some(exit) = exit {
                     let selected = Some(exit.direction) == session.guide_exit;
                     row.push_str(&self.paint(
                         if selected { AMBER } else { MINT },
