@@ -7033,6 +7033,19 @@ def compare_all(cases, args, jobs):
         sys.exit(message)
 
 
+def check_captures():
+    """Every native capture needs a scenario here, or nobody imports its saves."""
+    captures = {
+        name
+        for path in (ROOT / "tests/rusty_twilight").glob("*.cpp")
+        for name in re.findall(r"\[crt_native_(\w+)\]", path.read_text("utf-8"))
+    }
+    check(
+        captures == set(STAGES),
+        f"captures and scenarios differ: {sorted(captures ^ set(STAGES))}",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bn-tests", type=Path, required=True)
@@ -7040,6 +7053,7 @@ def main():
     parser.add_argument("--case", action="append", choices=STAGES)
     parser.add_argument("-j", "--jobs", type=positive, default=default_jobs())
     args = parser.parse_args()
+    check_captures()
     args.bn_tests = args.bn_tests.resolve(strict=True)
     args.crt = args.crt.resolve(strict=True)
     cases = args.case or list(STAGES)
