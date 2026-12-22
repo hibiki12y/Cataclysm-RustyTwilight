@@ -1,7 +1,8 @@
 //! All menu labels, quantities and timing come from the same state the
 //! keyboard, replay and graphical action buttons will use.
 use super::{
-    arrow, fit_name, step_key, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+    arrow, fit_name, step_key, told, Language, Session, Told, Tone, View, AMBER, DANGER, DIM, MINT,
+    RUST, WATER,
 };
 use crate::controls::CompanionChoice;
 use crt_core::{
@@ -212,17 +213,17 @@ impl Session<'_> {
 }
 
 impl View {
-    pub(in crate::view) fn animal_work_feedback(&self, r: AnimalWorkReport) -> String {
+    pub(in crate::view) fn animal_work_feedback(&self, r: AnimalWorkReport) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         if r.interrupted {
-            return self.paint(
-                DANGER,
+            return told(
+                Tone::Danger,
                 tr(" 동물 작업이 중단됐습니다.", " Animal work interrupted."),
             );
         }
         if !r.finished && r.remaining_moves == 0 && r.product == AnimalProduct::Milk {
-            return self.paint(
-                AMBER,
+            return told(
+                Tone::Warn,
                 tr(
                     " _ 짠 젖을 어떻게 할지 선택하세요.",
                     " _ Choose what to do with the milk.",
@@ -230,8 +231,8 @@ impl View {
             );
         }
         if !r.finished {
-            return self.paint(
-                AMBER,
+            return told(
+                Tone::Warn,
                 format!(
                     " _ {}  {} {}",
                     tr("동물 작업 계속", "Resume work"),
@@ -240,8 +241,8 @@ impl View {
                 ),
             );
         }
-        self.paint(
-            MINT,
+        told(
+            Tone::Good,
             match r.product {
                 AnimalProduct::Milk if r.milk_use == Some(MilkUse::Drink) => {
                     tr(" 갓 짠 젖을 마셨습니다.", " Drank one fresh serving.").to_owned()

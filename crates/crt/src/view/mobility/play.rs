@@ -1,6 +1,6 @@
 //! Show both work and calendar time. A slow player may spend more than
 //! one second per turn of the original activity.
-use super::{fit_name, Language, Session, View, AMBER, DIM, MINT, RUST, WATER};
+use super::{fit_name, told, Language, Session, Told, Tone, View, AMBER, DIM, MINT, RUST, WATER};
 use crate::view::seconds;
 use crt_core::PetPlayReport;
 
@@ -25,12 +25,12 @@ impl Language {
 }
 
 impl View {
-    pub(in crate::view) fn play_feedback(&self, report: PetPlayReport) -> String {
+    pub(in crate::view) fn play_feedback(&self, report: PetPlayReport) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         let elapsed = seconds(u64::from(report.elapsed_moves));
         if report.finished {
-            self.paint(
-                MINT,
+            told(
+                Tone::Good,
                 format!(
                     " {}   {elapsed}s   {} +{}",
                     tr("놀이 완료", "Play finished"),
@@ -39,8 +39,8 @@ impl View {
                 ),
             )
         } else {
-            self.paint(
-                AMBER,
+            told(
+                Tone::Warn,
                 format!(
                     " {}   {elapsed}s   {} {}",
                     tr("놀이 중단", "Play paused"),

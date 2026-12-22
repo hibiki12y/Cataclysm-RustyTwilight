@@ -414,7 +414,7 @@ impl Session<'_> {
             keys.push(step_key(dir));
         }
         self.record_item_work(id, &keys);
-        self.notice = Some(super::Notice::RobotDeployed(robot));
+        self.announce(super::Notice::RobotDeployed(robot));
         Ok(())
     }
 
@@ -648,7 +648,7 @@ impl Session<'_> {
                 self.mission.last = None;
                 self.mission.clear_work_reports();
                 self.record_item_work(it.id, "a");
-                self.notice = Some(notice);
+                self.announce(notice);
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));
