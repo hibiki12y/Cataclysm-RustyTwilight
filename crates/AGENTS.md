@@ -13,6 +13,15 @@
 
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
+- A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
+  file, add `#[path = "../NAME.rs"]` and `mod NAME;` to the suite whose first comment fits, in
+  alphabetical order. Do not add a `[[test]]` entry: each executable compiles and links by itself.
+  Run one file with `cargo test -p crt-core --test SUITE NAME::`, for example
+  `--test fighting reach::`. `--test suites` fails when a file is in no suite or in two.
+  The files of a suite share one process, so give temporary directories the name of the file.
+- Reading or writing a type with serde_json is generic code, which each test crate and the client
+  would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
+  large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
 - Check CLI defaults against `--help` when combining modes. For example, `--overmap` uses seed 0
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
@@ -495,8 +504,8 @@
 - Compare paid and unpaid replies from the same saved mission. A declined
   payment must preserve the existing balance and the actual reward.
   Check both the report and the resident's opinion on a second reload.
-- Use an explicit #[path] when an integration test root in tests/foo.rs
-  loads helpers from tests/foo/. Run the named integration test itself.
+- Use an explicit #[path] when a test file tests/foo.rs loads helpers from
+  tests/foo/. Run the tests of that file: `--test SUITE foo::`.
 - Check the active slot in both forms of the mission report. Native
   assignments expose the selected UID in `community.quest`. For an
   ordinary shelter job use `npcs` to verify its status, even with an
@@ -581,7 +590,7 @@
   Keep this separate from the rules for starting with a hazard. Test a
   new map, a BN import and a checkpoint from before cables were added.
 - In a Cargo integration test, give a child module in a subdirectory an
-  explicit #[path] relative to the test entry point. Check with rustc or
+  explicit #[path] relative to the file that names it. Check with rustc or
   cargo test because rustfmt alone can accept the wrong layout.
 
 - When an action adds a permanent monster, reopen the checkpoint made
