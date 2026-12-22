@@ -12,7 +12,9 @@ STEP = 4            # jobs in one slot
 LEAST, MOST = 12, 32  # most of the time of a build goes into one large crate, so more jobs than this stay idle
 WAIT = 180          # seconds to wait for a share before starting with the least
 # MemAvailable does not show what a command that has just started will use: count GROWTH GiB for each start in the last SETTLE seconds.
-GROWTH, SETTLE = 5, 60
+# Measured: a test build of one crate takes up to 7 GiB, cargo check of one crate 1 GiB. So a check may use a part of the reserve.
+GROWTH, SETTLE = 7, 60
+CHECK_GROWTH, CHECK_RESERVE = 2, 20
 BN_GIB = 3          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 
@@ -22,14 +24,23 @@ def available_gib():
     return int(text.split("MemAvailable:")[1].split()[0]) / 2**20
 
 
-def promised_gib(room, add=False):
-    """Memory that commands started in the last SETTLE seconds may still take. Call it with the gate locked."""
+def promised_gib(room, add=0):
+    """Memory that commands started in the last SETTLE seconds may still take. "add" records one more. Call it with the gate locked."""
     log = room / "started"
     now = time.time()
-    recent = [t for t in map(float, log.read_text().split()) if 0 <= now - t < SETTLE] if log.exists() else []
+    recent = []
+    for line in log.read_text().splitlines() if log.exists() else []:
+        at, gib = (line.split() + ["7"])[:2]
+        if 0 <= now - float(at) < SETTLE:
+            recent.append((float(at), int(gib)))
     if add:
-        log.write_text(" ".join(map(str, recent + [now])))
-    return len(recent) * GROWTH
+        log.write_text("".join(f"{at} {gib}\n" for at, gib in recent + [(now, add)]))
+    return sum(gib for _, gib in recent)
+
+
+def is_small_check():
+    words = sys.argv[1:]
+    return words[:2] == ["cargo", "check"] and "-p" in words and not {"--workspace", "--all-targets", "--tests"} & set(words)
 
 
 def own_target():
@@ -50,6 +61,8 @@ def take():
     room = pathlib.Path(cfg["root"]) / "jobs"
     room.mkdir(parents=True, exist_ok=True)
     start, told = time.time(), False
+    small = is_small_check()
+    reserve = min(CHECK_RESERVE, cfg["memory_reserve_gib"]) if small else cfg["memory_reserve_gib"]
     while True:
         with open(room / "gate", "w") as gate:  # one process chooses at a time
             fcntl.flock(gate, fcntl.LOCK_EX)
@@ -64,7 +77,7 @@ def take():
             # Leave half of the rest for the next lane.
             want = min(max(len(free) // 2, LEAST // STEP), MOST // STEP)
             waited = time.time() - start
-            spare = available_gib() - promised_gib(room) - cfg["memory_reserve_gib"]
+            spare = available_gib() - promised_gib(room) - reserve
             # A lack of jobs only slows a build down, but a lack of memory kills programs of the user: never start without memory.
             if spare > 0 and (len(free) >= want or waited > WAIT):
                 for fd in free[want:]:
@@ -74,7 +87,7 @@ def take():
                 jobs = max(min(len(free), want) * STEP, LEAST)
                 if any(name in word for word in sys.argv[1:] for name in BN_SCRIPTS):
                     jobs = max(min(jobs, int(spare // BN_GIB)), 1)
-                promised_gib(room, add=True)
+                promised_gib(room, add=CHECK_GROWTH if small else GROWTH)
                 break
             for fd in free:
                 os.close(fd)
