@@ -6,7 +6,7 @@ export const meta = {
     { title: 'Prepare', detail: 'check the base, create the integration branch and lanes, open the wave gate' },
     { title: 'Capture', detail: 'write and run BN captures before any rule is ported' },
     { title: 'Implement', detail: 'one package per lane: implement, review, fix' },
-    { title: 'Integrate', detail: 'merge accepted packages one at a time' },
+    { title: 'Integrate', detail: 'merge all accepted packages, then test them once' },
     { title: 'Verify', detail: 'tests, native saves, upgrades, client screens and a cross-package review' },
     { title: 'Document', detail: 'todo.md, README files and the release text' },
   ],
@@ -48,7 +48,9 @@ const DONE = { type: 'object', required: ['status', 'branch', 'commit', 'summary
   tests: { type: 'string', description: 'commands and results' }, unplanned_files: { type: 'array', items: { type: 'string' } },
   deviations: { type: 'array', items: { type: 'string' }, description: 'deliberate differences from BN' }, left_out: { type: 'array', items: { type: 'string' } } } }
 const REVIEW = { type: 'object', required: ['accept', 'problems'], properties: { accept: { type: 'boolean' }, problems: { type: 'array', items: { type: 'object', required: ['severity', 'where', 'problem', 'evidence'], properties: { severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, where: { type: 'string' }, problem: { type: 'string' }, evidence: { type: 'string' } } } } } }
-const MERGE = { type: 'object', required: ['merged', 'commit', 'conflicts', 'tests', 'reason'], properties: { merged: { type: 'boolean' }, commit: { type: 'string' }, conflicts: { type: 'array', items: { type: 'string' } }, tests: { type: 'string' }, reason: { type: 'string' } } }
+const MERGES = { type: 'object', required: ['merged', 'rejected', 'tests'], properties: { tests: { type: 'string', description: 'commands and results on the final commit' },
+  merged: { type: 'array', items: { type: 'object', required: ['id', 'commit', 'conflicts'], properties: { id: { type: 'string' }, commit: { type: 'string' }, conflicts: { type: 'array', items: { type: 'string' } } } } },
+  rejected: { type: 'array', items: { type: 'object', required: ['id', 'reason'], properties: { id: { type: 'string' }, reason: { type: 'string' } } } } } }
 const CHECK = { type: 'object', required: ['passed', 'not_run', 'failures'], properties: { passed: { type: 'boolean' }, not_run: { type: 'array', items: { type: 'string' } }, failures: { type: 'array', items: { type: 'object', required: ['what', 'evidence', 'package'], properties: { what: { type: 'string' }, evidence: { type: 'string' }, package: { type: 'string', description: 'likely package id or "unknown"' } } } } } }
 
 phase('Prepare')
@@ -74,22 +76,27 @@ const inLanes = async (jobs, work) => {
   return out
 }
 
-phase('Capture')
-let base = prep.base, captures = []
+// Only the packages that need new BN measurements wait for them. The others start at once.
+const base = prep.base
 const fresh = a.packages.filter(p => p.native_capture === 'new')
-if (fresh.length) {
+const capture = async () => {
+  if (!fresh.length) return { base, captures: [] }
   const written = await inLanes(fresh, async p => ({ id: p.id, ...(await agent(`${COMMON}
 Write the BN capture for package ${p.id} (${p.title}). Read ${TOOL} show ${p.id}, the BN sources it names, and an existing capture such as tests/rusty_twilight/detonation_test.cpp with native_saves.h.
 Add exactly one new file in ${INT}/tests/rusty_twilight/ named after the package. It sets up the situation, runs the real BN code, asserts what BN does and saves the world before and after so that CRT can import it. Measure outcomes that do not depend on the order of random draws, or pin the seed. Give the test a short /// comment. Do not build and do not commit: one agent builds all captures next.`, { label: `capture:${p.id}`, phase: 'Capture', schema: CAP })) }))
   const run = await agent(`${COMMON}
 In ${INT}, build and run the new BN captures (${a.root}/BUILD-NATIVE.md has the exact commands): ${JSON.stringify(written.filter(w => w.written))}.
 Build there, in its own build directory, as the justfile recipe "build tiles --tests" does (just itself is not installed; run the same cmake steps, never in ${a.repo}). Format the new files as the root AGENTS.md asks. Run each capture by its tag with a separate --user-dir below ${a.root}/captures/${nn}, several at once. Fix captures that do not compile or whose setup is wrong. When BN behaves differently from what a capture assumed, BN is right: correct the capture. Commit the passing captures as one test commit. Report the measured values precisely, because the Rust work is written against them.`, { label: `capture:run`, phase: 'Capture', schema: CAPRUN })
-  if (run) { base = run.base; captures = run.captures; run.problems.forEach(x => log(`capture: ${x}`)) }
-  else log('The capture run failed. Packages with a new capture continue without measured values and must say so.')
+  if (run) { run.problems.forEach(x => log(`capture: ${x}`)); return run }
+  log('The capture run failed. Packages with a new capture continue without measured values and must say so.')
+  return { base, captures: [] }
 }
+const measuring = capture().catch(e => { log(`capture: ${e.message}`); return { base, captures: [] } })
 
 phase('Implement')
-const built = await inLanes(a.packages, async (p, lane) => {
+const order = [...a.packages.filter(p => p.native_capture !== 'new'), ...fresh]
+const built = await inLanes(order, async (p, lane) => {
+  const { base, captures } = p.native_capture === 'new' ? await measuring : { base: prep.base, captures: [] }
   const dir = `${a.root}/lane-${lane}`, branch = `${BRANCH}-${p.id}`
   const measured = captures.find(c => c.package === p.id && c.passed)
   const task = `Checkout: ${dir}. Branch: ${branch}. Start commit: ${base}. Cargo environment: ${target(dir)}
@@ -122,6 +129,7 @@ Previous report: ${JSON.stringify(res)}`, { label: `fix:${p.id}`, phase: 'Implem
   }
   return { id: p.id, ...res, branch, accepted: Boolean(review && review.accept) && res.status === 'complete', open_problems: review ? review.problems : ['no completed review'] }
 })
+await measuring
 const accepted = built.filter(b => b.accepted)
 log(`${accepted.length}/${a.packages.length} packages accepted; not accepted: ${built.filter(b => !b.accepted).map(b => b.id).join(', ') || 'none'}`)
 if (!accepted.length) return { wave: a.wave, stopped: 'implement', base, built }
@@ -132,16 +140,17 @@ const merged = [], rejected = []
 await agent(`${COMMON}
 In ${INT} on ${BRANCH}: if ${a.branch} has commits that ${BRANCH} lacks (git log ${BRANCH}..${a.branch}), merge ${a.branch} into ${BRANCH} with git merge --no-ff, keep both sides of a conflict, and run cargo check --workspace --all-targets --all-features. Otherwise change nothing. Cargo environment: ${target(INT)}
 If the merge cannot be completed soundly, abort it and say why.`, { label: `sync:${nn}`, phase: 'Integrate' })
-for (const p of a.packages) {   // serial on purpose: every merge is tested against the ones before it
-  const b = accepted.find(x => x.id === p.id)
-  if (!b) continue
-  const m = await agent(`${COMMON}
-Merge the accepted branch ${b.branch} of package ${p.id} into ${BRANCH} in ${INT} (git merge --no-ff). Cargo environment: ${target(INT)}
-Already merged in this wave: ${merged.map(x => x.id).join(', ') || 'none'}. Conflicts should occur only where packages added registration lines: keep both sides. For a real conflict of behaviour, or a failing test that a small adjustment does not solve, abort or undo your merge so that ${BRANCH} is exactly as before, and return merged=false with the reason.
-After merging, run cargo clippy (also with the stable toolchain and --all-features when crates/crt changed) and the tests affected by this package and by the packages already merged. Package report: ${JSON.stringify({ summary: b.summary, tests: b.tests, unplanned_files: b.unplanned_files })}`, { label: `merge:${p.id}`, phase: 'Integrate', schema: MERGE })
-  if (m && m.merged) merged.push({ id: p.id, commit: m.commit, conflicts: m.conflicts })
-  else { rejected.push({ id: p.id, reason: m ? m.reason : 'the merging agent failed; check the state of the integration branch' }); if (!m) break }
-}
+// One agent merges everything: a quick check after each merge, the slow tests once for all of them.
+const ready = a.packages.map(p => accepted.find(x => x.id === p.id)).filter(Boolean)
+const m = await agent(`${COMMON}
+Merge the accepted branches below into ${BRANCH} in ${INT}, one after the other in this order, each with git merge --no-ff. Cargo environment: ${target(INT)}
+After each merge run only cargo check --workspace --all-targets --all-features, plus the new tests of that package when the merge had a conflict. Do not run the full test suite or clippy between merges: that takes hours for a whole wave.
+Conflicts should occur only where packages added registration lines: keep both sides. For a real conflict of behaviour that a small adjustment does not solve, abort or undo that merge, so that ${BRANCH} is exactly as before it, record the package under rejected with the reason and go on with the next one.
+After the last merge run once, at the same time and each in its own target directory: ${TESTS} for the whole workspace, ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua, clippy with 1.75, and clippy with the stable toolchain and --all-features. Assign each failure to its merge by reading the test and the diffs, or with git bisect over the merge commits. Fix it with a small commit. If that is not possible, git revert -m 1 the merge that causes it and move the package from merged to rejected. Repeat the failed checks until they pass.
+Report as conflicts the files where you resolved something by hand.
+Branches: ${JSON.stringify(ready.map(b => ({ id: b.id, branch: b.branch, summary: b.summary, tests: b.tests, unplanned_files: b.unplanned_files })))}`, { label: `merge:${nn}`, phase: 'Integrate', schema: MERGES })
+if (!m) return { wave: a.wave, stopped: 'integrate', reason: 'the merging agent failed; check the state of the integration branch', base, built }
+merged.push(...m.merged); rejected.push(...m.rejected)
 if (!merged.length) return { wave: a.wave, stopped: 'integrate', base, built, rejected }
 
 phase('Verify')
