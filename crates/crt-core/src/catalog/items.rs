@@ -1208,8 +1208,17 @@ impl Loaded {
         if let Some(container) = record.get("container").and_then(Value::as_str) {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
+        // BN reads text only. Earlier releases ignored the whole field, so a
+        // mod with another value in it must not stop their campaigns.
         if let Some(vars) = record.get("item_vars") {
-            def.item_vars = BTreeMap::deserialize(vars).context("invalid item_vars")?;
+            let text =
+                |(name, value): (&String, &Value)| Some((name.clone(), value.as_str()?.into()));
+            def.item_vars = vars
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(text)
+                .collect();
         }
         tags(record, "petfood", &mut def.petfood)?;
         if [record, &record["extend"], &record["delete"]]
