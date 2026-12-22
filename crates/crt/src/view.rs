@@ -7,6 +7,7 @@ mod combat;
 mod community;
 mod crafting;
 mod encounter;
+mod events;
 mod flames;
 pub(crate) mod graphical;
 mod hands;
@@ -691,6 +692,9 @@ impl View {
         {
             if game.phase.finished() {
                 return String::new();
+            }
+            if let Some(line) = self.timed_event_line(game, cols) {
+                return line;
             }
             if let Some(line) = self.storm_line(game, cols) {
                 return line;

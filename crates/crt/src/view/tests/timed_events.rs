@@ -1,0 +1,112 @@
+//! The police look for the survivor in a complete campaign.
+use super::*;
+use crate::{
+    checkpoint,
+    client::tests::checkout,
+    mission::{CampaignRules, Start},
+    view::snapshot::Snapshot,
+};
+use crt_core::{TimedEventKind, Wave};
+
+const NEWS: (&str, &str) = (
+    "근처에 아이봇이 급강하했습니다!",
+    "An eyebot swoops down nearby!",
+);
+
+fn start(rules: CampaignRules) -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        campaign_rules: rules,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
+fn encode(game: &Session) -> Vec<u8> {
+    checkpoint::encode(&checkout().0, game).unwrap()
+}
+
+fn resume(bytes: &[u8]) -> Session<'static> {
+    let (data, maps) = checkout();
+    checkpoint::decode_with_maps(bytes, data, maps).unwrap()
+}
+
+fn eyebots(game: &Session) -> usize {
+    let monsters = game.mission.world.monsters();
+    monsters
+        .iter()
+        .filter(|m| m.kind.id() == "mon_eyebot")
+        .count()
+}
+
+/// The line under the map and the same line for a client without a terminal.
+fn tells(game: &Session) -> bool {
+    let mut told = Vec::new();
+    for lang in [Language::Ko, Language::En] {
+        let text = lang.text(NEWS.0, NEWS.1);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            told.push(sized_frame(game, lang, cols, rows).contains(text));
+        }
+        let shown = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+        told.push(
+            shown["hud"]["event"]
+                .as_str()
+                .is_some_and(|line| line.trim() == text),
+        );
+    }
+    assert!(told.windows(2).all(|pair| pair[0] == pair[1]), "{told:?}");
+    told[0]
+}
+
+/// Wait through one search after another until an eyebot comes down in view.
+/// Save in the middle of each search and right after it: the resumed game
+/// must get the same robot, not a second one, and tell the same news. The
+/// next action takes the line away.
+#[test]
+fn an_eyebot_in_view_is_told_in_both_languages() {
+    let mut game = start(CampaignRules::default());
+    let mut told = false;
+    for search in 1..=40 {
+        let world = &mut game.mission.world;
+        world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
+        let bytes = encode(&game);
+        let mut resumed = resume(&bytes);
+        assert_eq!(encode(&resumed), bytes);
+        assert!(!tells(&resumed));
+        while game.mission.world.event_queued(TimedEventKind::Wanted) {
+            for run in [&mut game, &mut resumed] {
+                run.key('.').unwrap();
+            }
+        }
+        assert_eq!(encode(&resumed), encode(&game));
+        assert_eq!(eyebots(&game), search);
+        game = resumed;
+        let seen = game.mission.world.timed_event_report().is_some();
+        assert_eq!(tells(&game), seen);
+        if seen {
+            told = true;
+            break;
+        }
+    }
+    assert!(told);
+    game.key('.').unwrap();
+    assert!(!tells(&game));
+}
+
+/// A campaign of v0.208 has none of this. It refuses the search, and an hour
+/// of waiting leaves no trace of the new rules in its checkpoint.
+#[test]
+fn an_earlier_campaign_knows_no_search() {
+    let mut old = start(CampaignRules::Wave(Wave::of_release("0.208.0").unwrap()));
+    let world = &mut old.mission.world;
+    assert!(world.schedule_event(TimedEventKind::Wanted, 1800).is_err());
+    old.replay("~3").unwrap();
+    let saved = serde_json::to_value(old.mission.world.snapshot().unwrap()).unwrap();
+    assert!(saved.get("timed_events").is_none());
+    let bytes = encode(&old);
+    assert_eq!(encode(&resume(&bytes)), bytes);
+    assert_eq!(eyebots(&old), 0);
+}
