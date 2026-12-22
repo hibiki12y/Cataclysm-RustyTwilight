@@ -157,9 +157,11 @@ impl Combat {
                         block,
                         last_id,
                         last_wear.get(&block.id).copied(),
-                        initial.imported_conjurations().any(|(id, last)| {
-                            id == block.id && last <= now / u64::from(MOVES_PER_TURN)
-                        }),
+                        initial.conjuration_ended(
+                            block.id,
+                            &block.item,
+                            now / u64::from(MOVES_PER_TURN),
+                        ),
                     )?;
                 }
                 if let Some(used) = &attack.weapon_attack {

@@ -68,6 +68,33 @@ fn contained_payload_matches_the_physical_inventory_and_mission() {
     assert_eq!(w.kills(), 0);
 }
 
+/// The cat in the cage is on no map. A conjured shield that it carries gets
+/// an id only after the cat is free and dead, and the load check must find
+/// its last turn before that. Ids of the import belong to other items.
+#[test]
+fn a_caged_cat_can_bring_a_conjured_shield() {
+    let save = source(false, |row| {
+        let mut cat = row["active_monsters"][1].take();
+        cat["inv"] = json!([{"typeid":"shield_riot","item_tags":["ETHEREAL_ITEM"],
+            "item_vars":{"ethereal":"300"}}]);
+        row["active_monsters"] = json!([]);
+        row["player"]["inv"] = json!([
+            {"typeid":"chicken_cage","item_vars":{"contained_json":cat.to_string()}}
+        ]);
+    });
+    let w = loaded(&save);
+    assert!(w.monsters().is_empty());
+    let next = w.items.last_id + 1;
+    for (id, item, turn, ended) in [
+        (next, "shield_riot", 299, false),
+        (next, "shield_riot", 300, true),
+        (next, "shield_wooden", 300, false),
+        (w.items.last_id, "shield_riot", 300, false),
+    ] {
+        assert_eq!(w.conjuration_ended(id, item, turn), ended, "{id} {item}");
+    }
+}
+
 /// A changed profile index, duplicate occupant or foreign mission must
 /// be rejected when reconstructing a normalized BN checkpoint.
 #[test]

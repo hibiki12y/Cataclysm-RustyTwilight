@@ -1,6 +1,7 @@
 //! Native activities are optional. Once stored in a CRT save they must
 //! instead match the source instructor, spell rules and student exactly.
 use super::*;
+use crt_core::Action;
 
 fn activity(total: u32, teacher: i32) -> Value {
     json!({
@@ -252,6 +253,89 @@ fn an_imported_overcharge_burn_blinds_until_it_disappears() {
     }
     assert!(w.instance(scar).is_none());
     assert!(w.can_see(far(&w)));
+}
+
+/// A monster can carry a conjured shield in a BN save. It has no id until the
+/// monster dies and drops it. Let a zombie bleed to death, put its shield on
+/// and block a self-hit in the shield's last turns. The game must load, but
+/// not over an import where the shield has turns left.
+#[test]
+fn a_dropped_conjured_shield_can_vanish_after_its_block() {
+    let files = books(json!([]), json!([{"id":"gravity_well","xp":200_000}]));
+    let import = |turns: u32| {
+        edit_native(&files, "test.sav", |s| {
+            s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+            s["player"]["magic"]["mana"] = json!(1000);
+            s["active_monsters"] = json!([{
+                "typeid":"mon_zombie", "pos_abs":[-7,-6,0], "hp":1, "speed":73,
+                "effects":{
+                    "stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":1000,"intensity":1}},
+                    "bleed":{"12":{"bp":"num_bp","eff_type":"bleed","duration":1000,"intensity":3}}
+                },
+                "inv":[{"typeid":"shield_riot","item_tags":["ETHEREAL_ITEM"],
+                    "item_vars":{"ethereal":turns.to_string()}}],
+                "no_extra_death_drops":true
+            }]);
+        });
+        let save = read(&files).unwrap();
+        let data = catalog();
+        let mut w = save.build_nearby(data).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_lifecycle(81).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        w.enable_martial_arts(0, &[]).unwrap();
+        w.enable_martial_techniques().unwrap();
+        w.enable_martial_selection().unwrap();
+        w.enable_equipment_blocks().unwrap();
+        w
+    };
+    let (fresh, longer) = (import(60), import(900));
+    let mut w = fresh.clone();
+    while !w.monsters().is_empty() {
+        assert!(
+            w.elapsed_moves() < 2000,
+            "the zombie did not bleed to death"
+        );
+        w.advance_time(100).unwrap();
+    }
+    let mut items = w.instances();
+    let shield = items.find(|it| w.item_id(it.kind) == "shield_riot");
+    let shield = shield.unwrap().id;
+    drop(items);
+    w.apply(Action::Pickup(shield));
+    if w.shield_instance().is_none() {
+        w.apply(Action::ToggleInstance(shield));
+    }
+    assert_eq!(w.shield_instance(), Some(shield));
+    let left = 60 * 100 - 1 - w.elapsed_moves();
+    w.advance_time(u32::try_from(left).unwrap()).unwrap();
+    assert_eq!(w.conjured_seconds(shield), Some(1));
+    // The shield is on one arm, so only some of the hits meet it.
+    let blocked = (0..60).find_map(|seed| {
+        let mut w = w.clone();
+        w.seed_combat(seed);
+        let me = w.player();
+        let cast = w.cast_spell("gravity_well", me).unwrap();
+        let mut blocks = w.combat_report()?.attacks.iter().flat_map(|a| &a.block);
+        let hit = cast.success && blocks.any(|b| b.id == shield);
+        hit.then_some(w)
+    });
+    let w = blocked.expect("no cast met the shield");
+    assert!(w.instance(shield).is_none());
+    let saved = w.snapshot().unwrap();
+    let mut copy = fresh;
+    copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    let mut copy = longer;
+    let error = copy.restore_snapshot(&saved, |_| unreachable!());
+    let error = format!("{:#}", error.unwrap_err());
+    assert!(error.contains("invalid shield identity"), "{error}");
 }
 
 #[path = "spell_books.rs"]

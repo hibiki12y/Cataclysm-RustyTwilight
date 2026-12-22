@@ -2,6 +2,7 @@
 //! immutable copy for release without serializing any of them in a trip.
 use super::{CatTrip, World, CATS};
 use crate::{
+    character::StartingItem,
     fingerprint::Fingerprint,
     world::{
         bn_save::monsters::NativeMonster,
@@ -89,6 +90,16 @@ pub(super) fn portable(timers: &Timers) -> bool {
 }
 
 impl World<'_> {
+    /// What the registered cats of the BN save carry, also those in a cage.
+    pub(in crate::world) fn original_cat_items(&self) -> impl Iterator<Item = &StartingItem> {
+        let cats = self
+            .community
+            .iter()
+            .filter_map(|c| c.original_cats.as_ref());
+        cats.flat_map(|cats| cats.values())
+            .flat_map(|cat| &cat.native.items)
+    }
+
     /// Register only the living cats assigned to an existing BN quest.
     /// Newly offered litters continue to use their generated wave records.
     pub fn enable_native_cat_carriers(&mut self) -> Result<()> {

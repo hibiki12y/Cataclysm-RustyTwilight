@@ -12,7 +12,10 @@
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
 use super::World;
-use crate::{character::NativeItemState, MOVES_PER_TURN};
+use crate::{
+    character::{NativeItemState, StartingItem},
+    MOVES_PER_TURN,
+};
 use anyhow::{ensure, Context, Result};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -53,6 +56,19 @@ impl NativeStates {
     }
 }
 
+/// The turn on which a conjured item of the BN save disappears.
+fn last_turn(state: &NativeItemState) -> Option<u64> {
+    Some(u64::from(state.conjured?.max(1)))
+}
+
+/// Whether this row or something inside it is a conjured `item` that is gone
+/// at `turn`. The state of a row belongs to its outer object.
+fn row_ended(row: &StartingItem, item: &str, turn: u64) -> bool {
+    let last = row.native.as_ref().and_then(last_turn);
+    (row.container.as_ref().unwrap_or(&row.id) == item && last.is_some_and(|n| n <= turn))
+        || row.contents.iter().any(|it| row_ended(it, item, turn))
+}
+
 impl World<'_> {
     /// State that belongs to this copy alone, wherever the item is.
     pub fn item_state(&self, id: u64) -> Option<&NativeItemState> {
@@ -72,9 +88,30 @@ impl World<'_> {
 
     /// The conjured items of the BN save on every floor, with the turn on
     /// which each disappears.
-    pub(in crate::world) fn imported_conjurations(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+    fn imported_conjurations(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         let states = self.items.native.0.iter();
-        states.filter_map(|(&id, state)| Some((id, u64::from(state.conjured?.max(1)))))
+        states.filter_map(|(&id, state)| Some((id, last_turn(state)?)))
+    }
+
+    /// Whether the BN save conjured the item `id` of the type `item`, and it
+    /// is gone at `turn`. Ask the world as it was imported. What a creature
+    /// carries there gets its id only when it leaves the creature.
+    pub(in crate::world) fn conjuration_ended(&self, id: u64, item: &str, turn: u64) -> bool {
+        if id <= self.items.last_id {
+            return self
+                .conjured_kind(id)
+                .is_some_and(|kind| self.item_id(kind) == item)
+                && self
+                    .imported_conjurations()
+                    .any(|(it, last)| it == id && last <= turn);
+        }
+        let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
+        let natives = self.zombies.iter().chain(parked);
+        natives
+            .filter_map(|m| m.native.as_ref())
+            .flat_map(|native| &native.items)
+            .chain(self.original_cat_items())
+            .any(|row| row_ended(row, item, turn))
     }
 
     /// Remove the imported conjured items whose last turn has passed. They end
@@ -138,10 +175,7 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        character::StartingItem, world::items::ItemDrop, Catalog, Item, MapSpec, Outcome, Point,
-        Survivor, Wave,
-    };
+    use crate::{world::items::ItemDrop, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave};
     use serde_json::json;
     use std::{path::Path, sync::OnceLock};
 
