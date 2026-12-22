@@ -157,6 +157,35 @@ fn farm_kilns_apply_direct_and_nested_layers_before_or_after_the_first_visit() {
     }
 }
 
+/// The reported kilns are built on the first visit, after the survivor has
+/// already looked at the yard. A kiln blocks the view, so compare every
+/// square in sight with the same yard after a reload, which works out its
+/// light and lines of sight afresh.
+#[test]
+fn farm_kilns_block_the_view_before_and_after_a_reload() {
+    let (mut initial, field) = start(EDDIE);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    initial.enable_senses(Default::default()).unwrap();
+    let mut w = initial.clone();
+    deliver(&mut w, "rock", EDDIE);
+    enter(&mut w, &field);
+    // This also compares the remembered map in both saves.
+    let copy = restore(&w, &field, &initial);
+    let map = w.map();
+    let squares = (0..map.height()).flat_map(|y| (0..map.width()).map(move |x| Point { x, y }));
+    for at in squares {
+        assert_eq!(w.can_see(at), copy.can_see(at), "{at:?}");
+    }
+    let kiln = field.sections(0).unwrap()[0].translate(KILN).unwrap();
+    assert!(
+        w.can_see(kiln)
+            && !w.can_see(Point {
+                x: kiln.x + 3,
+                ..kiln
+            })
+    );
+}
+
 /// Validate only the selected assignment. An invalid farm coordinate must
 /// not contaminate a direct start at the follow-up or another family's job.
 #[test]

@@ -107,6 +107,15 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The survivor has already looked at this floor when a mission changes
+    /// it. Look again, because new walls and furniture can block the view.
+    /// Earlier campaigns did so only after a reload.
+    pub(super) fn see_new_works(&mut self) {
+        if self.in_wave(1) {
+            self.refresh_senses();
+        }
+    }
+
     pub(in crate::world) fn restore_worksites(
         &self,
         state: Option<&State>,

@@ -628,6 +628,7 @@ impl World<'_> {
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;
                 }
+                self.see_new_works();
                 report.message = self
                     .mission_report_line(&def.id)
                     .context("missing completion reply")?

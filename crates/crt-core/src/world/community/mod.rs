@@ -725,6 +725,7 @@ impl World<'_> {
         next.populate_ranch(&mut ids)?;
         next.populate_ranch_arrivals(&mut ids)?;
         next.populate_drop(&mut ids)?;
+        next.see_new_works();
         next.update_objectives()?;
         *self = next;
         Ok(ids)
