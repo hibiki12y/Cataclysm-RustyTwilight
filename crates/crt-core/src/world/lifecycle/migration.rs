@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // A legal snapshot has at most 2^22 squares and at most one spawn on
 // each square. Reserve the next range for visitors and reuse vacant slots.
-const VISITOR: usize = 1 << 22;
+const VISITOR: usize = super::SlotRange::Visitors.start();
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,7 +92,8 @@ impl<'a> World<'a> {
         let Some(state) = &self.lifecycle else {
             return Ok(0);
         };
-        let mut deployed = 0;
+        // A creature born in play can have moved like any other.
+        let mut deployed = self.restore_births(maps)?;
         let mut away = BTreeMap::<&str, BTreeSet<usize>>::new();
         let mut incoming = BTreeMap::<&str, Vec<Monster>>::new();
         for (dest, pop) in &state.zones {
@@ -117,9 +118,7 @@ impl<'a> World<'a> {
                     .zones
                     .get(&home.zone)
                     .context("unknown migrant origin")?;
-                let spawned = source.spore_birth(home.slot).is_some()
-                    || source.robot_birth(home.slot).is_some()
-                    || source.offspring_birth(home.slot).is_some();
+                let spawned = source.birthday(home.slot).is_some();
                 // A mission reward has a high home slot. A led gift can
                 // change levels within a native column even when it is
                 // too small to ride across the surface frontier.

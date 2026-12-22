@@ -165,6 +165,9 @@ impl World<'_> {
             check.timers = timers.clone();
             self.validate_pet_orders(&check)?;
             self.validate_burning(&check, trip.caught_at)?;
+            timers
+                .state
+                .validate(self, &source.map, &check, trip.caught_at)?;
             // The cage stores timers only. A positive balance from before
             // capture cannot coexist with a later unpaid step.
             check.credit = 0;

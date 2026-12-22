@@ -5,7 +5,7 @@ use crate::{Direction, Monster, MonsterAttitude, SpawnKind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-const FIRST: usize = 1 << 30;
+const FIRST: usize = crate::world::lifecycle::SlotRange::Summons.start();
 const MAX: usize = 128;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

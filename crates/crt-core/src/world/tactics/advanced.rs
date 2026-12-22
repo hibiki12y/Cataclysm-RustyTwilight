@@ -24,6 +24,7 @@ impl Monster<'_> {
         self.last_seen = None;
         self.timers.rally = None;
         self.timers.release_grip();
+        self.timers.state.leave_map();
         self.credit = 0;
     }
     pub(in crate::world) fn finish_rally(&mut self, now: u64) {
