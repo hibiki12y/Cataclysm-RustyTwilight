@@ -10,7 +10,7 @@
   "wave_load": 46,
   "seam_users": 12,
   "jobs_total": 128,
-  "memory_reserve_gib": 18
+  "memory_reserve_gib": 30
  },
  "merged_waves": 2,
  "integrator_files": [
