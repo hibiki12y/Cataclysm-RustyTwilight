@@ -2237,6 +2237,9 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if let Some(weather) = game.world.weather() {
             result["weather"] = json!(weather);
+            if let Some(report) = game.world.storm_report() {
+                result["storm"] = json!(report);
+            }
             if game.world.layered_floors_enabled() {
                 result["local_temperature_c"] = json!(game.world.local_temperature_c());
             }

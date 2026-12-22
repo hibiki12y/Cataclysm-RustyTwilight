@@ -313,3 +313,84 @@ fn fungal_import_preserves_the_campaign_respirator_rules_on_reload() {
         }
     }
 }
+
+/// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
+/// a rumble, then for a flash. The line under the map must name the later one
+/// at both sizes, reach a client that reads only data, and go with the next
+/// action. A campaign of an earlier release stays silent.
+#[test]
+fn the_action_line_tells_of_thunder_and_lightning() {
+    use crate::view::snapshot::Snapshot;
+    const THUNDER: (&str, &str) = (
+        "멀리서 천둥소리가 들립니다.",
+        "You hear a distant rumble of thunder.",
+    );
+    const LIGHTNING: (&str, &str) = (
+        "번개가 번쩍이며 주위를 밝힙니다!",
+        "A flash of lightning illuminates your surroundings!",
+    );
+    let silent = |game: &Session| {
+        screens(game, |lang, screen| {
+            for (ko, en) in [THUNDER, LIGHTNING] {
+                assert!(!screen.contains(lang.text(ko, en)), "{screen}");
+            }
+        });
+    };
+    let told = |game: &Session, (ko, en): (&str, &str)| {
+        shows(game, &[(ko, en)]);
+        for lang in [Language::Ko, Language::En] {
+            let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+            let event = data["hud"]["event"].as_str().unwrap();
+            assert_eq!(event.trim(), lang.text(ko, en));
+        }
+    };
+    let mut game = campaign(None);
+    silent(&game);
+    game.replay("~3~3~3~1").unwrap();
+    told(&game, THUNDER);
+    game.replay("~3").unwrap();
+    told(&game, LIGHTNING);
+    game.replay(".").unwrap();
+    silent(&game);
+
+    let (data, maps) = populated_catalog();
+    for rules in [
+        CampaignRules::DeathBlasts,
+        CampaignRules::Wave(crt_core::Wave::of_release("0.207.0").unwrap()),
+    ] {
+        let start = Start {
+            campaign: true,
+            campaign_rules: rules,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut old = Session::new(start.build(data, Some(maps)).unwrap());
+        old.replay("~3~3~3~1").unwrap();
+        assert_eq!(old.mission.world.weather().unwrap().id, "lightning");
+        assert_eq!(old.mission.world.storm_report(), None);
+        silent(&old);
+    }
+}
+
+/// Walk out of the shelter into a snowstorm. The weather screen shows how wet
+/// the survivor got, at the minimum size and in both languages.
+#[test]
+fn a_snowstorm_shows_on_the_weather_screen() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        clock: crate::mission::ClockStart {
+            day: Some(90),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay("g>>~1#").unwrap();
+    shows(&game, &[("눈보라", "Snowstorm"), ("젖음 0%", "Wet 0%")]);
+    game.replay("#~1#").unwrap();
+    shows(&game, &[("눈보라", "Snowstorm"), ("젖음 29%", "Wet 29%")]);
+}

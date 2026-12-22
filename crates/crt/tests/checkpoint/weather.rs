@@ -331,3 +331,33 @@ fn fire_before_sprinklers_keeps_its_original_field_rules() {
     assert_eq!(next, crt.replay(&["--load", SAVE, "--replay", "#."]));
     assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
 }
+
+/// Stop in the middle of a thunderstorm and of a snowfall. The next process
+/// must show the same report, then hear the same thunder and get as wet as in
+/// one continuous replay.
+#[test]
+fn a_storm_goes_on_after_a_reload() {
+    let crt = Sandbox::new("");
+    let start = ["--campaign", "--replay"];
+    let first = crt.replay(&[&start[..], &["~3~3~3~1", "--save", SAVE]].concat());
+    assert_eq!(first["weather"]["id"], "lightning");
+    assert_eq!(
+        first["storm"],
+        json!({"thunder": 10833, "lightning": 10766})
+    );
+    assert_eq!(first, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let later = crt.replay(&["--load", SAVE, "--replay", "~3", "--save", SAVE]);
+    assert!(later["storm"]["lightning"].as_u64() > first["storm"]["lightning"].as_u64());
+    assert_eq!(later, crt.replay(&[&start[..], &["~3~3~3~1~3"]].concat()));
+
+    let start = ["--campaign", "--start-day", "90", "--replay"];
+    let dry = crt.replay(&[&start[..], &["g>>~1", "--save", SAVE]].concat());
+    assert_eq!(dry["weather"]["id"], "snowstorm");
+    assert_eq!(dry["sheltered"], false);
+    assert_eq!(dry["exposure"]["wetness"], 0);
+    let wet = crt.replay(&["--load", SAVE, "--replay", "~1", "--save", SAVE]);
+    assert_eq!(wet["exposure"]["wetness"], 29);
+    assert_eq!(wet["exposure"]["parts"][0]["wetness"], 80);
+    assert_eq!(wet, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(wet, crt.replay(&[&start[..], &["g>>~1~1"]].concat()));
+}
