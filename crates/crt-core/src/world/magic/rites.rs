@@ -193,7 +193,11 @@ impl<'a> World<'a> {
             .map_or(0., |percent| f64::from(100 - percent) / 100.);
         let mut first = Some(power);
         for &p in cells {
-            // An earlier victim can burst and change who stands here.
+            // An earlier victim can burst, end the cast with its caster or
+            // change who stands here.
+            if self.hp == 0 {
+                break;
+            }
             let Some(who) = self.occupant(p).filter(|_| self.spell_accepts(spell, p)) else {
                 continue;
             };
@@ -501,3 +505,6 @@ struct Blow {
     /// The share of the damage that arrives.
     severity: f64,
 }
+
+#[cfg(test)]
+mod tests;

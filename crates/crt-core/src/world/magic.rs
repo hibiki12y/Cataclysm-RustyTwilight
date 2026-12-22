@@ -709,7 +709,12 @@ impl<'a> World<'a> {
                 self.mend_cells(spell, cast, power, cells, result, staged)?;
             }
             SpellEffect::Attack(kind) => {
+                // Earlier campaigns finish the cast of a dead survivor.
+                let ends = self.in_wave(1);
                 for slot in self.monster_slots() {
+                    if ends && self.hp == 0 {
+                        break;
+                    }
                     let Some(index) = self.monster_index(slot) else {
                         continue;
                     };
@@ -783,6 +788,7 @@ impl<'a> World<'a> {
                     }
                 }
                 if spell.rules.is_some()
+                    && !(ends && self.hp == 0)
                     && spell.targets.contains("self")
                     && self.spell_hits(spell, cast, self.player)
                 {
