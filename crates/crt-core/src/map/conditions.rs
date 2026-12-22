@@ -2,7 +2,7 @@
 //! negative age is a delay, not elapsed mapgen time. Keep the loaded values
 //! separate from the initial placements used by generated buildings.
 use super::{Cell, FieldKind, Map, Point};
-use crate::Device;
+use crate::{Catalog, Device};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -41,10 +41,9 @@ impl Conditions {
     pub fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
         ensure!(
             self.fields.windows(2).all(|w| w[0].key() < w[1].key())
-                && self
-                    .fields
-                    .iter()
-                    .all(|f| (1..=3).contains(&f.intensity) && saved(f.position)),
+                && self.fields.iter().all(|f| f.intensity > 0
+                    && (f.intensity <= 3 || !f.kind.classic())
+                    && saved(f.position)),
             "invalid or repeated BN field"
         );
         let mut occupied = HashSet::new();
@@ -70,6 +69,22 @@ impl Conditions {
         self.fields.get(i)
     }
 
+    /// The fields that rule wave 1 no longer drops from an import.
+    pub fn has_wave_1_fields(&self) -> bool {
+        use FieldKind::{ColdAir, Fog, Water};
+        self.fields
+            .iter()
+            .any(|f| !f.kind.classic() || matches!(f.kind, ColdAir | Fog | Water))
+    }
+
+    /// Squares that a survivor should not step on. Stains do not count.
+    pub fn harmful<'c>(&'c self, data: &'c Catalog) -> impl Iterator<Item = Point> + 'c {
+        self.fields
+            .iter()
+            .filter(|f| f.kind.classic() || data.climate.fields[&f.kind].harms(f.intensity))
+            .map(|f| f.position)
+    }
+
     pub fn allows(&self, kind: FieldKind) -> bool {
         self.fields.iter().any(|f| f.kind == kind)
     }
@@ -89,6 +104,14 @@ impl Map<'_> {
                 bank.position.y
             );
         }
+        let rules = &self.catalog().climate.fields;
+        ensure!(
+            state
+                .fields
+                .iter()
+                .all(|f| f.intensity <= rules[&f.kind].levels()),
+            "invalid BN field intensity"
+        );
         self.conditions = Some(std::sync::Arc::new(state.clone()));
         Ok(())
     }

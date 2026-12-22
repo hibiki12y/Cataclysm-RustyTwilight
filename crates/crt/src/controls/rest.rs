@@ -55,10 +55,11 @@ impl Session<'_> {
             let remaining = (end - now) as u32;
             let explosives = world.active_explosives().len();
             let mut step = remaining;
-            // Fire or gas can hurt every second. Otherwise recheck after
-            // each weather update, before spreading fields can deal damage.
+            // Fire or gas can hurt every second. The fields of rule wave 1
+            // also move every second and can reach a clean square. Without
+            // them recheck after each weather update, which moves the others.
             if world.weather().is_some() {
-                let tick = if world.fields_at(world.player()).next().is_some() {
+                let tick = if world.harmful_field(world.player()) || world.restless_fields() {
                     MOVES_PER_TURN
                 } else {
                     60 * MOVES_PER_TURN

@@ -294,7 +294,9 @@ impl Spell {
             return Ok(());
         }
         let field = if let Some(id) = row.get("field_id") {
-            let Ok(kind) = serde_json::from_value::<FieldKind>(id.clone()) else {
+            // More supported spells would change the lessons of older games.
+            let kind = id.as_str().and_then(FieldKind::from_id);
+            let Some(kind) = kind.filter(|kind| kind.classic()) else {
                 return Ok(());
             };
             if arcana.is_none()

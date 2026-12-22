@@ -116,7 +116,8 @@ impl World<'_> {
         let Some(e) = &self.environment else {
             return moves;
         };
-        let tick = if e.here.cells.contains_key(&index(&self.map, self.player))
+        let tick = if e.here.felt(&self.map, self.player)
+            || self.restless_fields()
             || e.hazards.as_ref().is_some_and(hazards::Hazards::corroding)
             || self.radiation_tick_needed()
         {
@@ -163,14 +164,20 @@ impl World<'_> {
             let occupied = self
                 .environment
                 .as_ref()
-                .is_some_and(|e| e.here.cells.contains_key(&index(&self.map, self.player)));
+                .is_some_and(|e| e.here.felt(&self.map, self.player));
+            let restless = self.restless_fields();
             let radiation = self.radiation_tick_needed();
             let corroding = self
                 .environment
                 .as_ref()
                 .and_then(|e| e.hazards.as_ref())
                 .is_some_and(hazards::Hazards::corroding);
-            let tick = if occupied || radiation || corroding || self.inhaled_at(previous * SECOND) {
+            let tick = if occupied
+                || radiation
+                || corroding
+                || restless
+                || self.inhaled_at(previous * SECOND)
+            {
                 previous + 1
             } else {
                 (previous / 60 + 1) * 60
@@ -201,7 +208,7 @@ impl World<'_> {
                 if changed {
                     self.invalidate_visibility();
                 }
-            } else if self.arcana_enabled() || self.map.conditions.is_some() {
+            } else if self.arcana_enabled() || self.map.conditions.is_some() || self.in_wave(1) {
                 let seconds = tick.min(end) - previous;
                 let life = self.map.catalog().climate.fields[&FieldKind::Electricity].half_life;
                 let e = self.environment.as_mut().expect("enabled");
@@ -213,6 +220,7 @@ impl World<'_> {
                     self.invalidate_visibility();
                 }
             }
+            self.advance_field_kinds(previous..tick.min(end));
             if tick > end {
                 break;
             }
@@ -286,6 +294,8 @@ impl World<'_> {
                 0,
                 e.hazards.is_some(),
             );
+            let missed = e.missed(paused_at, self.elapsed_moves);
+            next.settle(&self.map, missed);
         }
         e.parked
             .insert(old.into(), std::mem::replace(&mut e.here, next));

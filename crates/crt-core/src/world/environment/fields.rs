@@ -1,11 +1,12 @@
 //! Sparse, finite plumes. Diffusion transfers existing intensity. A closed
 //! door prevents spread, and a fire must find flammable fuel to ignite.
 
+mod kinds;
 mod spill;
 
 use super::{
     ensure, index, point, BTreeMap, Deserialize, Environment, FieldKind, Point, Random, Result,
-    Serialize, Weather, World,
+    Serialize, Weather, World, SECOND,
 };
 use crate::world::items::has_flag;
 use crate::{Direction, Map};
@@ -35,6 +36,9 @@ impl Cloud {
 /// One ordinary second plus BN underwater_age_speedup. Fire has an
 /// additional four-minute loss each turn in map::process_fields_in_submap.
 fn fast_rate(map: &Map<'_>, p: Point, kind: FieldKind) -> u64 {
+    if !kind.classic() {
+        return 0;
+    }
     let bonus = u64::from(map.catalog().climate.fields[&kind].underwater_age)
         + if kind == Fire { 240 } else { 0 };
     if bonus != 0 && map.at(p).is_some_and(|c| has_flag(c, "SWIMMABLE")) {
@@ -64,6 +68,14 @@ impl Fields {
         // Initial placements are applied once, before this zone is parked.
         // Like field::add_field, duplicate intensities stack on the first cloud.
         for f in map.initial_fields() {
+            if !f.kind.classic() {
+                let cloud = Cloud {
+                    intensity: f.intensity,
+                    age: i64::from(f.age),
+                };
+                fields.stack(map, f.position, f.kind, cloud);
+                continue;
+            }
             let life = map.catalog().climate.fields[&f.kind].half_life;
             let intensity = f.intensity.saturating_sub((f.age / life).min(3) as u8);
             if intensity == 0 {
@@ -98,6 +110,15 @@ impl Fields {
         fields
     }
 
+    /// Place any kind. Only a classic field starts its life again.
+    fn put(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8) {
+        if kind.classic() {
+            self.add(index(map, p), kind, intensity);
+        } else {
+            self.stack(map, p, kind, Cloud { intensity, age: 0 });
+        }
+    }
+
     fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells
@@ -117,8 +138,11 @@ impl Fields {
         let abilities = world.mutation_powers_enabled() || hazards;
         let sprinklers = world.trap_scripts_enabled();
         let deaths = world.death_effects_enabled();
+        // From rule wave 1 on every kind may lie on any map.
+        let all = world.in_wave(1);
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
-            if !(abilities
+            if !(all
+                || abilities
                 || deaths && kind == FieldKind::FungalHaze
                 || map.conditions.as_ref().is_some_and(|s| s.allows(kind)))
             {
@@ -132,18 +156,31 @@ impl Fields {
         for (&i, cell) in &self.cells {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
+                if !k.classic() {
+                    ensure!(
+                        all && (1..=map.catalog().climate.fields[k].levels())
+                            .contains(&c.intensity)
+                            && i32::try_from(c.age).is_ok(),
+                        "invalid field state"
+                    );
+                    continue;
+                }
                 let source = || {
                     map.conditions
                         .as_ref()
                         .and_then(|s| s.field(point(map, i), *k))
                 };
                 ensure!(
-                    (*k != FieldKind::Water || sprinklers)
-                        && (!k.companion_field()
+                    (all || *k != FieldKind::Water || sprinklers)
+                        && (all
+                            || !k.companion_field()
                             || world.native_companion_actions_enabled()
                             || deaths && *k == FieldKind::Bile)
-                        && (*k != FieldKind::FungicidalGas || world.fungal_monsters_enabled())
-                        && (hazards
+                        && (all
+                            || *k != FieldKind::FungicidalGas
+                            || world.fungal_monsters_enabled())
+                        && (all
+                            || hazards
                             || !k.requires_arcana()
                             || map.catalog().arcana_enabled()
                             || *k == FieldKind::Electricity && source().is_some()
@@ -212,7 +249,10 @@ impl Fields {
             let cell = map.at(point(map, i)).expect("field tile");
             let outside = map.outdoors(point(map, i));
             row.retain(|kind, c| {
-                if *kind == FieldKind::Electricity || *kind == Fire && cell.terrain.id == "t_lava" {
+                if !kind.classic()
+                    || *kind == FieldKind::Electricity
+                    || *kind == Fire && cell.terrain.id == "t_lava"
+                {
                     return true;
                 }
                 let rules = &map.catalog().climate.fields[kind];
@@ -260,7 +300,7 @@ impl Fields {
         let mut births = Vec::new();
         for (&i, cell) in &mut self.cells {
             let p = point(map, i);
-            for (kind, c) in cell {
+            for (kind, c) in cell.iter_mut().filter(|(kind, _)| kind.classic()) {
                 let fire = *kind == Fire;
                 if fire {
                     let tile = map.at(p).expect("field square");
@@ -353,16 +393,13 @@ impl Fields {
         self.cells
             .iter()
             .filter_map(|(&i, row)| {
-                let power = [Fire, FieldKind::Electricity]
-                    .into_iter()
-                    .filter_map(|k| {
-                        let cloud = row.get(&k)?;
-                        Some(
-                            map.catalog().climate.fields[&k].light
-                                [usize::from(cloud.intensity - 1)],
-                        )
+                let power = row
+                    .iter()
+                    .map(|(k, c)| {
+                        map.catalog().climate.fields[k].light[usize::from(c.intensity - 1)]
                     })
-                    .max()?;
+                    .max()
+                    .filter(|&n| n > 0)?;
                 let p = point(map, i);
                 let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
                 if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
@@ -376,28 +413,26 @@ impl Fields {
 }
 
 impl World<'_> {
-    /// Each addition is bounded to the three intensities in field_type.json.
+    /// Each addition is bounded to the intensities in field_type.json.
     pub fn add_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
+        ensure!(
+            self.older_field(kind) || self.in_wave(1) && !kind.classic(),
+            "invalid field"
+        );
+        self.lay_field(p, kind, intensity)
+    }
+
+    fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
             self.hp > 0
                 && self.map.at(p).is_some()
-                && (1..=3).contains(&intensity)
-                && (kind != FieldKind::Water || self.trap_scripts_enabled())
-                && (!kind.companion_field() || self.native_companion_actions_enabled())
-                && (kind != FieldKind::FungicidalGas || self.fungal_monsters_enabled())
-                && (self.hazard_fields_enabled()
-                    || !kind.requires_arcana()
-                    || self.arcana_enabled()
-                    || kind == FieldKind::Acid && self.trap_scripts_enabled())
-                && (self.hazard_fields_enabled()
-                    || self.mutation_powers_enabled()
-                    || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),
+                && (1..=self.map.catalog().climate.fields[&kind].levels()).contains(&intensity),
             "invalid field"
         );
         let Some(e) = &mut self.environment else {
             anyhow::bail!("environment disabled")
         };
-        e.here.add(index(&self.map, p), kind, intensity);
+        e.here.put(&self.map, p, kind, intensity);
         if kind == FieldKind::Web {
             if let Some(id) = self.npc_at(p).map(|n| n.id) {
                 self.enter_resident_web(id);
@@ -407,6 +442,22 @@ impl World<'_> {
         self.observe();
         Ok(())
     }
+
+    /// The fields that the rules from before wave 1 can create.
+    fn older_field(&self, kind: FieldKind) -> bool {
+        kind.classic()
+            && (kind != FieldKind::Water || self.trap_scripts_enabled())
+            && (!kind.companion_field() || self.native_companion_actions_enabled())
+            && (kind != FieldKind::FungicidalGas || self.fungal_monsters_enabled())
+            && (self.hazard_fields_enabled()
+                || !kind.requires_arcana()
+                || self.arcana_enabled()
+                || kind == FieldKind::Acid && self.trap_scripts_enabled())
+            && (self.hazard_fields_enabled()
+                || self.mutation_powers_enabled()
+                || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze))
+    }
+
     /// Place a whole area at once so fog never blocks its own far edge.
     pub(in crate::world) fn place_field_area(&mut self, kind: FieldKind, cells: Vec<(Point, u8)>) {
         if cells.is_empty() {
@@ -417,7 +468,7 @@ impl World<'_> {
             .as_mut()
             .expect("fields require an environment");
         for (p, intensity) in cells {
-            e.here.add(index(&self.map, p), kind, intensity);
+            e.here.put(&self.map, p, kind, intensity);
         }
         if kind == FieldKind::Web {
             self.resolve_resident_webs();
@@ -506,7 +557,12 @@ impl World<'_> {
             .as_ref()
             .and_then(|e| e.parked.get(id))
             .and_then(|area| area.cells.get(&index(map, p)))
-            .is_some_and(|fields| fields.keys().any(|kind| !matches!(kind, FieldKind::Fog)))
+            .is_some_and(|fields| {
+                fields.iter().any(|(kind, c)| {
+                    let rules = &map.catalog().climate.fields[kind];
+                    *kind != FieldKind::Fog && (kind.classic() || rules.harms(c.intensity))
+                })
+            })
     }
 
     pub fn fields_at(&self, p: Point) -> impl Iterator<Item = (FieldKind, u8)> + '_ {

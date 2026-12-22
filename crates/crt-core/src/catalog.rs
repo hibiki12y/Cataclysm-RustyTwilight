@@ -40,6 +40,7 @@ pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
+pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
 pub use food::{FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};

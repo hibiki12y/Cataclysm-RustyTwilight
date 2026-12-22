@@ -331,3 +331,27 @@ fn fire_before_sprinklers_keeps_its_original_field_rules() {
     assert_eq!(next, crt.replay(&["--load", SAVE, "--replay", "#."]));
     assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
 }
+
+/// Start in a gas of rule wave 1, save while it spreads and continue in a
+/// fresh process. The result must equal one uninterrupted game, and a new
+/// kind works by its id alone.
+#[test]
+fn a_saved_plume_of_a_new_kind_continues_the_same() {
+    let crt = Sandbox::new("");
+    for field in ["fd_tear_gas:3", "fd_gas_vent:2", "fd_blood:3"] {
+        let start = ["--campaign", "--seed", "9", "--hazard", field, "--replay"];
+        let half = crt.replay(&[&start[..], &["...", "--save", SAVE]].concat());
+        let (id, _) = field.split_once(':').unwrap();
+        assert!(
+            half["fields"].get(id).is_some(),
+            "{field}: {}",
+            half["fields"]
+        );
+        let resumed = crt.replay(&["--load", SAVE, "--replay", "...."]);
+        assert_eq!(
+            resumed,
+            crt.replay(&[&start[..], &["......."]].concat()),
+            "{field}"
+        );
+    }
+}
