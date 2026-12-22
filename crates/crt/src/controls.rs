@@ -96,10 +96,12 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Notice {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Notice {
     Saved,
     SaveFailed,
+    /// The words that a save kept, see `Session::announce`.
+    Kept(crate::messages::Message),
     MaskPrepared {
         worn: bool,
     },
@@ -244,7 +246,7 @@ pub struct Session<'a> {
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
-    pub notice: Option<Notice>,
+    pub(crate) notice: Option<Notice>,
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
@@ -257,6 +259,8 @@ pub struct Session<'a> {
     /// Read the first with [`Session::action_start`].
     began: u64,
     ended: u64,
+    /// The same for `announce`. It outlives the notice on the screen.
+    pub(crate) announced: Option<crate::messages::Message>,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -297,6 +301,7 @@ impl<'a> Session<'a> {
             report: None,
             began: now,
             ended: now,
+            announced: None,
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -368,6 +373,7 @@ impl<'a> Session<'a> {
         self.committed = self.commands.len();
         self.report = None;
         self.began = std::mem::replace(&mut self.ended, self.mission.world.elapsed_moves());
+        self.announced = None;
         self.action += 1;
     }
 
@@ -405,6 +411,7 @@ impl<'a> Session<'a> {
         self.legacy_pickup = None;
         // A failed attempt replaces the report as well.
         self.report = None;
+        self.announced = None;
         self.commands.truncate(self.committed);
         match action {
             Action::Open(_) => self.commands.push('o'),
@@ -1034,6 +1041,7 @@ impl<'a> Session<'a> {
                 self.commands.clear();
                 self.committed = 0;
                 self.report = None;
+                self.announced = None;
                 return Ok(());
             }
             '.' | '5' => {

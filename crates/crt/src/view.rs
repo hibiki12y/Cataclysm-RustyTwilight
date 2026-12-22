@@ -17,6 +17,7 @@ mod maintenance;
 pub(crate) mod marks;
 mod mobility;
 mod needs;
+pub(crate) mod notices;
 pub(crate) mod panels;
 mod powers;
 mod preview;
@@ -100,7 +101,7 @@ pub struct View {
     pub color: bool,
 }
 
-fn seconds(moves: u64) -> String {
+pub(crate) fn seconds(moves: u64) -> String {
     let rate = u64::from(MOVES_PER_TURN);
     format!("{}.{:02}", moves / rate, moves % rate)
 }
@@ -1585,205 +1586,7 @@ impl View {
                 subtitle
             ),
             format!(" {}", self.objective(session, cols)),
-            match session.notice {
-                Some(Notice::Saved) => self.paint(MINT, tr(" 저장했습니다.", " Game saved.")),
-                Some(Notice::MaskPrepared { worn }) => self.paint(
-                    MINT,
-                    if worn {
-                        tr(" 필터를 준비했습니다.", " Mask filter ready.")
-                    } else {
-                        tr(
-                            " 필터를 준비했습니다. 마스크를 착용하세요.",
-                            " Filter ready. Wear the mask for protection.",
-                        )
-                    },
-                ),
-                Some(Notice::AnimalWork(report)) => self.animal_work_feedback(report),
-                Some(Notice::AnimalWorkCancelled) => self.paint(
-                    AMBER,
-                    tr(" 동물 작업을 취소했습니다.", " Animal work cancelled."),
-                ),
-                Some(Notice::RobotCard(card)) => match card.item {
-                    None => self.paint(
-                        AMBER,
-                        format!(
-                            " {}{}",
-                            self.language.security_card(card.card),
-                            tr("가 있어야 작동합니다.", " required to activate it.")
-                        ),
-                    ),
-                    Some(_) if card.mech => self.paint(
-                        MINT,
-                        tr(
-                            " 기체가 깨어나 조종석을 열었습니다.",
-                            " The mech whirs to life for a pilot.",
-                        ),
-                    ),
-                    Some(_) => self.paint(
-                        MINT,
-                        tr(
-                            " 로봇이 당신을 따라오기 시작합니다.",
-                            " The robot begins to follow you.",
-                        ),
-                    ),
-                },
-                Some(Notice::RobotDeployed(robot)) => self.paint(
-                    if robot.friendly { MINT } else { DANGER },
-                    format!(
-                        " {} · HP {}",
-                        if robot.pet {
-                            tr("반려 로봇을 배치했습니다", "Pet robot deployed")
-                        } else if robot.friendly {
-                            tr("우호 로봇을 배치했습니다", "Friendly robot deployed")
-                        } else {
-                            tr("로봇이 적대로 깨어났습니다!", "The robot turned hostile!")
-                        },
-                        robot.hp
-                    ),
-                ),
-                Some(Notice::RobotBlocked) => self.paint(
-                    AMBER,
-                    tr(
-                        " 로봇을 놓을 빈칸이 없습니다.",
-                        " No free square for the robot.",
-                    ),
-                ),
-                Some(Notice::RobotShutdown { item }) => self.paint(
-                    MINT,
-                    format!(
-                        " {}{}",
-                        tr("로봇을 껐습니다: ", "Robot deactivated: "),
-                        fit_name(self.item(&session.mission, item).1, 34)
-                    ),
-                ),
-                Some(Notice::RobotAmmo {
-                    item,
-                    count,
-                    unloaded,
-                }) => self.paint(
-                    MINT,
-                    format!(
-                        " {}{} ×{count}",
-                        if unloaded {
-                            tr("탄약 회수: ", "Unloaded: ")
-                        } else {
-                            tr("장전: ", "Reloaded: ")
-                        },
-                        fit_name(self.item(&session.mission, item).1, 34)
-                    ),
-                ),
-                Some(Notice::RobotAmmoRefused { full }) => self.paint(
-                    AMBER,
-                    if full {
-                        tr(
-                            " 로봇의 무기가 이미 가득 찼습니다.",
-                            " The robot's weapons are already fully loaded.",
-                        )
-                    } else {
-                        tr(
-                            " 장전할 호환 탄약이 없습니다.",
-                            " You don't have compatible ammo to reload it.",
-                        )
-                    },
-                ),
-                Some(Notice::BotPayment(pay)) if pay.minutes == 0 => self.paint(
-                    AMBER,
-                    tr(
-                        " 지금은 친선 관계를 연장할 수 없습니다.",
-                        " You cannot extend the friendship now.",
-                    ),
-                ),
-                Some(Notice::BotPayment(pay)) => self.paint(
-                    MINT,
-                    format!(
-                        "{}{}{}",
-                        tr(" 친선이 깊어져 ", " Friendship grows: it follows you for "),
-                        self.language.friendship_time(pay.pet_seconds.unwrap_or(0)),
-                        tr(" 동안 따라옵니다.", ".")
-                    ),
-                ),
-                Some(Notice::MechBattery(change)) => self.paint(
-                    MINT,
-                    match change {
-                        crt_core::MechAction::Insert(_) => {
-                            tr(" 로봇에 배터리를 장착했습니다.", " Mech battery installed.")
-                        }
-                        crt_core::MechAction::Remove => tr(
-                            " 배터리를 발밑에 놓았습니다.",
-                            " Battery placed at your feet.",
-                        ),
-                    },
-                ),
-                Some(Notice::PetPlay(report)) => self.play_feedback(report),
-                Some(Notice::PetTraining(report)) => self.training_feedback(report),
-                Some(Notice::PetMeal(outcome)) => self.meal_feedback(outcome),
-                Some(Notice::PetArmor(action)) => {
-                    self.paint(MINT, self.language.armor_feedback(action))
-                }
-                Some(Notice::PetStashCancelled) => self.paint(
-                    AMBER,
-                    tr(
-                        " 가방 보관 작업을 취소했습니다.",
-                        " Pet transfer cancelled.",
-                    ),
-                ),
-                Some(Notice::PetStashProgress(report)) => self.stash_progress(report),
-                Some(Notice::PetStash { stored, skipped }) => self.paint(
-                    if skipped == 0 { MINT } else { AMBER },
-                    format!(
-                        " {} {stored}   {} {skipped}",
-                        tr("가방에 넣은 묶음", "Stacks stored"),
-                        tr("제외", "Skipped")
-                    ),
-                ),
-                Some(Notice::PetBag(action)) => {
-                    self.paint(MINT, self.language.bag_feedback(action))
-                }
-                Some(Notice::PetLeash(action)) => {
-                    self.paint(MINT, self.language.leash_feedback(action))
-                }
-                Some(Notice::PetRenamed) => {
-                    self.paint(MINT, tr(" 이름을 바꿨습니다.", " Name changed."))
-                }
-                Some(Notice::PetPushed { moved: true }) => {
-                    self.paint(MINT, tr(" 한 칸 밀어냈습니다.", " Pushed one tile away."))
-                }
-                Some(Notice::PetPushed { moved: false }) => self.paint(
-                    AMBER,
-                    tr(
-                        " 밀었지만 움직이지 않았습니다.",
-                        " Pushed, but it stayed in place.",
-                    ),
-                ),
-                Some(Notice::PetOrders { docile }) => self.paint(
-                    MINT,
-                    if docile {
-                        tr(" 전투 중단을 명령했습니다.", " Ordered to ignore enemies.")
-                    } else {
-                        tr(" 전투 재개를 명령했습니다.", " Ordered to engage enemies.")
-                    },
-                ),
-                Some(Notice::DogWhistle { responded: 0 }) => self.paint(
-                    AMBER,
-                    tr(
-                        " 호루라기에 반응한 개가 없습니다.",
-                        " No dogs responded to the whistle.",
-                    ),
-                ),
-                Some(Notice::DogWhistle { responded }) => self.paint(
-                    MINT,
-                    format!(
-                        " {} {responded}",
-                        tr("호루라기에 반응한 개", "Dogs responding to whistle")
-                    ),
-                ),
-                Some(Notice::SaveFailed) => self.paint(
-                    DANGER,
-                    tr(
-                        " 저장 실패. 경로와 권한을 확인하세요.",
-                        " Save failed. Check the path and permissions.",
-                    ),
-                ),
+            match &session.notice {
                 Some(Notice::SectorGate) if !game.world.active_explosives().is_empty() => self
                     .paint(
                         DANGER,
@@ -1793,6 +1596,10 @@ impl View {
                         ),
                     ),
                 Some(Notice::SectorGate) => self.sector_hint(game, cols),
+                Some(notice) => {
+                    let (tone, text) = self.notice(game, notice);
+                    self.paint(tone.ink(), fit_name(&text, usize::from(cols)))
+                }
                 None if session.mode == Mode::Overmap
                     && game.sector_id().is_some()
                     && !game.phase.finished() =>

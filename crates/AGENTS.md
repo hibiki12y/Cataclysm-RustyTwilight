@@ -706,6 +706,8 @@
   or a drawing branch. `choose` checks everything itself, because a replay
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.
+  An older action that shows a `Notice` calls `Session::announce` after it is
+  recorded, so that a save keeps the words.
   Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
 - A restart needs two commands: `Restart` opens the question and only
   `Answer { yes: true }` restarts. While it is open, every key except Y only

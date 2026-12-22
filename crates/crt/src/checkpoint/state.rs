@@ -5,7 +5,7 @@ use crt_core::{Catalog, Item, Outcome, Point, WorldSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
-use crate::controls::{CommunityInput, CommunityReport};
+use crate::controls::{CommunityInput, CommunityReport, Notice};
 use crate::messages::Message;
 use crate::mission::{CampaignRules, Mission, Phase};
 
@@ -33,6 +33,9 @@ pub(super) struct MissionState {
     /// The report of any other action, written with `Session::tell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<Message>,
+    /// The same for `Session::announce`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<Message>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -110,6 +113,7 @@ impl MissionState {
             powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
             work_report: game.work_report().cloned(),
             message: session.report.clone(),
+            notice: session.announced.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
@@ -123,8 +127,8 @@ impl MissionState {
         })
     }
 
-    pub(super) fn message(&self) -> Option<&Message> {
-        self.message.as_ref()
+    pub(super) fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.message.iter().chain(&self.notice)
     }
 
     pub(super) fn restore<'a>(
@@ -529,6 +533,8 @@ impl MissionState {
         session.legacy_pickup = saved.legacy_pickup;
         session.report = self.message.clone();
         session.resume_clock(self.began);
+        session.announced = self.notice.clone();
+        session.notice = self.notice.clone().map(Notice::Kept);
         session.restore_commands(&saved.actions, self.committed)
     }
 }

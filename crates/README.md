@@ -93,7 +93,7 @@ cargo run --quiet --locked -- --campaign --season-days 14 --start-day 55 --start
 `clock.partial_moves`는 남은 점수이고 `ticks`는 시작 이후 넘어간 분·시·자정 경계 수입니다. `is_dawn`과 `is_night`는 일출 시각에 동시에 참일 수 있습니다.
 `light`에는 달빛이 포함되며 `solar_light`에는 태양광만 들어갑니다. v0.20.0 캠페인을 불러오면 기존 경과 시간에 기본 달력을 적용합니다.
 
-웨이브 1의 [숨 고르기와 날씨 대기](crt/src/controls/rest.rs)는 1초씩 진행합니다. 피해, 전투 보고, 폭발물 수의 변화, 새 부상, 새로 보이는 적이나 다섯 칸 안에서 공격하려는 적이 있으면 멈춥니다. 숨 고르기는 지구력이 최대치보다 낮을 때만 고를 수 있습니다. 나머지 여덟 가지 대기는 전과 같습니다.
+웨이브 1의 [숨 고르기와 날씨 대기](crt/src/controls/rest.rs)는 1초씩 진행합니다. 피해, 전투 보고, 폭발물 수의 변화, 새 부상, 새로 보이는 적이나 다섯 칸 안에서 공격하려는 적이 있으면 멈추고 그 이유를 알립니다. 숨 고르기는 지구력이 최대치보다 낮을 때만 고를 수 있습니다. 나머지 여덟 가지 대기는 전과 같습니다.
 
 ```sh
 cargo run --quiet --locked -- --campaign --seed 42 --replay '!adadadadadadadadadadadadadadadadadadadad' --save breath-v208.json

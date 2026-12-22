@@ -1723,7 +1723,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] [눈과 뇌우](crates/crt-core/src/world/environment/storm.rs)를 날씨의 `effects`에서 읽는다. 눈과 눈보라가 BN 세기(10, 40)로 야외의 생존자를 적신다. 지붕, 방수 옷, 우산과 깃털이 막는다. 천둥은 깨어 있고 들을 수 있을 때 알리고, 번개는 한 턴 동안 야외를 밝힌다.
 - [x] [필드 71종](crates/crt-core/src/world/environment/fields/kinds.rs)을 더해 `fd_null`을 뺀 85종을 모두 읽고 계산하고 가져온다. 종류마다 두 언어의 이름과 화면 기호가 있다. 번지거나 움직이는 필드가 있으면 대기와 수면을 1초마다 검사한다. `--hazard`에도 모든 종류를 쓸 수 있다.
 - [x] [주문 규칙](crates/crt-core/src/world/magic/rites.rs)이 대상, 벽, 명중률, 지속 피해와 WONDER의 무작위 추가 주문을 BN 측정값에 맞춘다. 지원 주문은 288개 중 184개이다. 이전 캠페인은 180개를 유지한다. 더한 네 개는 BN 캐릭터의 주문책으로 가져온다.
-- [x] 시간 화면에서 [숨 고르기(9)와 날씨 변화 대기(#)](crates/crt/src/controls/rest.rs)를 고른다. 적이 새로 보이거나 피해, 부상이 생기면 멈춘다.
+- [x] 시간 화면에서 [숨 고르기(9)와 날씨 변화 대기(#)](crates/crt/src/controls/rest.rs)를 고른다. 적이 새로 보이거나 피해, 부상이 생기면 멈추고 그 이유를 알린다.
 - [x] [지하 무리](crates/crt-core/src/world/lifecycle/migration/hordes/underground.rs)가 하수도(z -1)와 지하철(z -2)을 돌아다닌다. 같은 층의 소리를 따라가고 암반은 돌아간다. 지상 무리의 저장과 난수 순서는 그대로이다.
 - [x] BN 월드를 가져올 때 [`mods.json`의 모드](crates/crt/src/compat/world_mods.rs)를 순서대로 적용한다. `--mods`로 지정한 목록이 우선하며 다른 점을 두 언어로 알린다. 스크립트는 `--lua-mods`로 허용해야 실행한다. 없는 모드는 이름을 밝히고 멈춘다. 실제 BN에서 저장한 101개 월드를 목록과 함께 열었다.
 - [x] [게임 옵션](crates/crt-core/src/catalog/options.rs)을 모드 순서대로 이름별로 모은다. 효과가 없는 옵션과, 형식이 맞지 않아 건너뛴 옵션의 이름을 한 번 알린다. 느슨한 형식의 옵션이 든 [v0.206.0 저장](crates/crt/tests/checkpoint/mod_options.rs)도 이어서 연다.

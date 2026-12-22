@@ -156,6 +156,13 @@ fn weather_panel_keeps_the_last_reading_and_exit_visible() {
         .unwrap();
     w.set_initial_charge(cell, 2).unwrap();
     game.replay("#g").unwrap();
+    // The action list offers the scans that the panel names, while there is
+    // power for them.
+    let scans = |game: &Session| {
+        let (current, list) = Language::En.actions(game);
+        current.then(|| list.into_iter().map(|(key, _)| key).collect::<String>())
+    };
+    assert_eq!(scans(&game).as_deref(), Some("gs"));
     screens(&game, |lang, screen| {
         for label in [
             lang.text("G 지면 S 몸", "G ground S body"),
@@ -167,6 +174,7 @@ fn weather_panel_keeps_the_last_reading_and_exit_visible() {
         }
     });
     game.replay("s##").unwrap();
+    assert_eq!(scans(&game), None);
     screens(&game, |lang, screen| {
         for label in [
             lang.text("몸 0 mSv", "Body 0 mSv"),
