@@ -4,6 +4,7 @@ mod burning;
 pub(super) use burning::{burn_moves, MAX_FIRE};
 mod bursts;
 mod clouds;
+pub(super) use clouds::BURST_DAZE;
 mod flames;
 mod salvage;
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! A single hit of known strength isolates the death rules from attack rolls.
+mod bile;
 mod breach;
 mod burning;
 mod bursts;

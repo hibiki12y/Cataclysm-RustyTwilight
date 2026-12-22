@@ -288,11 +288,14 @@ impl Actors {
                         "venom_weaken" => Some(Weakened),
                         "bouldering" => Some(Unsteady),
                         "boomered" => Some(Blinded),
+                        "glowing" => Some(Glowing),
                         "sap" if native_world => Some(Sapped),
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
-                        let max = condition.max_seconds(data, native_world);
+                        let max = condition
+                            .max_seconds(data, native_world)
+                            .max(condition.burst_seconds());
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(

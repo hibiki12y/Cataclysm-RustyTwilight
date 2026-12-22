@@ -5,6 +5,7 @@ use crate::{Item, Point};
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeMap;
 
+/// Light that moves with things and people on the map.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Sources {
     pub(super) carried: u16,
@@ -14,8 +15,6 @@ pub(super) struct Sources {
 #[derive(Clone, Debug)]
 pub(super) struct Lights {
     pub(super) kinds: BTreeMap<Item, u16>,
-    /// Used only to invalidate observations. Direct queries read live stacks.
-    pub(super) observed: Sources,
 }
 
 impl Lights {
@@ -62,10 +61,7 @@ impl World<'_> {
                 Some((data.item_kind(id)?, power))
             })
             .collect();
-        senses.passive = Some(Lights {
-            kinds,
-            observed: Sources::default(),
-        });
+        senses.passive = Some(Lights { kinds });
         self.observe();
         Ok(())
     }

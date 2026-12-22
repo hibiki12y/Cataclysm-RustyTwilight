@@ -12,7 +12,12 @@ fn point(w: &World<'_>, x: u16, y: u16) -> Point {
 }
 
 fn ready() -> (World<'static>, Vec<Area>, World<'static>) {
+    ready_with(|_| ())
+}
+
+fn ready_with(rules: fn(&mut World<'_>)) -> (World<'static>, Vec<Area>, World<'static>) {
     let (mut initial, route) = setup(JOB);
+    rules(&mut initial);
     initial.enable_settlement(Default::default()).unwrap();
     initial
         .enable_vehicles(data().data.vehicle_catalog().unwrap(), Default::default())
@@ -157,5 +162,71 @@ fn ranch_winch_interrupts_before_moving_the_door() {
     let before = w.elapsed_moves();
     assert_eq!(w.operate_ranch_winch(at).unwrap(), Interrupted);
     assert!((1..1800).contains(&(w.elapsed_moves() - before)));
+    panels(&w, false);
+}
+
+/// The shutters crush a boomer, and the burst staggers a creature onto a
+/// panel that was already clear. The panels then stay open: closed, they
+/// would hold a living creature. Without such a creature they close. The
+/// start time decides who staggers where.
+#[test]
+fn ranch_winch_jams_when_a_burst_pushes_somebody_under_it() {
+    let (_, _, mut w) = ready_with(|w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        if w.lifecycle.is_none() {
+            w.enable_lifecycle(5).unwrap();
+        }
+        w.enable_death_effects().unwrap();
+    });
+    let at = point(&w, 17, 1);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Opened);
+    // Closer enemies would interrupt the work.
+    let boomer = point(&w, 9, 2);
+    w.spawn_monster(boomer, "mon_boomer").unwrap();
+    for x in 8..11 {
+        w.spawn_monster(point(&w, x, 1), "mon_zombie").unwrap();
+    }
+    for m in &mut w.zombies {
+        m.charge_moves(100_000);
+    }
+    let mut results = [0; 2];
+    for wait in 0..60 {
+        let mut w = w.clone();
+        w.elapsed_moves += wait;
+        let kills = w.kills();
+        let result = w.operate_ranch_winch(at).unwrap();
+        assert_eq!(w.kills(), kills + 1, "{result:?}");
+        let under = |m: &crate::Monster<'_>| (7..17).any(|x| m.position == point(&w, x, 2));
+        let jammed = w.zombies.iter().any(under);
+        assert_eq!(result, if jammed { Blocked } else { Closed }, "{wait}");
+        panels(&w, jammed);
+        results[usize::from(jammed)] += 1;
+    }
+    assert!(results.iter().all(|&n| n > 0), "{results:?}");
+}
+
+/// The time of the work is over when the shutters come down. They crush a
+/// resident who still has bile in the eyes, and no later turn could wipe it
+/// off before the game is saved. The dead must not keep it, or the save does
+/// not load.
+#[test]
+fn ranch_winch_leaves_no_bile_on_a_crushed_resident() {
+    use crate::CombatCondition::*;
+    let (initial, route, mut w) = ready_with(|w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+    });
+    let at = point(&w, 17, 1);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Opened);
+    let under = point(&w, 10, 2);
+    let id = w.spawn_npc("ranch_construction_1", under).unwrap();
+    w.npc_mut(id).hp = 30;
+    w.soil_resident(id, Blinded);
+    w.soil_resident(id, Glowing);
+    let mut w = resume(&w, &route, &initial);
+    assert_eq!(w.resident_conditions(id).len(), 2);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Closed);
+    assert!(!w.npc(id).unwrap().alive());
+    let w = resume(&w, &route, &initial);
+    assert!(w.resident_conditions(id).is_empty());
     panels(&w, false);
 }

@@ -429,6 +429,7 @@ impl World<'_> {
     pub(super) fn release_resident_gear(&mut self, id: u32) {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
+        npc.features.bile = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

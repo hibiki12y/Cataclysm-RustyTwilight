@@ -515,13 +515,14 @@ impl<'a> World<'a> {
         next.restore_worksites(s.community.as_ref(), &mut generated_zones)?;
         next.restore_ranch_gates(s.community.as_ref(), &mut generated_zones)?;
         next.restore_factory(s.community.as_ref(), &mut generated_zones)?;
+        let mut bursts = 0;
         for area in &s.zones {
             let initial = generated_zones
                 .remove(area.id.as_str())
                 .expect("generated once");
             let active = area.id == s.active;
             let zone = area
-                .restore(initial, &mut next, &mut ids, active)
+                .restore(initial, &mut next, &mut ids, &mut bursts, active)
                 .with_context(|| format!("restoring zone {}", area.id))?;
             ensure!(
                 zone.monsters
@@ -542,6 +543,11 @@ impl<'a> World<'a> {
             } else {
                 next.zones.parked.insert(area.id.clone(), Arc::new(zone));
             }
+        }
+        // A delayed creature can have followed the survivor to another map.
+        let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
+        for m in next.zombies.iter().chain(parked) {
+            next.validate_move_balance(m, bursts)?;
         }
         ensure!(
             generated

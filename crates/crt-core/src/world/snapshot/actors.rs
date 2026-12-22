@@ -263,6 +263,7 @@ impl Area {
         mut initial: World<'a>,
         world: &mut World<'a>,
         ids: &mut super::Ids,
+        bursts: &mut u64,
         active: bool,
     ) -> Result<Zone<'a>> {
         ensure!(
@@ -300,6 +301,7 @@ impl Area {
                 .filter(|a| a.summon.is_none())
                 .map(|a| a.slot),
         )?;
+        *bursts += world.bile_bursts(&self.id, &initial);
         let mut previous = None;
         let mut occupied = HashSet::new();
         let mut monsters = Vec::new();
@@ -362,7 +364,6 @@ impl Area {
                 .state
                 .validate(world, &initial.map, &restored, self.paused_at)?;
             world.validate_pet_orders(&restored)?;
-            world.validate_move_balance(&restored)?;
             world.validate_gun_clocks(&restored, self.paused_at)?;
             world.validate_friendship(&restored, self.paused_at)?;
             world.validate_burning(&restored, self.paused_at)?;

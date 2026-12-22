@@ -162,7 +162,35 @@ impl World<'_> {
     }
 }
 
+impl World<'_> {
+    /// Every life that ended, counted from the slots alone. A restored world
+    /// knows them before its kill counter, which `creature_deaths` needs.
+    pub(in crate::world) fn ended_lives(&self) -> u64 {
+        let zones = self.lifecycle.iter().flat_map(|s| s.zones.values());
+        zones
+            .flat_map(|zone| zone.changed.values())
+            .map(Fate::ended_lives)
+            .sum()
+    }
+
+    /// Bile bursts in one zone. `area` holds the last form of its dead.
+    pub(in crate::world) fn bile_bursts(&self, id: &str, area: &World<'_>) -> u64 {
+        let Some(zone) = self.lifecycle.as_ref().and_then(|s| s.zones.get(id)) else {
+            return 0;
+        };
+        area.zombies
+            .iter()
+            .filter_map(|m| Some((zone.changed.get(&m.spawn_index)?, m.definition?)))
+            .map(|(fate, def)| fate.ended_lives() * def.bile_bursts())
+            .sum()
+    }
+}
+
 impl Fate {
+    fn ended_lives(&self) -> u64 {
+        u64::from(self.dead) + u64::from(self.revivals)
+    }
+
     /// Checks record only action times. Replay each change from the
     /// unmodified source so a checkpoint cannot supply species or stats.
     pub(super) fn restore_native<'a>(

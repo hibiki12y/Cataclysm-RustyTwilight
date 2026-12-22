@@ -112,6 +112,10 @@ impl World<'_> {
                 blocked |= !self.clear_shutter(p, control, &row, damage);
             }
         }
+        // The burst of a crushed boomer can push a neighbor under a panel that
+        // was already clear.
+        blocked |=
+            closing && self.in_wave(1) && self.zombies.iter().any(|m| row.contains(&m.position));
         // A jam reopens the shutter. Collision damage and elapsed time
         // remain real even though no panel becomes impassable.
         if blocked || row.contains(&self.player) {

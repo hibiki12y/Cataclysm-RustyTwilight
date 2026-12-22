@@ -2,6 +2,7 @@
 //! are shared by navigation copies and validated when restoring a campaign.
 
 mod back_bay;
+mod bile;
 mod camp_upgrades;
 mod chains;
 mod convoy;
@@ -82,6 +83,7 @@ const FEATURES: &[features::Feature] = &[
     turns::NEEDS,
     turns::JOBS,
     save::WEBS,
+    bile::BILE,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -182,6 +184,8 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bile: Option<bile::Bile>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
