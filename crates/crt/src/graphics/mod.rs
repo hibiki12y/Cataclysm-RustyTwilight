@@ -43,7 +43,7 @@ use crate::{
         walk::Walk,
         Button, Desk, Input, Refused, Reply,
     },
-    controls::{Mode, Notice, Session},
+    controls::{Mode, Session},
     view::{graphical::Panel, Language},
 };
 use audio::Audio;
@@ -319,7 +319,7 @@ impl Client {
             Request::Game(cmd) => match self.send(cmd, game, storage) {
                 Reply::Quit => return false,
                 Reply::Ignored => {}
-                Reply::Done | Reply::Confirm | Reply::Refused(_) => {
+                Reply::Done | Reply::Unsaved | Reply::Confirm | Reply::Refused(_) => {
                     *panel = Panel::new(game, self.language);
                 }
             },
@@ -352,7 +352,6 @@ impl Client {
             storage,
         };
         let reply = client::apply(cmd, game, desk);
-        let mut valid = game.notice != Some(Notice::SaveFailed);
         let mut silent = false;
         match &reply {
             Reply::Quit => return reply,
@@ -362,9 +361,8 @@ impl Client {
                 }
                 return reply;
             }
-            Reply::Done | Reply::Confirm => self.error = None,
+            Reply::Done | Reply::Unsaved | Reply::Confirm => self.error = None,
             Reply::Refused(refusal) => {
-                valid = false;
                 silent = refusal.kind == Refused::WalkStopped;
                 let tr = |ko, en| self.language.text(ko, en);
                 self.error = Some(match (refusal.kind, self.language) {
@@ -389,7 +387,8 @@ impl Client {
             }
         }
         let to = client::place(game);
-        if matches!(reply, Reply::Done) && (load || restart) || from.zone != to.zone {
+        let done = matches!(reply, Reply::Done | Reply::Unsaved);
+        if done && (load || restart) || from.zone != to.zone {
             self.camera = Camera::default();
         } else {
             self.camera.track(from.player, to.player, &self.prefs);
@@ -398,7 +397,7 @@ impl Client {
             self.page = 0;
         }
         if let Some(audio) = self.audio.as_ref().filter(|_| !silent) {
-            audio.cue(&self.prefs, valid);
+            audio.cue(&self.prefs, accepted(&reply));
         }
         reply
     }
@@ -769,6 +768,12 @@ impl Window<'_, '_, '_> {
     }
 }
 
+/// The sound belongs to this command alone. The notice of an earlier failed
+/// save stays on screen, because opening a slot or a route sends no key.
+fn accepted(reply: &Reply) -> bool {
+    matches!(reply, Reply::Done | Reply::Confirm)
+}
+
 #[cfg(test)]
 mod camera_tests {
     use super::*;
@@ -837,6 +842,7 @@ mod camera_tests {
 mod keyboard_tests {
     use super::*;
     use crate::client::tests::{campaign, encode, Table};
+    use crate::controls::Notice;
     use crate::mission::CampaignRules;
 
     /// The state of the window without a window, sound or saved settings.
@@ -939,6 +945,25 @@ mod keyboard_tests {
         );
         session.mode = Mode::Carried;
         assert_eq!(client.keyboard(code, Mod::empty(), &session), key(free));
+    }
+
+    /// Save into a folder that does not exist, then open and leave the slot
+    /// screen. Only the save itself gets the error sound, although its
+    /// warning stays until the next key.
+    #[test]
+    fn a_failed_save_does_not_spoil_later_sounds() {
+        let mut client = client();
+        client.slots = Slots::new(Path::new("/no/such/folder/manual"));
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        table.with_storage(|_, _, storage| {
+            let mut sound = |cmd| accepted(&client.send(cmd, &mut session, storage));
+            assert!(!sound(client::Command::Save {}));
+            assert!(!sound(client::Command::Save {}));
+            assert!(sound(client::Command::Slot { index: Some(1) }));
+            assert!(sound(client::Command::Back {}));
+        });
+        assert_eq!(session.notice, Some(Notice::SaveFailed));
     }
 
     /// Send an accepted, a refused and a meaningless key through the window.

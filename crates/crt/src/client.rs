@@ -98,6 +98,8 @@ pub(crate) enum Button {
 pub(crate) enum Reply {
     /// The session, the slot choice or the route may have changed.
     Done,
+    /// As [`Reply::Done`], but the autosave that was due has failed.
+    Unsaved,
     /// The input means nothing here. A front end may use it itself.
     Ignored,
     /// The chosen slot is about to be overwritten or read. The same command
@@ -207,16 +209,18 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
 }
 
 /// A successful key is also the moment at which an autosave can be due.
+/// False reports that it failed.
 fn press_key<'a>(
     key: char,
     game: &mut Session<'a>,
     storage: &mut Storage<'a, '_>,
-) -> Result<(), Refusal> {
+) -> Result<bool, Refusal> {
     game.key(key).map_err(|e| Refused::NotNow.with(e))?;
-    if storage.autosave.after_input(game).is_err() {
+    let saved = storage.autosave.after_input(game).is_ok();
+    if !saved {
         game.notice = Some(Notice::SaveFailed);
     }
-    Ok(())
+    Ok(saved)
 }
 
 fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<Reply, Refusal> {
@@ -257,6 +261,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         }
     };
     let editing = game.editing();
+    let mut saved = true;
     match cmd {
         Command::Press { .. } | Command::Click { .. } => {
             unreachable!("resolved by apply")
@@ -274,7 +279,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                 if !game.editing() {
                     break;
                 }
-                press_key(ch, game, storage).map_err(|e| Refused::Text.with(e.detail))?;
+                saved &= press_key(ch, game, storage).map_err(|e| Refused::Text.with(e.detail))?;
             }
         }
         // 'r' passes every menu and reaches the restart. Open always
@@ -285,10 +290,10 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Open { key: 'r' | 'R' } => {
             return Err(Refused::NotNow.because("restart has its own command"));
         }
-        Command::Key { key } => press_key(key, game, storage)?,
+        Command::Key { key } => saved = press_key(key, game, storage)?,
         Command::Open { key } => {
             game.cancel();
-            press_key(key, game, storage)?;
+            saved = press_key(key, game, storage)?;
         }
         Command::Scroll { rows } => {
             let count = rows.unsigned_abs();
@@ -313,15 +318,15 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             let Some(key) = route.next(game) else {
                 return Err(Refused::WalkStopped.because("the way ahead changed"));
             };
-            press_key(key, game, storage)?;
-            if game.notice != Some(Notice::SaveFailed) && route.advance(game) {
+            saved = press_key(key, game, storage)?;
+            if saved && route.advance(game) {
                 *walk = Some(route);
             }
         }
         Command::Stop {} => {}
         Command::Back {} if slots.selected.is_some() => slots.select(None),
         Command::Back {} => match keys::prompt_exit(game) {
-            Some(key) => press_key(key, game, storage)?,
+            Some(key) => saved = press_key(key, game, storage)?,
             None if game.mode == Mode::Move => return Ok(Reply::Quit),
             None => game.cancel(),
         },
@@ -329,7 +334,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if editing {
                 return Err(Refused::NotNow.because("close the text field first"));
             }
-            press_key('r', game, storage)?;
+            saved = press_key('r', game, storage)?;
         }
         Command::Slot { index } => {
             let index = index.map(usize::from);
@@ -357,7 +362,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         },
         Command::Quit {} => return Ok(Reply::Quit),
     }
-    Ok(Reply::Done)
+    Ok(if saved { Reply::Done } else { Reply::Unsaved })
 }
 
 #[cfg(test)]
@@ -629,6 +634,35 @@ pub(crate) mod tests {
         table.done(Command::Back {}, &mut game);
         assert!(!auto.exists());
         table.type_keys("5", &mut game);
+        assert_eq!(std::fs::read(auto).unwrap(), encode(&game));
+    }
+
+    /// A directory takes the place of the autosave file, so that every turn
+    /// from the sixtieth on fails to write it. Each of these turns reports its
+    /// own failure. The slot screen succeeds although the old warning is still
+    /// shown. A later turn can write the file again.
+    #[test]
+    fn only_the_command_that_failed_to_save_reports_it() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let auto = table.folder.join("auto");
+        std::fs::create_dir(&auto).unwrap();
+        table.type_keys(&"5".repeat(59), &mut game);
+        for _ in 0..2 {
+            let turn = table.send(Command::Key { key: '5' }, &mut game);
+            assert!(matches!(turn, Reply::Unsaved), "{turn:?}");
+            for index in [Some(0), None] {
+                table.done(Command::Slot { index }, &mut game);
+                assert_eq!(game.notice, Some(Notice::SaveFailed));
+            }
+        }
+        // Even a free key tries again while the autosave is overdue.
+        let list = table.send(Command::Key { key: ';' }, &mut game);
+        assert!(matches!(list, Reply::Unsaved), "{list:?}");
+        table.done(Command::Back {}, &mut game);
+        std::fs::remove_dir(&auto).unwrap();
+        table.type_keys("5", &mut game);
+        assert_eq!(game.notice, None);
         assert_eq!(std::fs::read(auto).unwrap(), encode(&game));
     }
 
