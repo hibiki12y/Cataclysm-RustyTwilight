@@ -700,6 +700,8 @@
   `Answer { yes: true }` restarts. While it is open, every key except Y only
   cancels and must not act. `Session::question` belongs to `client::apply`.
   `Session::key('r')` and `--replay` never ask.
+  Each front end also drops the repeats of a held key that answered: SDL by
+  its repeat flag, the terminal by the time between presses.
 - Never use `p`, `q` or `r` as the key of a menu action: outside text input
   they save, quit and restart. Where a replay file already uses such a
   letter, keep it there and add another key for play (selective
