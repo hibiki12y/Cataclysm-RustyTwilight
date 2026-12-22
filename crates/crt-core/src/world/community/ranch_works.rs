@@ -1,6 +1,7 @@
 //! Tacoma's jobs update several parts of the same overmap special. Resolve
 //! local BN coordinates while preparing the route, before the first hand-in.
 mod arrivals;
+mod north;
 use super::{
     data::effects, site_tiles::Tile, worksites::Worksite, CommunityCatalog, MissionDefinition,
 };
@@ -40,11 +41,22 @@ impl CommunityCatalog {
     /// Select a single shared ranch. Accepting a later step directly does
     /// not give the player the buildings or people from earlier reports.
     pub fn with_ranch_works(
+        self,
+        selected: Option<&str>,
+        data: &Catalog,
+        maps: &MapLibrary,
+        seed: u64,
+    ) -> Result<Self> {
+        self.prepare_ranch(selected, data, maps, seed, false)
+    }
+
+    fn prepare_ranch(
         mut self,
         selected: Option<&str>,
         data: &Catalog,
         maps: &MapLibrary,
         seed: u64,
+        whole: bool,
     ) -> Result<Self> {
         let Some(selected) = selected else {
             return Ok(self);
@@ -58,7 +70,7 @@ impl CommunityCatalog {
                 _ => return Ok(self),
             },
         };
-        let sites = data.site_catalog()?.ranch_works()?;
+        let sites = data.site_catalog()?.ranch_works(whole)?;
         let region = RegionCoord::new(x, 0);
         let rules = Arc::make_mut(&mut self.0);
         let anchor = if stage(selected).is_some() {
@@ -71,6 +83,7 @@ impl CommunityCatalog {
             .get_mut(anchor)
             .context("missing Tacoma mission")?;
         start.site.ranch_works = true;
+        start.site.whole_ranch = whole;
         if anchor != PROSPECTUS {
             ensure!(start.site.maps.is_empty(), "unexpected Tacoma destination");
             start.enable_chain_route();

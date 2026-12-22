@@ -34,6 +34,7 @@ mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;
 mod interactions;
+mod land;
 mod lumbermill;
 mod necropolis;
 mod objectives;
