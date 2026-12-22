@@ -109,6 +109,8 @@ def take():
             print(f"jobs.py: waiting for a share ({len(free) * STEP} jobs, {available_gib():.0f} GiB free, {promised_gib(room)} GiB promised)", file=sys.stderr, flush=True)
             told = True
         time.sleep(2)
+    # Builds can be repeated. If memory runs out all the same, earlyoom must stop them and not a long run of the user.
+    pathlib.Path("/proc/self/oom_score_adj").write_text("700")
     os.environ.update(CRT_JOBS=str(jobs), CARGO_BUILD_JOBS=str(jobs), CMAKE_BUILD_PARALLEL_LEVEL=str(jobs))
     print(f"jobs.py: {jobs} jobs", file=sys.stderr, flush=True)
     return jobs
