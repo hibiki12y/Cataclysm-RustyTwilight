@@ -19,6 +19,16 @@ fn power_lab(
     progression: bool,
     extended: bool,
 ) -> Mission<'static> {
+    lab(None, items, spells, progression, extended)
+}
+
+fn lab(
+    wave: Option<crt_core::Wave>,
+    items: &[&str],
+    spells: &[(&str, u8)],
+    progression: bool,
+    extended: bool,
+) -> Mission<'static> {
     let mut game = campaign(None).mission;
     static EXTENDED: OnceLock<Catalog> = OnceLock::new();
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -54,6 +64,9 @@ fn power_lab(
     }))
     .unwrap();
     let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    if let Some(wave) = wave {
+        world.enable_wave(wave).unwrap();
+    }
     world.set_survivor(Survivor::new(data)).unwrap();
     world.seed_combat(42);
     world.enable_injuries().unwrap();
@@ -870,4 +883,99 @@ fn rpg_help_and_scaling_fit_the_live_device_panel() {
     });
     assert_eq!(s.mission.world.lua_rpg().unwrap().level_scaling, Some(50));
     assert_eq!(s.mission.world.elapsed_moves(), 100);
+}
+
+/// The laboratory of a new campaign, whose magic follows the rules of wave 1.
+fn wave_lab(spells: &[(&str, u8)]) -> Mission<'static> {
+    lab(Some(crt_core::Wave::CURRENT), &[], spells, true, true)
+}
+
+/// Before a new campaign casts, the spell page counts friends and the caster
+/// beside the enemies. The same spell of an earlier campaign names only the
+/// enemies, as it always did.
+#[test]
+fn a_spell_page_warns_about_friends() {
+    let spells = [("gravity_well", 0), ("mirror_image", 15)];
+    let start = |new| {
+        let mut game = if new {
+            wave_lab(&spells)
+        } else {
+            power_lab(&[], &spells, true, true)
+        };
+        let w = &mut game.world;
+        for _ in 0..20 {
+            if w.monsters().is_empty() {
+                w.cast_spell("mirror_image", Point { x: 12, y: 10 })
+                    .unwrap();
+            }
+        }
+        assert!(!w.monsters().is_empty());
+        // The image can stand on one of these squares.
+        assert!((12..15).any(|x| w.spawn_monster(Point { x, y: 11 }, "mon_zombie").is_ok()));
+        game
+    };
+    for new in [true, false] {
+        let mut s = Session::new(start(new));
+        s.replay("0s1").unwrap();
+        let targets = PowersMenu::targets(&s.mission.world);
+        let zombie = targets
+            .iter()
+            .position(|&p| {
+                let mut all = s.mission.world.monsters().iter();
+                all.any(|m| m.position == p && m.kind.id() == "mon_zombie")
+            })
+            .unwrap();
+        while s.powers.target != zombie {
+            s.key(';').unwrap();
+        }
+        let reach = s.mission.world.spell_reach("gravity_well", targets[zombie]);
+        let friends = reach.unwrap().friends.len();
+        assert_eq!(friends > 0, new);
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text("가시 적 1", "seen foes 1")),
+                "{screen}"
+            );
+            let warning = match lang {
+                Language::Ko => format!("아군 {friends}  자신"),
+                Language::En => format!("allies {friends}  you"),
+            };
+            assert_eq!(screen.contains(&warning), new, "{screen}");
+        });
+        let before = s.mission.world.elapsed_moves();
+        s.key('.').unwrap();
+        assert!(s.mission.world.elapsed_moves() > before);
+        replayed(start(new), &s);
+    }
+}
+
+/// A list of random spells names its size and the number of draws, and a
+/// spell with a chance to hit shows it, both within the smallest screen.
+#[test]
+fn random_spells_and_accuracy_are_described() {
+    let start = || wave_lab(&[("spell_shaman_base", 0), ("spell_trap_tripwire_shock", 0)]);
+    let mut s = Session::new(start());
+    s.replay("0s").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [
+            lang.text("추첨 1..1", "Draws 1..1"),
+            lang.text("무작위 후보 8", "Random from 8"),
+        ] {
+            assert!(screen.contains(text), "{screen}");
+        }
+        assert!(
+            !screen.contains(lang.text("명중 100%", "Hit 100%")),
+            "{screen}"
+        );
+    });
+    s.key('2').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("명중 100%", "Hit 100%")),
+            "{screen}"
+        );
+    });
+    s.key('.').unwrap();
+    assert!(s.mission.world.elapsed_moves() > 0);
+    replayed(start(), &s);
 }

@@ -140,7 +140,10 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
         assert_eq!(data.healing_rate, n as f32);
         assert_eq!(data.options().int("MANA_REGEN_FLAT"), Some(i64::from(n)));
     }
-    assert_ne!(ab.magic_hash().unwrap(), ba.magic_hash().unwrap());
+    assert_ne!(
+        ab.magic_hash(|_| false).unwrap(),
+        ba.magic_hash(|_| false).unwrap()
+    );
 
     fn world(data: &Catalog) -> World<'_> {
         let map: MapSpec =
@@ -247,7 +250,10 @@ fn loosely_typed_rows_keep_their_earlier_meaning() {
         row("MANA_REGEN_IS_FLAT", "bool", json!(true)),
     ])
     .unwrap();
-    assert_eq!(data.magic_hash().unwrap(), typed.magic_hash().unwrap());
+    assert_eq!(
+        data.magic_hash(|_| true).unwrap(),
+        typed.magic_hash(|_| true).unwrap()
+    );
     assert_eq!(options.number("SKILL_TRAINING_SPEED"), Some(0.0));
     #[cfg(feature = "lua")]
     assert!(data.no_practice);
@@ -429,7 +435,10 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
         assert_eq!(data.healing_rate, 0.0002);
         assert_eq!(data.options().number("GUN_DISPERSION_DIVIDER"), Some(18.0));
     }
-    assert_eq!(core.magic_hash().unwrap(), modded.magic_hash().unwrap());
+    assert_eq!(
+        core.magic_hash(|_| true).unwrap(),
+        modded.magic_hash(|_| true).unwrap()
+    );
     assert!(names(&core, &[]).is_empty());
     assert_eq!(
         names(&modded, &[]),

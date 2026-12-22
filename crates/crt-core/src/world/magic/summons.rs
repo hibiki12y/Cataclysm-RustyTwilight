@@ -98,11 +98,7 @@ impl<'a> World<'a> {
             actor.summon = Some(s.clone());
             return Ok(actor);
         }
-        let spell = self
-            .map
-            .catalog()
-            .spell(&s.spell)
-            .context("unknown summoning spell")?;
+        let spell = self.spell(&s.spell).context("unknown summoning spell")?;
         let rules = spell.rules.as_ref().context("no summoning rules")?;
         let id = rules.product.as_deref().context("no summon id")?;
         let def = self
@@ -114,11 +110,7 @@ impl<'a> World<'a> {
             self.arcana_enabled()
                 && spell.effect == Some(SpellEffect::Summon)
                 && self.map.catalog().spawn_enabled(SpawnKind::Monster, id)
-                && self
-                    .magic
-                    .as_ref()
-                    .and_then(|m| m.known.get(&s.spell))
-                    .is_some_and(|&level| level >= s.level)
+                && self.knows_effect_source(&s.spell, s.level)
                 && (FIRST..FIRST + MAX).contains(&slot)
                 && s.cast_at <= zone_clock
                 && s.until > self.elapsed_moves

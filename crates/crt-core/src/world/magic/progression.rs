@@ -90,7 +90,7 @@ impl World<'_> {
     }
 
     pub fn spell_study_time(&self, id: &str) -> Option<u32> {
-        let spell = self.map.catalog().spell(id)?;
+        let spell = self.spell(id)?;
         let state = self.magic.as_ref()?;
         if !spell.supported() {
             return None;
@@ -115,7 +115,7 @@ impl World<'_> {
         let state = self.magic.as_ref()?;
         let &level = state.known.get(id)?;
         let xp = *state.progression.as_ref()?.xp.get(id)?;
-        let spell = self.map.catalog().spell(id)?;
+        let spell = self.spell(id)?;
         let rules = spell.rules.as_ref()?;
         Some(SpellProgress {
             xp,
@@ -217,7 +217,7 @@ impl World<'_> {
             "invalid study duration"
         );
         for (id, &base) in known {
-            let spell = self.map.catalog().spell(id).context("unknown spell")?;
+            let spell = self.spell(id).context("unknown spell")?;
             let &level = s.known.get(id).context("missing spell")?;
             let &xp = p.xp.get(id).context("missing spell XP")?;
             ensure!(

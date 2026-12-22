@@ -1,6 +1,7 @@
 //! Expand only an explicitly selected spell pack. Legacy spellbooks and
 //! fingerprints must retain their original set of supported definitions.
-use super::chains::Followup;
+pub(crate) use super::chains::Followup;
+use super::coverage::Roster;
 use super::{damage, energy, Catalog, Scale, Spell, SpellEffect, SpellEnergy};
 use crate::crafting::{RecipeCatalog, Requirements};
 use crate::{random::Random, FieldKind};
@@ -213,15 +214,32 @@ impl Catalog {
             effects.insert(super::super::optional::id(&row)?.to_owned(), row);
         }
         let mut spells = BTreeMap::new();
+        let pack = Expansion {
+            effects: &effects,
+            recipes: &recipes,
+            arcana: arcana.then_some(&*self),
+            extended,
+            later: false,
+        };
         for (id, original) in &self.magic.spells {
             let mut spell = Spell::read(&original.original)?;
             spell
-                .expand(&effects, &recipes, arcana.then_some(self), extended)
+                .expand(&pack)
                 .with_context(|| format!("reading spell {id}"))?;
             spells.insert(id.clone(), spell);
         }
         if extended {
             super::chains::validate(&mut spells);
+            self.load_later_summons(root)?;
+            let pack = Expansion {
+                effects: &effects,
+                recipes: &recipes,
+                arcana: Some(&*self),
+                extended,
+                later: true,
+            };
+            let later = Roster::new(self, &spells, &pack);
+            self.magic.later = later;
         }
         self.magic.spells = spells;
         self.magic.progression = Some(if extended {
@@ -235,14 +253,25 @@ impl Catalog {
     }
 }
 
+/// The parts of a pack that spells refer to, and the rules they may use.
+pub(super) struct Expansion<'a> {
+    effects: &'a BTreeMap<String, Value>,
+    recipes: &'a RecipeCatalog,
+    arcana: Option<&'a Catalog>,
+    extended: bool,
+    /// Accept the rules that came after the extended pack.
+    later: bool,
+}
+
 impl Spell {
-    fn expand(
-        &mut self,
-        effects: &BTreeMap<String, Value>,
-        recipes: &RecipeCatalog,
-        arcana: Option<&Catalog>,
-        extended: bool,
-    ) -> Result<()> {
+    pub(super) fn expand(&mut self, pack: &Expansion<'_>) -> Result<()> {
+        let &Expansion {
+            effects,
+            recipes,
+            arcana,
+            extended,
+            later,
+        } = pack;
         let row = &self.original;
         self.effect = None;
         let name = row["effect"].as_str().unwrap_or("");
@@ -271,16 +300,16 @@ impl Spell {
         if !extended && row.get("extra_effects").is_some()
             || row.get("targeted_monster_ids").is_some() && !swap
             || self.flags.contains("RANDOM_TARGET")
-                && !(extended && self.id == "manatouched_seeker_bolts")
+                && !(later || extended && self.id == "manatouched_seeker_bolts")
             || !melee
                 && (self.flags.contains("MOD_MELEE_STAM") || self.flags.contains("MOD_MELEE_MOVES"))
-            || ["spell_components", "effect_filter", "min_accuracy"]
+            || !later && (row.get("min_accuracy").is_some() || self.flags.contains("WONDER"))
+            || ["spell_components", "effect_filter"]
                 .iter()
                 .any(|k| row.get(*k).is_some())
             || [
                 "RANDOM_AOE",
                 "MOD_MELEE_DAMAGE",
-                "WONDER",
                 "DIVIDE_DAMAGE",
                 "DAMAGE_TERRAIN",
             ]
@@ -407,6 +436,11 @@ impl Spell {
         let mut mods = &Value::Null;
         let mut product = None;
         let effect = match row["effect"].as_str() {
+            // Its own effect never runs: the list of extra spells replaces it.
+            _ if later && self.flags.contains("WONDER") => {
+                (power != 0 && row.get("extra_effects").is_some()).then_some(SpellEffect::Wonder)
+            }
+            _ if self.rite.is_some() => Some(SpellEffect::Rite),
             Some("directed_push")
                 if extended
                     && hostile
@@ -477,6 +511,7 @@ impl Spell {
                             mods = effects.get(effect_str).context("missing physical effect")?;
                         }
                         "downed" | "stunned" | "blind" if hostile => {}
+                        "corroding" if later && hostile => {}
                         "cold" | "bio_acidburn" if duration.base == 0 && power > 0 => {}
                         "magic_slowed"
                         | "entangled"
@@ -506,7 +541,10 @@ impl Spell {
                 {
                     Some(SpellEffect::Heal)
                 } else if (hostile || extended && own && power > 0)
-                    && (power > 0 || self.power.limit > 0 || status.is_some())
+                    && (power > 0
+                        || self.power.limit > 0
+                        || status.is_some()
+                        || later && field.is_some())
                 {
                     damage(row["damage_type"].as_str().unwrap_or("true")).map(SpellEffect::Attack)
                 } else if own && status.is_some() && power == 0 {

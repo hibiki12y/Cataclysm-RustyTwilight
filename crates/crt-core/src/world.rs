@@ -79,8 +79,8 @@ pub use items::{
 };
 pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
 pub use magic::{
-    PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReport,
-    SpellStatus,
+    PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReach,
+    SpellReport, SpellStatus,
 };
 pub use martial::ActiveBuff;
 pub use mobility::Posture;

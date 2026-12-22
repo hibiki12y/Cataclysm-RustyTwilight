@@ -56,7 +56,7 @@ impl World<'_> {
 
     pub(in crate::world) fn validate_spell_hit(&self, hit: &AttackReport, id: &str) -> Result<()> {
         let data = self.map.catalog();
-        let spell = data.spell(id).context("unknown spell impact")?;
+        let spell = self.spell(id).context("unknown spell impact")?;
         let first = hit.damage.first().context("missing spell damage")?;
         let valid = match hit.source {
             AttackSource::Projectile => spell.rules.as_ref().is_some_and(|r| {
@@ -69,6 +69,8 @@ impl World<'_> {
                     + 32 * i32::from(spell.scale_str);
                 let base = spell.power(0).1.max(spell.power(spell.level_cap).1);
                 let limit = f64::from(base) * (1. + data.spell_stat_scale() * f64::from(delta));
+                // An exact hit deals 90% to 110% of the amount.
+                let limit = limit * if self.exact_spells() { 1.1 } else { 1. };
                 let adds_melee = r.melee_edge
                     || r.melee_types.contains(&first.kind)
                     || spell.flags.contains("ADD_MELEE_DAM");
