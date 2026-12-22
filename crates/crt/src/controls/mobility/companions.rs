@@ -1,12 +1,46 @@
 //! Replays record the shortest cursor path. Checkpoints retain the
 //! physical vessel or battery, including an uncommitted selection.
-use super::{direction_for_key, step_key, MobilityMenu, Phase, Session};
+#[cfg(test)]
+mod sample;
+
+use super::{
+    actions::{pets, robots, AnimalAction},
+    direction_for_key, step_key, MobilityMenu, Phase, Session,
+};
 use crate::controls::Notice;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     AnimalProduct, Direction, Livestock, MechAction, MechStatus, MilkUse, Point, World,
 };
 use serde::{Deserialize, Serialize};
+
+/// Every action of the list of animals and robots, in the order of BN's
+/// menus. A new action is its own file, such as `companions/harness.rs`, its
+/// `mod` line above and one entry here. See `actions.rs`.
+pub(super) const ACTIONS: &[&AnimalAction] = &[
+    &robots::CARD,
+    &robots::PAY,
+    &pets::PUSH,
+    &pets::LEAD,
+    &pets::RENAME,
+    &pets::BAG,
+    &pets::ARMOR,
+    &pets::PLAY,
+    &pets::TRAIN,
+    &pets::TIE,
+    &pets::LEASH,
+    &pets::MILK,
+    &pets::SHEAR,
+    &pets::SADDLE,
+    &pets::MOUNT,
+    &robots::BATTERY,
+    &robots::RELOAD,
+    &robots::UNLOAD,
+    &pets::ORDERS,
+    &robots::DEACTIVATE,
+    #[cfg(test)]
+    &sample::GREET,
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

@@ -3,14 +3,16 @@
 use super::{
     arrow, fit_name, step_key, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
 };
-use crate::controls::CompanionChoice;
+use crate::{controls::CompanionChoice, mission::Mission};
 use crt_core::{
-    AnimalProduct, AnimalWorkReport, Direction, MechAction, MechStatus, MilkUse, RobotReload,
+    AnimalProduct, AnimalWorkReport, Direction, LeashAction, Livestock, MechAction, MechStatus,
+    MilkUse, Monster, PetArmorAction, PetBagAction, PetPlayReport, PetTrainingReport, RobotReload,
+    RobotShutdown,
 };
 
 impl Language {
     /// BN names the card in its prompt and in the missing-card notice.
-    pub(in crate::view) fn security_card(self, id: &str) -> &'static str {
+    pub(crate) fn security_card(self, id: &str) -> &'static str {
         if id == "id_military" {
             self.text("군용 ID 카드", "Military ID card")
         } else {
@@ -49,7 +51,7 @@ impl Language {
     }
 
     /// BN prints the `pet` duration in whole units.
-    pub(in crate::view) fn friendship_time(self, seconds: u64) -> String {
+    pub(crate) fn friendship_time(self, seconds: u64) -> String {
         let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
         match (h, m, s) {
             (0, 0, s) => format!("{s}{}", self.text("초", " s")),
@@ -430,22 +432,7 @@ impl View {
                     named(&off.item)
                 )),
             ));
-            for (shown, ko, en) in [
-                (
-                    off.bag_contents,
-                    "가방 내용물 → 발밑",
-                    "Bag contents → your feet",
-                ),
-                (off.bag, "가방 → 발밑", "Bag → your feet"),
-                (off.armor, "갑옷 → 로봇 자리", "Armor → its square"),
-                (off.leash, "목줄 → 소지품", "Leash → inventory"),
-                (off.tack, "마구 → 소지품", "Tack → inventory"),
-                (off.battery, "배터리 → 발밑", "Battery → your feet"),
-            ] {
-                if shown {
-                    lines.push(line(tr(ko, en)));
-                }
-            }
+            lines.extend(self.language.shutdown_drops(&off).map(line));
             // One row per id, so a narrow panel never cuts a dropped item.
             lines.extend(
                 off.ammo
@@ -635,24 +622,7 @@ impl View {
                         }
                     }
                     if moves.is_none() {
-                        let reason = if stock.winter {
-                            tr("겨울에는 털을 깎을 수 없습니다.", "Cannot shear in winter.")
-                                .to_owned()
-                        } else if stock.sheared_seconds > 0 {
-                            format!(
-                                "{} {}s",
-                                tr("털이 자랄 때까지", "Regrowth in"),
-                                stock.sheared_seconds
-                            )
-                        } else if tool.is_none() {
-                            tr(
-                                "사용 가능한 가위를 휴대하세요.",
-                                "Carry a working pair of shears.",
-                            )
-                            .to_owned()
-                        } else {
-                            tr("지금은 작업할 수 없습니다.", "Cannot work here now.").to_owned()
-                        };
+                        let reason = self.language.shear_refusal(&stock, tool.is_some());
                         lines.push(self.paint(AMBER, line(&reason)));
                     }
                 }
@@ -949,4 +919,111 @@ impl View {
 /// Cash-card charges are cents.
 fn dollars(cents: u64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// Words that the list of animal actions shares with the panels above. The
+/// list itself is in `controls/mobility/actions.rs`.
+impl Language {
+    fn plain(self) -> View {
+        View {
+            language: self,
+            color: false,
+        }
+    }
+
+    pub(crate) fn creature_label(self, game: &Mission, m: &Monster, dir: Direction) -> String {
+        format!("{} {}", arrow(dir), self.plain().live_monster(game, m).2)
+    }
+
+    /// One physical item, with its id as in the item menus.
+    pub(crate) fn item_label(self, game: &Mission, id: u64) -> String {
+        let view = self.plain();
+        let item = game.world.instance(id);
+        let name = item.map_or("?", |item| view.instance_name(game, item));
+        format!("#{id} {name}")
+    }
+
+    pub(crate) fn kind_label(self, game: &Mission, id: &str) -> String {
+        let kind = game.world.map().catalog().item_kind(id);
+        kind.map_or(id, |kind| self.plain().item(game, kind).1)
+            .to_owned()
+    }
+
+    pub(crate) fn leash_words(self, action: LeashAction) -> (&'static str, &'static str) {
+        (self.leash_action(action), self.leash_feedback(action))
+    }
+
+    pub(crate) fn bag_report(self, action: PetBagAction) -> &'static str {
+        self.bag_feedback(action)
+    }
+
+    pub(crate) fn armor_report(self, action: PetArmorAction) -> &'static str {
+        self.armor_feedback(action)
+    }
+
+    pub(crate) fn play_words(self, resuming: bool) -> &'static str {
+        self.play_verb(resuming)
+    }
+
+    pub(crate) fn play_report(self, report: PetPlayReport) -> String {
+        self.plain().play_feedback(report)
+    }
+
+    pub(crate) fn training_words(self, resuming: bool) -> &'static str {
+        self.training_verb(resuming)
+    }
+
+    pub(crate) fn training_report(self, report: PetTrainingReport) -> String {
+        self.plain().training_feedback(report)
+    }
+
+    pub(crate) fn animal_work_report(self, report: AnimalWorkReport) -> String {
+        self.plain().animal_work_feedback(report)
+    }
+
+    pub(crate) fn friendship_report(self, seconds: u64) -> String {
+        format!(
+            "{}{}{}",
+            self.text("친선이 깊어져 ", "Friendship grows: it follows you for "),
+            self.friendship_time(seconds),
+            self.text(" 동안 따라옵니다.", ".")
+        )
+    }
+
+    /// Where the gear of a robot goes when it is turned off, in BN's order.
+    pub(crate) fn shutdown_drops(self, off: &RobotShutdown) -> impl Iterator<Item = &'static str> {
+        [
+            (
+                off.bag_contents,
+                "가방 내용물 → 발밑",
+                "Bag contents → your feet",
+            ),
+            (off.bag, "가방 → 발밑", "Bag → your feet"),
+            (off.armor, "갑옷 → 로봇 자리", "Armor → its square"),
+            (off.leash, "목줄 → 소지품", "Leash → inventory"),
+            (off.tack, "마구 → 소지품", "Tack → inventory"),
+            (off.battery, "배터리 → 발밑", "Battery → your feet"),
+        ]
+        .into_iter()
+        .filter(|&(shown, ..)| shown)
+        .map(move |(_, ko, en)| self.text(ko, en))
+    }
+
+    /// Why `shear_moves` is missing for a shearable animal.
+    pub(crate) fn shear_refusal(self, stock: &Livestock, tool: bool) -> String {
+        if stock.winter {
+            self.text("겨울에는 털을 깎을 수 없습니다.", "Cannot shear in winter.")
+        } else if stock.sheared_seconds > 0 {
+            let wait = self.text("털이 자랄 때까지", "Regrowth in");
+            return format!("{wait} {}s", stock.sheared_seconds);
+        } else if !tool {
+            self.text(
+                "사용 가능한 가위를 휴대하세요.",
+                "Carry a working pair of shears.",
+            )
+        } else {
+            self.text("지금은 작업할 수 없습니다.", "Cannot work here now.")
+        }
+        .to_owned()
+    }
 }

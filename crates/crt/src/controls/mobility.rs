@@ -1,6 +1,7 @@
 //! Posture changes take no time but affect future moves. Record them at
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
+pub(crate) mod actions;
 mod armor;
 mod companions;
 pub use companions::CompanionChoice;
