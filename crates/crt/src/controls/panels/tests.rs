@@ -167,7 +167,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 }
 
 /// A survivor with a pistol, its ammunition and more in the bag.
-fn stocked(rules: CampaignRules) -> Session<'static> {
+pub(crate) fn stocked(rules: CampaignRules) -> Session<'static> {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
@@ -207,19 +207,19 @@ fn free_rows(game: &Session) -> Vec<u64> {
     rows.map(|row| row.id).collect()
 }
 
-fn reload(game: &Session) -> Session<'static> {
+pub(crate) fn reload(game: &Session) -> Session<'static> {
     let (data, maps) = checkout();
     checkpoint::decode_with_maps(&encode(game), data, maps).unwrap()
 }
 
-fn replayed(game: &Session<'static>) -> Session<'static> {
+pub(crate) fn replayed(game: &Session<'static>) -> Session<'static> {
     let mut copy = Session::new(game.initial.clone());
     copy.replay(game.commands()).unwrap();
     copy
 }
 
 /// All frames in both languages at both supported sizes, which must fit.
-fn frames(game: &Session) -> Vec<String> {
+pub(crate) fn frames(game: &Session) -> Vec<String> {
     let mut all = Vec::new();
     for language in [Language::Ko, Language::En] {
         for (cols, rows) in [(56, 21), (80, 24)] {

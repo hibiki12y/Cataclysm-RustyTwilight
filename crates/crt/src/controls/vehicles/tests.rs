@@ -1,0 +1,246 @@
+//! Two devices that exist only in the tests, on a vehicle that no other test
+//! uses. One belongs to the whole vehicle, the other to each of its wheels.
+use super::*;
+use crate::{
+    client::{
+        tests::{encode, Table},
+        Command, Refused,
+    },
+    controls::panels::tests::{frames, game, reload, replayed, stocked},
+    mission::CampaignRules,
+    view::panels,
+};
+use crt_core::Wave;
+use serde_json::json;
+
+const MODEL: &str = "scooter_electric";
+
+pub(super) const LAMP: Device = Device {
+    number: 200,
+    moving: true,
+    mounts: |game, v| {
+        let here = v.prototype == MODEL && game.world.in_wave(2);
+        here.then_some(None).into_iter().collect()
+    },
+    row: |_, v, _, lang| DeviceRow {
+        name: lang
+            .text("전조등과 계기판 조명", "Headlight and dashboard")
+            .into(),
+        state: if v.lights_on {
+            lang.text("켜짐 10 W", "on 10 W").into()
+        } else {
+            lang.text("꺼짐", "off").into()
+        },
+        detail: lang
+            .text(
+                "켜 두면 배터리를 쓰고, 주변의 적이 멀리서도 차량을 알아봅니다.",
+                "Uses the battery and shows the vehicle to enemies far away.",
+            )
+            .into(),
+        enabled: true,
+    },
+    act: |game, id, _, deed| {
+        ensure!(*deed == Deed::Act('.'), "no such action");
+        game.world.vehicle_action(id, VehicleAction::ToggleLights)?;
+        Ok(Step::Changed)
+    },
+};
+
+pub(super) const WHEEL: Device = Device {
+    number: 201,
+    moving: false,
+    mounts: |_, v| {
+        let wheels = v.parts.iter().enumerate();
+        wheels
+            .filter(|(_, p)| v.prototype == MODEL && p.part == "wheel_small")
+            .map(|(i, _)| Some(i))
+            .collect()
+    },
+    row: |_, v, part, lang| {
+        let hp = v.parts[part.unwrap()].hp;
+        DeviceRow {
+            name: lang
+                .text("작은 바퀴의 공기", "Air in the small wheel")
+                .into(),
+            state: format!("{hp} HP"),
+            detail: String::new(),
+            enabled: hp > 0,
+        }
+    },
+    act: |game, id, part, deed| match deed {
+        Deed::Act('.') => Ok(Step::Text {
+            field: "loss",
+            label: ("뺄 양", "Amount to let out"),
+            text: String::new(),
+            limit: 3,
+        }),
+        Deed::Text { text, .. } => {
+            let loss = text.parse().context("not a number")?;
+            let part = part.context("a wheel is a part")?;
+            let kind = crt_core::DamageType::True;
+            game.world.damage_vehicle_part(id, part, kind, loss)?;
+            Ok(Step::Changed)
+        }
+        _ => bail!("no such action"),
+    },
+};
+
+/// Stand beside the scooter in a new campaign.
+fn parked() -> Session<'static> {
+    let mut initial = game().initial.clone();
+    let here = initial.world.player();
+    let placed = [-3i32, 3].into_iter().chain([-2, 2, -1, 1]).any(|dy| {
+        let y = (i32::from(here.y) + dy.signum()) as u16;
+        let at = crt_core::Point { x: here.x, y };
+        let world = &mut initial.world;
+        world.spawn_vehicle(MODEL, at, Direction::East, 50).is_ok()
+    });
+    assert!(placed);
+    Session::new(initial)
+}
+
+fn open() -> Command {
+    Command::Panel {
+        id: DEVICE_LIST.id.into(),
+    }
+}
+
+fn rows(game: &Session, lang: Language) -> Vec<(u64, Vec<String>, bool)> {
+    let list = panels::current(game, lang).unwrap();
+    let rows = list.rows.into_iter();
+    rows.map(|row| (row.id, row.cells, row.enabled)).collect()
+}
+
+/// Every number must be unique, because the history keeps only the number.
+#[test]
+fn devices_have_unique_numbers() {
+    let numbers: std::collections::BTreeSet<_> = DEVICES.iter().map(|d| d.number).collect();
+    assert_eq!(numbers.len(), DEVICES.len());
+    assert!(!numbers.contains(&0));
+}
+
+/// The bicycle of the garage has no device. Neither the buttons, F1 nor the
+/// console mention the list then, and a client that asks for it is refused.
+#[test]
+fn a_vehicle_without_devices_shows_no_list() {
+    let mut with = parked();
+    let mut without = game();
+    for (game, found) in [(&mut with, true), (&mut without, false)] {
+        let listed = |game: &Session| game.lists().any(|def| def.id == DEVICE_LIST.id);
+        assert_eq!(listed(game), found);
+        let labels = Language::En.choices(game);
+        assert_eq!(labels.iter().any(|item| item.label == "Devices"), found);
+        game.key('$').unwrap();
+        for frame in frames(game) {
+            let hint = ["장치 3: 지도에서 F1", "Devices 3: map, F1"];
+            assert_eq!(
+                hint.iter().any(|text| frame.contains(text)),
+                found,
+                "{frame}"
+            );
+        }
+        game.key('$').unwrap();
+        let mut table = Table::new(game);
+        if found {
+            table.done(open(), game);
+        } else {
+            table.refused(open(), game, Refused::Gone);
+        }
+    }
+}
+
+/// Both sizes and both languages show each name, state and detail in full.
+#[test]
+fn every_device_fits_on_the_smallest_screen() {
+    let mut game = parked();
+    game.open_panel(DEVICE_LIST.id).unwrap();
+    let screens = frames(&game);
+    for (lang, screens) in [Language::Ko, Language::En]
+        .into_iter()
+        .zip(screens.chunks(2))
+    {
+        let rows = rows(&game, lang);
+        assert_eq!(rows.len(), 3);
+        for screen in screens {
+            for text in rows.iter().flat_map(|(_, cells, _)| cells) {
+                assert!(screen.contains(text.as_str()), "{text}\n{screen}");
+            }
+            assert!(screen.contains(lang.text("Enter 전환", "Enter Switch")));
+            assert!(!screen.contains('…'), "{screen}");
+        }
+    }
+}
+
+/// Switch the lamp, let some air out of a wheel and break it. Each step is
+/// recorded once, tells its new state and survives a save and a replay.
+#[test]
+fn a_device_works_the_same_live_saved_and_replayed() {
+    let mut game = parked();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let ids: Vec<_> = rows(&game, Language::En).iter().map(|row| row.0).collect();
+    let choose = |row, action| Command::Choose {
+        panel: DEVICE_LIST.id.into(),
+        row,
+        action,
+    };
+    let v = |game: &Session| game.mission.world.vehicles().last().unwrap().clone();
+    table.done(choose(ids[0], '.'), &mut game);
+    assert!(v(&game).lights_on);
+    assert!(frames(&game).iter().any(|f| f.contains("on 10 W")));
+
+    let wheel = (ids[1] & 0xff_ffff) as usize - 1;
+    let full = v(&game).parts[wheel].hp;
+    for (loss, left) in [("5", full - 5), ("999", 0)] {
+        let moves = game.commands().len();
+        table.done(choose(ids[1], '.'), &mut game);
+        assert_eq!(game.commands().len(), moves, "asking is not an action");
+        // Save while the text is open.
+        let mut game2 = reload(&game);
+        for game in [&mut game, &mut game2] {
+            for ch in loss.chars().chain(['\n']) {
+                game.key(ch).unwrap();
+            }
+            assert_eq!(v(game).parts[wheel].hp, left);
+        }
+        assert!(encode(&game2) == encode(&game));
+        assert_eq!(frames(&game2), frames(&game));
+        let state = format!("{left} HP");
+        assert!(frames(&game).iter().all(|f| f.contains(&state)));
+    }
+    // The broken wheel stays in the list but cannot be used.
+    assert!(!rows(&game, Language::En)[1].2);
+    let saved = json!(game.mission.world.snapshot().unwrap());
+    assert!(game.pick(DEVICE_LIST.id, ids[1], '.').is_err());
+    let unknown = choose(ids[1] + (1 << 24), '.');
+    table.refused(unknown, &mut game, Refused::Gone);
+    assert_eq!(json!(game.mission.world.snapshot().unwrap()), saved);
+    let copy = replayed(&game);
+    assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
+}
+
+/// A moving vehicle keeps the row that needs a stop, but refuses it. A game
+/// with older rules does not have the lamp at all.
+#[test]
+fn a_device_obeys_the_motion_and_the_rules_of_the_game() {
+    let mut game = parked();
+    let id = game.mission.world.vehicles().last().unwrap().id;
+    let list = VehicleMenu::nearby(&game.mission.world);
+    let index = list.iter().position(|v| v.id == id).unwrap();
+    game.replay(&format!("${}b", "]".repeat(index))).unwrap();
+    game.replay("$e").unwrap();
+    let moved = ["$w", "$s"].into_iter().any(|keys| {
+        game.replay(keys).is_ok() && game.mission.world.boarded_vehicle().unwrap().speed != 0
+    });
+    assert!(moved);
+    game.open_panel(DEVICE_LIST.id).unwrap();
+    let enabled: Vec<_> = rows(&game, Language::En).iter().map(|row| row.2).collect();
+    assert_eq!(enabled, [true, false, false]);
+
+    let world = &game.mission.world;
+    assert_eq!(world.wave(), Some(Wave::CURRENT));
+    let v = world.vehicle(id).unwrap();
+    assert_eq!(devices(&game.mission, v).count(), 3);
+    let older = stocked(CampaignRules::Wave(Wave::of_release("0.208.0").unwrap()));
+    assert_eq!(devices(&older.mission, v).count(), 2);
+}
