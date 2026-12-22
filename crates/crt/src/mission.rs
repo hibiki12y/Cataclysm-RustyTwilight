@@ -250,6 +250,10 @@ impl Start<'_> {
         if let Some(save) = self.bn_import {
             save.validate()?;
             ensure!(
+                save.wave() == self.campaign_rules.wave(),
+                "BN import and campaign rules come from different waves"
+            );
+            ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
                         && save.spell_study().map_or(true, |study| {
@@ -1198,6 +1202,9 @@ impl<'a> Mission<'a> {
             world.place_item(battery, Item::Battery, 1)?;
             world
         };
+        if let Some(wave) = options.campaign_rules.wave().filter(|_| options.campaign) {
+            world.enable_wave(wave)?;
+        }
         let survival = survivor.is_some();
         ensure!(
             survival || requested_item.is_none(),

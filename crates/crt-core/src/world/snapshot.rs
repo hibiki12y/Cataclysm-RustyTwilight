@@ -56,6 +56,12 @@ struct Streams {
 #[serde(deny_unknown_fields)]
 pub struct WorldSnapshot {
     active: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    wave: Option<super::rules::Wave>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -253,6 +259,7 @@ impl<'a> World<'a> {
         ensure!(tiles <= MAX_TILES, "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
+            wave: self.wave,
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
@@ -359,6 +366,7 @@ impl<'a> World<'a> {
             "restore requires a fresh initial world"
         );
         s.check_zones()?;
+        ensure!(self.wave == s.wave, "changed wave rules");
         ensure!(self.pet_push == s.pet_push, "changed BN pet push rules");
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
         ensure!(

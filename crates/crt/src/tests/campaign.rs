@@ -7,195 +7,9 @@ mod community;
 mod vehicles;
 
 use super::*;
+use crate::checkpoint::imported_by;
 use crate::mission::Start;
 use crt_core::{overmap::RegionCoord, Direction, MapLibrary};
-
-/// Teacher and vehicle tests also replay older campaigns. Construct the
-/// journal those clients wrote, keeping the live loader strict about
-/// markers that belong to later revisions.
-fn imported_for_rules(
-    save: crt_core::BnSave,
-    rules: crate::mission::CampaignRules,
-) -> crt_core::BnSave {
-    use crate::mission::CampaignRules;
-    let mut source = serde_json::to_value(save).unwrap();
-    if rules < CampaignRules::DeathBlasts {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("death_blasts")
-            .unwrap();
-    }
-    if rules < CampaignRules::DeathEffects {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("death_effects")
-            .unwrap();
-    }
-    if rules < CampaignRules::RobotPulses {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("robot_pulses")
-            .unwrap();
-    }
-    if rules < CampaignRules::MonsterGuns {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("monster_guns")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeRobotItems {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_robot_items")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeRobotControls {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_robot_controls")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeCompanionActions {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_companion_actions")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeCompanions {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_companions")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetPush {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_push")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeMountedCombat {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_mounted_combat")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetStashActivity {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_stash_activity")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeMountStairs {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_mount_stairs")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeMountFear {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_mount_fear")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetTraining {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_training")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetPlay {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_play")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetFeeding {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_feeding")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetArmor {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_armor")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetBags {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_bags")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativePetLeashes {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("native_pet_leashes")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeCages {
-        source
-            .as_object_mut()
-            .unwrap()
-            .remove("caged_animals")
-            .unwrap();
-    }
-    if rules < CampaignRules::NativeEvolution {
-        source["missions"]
-            .as_object_mut()
-            .unwrap()
-            .remove("evolution")
-            .unwrap();
-        let strip = |area: &mut serde_json::Value| {
-            if let Some(actors) = area
-                .pointer_mut("/actors/states")
-                .and_then(serde_json::Value::as_array_mut)
-            {
-                for actor in actors {
-                    actor.as_object_mut().unwrap().remove("evolution").unwrap();
-                }
-            }
-        };
-        strip(&mut source["nearby"]);
-        for area in source["floors"].as_array_mut().unwrap() {
-            strip(area);
-        }
-    }
-    let journal = source["missions"].as_object_mut().unwrap();
-    for (introduced, key) in [
-        (CampaignRules::NativeTracker, "native_tracker"),
-        (CampaignRules::NativeHorde, "native_horde"),
-        (CampaignRules::NativeAnimals, "native_animals"),
-        (CampaignRules::NativePacks, "native_packs"),
-        (CampaignRules::NativeCity, "native_city"),
-        (CampaignRules::NativeDogs, "native_dogs"),
-        (CampaignRules::NativeCarriers, "native_carriers"),
-    ] {
-        if rules < introduced {
-            assert_eq!(journal.remove(key), Some(serde_json::Value::Bool(true)));
-        }
-    }
-    serde_json::from_value(source).unwrap()
-}
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
@@ -212,8 +26,8 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
 #[test]
 fn robot_item_rules_must_match_the_import() {
     use crate::mission::CampaignRules::{
-        DeathBlasts, DeathEffects, DeathSpawns, MonsterGuns, NativeRobotControls, NativeRobotItems,
-        RobotPulses,
+        self, DeathBlasts, DeathEffects, DeathSpawns, MonsterGuns, NativeRobotControls,
+        NativeRobotItems, RobotPulses,
     };
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!("crt-robot-rules-{}", std::process::id()));
@@ -233,6 +47,9 @@ fn robot_item_rules_must_match_the_import() {
     assert!(load().includes_death_effects());
     assert!(load().includes_death_blasts());
     for (save_rules, rules) in [
+        (CampaignRules::default(), CampaignRules::default()),
+        (CampaignRules::default(), DeathBlasts),
+        (DeathBlasts, CampaignRules::default()),
         (DeathBlasts, DeathBlasts),
         (DeathBlasts, DeathSpawns),
         (DeathSpawns, DeathBlasts),
@@ -251,7 +68,7 @@ fn robot_item_rules_must_match_the_import() {
         (NativeRobotItems, NativeRobotControls),
         (NativeRobotControls, NativeRobotItems),
     ] {
-        let save = imported_for_rules(load(), save_rules);
+        let save = imported_by(load(), save_rules);
         let built = Start {
             campaign: true,
             seed: Some(42),
@@ -264,10 +81,12 @@ fn robot_item_rules_must_match_the_import() {
             Ok(_) => assert_eq!(save_rules, rules),
             Err(error) => {
                 assert_ne!(save_rules, rules);
-                assert!(
-                    format!("{error:#}").contains("invalid BN world start"),
-                    "{error:#}"
-                );
+                let reason = if save_rules.wave() == rules.wave() {
+                    "invalid BN world start"
+                } else {
+                    "different waves"
+                };
+                assert!(format!("{error:#}").contains(reason), "{error:#}");
             }
         }
     }
@@ -303,6 +122,117 @@ fn resume(session: &Session) -> Session<'static> {
     assert_eq!(restored.guide_exit, session.guide_exit);
     assert_eq!(restored.guide_stair, session.guide_stair);
     restored
+}
+
+/// Change the saved game and sign it again, so that only the consistency
+/// checks can refuse it.
+fn forged(
+    session: &Session,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> anyhow::Result<Session<'static>> {
+    let (data, maps) = checkout();
+    let bytes = checkpoint::encode(data, session)?;
+    let mut file: serde_json::Value = serde_json::from_slice(&bytes)?;
+    edit(&mut file["game"]);
+    let bytes = checkpoint::signed(file)?;
+    checkpoint::decode_with_maps(&bytes, data, maps)
+}
+
+/// A new campaign writes one wave number into its rules and its world. Stop
+/// in the middle of a walk with a meal, then compare the resumed game with
+/// the uninterrupted one. A restart must begin with the same rules.
+#[test]
+fn a_new_campaign_keeps_its_wave_across_a_save_and_a_restart() {
+    use serde_json::json;
+    let (data, _) = checkout();
+    let wave = json!(crt_core::Wave::CURRENT);
+    let mut run = start(42);
+    run.replay(",14!~2").unwrap();
+    let bytes = checkpoint::encode(data, &run).unwrap();
+    let game = &serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["game"];
+    assert_eq!(game["campaign_rules"], json!({ "wave": wave }));
+    assert_eq!(game["state"]["world"]["wave"], wave);
+    let mut resumed = resume(&run);
+    for session in [&mut run, &mut resumed] {
+        session.replay("17!~1aedd").unwrap();
+        assert!(session.mission.world.in_wave(0));
+    }
+    assert_eq!(
+        checkpoint::encode(data, &resumed).unwrap(),
+        checkpoint::encode(data, &run).unwrap()
+    );
+    resumed.key('r').unwrap();
+    assert_eq!(resumed.mission.world.elapsed_moves(), 0);
+    assert_eq!(resumed.mission.world.wave(), Some(crt_core::Wave::CURRENT));
+}
+
+/// The last campaign before the waves plays on without one. Its save has no
+/// trace of the number, and a changed number, rule set or release is refused
+/// even with a correct checksum.
+#[test]
+fn a_campaign_of_0_206_never_gains_a_wave() {
+    use crate::mission::CampaignRules;
+    use serde_json::json;
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::DeathBlasts,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut old = Session::new(start.build(data, Some(maps)).unwrap());
+    old.replay(",14!~2").unwrap();
+    let mut upgraded = forged(&old, |game| {
+        assert_eq!(game["campaign_rules"], "death_blasts");
+        assert!(game["state"]["world"].get("wave").is_none());
+        game["version"] = json!("0.206.0");
+    })
+    .unwrap();
+    for session in [&mut old, &mut upgraded] {
+        session.replay("17!~1aedd").unwrap();
+        assert_eq!(session.mission.world.wave(), None);
+    }
+    assert_eq!(
+        checkpoint::encode(data, &upgraded).unwrap(),
+        checkpoint::encode(data, &old).unwrap()
+    );
+    upgraded.key('r').unwrap();
+    assert!(!upgraded.mission.world.in_wave(0));
+
+    let wave = json!(crt_core::Wave::CURRENT);
+    let refused = |session: &Session, edit: &dyn Fn(&mut serde_json::Value), reason: &str| {
+        let Err(error) = forged(session, edit) else {
+            panic!("accepted despite {reason}");
+        };
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+    };
+    refused(
+        &old,
+        &|game| game["campaign_rules"] = json!({ "wave": wave }),
+        "changed wave rules",
+    );
+    refused(
+        &old,
+        &|game| game["state"]["world"]["wave"] = wave.clone(),
+        "changed wave rules",
+    );
+    let new = self::start(42);
+    refused(
+        &new,
+        &|game| game["version"] = json!("0.206.0"),
+        "campaign rules are newer than the save",
+    );
+    refused(
+        &new,
+        &|game| game["campaign_rules"] = json!("death_blasts"),
+        "changed wave rules",
+    );
+    refused(
+        &new,
+        &|game| game["campaign_rules"] = json!({ "wave": wave.as_u64().unwrap() + 1 }),
+        "need a newer CRT",
+    );
 }
 
 /// Check real east, south, west and north round trips. The survivor's

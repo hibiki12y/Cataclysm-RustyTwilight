@@ -30,6 +30,7 @@ mod mutations;
 mod needs;
 mod parasites;
 mod ranged;
+mod rules;
 mod senses;
 mod settlement;
 mod snapshot;
@@ -91,6 +92,7 @@ pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;
 pub use ranged::{ActiveExplosive, BurstReport, RangedPreview, RangedReport};
+pub use rules::Wave;
 pub use senses::Visibility;
 pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
 pub use snapshot::WorldSnapshot;
@@ -349,6 +351,7 @@ pub use Monster as Zombie;
 pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
+    wave: Option<rules::Wave>,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
     lua_stats: Option<movement::LuaStats>,
@@ -445,6 +448,7 @@ impl<'a> World<'a> {
         Ok(Self {
             map,
             zones: zones::Zones::default(),
+            wave: None,
             community: None,
             fleet: None,
             lua_stats: None,

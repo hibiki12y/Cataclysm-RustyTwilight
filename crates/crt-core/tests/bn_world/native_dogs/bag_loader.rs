@@ -64,44 +64,13 @@ fn pet_bag_loader_rechecks_every_index_and_the_equipped_item() {
         assert!(f.load().is_err());
     }
     let mut previous = raw;
-    before_mounted_combat(&mut previous);
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_stash_activity")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_stairs")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_mount_fear")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_training")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_play")
-        .unwrap();
-    previous
-        .as_object_mut()
-        .unwrap()
-        .remove("native_pet_feeding")
-        .unwrap();
-    previous.as_object_mut().unwrap().remove("native_pet_armor");
+    rewind(&mut previous, "0.187.0");
     previous["nearby"]["actors"]["states"][0]
         .as_object_mut()
         .unwrap()
         .remove("has_armor")
         .unwrap();
-    previous.as_object_mut().unwrap().remove("native_pet_bags");
+    rewind(&mut previous, "0.184.0");
     assert!(loaded(previous.clone()).is_err());
     let old = previous["nearby"]["actors"]["states"][0]
         .as_object_mut()

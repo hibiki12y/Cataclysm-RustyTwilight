@@ -195,16 +195,7 @@ fn native_followups_verify_instance_link_and_acceptance_deadline() {
 fn native_followups_old_journal_remains_on_legacy_rules() {
     for (f, expected) in [(doctor(), 1), (uyen_files(), 3)] {
         let mut raw = serde_json::to_value(f.load().unwrap()).unwrap();
-        before_evolution(&mut raw);
-        let journal = raw["missions"].as_object_mut().unwrap();
-        journal.remove("native_carriers");
-        journal.remove("native_dogs");
-        journal.remove("native_city");
-        journal.remove("native_packs");
-        journal.remove("native_animals");
-        journal.remove("native_horde");
-        journal.remove("native_tracker");
-        journal.remove("next_mission_id");
+        rewind(&mut raw, "0.131.0");
         let s: BnSave = serde_json::from_value(raw).unwrap();
         assert!(!s.includes_native_followups());
         let mut w = event_start(&s);
@@ -468,10 +459,7 @@ fn native_provision_keeps_legacy_delivery_and_binds_snapshots() {
         .validate()
         .is_err());
     let mut raw = serde_json::to_value(&s).unwrap();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("native_provision")
-        .unwrap();
+    rewind(&mut raw, "0.137.0");
     let old: BnSave = serde_json::from_value(raw).unwrap();
     assert!(!old.includes_native_provision());
     let mut w = event_start(&old);

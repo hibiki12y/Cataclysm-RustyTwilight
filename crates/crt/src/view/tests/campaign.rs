@@ -24,7 +24,8 @@ mod weather;
 mod whistle;
 
 use super::*;
-use crate::mission::Start;
+use crate::checkpoint::imported_by;
+use crate::mission::{CampaignRules, Start};
 
 fn campaign(kit: Option<&str>) -> Session<'static> {
     let (data, maps) = populated_catalog();
@@ -41,95 +42,22 @@ fn campaign(kit: Option<&str>) -> Session<'static> {
 /// Match the CLI startup path so the checkpoint can reconstruct its BN input.
 fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'static> {
     let (data, maps) = populated_catalog();
-    // Older BN worlds predate the corresponding equipment markers.
-    let old_world =
-        save.has_world() && start.campaign_rules < crate::mission::CampaignRules::DeathBlasts;
-    let save = if old_world {
-        let mut source = serde_json::to_value(save).unwrap();
-        let fields = source.as_object_mut().unwrap();
-        fields.remove("death_blasts").unwrap();
-        if start.campaign_rules < crate::mission::CampaignRules::DeathEffects {
-            fields.remove("death_effects").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::RobotPulses {
-            fields.remove("robot_pulses").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::MonsterGuns {
-            fields.remove("monster_guns").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeRobotItems {
-            fields.remove("native_robot_items").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeRobotControls {
-            fields.remove("native_robot_controls").unwrap();
-            if let Some(actors) = fields
-                .get_mut("nearby")
-                .and_then(|area| area.pointer_mut("/actors/states"))
-                .and_then(|rows| rows.as_array_mut())
-            {
-                for actor in actors {
-                    let row = actor.as_object_mut().unwrap();
-                    for key in ["pet_duration", "paid_duration", "paid_bot", "robot_ammo"] {
-                        row.remove(key);
-                    }
-                }
-            }
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeCompanionActions {
-            fields.remove("native_companion_actions").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeCompanions {
-            fields.remove("native_companions").unwrap();
-            if let Some(actors) = fields
-                .get_mut("nearby")
-                .and_then(|area| area.pointer_mut("/actors/states"))
-                .and_then(|rows| rows.as_array_mut())
-            {
-                for actor in actors {
-                    let data = actor.as_object_mut().unwrap();
-                    for key in ["dairy", "sheared", "mount_anger"] {
-                        data.remove(key);
-                    }
-                }
-            }
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetPush {
-            fields.remove("native_pet_push").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeMountedCombat {
-            fields.remove("native_mounted_combat").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetStashActivity {
-            fields.remove("native_pet_stash_activity").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeMountStairs {
-            fields.remove("native_mount_stairs").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativeMountFear {
-            fields.remove("native_mount_fear").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetTraining {
-            fields.remove("native_pet_training").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetPlay {
-            fields.remove("native_pet_play").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetFeeding {
-            fields.remove("native_pet_feeding").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetArmor {
-            fields.remove("native_pet_armor").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetBags {
-            fields.remove("native_pet_bags").unwrap();
-        }
-        if start.campaign_rules < crate::mission::CampaignRules::NativePetLeashes {
-            fields.remove("native_pet_leashes").unwrap();
-        }
-        serde_json::from_value(source).unwrap()
-    } else {
-        save
-    };
+    let rules = start.campaign_rules;
+    let mut source = serde_json::to_value(save).unwrap();
+    // The BN files carry details that these older clients left out.
+    let mut unread: Vec<&str> = Vec::new();
+    if rules < CampaignRules::NativeRobotControls {
+        unread.extend(["pet_duration", "paid_duration", "paid_bot", "robot_ammo"]);
+    }
+    if rules < CampaignRules::NativeCompanions {
+        unread.extend(["dairy", "sheared", "mount_anger"]);
+    }
+    let actors = source.pointer_mut("/nearby/actors/states");
+    for actor in actors.and_then(|v| v.as_array_mut()).into_iter().flatten() {
+        let row = actor.as_object_mut().unwrap();
+        row.retain(|key, _| !unread.contains(&key.as_str()));
+    }
+    let save = imported_by(serde_json::from_value(source).unwrap(), rules);
     let mut mission = Start {
         campaign: true,
         seed: Some(42),
@@ -170,6 +98,45 @@ fn shows(game: &Session, labels: &[(&str, &str)]) {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");
         }
     });
+}
+
+/// The wave number is a stored rule and not a message. Play the same keys in
+/// a new campaign and in one of v0.206, reload both, and compare every frame.
+#[test]
+fn a_wave_looks_like_the_release_before_it() {
+    let (data, maps) = populated_catalog();
+    let open = |rules| {
+        let start = Start {
+            campaign: true,
+            campaign_rules: rules,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
+    };
+    let mut new = open(CampaignRules::Wave(
+        crt_core::Wave::of_release("0.207.0").unwrap(),
+    ));
+    let mut old = open(CampaignRules::DeathBlasts);
+    for keys in ["", ",14!", "~2", "@", "@"] {
+        for session in [&mut new, &mut old] {
+            session.replay(keys).unwrap();
+            let bytes = crate::checkpoint::encode(data, session).unwrap();
+            *session = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        }
+        assert!(new.mission.world.in_wave(0));
+        assert_eq!(old.mission.world.wave(), None);
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                assert_eq!(
+                    sized_frame(&new, language, cols, rows),
+                    sized_frame(&old, language, cols, rows),
+                    "{keys}"
+                );
+            }
+        }
+    }
 }
 
 /// Distinguish tile coordinates from neighboring region addresses. The

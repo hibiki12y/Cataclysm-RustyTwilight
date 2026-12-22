@@ -3,6 +3,9 @@ use crt_core::{BnSave, BodyPart, Catalog, Item, MapSpec, Point, World};
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
+#[path = "common/older.rs"]
+mod older;
+
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -775,7 +778,7 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
     for native in [false, true] {
         let mut saved = serde_json::to_value(&parsed).unwrap();
         if !native {
-            saved.as_object_mut().unwrap().remove("native_inventory");
+            older::rewind(&mut saved, "0.68.0");
         }
         let save: BnSave = serde_json::from_value(saved).unwrap();
         let mut w = fresh();
@@ -865,7 +868,7 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
         assert_eq!(bytes(&w), initial);
     }
     let mut legacy = serde_json::to_value(&save).unwrap();
-    legacy.as_object_mut().unwrap().remove("native_inventory");
+    older::rewind(&mut legacy, "0.68.0");
     assert!(serde_json::from_value::<BnSave>(legacy)
         .unwrap()
         .validate()
