@@ -19,6 +19,7 @@
 namespace {
 
 using crt_test::native_saves;
+using crt_test::use_real_mapgen;
 
 /// Measure each blast on four stationary, unarmored zombies. A fifth
 /// target stands behind a wall at the same distance as the second one.
@@ -26,7 +27,7 @@ using crt_test::native_saves;
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_blasts", "[.][crt_native_death_blasts]") {
     prepare("CRT Pressure", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
@@ -104,7 +105,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_blasts", "[.][crt_native_de
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_fire", "[.][crt_native_death_fire]") {
     prepare("CRT Ignition", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto center = who.bub_pos() + point_east;
@@ -219,7 +220,7 @@ auto slay(monster& m) -> void {
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_armor", "[.][crt_native_death_armor]") {
     prepare("CRT Plates", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
     const auto center = origin + point_east;
@@ -280,7 +281,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_armor", "[.][crt_native_dea
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_chain", "[.][crt_native_death_chain]") {
     prepare("CRT Chain", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
@@ -336,7 +337,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_chain", "[.][crt_native_dea
 TEST_CASE_METHOD(native_saves, "rusty_twilight_death_beam", "[.][crt_native_death_beam]") {
     prepare("CRT Beam", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();
@@ -390,7 +391,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_death_beam", "[.][crt_native_deat
 TEST_CASE_METHOD(native_saves, "rusty_twilight_burning", "[.][crt_native_burning]") {
     prepare("CRT Embers", point(8, 8));
     set_time(calendar::turn_zero + 12_hours);
-    disable_mapgen = false;
+    use_real_mapgen();
     auto& here = get_map();
     auto& who = get_avatar();
     const auto origin = who.bub_pos();

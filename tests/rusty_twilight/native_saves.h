@@ -10,6 +10,7 @@
 #include "game.h"
 #include "item.h"
 #include "map/map.h"
+#include "map/submap_load_manager.h"
 #include "type_id.h"
 #include "utils/path_info.h"
 #include "world.h"
@@ -19,6 +20,15 @@
 #include <string>
 
 namespace crt_test {
+
+/// BN writes map files only with the real map generator. Workers load the map border in the
+/// background and look at disable_mapgen when a job starts, so a job that a busy computer delays
+/// past this switch would replace the test field with a real region, such as a lake with a boat.
+/// Finish those jobs first.
+inline auto use_real_mapgen() -> void {
+    submap_loader.drain_lazy_loads();
+    disable_mapgen = false;
+}
 
 /// The comparison script runs each hidden test with a fresh --user-dir.
 /// Copy committed SQLite files and their WAL together while the game is idle.
