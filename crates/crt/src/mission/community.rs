@@ -64,7 +64,9 @@ impl<'a> Mission<'a> {
         } else {
             rules
         };
-        let rules = if campaign.rules >= super::CampaignRules::RanchWorks {
+        let rules = if self.world.in_wave(1) {
+            rules.with_whole_ranch(selected, data, campaign.maps, initial_seed)?
+        } else if campaign.rules >= super::CampaignRules::RanchWorks {
             rules.with_ranch_works(selected, data, campaign.maps, initial_seed)?
         } else {
             rules
