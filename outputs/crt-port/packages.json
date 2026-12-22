@@ -12,7 +12,7 @@
   "jobs_total": 128,
   "memory_reserve_gib": 18
  },
- "merged_waves": 1,
+ "merged_waves": 2,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -416,7 +416,7 @@
   },
   "combat-underground-hordes": {
    "title": "지하에서 움직이는 무리",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C19:hordes"
@@ -1986,7 +1986,7 @@
   },
   "combat-bile-release": {
    "title": "담즙 폭발의 실명과 방사선",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C03:bile"
@@ -2315,7 +2315,7 @@
   },
   "sm-trait-data": {
    "title": "변이 정의의 나머지 필드 읽기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S15:data"
@@ -2705,7 +2705,7 @@
   },
   "sm-field-kinds": {
    "title": "나머지 필드 종류와 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S09:kinds"
@@ -3327,7 +3327,7 @@
   },
   "sm-spell-rules": {
    "title": "주문 효과 분기, 명중과 경계 규칙",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M01:rules"
@@ -5850,7 +5850,7 @@
   },
   "misc-waiting": {
    "title": "숨 고르기와 날씨가 바뀔 때까지 기다리기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X03:wait"
@@ -7140,7 +7140,7 @@
   },
   "w-storm": {
    "title": "눈에 젖기, 천둥과 번개",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W16"
@@ -9605,7 +9605,7 @@
   },
   "npc-mission-land": {
    "title": "타코마 북쪽 목장과 의뢰 뒤의 토지 소유권",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N03:land"
@@ -10957,7 +10957,7 @@
   },
   "lua-option-registry": {
    "title": "게임 옵션의 공용 목록과 경고",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L05:registry"
@@ -11049,7 +11049,7 @@
   },
   "b-item-foundation": {
    "title": "물품 가져오기 분리와 개별 상태 보관소",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B22:carrier"
@@ -12423,7 +12423,7 @@
   },
   "b-world-mods": {
    "title": "월드 모드 목록 자동 적용",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B15"
@@ -12784,7 +12784,7 @@
   },
   "f-actor-slots": {
    "title": "몬스터별 상태 칸과 공용 탄생·시체 변화 기록",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -12865,7 +12865,7 @@
   },
   "f-client-panel": {
    "title": "공용 목록 화면, 명령, 알림과 기록 경로",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
@@ -12973,7 +12973,7 @@
   },
   "f-npc-state": {
    "title": "주민의 기능별 상태, 턴 단계와 복원 검사",
-   "status": "todo",
+   "status": "done",
    "area": "foundation",
    "items": [],
    "size": "L",
