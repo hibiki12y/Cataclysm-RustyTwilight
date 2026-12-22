@@ -60,9 +60,7 @@ pub(in crate::world::community) const DRILL: Feature = Feature {
     },
     act: |w, actor| {
         let npc = w.npc_mut(actor.id);
-        let Some(drill) = npc.features.drill.as_mut().filter(|d| d.turns_left > 0) else {
-            return None;
-        };
+        let drill = npc.features.drill.as_mut().filter(|d| d.turns_left > 0)?;
         drill.turns_left -= 1;
         npc.moves -= MOVES_PER_TURN;
         Some(Turn::Done)
