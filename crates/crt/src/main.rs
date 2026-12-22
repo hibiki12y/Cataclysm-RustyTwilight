@@ -1258,7 +1258,7 @@ fn main() -> Result<()> {
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
         .transpose()?;
-    let plan = compatibility.plan(&data_dir, saved.as_ref())?;
+    let plan = compatibility.plan(&data_dir, saved.as_ref(), language)?;
     let load_maps = || match &plan {
         Some(plan) => {
             let pair = plan.load_with_maps()?;

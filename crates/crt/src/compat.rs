@@ -16,8 +16,8 @@ use crt_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{checkpoint::Checkpoint, mission::Mission, print_ids};
-use world_mods::WorldMods;
+use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
+use world_mods::{Notice, WorldMods};
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -33,7 +33,7 @@ pub(crate) struct Options {
 /// The mods to load and what the player should know about them.
 pub(crate) struct Choice {
     pub plan: Option<ModPlan>,
-    pub notices: Vec<String>,
+    pub notices: Vec<Notice>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -146,10 +146,16 @@ impl Options {
         Ok(())
     }
 
-    pub fn plan(&self, data_dir: &Path, saved: Option<&Checkpoint>) -> Result<Option<ModPlan>> {
+    pub fn plan(
+        &self,
+        data_dir: &Path,
+        saved: Option<&Checkpoint>,
+        language: Language,
+    ) -> Result<Option<ModPlan>> {
         let choice = self.choose(data_dir, saved)?;
         for notice in choice.notices {
-            eprintln!("BN import: {notice}");
+            let source = language.text("BN 가져오기", "BN import");
+            eprintln!("{source}: {}", language.text(&notice.ko, &notice.en));
         }
         Ok(choice.plan)
     }
@@ -181,7 +187,10 @@ impl Options {
             Some(path) => match WorldMods::read(path, || self.directory(data_dir)) {
                 // An explicit list also works beside a damaged one.
                 Err(e) if self.mods.is_some() => {
-                    notices.push(format!("cannot compare --mods with the world: {e:#}"));
+                    notices.push(Notice {
+                        ko: format!("--mods를 월드의 모드와 비교할 수 없습니다: {e:#}"),
+                        en: format!("cannot compare --mods with the world: {e:#}"),
+                    });
                     None
                 }
                 world => world.context("choose the mods with --mods instead")?,

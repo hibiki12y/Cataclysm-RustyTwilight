@@ -67,7 +67,8 @@ fn names(ids: &[&str]) -> Vec<String> {
 fn chosen(options: &Options) -> (Option<Vec<String>>, String) {
     let choice = options.choose(&core(), None).unwrap();
     let ids = choice.plan.map(|p| p.ids().map(str::to_owned).collect());
-    (ids, choice.notices.join("\n"))
+    let lines: Vec<_> = choice.notices.into_iter().map(|n| n.en).collect();
+    (ids, lines.join("\n"))
 }
 
 fn refusal(options: &Options) -> String {
@@ -162,6 +163,43 @@ fn an_explicit_list_wins_and_reports_the_difference() {
     let (ids, notices) = explicit(&folder, &["novitamins"]);
     assert_eq!(ids, Some(names(&["bn", "novitamins"])));
     assert!(notices.contains("cannot compare --mods"), "{notices}");
+}
+
+/// A Korean player reads the same facts as an English one. Collect every kind
+/// of notice and check that both texts name the same mods and options, and
+/// that only one of them is Korean.
+#[test]
+fn world_notices_come_in_both_languages() {
+    let folder = Folder::listing(&json!(["bn", "aftershock", "speedydex"]));
+    let explicit = |ids: &[&str]| Options {
+        mods: Some(names(ids)),
+        ..folder.options()
+    };
+    let mut notices = vec![];
+    for options in [
+        folder.options(),
+        explicit(&["novitamins"]),
+        explicit(&["speedydex", "aftershock"]),
+    ] {
+        notices.extend(options.choose(&core(), None).unwrap().notices);
+    }
+    folder.write("mods.json", r#"["bn", 3]"#);
+    notices.extend(explicit(&["bn"]).choose(&core(), None).unwrap().notices);
+    assert_eq!(notices.len(), 6);
+    for notice in &notices {
+        let hangul = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+        assert!(hangul(&notice.ko), "{}", notice.ko);
+        assert!(!hangul(&notice.en), "{}", notice.en);
+        for word in [
+            "aftershock",
+            "novitamins",
+            "speedydex",
+            "--mods",
+            "--lua-mods",
+        ] {
+            assert_eq!(notice.ko.contains(word), notice.en.contains(word), "{word}");
+        }
+    }
 }
 
 /// Playing without a missing mod would lose its items. Every missing name

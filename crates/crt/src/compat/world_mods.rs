@@ -14,6 +14,12 @@ use crt_core::mods::{ModIndex, ModPlan};
 const CORE: &str = "bn";
 const LIMIT: u64 = 1024 * 1024;
 
+/// A line about the mods, in both languages.
+pub(crate) struct Notice {
+    pub ko: String,
+    pub en: String,
+}
+
 pub(super) struct WorldMods {
     /// In the order of the file, after BN's replacements and without repeats.
     ids: Vec<String>,
@@ -98,11 +104,18 @@ impl WorldMods {
 
     /// What to say about a plan made from this list. Scripts stay off until
     /// the player names their mods in --lua-mods.
-    pub fn applied(&self, index: &ModIndex, plan: &ModPlan, approved: &[String]) -> Vec<String> {
+    pub fn applied(&self, index: &ModIndex, plan: &ModPlan, approved: &[String]) -> Vec<Notice> {
         let ids = plan.ids().collect::<Vec<_>>();
-        let mut notices = vec![format!("using the mods of the world: {}", ids.join(", "))];
+        let list = ids.join(", ");
+        let mut notices = vec![Notice {
+            ko: format!("월드의 모드를 사용합니다: {list}"),
+            en: format!("using the mods of the world: {list}"),
+        }];
         if ids != self.order(index) {
-            notices.push("dependencies load first, so the list differs from mods.json".to_owned());
+            notices.push(Notice {
+                ko: "필요한 모드를 먼저 불러오므로 순서가 mods.json과 다릅니다".into(),
+                en: "dependencies load first, so the list differs from mods.json".into(),
+            });
         }
         let silent = plan
             .mods()
@@ -111,16 +124,17 @@ impl WorldMods {
             .map(|m| m.id.as_str())
             .collect::<Vec<_>>();
         if !silent.is_empty() {
-            notices.push(format!(
-                "scripts stay off in: {}. Allow them with --lua-mods in a build with --features lua",
-                silent.join(", ")
-            ));
+            let list = silent.join(", ");
+            notices.push(Notice {
+                ko: format!("스크립트가 꺼진 모드: {list}. --features lua 빌드에서 --lua-mods로 허용하세요"),
+                en: format!("scripts stay off in: {list}. Allow them with --lua-mods in a build with --features lua"),
+            });
         }
         notices
     }
 
     /// How an explicit --mods selection departs from the world's list.
-    pub fn difference(&self, index: &ModIndex, chosen: &ModPlan) -> Option<String> {
+    pub fn difference(&self, index: &ModIndex, chosen: &ModPlan) -> Option<Notice> {
         let world = self.order(index);
         let chosen = chosen.ids().collect::<Vec<_>>();
         if world == chosen {
@@ -137,17 +151,26 @@ impl WorldMods {
         let added = without(&chosen, &world);
         let mut parts = vec![];
         if !left_out.is_empty() {
-            parts.push(format!("left out: {left_out}"));
+            parts.push(("제외", "left out", left_out));
         }
         if !added.is_empty() {
-            parts.push(format!("added: {added}"));
+            parts.push(("추가", "added", added));
         }
-        if parts.is_empty() {
-            parts.push(format!("the world's order is {}", world.join(", ")));
-        }
-        Some(format!(
-            "--mods differs from the mods of the world ({})",
-            parts.join("; ")
-        ))
+        let (ko, en) = if parts.is_empty() {
+            let order = world.join(", ");
+            (
+                format!("월드의 순서: {order}"),
+                format!("the world's order is {order}"),
+            )
+        } else {
+            let join = |rows: Vec<String>| rows.join("; ");
+            let ko = parts.iter().map(|(ko, _, ids)| format!("{ko}: {ids}"));
+            let en = parts.iter().map(|(_, en, ids)| format!("{en}: {ids}"));
+            (join(ko.collect()), join(en.collect()))
+        };
+        Some(Notice {
+            ko: format!("--mods가 월드의 모드와 다릅니다 ({ko})"),
+            en: format!("--mods differs from the mods of the world ({en})"),
+        })
     }
 }
