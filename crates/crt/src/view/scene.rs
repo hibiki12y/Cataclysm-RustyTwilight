@@ -1,0 +1,226 @@
+//! The map as data. It holds what the survivor sees or remembers and
+//! nothing else: every value comes from `Seen`, which filters it.
+use std::collections::HashMap;
+
+use crt_core::{Direction, Point};
+use serde::Serialize;
+
+use super::{
+    marks::{Mark, Tone},
+    sight::Seen,
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Scene {
+    pub zone: String,
+    pub floor: i8,
+    pub width: u16,
+    pub height: u16,
+    /// Each BN id once. `Id` is an index into this list.
+    pub ids: Vec<String>,
+    /// Row by row. A square that was never seen is absent.
+    pub cells: Vec<Cell>,
+    pub bodies: Vec<Body>,
+    pub npcs: Vec<Resident>,
+    pub monsters: Vec<Creature>,
+    pub player: Avatar,
+    /// In drawing order. The first `guided` marks are the suggested route.
+    /// A client that shows a route of its own leaves these out.
+    pub marks: Vec<Mark>,
+    pub guided: usize,
+    /// The aiming cursor, which the camera follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Point>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Id(u16);
+
+/// Collects the ids of one scene in the order of their first use.
+#[derive(Default)]
+pub(super) struct Ids {
+    list: Vec<String>,
+    index: HashMap<String, Id>,
+}
+
+impl Ids {
+    pub fn id(&mut self, name: &str) -> Id {
+        if let Some(&id) = self.index.get(name) {
+            return id;
+        }
+        let id = Id(u16::try_from(self.list.len()).expect("ids of one map"));
+        self.list.push(name.into());
+        self.index.insert(name.into(), id);
+        id
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "seen", rename_all = "snake_case")]
+pub(crate) enum Cell {
+    Memory {
+        at: Point,
+        glyph: char,
+    },
+    Shown {
+        at: Point,
+        terrain: Sprite,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<Sprite>,
+        /// Missing if the terrain is known but the square is out of sight.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contents: Option<Contents>,
+    },
+}
+
+impl Cell {
+    pub fn at(&self) -> Point {
+        match *self {
+            Self::Memory { at, .. } | Self::Shown { at, .. } => at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct Contents {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicle: Option<VehicleTile>,
+    /// The item on top of the pile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<Id>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more_items: bool,
+    /// Missing if a vehicle stands on the trap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trap: Option<Trap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<Field>,
+}
+
+fn unlinked(links: &u8) -> bool {
+    *links == 0
+}
+
+/// `links` has one bit each for an equal neighbour in the north, east, south
+/// and west, starting with the lowest. A hidden neighbour never counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Sprite {
+    pub id: Id,
+    pub glyph: char,
+    #[serde(skip_serializing_if = "unlinked")]
+    pub links: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct VehicleTile {
+    pub facing: Direction,
+    /// Parts on this square from the bottom to the top.
+    pub parts: Vec<Part>,
+    /// The square from which the vehicle is steered and counted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub origin: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Part {
+    pub id: Id,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub broken: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Trap {
+    pub id: Id,
+    pub glyph: char,
+    pub dangerous: bool,
+}
+
+/// The strongest field of the square. `fallback` is an id for tilesets that
+/// lack the first one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Field {
+    pub id: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<Id>,
+    pub glyph: char,
+    pub tone: Tone,
+    pub level: u8,
+    #[serde(skip_serializing_if = "unlinked")]
+    pub links: u8,
+}
+
+/// `rises` says that the corpse can come back, never when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Body {
+    pub at: Point,
+    pub id: Id,
+    pub rises: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Resident {
+    pub at: Point,
+    /// Chooses the clothes. The same person always has the same seed.
+    pub seed: u32,
+    pub hostile: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Creature {
+    pub at: Point,
+    pub id: Id,
+    pub glyph: char,
+    pub burning: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Avatar {
+    pub at: Point,
+    pub female: bool,
+    pub worn: Vec<Id>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wielded: Option<Id>,
+}
+
+impl Scene {
+    pub(super) fn new(seen: Seen) -> Self {
+        let (width, height) = seen.size();
+        let cells = (0..height)
+            .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+            .filter_map(|at| seen.cell(at))
+            .collect();
+        let bodies = seen.bodies().collect();
+        let npcs = seen.npcs().collect();
+        let monsters = seen.monsters().collect();
+        let player = seen.avatar();
+        let mut marks = seen.route();
+        let guided = marks.len();
+        marks.extend(seen.marks());
+        Self {
+            zone: seen.zone().into(),
+            floor: seen.floor(),
+            width,
+            height,
+            cells,
+            bodies,
+            npcs,
+            monsters,
+            player,
+            marks,
+            guided,
+            focus: seen.focus(),
+            ids: seen.into_ids().list,
+        }
+    }
+
+    pub fn id(&self, id: Id) -> &str {
+        &self.ids[usize::from(id.0)]
+    }
+
+    pub fn cell(&self, at: Point) -> Option<&Cell> {
+        let index = self
+            .cells
+            .binary_search_by_key(&(at.y, at.x), |cell| (cell.at().y, cell.at().x));
+        index.ok().map(|i| &self.cells[i])
+    }
+}

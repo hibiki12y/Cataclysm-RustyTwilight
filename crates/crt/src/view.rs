@@ -15,13 +15,22 @@ mod homestead;
 mod inventory;
 mod items;
 mod maintenance;
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) mod marks;
 mod mobility;
 mod needs;
 mod powers;
 mod preview;
 mod ranged;
 mod rest;
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) mod scene;
+pub(crate) mod screen;
 mod senses;
+#[cfg(any(test, feature = "graphics"))]
+mod sight;
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) mod snapshot;
 mod tactics;
 #[cfg(test)]
 mod tests;
@@ -56,7 +65,8 @@ const DANGER: u8 = 203;
 pub const MIN_COLS: u16 = 56;
 pub const MIN_ROWS: u16 = 21;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Language {
     #[default]
     Ko,
@@ -1482,9 +1492,10 @@ impl View {
     }
 
     pub fn frame(&self, session: &Session, cols: u16, rows: u16) -> String {
-        self.frame_content(session, cols, rows, true)
+        self.screen(session, cols, rows).render(self.color)
     }
 
+    /// The painted text of a screen. Only `Screen::parse` reads it.
     fn frame_content(&self, session: &Session, cols: u16, rows: u16, draw_map: bool) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
