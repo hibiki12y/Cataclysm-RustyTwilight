@@ -775,6 +775,8 @@ impl Session<'_> {
             self.cancel();
             return Ok(());
         }
+        // P saves in both live clients. Replay files keep the old letter.
+        let key = if key == '+' { Persuade.key() } else { key };
         let world = &self.mission.world;
         let menu = &mut self.community;
         if menu.input == ClaimVictory {

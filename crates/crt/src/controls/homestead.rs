@@ -34,6 +34,28 @@ pub enum HomesteadInput {
 }
 
 impl HomesteadInput {
+    const ALL: [Self; 19] = [
+        Self::Inspect,
+        Self::Build,
+        Self::Till,
+        Self::Sow,
+        Self::Harvest,
+        Self::Fill,
+        Self::Switch,
+        Self::Wire,
+        Self::Move,
+        Self::Bash,
+        Self::Light,
+        Self::Douse,
+        Self::Card,
+        Self::Security,
+        Self::Gate,
+        Self::Fence,
+        Self::Descend,
+        Self::Disarm,
+        Self::Deploy,
+    ];
+
     pub(crate) fn available(self, game: &Mission) -> bool {
         match self {
             Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
@@ -68,7 +90,7 @@ impl HomesteadInput {
             Self::Light => 'l',
             Self::Douse => 'e',
             Self::Card => 'c',
-            Self::Security => 'r',
+            Self::Security => 'z',
             Self::Gate => 'g',
             Self::Fence => 'u',
             Self::Descend => 'n',
@@ -725,16 +747,30 @@ impl Session<'_> {
                 self.commit_commands();
             }
             _ => {
-                let input = [
-                    Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
-                    Card, Security, Gate, Fence, Descend, Disarm, Wire, Deploy,
-                ]
-                .into_iter()
-                .find(|input| input.key() == key && input.available(&self.mission))
-                .context("choose a task or close with |")?;
+                let input = HomesteadInput::ALL
+                    .into_iter()
+                    .find(|input| input.key() == key && input.available(&self.mission))
+                    .context("choose a task or close with |")?;
                 menu.select(input);
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P, Q and R save, quit and restart in both live clients, so a task with
+    /// one of them could never be chosen. R would discard the campaign.
+    #[test]
+    fn every_task_has_its_own_free_key() {
+        let mut keys = std::collections::HashSet::new();
+        for input in HomesteadInput::ALL {
+            let key = input.key();
+            assert!(!matches!(key, 'p' | 'q' | 'r'), "{input:?}");
+            assert!(keys.insert(key), "{input:?}");
+        }
     }
 }
