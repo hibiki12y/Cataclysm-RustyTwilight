@@ -1,53 +1,13 @@
-//! Reuse the terminal's localized action reports and exact path planner
-//! without formatting a second copy of the map for every camera movement.
+//! What the SDL client uses beside the snapshot: the text about one square
+//! and the names that its event loop still expects.
+pub(crate) use super::{flames::on_fire, sight::hazard};
+use super::{Mission, Point, View};
 
-pub(crate) use super::flames::on_fire;
-use super::{campaign, Language, Mission, Point, Session, View};
+/// Remove this name together with the last use in `graphics/mod.rs`.
+pub(crate) type Panel = super::snapshot::Snapshot;
 
 pub(crate) fn heading(d: crt_core::Direction) -> char {
     super::valley::arrow(d)
-}
-use crt_core::{FieldKind, World};
-use std::collections::HashSet;
-
-/// Use the same priority as the terminal hazard marker. Never reveal
-/// fire or gas at a remembered square behind a wall or smoke plume.
-pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    if !world.can_see(pos) {
-        return None;
-    }
-    world
-        .fields_at(pos)
-        .max_by_key(|(kind, n)| (*kind == FieldKind::Fire, *n, *kind))
-}
-
-pub(crate) struct Panel {
-    pub text: String,
-    pub route: HashSet<Point>,
-    pub flames: Option<String>,
-    pub vehicle: Option<String>,
-    pub trap: Option<String>,
-}
-
-impl Panel {
-    pub fn new(session: &Session, language: Language) -> Self {
-        let view = View {
-            language,
-            color: false,
-        };
-        let text = view.frame_content(session, 84, 24, false);
-        let route = View::guide(session, &campaign::exits(&session.mission))
-            .map(|guide| guide.path)
-            .unwrap_or_default();
-        let vehicle = view.vehicle_feedback(&session.mission, 95);
-        Self {
-            text,
-            route,
-            flames: view.flame_line(&session.mission, 95),
-            vehicle,
-            trap: view.trap_feedback(&session.mission, 95),
-        }
-    }
 }
 
 impl View {

@@ -1,0 +1,631 @@
+//! The map data must hold what the survivor sees or remembers and nothing
+//! else. Smoke hides squares without a turn, so one test can compare the
+//! same object in sight and out of sight.
+use super::{
+    screen::{campaign, sessions},
+    *,
+};
+use crate::{
+    checkpoint,
+    mission::{CampaignRules, Start},
+    view::{
+        marks::{Mark, Shape, Tone},
+        scene::{Cell, Scene, Sprite},
+        screen::Pick,
+        snapshot::{Pace, Snapshot},
+        weather::field_look,
+    },
+};
+use crt_core::{BnSave, FieldKind, Visibility};
+use serde_json::{json, Value};
+
+/// The order of the bits in `Sprite::links`.
+const SIDES: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+fn scene(game: &Session) -> Scene {
+    Snapshot::new(game, Language::En).scene
+}
+
+/// Fill the squares around the survivor with thick smoke.
+fn smoke(game: &mut Session) {
+    let world = &mut game.mission.world;
+    let Point { x, y } = world.player();
+    for (x, y) in (y.saturating_sub(1)..=y + 1)
+        .flat_map(|y| (x.saturating_sub(1)..=x + 1).map(move |x| (x, y)))
+    {
+        let at = Point { x, y };
+        if at != world.player() && world.map().at(at).is_some() {
+            world.add_field(at, FieldKind::Smoke, 3).unwrap();
+        }
+    }
+}
+
+/// Collect every square that the data names, except remembered squares.
+fn squares(value: &Value, found: &mut Vec<Point>) {
+    match value {
+        Value::Array(list) => list.iter().for_each(|v| squares(v, found)),
+        Value::Object(map) if map.get("seen") == Some(&json!("memory")) => {
+            let keys: Vec<_> = map.keys().map(String::as_str).collect();
+            assert_eq!(keys, ["at", "glyph", "seen"]);
+        }
+        Value::Object(map) => {
+            if let Some(at) = map.get("at") {
+                found.push(serde_json::from_value(at.clone()).unwrap());
+            }
+            map.values().for_each(|v| squares(v, found));
+        }
+        _ => {}
+    }
+}
+
+/// Check all data of a scene against the answers of the world. The aiming
+/// cursor is the player's own choice and may lie on a hidden square.
+fn honest(game: &Session) -> Scene {
+    let scene = scene(game);
+    let world = &game.mission.world;
+    let known = |at| !world.senses_enabled() || world.can_see(at);
+    let json = serde_json::to_value(&scene).unwrap();
+    for part in ["bodies", "npcs", "monsters"] {
+        let mut found = Vec::new();
+        squares(&json[part], &mut found);
+        assert_eq!(found.len(), json[part].as_array().unwrap().len());
+        assert!(found.iter().all(|&at| world.can_see(at)), "{part}");
+    }
+    let mut found = Vec::new();
+    squares(&json["marks"], &mut found);
+    let cursor = usize::from(scene.focus.is_some());
+    for &at in &found[..found.len() - cursor] {
+        assert!(known(at), "{at:?}");
+    }
+    let mut count = 0;
+    for y in 0..scene.height {
+        for x in 0..scene.width {
+            let at = Point { x, y };
+            let cell = scene.cell(at);
+            count += usize::from(cell.is_some());
+            match cell {
+                None => assert!(!known(at) && world.remembered(at).is_none()),
+                Some(&Cell::Memory { glyph, .. }) => {
+                    assert_eq!(world.visibility(at), Visibility::Remembered);
+                    assert_eq!(world.remembered(at), Some(glyph));
+                }
+                Some(Cell::Shown {
+                    terrain,
+                    furniture,
+                    contents,
+                    ..
+                }) => {
+                    assert!(known(at));
+                    assert_eq!(contents.is_some(), world.can_see(at));
+                    let field = contents.as_ref().and_then(|c| c.field.as_ref());
+                    let links = |sprite: &Sprite| sprite.links;
+                    for (links, seen) in [
+                        (links(terrain), &known as &dyn Fn(Point) -> bool),
+                        (furniture.as_ref().map_or(0, links), &known),
+                        (field.map_or(0, |f| f.links), &|p| world.can_see(p)),
+                    ] {
+                        for (bit, dir) in SIDES.into_iter().enumerate() {
+                            assert!(links & 1 << bit == 0 || at.neighbor(dir).is_some_and(seen));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(count, scene.cells.len(), "a square is listed twice");
+    scene
+}
+
+/// Walk through every mode, a lit and a dark map and thick smoke. Nothing
+/// in the scene may name a square that the survivor does not see.
+#[test]
+fn a_scene_names_only_squares_in_sight() {
+    let mut hidden = 0;
+    for (_, mut game) in sessions() {
+        honest(&game);
+        smoke(&mut game);
+        let scene = honest(&game);
+        let world = &game.mission.world;
+        // Terrain joins its hidden neighbour too, but must not say so.
+        for cell in &scene.cells {
+            let Cell::Shown { at, terrain, .. } = cell else {
+                continue;
+            };
+            for (bit, dir) in SIDES.into_iter().enumerate() {
+                let next = at.neighbor(dir).filter(|&p| world.map().at(p).is_some());
+                if next.is_some_and(|p| {
+                    !world.can_see(p)
+                        && world.map().at(p).unwrap().terrain.id
+                            == world.map().at(*at).unwrap().terrain.id
+                }) {
+                    hidden += 1;
+                    assert_eq!(
+                        terrain.links & 1 << bit,
+                        u8::from(!world.senses_enabled()) << bit
+                    );
+                }
+            }
+        }
+    }
+    assert!(hidden > 0);
+}
+
+/// A saved BN world on an open road. It has the survivor's trap, a
+/// vehicle, residents and all other current rules of a campaign.
+fn floor() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!(
+        "crt-scene-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let map = dir.join("maps/0.0.0");
+    std::fs::create_dir_all(&map).unwrap();
+    let path = dir.join("test.sav");
+    let save = json!({"turn":43200,"player":{
+        "name":"Kai","abs_pos":[2,5,0],"str_max":20,"dex_max":20,"int_max":8,"per_max":14,
+        "stamina":8000,"skills":{"melee":{"level":10}},
+        "worn":[{"typeid":"backpack"}],"inv":[{"typeid":"grenade"}]}});
+    std::fs::write(&path, format!("# version 30\n{save}")).unwrap();
+    let cells = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_pavement",144]],
+        "furniture":[[5,8,"f_table"],[6,8,"f_table"]],
+        "traps":[[3,5,"tr_nailboard"]]}]);
+    std::fs::write(map.join("0.0.0.map"), cells.to_string()).unwrap();
+    let save = BnSave::load_world(&path, data).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .prepare(data, Some(maps))
+    .unwrap();
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    Session::new(mission)
+}
+
+/// Put `id` on `at` with `place`. The scene must name both in clear air and
+/// neither of them after smoke hides the square.
+fn vanishes(
+    id: &str,
+    steps: u16,
+    pick: impl Fn(&Scene, Point) -> bool,
+    place: impl FnOnce(&mut Session, Point),
+) {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = Point { x: x + steps, y };
+    let named = |scene: &Scene| scene.ids.iter().any(|name| name == id);
+    assert!(!named(&scene(&game)) && !pick(&scene(&game), at), "{id}");
+    place(&mut game, at);
+    let clear = honest(&game);
+    assert!(pick(&clear, at), "{id} is missing: {:?}", clear.ids);
+    assert!(id.is_empty() || named(&clear));
+    smoke(&mut game);
+    assert!(!game.mission.world.can_see(at));
+    let foggy = honest(&game);
+    assert!(!pick(&foggy, at), "{id} is not hidden");
+    assert!(!named(&foggy), "{id} leaks its name");
+}
+
+fn contents<T>(
+    scene: &Scene,
+    at: Point,
+    get: impl Fn(&crate::view::scene::Contents) -> Option<T>,
+) -> Option<T> {
+    match scene.cell(at)? {
+        Cell::Shown { contents, .. } => get(contents.as_ref()?),
+        Cell::Memory { .. } => None,
+    }
+}
+
+/// Each kind of object once: visible with its id, then absent with its id
+/// and its square after smoke rises between it and the survivor.
+#[test]
+fn hidden_things_are_absent_from_the_scene() {
+    vanishes(
+        "mon_zombie_tough",
+        4,
+        |scene, at| scene.monsters.iter().any(|m| m.at == at),
+        |game, at| {
+            game.mission
+                .world
+                .spawn_monster(at, "mon_zombie_tough")
+                .unwrap()
+        },
+    );
+    vanishes(
+        "",
+        4,
+        |scene, at| scene.npcs.iter().any(|npc| npc.at == at),
+        |game, at| {
+            let world = &mut game.mission.world;
+            world.spawn_npc("survivor_camper", at).unwrap();
+        },
+    );
+    vanishes(
+        "cattail_stalk",
+        4,
+        |scene, at| contents(scene, at, |c| c.item).is_some(),
+        |game, at| {
+            let world = &mut game.mission.world;
+            world.place_item_by_id(at, "cattail_stalk", 3).unwrap();
+        },
+    );
+    vanishes(
+        "foot_pedals",
+        5,
+        |scene, at| contents(scene, at, |c| c.vehicle.clone()).is_some(),
+        |game, at| {
+            let world = &mut game.mission.world;
+            world
+                .spawn_vehicle("bicycle", at, Direction::East, 0)
+                .unwrap();
+        },
+    );
+    vanishes(
+        "fd_fire",
+        4,
+        |scene, at| contents(scene, at, |c| c.field).is_some(),
+        |game, at| {
+            game.mission
+                .world
+                .add_field(at, FieldKind::Fire, 2)
+                .unwrap()
+        },
+    );
+    // A live grenade is a mark. Its item is gone from the bag.
+    vanishes(
+        "",
+        3,
+        |scene, at| {
+            scene.marks.contains(&Mark {
+                at,
+                shape: Shape::Frame,
+                tone: Tone::Danger,
+                glyph: Some('!'),
+            })
+        },
+        |game, _| {
+            game.replay(";/grenade.@ddd.").unwrap();
+            assert!(!game.mission.world.active_explosives().is_empty());
+        },
+    );
+}
+
+/// A trap that was found stays known, but its square has to be in sight.
+/// Step back from it so that smoke can hide it.
+#[test]
+fn a_known_trap_disappears_out_of_sight() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = Point { x: x + 1, y };
+    game.replay("aa").unwrap();
+    assert!(game.mission.world.known_trap(at).is_some());
+    let clear = honest(&game);
+    let trap = contents(&clear, at, |c| c.trap).unwrap();
+    assert_eq!(clear.id(trap.id), "tr_nailboard");
+    assert!(trap.dangerous);
+    smoke(&mut game);
+    assert!(game.mission.world.known_trap(at).is_some());
+    let foggy = honest(&game);
+    assert!(contents(&foggy, at, |c| c.trap).is_none());
+    assert!(!foggy.ids.iter().any(|id| id == "tr_nailboard"));
+}
+
+/// The planner may lead across squares that nobody has seen. Compare its
+/// whole path with the marks before and after smoke hides the rest of it.
+#[test]
+fn the_suggested_route_stops_at_the_limit_of_sight() {
+    let mut game = campaign();
+    game.key('g').unwrap();
+    let path = |game: &Session| {
+        let exits = crate::view::campaign::exits(&game.mission);
+        View::guide(game, &exits).unwrap().path
+    };
+    let route = |scene: &Scene| scene.marks[..scene.guided].to_vec();
+    let world = &game.mission.world;
+    let mut expected: Vec<_> = path(&game)
+        .into_iter()
+        .filter(|&at| world.can_see(at))
+        .collect();
+    expected.sort_unstable_by_key(|at| (at.y, at.x));
+    let shown = route(&honest(&game));
+    assert!(!expected.is_empty());
+    assert_eq!(shown.iter().map(|m| m.at).collect::<Vec<_>>(), expected);
+    assert!(shown.iter().all(|mark| mark.tone == Tone::Warn));
+    smoke(&mut game);
+    let near = route(&honest(&game));
+    assert!(near.len() < path(&game).len());
+    assert!(near.iter().all(|m| game.mission.world.can_see(m.at)));
+}
+
+/// Fight a zombie on the open road. Its corpse says that it can rise, but
+/// neither the time nor a countdown. A pulped corpse stays down.
+#[test]
+fn a_corpse_only_says_that_it_can_rise() {
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let north = Point { x, y: y - 1 };
+    let world = &mut game.mission.world;
+    world.spawn_monster(north, "mon_zombie").unwrap();
+    for _ in 0..60 {
+        if game.mission.world.corpses().count() == 0 {
+            game.key('w').unwrap();
+        }
+    }
+    let corpse = game.mission.world.corpses().next().unwrap().clone();
+    assert!(corpse.revive_at.is_some());
+    let shown = honest(&game);
+    let body = shown.bodies[0];
+    assert_eq!(shown.id(body.id), "mon_zombie");
+    assert_eq!(
+        serde_json::to_value(body).unwrap(),
+        json!({"at": corpse.position, "id": body.id, "rises": true})
+    );
+    // Waiting brings the zombie closer to its return. The data stays equal.
+    game.key('.').unwrap();
+    assert_eq!(scene(&game).bodies, shown.bodies);
+    // From two squares away, smoke hides the corpse as well.
+    let mut far = Session::new(game.mission.clone());
+    far.replay("ss").unwrap();
+    assert_eq!(honest(&far).bodies.len(), 1);
+    smoke(&mut far);
+    let foggy = honest(&far);
+    assert!(foggy.bodies.is_empty());
+    assert!(!foggy.ids.iter().any(|id| id == "mon_zombie"));
+    game.replay("@cx").unwrap();
+    assert!(game.mission.world.corpses().next().unwrap().pulped);
+    assert!(!scene(&game).bodies[0].rises);
+}
+
+/// Without senses the survivor knows the whole ground, but still sees no
+/// creature, item or field through smoke. Older missions work this way.
+#[test]
+fn a_mission_without_senses_shows_only_the_ground_behind_smoke() {
+    let mut game = prison();
+    assert!(!game.mission.world.senses_enabled());
+    let all = usize::from(game.mission.world.map().width())
+        * usize::from(game.mission.world.map().height());
+    let scene = honest(&game);
+    assert_eq!(scene.cells.len(), all);
+    let world = &mut game.mission.world;
+    let shown = world
+        .monsters()
+        .iter()
+        .filter(|m| world.can_see(m.position))
+        .count();
+    assert_eq!(scene.monsters.len(), shown);
+    let hidden = Point { x: 13, y: 12 };
+    assert!(!world.can_see(hidden));
+    world.spawn_monster(hidden, "mon_zombie_tough").unwrap();
+    let blank = |scene: &Scene| {
+        let hidden = |cell: &&Cell| matches!(cell, Cell::Shown { contents: None, .. });
+        scene.cells.iter().filter(hidden).count()
+    };
+    assert!(blank(&scene) > 0);
+    let scene = honest(&game);
+    assert_eq!(scene.monsters.len(), shown);
+    assert!(!scene.ids.iter().any(|id| id == "mon_zombie_tough"));
+    let calendar = crt_core::Calendar::new(0, 0, 30).unwrap();
+    game.mission.world.enable_environment(calendar, 1).unwrap();
+    smoke(&mut game);
+    // More smoke behind the first must not show in the links of the first.
+    let Point { x, y } = game.mission.world.player();
+    for at in [(x - 2, y), (x + 2, y), (x, y - 2), (x, y + 2)].map(|(x, y)| Point { x, y }) {
+        let world = &mut game.mission.world;
+        world.add_field(at, FieldKind::Smoke, 3).unwrap();
+        assert!(!world.can_see(at));
+    }
+    let foggy = honest(&game);
+    assert_eq!(foggy.cells.len(), all);
+    assert!(blank(&foggy) > blank(&scene));
+}
+
+/// Building the data twice gives equal data and leaves the save alone. No
+/// file path and no control character may reach a client.
+#[test]
+fn a_snapshot_is_a_pure_function_of_the_session() {
+    let (data, _) = populated_catalog();
+    let source = data.source().unwrap().to_str().unwrap();
+    for (name, game) in sessions() {
+        for language in [Language::Ko, Language::En] {
+            let start_menu = game.start_menu_visible();
+            let save = || (!start_menu).then(|| checkpoint::encode(data, &game).unwrap());
+            let before = save();
+            let first = Snapshot::new(&game, language);
+            assert_eq!(first, Snapshot::new(&game, language), "{name}");
+            assert_eq!(before, save(), "{name}");
+            let text = serde_json::to_string(&first).unwrap();
+            for part in ["\\u00", source, "data/json", env!("CARGO_MANIFEST_DIR")] {
+                assert!(!text.contains(part), "{part:?} in {name}");
+            }
+        }
+    }
+}
+
+/// Every button says what to send. Shortcuts of the open screen are keys,
+/// and shortcuts that open another screen are marked as such.
+#[test]
+fn every_button_carries_its_command() {
+    let mut paging = 0;
+    for (name, game) in sessions() {
+        for language in [Language::Ko, Language::En] {
+            let snapshot = Snapshot::new(&game, language);
+            let (current, actions) = language.actions(&game);
+            assert_eq!(actions.len(), snapshot.actions.len(), "{name}");
+            for (item, (key, label)) in snapshot.actions.iter().zip(actions) {
+                let pick = match current {
+                    true => Pick::Key { key },
+                    false => Pick::Open { key },
+                };
+                assert_eq!((item.key, item.pick), (Some(key), pick), "{name}");
+                assert_eq!(item.label, label);
+            }
+            assert!(!snapshot.map || snapshot.navigation.is_empty());
+            for item in &snapshot.navigation {
+                let key = item.key.unwrap();
+                assert_eq!(item.pick, Pick::Key { key }, "{name}");
+                paging += usize::from("[]kj".contains(key));
+            }
+            let json = serde_json::to_value(&snapshot).unwrap();
+            for list in ["actions", "navigation"] {
+                for item in json[list].as_array().unwrap() {
+                    assert!(["key", "open"]
+                        .map(Value::from)
+                        .contains(&item["pick"]["cmd"]));
+                    assert_eq!(item["pick"]["key"], item["key"]);
+                }
+            }
+        }
+    }
+    assert!(paging > 0);
+}
+
+/// Save with a live grenade in the air and the cursor on a target.
+/// The restored game must give the same data, then and after the blast.
+#[test]
+fn a_restored_game_gives_the_same_snapshot() {
+    let (data, maps) = populated_catalog();
+    let mut game = campaign();
+    game.replay(";/grenade.@ddddd.*").unwrap();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    for key in [None, Some('*'), Some('.'), Some('d'), Some('~'), Some('1')] {
+        if let Some(key) = key {
+            assert_eq!(game.key(key).is_ok(), copy.key(key).is_ok());
+        }
+        for language in [Language::Ko, Language::En] {
+            let shown = Snapshot::new(&game, language);
+            assert_eq!(shown, Snapshot::new(&copy, language), "{key:?}");
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                assert_eq!(
+                    sized_frame(&game, language, cols, rows),
+                    sized_frame(&copy, language, cols, rows)
+                );
+            }
+        }
+    }
+    assert_eq!(
+        checkpoint::encode(data, &game).unwrap(),
+        checkpoint::encode(data, &copy).unwrap()
+    );
+}
+
+/// A campaign from before the senses keeps its rules. Its map has no
+/// memory, and drawing it does not write anything new into the save.
+#[test]
+fn an_earlier_campaign_is_not_changed_by_its_data() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Provisions,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let mut plain = Session::new(game.mission.clone());
+    for key in "dd~1s".chars() {
+        game.key(key).unwrap();
+        plain.key(key).unwrap();
+        for language in [Language::Ko, Language::En] {
+            let shown = Snapshot::new(&game, language);
+            assert!(shown.hud.needs.is_some());
+            let known = |cell: &Cell| matches!(cell, Cell::Shown { .. });
+            assert!(shown.scene.cells.iter().all(known));
+            sized_frame(&game, language, MIN_COLS, MIN_ROWS);
+            sized_frame(&game, language, 80, 24);
+        }
+        honest(&game);
+        assert_eq!(
+            checkpoint::encode(data, &game).unwrap(),
+            checkpoint::encode(data, &plain).unwrap()
+        );
+    }
+}
+
+/// The numbers for a client agree with the world, on foot and running. An
+/// aiming player also gets the point for the camera.
+#[test]
+fn the_panel_numbers_follow_the_survivor() {
+    let mut game = campaign();
+    let hud = Snapshot::new(&game, Language::En).hud;
+    let world = &game.mission.world;
+    assert_eq!(hud.health.value, u32::from(world.hp()));
+    assert_eq!(hud.stamina.unwrap().max, world.stamina_max());
+    assert_eq!(hud.needs.unwrap().hunger, world.needs().unwrap().hunger);
+    let speed = world.speed();
+    assert_eq!(hud.pace, Pace::Walking { speed });
+    assert_eq!(hud.seed, Some(42));
+    game.key('*').unwrap();
+    let aimed = Snapshot::new(&game, Language::En).scene;
+    assert_eq!(aimed.focus, game.aim.map(|aim| aim.target));
+    assert!(aimed.focus.is_some());
+    let cursor = aimed.marks.last().unwrap();
+    assert_eq!((Some(cursor.at), cursor.shape), (aimed.focus, Shape::Frame));
+}
+
+/// Pictures of fields are data now. Each kind needs an id of its own that
+/// BN defines, and a letter for a tileset without the picture.
+#[test]
+fn every_field_has_its_own_look() {
+    use FieldKind::*;
+    let kinds = [
+        Fire,
+        Smoke,
+        ToxicGas,
+        NuclearGas,
+        Web,
+        FungalHaze,
+        FungicidalGas,
+        Acid,
+        Electricity,
+        Water,
+        Bile,
+        Milk,
+        ColdAir,
+        Fog,
+    ];
+    let mut ids: Vec<_> = kinds.iter().map(|&kind| field_look(kind).id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), kinds.len());
+    assert!(ids.iter().all(|id| id.starts_with("fd_")));
+    assert_eq!(field_look(Fire).tone, Tone::Danger);
+    assert_eq!(field_look(FungicidalGas).fallback, Some("fd_tear_gas"));
+}
+
+/// Guard the boundary in the source. The map data asks only `Seen`, and the
+/// window reads the world for one thing: the text about a single square.
+#[test]
+fn drawing_code_does_not_read_the_world() {
+    let scene = include_str!("../scene.rs");
+    let draw = include_str!("../../graphics/draw.rs");
+    let terrain = include_str!("../../graphics/terrain.rs");
+    let words = |text: &str, word: &str| {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|w| w.eq_ignore_ascii_case(word))
+            .count()
+    };
+    for (file, text) in [("scene", scene), ("draw", draw), ("terrain", terrain)] {
+        assert_eq!(words(text, "world"), 0, "{file}.rs reads the world");
+    }
+    assert_eq!(words(scene, "mission") + words(scene, "session"), 0);
+    assert_eq!(words(terrain, "mission"), 0);
+    assert_eq!(words(draw, "mission"), 1);
+    assert_eq!(draw.matches(".inspect(&game.mission,").count(), 1);
+    // Rows are chosen by their data, not by their number or their shape.
+    for old in ["row_delta", "row_key", ".text.lines()"] {
+        assert!(!draw.contains(old), "{old}");
+    }
+}
