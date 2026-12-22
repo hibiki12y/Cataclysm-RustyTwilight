@@ -401,6 +401,31 @@ fn a_blinded_robber_loses_sight_of_the_survivor() {
     assert_ne!(after("mon_boomer_huge", &[2400, 300]), BESIDE);
 }
 
+/// Somebody at work notices a robber close by after one turn. Bile in the eyes
+/// of the robber must not change that. Otherwise the whole job passes in one
+/// step, and the robber recovers and kills the survivor in the middle of it.
+#[test]
+fn work_stops_beside_a_blinded_robber() {
+    let start = camp(5, "mon_boomer_huge", &[("thug", BESIDE)]);
+    for blind in [false, true] {
+        for timed in [false, true] {
+            let mut w = start.clone();
+            if timed {
+                w.enable_death_spawns().unwrap();
+            }
+            if blind {
+                assert!(w.kill_monster(0));
+            } else {
+                w.zombies.clear();
+            }
+            let (now, hp) = (w.elapsed_moves, w.hp());
+            assert!(!w.advance_guided_activity(60_000, |_| true).unwrap());
+            assert_eq!(w.elapsed_moves - now, 100, "{blind} {timed}");
+            assert_eq!(w.hp(), hp, "{blind} {timed}");
+        }
+    }
+}
+
 /// The goo shows a resident in the dark. The survivor sees them four squares
 /// away until the glow ends, but not the one who stood apart.
 #[test]

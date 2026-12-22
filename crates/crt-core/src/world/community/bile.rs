@@ -33,6 +33,8 @@ pub(super) const BILE: Feature = Feature {
         Ok(())
     }),
     pass: |w, id, _| w.wear_off_bile(id),
+    // An enemy can see again within this action, so time passes turn by turn.
+    busy: |w, npc| npc.hostile && w.blind_resident(npc),
     ..Feature::NONE
 };
 
