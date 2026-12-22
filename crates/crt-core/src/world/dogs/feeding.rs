@@ -188,7 +188,7 @@ impl World<'_> {
     }
 
     fn offered_food(&self, it: ItemInstance) -> Option<&ItemDefinition> {
-        if it.position.is_some() || it.equipped || self.conjuration(it.id).is_some() {
+        if it.position.is_some() || it.equipped || self.conjured_seconds(it.id).is_some() {
             return None;
         }
         let kind = self.contents(it.id).map_or(it.kind, |c| c.kind);

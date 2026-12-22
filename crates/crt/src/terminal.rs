@@ -1,7 +1,8 @@
 use std::io::{self, Write};
+use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::ResetColor;
 use crossterm::terminal::{
     self, Clear, ClearType, DisableLineWrap, EnableLineWrap, EnterAlternateScreen,
@@ -12,34 +13,33 @@ use crossterm::{execute, queue};
 use crate::client::slots::{Slots, Storage};
 use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
-use crate::view::{Language, View, MIN_COLS, MIN_ROWS};
+use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
 
 /// F1 is a local overlay. Opening, paging or canceling does not touch the
 /// session. Only a confirmed selection sends a command.
 struct Actions {
-    contextual: bool,
-    entries: Vec<(char, &'static str)>,
+    entries: Vec<ActionItem>,
     index: usize,
 }
 
 impl Actions {
     fn new(language: Language, session: &Session) -> Self {
-        let (contextual, mut entries) = language.actions(session);
+        let mut entries = language.choices(session);
         if !session.editing()
             && !session.conversation_prompt()
             && matches!(
                 session.mode,
                 Mode::Community | Mode::Powers | Mode::Tactics | Mode::Homestead
             )
-            && !entries.iter().any(|(key, _)| *key == '.')
+            && !entries.iter().any(|item| item.key == Some('.'))
         {
-            entries.push(('.', language.text("실행", "Confirm")));
+            entries.push(ActionItem {
+                key: Some('.'),
+                label: language.text("실행", "Confirm").into(),
+                pick: Command::Key { key: '.' },
+            });
         }
-        Self {
-            contextual,
-            entries,
-            index: 0,
-        }
+        Self { entries, index: 0 }
     }
 
     fn page(rows: u16) -> usize {
@@ -58,15 +58,17 @@ impl Actions {
             ),
             String::new(),
         ];
-        for (i, &(key, name)) in self.entries.iter().enumerate().skip(start).take(page) {
-            let key = if key == '\u{8}' {
-                '←'
-            } else {
-                key.to_ascii_uppercase()
+        for (i, item) in self.entries.iter().enumerate().skip(start).take(page) {
+            // A list without a key of its own opens from here.
+            let key = match item.key {
+                Some('\u{8}') => '←',
+                Some(key) => key.to_ascii_uppercase(),
+                None => ' ',
             };
             lines.push(format!(
-                "  {}   {key}    {name}",
-                if i == self.index { '>' } else { ' ' }
+                "  {}   {key}    {}",
+                if i == self.index { '>' } else { ' ' },
+                item.label
             ));
         }
         lines.extend([
@@ -115,6 +117,138 @@ fn input(code: KeyCode) -> Option<Input> {
     })
 }
 
+fn too_small((cols, rows): (u16, u16)) -> bool {
+    cols < MIN_COLS || rows < MIN_ROWS
+}
+
+/// What a key asks of the game. None means that it changed the F1 overlay
+/// or nothing at all.
+fn request(
+    key: KeyEvent,
+    actions: &mut Option<Actions>,
+    session: &Session,
+    language: Language,
+    size: (u16, u16),
+) -> Option<Command> {
+    let small = too_small(size);
+    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        return Some(Command::Quit {});
+    }
+    if session.question.is_some() && !small {
+        let held = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER;
+        let plain = !key.modifiers.intersects(held);
+        return Some(keys::answer(input(key.code).filter(|_| plain)));
+    }
+    if key.code == KeyCode::F(1) && !small {
+        *actions = if actions.is_some() {
+            None
+        } else {
+            Some(Actions::new(language, session)).filter(|menu| !menu.entries.is_empty())
+        };
+        return None;
+    }
+    if let Some(menu) = actions {
+        return match key.code {
+            KeyCode::Esc => {
+                *actions = None;
+                None
+            }
+            KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
+            KeyCode::Enter if !small => {
+                let cmd = menu.entries[menu.index].pick.clone();
+                *actions = None;
+                Some(cmd)
+            }
+            code => {
+                menu.navigate(code, size.1);
+                None
+            }
+        };
+    }
+    if small {
+        // The game is hidden. Do not answer a prompt nobody can read.
+        return match key.code {
+            KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
+            KeyCode::Esc if session.question.is_some() || keys::prompt_exit(session).is_none() => {
+                Some(Command::Back {})
+            }
+            _ => None,
+        };
+    }
+    input(key.code).map(|key| Command::Press { key })
+}
+
+/// The key that answered a question, until it is released. Most terminals
+/// send a held key as separate presses, so only the time between them tells.
+struct Answered {
+    code: KeyCode,
+    modifiers: KeyModifiers,
+    /// A press after a longer pause is a new one.
+    pause: Duration,
+}
+
+impl Answered {
+    /// The longest usual delay before a held key starts to repeat.
+    const FIRST: Duration = Duration::from_millis(700);
+    /// Repeats follow each other faster than a finger can.
+    const NEXT: Duration = Duration::from_millis(150);
+
+    fn by(key: KeyEvent) -> Self {
+        // Letting go of Shift first turns a held Y into y.
+        let code = match key.code {
+            KeyCode::Char(ch) => KeyCode::Char(ch.to_ascii_lowercase()),
+            code => code,
+        };
+        Self {
+            code,
+            modifiers: key.modifiers - KeyModifiers::SHIFT,
+            pause: Self::FIRST,
+        }
+    }
+
+    fn held(&self, key: KeyEvent, waited: Duration) -> bool {
+        let new = Self::by(key);
+        (new.code, new.modifiers) == (self.code, self.modifiers) && waited <= self.pause
+    }
+}
+
+/// What the terminal remembers between two keys.
+#[derive(Default)]
+struct Keyboard {
+    actions: Option<Actions>,
+    answered: Option<Answered>,
+}
+
+impl Keyboard {
+    /// The command of a key that came after `waited`. The key that answered a
+    /// question does nothing more while it is held.
+    fn command(
+        &mut self,
+        key: KeyEvent,
+        waited: Duration,
+        session: &Session,
+        language: Language,
+        size: (u16, u16),
+    ) -> Option<Command> {
+        let answered = self.answered.take();
+        if key.kind == KeyEventKind::Release {
+            self.answered = answered.filter(|last| !last.held(key, Duration::ZERO));
+            return None;
+        }
+        if let Some(last) = answered.filter(|last| last.held(key, waited)) {
+            self.answered = Some(Answered {
+                pause: Answered::NEXT,
+                ..last
+            });
+            return None;
+        }
+        let cmd = request(key, &mut self.actions, session, language, size)?;
+        // Every command closes an open question.
+        self.answered = session.question.map(|_| Answered::by(key));
+        Some(cmd)
+    }
+}
+
 struct Screen;
 
 impl Drop for Screen {
@@ -139,18 +273,17 @@ pub(crate) fn play<'a>(
     let _screen = Screen;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
-    let mut actions: Option<Actions> = None;
+    let mut keyboard = Keyboard::default();
     let mut slots = Slots::new(storage.manual.path);
     let mut walk = None;
     loop {
-        let (cols, rows) = terminal::size()?;
-        let small = cols < MIN_COLS || rows < MIN_ROWS;
-        let frame = if small {
+        let size @ (cols, rows) = terminal::size()?;
+        let frame = if too_small(size) {
             format!(
                 "{} {MIN_COLS}x{MIN_ROWS}   Q",
                 view.language.text("터미널 최소 크기", "Minimum size")
             )
-        } else if let Some(menu) = &actions {
+        } else if let Some(menu) = &keyboard.actions {
             menu.frame(view.language, rows)
         } else {
             view.frame(session, cols, rows)
@@ -159,55 +292,13 @@ pub(crate) fn play<'a>(
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;
         out.flush()?;
 
+        // Presses that arrived during the last command were not waited for.
+        let ready = Instant::now();
         let Event::Key(key) = event::read()? else {
             continue;
         };
-        if key.kind == KeyEventKind::Release {
-            continue;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            break;
-        }
-        if key.code == KeyCode::F(1) && !small {
-            actions = if actions.is_some() {
-                None
-            } else {
-                Some(Actions::new(view.language, session))
-            };
-            continue;
-        }
-        let cmd = if let Some(menu) = &mut actions {
-            match key.code {
-                KeyCode::Esc => {
-                    actions = None;
-                    continue;
-                }
-                KeyCode::Char('q' | 'Q') => Command::Quit {},
-                KeyCode::Enter if !small => {
-                    let key = menu.entries[menu.index].0;
-                    let contextual = menu.contextual;
-                    actions = None;
-                    if contextual {
-                        Command::Key { key }
-                    } else {
-                        Command::Open { key }
-                    }
-                }
-                code => {
-                    menu.navigate(code, rows);
-                    continue;
-                }
-            }
-        } else if small {
-            // The game is hidden. Do not answer a prompt nobody can read.
-            match key.code {
-                KeyCode::Char('q' | 'Q') => Command::Quit {},
-                KeyCode::Esc if keys::prompt_exit(session).is_none() => Command::Back {},
-                _ => continue,
-            }
-        } else if let Some(key) = input(key.code) {
-            Command::Press { key }
-        } else {
+        let waited = ready.elapsed();
+        let Some(cmd) = keyboard.command(key, waited, session, view.language, size) else {
             continue;
         };
         // A refused key shows nothing in live play. Replays report it as an error.
@@ -234,6 +325,132 @@ mod tests {
             Command::Key { key } => Some(key),
             other => panic!("{code:?} was {other:?}"),
         }
+    }
+
+    /// Play real terminal keys. R only asks, Y restarts, and F1 or Ctrl+Y
+    /// cancel although the game knows no such keys. The last entry of the F1
+    /// list asks as well. While the window is too small to show the question,
+    /// Y does nothing and Esc cancels.
+    #[test]
+    fn r_and_the_action_list_ask_before_a_restart() {
+        use crate::client::tests::{campaign, encode, Table};
+        const SIZE: (u16, u16) = (MIN_COLS, MIN_ROWS);
+        let mut game = campaign(crate::mission::CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let mut menu = None;
+        let fresh = encode(&game);
+        table.type_keys("a5", &mut game);
+        let played = encode(&game);
+        let mut press = |game: &mut Session<'static>, code, held, size| {
+            let key = KeyEvent::new(code, held);
+            if let Some(cmd) = request(key, &mut menu, game, Language::Ko, size) {
+                table.done(cmd, game);
+            }
+            assert!(game.question.is_none() || menu.is_none());
+            game.question.is_some()
+        };
+        let none = KeyModifiers::NONE;
+        for (code, held) in [
+            (KeyCode::F(1), none),
+            (KeyCode::Tab, none),
+            (KeyCode::Char('y'), KeyModifiers::CONTROL),
+            (KeyCode::Char('q'), none),
+            (KeyCode::Char('r'), none),
+            (KeyCode::Enter, none),
+        ] {
+            assert!(press(&mut game, KeyCode::Char('r'), none, SIZE));
+            assert!(!press(&mut game, code, held, SIZE), "{code:?}");
+            assert!(encode(&game) == played, "{code:?}");
+        }
+        assert!(press(&mut game, KeyCode::Char('R'), none, SIZE));
+        assert!(press(&mut game, KeyCode::Char('y'), none, (40, 10)));
+        assert!(!press(&mut game, KeyCode::Esc, none, (40, 10)));
+        assert!(encode(&game) == played);
+        for answer in ['n', 'Y'] {
+            for code in [KeyCode::F(1), KeyCode::End] {
+                assert!(!press(&mut game, code, none, SIZE));
+            }
+            assert!(press(&mut game, KeyCode::Enter, none, SIZE));
+            assert!(encode(&game) == played);
+            assert!(!press(&mut game, KeyCode::Char(answer), none, SIZE));
+        }
+        assert!(encode(&game) == fresh);
+    }
+
+    /// Open the question over a pet menu, whose own Esc is held back while the
+    /// window is too small to read it. Esc must cancel the hidden question all
+    /// the same. The menu stays open, and a second Esc does nothing there.
+    #[test]
+    fn esc_cancels_a_hidden_question_over_a_submenu() {
+        use crate::client::tests::{campaign, Table};
+        let mut game = campaign(crate::mission::CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        game.mode = Mode::Mobility;
+        game.mobility.play = true;
+        assert!(keys::prompt_exit(&game).is_some());
+        table.done(Command::Restart {}, &mut game);
+        let esc = |game: &Session| {
+            let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            request(key, &mut None, game, Language::En, (40, 10))
+        };
+        let cmd = esc(&game).expect("Esc cancels");
+        table.done(cmd, &mut game);
+        assert_eq!(game.question, None);
+        assert_eq!((game.mode, game.mobility.play), (Mode::Mobility, true));
+        assert_eq!(esc(&game), None);
+    }
+
+    /// A terminal sends a held key as many presses: one, a long pause, then
+    /// quick repeats. Hold the key that answered a question. The repeats must
+    /// not wait, walk, quit or ask again. The same key works again after a
+    /// pause or a release, and another key works at once.
+    #[test]
+    fn a_held_answer_does_nothing_more() {
+        use crate::client::{
+            tests::{campaign, encode, Table},
+            Question,
+        };
+        const DELAY: Duration = Duration::from_millis(660);
+        const REPEAT: Duration = Duration::from_millis(40);
+        const TAP: Duration = Duration::from_millis(300);
+        let mut game = campaign(crate::mission::CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let mut keyboard = Keyboard::default();
+        // True when the key reached the game.
+        let mut send = |game: &mut Session<'static>, key, waited| {
+            let size = (MIN_COLS, MIN_ROWS);
+            let cmd = keyboard.command(key, waited, game, Language::Ko, size);
+            cmd.map(|cmd| table.send(cmd, game)).is_some()
+        };
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let letter = |ch| press(KeyCode::Char(ch));
+        for (answer, held) in [
+            (letter('5'), letter('5')),
+            // Shift was released first.
+            (letter('Y'), letter('y')),
+            (letter('r'), letter('r')),
+            (press(KeyCode::Up), press(KeyCode::Up)),
+            (press(KeyCode::Esc), press(KeyCode::Esc)),
+        ] {
+            game.question = Some(Question::Restart);
+            assert!(send(&mut game, answer, TAP));
+            let before = encode(&game);
+            for waited in [DELAY, REPEAT, Duration::ZERO, REPEAT] {
+                assert!(!send(&mut game, held, waited), "{held:?}");
+            }
+            assert!(game.question.is_none() && encode(&game) == before);
+            assert!(send(&mut game, held, TAP), "{held:?}");
+
+            game.question = Some(Question::Restart);
+            assert!(send(&mut game, answer, TAP));
+            let kind = KeyEventKind::Release;
+            assert!(!send(&mut game, KeyEvent { kind, ..held }, REPEAT));
+            assert!(send(&mut game, held, REPEAT), "{held:?}");
+        }
+        game.question = Some(Question::Restart);
+        assert!(send(&mut game, letter('c'), TAP));
+        let quit = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(send(&mut game, quit, REPEAT));
     }
 
     /// Navigate both trap modes via actual terminal key translation.
@@ -340,8 +557,8 @@ mod tests {
         session.key(';').unwrap();
         for language in [Language::Ko, Language::En] {
             let mut actions = Actions::new(language, &session);
-            assert!(actions.contextual);
-            assert_eq!(actions.entries[0].0, 'e');
+            assert_eq!(actions.entries[0].key, Some('e'));
+            assert_eq!(actions.entries[0].pick, Command::Key { key: 'e' });
             actions.navigate(KeyCode::Up, MIN_ROWS);
             assert_eq!(actions.index, actions.entries.len() - 1);
             actions.navigate(KeyCode::Down, MIN_ROWS);

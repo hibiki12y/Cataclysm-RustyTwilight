@@ -11,6 +11,9 @@ mod map;
 mod mapgen;
 pub mod overmap;
 mod random;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod save_formats;
 mod world;
 
 pub use attitude::{FactionRelation, MonsterAttitude};
@@ -25,11 +28,16 @@ pub use catalog::{
     Injection, InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle, Medicine,
     MeleeAttack, ModifierRule, MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationAction,
     MutationCategory, MutationCost, MutationEffects, MutationModifiers, MutationPower, NeedsRates,
-    PulseRadii, PulseTool, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
-    SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
-    TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup,
-    TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
+    PulseRadii, PulseTool, Rite, RiteMutation, Seed, ShotStats, Side, SiteRules, SpecialAttack,
+    Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics,
+    Technique, TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop,
+    TrapSetup, TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind,
+    ZombieStats,
 };
+pub use catalog::{
+    AttackDamage, BodySite, MutationAttack, MutationTraits, TraitValues, WetProtection,
+};
+pub use catalog::{GameOption, GameOptions, OptionValue};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
@@ -53,10 +61,11 @@ pub use world::{
     PurificationPreview, RadiationProtection, RadiationReading, RangedPreview, RangedReport,
     RangedWeaponState, RobotAmmo, RobotAmmoChange, RobotAmmoSlot, RobotCard, RobotDeployment,
     RobotReload, RobotShutdown, Scan, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress,
-    SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing,
-    ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility,
-    WaterPurification, Wave, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent,
-    WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    SpellReach, SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor,
+    ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome,
+    Visibility, WaterPurification, Wave, WeaponAttackUse, WeaponCondition, WeaponWear,
+    WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
+    PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

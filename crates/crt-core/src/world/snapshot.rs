@@ -155,6 +155,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<super::environment::Environment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    field_kinds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     traps: Option<super::traps::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<super::mobility::Mobility>,
@@ -301,6 +303,7 @@ impl<'a> World<'a> {
             senses: self.save_senses()?,
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
+            field_kinds: self.field_kinds()?,
             traps: self.save_traps(),
             mobility: self.mobility.clone(),
             mounts: self.mounts,
@@ -512,13 +515,14 @@ impl<'a> World<'a> {
         next.restore_worksites(s.community.as_ref(), &mut generated_zones)?;
         next.restore_ranch_gates(s.community.as_ref(), &mut generated_zones)?;
         next.restore_factory(s.community.as_ref(), &mut generated_zones)?;
+        let mut bursts = 0;
         for area in &s.zones {
             let initial = generated_zones
                 .remove(area.id.as_str())
                 .expect("generated once");
             let active = area.id == s.active;
             let zone = area
-                .restore(initial, &mut next, &mut ids, active)
+                .restore(initial, &mut next, &mut ids, &mut bursts, active)
                 .with_context(|| format!("restoring zone {}", area.id))?;
             ensure!(
                 zone.monsters
@@ -539,6 +543,11 @@ impl<'a> World<'a> {
             } else {
                 next.zones.parked.insert(area.id.clone(), Arc::new(zone));
             }
+        }
+        // A delayed creature can have followed the survivor to another map.
+        let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
+        for m in next.zombies.iter().chain(parked) {
+            next.validate_move_balance(m, bursts)?;
         }
         ensure!(
             generated
@@ -570,7 +579,7 @@ impl<'a> World<'a> {
                 "changed original bottled water contamination"
             );
         }
-        next.restore_feedback(s)?;
+        next.restore_feedback(self, s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.validate_mount()?;
         next.validate_companion_clocks()?;
@@ -580,6 +589,7 @@ impl<'a> World<'a> {
             "invalid shell position"
         );
         next.restore_environment(s.environment.as_ref())?;
+        next.check_field_kinds(s.field_kinds)?;
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
@@ -714,13 +724,13 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn restore_feedback(&mut self, s: &WorldSnapshot) -> Result<()> {
+    fn restore_feedback(&mut self, initial: &World<'_>, s: &WorldSnapshot) -> Result<()> {
         let data = self.map.catalog();
         let last = s.inventory.last_id;
         self.combat_rules = s
             .combat
             .as_ref()
-            .map(|c| c.restore(self, s.elapsed_moves, last))
+            .map(|c| c.restore(self, initial, s.elapsed_moves, last))
             .transpose()?;
         if let Some(report) = self.combat_report() {
             for attack in &report.attacks {

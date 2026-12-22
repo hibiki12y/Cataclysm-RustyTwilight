@@ -248,7 +248,7 @@ fn a_fatal_blast_ends_a_spinning_strike() {
         w.hurt_all(wounds);
         w.zombies[0].hp = 1;
         let w = first_kill(&w, |w| {
-            w.strike_with_technique(0, Some(spin), 0, Some(&mut 0), false)
+            w.strike_with_technique(0, Some(spin), 0, Some(&mut 0), false, None)
         });
         assert_eq!(w.hp() == 0, wounds > 0);
         let attacks = &w.combat_report().unwrap().attacks;

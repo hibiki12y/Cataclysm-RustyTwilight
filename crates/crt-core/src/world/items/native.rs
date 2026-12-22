@@ -1,0 +1,377 @@
+//! The state of one physical item that no other table holds.
+//!
+//! A record belongs to a physical id, never to a kind or to a stack. Its
+//! owner is a batch of one unit, so the record follows the id to another
+//! square, zone, vehicle or gun without being touched. Only four events
+//! change the table:
+//!
+//! - an import or a rule writes a record ([`World::update_item_state`]),
+//! - a pack is divided, and both parts keep the state like in item::split,
+//! - a new zone moves its ids into the shared id space,
+//! - the item is consumed, and its record goes with it.
+//!
+//! Packs with different records do not merge, as in item::stacks_with.
+use super::World;
+use crate::{
+    character::{NativeItemState, StartingItem},
+    MOVES_PER_TURN,
+};
+use anyhow::{ensure, Context, Result};
+use std::{collections::BTreeMap, sync::Arc};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+
+/// Records are shared until one changes, because every preview clones the
+/// world and divided packs start with the same state.
+#[derive(Clone, Debug, Default)]
+pub(in crate::world) struct NativeStates(BTreeMap<u64, Arc<NativeItemState>>);
+
+impl NativeStates {
+    pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
+        self.0.get(&id).map(Arc::as_ref)
+    }
+
+    pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
+        self.0.insert(id, Arc::new(state));
+    }
+
+    pub(super) fn remove(&mut self, id: u64) {
+        self.0.remove(&id);
+    }
+
+    /// The new pack `to` was taken from the pack `from`.
+    pub(super) fn divide(&mut self, from: u64, to: u64) {
+        if let Some(state) = self.0.get(&from).cloned() {
+            self.0.insert(to, state);
+        }
+    }
+
+    pub(super) fn same(&self, a: u64, b: u64) -> bool {
+        self.get(a) == self.get(b)
+    }
+
+    pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
+        self.0
+            .extend(incoming.0.into_iter().map(|(id, s)| (id + offset, s)));
+    }
+}
+
+/// The turn on which a conjured item of the BN save disappears.
+fn last_turn(state: &NativeItemState) -> Option<u64> {
+    Some(u64::from(state.conjured?.max(1)))
+}
+
+/// Whether this row or something inside it is a conjured `item` that is gone
+/// at `turn`. The state of a row belongs to its outer object.
+fn row_ended(row: &StartingItem, item: &str, turn: u64) -> bool {
+    let last = row.native.as_ref().and_then(last_turn);
+    (row.container.as_ref().unwrap_or(&row.id) == item && last.is_some_and(|n| n <= turn))
+        || row.contents.iter().any(|it| row_ended(it, item, turn))
+}
+
+impl World<'_> {
+    /// State that belongs to this copy alone, wherever the item is.
+    pub fn item_state(&self, id: u64) -> Option<&NativeItemState> {
+        self.items.native.get(id)
+    }
+
+    /// Seconds until a conjured item disappears. One that a spell made in this
+    /// game has a status with the spells, and an imported one has only a count.
+    pub fn conjured_seconds(&self, id: u64) -> Option<u32> {
+        if let Some(status) = self.conjuration(id) {
+            return Some(status.seconds);
+        }
+        let turns = self.item_state(id)?.conjured?;
+        let passed = u32::try_from(self.elapsed_moves / SECOND).unwrap_or(u32::MAX);
+        Some(turns.saturating_sub(passed))
+    }
+
+    /// The conjured items of the BN save on every floor, with the turn on
+    /// which each disappears.
+    fn imported_conjurations(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let states = self.items.native.0.iter();
+        states.filter_map(|(&id, state)| Some((id, last_turn(state)?)))
+    }
+
+    /// Whether the BN save conjured the item `id` of the type `item`, and it
+    /// is gone at `turn`. Ask the world as it was imported. What a creature
+    /// carries there gets its id only when it leaves the creature.
+    pub(in crate::world) fn conjuration_ended(&self, id: u64, item: &str, turn: u64) -> bool {
+        if id <= self.items.last_id {
+            return self
+                .conjured_kind(id)
+                .is_some_and(|kind| self.item_id(kind) == item)
+                && self
+                    .imported_conjurations()
+                    .any(|(it, last)| it == id && last <= turn);
+        }
+        let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
+        let natives = self.zombies.iter().chain(parked);
+        natives
+            .filter_map(|m| m.native.as_ref())
+            .flat_map(|native| &native.items)
+            .chain(self.original_cat_items())
+            .any(|row| row_ended(row, item, turn))
+    }
+
+    /// Remove the imported conjured items whose last turn has passed. They end
+    /// on every floor, like those of this game.
+    pub(in crate::world) fn end_imported_conjurations(&mut self) {
+        let turn = self.elapsed_moves / SECOND;
+        let ended: Vec<_> = self
+            .imported_conjurations()
+            .filter_map(|(id, last)| (last <= turn).then_some(id))
+            .collect();
+        for id in ended {
+            self.dismiss_item(id);
+        }
+    }
+
+    /// Change the state of one item on this floor, carried, stowed or
+    /// installed. This separates the item from identical copies. A record
+    /// left without content disappears.
+    pub fn update_item_state(
+        &mut self,
+        id: u64,
+        change: impl FnOnce(&mut NativeItemState),
+    ) -> Result<()> {
+        ensure!(self.in_wave(1), "item state needs the rules of wave 1");
+        let kind = self
+            .instance(id)
+            .or_else(|| self.cargo_item(id))
+            .map(|item| item.kind)
+            .or_else(|| {
+                let ammo = &self.items.ammo;
+                let mut parts = ammo.installed.values().chain(ammo.mods.values().flatten());
+                parts.find(|part| part.id == id).map(|part| part.batch.kind)
+            })
+            .context("state of a missing item")?;
+        ensure!(
+            !self
+                .item_definition(kind)
+                .is_some_and(|def| def.liquid && def.count_by_charges),
+            "a loose liquid has no state of its own"
+        );
+        let mut state = self.item_state(id).cloned().unwrap_or_default();
+        change(&mut state);
+        let state = state.nonempty();
+        ensure!(
+            state
+                .as_ref()
+                .map_or(true, |s| s.valid() && s.magazine.is_none()),
+            "invalid item state"
+        );
+        if self.instance(id).is_some() {
+            self.items.isolate(id);
+        }
+        match state {
+            Some(state) => self.items.native.insert(id, state),
+            None => self.items.native.remove(id),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{world::items::ItemDrop, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave};
+    use serde_json::json;
+    use std::{path::Path, sync::OnceLock};
+
+    const HERE: Point = Point { x: 1, y: 0 };
+    const THERE: Point = Point { x: 2, y: 0 };
+
+    fn game() -> World<'static> {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        let data = DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        });
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.prepare_gun_mods().unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w
+    }
+
+    fn labeled(label: &str) -> Option<NativeItemState> {
+        NativeItemState {
+            vars: [("item_label".to_owned(), label.to_owned())].into(),
+            ..Default::default()
+        }
+        .nonempty()
+        .filter(|_| !label.is_empty())
+    }
+
+    fn pack(id: &str, charges: u32, label: &str) -> StartingItem {
+        StartingItem {
+            id: id.into(),
+            count: 1,
+            charges: Some(charges),
+            native: labeled(label),
+            ..Default::default()
+        }
+    }
+
+    /// Put items on the survivor's square and pick all of them up.
+    fn carry(w: &mut World<'_>, item: StartingItem) -> Vec<u64> {
+        let ids = w.place_bn_stack(HERE, &[item]).unwrap();
+        for &id in &ids {
+            assert!(matches!(w.pickup(id), Outcome::PickedUp(_)));
+        }
+        ids
+    }
+
+    fn label(w: &World<'_>, id: u64) -> String {
+        w.item_state(id)
+            .map_or_else(String::new, |s| s.vars["item_label"].clone())
+    }
+
+    /// BN merges rounds on a square only when item::stacks_with finds equal
+    /// variables. Drop four packs of one kind there: only the last has the
+    /// state of an earlier pack.
+    #[test]
+    fn packs_with_different_state_do_not_merge() {
+        let mut w = game();
+        let mut drop = |text| {
+            let row = pack("9mm", 5, text);
+            w.place_overflowing(THERE, &[row], false).unwrap().remove(0)
+        };
+        let ItemDrop::Placed { ids: plain, .. } = drop("") else {
+            panic!("first pack");
+        };
+        let ItemDrop::Placed { ids: ada, .. } = drop("Ada") else {
+            panic!("a label merged into a plain pack");
+        };
+        assert!(matches!(drop("Bea"), ItemDrop::Placed { .. }));
+        assert_eq!(
+            drop("Ada"),
+            ItemDrop::Merged {
+                at: THERE,
+                into: ada[0]
+            }
+        );
+        assert_eq!(w.loose_rounds(ada[0]), Some(10));
+        assert_eq!(w.loose_rounds(plain[0]), Some(5));
+        assert_eq!(label(&w, ada[0]), "Ada");
+        assert_eq!(w.items.native.0.len(), 2, "the merged pack left no record");
+    }
+
+    /// Rounds from a gun have no state. Unload a shotgun beside a labeled
+    /// pack with room for them: they must become a pack of their own.
+    #[test]
+    fn unloaded_rounds_do_not_join_a_labeled_pack() {
+        for (text, packs) in [("Birds", 2), ("", 1)] {
+            let mut w = game();
+            let gun = StartingItem {
+                ammo: Some("shot_bird".into()),
+                ..pack("mossberg_500", 2, "")
+            };
+            let gun = carry(&mut w, gun)[0];
+            assert!(matches!(w.toggle_instance(gun), Outcome::Wielded(_)));
+            let old = carry(&mut w, pack("shot_bird", 3, text))[0];
+            w.unload().unwrap();
+            let kind = w.instance(old).unwrap().kind;
+            let found = w.instances().filter(|it| it.kind == kind).count();
+            assert_eq!(found, packs);
+            assert_eq!(w.loose_rounds(old), Some(if packs == 1 { 5 } else { 3 }));
+            assert_eq!(label(&w, old), text);
+        }
+    }
+
+    /// item::split copies the whole item. Divide a pack in every way CRT
+    /// can: a dropped part, a part for a vehicle, a thrown round, and an
+    /// import that is larger than one CRT pack.
+    #[test]
+    fn both_parts_of_a_divided_pack_keep_the_state() {
+        let mut w = game();
+        let gauze = carry(&mut w, pack("bandages", 6, "Clinic"))[0];
+        assert_eq!(w.instance(gauze).unwrap().kind, Item::Bandage);
+        assert!(matches!(w.drop_item(gauze, 2, THERE), Outcome::Dropped(_)));
+        assert_eq!(label(&w, w.items.last_id), "Clinic");
+        let stowed = w.split_into_cargo(gauze, 1).unwrap();
+        assert_eq!(label(&w, stowed), "Clinic");
+        assert_eq!(label(&w, gauze), "Clinic");
+
+        let rounds = carry(&mut w, pack("9mm", 5, "Shiny"))[0];
+        assert!(w.release_thrown(rounds, Some(THERE)));
+        let thrown = w.items.last_id;
+        assert_eq!(w.loose_rounds(thrown), Some(1));
+        assert_eq!(label(&w, thrown), "Shiny");
+        assert_eq!(w.loose_rounds(rounds), Some(4));
+
+        let pills = carry(&mut w, pack("aspirin", 41, "Daily"));
+        assert_eq!(pills.len(), 3);
+        assert!(pills.iter().all(|&id| label(&w, id) == "Daily"));
+    }
+
+    /// A record must not outlive its item. Use up a pack, and destroy a gun
+    /// with a labeled magazine and a labeled sight inside.
+    #[test]
+    fn consumed_items_take_their_records_along() {
+        let mut w = game();
+        let gauze = carry(&mut w, pack("bandages", 2, "Clinic"))[0];
+        w.spend_carried(gauze, 1);
+        assert_eq!(label(&w, gauze), "Clinic");
+        w.spend_carried(gauze, 1);
+        assert!(w.items.native.0.is_empty());
+
+        let gun = StartingItem {
+            id: "glock_19".into(),
+            count: 1,
+            magazine: Some("glockmag".into()),
+            gun_mods: vec![StartingItem {
+                id: "red_dot_sight".into(),
+                count: 1,
+                native: labeled("Sight"),
+                ..Default::default()
+            }],
+            native: labeled("Gun").map(|s| NativeItemState {
+                magazine: labeled("Magazine").map(Box::new),
+                ..s
+            }),
+            ..Default::default()
+        };
+        let gun = carry(&mut w, gun)[0];
+        assert_eq!(w.items.native.0.len(), 3);
+        let magazine = w.ranged_weapon(gun).unwrap().magazine_id.unwrap();
+        assert_eq!(label(&w, magazine), "Magazine");
+        w.update_item_state(magazine, |s| {
+            s.vars.insert("item_label".into(), "Empty".into());
+        })
+        .unwrap();
+        assert_eq!(label(&w, magazine), "Empty");
+        w.dismiss_item(gun);
+        assert!(w.items.native.0.is_empty());
+    }
+
+    /// A row stands for one object. Reject a count above one and the state
+    /// of a magazine that is not there, and leave the world as it was.
+    #[test]
+    fn a_shared_or_unowned_record_is_refused() {
+        let mut w = game();
+        let twice = StartingItem {
+            count: 2,
+            charges: None,
+            ..pack("hammer", 1, "Ada")
+        };
+        let unowned = StartingItem {
+            charges: None,
+            native: Some(NativeItemState {
+                magazine: labeled("Magazine").map(Box::new),
+                ..Default::default()
+            }),
+            ..pack("glock_19", 1, "")
+        };
+        for row in [twice, unowned] {
+            assert!(w.place_bn_stack(HERE, &[row]).is_err());
+        }
+        assert!(w.items.native.0.is_empty());
+    }
+}

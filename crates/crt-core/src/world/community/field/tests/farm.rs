@@ -2,21 +2,29 @@ use super::*;
 use crate::overmap::RegionCoord;
 
 const CARLOS: &str = "MISSION_ISHERWOOD_CARLOS_1";
-const EDDIE: &str = "MISSION_ISHERWOOD_EDDIE_1";
+pub(super) const EDDIE: &str = "MISSION_ISHERWOOD_EDDIE_1";
 const FARM: &str = "horse_farm_isherwood_4";
 const KILNS: &str = "rural_outbuilding";
 const ANVIL: Point = Point { x: 6, y: 12 };
 const KILN: Point = Point { x: 8, y: 13 };
 
 fn start(id: &str) -> (World<'static>, Building<'static>) {
+    start_with(id, |rules| rules)
+}
+
+pub(super) fn start_with(
+    id: &str,
+    later: impl FnOnce(CommunityCatalog) -> CommunityCatalog,
+) -> (World<'static>, Building<'static>) {
     let d = data();
-    let (rules, owner) = d
+    let rules = d
         .data
         .community_catalog()
         .unwrap()
         .clone()
         .with_farm_worksites(Some(id), &d.data, &d.maps, 42)
-        .unwrap()
+        .unwrap();
+    let (rules, owner) = later(rules)
         .with_mission_chains(id, None, &d.data, &d.maps, 42)
         .unwrap();
     let mut route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
@@ -36,11 +44,11 @@ fn start(id: &str) -> (World<'static>, Building<'static>) {
     (initial, field)
 }
 
-fn zone(field: &Building<'_>) -> String {
+pub(super) fn zone(field: &Building<'_>) -> String {
     RegionCoord::new(if field.id == FARM { 2 } else { 1 }, 0).zone_id()
 }
 
-fn enter(w: &mut World<'static>, field: &Building<'static>) {
+pub(super) fn enter(w: &mut World<'static>, field: &Building<'static>) {
     let zone = zone(field);
     let fresh = w.zone_map(&zone).is_none().then(|| field.fresh(0).unwrap());
     w.enter_zone_at(&zone, fresh, field.gate(Direction::West).unwrap())
@@ -63,7 +71,7 @@ fn refused(w: &mut World<'_>) {
     assert_eq!(before, serde_json::to_vec(&w.snapshot().unwrap()).unwrap());
 }
 
-fn deliver(w: &mut World<'_>, item: &str, job: &str) {
+pub(super) fn deliver(w: &mut World<'_>, item: &str, job: &str) {
     let at = Point { x: 1, y: 1 };
     w.interact_npc(1, NpcAction::Accept).unwrap();
     if job == EDDIE {
@@ -147,6 +155,35 @@ fn farm_kilns_apply_direct_and_nested_layers_before_or_after_the_first_visit() {
             assert_eq!(tile(&w, &field, Point { x, y }), (terrain, Some(furniture)));
         }
     }
+}
+
+/// The reported kilns are built on the first visit, after the survivor has
+/// already looked at the yard. A kiln blocks the view, so compare every
+/// square in sight with the same yard after a reload, which works out its
+/// light and lines of sight afresh.
+#[test]
+fn farm_kilns_block_the_view_before_and_after_a_reload() {
+    let (mut initial, field) = start(EDDIE);
+    initial.enable_wave(crate::Wave::CURRENT).unwrap();
+    initial.enable_senses(Default::default()).unwrap();
+    let mut w = initial.clone();
+    deliver(&mut w, "rock", EDDIE);
+    enter(&mut w, &field);
+    // This also compares the remembered map in both saves.
+    let copy = restore(&w, &field, &initial);
+    let map = w.map();
+    let squares = (0..map.height()).flat_map(|y| (0..map.width()).map(move |x| Point { x, y }));
+    for at in squares {
+        assert_eq!(w.can_see(at), copy.can_see(at), "{at:?}");
+    }
+    let kiln = field.sections(0).unwrap()[0].translate(KILN).unwrap();
+    assert!(
+        w.can_see(kiln)
+            && !w.can_see(Point {
+                x: kiln.x + 3,
+                ..kiln
+            })
+    );
 }
 
 /// Validate only the selected assignment. An invalid farm coordinate must

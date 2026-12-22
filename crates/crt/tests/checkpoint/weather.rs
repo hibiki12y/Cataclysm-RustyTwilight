@@ -195,6 +195,27 @@ fn old_grids_and_invalid_hazards_cannot_acquire_weather() {
     assert_eq!(grid, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
+/// A new campaign can start in every field type of BN. These three once had
+/// rules of their own that refused them. Start in each, save it, and compare
+/// a turn after loading with the same turn without a save.
+#[test]
+fn a_campaign_can_start_in_water_bile_or_milk() {
+    let crt = Sandbox::new("");
+    for (field, kind) in [
+        ("fd_water:1", "fd_water"),
+        ("fd_bile:3", "fd_bile"),
+        ("fd_milk:3", "fd_milk"),
+    ] {
+        let start = ["--campaign", "--seed", "9", "--hazard", field, "--replay"];
+        let first = crt.replay(&[&start[..], &["", "--save", SAVE]].concat());
+        assert!(first["fields"].get(kind).is_some(), "{}", first["fields"]);
+        assert_eq!(
+            crt.replay(&["--load", SAVE, "--replay", "."]),
+            crt.replay(&[&start[..], &["."]].concat())
+        );
+    }
+}
+
 /// A cold day must reject planting even after the ground is tilled. Check
 /// that the failed request leaves the seed, soil, clock and save untouched.
 #[test]
@@ -330,4 +351,58 @@ fn fire_before_sprinklers_keeps_its_original_field_rules() {
     assert_eq!(next["injuries"]["parts"]["torso"]["hp"], 71);
     assert_eq!(next, crt.replay(&["--load", SAVE, "--replay", "#."]));
     assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+}
+
+/// Start in a gas of rule wave 1, save while it spreads and continue in a
+/// fresh process. The result must equal one uninterrupted game, and a new
+/// kind works by its id alone.
+#[test]
+fn a_saved_plume_of_a_new_kind_continues_the_same() {
+    let crt = Sandbox::new("");
+    for field in ["fd_tear_gas:3", "fd_gas_vent:2", "fd_blood:3"] {
+        let start = ["--campaign", "--seed", "9", "--hazard", field, "--replay"];
+        let half = crt.replay(&[&start[..], &["...", "--save", SAVE]].concat());
+        let (id, _) = field.split_once(':').unwrap();
+        assert!(
+            half["fields"].get(id).is_some(),
+            "{field}: {}",
+            half["fields"]
+        );
+        let resumed = crt.replay(&["--load", SAVE, "--replay", "...."]);
+        assert_eq!(
+            resumed,
+            crt.replay(&[&start[..], &["......."]].concat()),
+            "{field}"
+        );
+    }
+}
+
+/// Stop in the middle of a thunderstorm and of a snowfall. The next process
+/// must show the same report, then hear the same thunder and get as wet as in
+/// one continuous replay.
+#[test]
+fn a_storm_goes_on_after_a_reload() {
+    let crt = Sandbox::new("");
+    let start = ["--campaign", "--replay"];
+    let first = crt.replay(&[&start[..], &["~3~3~3~1", "--save", SAVE]].concat());
+    assert_eq!(first["weather"]["id"], "lightning");
+    assert_eq!(
+        first["storm"],
+        json!({"thunder": 10833, "lightning": 10766})
+    );
+    assert_eq!(first, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let later = crt.replay(&["--load", SAVE, "--replay", "~3", "--save", SAVE]);
+    assert!(later["storm"]["lightning"].as_u64() > first["storm"]["lightning"].as_u64());
+    assert_eq!(later, crt.replay(&[&start[..], &["~3~3~3~1~3"]].concat()));
+
+    let start = ["--campaign", "--start-day", "90", "--replay"];
+    let dry = crt.replay(&[&start[..], &["g>>~1", "--save", SAVE]].concat());
+    assert_eq!(dry["weather"]["id"], "snowstorm");
+    assert_eq!(dry["sheltered"], false);
+    assert_eq!(dry["exposure"]["wetness"], 0);
+    let wet = crt.replay(&["--load", SAVE, "--replay", "~1", "--save", SAVE]);
+    assert_eq!(wet["exposure"]["wetness"], 29);
+    assert_eq!(wet["exposure"]["parts"][0]["wetness"], 80);
+    assert_eq!(wet, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(wet, crt.replay(&[&start[..], &["g>>~1~1"]].concat()));
 }

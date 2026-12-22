@@ -142,6 +142,7 @@ impl Nearby {
                                 mission_uid: link.spool.mission_uid,
                                 damage: link.spool.damage,
                                 charges: link.spool.charges,
+                                native: link.spool.native.clone(),
                                 ..Default::default()
                             },
                     "invalid imported vehicle cable"

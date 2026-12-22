@@ -222,7 +222,7 @@ impl World<'_> {
         if self.field_progress(id).is_none()
             && distance(self.player, site.at) <= 1
             && self.map.standing_cost(self.player).is_some()
-            && self.fields_at(self.player).next().is_none()
+            && !self.harmful_field(self.player)
             && !self.zombies.iter().any(|z| {
                 distance(z.position, self.player) <= 12
                     && z.attitude(self.player) == MonsterAttitude::Attack

@@ -527,7 +527,7 @@ mod tests {
     /// of the game makes, and look for each colour on its own square. SDL
     /// allows one thread per process, so no other test may start it.
     #[test]
-    fn an_unknown_mark_is_drawn_from_its_look_alone() {
+    fn the_window_draws_unknown_marks_and_asks_before_a_restart() {
         std::env::set_var("SDL_VIDEODRIVER", "dummy");
         let root = asset_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let sdl = sdl2::init().unwrap();
@@ -580,5 +580,7 @@ mod tests {
                 assert!(painted, "{sign:?} at {square:?}");
             }
         }
+        // This test owns the only SDL window, so the clicks are tried here.
+        super::super::keyboard_tests::restart_with_the_mouse(&mut display);
     }
 }

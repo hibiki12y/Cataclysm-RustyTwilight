@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.207.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.208.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -75,6 +75,7 @@ Walking pauses at hazards, nearby enemies and the edge of sight. Only steps and 
 Click an adjacent resident or vehicle to interact. Right-click a nearby stack to choose an item.
 Use **F4** to page through available actions. While driving, click above or below the driver to change speed, left or right to steer and the driver to brake.
 In the terminal, press **F1** to choose an action with the arrow keys and **Enter**. **Esc** cancels.
+**R**, or **Restart** at the end of the action list, asks before it restarts, because progress since the last save is lost. **Y** restarts. Any other key, or a click outside the two buttons, only cancels.
 
 - **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets, animation, sound effects, music and volume.
 - **F2** switches between Korean and English. Names and dialogue from BN keep their original text.
@@ -105,6 +106,7 @@ The last command takes you back through the city. Use `@g` to escape a grab on t
 
 Campaigns start on day 16 of spring at 08:00 by default. Press **~** to see the time, season, sunrise, sunset, moon phase and light level.
 Choose **1** for a minute, **2** for five minutes, **3** for an hour, **4** for sunrise, **5** for sunset, **6** for midnight, **7** for 24 hours or **8** for eight hours.
+In a new campaign, **9** catches your breath until stamina is full (15 minutes at most) and **#** waits until the weather changes. Both also stop when an enemy comes into sight.
 An attack or exploding grenade interrupts the wait. Close the panel with **~** or **Esc**.
 
 ```sh
@@ -218,6 +220,7 @@ With 14-day seasons the crop is ready to harvest with **H** after seven days. Us
 
 In a campaign, press **#** to check shelter, temperature, wetness, smoke, poisoning and radiation.
 The panel shows the weather one, three and six hours ahead. Seeds need a temperature of at least 10°C.
+In a new campaign, snow and snowstorms soak you outdoors, and thunderstorms rumble and light up the night. A roof, rainproof clothes or an umbrella keep the snow off.
 
 ```sh
 cargo run --quiet --locked -- --campaign --replay '#' --save forecast-v027.json
@@ -229,7 +232,7 @@ cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78e
 
 On seed 42, press **|3L.** to light a stick on the southeast bench with a match from the north shelf.
 Boil two servings of water over the fire to conserve the battery. **|3E.** uses one serving of water to reduce fire intensity by one. Smoke lingers after the flames go out.
-Use `--hazard` to start in fire, smoke, toxic gas or radioactive gas of intensity 1–3. In the last example, move north, put on mask 78 with `;78e` and prepare its filter with `;78a`. Step back into the gas and wait one minute. On seed 42, the mask has 92 charges left and has absorbed 75 points toward the next charge.
+Use `--hazard` to start in any BN field, such as fire, smoke, toxic gas or blood, at intensity 1–3. Some fields have fewer levels. In the last example, move north, put on mask 78 with `;78e` and prepare its filter with `;78a`. Step back into the gas and wait one minute. On seed 42, the mask has 92 charges left and has absorbed 75 points toward the next charge.
 
 ## Explore basements and buildings
 
@@ -360,7 +363,7 @@ cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker -
 ```
 
 The first example saves while entering the charge count. After resuming and switching on the lamp you have 3,992 J left.
-Move north into the light to study. The magic example saves while aiming a newly learned magic missile. The first two casts fail. The third deals 10 damage and raises the spell to level 1. The bionic worker in the final example starts with two 250 kJ storage implants.
+Move north into the light to study. The magic example saves while aiming a newly learned magic missile. The first two casts fail. The third deals 9 damage and raises the spell to level 1. The bionic worker in the final example starts with two 250 kJ storage implants.
 
 ## Bring a BN survivor and load mods
 
@@ -387,6 +390,10 @@ cargo run --quiet --locked -- --load wildlife-v035.json --replay ''
 
 Pass comma-separated data mods to `--mods`. Dependencies load first. Include older entries with `--include-obsolete`.
 The save records the mod list and data fingerprints. If you set `--mods-dir`, supply that directory again on load.
+
+A BN import uses the mods in the `mods.json` of its world, in that order. Pass `--mods` to choose another list; CRT then says how it differs.
+Scripts stay off until you name their mods in `--lua-mods`. If a mod is not installed, CRT names it and stops. Select its directory with `--mods-dir`, or leave it out with `--mods`.
+CRT lists mod options that have no effect yet on stderr when it starts or resumes. The tile window does not show this list.
 
 The optional Lua 5.4 build needs a C compiler. Use `--lua-mods` only for scripts you trust. Repeat that approval on each launch.
 In this SpeedyDex example, a survivor with dexterity 14 takes one step east for 93 moves.
@@ -430,6 +437,7 @@ and press **Y** or **.** to buy one level. The last command picks the first dial
 Stand in the light and press **0 M** to learn from a book. For a known spell, choose a practice duration or stop at the next level.
 Press **0 S** and cycle targets with **,** or **;**. For ground spells move the aim point with **H/L/U/N**.
 Check the failure chance, mana, health and materials before pressing **.**.
+In a new campaign, walls stop area spells and each hit deals 90% to 110% of the damage. The page counts the allies in the area and warns you when you stand in it.
 
 ```sh
 cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'w0m3.0m3.0sl' --save fire-v039.json
@@ -437,7 +445,7 @@ cargo run --quiet --locked -- --load fire-v039.json --replay '.'
 cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'w0m2.saeddvag>0s;.0s;.0s;.'
 ```
 
-The first example learns and practices Burning Hands, then saves while aiming east. The last one deals 8 damage and slows the enemy for 84 seconds with grasping vegetation.
+The first example learns and practices Burning Hands, then saves while aiming east. The last one deals 7 damage and slows the enemy for 84 seconds with grasping vegetation.
 
 ## Assemble a folding bicycle
 
@@ -713,6 +721,8 @@ cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
 ```
 
 Wait quietly for one hour, then repeat the experiment on the same seed with a single shot to the east. The second report shows a rumor to the south at `[0,1]` under `hordes`. Reload to wait another hour.
+
+In a new campaign, packs also roam the sewers under cities and the subway under main roads. They follow sounds on their floor and arrive when you are on that floor. The region map does not show them.
 
 ## Hand in one of several jobs from a resident
 
@@ -1432,7 +1442,7 @@ Stand beside the giver, press **"** to talk and **M** to review the job. Press *
 
 ## Open and close the ranch garage
 
-Accept the third Free Merchants job and deliver the ranch prospectus. The foreman stands in the east half of the ranch. Pick up prospectus #166, return it to the merchant, then use the inside winch at the refugee center and save.
+Accept the third Free Merchants job and deliver the ranch prospectus. Walk east along the southern road and north to the foreman at (89, 182). Pick up prospectus #166, return it to the merchant, then use the inside winch at the refugee center and save.
 
 ```sh
 cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
@@ -2206,7 +2216,7 @@ cargo run --quiet --locked -- --load nurse-v149.json --replay 'aeddvag>>>>>>>>d'
 cargo run --quiet --locked -- --load clinic-v149.json --replay 'ad'
 ```
 
-The nurse offers the next job. You enter the ranch at (0, 48). The chemistry set is at (113, 21) in the clinic. Compare the `chemistry_set` entries under `item_instances` after each visit. You will find a single item with the same ID.
+The nurse offers the next job. You enter the ranch at (0, 214), beside the southern road. The chemistry set is at (113, 141) in the clinic. Compare the `chemistry_set` entries under `item_instances` after each visit. You will find a single item with the same ID.
 
 ## Reach the refugee center roof with a sledgehammer
 
@@ -2908,7 +2918,7 @@ default stats, normal speed, at least 25% stamina and no gloves or shield. The l
 | C / U in the `;` list       | Charge / discharge the selected battery in survival mode.                      |
 | P                           | Save the current mission                                                       |
 | . or 5                      | Wait for 100 moves (one second at normal speed)                                |
-| R / Q                       | Restart with the same map / quit                                               |
+| R / Q                       | Restart with the same map (asks first) / quit                                  |
 
 In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon, one jacket or vest, one set of gloves and one shield at a time. With the bat equipped and the
@@ -2978,7 +2988,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.207.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.208.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 A game keeps the rules of the release it started in, also after an upgrade.
 CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
@@ -3004,7 +3014,7 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
-**R** restarts at a walk with your original stamina.
+**R** asks first, then restarts at a walk with your original stamina. An `r` in `--replay` restarts without a question.
 Omit `--seed`, `--survival`, `--campaign`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Resume with the same BN data you used to save. CRT checks the file for corruption before restoring the world. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.

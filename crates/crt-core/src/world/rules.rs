@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::{BnSave, World};
 
 /// Every release that records a wave, oldest first, with its wave number.
-const RELEASES: &[(&str, u16)] = &[("0.207.0", 0)];
+const RELEASES: &[(&str, u16)] = &[("0.207.0", 0), ("0.208.0", 1)];
 
 /// The rules a game started with. Worlds, imports and campaigns of 0.206.0
 /// and earlier have none.
@@ -41,7 +41,7 @@ impl Wave {
             .map(|&(_, number)| Self(number))
     }
 
-    fn reaches(self, number: u16) -> bool {
+    pub(super) fn reaches(self, number: u16) -> bool {
         let wanted = Self(number);
         debug_assert!(wanted <= Self::CURRENT, "{wanted:?} is not open yet");
         self >= wanted

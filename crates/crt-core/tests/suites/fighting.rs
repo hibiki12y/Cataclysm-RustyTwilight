@@ -1,0 +1,45 @@
+//! Fighting: melee, ranged and martial attacks, the weapons and armour of a fight, stamina and injuries.
+//! One entry per file of tests/, in alphabetical order.
+
+#[path = "../ammunition.rs"]
+mod ammunition;
+#[path = "../armor.rs"]
+mod armor;
+#[path = "../combat.rs"]
+mod combat;
+#[path = "../combat_catalog.rs"]
+mod combat_catalog;
+#[path = "../combat_effects.rs"]
+mod combat_effects;
+#[path = "../combat_rules.rs"]
+mod combat_rules;
+#[path = "../guard_order.rs"]
+mod guard_order;
+#[path = "../hand_armor.rs"]
+mod hand_armor;
+#[path = "../hand_armor_definitions.rs"]
+mod hand_armor_definitions;
+#[path = "../injuries.rs"]
+mod injuries;
+#[path = "../injury_data.rs"]
+mod injury_data;
+#[path = "../martial.rs"]
+mod martial;
+#[path = "../martial_buffs.rs"]
+mod martial_buffs;
+#[path = "../martial_techniques.rs"]
+mod martial_techniques;
+#[path = "../melee_wear.rs"]
+mod melee_wear;
+#[path = "../ranged.rs"]
+mod ranged;
+#[path = "../ranged_catalog.rs"]
+mod ranged_catalog;
+#[path = "../reach.rs"]
+mod reach;
+#[path = "../stamina.rs"]
+mod stamina;
+#[path = "../weapon_attacks.rs"]
+mod weapon_attacks;
+#[path = "../weapon_durability.rs"]
+mod weapon_durability;

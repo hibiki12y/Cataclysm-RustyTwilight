@@ -255,14 +255,23 @@ impl World<'_> {
         // truncates the result, so whole points stop in full. Earlier rules
         // applied the 40% armor of the survivor's limbs instead.
         let full_armor = self.death_blasts_enabled();
-        for slot in self.monster_slots() {
+        // Everybody is hit at once, as they stood when the blast went off. The
+        // loop below follows the order of the creatures. A boomer that dies in
+        // it may push others or break their cover, but that comes too late.
+        let caught: Vec<_> = self
+            .zombies
+            .iter()
+            .filter_map(|m| {
+                let distance = self.exposed(center, m.position, extent)?;
+                Some((m.spawn_index, distance))
+            })
+            .collect();
+        let rider = rider.and_then(|p| self.exposed(center, p, extent));
+        for (slot, distance) in caught {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
             let actor = &self.zombies[index];
-            let Some(distance) = self.exposed(center, actor.position, extent) else {
-                continue;
-            };
             let defenses = self.monster_defenses(actor);
             let profile = defenses.as_deref();
             let mut report = source.report(Combatant::Monster(actor.kind.id().to_owned()));
@@ -312,7 +321,7 @@ impl World<'_> {
                 }
             }
         }
-        if let Some(distance) = rider.and_then(|p| self.exposed(center, p, extent)) {
+        if let Some(distance) = rider {
             if !self.combat_enabled() {
                 // A simple world has a single health pool and no worn armor.
                 self.receive_damage(

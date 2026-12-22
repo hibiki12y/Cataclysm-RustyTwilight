@@ -7,6 +7,7 @@ pub use hazards::FungalInfection;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
+mod storm;
 mod thermal;
 pub(super) mod webs;
 pub use thermal::{BodyTemperature, ThermalClothing, ThermalPart};
@@ -43,6 +44,11 @@ pub(super) struct Environment {
     hazards: Option<hazards::Hazards>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     webs: Option<webs::Webs>,
+    /// Lightning lights the current turn. The clock tells it after a reload.
+    #[serde(skip)]
+    flash: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    storm: Option<storm::StormReport>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
 }
@@ -67,16 +73,22 @@ impl World<'_> {
             "conflicting calendar"
         );
         let data = self.map.catalog();
+        let mut rules = data.environment_hash(calendar, seed)?;
+        if self.storms_enabled() {
+            rules = data.storm_hash(rules)?;
+        }
         self.environment = Some(Environment {
             calendar,
             seed,
             current: Some(data.weather_at(calendar, seed, 0)),
-            rules: data.environment_hash(calendar, seed)?,
+            rules,
             rolls: Random(seed ^ 0x656e_765f_6669_656c),
             exposure: Exposure::default(),
             radiation: None,
             hazards: None,
             webs: None,
+            flash: false,
+            storm: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),
         });
@@ -116,7 +128,8 @@ impl World<'_> {
         let Some(e) = &self.environment else {
             return moves;
         };
-        let tick = if e.here.cells.contains_key(&index(&self.map, self.player))
+        let tick = if e.here.felt(&self.map, self.player)
+            || self.restless_fields()
             || e.hazards.as_ref().is_some_and(hazards::Hazards::corroding)
             || self.radiation_tick_needed()
         {
@@ -125,6 +138,7 @@ impl World<'_> {
             MINUTE
         };
         let moves = moves.min((tick - self.elapsed_moves % tick) as u32);
+        let moves = self.until_lightning(moves);
         // An imported clock can start midway through a forecast minute.
         // Sample the new temperature before a tank check in the next
         // minute without advancing fields or body exposure prematurely.
@@ -137,6 +151,7 @@ impl World<'_> {
     }
 
     pub(super) fn advance_environment(&mut self, start: u64) {
+        self.update_lightning();
         if self.environment.is_none() || self.hp == 0 {
             return;
         }
@@ -163,18 +178,25 @@ impl World<'_> {
             let occupied = self
                 .environment
                 .as_ref()
-                .is_some_and(|e| e.here.cells.contains_key(&index(&self.map, self.player)));
+                .is_some_and(|e| e.here.felt(&self.map, self.player));
+            let restless = self.restless_fields();
             let radiation = self.radiation_tick_needed();
             let corroding = self
                 .environment
                 .as_ref()
                 .and_then(|e| e.hazards.as_ref())
                 .is_some_and(hazards::Hazards::corroding);
-            let tick = if occupied || radiation || corroding || self.inhaled_at(previous * SECOND) {
+            let tick = if occupied
+                || radiation
+                || corroding
+                || restless
+                || self.inhaled_at(previous * SECOND)
+            {
                 previous + 1
             } else {
                 (previous / 60 + 1) * 60
             };
+            self.storm_turns(previous, tick.min(end));
             if radiation {
                 self.irradiate();
             }
@@ -201,7 +223,7 @@ impl World<'_> {
                 if changed {
                     self.invalidate_visibility();
                 }
-            } else if self.arcana_enabled() || self.map.conditions.is_some() {
+            } else if self.arcana_enabled() || self.map.conditions.is_some() || self.in_wave(1) {
                 let seconds = tick.min(end) - previous;
                 let life = self.map.catalog().climate.fields[&FieldKind::Electricity].half_life;
                 let e = self.environment.as_mut().expect("enabled");
@@ -213,6 +235,7 @@ impl World<'_> {
                     self.invalidate_visibility();
                 }
             }
+            self.advance_field_kinds(previous..tick.min(end));
             if tick > end {
                 break;
             }
@@ -286,6 +309,8 @@ impl World<'_> {
                 0,
                 e.hazards.is_some(),
             );
+            let missed = e.missed(paused_at, self.elapsed_moves);
+            next.settle(&self.map, missed);
         }
         e.parked
             .insert(old.into(), std::mem::replace(&mut e.here, next));
@@ -319,6 +344,7 @@ impl World<'_> {
         );
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
+        self.check_storm(saved)?;
         saved.exposure.validate_parts(self.elapsed_moves)?;
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
@@ -338,6 +364,7 @@ impl World<'_> {
             ),
             ..saved.clone()
         });
+        self.update_lightning();
         Ok(())
     }
 }

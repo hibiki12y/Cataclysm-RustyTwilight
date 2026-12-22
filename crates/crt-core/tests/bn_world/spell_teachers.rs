@@ -170,6 +170,57 @@ fn equal_levels_caps_and_unavailable_spells_never_grant_an_offer() {
     }
 }
 
+/// Wave 1 adds four spells that no book or scroll teaches, so a BN spell book
+/// is the only way to them. Import all four, reopen the game, and check that
+/// the rules of an earlier release refuse the same book. The neighbor cannot
+/// teach them, because lessons cover only the older spells.
+#[test]
+fn spells_of_the_first_wave_come_from_a_native_book() {
+    let book = json!([
+        {"id":"AEA_STORM","xp":0},
+        {"id":"magic_missile","xp":13723},
+        {"id":"spell_shaman_base","xp":0},
+        {"id":"spell_trap_tripwire_acid","xp":0},
+        {"id":"spell_trap_tripwire_shock","xp":0}
+    ]);
+    let ids = |rows: &Value| -> Vec<String> {
+        let rows = rows.as_array().unwrap().iter();
+        rows.map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let omitted = "Unavailable or unsupported spells were omitted.";
+    let save = read(&books(json!([]), book.clone())).unwrap();
+    assert!(!save.warnings().contains(omitted));
+    let w = opening(&save).unwrap();
+    let known =
+        |w: &World| -> Vec<String> { w.known_spells().map(|(s, _)| s.id.clone()).collect() };
+    assert_eq!(known(&w), ids(&book));
+    let mut resumed = opening(&save).unwrap();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(known(&resumed), ids(&book));
+    assert_eq!(bytes(&resumed), bytes(&w));
+
+    let mut raw = json!(save);
+    rewind(&mut raw, "0.207.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let refused = opening(&old).err().unwrap();
+    assert!(
+        format!("{refused:#}").contains("unsupported"),
+        "{refused:#}"
+    );
+
+    let save = read(&books(book, json!([]))).unwrap();
+    assert!(save.warnings().contains(omitted));
+    let w = opening(&save).unwrap();
+    let offers = w.teachable_spells(1).unwrap();
+    assert_eq!(
+        offers.iter().map(|o| o.id).collect::<Vec<_>>(),
+        ["magic_missile"]
+    );
+}
+
 /// Previous imports ignored the NPC's entire magic field. Repeat the old
 /// import byte for byte while a new campaign rejects malformed books.
 #[test]

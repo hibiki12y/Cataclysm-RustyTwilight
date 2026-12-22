@@ -6,6 +6,7 @@ mod ranged;
 mod scene;
 mod screen;
 mod sector;
+mod underground_hordes;
 mod wounds;
 
 use std::sync::OnceLock;
@@ -483,6 +484,25 @@ fn combat_reports_both_sides_and_a_kill() {
     assert!(ko.contains("좀비 처치!") && ko.contains("처치 1"));
     assert!(en.contains("Zombie killed!") && en.contains("Kills 1"));
     assert!(en.contains("@.....*") && en.contains("No zombies in view"));
+}
+
+/// The message line ends with the key of the menu when there is room. A
+/// report of a fight is painted in several colours, and their codes must not
+/// count as letters, or the hint is missing exactly when the player is hurt.
+#[test]
+fn a_painted_report_leaves_room_for_the_menu_hint() {
+    let mut session = encounter(1, false);
+    session.key('d').unwrap();
+    for (language, hint) in [(Language::Ko, "F1 행동"), (Language::En, "F1 Menu")] {
+        let lines = [false, true].map(|color| {
+            let screen = View { language, color }.screen(&session, MIN_COLS, MIN_ROWS);
+            let text = screen.render(false);
+            let report = text.lines().find(|line| line.contains("-5 HP"));
+            report.unwrap().trim_end().to_owned()
+        });
+        assert!(lines[0].ends_with(hint), "{lines:?}");
+        assert_eq!(lines[0], lines[1]);
+    }
 }
 
 /// Waiting in reach causes a reproducible defeat. Restart restores the original frame.
@@ -1286,4 +1306,39 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
         screen.contains("Killed a quiet") && screen.contains("v -1 HP"),
         "{screen}"
     );
+}
+
+/// Emoji with a variation selector are wider than the sum of their letters.
+/// Shorten such names, and some with joined or zero-width signs, to every
+/// width. The result must fit as a whole, because callers subtract its width
+/// from the room they gave.
+#[test]
+fn a_shortened_name_fits_by_its_real_width() {
+    let heart = "❤\u{fe0f}";
+    assert!(heart.width() > heart.chars().map(|ch| ch.width().unwrap_or(0)).sum());
+    for sign in [
+        heart,
+        "a☠\u{fe0f}",
+        "1\u{fe0f}\u{20e3}",
+        "👩\u{200d}🚀",
+        "🇰🇷",
+        "e\u{301}",
+        "긴 ",
+        "\u{7}x",
+    ] {
+        let name = sign.repeat(40);
+        for width in 0..=name.width() + 1 {
+            let short = fit_name(&name, width);
+            assert!(short.width() <= width, "{short:?} in {width}");
+            if name.width() <= width {
+                assert_eq!(short, name);
+            } else {
+                assert_eq!(short.ends_with('…'), width > 0);
+                assert!(
+                    short.width() + 2 >= width,
+                    "{short:?} wastes room in {width}"
+                );
+            }
+        }
+    }
 }

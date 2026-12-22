@@ -4,9 +4,12 @@
 use crt_core::{Direction, PLAYER_MAX_HP};
 use serde::Serialize;
 
+pub(crate) use super::actions::ActionItem;
 use super::{
+    panels::{self, ListPanel},
+    question::{self, Prompt},
     scene::Scene,
-    screen::{map_mode, plain, scrollable, Pick, Screen},
+    screen::{map_mode, plain, scrollable, Screen},
     sight::Seen,
     Language, View,
 };
@@ -16,6 +19,14 @@ use crate::controls::{Mode, Session};
 pub(crate) struct Snapshot {
     pub language: Language,
     pub mode: Mode,
+    /// Rises with every recorded action and never goes down. An event with a
+    /// new number is played once. Nothing is played for the first snapshot.
+    pub action: u64,
+    /// Covers everything below, which stays as it was. Any command that is
+    /// not one of its answers cancels it and does nothing else, except for
+    /// save, load, slot and quit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<Prompt>,
     /// Draw the scene. Otherwise the screen replaces it.
     pub map: bool,
     pub editing: bool,
@@ -27,21 +38,15 @@ pub(crate) struct Snapshot {
     pub actions: Vec<ActionItem>,
     /// Paging, cursor, filter and confirmation of the open screen.
     pub navigation: Vec<ActionItem>,
+    /// The open list as data. The rows of the screen are made from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<ListPanel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flames: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<String>,
-}
-
-/// A button. `key` is the shortcut to print on it, and `pick` is what to
-/// send. An action that opens a list by its id has no key.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct ActionItem {
-    pub key: Option<char>,
-    pub label: String,
-    pub pick: Pick,
 }
 
 /// The survivor's own condition and the state of the game as numbers. It
@@ -179,30 +184,23 @@ impl Snapshot {
             language,
             color: false,
         };
-        let (current, actions) = language.actions(game);
-        let actions = actions
-            .into_iter()
-            .map(|(key, label)| ActionItem {
-                key: Some(key),
-                label: label.into(),
-                pick: if current {
-                    Pick::Key { key }
-                } else {
-                    Pick::Open { key }
-                },
-            })
-            .collect();
+        let mut scene = Scene::new(Seen::new(game));
+        scene.marks.extend(panels::signs(game));
+        scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         Self {
             language,
             mode: game.mode,
+            action: game.action_number(),
+            question: question::prompt(game, language),
             map: map_mode(game),
             editing: game.editing(),
             scrollable: scrollable(game),
-            scene: Scene::new(Seen::new(game)),
+            scene,
             hud: Hud::new(game, &screen),
             screen,
-            actions,
+            actions: language.choices(game),
             navigation: language.navigation(game),
+            list: panels::current(game, language),
             flames: view.flame_line(&game.mission, 95),
             trap: view.trap_feedback(&game.mission, 95),
             vehicle: view.vehicle_feedback(&game.mission, 95),

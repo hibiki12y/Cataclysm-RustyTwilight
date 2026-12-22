@@ -90,7 +90,10 @@ impl World<'_> {
         let mut next = self.clone();
         next.combat_state().rolls = rolls;
         let mut blasts = Default::default();
+        // A burst on the way cannot push the creature off its line.
+        next.airborne = Some(next.zombies[index].spawn_index);
         let result = next.fling(index, velocity, report, &mut blasts);
+        next.airborne = None;
         if result != Outcome::Blocked {
             next.spend_mech_power(5);
             blasts.resolve(&mut next);
@@ -126,8 +129,12 @@ impl World<'_> {
             if !self.map.supported(tile) || self.npc_at(p).is_some() {
                 break;
             }
-            path.push(p);
+            // A creature that stopped short tries the same square again.
+            if path.last() != Some(&p) {
+                path.push(p);
+            }
             let mut through = true;
+            let mut taken = false;
             if let Some(other) = self.zombies.iter().position(|z| z.position == p) {
                 let actor = &self.zombies[other];
                 let force =
@@ -145,6 +152,9 @@ impl World<'_> {
                     Outcome::Blocked => return Outcome::Blocked,
                     Outcome::Killed => {
                         index = self.monster_index(slot).expect("moving target");
+                        // The death itself can push somebody onto the square.
+                        // As in BN the next step then hits the newcomer.
+                        taken = self.in_wave(1) && self.zombies.iter().any(|z| z.position == p);
                         true
                     }
                     _ => false,
@@ -188,6 +198,9 @@ impl World<'_> {
                     .is_some_and(|d| !d.allows_water_depth(self.map.at(p).expect("fling square")))
             {
                 break;
+            }
+            if taken {
+                continue;
             }
             self.zombies[index].position = p;
             self.zombies[index].timers.release_grip();

@@ -224,7 +224,7 @@ impl<'a> World<'a> {
             {
                 let layout = Layout::at(&self.map, self.player, target, tool, setup);
                 let blocked = if def.count_by_charges
-                    || self.conjuration(item.id).is_some()
+                    || self.conjured_seconds(item.id).is_some()
                     || setup.moves == 0
                     || data.trap(&setup.trap).is_none()
                 {

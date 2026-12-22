@@ -351,7 +351,8 @@ impl World<'_> {
                 && b.born_at == new.born_at
                 && b.rot_delta == new.rot_delta
                 && b.stored_charges.is_none()
-                && plain(self, first))
+                && plain(self, first)
+                && self.items.native.same(id, first))
             .then(|| Some((first, self.loose_rounds(first)?.checked_add(rounds)?)))
             .flatten()
         })?;

@@ -160,6 +160,10 @@ pub struct ItemDefinition {
     pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
+    /// The variables that BN copies into every new item of this type. An
+    /// item with these values has no state of its own.
+    #[serde(skip)]
+    pub(crate) item_vars: BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
@@ -1203,6 +1207,9 @@ impl Loaded {
         }
         if let Some(container) = record.get("container").and_then(Value::as_str) {
             def.default_container = (container != "null").then(|| container.to_owned());
+        }
+        if let Some(vars) = record.get("item_vars") {
+            def.item_vars = BTreeMap::deserialize(vars).context("invalid item_vars")?;
         }
         tags(record, "petfood", &mut def.petfood)?;
         if [record, &record["extend"], &record["delete"]]

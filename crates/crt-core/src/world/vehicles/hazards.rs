@@ -207,10 +207,7 @@ impl World<'_> {
             return Ok(false);
         }
         contacts.sort_by_key(|&(step, index, _)| (step, index));
-        self.player = v.seat(data).context("lost driver's seat")?;
-        self.move_passengers(v);
-        *self.vehicle_mut(v.id) = v.clone();
-        self.refresh_vehicle_sight();
+        self.settle_drive(v, data)?;
         let mut stop = None;
         for (step, index, p) in contacts {
             if stop.is_some_and(|at| step > at) || self.hp == 0 {

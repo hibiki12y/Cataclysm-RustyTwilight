@@ -1,4 +1,4 @@
-//! Ground-level wandering packs. The native roster is regenerated once per
+//! Wandering packs. The native roster is regenerated once per
 //! campaign. A member lives in exactly one pack or in one zone as a visitor.
 //! Dead visitors stay there for ordinary corpse, revival and loot handling.
 mod actors;
@@ -7,6 +7,7 @@ mod roster;
 mod sightings;
 #[cfg(test)]
 mod tests;
+mod underground;
 
 use super::{
     ensure, Context, Deserialize, Lifecycle, Monster, Origin, Result, Serialize, World, VISITOR,
@@ -22,6 +23,7 @@ use std::{
 };
 
 pub use sightings::HordeSighting;
+use underground::Tunnels;
 
 pub(super) const ORIGIN: &str = "horde";
 const PERIOD: u64 = 150 * MOVES_PER_TURN as u64;
@@ -55,10 +57,17 @@ impl Submap {
     }
 }
 
+fn at_surface(z: &i8) -> bool {
+    *z == 0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pack {
     pos: Submap,
+    /// The floor, which a pack never leaves. Only a pack below ground saves it.
+    #[serde(default, skip_serializing_if = "at_surface")]
+    z: i8,
     target: Submap,
     interest: u8,
     city: bool,
@@ -73,8 +82,17 @@ pub(in crate::world::lifecycle) struct Hordes {
     packs: Vec<Pack>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     wounded: BTreeMap<u16, u16>,
+    /// Only a game that started with the rules of wave 1 has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    underground: Option<underground::Underground>,
     #[serde(skip)]
     roster: Arc<Vec<roster::Entry>>,
+}
+
+impl Hordes {
+    fn below(&self) -> &[Pack] {
+        self.underground.as_ref().map_or(&[], |u| &u.packs)
+    }
 }
 
 impl Lifecycle {
@@ -91,12 +109,28 @@ impl Lifecycle {
             return Ok(None);
         };
         let fresh = initial.hordes.as_ref().expect("checked horde rules");
+        match (&saved.underground, &fresh.underground) {
+            (Some(below), Some(origin)) => {
+                let tunnels = Tunnels::new(Frontier::new(initial.seed), self.zones.keys());
+                below.check(origin, &tunnels)?;
+            }
+            (below, origin) => ensure!(
+                below.is_none() && origin.is_none(),
+                "changed underground hordes"
+            ),
+        }
+        ensure!(
+            saved
+                .packs
+                .iter()
+                .all(|p| p.z == 0 && p.pos.distance(p.target) <= 32),
+            "invalid wandering horde"
+        );
         let mut assigned = BTreeSet::new();
-        for pack in &saved.packs {
+        for pack in saved.packs.iter().chain(saved.below()) {
             ensure!(
                 pack.pos.valid()
                     && pack.target.valid()
-                    && pack.pos.distance(pack.target) <= 32
                     && (15..=100).contains(&pack.interest)
                     && !pack.members.is_empty()
                     && pack.members.windows(2).all(|v| v[0] < v[1]),
@@ -125,14 +159,17 @@ impl Lifecycle {
         }
         ensure!(assigned.len() == fresh.roster.len(), "missing horde member");
         if now == 0 {
+            let waits = |saved: &[Pack], fresh: &[Pack]| {
+                saved.len() == fresh.len()
+                    && saved
+                        .iter()
+                        .zip(fresh)
+                        .all(|(a, b)| a.members == b.members && a.pos == b.pos)
+            };
             ensure!(
                 saved.wounded.is_empty()
-                    && saved.packs.len() == fresh.packs.len()
-                    && saved
-                        .packs
-                        .iter()
-                        .zip(&fresh.packs)
-                        .all(|(a, b)| a.members == b.members && a.pos == b.pos),
+                    && waits(&saved.packs, &fresh.packs)
+                    && waits(saved.below(), fresh.below()),
                 "premature horde movement"
             );
         }
@@ -147,6 +184,7 @@ impl World<'_> {
     /// Enable wandering in a fresh campaign with ordinary perception,
     /// combat and the same lifecycle used for local pursuers.
     pub fn enable_hordes(&mut self) -> Result<()> {
+        let below = self.in_wave(1);
         ensure!(
             self.elapsed_moves == 0
                 && self.hp > 0
@@ -160,7 +198,11 @@ impl World<'_> {
             .as_mut()
             .context("missing monster lifecycle")?;
         ensure!(life.hordes.is_none(), "hordes already enabled");
-        life.hordes = Some(Hordes::new(self.map.catalog(), life.seed)?);
+        let mut hordes = Hordes::new(self.map.catalog(), life.seed)?;
+        if below {
+            hordes.add_underground(self.map.catalog(), life.seed)?;
+        }
+        life.hordes = Some(hordes);
         Ok(())
     }
     pub fn from_horde(&self, actor: &Monster<'_>) -> bool {
@@ -184,6 +226,10 @@ impl World<'_> {
             let mut life = self.lifecycle.take().expect("enabled");
             let mut hordes = life.hordes.take().expect("enabled");
             hordes.advance(Frontier::new(life.seed));
+            if let Some(below) = &mut hordes.underground {
+                let tunnels = Tunnels::new(Frontier::new(life.seed), life.zones.keys());
+                below.advance(&tunnels, &hordes.roster);
+            }
             self.rejoin_hordes(&mut life, &mut hordes);
             life.hordes = Some(hordes);
             self.lifecycle = Some(life);

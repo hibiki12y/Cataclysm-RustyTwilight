@@ -176,7 +176,7 @@ impl World<'_> {
                         .flat_map(|n| n.quests())
                         .any(|q| q.id == JOB && q.accepted_at.is_some_and(|t| t <= p.obtained_at)))
                 && self.zombie(&p.monster)
-                && self.corpse_history(&p.origin, p.slot, p.died_at, &p.monster)
+                && self.corpse_history(&p.origin, p.slot, (p.died_at, p.obtained_at), &p.monster)
                 && p.died_at <= p.obtained_at
                 && p.obtained_at < self.elapsed_moves
                 && state.populated.contains(&p.origin)

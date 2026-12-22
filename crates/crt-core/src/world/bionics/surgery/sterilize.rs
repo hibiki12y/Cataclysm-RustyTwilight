@@ -82,7 +82,7 @@ impl World<'_> {
                     it.position.is_none()
                         && !it.equipped
                         && self.item_id(it.kind) == name
-                        && self.conjuration(it.id).is_none()
+                        && self.conjured_seconds(it.id).is_none()
                 })
                 .map(|it| it.id)
         };

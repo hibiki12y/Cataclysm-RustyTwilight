@@ -75,8 +75,9 @@ pub(super) struct Senses {
     scent: Arc<Field>,
     old_scent: Arc<Field>,
     scent_at: u64,
-    /// Sight can return without a move or a change of light.
-    observed: Option<(Point, bool, u8, bool)>,
+    /// What the last observation depended on. Sight can return, and a lamp or
+    /// a glowing resident can come closer, without a move of the survivor.
+    observed: Option<(Point, bool, u8, bool, passive::Sources)>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -283,11 +284,12 @@ struct Sight {
 
 impl World<'_> {
     fn sight(&self) -> Sight {
-        let passive = self
+        let mut passive = self
             .senses
             .as_ref()
             .and_then(|s| s.passive.as_ref())
             .map_or_else(passive::Sources::default, |lights| lights.sources(self));
+        passive.ground.extend(self.glowing_residents());
         Sight {
             blinded: self.bile_blinded()
                 || self.conjured_blindness()
@@ -298,6 +300,7 @@ impl World<'_> {
                 .implant_light()
                 .max(self.mutation_light())
                 .max(self.conjured_light())
+                .max(self.goo_light())
                 .max(passive.carried),
             passive,
             shell: self.mutation_powered("SHELL2"),
@@ -420,6 +423,7 @@ impl World<'_> {
     fn daylight(&self) -> u8 {
         self.senses.as_ref().map_or(100, |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
+            let sky = self.lightning_glow().map_or(sky, |glow| sky.max(glow));
             (sky + self.weather().map_or(0., |w| f32::from(w.light_modifier))).max(1.) as u8
         })
     }
@@ -710,15 +714,12 @@ impl World<'_> {
             return;
         }
 
-        let key = (self.player, s.light_on, sky, sight.blinded);
-        if s.observed == Some(key)
-            && s.passive
-                .as_ref()
-                .map_or(true, |lights| lights.observed == sight.passive)
-        {
+        let lit = sight.passive.clone();
+        let key = Some((self.player, s.light_on, sky, sight.blinded, lit));
+        if s.observed == key {
             return;
         }
-        s.observed = Some(key);
+        s.observed = key;
         for p in square(&self.map, self.player, VIEW) {
             let i = index(&self.map, p);
             if s.recorded[i as usize]
@@ -741,9 +742,6 @@ impl World<'_> {
                 .expect("terrain");
             s.here.memory.insert(i, symbol);
             s.recorded[i as usize] = true;
-        }
-        if let Some(lights) = &mut s.passive {
-            lights.observed = sight.passive;
         }
     }
 

@@ -103,7 +103,17 @@ impl World<'_> {
         for site in &sites {
             self.install_worksite(site)?;
         }
+        self.claim_land();
         Ok(())
+    }
+
+    /// The survivor has already looked at this floor when a mission changes
+    /// it. Look again, because new walls and furniture can block the view.
+    /// Earlier campaigns did so only after a reload.
+    pub(super) fn see_new_works(&mut self) {
+        if self.in_wave(1) {
+            self.refresh_senses();
+        }
     }
 
     pub(in crate::world) fn restore_worksites(
@@ -120,6 +130,9 @@ impl World<'_> {
                     .context("wrong restored mission work site")?;
                 site.paint(&mut floor.map, &section, None)?;
             }
+        }
+        for floor in zones.values_mut() {
+            self.restore_land(state, &mut floor.map);
         }
         Ok(())
     }

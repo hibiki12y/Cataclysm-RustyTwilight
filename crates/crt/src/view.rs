@@ -1,6 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
-mod actions;
+pub(crate) mod actions;
 mod campaign;
 mod character;
 mod combat;
@@ -8,19 +8,19 @@ mod community;
 mod crafting;
 mod encounter;
 mod flames;
-#[cfg(feature = "graphics")]
 pub(crate) mod graphical;
 mod hands;
 mod homestead;
 mod inventory;
 mod items;
 mod maintenance;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod marks;
 mod mobility;
 mod needs;
+pub(crate) mod panels;
 mod powers;
 mod preview;
+pub(crate) mod question;
 mod ranged;
 mod rest;
 #[cfg(any(test, feature = "graphics"))]
@@ -52,6 +52,7 @@ use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 use flames::on_fire;
 use ranged::Sight;
+use screen::{painted_width, plain};
 
 const RUST: u8 = 209;
 const AMBER: u8 = 221;
@@ -133,18 +134,20 @@ fn battery_level(game: &Mission, id: u64) -> Option<String> {
 }
 
 /// Reserve space for shortcuts and quantities even with wide or long BN names.
+/// The width of a text is not the sum of its letters: a variation selector
+/// (U+FE0F) has none of its own and makes the sign before it wider.
 fn fit_name(name: &str, width: usize) -> String {
     if name.width() <= width {
         return name.into();
     }
-    let mut left = width.saturating_sub(1);
     let mut label = String::new();
     for ch in name.chars() {
-        let Some(remaining) = left.checked_sub(ch.width().unwrap_or(0)) else {
-            break;
-        };
-        left = remaining;
         label.push(ch);
+        // One column belongs to the sign for the missing rest.
+        if label.width() >= width {
+            label.pop();
+            break;
+        }
     }
     if width > 0 {
         label.push('…');
@@ -689,6 +692,9 @@ impl View {
             if game.phase.finished() {
                 return String::new();
             }
+            if let Some(line) = self.storm_line(game, cols) {
+                return line;
+            }
             let nearby = game
                 .world
                 .instances()
@@ -868,6 +874,7 @@ impl View {
             | Mode::Vehicle
             | Mode::Weather
             | Mode::Combat
+            | Mode::Panel
             | Mode::Aim => {}
         }
         if session.mode == Mode::Move {
@@ -930,6 +937,17 @@ impl View {
                 "Grabbed! @G break free or attack the holder",
             )
             .into();
+        }
+        // Like an outcome: a danger comes first, and wounds are added.
+        if let Some(report) = &session.report {
+            let text = plain(&report.line(self.language));
+            let room = usize::from(cols).saturating_sub(1);
+            if taken > 0 && text.width() + wound.width() + guard.width() > room {
+                wound = format!("  @-{taken}");
+            }
+            let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
+            let text = self.paint(report.tone().ink(), text);
+            return format!("{text}{}", wounds(&wound));
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -1376,7 +1394,11 @@ impl View {
             (cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 }).min(map.width());
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
-        let focus = sight.map_or(player, |s| s.target);
+        let signs = panels::signs(session);
+        let focus = sight
+            .map(|s| s.target)
+            .or(session.map_cursor().map(|cursor| cursor.at))
+            .unwrap_or(player);
         let left = focus.x.saturating_sub(width / 2).min(map.width() - width);
         let top = focus
             .y
@@ -1417,9 +1439,35 @@ impl View {
                 let guided = Some(pos) != session.guide_stair
                     && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
+                let charge = pos != player
+                    && !hidden
+                    && game
+                        .world
+                        .active_explosives()
+                        .iter()
+                        .any(|it| it.position == pos);
+                let field = self.field_marker(&game.world, pos, in_sight);
+                let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
+                let body = pos != player && in_sight && bodies.contains(&pos);
+                let exit = exits
+                    .iter()
+                    .find(|exit| exit.position == pos && pos != player);
+                // Each of these is drawn above a trap and hides its sign.
+                let covered = vehicle || body || exit.is_some();
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))
-                    .and_then(|s| s.marker(pos, monster.is_some()));
+                    .and_then(|s| s.marker(pos, monster.is_some()))
+                    .or_else(|| {
+                        let sign = signs.iter().rev().find(|mark| mark.at == pos)?;
+                        let occupied = monster.is_some()
+                            || pos == player
+                            || self.visible_npc(game, pos, in_sight).is_some();
+                        let danger = charge
+                            || field.is_some() && game.world.harmful_field(pos)
+                            || (in_sight && !covered && game.world.dangerous_trap(pos));
+                        let letter = sign.letter(occupied || danger)?;
+                        Some((sign.tone.ink(), letter))
+                    });
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
                 } else if hidden {
@@ -1431,29 +1479,20 @@ impl View {
                     } else {
                         self.paint(color, symbol)
                     });
-                } else if pos != player
-                    && game
-                        .world
-                        .active_explosives()
-                        .iter()
-                        .any(|it| it.position == pos)
-                {
+                } else if charge {
                     row.push_str(&self.paint(DANGER, '^'));
-                } else if let Some(field) = self.field_marker(&game.world, pos, in_sight) {
+                } else if let Some(field) = field {
                     row.push_str(&field);
                 } else if let Some(hostile) = self.visible_npc(game, pos, in_sight) {
                     row.push_str(&self.paint(
                         if hostile { DANGER } else { MINT },
                         if hostile { 'X' } else { 'N' },
                     ));
-                } else if pos != player && in_sight && game.world.vehicle_at(pos).is_some() {
+                } else if vehicle {
                     row.push_str(&self.paint(WATER, 'V'));
-                } else if pos != player && in_sight && bodies.contains(&pos) {
+                } else if body {
                     row.push_str(&self.paint(PINK, '%'));
-                } else if let Some(exit) = exits
-                    .iter()
-                    .find(|exit| exit.position == pos && pos != player)
-                {
+                } else if let Some(exit) = exit {
                     let selected = Some(exit.direction) == session.guide_exit;
                     row.push_str(&self.paint(
                         if selected { AMBER } else { MINT },
@@ -1755,9 +1794,13 @@ impl View {
                         | Mode::Community
                         | Mode::Vehicle
                         | Mode::Weather
+                        | Mode::Panel
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
+                }
+                None if session.mode == Mode::Panel && session.report.is_some() => {
+                    format!(" {}", self.message(session, cols))
                 }
                 None if matches!(
                     session.mode,
@@ -1772,6 +1815,7 @@ impl View {
                         | Mode::Community
                         | Mode::Vehicle
                         | Mode::Weather
+                        | Mode::Panel
                 ) =>
                 {
                     self.paused_clock(game)
@@ -1873,6 +1917,9 @@ impl View {
             lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {
             lines.extend(self.treatment_panel(game, cols));
+        } else if let Some(rows) = self.list_rows(session, cols, rows) {
+            lines.extend(rows.iter().map(|row| self.painted(&row.line)));
+            lines.push(self.list_keys(session));
         } else if session.mode.item_list() {
             let items = session.menu.rows(&game.world, session.mode);
             if session.notice.is_none() && hands::has_hand_gear(game) {
@@ -1926,6 +1973,8 @@ impl View {
             }
             lines.push(if let Some(sight) = &sight {
                 self.aim_hint(sight)
+            } else if let Some(cursor) = session.map_cursor() {
+                self.cursor_hint(game, cursor.at, cols)
             } else if session.mode == Mode::Move {
                 self.gun_warning(game, cols)
                     .or_else(|| self.flame_line(game, cols))
@@ -1934,16 +1983,21 @@ impl View {
             } else {
                 String::new()
             });
-            let mut message = self.message(session, cols);
+            let mut message = match session.map_cursor() {
+                Some(cursor) => self.cursor_task(session, cursor, cols),
+                None => self.message(session, cols),
+            };
             if draw_map
                 && !hint_in_header
-                && message.width() + action_hint.width() < usize::from(cols)
+                && painted_width(&message) + action_hint.width() < usize::from(cols)
             {
                 message.push_str(action_hint);
             }
             lines.push(format!(" {}", self.paint(PALE, message)));
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor, &game.world));
+            } else if session.map_cursor().is_some() {
+                lines.extend(self.cursor_keys());
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(

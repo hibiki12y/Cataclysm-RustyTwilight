@@ -425,12 +425,15 @@ impl World<'_> {
         guard
     }
 
+    /// `ended` tells that the BN save conjured this item and that its last
+    /// turn has passed.
     pub(in crate::world) fn validate_equipment_block(
         &self,
         attack: &AttackReport,
         block: &EquipmentBlock,
         last_id: u64,
         wear: Option<&crate::ArmorDamage>,
+        ended: bool,
     ) -> Result<()> {
         let item = self
             .map
@@ -460,6 +463,7 @@ impl World<'_> {
                         current == Some(block.id) || replaced
                     } else {
                         wear.is_some_and(|w| w.destroyed)
+                            || ended
                             || self.can_expire_shield(&block.item)
                             || (current.is_none()
                                 && self.repair_outcomes()

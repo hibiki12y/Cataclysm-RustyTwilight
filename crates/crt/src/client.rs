@@ -3,6 +3,8 @@
 
 pub(crate) mod keys;
 pub(crate) mod pointer;
+#[cfg(test)]
+mod restart_tests;
 pub(crate) mod slots;
 pub(crate) mod walk;
 
@@ -12,7 +14,7 @@ use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::{Mode, Notice, Session},
+    controls::{panels::Gone, Mode, Notice, Session},
     view::screen::scrollable,
 };
 use pointer::Act;
@@ -29,7 +31,8 @@ pub(crate) enum Command {
     Press {
         key: Input,
     },
-    /// Composed or pasted text. Refused unless a text field is open.
+    /// Composed or pasted text. Refused unless a text field is open and the
+    /// whole text fits.
     Text {
         text: String,
     },
@@ -60,8 +63,12 @@ pub(crate) enum Command {
     Stop {},
     /// Esc: leave a prompt, a screen or, on the map, the game.
     Back {},
-    /// The only way to restart.
+    /// Ask whether to restart. Sent again, it cancels like any other command.
     Restart {},
+    /// Answer the open question. Only a yes to it restarts the game.
+    Answer {
+        yes: bool,
+    },
     /// Select a save slot from zero, or leave the slot screen with None.
     Slot {
         index: Option<u8>,
@@ -71,6 +78,18 @@ pub(crate) enum Command {
     /// Read the selected slot.
     Load {},
     Quit {},
+    /// Open a registered list by its id. This is free and not recorded.
+    Panel {
+        id: String,
+    },
+    /// Act on a row of the open list. Rows have physical or stored ids, so a
+    /// late choice can never reach another row. The action ' ' only moves
+    /// the cursor to the row, and row 0 stands for the whole list.
+    Choose {
+        panel: String,
+        row: u64,
+        action: char,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +112,13 @@ pub(crate) enum Button {
     Secondary,
 }
 
+/// What the player is asked before a command that cannot be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Question {
+    Restart,
+}
+
 #[must_use]
 #[derive(Debug)]
 pub(crate) enum Reply {
@@ -105,8 +131,8 @@ pub(crate) enum Reply {
     /// The chosen slot is about to be overwritten or read. The same command
     /// again confirms.
     Confirm,
-    /// Nothing was recorded for the refused part. Letters typed before a
-    /// refused one stay, and a route has ended.
+    /// Nothing was recorded for the refused part, and a route has ended. A
+    /// refused text leaves its field as it was.
     // The terminal shows no reason, so only SDL and the tests read it.
     #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
@@ -130,6 +156,8 @@ pub(crate) enum Refused {
     WalkStopped,
     Slot,
     Text,
+    /// The list is closed or not available, or the row is no longer in it.
+    Gone,
 }
 
 impl Refused {
@@ -138,6 +166,16 @@ impl Refused {
             kind: self,
             detail: detail.into(),
         }
+    }
+
+    /// An error of the session as a refusal.
+    fn session(error: anyhow::Error) -> Refusal {
+        let kind = if error.is::<Gone>() {
+            Self::Gone
+        } else {
+            Self::NotNow
+        };
+        kind.with(error)
     }
 
     fn because(self, detail: &'static str) -> Refusal {
@@ -180,15 +218,38 @@ pub(crate) fn place(game: &Session) -> Place {
     Place {
         zone: world.active_zone().to_owned(),
         player: world.player(),
-        focus: game.aim.map(|aim| aim.target),
+        focus: game
+            .map_cursor()
+            .map(|cursor| cursor.at)
+            .or(game.aim.map(|aim| aim.target)),
     }
 }
 
 /// No list needs more rows at once. The limit keeps one command short.
 const SCROLL_LIMIT: u32 = 1024;
 
+/// An open question covers the game. Files and the end of the game do not
+/// belong to it, so these commands only close the question on their way.
+/// Everything else is an answer, and what is not a clear yes is a no.
+fn answering(cmd: Command) -> Command {
+    match cmd {
+        Command::Answer { .. }
+        | Command::Slot { .. }
+        | Command::Save {}
+        | Command::Load {}
+        | Command::Quit {} => cmd,
+        Command::Press { key } => keys::answer(Some(key)),
+        _ => keys::answer(None),
+    }
+}
+
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    let cmd = if game.question.is_some() {
+        answering(cmd)
+    } else {
+        cmd
+    };
     let act = match cmd {
         Command::Press { key } => if desk.slots.selected.is_some() {
             desk.slots.press(key)
@@ -217,12 +278,16 @@ fn press_key<'a>(
     game: &mut Session<'a>,
     storage: &mut Storage<'a, '_>,
 ) -> Result<bool, Refusal> {
-    game.key(key).map_err(|e| Refused::NotNow.with(e))?;
+    game.key(key).map_err(Refused::session)?;
+    Ok(autosaved(game, storage))
+}
+
+fn autosaved<'a>(game: &mut Session<'a>, storage: &mut Storage<'a, '_>) -> bool {
     let saved = storage.autosave.after_input(game).is_ok();
     if !saved {
         game.notice = Some(Notice::SaveFailed);
     }
-    Ok(saved)
+    saved
 }
 
 fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<Reply, Refusal> {
@@ -238,6 +303,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     {
         return Ok(Reply::Done);
     }
+    let question = game.question.take();
     // Only the same command again may confirm an overwrite.
     if !matches!(act, Act::Command(Command::Save {} | Command::Load {})) {
         slots.pending = None;
@@ -275,14 +341,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if text.chars().any(char::is_control) {
                 return Err(Refused::Text.because("text contains a control character"));
             }
-            // A full stop or slash can close the field. The next letter
-            // would then be a command.
-            for ch in text.chars() {
-                if !game.editing() {
-                    break;
-                }
-                saved &= press_key(ch, game, storage).map_err(|e| Refused::Text.with(e.detail))?;
-            }
+            game.type_text(&text).map_err(|e| Refused::Text.with(e))?;
+            saved = autosaved(game, storage);
         }
         // 'r' passes every menu and reaches the restart. Open always
         // closes a text field first, so there it is never a letter.
@@ -296,6 +356,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Open { key } => {
             game.cancel();
             saved = press_key(key, game, storage)?;
+        }
+        Command::Panel { id } => game.open_panel(&id).map_err(Refused::session)?,
+        Command::Choose { panel, row, action } => {
+            game.pick(&panel, row, action).map_err(Refused::session)?;
+            game.notice = None;
+            saved = autosaved(game, storage);
         }
         Command::Scroll { rows } => {
             let count = rows.unsigned_abs();
@@ -336,8 +402,17 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if editing {
                 return Err(Refused::NotNow.because("close the text field first"));
             }
-            saved = press_key('r', game, storage)?;
+            if game.stair_push.is_some() {
+                return Err(Refused::NotNow.because("answer the stair prompt first"));
+            }
+            slots.select(None);
+            game.question = Some(Question::Restart);
         }
+        Command::Answer { yes } => match question {
+            Some(Question::Restart) if yes => saved = press_key('r', game, storage)?,
+            Some(Question::Restart) => {}
+            None => return Err(Refused::NotNow.because("no question is open")),
+        },
         Command::Slot { index } => {
             let index = index.map(usize::from);
             if index.is_some_and(|i| i >= slots.paths.len()) {
@@ -349,10 +424,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             return Err(Refused::Slot.because("select a save slot first"));
         }
         Command::Load {} => {
+            let action = game.action_number();
             let read = slots.apply(Action::Read, game, storage);
             if !read.map_err(|e| Refused::Slot.with(e))? {
                 return Ok(Reply::Confirm);
             }
+            game.continue_from(action);
         }
         Command::Save {} => match slots.apply(Action::Write, game, storage) {
             Ok(true) => game.notice = Some(Notice::Saved),
@@ -544,7 +621,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) const MODES: [Mode; 21] = [
+    pub(crate) const MODES: [Mode; 22] = [
         Mode::Move,
         Mode::Rest,
         Mode::Character,
@@ -566,6 +643,7 @@ pub(crate) mod tests {
         Mode::Inventory,
         Mode::Nearby,
         Mode::Carried,
+        Mode::Panel,
     ];
 
     /// Play a whole session without a screen: move, open a list, save inside
@@ -610,6 +688,7 @@ pub(crate) mod tests {
             same(&table, &typed);
 
             table.done(Command::Restart {}, &mut game);
+            table.done(Command::Answer { yes: true }, &mut game);
             assert!(encode(&game) == fresh);
             assert!(matches!(
                 table.send(Command::Quit {}, &mut game),
@@ -758,9 +837,9 @@ pub(crate) mod tests {
 
     /// In every mode the letter r in Key or Open would run into the restart.
     /// Both are refused before anything changes, in either case. Restart and
-    /// the physical key give the same result as r has always given.
+    /// the physical key ask, and a yes gives the result that r has always given.
     #[test]
-    fn only_restart_restarts() {
+    fn only_restart_asks_and_only_a_yes_restarts() {
         let mut game = campaign(CampaignRules::default(), None);
         let mut table = Table::new(&game);
         let fresh = encode(&game);
@@ -789,6 +868,9 @@ pub(crate) mod tests {
                 run.key('a').unwrap();
                 run.mode = mode;
                 table.done(cmd, &mut run);
+                assert_eq!((run.mode, run.commands()), (mode, "a"));
+                assert_eq!(run.question, Some(Question::Restart));
+                table.done(Command::Answer { yes: true }, &mut run);
                 assert!(encode(&run) == fresh, "{mode:?}");
             }
         }
@@ -865,6 +947,77 @@ pub(crate) mod tests {
         table.press(Input::Enter, &mut game);
         assert_eq!(game.commands(), typed.commands());
         assert_same(&game, &typed, ());
+
+        // The recorded p must not make the save unreadable. A slot is read
+        // before it is written again, so save twice into the same file.
+        assert!(game.commands().ends_with("\"p."));
+        table.done(Command::Save {}, &mut game);
+        table.done(Command::Save {}, &mut game);
+        let (data, maps) = checkout();
+        let copy = checkpoint::decode_with_maps(&table.file(0), data, maps).unwrap();
+        assert_same(&game, &copy, "loaded");
+    }
+
+    /// Give the survivor experience and buy a skill from the script of a mod.
+    /// The purchase records a percent sign. The game must still be saved
+    /// twice into one file and loaded again with the same approved script.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn a_bought_skill_can_be_saved_and_loaded() {
+        let mods = ["skills_through_kills"];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let plan = crt_core::mods::ModIndex::discover(&root)
+            .unwrap()
+            .resolve_existing(&mods)
+            .unwrap();
+        let ids: Vec<_> = plan.ids().map(str::to_owned).collect();
+        let (data, maps) = Box::leak(Box::new(plan.load_with_start_maps().unwrap()));
+        let approved = mods.map(str::to_owned);
+        let setup: crate::compat::Compatibility = serde_json::from_value(serde_json::json!({
+            "imported": null,
+            "mods": {
+                "ids": ids,
+                "hash": data.mod_hash(),
+                "lua_ids": approved,
+                "lua_hash": data.start_lua(&mods).unwrap().hash(),
+            },
+        }))
+        .unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        crate::compat::activate(&mut mission, data, Some(setup.clone()), &approved).unwrap();
+        mission.compatibility = Some(std::sync::Arc::new(setup));
+        let mut game = Session::new(mission);
+        let mut table = Table::new(&game);
+        // Kills give experience as a stored value of the script.
+        let mut file: serde_json::Value = serde_json::from_slice(&encode(&game)).unwrap();
+        let values = &mut file["game"]["state"]["world"]["lua_storage"]["@avatar"];
+        values["skills_through_kills_xp"] = serde_json::json!({"text": "20"});
+        let earned = checkpoint::signed(file).unwrap();
+        std::fs::write(&table.slots.paths[0], earned).unwrap();
+        let load = |table: &Table| {
+            let saved = checkpoint::load(&table.slots.paths[0]).unwrap();
+            checkpoint::restore_authorized(saved, data, Some(maps), &approved).unwrap()
+        };
+        game = load(&table);
+        table.type_keys("%]", &mut game);
+        assert!(game.lua_skill_selection().is_some());
+        table.press(Input::Enter, &mut game);
+        assert!(game.commands().ends_with("%]y%"), "{}", game.commands());
+        table.done(Command::Save {}, &mut game);
+        table.done(Command::Save {}, &mut game);
+        assert_same(&game, &load(&table), "loaded");
+        // Without a script the same key is still no recorded action.
+        let mut file: serde_json::Value = serde_json::from_slice(&table.file(0)).unwrap();
+        file["game"]["compatibility"] = serde_json::Value::Null;
+        let edited = checkpoint::signed(file).unwrap();
+        assert!(checkpoint::decode_with_maps(&edited, data, maps).is_err());
     }
 
     /// Text is refused without an open field and with a control character.
@@ -883,6 +1036,9 @@ pub(crate) mod tests {
             table.refused(text(control), &mut game, Refused::Text);
             assert_eq!(game.menu.filter, "");
         }
+        // A text that does not fit leaves nothing behind.
+        table.refused(text(&"q".repeat(300)), &mut game, Refused::Text);
+        assert_eq!(game.menu.filter, "");
         table.done(text("qPr"), &mut game);
         assert_eq!(game.menu.filter, "qpr");
         screens(&game, ("qpr", "qpr"));
@@ -914,6 +1070,7 @@ pub(crate) mod tests {
         table.done(text("QRP 온별"), &mut game);
         assert_eq!(game.mobility.pet_name.as_deref(), Some("QRP 온별"));
         table.refused(text("가나다라마바사"), &mut game, Refused::Text);
+        assert_eq!(game.mobility.pet_name.as_deref(), Some("QRP 온별"));
         assert_eq!(game.commands(), "a");
     }
 
@@ -1066,11 +1223,18 @@ pub(crate) mod tests {
             Command::Stop {},
             Command::Back {},
             Command::Restart {},
+            Command::Answer { yes: true },
             Command::Slot { index: Some(3) },
             Command::Slot { index: None },
             Command::Save {},
             Command::Load {},
             Command::Quit {},
+            Command::Panel { id: "diary".into() },
+            Command::Choose {
+                panel: "diary".into(),
+                row: u64::MAX,
+                action: 'e',
+            },
         ]);
         samples
     }
@@ -1097,6 +1261,9 @@ pub(crate) mod tests {
             Command::Save {} => 12,
             Command::Load {} => 13,
             Command::Quit {} => 14,
+            Command::Panel { .. } => 15,
+            Command::Choose { .. } => 16,
+            Command::Answer { .. } => 17,
         };
         let mut seen = std::collections::BTreeSet::new();
         for cmd in samples() {
@@ -1117,18 +1284,20 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..15).collect::<Vec<_>>()
+            (0..18).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),
             r#"{"cmd":"save"}"#
         );
         for text in [
-            r#"{"cmd":"panel","id":"diary"}"#,
+            r#"{"cmd":"panel"}"#,
+            r#"{"cmd":"choose","panel":"diary","row":-1,"action":"e"}"#,
             r#"{"cmd":"Save"}"#,
             r#"{"cmd":"key","key":"ab"}"#,
             r#"{"cmd":"click","x":-1,"y":0,"button":"primary"}"#,
             r#"{"cmd":"press","key":"tab"}"#,
+            r#"{"cmd":"answer"}"#,
             r#"{"key":"a"}"#,
             r#""save""#,
         ] {
@@ -1158,9 +1327,13 @@ pub(crate) mod tests {
                 ".key(",
                 ".cancel(",
                 ".replay(",
+                ".open_panel(",
+                ".choose(",
+                ".move_cursor(",
                 ".select(",
                 ".after_input(",
                 ".notice=Some",
+                ".question=",
                 "slot.save(",
                 "manual.save(",
                 "autosave.save(",

@@ -71,6 +71,70 @@ pub struct StartingItem {
     /// What monster::to_item wrote on an inactive robot item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot: Option<RobotItemState>,
+    /// Other BN state of the outer object: the vessel named in `container`,
+    /// or else the item itself. An item without any has no field.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub native: Option<NativeItemState>,
+}
+
+/// The one record for BN state of a single physical item that has no field
+/// of its own above. A new rule adds its state here, not in another table,
+/// and an unused field stays out of the save.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeItemState {
+    /// `item_vars` that no other rule reads, exactly as BN wrote them. A
+    /// value that every new item of the type has is in its definition.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
+    /// Turns that a conjured item had left in the BN save. Every import is
+    /// at turn zero, so the item is gone when the game has run that long.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub conjured: Option<u32>,
+    /// The magazine in an imported gun has no row of its own, so the gun
+    /// brings its state along. In play, each has a record for its own id.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub magazine: Option<Box<NativeItemState>>,
+}
+
+impl NativeItemState {
+    /// Photo collections and recipes are the longest variables in BN. The
+    /// importer also limits the sum over all items. A rule that writes long
+    /// text during play must do the same, or the game cannot be saved.
+    pub const MAX_BYTES: usize = 1 << 20;
+
+    /// The state, or None when it holds nothing.
+    pub fn nonempty(self) -> Option<Self> {
+        (self != Self::default()).then_some(self)
+    }
+
+    /// Named variables of a bounded size, and no gun inside a magazine.
+    pub fn valid(&self) -> bool {
+        *self != Self::default()
+            && self.vars.keys().all(|name| !name.is_empty())
+            && self
+                .vars
+                .iter()
+                .map(|(name, value)| name.len() + value.len())
+                .sum::<usize>()
+                <= Self::MAX_BYTES
+            && self
+                .magazine
+                .as_ref()
+                .map_or(true, |m| m.magazine.is_none() && m.valid())
+    }
 }
 
 /// The state BN's monster::to_item gives one inactive robot item. A robot

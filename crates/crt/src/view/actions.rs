@@ -1,6 +1,17 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
-use super::{Language, Mode, Session};
+use super::{panels, Language, Mode, Session};
+use crate::client::Command;
 use crt_core::overmap::Vertical;
+use serde::Serialize;
+
+/// A button. `key` is the shortcut to print on it, and `pick` is what to
+/// send. An action that opens a list by its id has no key.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct ActionItem {
+    pub key: Option<char>,
+    pub label: String,
+    pub pick: Command,
+}
 
 impl Language {
     pub(super) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
@@ -24,6 +35,46 @@ impl Language {
             Some((_, _, false)) => self.text("고양이 포획", "Cage cat"),
             None => self.text("현장 행동", "Field action"),
         }
+    }
+
+    /// Everything that F1 and the sidebar offer now: the actions of the open
+    /// screen, or the ways into every screen and every list and the restart.
+    pub(crate) fn choices(self, game: &Session) -> Vec<ActionItem> {
+        let item = |key, label: &str, pick| ActionItem {
+            key,
+            label: label.to_owned(),
+            pick,
+        };
+        let confirm = |key, label| vec![item(None, label, Command::Key { key })];
+        if game.text_field().is_some() {
+            return confirm('\n', self.text("입력 완료", "Finish text"));
+        }
+        if game.map_cursor().is_some() {
+            return confirm('.', self.text("이 칸 선택", "Choose this square"));
+        }
+        if game.mode == Mode::Panel {
+            return panels::current(game, self).map_or(Vec::new(), |list| list.actions);
+        }
+        let (current, keys) = self.actions(game);
+        let keys = keys.into_iter().map(|(key, label)| {
+            let pick = if current {
+                Command::Key { key }
+            } else {
+                Command::Open { key }
+            };
+            item(Some(key), label, pick)
+        });
+        let lists = game.lists().filter(|_| !current).map(|def| {
+            let (ko, en) = def.label;
+            let id = def.id.into();
+            item(def.key, self.text(ko, en), Command::Panel { id })
+        });
+        // The key means this in every screen. The button is on the main list.
+        let restart = (!current).then(|| {
+            let label = self.text("다시 시작", "Restart");
+            item(Some('r'), label, Command::Restart {})
+        });
+        keys.chain(lists).chain(restart).collect()
     }
 
     pub(crate) fn actions(self, game: &Session) -> (bool, Vec<(char, &'static str)>) {
@@ -887,8 +938,8 @@ impl Language {
     /// Buttons for paging, the free cursor, the filter and the confirmation
     /// of the open screen. The map has none.
     #[cfg(any(test, feature = "graphics"))]
-    pub(super) fn navigation(self, game: &Session) -> Vec<super::snapshot::ActionItem> {
-        use super::screen::{map_mode, scrollable, Pick};
+    pub(super) fn navigation(self, game: &Session) -> Vec<ActionItem> {
+        use super::screen::{map_mode, scrollable};
         use crate::controls::{CommunityInput, VehicleInput};
         let tr = |ko, en| self.text(ko, en);
         if map_mode(game) {
@@ -916,8 +967,12 @@ impl Language {
             if scrollable(game) && !empty_transfer {
                 commands.extend([('k', tr("위", "Up")), ('j', tr("아래", "Down"))]);
             }
-            if scrollable(game)
-                && (game.mode.item_list() || matches!(game.mode, Mode::Crafting | Mode::Homestead))
+            // An empty list keeps its filter button, or a filter without a
+            // match could not be changed.
+            if game.mode == Mode::Panel
+                || scrollable(game)
+                    && (game.mode.item_list()
+                        || matches!(game.mode, Mode::Crafting | Mode::Homestead))
             {
                 commands.push(('/', tr("검색", "Filter")));
             }
@@ -966,10 +1021,10 @@ impl Language {
         }
         commands
             .into_iter()
-            .map(|(key, label)| super::snapshot::ActionItem {
+            .map(|(key, label)| ActionItem {
                 key: Some(key),
                 label: String::from(label),
-                pick: Pick::Key { key },
+                pick: Command::Key { key },
             })
             .collect()
     }

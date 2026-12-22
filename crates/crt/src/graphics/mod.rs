@@ -51,10 +51,10 @@ use draw::{Display, HEIGHT, WIDTH};
 use settings::{key_char, Settings, TILESETS, ZOOMS};
 
 /// What a button of this window does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Command {
-    Key(char),
-    Open(char),
+    /// The snapshot says what to send, so a new list needs no new button.
+    Send(client::Command),
     Walk,
     Stop,
     Back,
@@ -63,7 +63,6 @@ enum Command {
     Slots,
     Select(usize),
     Actions,
-    Scroll(i32),
     Settings,
     Language,
     Tiles,
@@ -79,10 +78,15 @@ enum Command {
 }
 
 /// An event either asks something of the game or changes only this window.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Request {
     Game(client::Command),
     Window(Command),
+}
+
+/// The open text field takes every letter, so the input method is on.
+fn composing(game: &Session) -> bool {
+    game.mobility.pet_name.is_some() || game.text_field().is_some()
 }
 
 /// Physical keys only. Their meaning comes from the shared table in client/keys.rs.
@@ -97,6 +101,32 @@ fn input(key: Keycode, modifiers: Mod) -> Option<Input> {
         Keycode::BACKSPACE => Input::Backspace,
         _ => Input::Char(key_char(key, modifiers)?),
     })
+}
+
+/// Shift alone is no answer, because it is part of a capital Y. With Ctrl,
+/// Alt or the system key held, Y is another key and cancels.
+fn answer(key: Keycode, modifiers: Mod) -> Option<client::Command> {
+    use Keycode as K;
+    if matches!(
+        key,
+        K::LSHIFT
+            | K::RSHIFT
+            | K::LCTRL
+            | K::RCTRL
+            | K::LALT
+            | K::RALT
+            | K::LGUI
+            | K::RGUI
+            | K::MODE
+            | K::CAPSLOCK
+            | K::NUMLOCKCLEAR
+    ) {
+        return None;
+    }
+    let held =
+        Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD;
+    let key = input(key, modifiers).filter(|_| !modifiers.intersects(held));
+    Some(keys::answer(key))
 }
 
 #[derive(Default)]
@@ -148,6 +178,9 @@ struct Client {
     page: usize,
     walk: Option<Walk>,
     binding: Option<usize>,
+    /// The key that answered a question. It does nothing until it is pressed
+    /// again, so a held arrow cannot go on as a walk.
+    answered: Option<Keycode>,
     audio: Option<Audio>,
     error: Option<String>,
 }
@@ -173,6 +206,7 @@ impl Client {
             page: 0,
             walk: None,
             binding: None,
+            answered: None,
             audio,
             error: None,
         }
@@ -199,8 +233,7 @@ impl Client {
             {
                 return Request::Window(cmd)
             }
-            Command::Key(key) => client::Command::Key { key },
-            Command::Open(key) => client::Command::Open { key },
+            Command::Send(cmd) => cmd,
             Command::Walk => client::Command::Walk {},
             Command::Stop => client::Command::Stop {},
             Command::Back => client::Command::Back {},
@@ -208,7 +241,6 @@ impl Client {
             Command::Load => client::Command::Load {},
             Command::Slots => slot(self.slots.active),
             Command::Select(index) => slot(index),
-            Command::Scroll(rows) => client::Command::Scroll { rows },
             Command::Actions
             | Command::Settings
             | Command::Language
@@ -229,6 +261,9 @@ impl Client {
         use Command::*;
         if key == Keycode::C && modifiers.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
             return Some(Request::Game(client::Command::Quit {}));
+        }
+        if session.question.is_some() {
+            return answer(key, modifiers).map(Request::Game);
         }
         if key == Keycode::ESCAPE {
             return Some(self.request(Back));
@@ -279,7 +314,7 @@ impl Client {
         }
         // SDL sends composed Unicode once in TextInput. Handle only
         // editing controls here so letters never arrive twice.
-        if session.mobility.pet_name.is_some()
+        if composing(session)
             && !matches!(
                 key,
                 Keycode::RETURN | Keycode::KP_ENTER | Keycode::BACKSPACE
@@ -311,8 +346,9 @@ impl Client {
     ) -> bool {
         match request {
             Request::Window(cmd) => {
+                let language = cmd == Command::Language;
                 self.adjust(cmd, game);
-                if cmd == Command::Language {
+                if language {
                     *panel = Panel::new(game, self.language);
                 }
             }
@@ -338,7 +374,7 @@ impl Client {
         let from = client::place(game);
         let before = (game.mode, game.vehicle.input, game.editing());
         let load = cmd == client::Command::Load {};
-        let restart = cmd == client::Command::Restart {};
+        let restart = cmd == client::Command::Answer { yes: true };
         let secondary = matches!(
             cmd,
             client::Command::Click {
@@ -374,6 +410,11 @@ impl Client {
                     (Refused::WalkStopped, _) => tr(
                         "이동 중지. 앞쪽 상황을 확인하세요.",
                         "Walk stopped. Check the way ahead.",
+                    )
+                    .into(),
+                    (Refused::Gone, _) => tr(
+                        "목록이 바뀌었습니다. 다시 고르세요.",
+                        "The list has changed. Choose again.",
                     )
                     .into(),
                     (Refused::Slot, _) => {
@@ -455,15 +496,13 @@ impl Client {
                 self.binding = None;
             }
             Command::Actions => self.page = self.page.wrapping_add(1),
-            Command::Key(_)
-            | Command::Open(_)
+            Command::Send(_)
             | Command::Walk
             | Command::Stop
             | Command::Save
             | Command::Load
             | Command::Slots
-            | Command::Select(_)
-            | Command::Scroll(_) => unreachable!("request sends these to the game"),
+            | Command::Select(_) => unreachable!("request sends these to the game"),
         }
         if prior != self.prefs {
             self.persist();
@@ -490,6 +529,28 @@ impl Client {
         })
     }
 
+    /// Only movement and Backspace repeat while they are held.
+    fn key_down(
+        &mut self,
+        key: Keycode,
+        modifiers: Mod,
+        repeat: bool,
+        session: &Session,
+    ) -> Option<Request> {
+        let asked = session.question.is_some();
+        let repeats = matches!(
+            key,
+            Keycode::UP | Keycode::DOWN | Keycode::LEFT | Keycode::RIGHT | Keycode::BACKSPACE
+        );
+        if repeat && (asked || self.answered == Some(key) || !repeats) {
+            return None;
+        }
+        if !repeat {
+            self.answered = asked.then_some(key);
+        }
+        self.keyboard(key, modifiers, session)
+    }
+
     fn event(&mut self, event: Event, session: &Session, display: &Display) -> Option<Request> {
         match event {
             Event::Quit { .. }
@@ -502,20 +563,21 @@ impl Client {
                 keymod,
                 repeat,
                 ..
-            } => {
-                if repeat
-                    && !matches!(
-                        k,
-                        Keycode::UP
-                            | Keycode::DOWN
-                            | Keycode::LEFT
-                            | Keycode::RIGHT
-                            | Keycode::BACKSPACE
-                    )
-                {
-                    return None;
-                }
-                self.keyboard(k, keymod, session)
+            } => self.key_down(k, keymod, repeat, session),
+            Event::MouseWheel { .. } if session.question.is_some() => None,
+            Event::MouseButtonDown {
+                mouse_btn, x, y, ..
+            } if session.question.is_some() => {
+                self.cursor = (x, y);
+                let button = display
+                    .buttons
+                    .iter()
+                    .find(|(r, _)| mouse_btn == MouseButton::Left && r.contains_point((x, y)));
+                Some(
+                    button.map_or(Request::Game(keys::answer(None)), |(_, cmd)| {
+                        self.request(cmd.clone())
+                    }),
+                )
             }
             Event::MouseWheel { y, .. } if self.slots.selected.is_some() => {
                 Some(self.request(Command::Select(self.slots.neighbor(-y.signum()))))
@@ -524,7 +586,8 @@ impl Client {
                 Some(Request::Window(Command::Zoom(y)))
             }
             Event::MouseWheel { y, .. } if !self.settings && draw::scrollable(session) => {
-                Some(self.request(Command::Scroll(if y > 0 { -1 } else { 1 })))
+                let rows = if y > 0 { -1 } else { 1 };
+                Some(Request::Game(client::Command::Scroll { rows }))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -534,8 +597,8 @@ impl Client {
             } => {
                 self.cursor = (x, y);
                 let button = display.buttons.iter().rev();
-                if let Some(&(_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
-                    return Some(self.request(cmd));
+                if let Some((_, cmd)) = button.clone().find(|(r, _)| r.contains_point((x, y))) {
+                    return Some(self.request(cmd.clone()));
                 }
                 let at = self.square((x, y), session, display)?;
                 Some(Self::click(at, Button::Primary))
@@ -700,9 +763,7 @@ impl Window<'_, '_, '_> {
         let mut panel = Panel::new(session, client.language);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
-            let naming = session.mobility.pet_name.is_some()
-                && !client.settings
-                && client.slots.selected.is_none();
+            let naming = composing(session) && !client.settings && client.slots.selected.is_none();
             if naming != text_input.is_active() {
                 if naming {
                     text_input.start();
@@ -858,6 +919,7 @@ mod keyboard_tests {
             page: 0,
             walk: None,
             binding: None,
+            answered: None,
             audio: None,
             error: None,
         }
@@ -907,7 +969,8 @@ mod keyboard_tests {
             game(client::Command::Slot { index: Some(0) })
         );
         // A button P of the action list is the letter, not the save key.
-        assert_eq!(Some(client.request(Command::Key('p'))), key('p'));
+        let persuade = Command::Send(client::Command::Key { key: 'p' });
+        assert_eq!(Some(client.request(persuade)), key('p'));
         // SDL sends the letters of a pet name as text.
         session.mode = Mode::Mobility;
         session.mobility.pet_name = Some(String::new());
@@ -922,6 +985,59 @@ mod keyboard_tests {
             Some(Request::Window(Command::Back))
         );
         assert_eq!(press(&mut client, Keycode::RETURN, &session), None);
+    }
+
+    /// The window has no code for a single list. Its button opens the test
+    /// list, the wheel and the arrows move in it, a text field takes letters
+    /// from the input method alone, and the cursor on the map uses the keys
+    /// of the terminal. A choice that comes too late gets its own message.
+    #[test]
+    fn a_registered_list_needs_no_code_in_the_window() {
+        let mut client = client();
+        let mut session = crate::controls::panels::tests::game();
+        let mut table = Table::new(&session);
+        let actions = crate::view::snapshot::Snapshot::new(&session, Language::Ko).actions;
+        let button = actions.iter().find(|item| item.label == "시험 목록");
+        let open = Command::Send(button.unwrap().pick.clone());
+        let Request::Game(cmd) = client.request(open) else {
+            panic!("the button belongs to the game");
+        };
+        table.done(cmd, &mut session);
+        assert_eq!(session.mode, Mode::Panel);
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        assert_eq!(press(Keycode::DOWN), key('j'));
+        assert_eq!(press(Keycode::LEFT), None);
+        assert_eq!(press(Keycode::N), key('n'));
+        assert_eq!(press(Keycode::RETURN), key('.'));
+        while session.panel().unwrap().edit.is_none() {
+            let _ = table.send(client::Command::Key { key: 'j' }, &mut session);
+            let _ = table.send(client::Command::Key { key: 'n' }, &mut session);
+        }
+        assert!(composing(&session));
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        for code in [Keycode::N, Keycode::Q, Keycode::P, Keycode::SLASH] {
+            assert_eq!(press(code), None);
+        }
+        assert_eq!(press(Keycode::RETURN), key('\n'));
+        assert_eq!(press(Keycode::BACKSPACE), key('\u{8}'));
+        table.done(client::Command::Back {}, &mut session);
+        assert!(!composing(&session));
+        table.done(client::Command::Key { key: 'm' }, &mut session);
+        let mut press = |code| client.keyboard(code, Mod::empty(), &session);
+        assert_eq!(press(Keycode::UP), key('8'));
+        assert_eq!(press(Keycode::RETURN), key('.'));
+
+        let late = client::Command::Choose {
+            panel: "test-list".into(),
+            row: u64::MAX,
+            action: 'd',
+        };
+        table.with_storage(|_, _, storage| {
+            let reply = client.send(late, &mut session, storage);
+            assert!(matches!(reply, Reply::Refused(_)));
+        });
+        let text = "목록이 바뀌었습니다. 다시 고르세요.";
+        assert_eq!(client.error.as_deref(), Some(text));
     }
 
     /// Assigned keys apply to letters on the map alone. Lists, the arrows
@@ -964,6 +1080,152 @@ mod keyboard_tests {
             assert!(sound(client::Command::Back {}));
         });
         assert_eq!(session.notice, Some(Notice::SaveFailed));
+    }
+
+    /// Press real SDL keys. R asks, a repeated or held key and a lone Shift
+    /// do nothing, and F2, Ctrl+Y or an arrow cancel without their own effect.
+    /// The arrow that cancelled must be pressed again before it walks. Y
+    /// restarts and moves the camera back to the survivor.
+    #[test]
+    fn sdl_keys_answer_the_restart_question() {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        let fresh = encode(&session);
+        table.type_keys("a5", &mut session);
+        let played = encode(&session);
+        let no = || game(client::Command::Answer { yes: false });
+        let mut press = |client: &mut Client, session: &mut Session<'static>, k, held, repeat| {
+            let request = client.key_down(k, held, repeat, session);
+            if let Some(Request::Game(cmd)) = request.clone() {
+                table.with_storage(|_, _, storage| {
+                    let reply = client.send(cmd, session, storage);
+                    assert!(matches!(reply, Reply::Done), "{reply:?}");
+                });
+            }
+            request
+        };
+        let none = Mod::empty();
+        for (k, held) in [
+            (Keycode::R, none),
+            (Keycode::N, none),
+            (Keycode::Q, none),
+            (Keycode::F2, none),
+            (Keycode::HOME, none),
+            (Keycode::ESCAPE, none),
+            (Keycode::RETURN, none),
+            (Keycode::Y, Mod::LCTRLMOD),
+            (Keycode::LEFT, none),
+        ] {
+            let asked = press(&mut client, &mut session, Keycode::R, none, false);
+            assert_eq!(asked, game(client::Command::Restart {}));
+            for (k, held, repeat) in [
+                (Keycode::R, none, true),
+                (Keycode::LEFT, none, true),
+                (Keycode::LSHIFT, Mod::LSHIFTMOD, false),
+            ] {
+                assert_eq!(press(&mut client, &mut session, k, held, repeat), None);
+            }
+            assert!(session.question.is_some());
+            assert_eq!(press(&mut client, &mut session, k, held, false), no());
+            assert_eq!(press(&mut client, &mut session, k, held, true), None);
+            assert!(session.question.is_none() && encode(&session) == played);
+        }
+        assert_eq!(client.language, Language::Ko);
+        let left = client.key_down(Keycode::LEFT, none, false, &session);
+        assert_eq!(left, key('a'));
+        let left = client.key_down(Keycode::LEFT, none, true, &session);
+        assert_eq!(left, key('a'));
+
+        client.camera.pan = (90, 40);
+        let _ = press(&mut client, &mut session, Keycode::R, none, false);
+        assert_eq!(client.camera.pan, (90, 40));
+        let _ = press(&mut client, &mut session, Keycode::Y, Mod::LSHIFTMOD, false);
+        assert_eq!(client.camera.pan, (0, 0));
+        assert!(encode(&session) == fresh);
+    }
+
+    /// Draw the window and click in it. The sidebar has a restart button on
+    /// its last page. It opens the question, whose two answers are then the
+    /// only buttons. A click beside them, on the map or with another mouse
+    /// button cancels, and the wheel does nothing. The one test that may
+    /// start SDL calls this, see `graphics/terrain.rs`.
+    pub(in crate::graphics) fn restart_with_the_mouse(display: &mut Display) {
+        let mut client = client();
+        let mut session = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&session);
+        let fresh = encode(&session);
+        table.type_keys("a5", &mut session);
+        let played = encode(&session);
+        let mut panel = Panel::new(&session, client.language);
+        client.page = panel.actions.len().div_ceil(10) - 1;
+        let answer = |yes| Command::Send(client::Command::Answer { yes });
+        let restart = Command::Send(client::Command::Restart {});
+        let find = |display: &Display, wanted: &Command| {
+            let mut buttons = display.buttons.iter();
+            buttons.find(|(_, cmd)| cmd == wanted).unwrap().0.center()
+        };
+        let click = |at: sdl2::rect::Point, mouse_btn| Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn,
+            clicks: 1,
+            x: at.x(),
+            y: at.y(),
+        };
+        let corner = sdl2::rect::Point::new(2, 2);
+        let middle = map_rect().center();
+        for language in [Language::Ko, Language::En] {
+            client.language = language;
+            for (at, mouse_btn) in [
+                (Some(answer(false)), MouseButton::Left),
+                (None, MouseButton::Left),
+                (None, MouseButton::Right),
+                (None, MouseButton::Middle),
+                (Some(answer(true)), MouseButton::Right),
+                (Some(answer(true)), MouseButton::Left),
+            ] {
+                let yes = at == Some(answer(true)) && mouse_btn == MouseButton::Left;
+                panel = Panel::new(&session, language);
+                display.draw(&session, &client, &panel).unwrap();
+                let ask = click(find(display, &restart), MouseButton::Left);
+                for event in [
+                    ask,
+                    Event::MouseWheel {
+                        timestamp: 0,
+                        window_id: 0,
+                        which: 0,
+                        x: 0,
+                        y: 1,
+                        direction: sdl2::mouse::MouseWheelDirection::Normal,
+                        precise_x: 0.,
+                        precise_y: 1.,
+                        mouse_x: middle.x(),
+                        mouse_y: middle.y(),
+                    },
+                ] {
+                    if let Some(request) = client.event(event, &session, display) {
+                        table.with_storage(|_, _, storage| {
+                            assert!(client.handle(request, &mut session, storage, &mut panel));
+                        });
+                    }
+                    assert!(panel.question.is_some() && encode(&session) == played);
+                    display.draw(&session, &client, &panel).unwrap();
+                }
+                let buttons: Vec<_> = display.buttons.iter().map(|(_, cmd)| cmd.clone()).collect();
+                assert_eq!(buttons, [answer(true), answer(false)]);
+                let at = at.map_or(corner, |cmd| find(display, &cmd));
+                let request = client.event(click(at, mouse_btn), &session, display);
+                table.with_storage(|_, _, storage| {
+                    let request = request.expect("every click is an answer");
+                    assert!(client.handle(request, &mut session, storage, &mut panel));
+                });
+                assert!(panel.question.is_none());
+                assert!(encode(&session) == if yes { fresh.clone() } else { played.clone() });
+            }
+            table.type_keys("a5", &mut session);
+        }
     }
 
     /// Send an accepted, a refused and a meaningless key through the window.

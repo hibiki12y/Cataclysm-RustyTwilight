@@ -193,7 +193,7 @@ impl World<'_> {
             .filter(|it| {
                 it.position.is_none()
                     && (!it.equipped || Some(it.id) == wielded)
-                    && self.conjuration(it.id).is_none()
+                    && self.conjured_seconds(it.id).is_none()
                     && self.item_id(it.kind) == id
             })
             .filter_map(|it| {

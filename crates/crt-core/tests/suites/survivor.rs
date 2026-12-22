@@ -1,0 +1,35 @@
+//! The survivor: character, needs, warmth, movement, senses, skills, mutations, bionics and spells.
+//! One entry per file of tests/, in alphabetical order.
+
+#[path = "../arcana.rs"]
+mod arcana;
+#[path = "../bionics.rs"]
+mod bionics;
+#[path = "../character.rs"]
+mod character;
+#[path = "../implants.rs"]
+mod implants;
+#[path = "../magic.rs"]
+mod magic;
+#[path = "../mobility.rs"]
+mod mobility;
+#[path = "../mutations.rs"]
+mod mutations;
+#[path = "../needs.rs"]
+mod needs;
+#[path = "../radiation.rs"]
+mod radiation;
+#[path = "../running.rs"]
+mod running;
+#[path = "../senses.rs"]
+mod senses;
+#[path = "../skill_lesson.rs"]
+mod skill_lesson;
+#[path = "../spell_effects.rs"]
+mod spell_effects;
+#[path = "../spell_progression.rs"]
+mod spell_progression;
+#[path = "../spell_rules.rs"]
+mod spell_rules;
+#[path = "../thermal.rs"]
+mod thermal;

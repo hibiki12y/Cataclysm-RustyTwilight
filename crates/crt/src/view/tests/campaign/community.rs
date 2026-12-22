@@ -248,6 +248,44 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
     });
 }
 
+/// A huge boomer dies beside one of two neighbors. The talk menu names the
+/// bile on that one with the seconds left, and nothing on the other.
+#[test]
+fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
+    let mut game = neighbors(&["survivor_camper", "NPC_evac_shelter_survivor"]);
+    let w = &mut game.mission.world;
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    w.enable_death_effects().unwrap();
+    w.spawn_monster(Point { x: 3, y: 1 }, "mon_boomer_huge")
+        .unwrap();
+    // Any hit kills a boomer on its last hit point.
+    let mut weak = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    weak["zones"][0]["monsters"][0]["hp"] = serde_json::json!(1);
+    w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
+        .unwrap();
+    while w.kills() == 0 {
+        w.apply(crt_core::Action::Step(Direction::NorthEast));
+    }
+    game.key('"').unwrap();
+    screens(&game, |lang, screen| {
+        for text in [
+            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("빛나는 점액 2", "Glowing goo 2"),
+        ] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+    game.key(']').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains("2/2"), "{screen}");
+        assert!(!screen.contains(lang.text("담즙", "Bile")), "{screen}");
+    });
+}
+
 /// Read the real BN inquiry and failure via paid actions and the ordinary
 /// menu. Opening and scrolling the conversation must never reapply a phase.
 #[test]

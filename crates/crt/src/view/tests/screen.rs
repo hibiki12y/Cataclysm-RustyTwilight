@@ -1,8 +1,9 @@
 //! The data of a text screen must hold everything that the terminal shows:
 //! the same letters in the same colours, for every mode and submenu.
 use super::*;
+use crate::client::Command;
 use crate::mission::Start;
-use crate::view::screen::{map_mode, plain, Pick, Row, Screen, Span};
+use crate::view::screen::{map_mode, plain, Row, Screen, Span};
 
 /// Every mode once. The match below stops compiling when a mode is added.
 fn modes() -> Vec<Mode> {
@@ -10,11 +11,12 @@ fn modes() -> Vec<Mode> {
     let known = |mode: Mode| match mode {
         Move | Rest | Character | Crafting | Homestead | Community | Mobility | Vehicle
         | Powers | Tactics | Weather | Open | Close | Reach | Treat | Combat | Aim | Overmap
-        | Inventory | Nearby | Carried => mode,
+        | Inventory | Nearby | Carried | Panel => mode,
     };
     [
         Move, Rest, Character, Crafting, Homestead, Community, Mobility, Vehicle, Powers, Tactics,
         Weather, Open, Close, Reach, Treat, Combat, Aim, Overmap, Inventory, Nearby, Carried,
+        Panel,
     ]
     .map(known)
     .into()
@@ -166,14 +168,18 @@ pub(super) fn check(game: &Session, language: Language, size: (u16, u16)) {
         assert_eq!(cells(&hued.0), cells(&hued.1.render(true)));
         let json = serde_json::to_string(&hued.1).unwrap();
         assert!(!json.contains("\\u00"), "control character in {json}");
-        if !draw_map {
-            // The window shows the coloured text. A colour code must never
-            // count as a letter when a panel measures its width.
-            let text = hued.1.render(false);
-            assert_eq!(bare.0.lines().count(), text.lines().count());
-            for (a, b) in bare.0.lines().zip(text.lines()) {
-                assert_eq!(a.trim_end(), b.trim_end());
-            }
+        // A colour code must never count as a letter when a line or a panel
+        // measures its width. Only the map differs: without colours a sign
+        // beside a burning creature stands for its red square.
+        let text = hued.1.render(false);
+        assert_eq!(bare.0.lines().count(), text.lines().count());
+        for (a, b) in bare.0.lines().zip(text.lines()) {
+            let mut painted = b.chars();
+            let same = a.chars().all(|sign| {
+                let shown = painted.next().unwrap_or(' ');
+                sign == shown || draw_map && sign == '▲'
+            });
+            assert!(same && painted.all(|ch| ch == ' '), "{a:?} is not {b:?}");
         }
     }
 }
@@ -218,10 +224,14 @@ fn a_screen_names_its_heading_lines() {
             assert_eq!(plain(screen.objective.as_ref().unwrap()), lines[1]);
             assert_eq!(plain(screen.notice.as_ref().unwrap()), lines[2]);
         } else {
-            let keys: Vec<_> = screen.body.iter().filter_map(|row| row.pick).collect();
+            let keys: Vec<_> = screen
+                .body
+                .iter()
+                .filter_map(|row| row.pick.clone())
+                .collect();
             assert_eq!(
                 keys,
-                ['1', '2', '3', '4', '0'].map(|key| Pick::Key { key }),
+                ['1', '2', '3', '4', '0'].map(|key| Command::Key { key }),
                 "{bare}"
             );
         }
@@ -251,8 +261,10 @@ fn clickable_rows_say_what_to_send() {
     let before = screen(&list);
     assert!(picked(&before.body) > 2);
     for (index, row) in before.body.iter().enumerate() {
-        let Some(pick) = row.pick else { continue };
-        let Pick::Scroll { rows } = pick else {
+        let Some(pick) = row.pick.clone() else {
+            continue;
+        };
+        let Command::Scroll { rows } = pick else {
             panic!("{pick:?}")
         };
         assert_eq!(row.selected, rows == 0);
@@ -280,11 +292,11 @@ fn clickable_rows_say_what_to_send() {
     let keys: Vec<_> = screen(&wait)
         .body
         .iter()
-        .filter_map(|row| row.pick)
+        .filter_map(|row| row.pick.clone())
         .collect();
-    assert!(keys.contains(&Pick::Key { key: '1' }), "{keys:?}");
+    assert!(keys.contains(&Command::Key { key: '1' }), "{keys:?}");
     assert!(keys.iter().all(|pick| matches!(
-        pick, Pick::Key { key } if wait.wait_moves(*key).is_some()
+        pick, Command::Key { key } if wait.wait_moves(*key).is_some()
     )));
     // The map has its own mouse control, so its text has no rows to click.
     let map = screen(&start);
@@ -311,15 +323,15 @@ fn rows_have_a_stable_json_form() {
     };
     for (pick, cmd) in [
         (
-            Pick::Key { key: 'p' },
+            Command::Key { key: 'p' },
             serde_json::json!({"cmd":"key","key":"p"}),
         ),
         (
-            Pick::Open { key: ';' },
+            Command::Open { key: ';' },
             serde_json::json!({"cmd":"open","key":";"}),
         ),
         (
-            Pick::Scroll { rows: -2 },
+            Command::Scroll { rows: -2 },
             serde_json::json!({"cmd":"scroll","rows":-2}),
         ),
     ] {

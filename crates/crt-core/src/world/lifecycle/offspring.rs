@@ -10,9 +10,9 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-// Split the permanent spawn range with deployments. One group reserves
-// nine slots, one for the source tile and one for each possible neighbor.
-pub(super) const FIRST: usize = super::spores::FIRST + (1 << 26);
+// One group reserves nine slots, one for the source tile and one for each
+// possible neighbor.
+pub(super) const FIRST: usize = super::SlotRange::Offspring.start();
 const SITES: usize = 9;
 const LIMIT: usize = (crate::world::community::events::PET_SLOT - FIRST) / SITES;
 const SCRAP: &str = "slime_scrap";
@@ -25,7 +25,7 @@ const CHILDREN: [&str; 5] = [
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-enum Side {
+pub(in crate::world) enum Side {
     Wild,
     Friendly,
     Truce(u64),
@@ -53,10 +53,10 @@ pub(super) struct Birth {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::world) struct Offspring {
-    side: Side,
+    pub(super) side: Side,
     /// The first instant from which this creature can earn moves.
     pub(in crate::world) born_at: u64,
-    source: u64,
+    pub(super) source: u64,
 }
 
 impl Offspring {

@@ -18,7 +18,7 @@ impl World<'_> {
     pub(in crate::world) fn companion_bonuses(&self, id: u32) -> (u32, u16) {
         self.companion_spells(id)
             .iter()
-            .filter_map(|e| self.map.catalog().spell(&e.spell)?.rules.as_ref())
+            .filter_map(|e| self.map.catalog().effect_rules(&e.spell))
             .fold((0, 0), |(speed, strength), r| {
                 (
                     speed.saturating_add(r.speed.max(0) as u32),
@@ -73,14 +73,23 @@ impl World<'_> {
     pub fn conjuration(&self, id: u64) -> Option<&SpellStatus> {
         self.magic.as_ref()?.creations.get(&id)
     }
+
+    /// A carried burn covers the eyes, whether this game or BN conjured it.
     pub(in crate::world) fn conjured_blindness(&self) -> bool {
-        self.map.catalog().extended_spells()
-            && self.magic.as_ref().is_some_and(|m| {
-                m.creations.iter().any(|(&id, effect)| {
-                    effect.spell == "overcharge_burn"
-                        && self.instance(id).is_some_and(|it| it.position.is_none())
+        let data = self.map.catalog();
+        // Every query of a square asks this, so look for the item only when
+        // the survivor carries one.
+        data.extended_spells()
+            && data
+                .item_kind("overcharge_burn_scar")
+                .filter(|&scar| self.count(scar) > 0)
+                .is_some_and(|scar| {
+                    self.instances().any(|it| {
+                        it.kind == scar
+                            && it.position.is_none()
+                            && self.conjured_seconds(it.id).is_some()
+                    })
                 })
-            })
     }
 
     pub(in crate::world) fn conjured_light(&self) -> u16 {
@@ -314,7 +323,7 @@ impl World<'_> {
             );
             self.validate_spell_effects(effects, true)?;
             for e in effects {
-                let spell = self.map.catalog().spell(&e.spell).expect("validated");
+                let spell = self.spell(&e.spell).expect("validated");
                 ensure!(
                     spell.targets.contains("ally")
                         && spell
@@ -326,11 +335,7 @@ impl World<'_> {
             }
         }
         for (&id, e) in &state.creations {
-            let spell = self
-                .map
-                .catalog()
-                .spell(&e.spell)
-                .context("unknown conjuration")?;
+            let spell = self.spell(&e.spell).context("unknown conjuration")?;
             let kind = self.conjured_kind(id).context("missing conjuration")?;
             ensure!(
                 self.arcana_enabled()

@@ -29,7 +29,7 @@ mod spawns;
 pub(in crate::world) use spawns::choose as choose_spawn;
 mod vehicles;
 mod wiring;
-use super::{BnSave, Inventory, StartingItem, World, LIMIT};
+use super::{items::MAX_STATE_BYTES, BnSave, Inventory, StartingItem, World, LIMIT};
 use crate::map::conditions::{Conditions, LoadedField};
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};
@@ -520,6 +520,7 @@ impl BnSave {
             data,
             warnings: &mut save.warnings,
             remaining: MAX_ITEMS,
+            state_bytes: MAX_STATE_BYTES,
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;

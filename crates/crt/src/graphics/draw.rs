@@ -14,11 +14,13 @@ use sdl2::{
 };
 
 use super::{atlas::Atlas, map_rect, Client, Command, Mode, Session, Viewport, TILESETS, ZOOMS};
+use crate::client::Command as Request;
 pub(super) use crate::view::screen::{map_mode, scrollable};
 use crate::view::{
     graphical::{heading, Panel},
     marks::Tone,
-    screen::{plain, Line, Pick},
+    question::Prompt,
+    screen::{plain, Line},
     snapshot::{Gauge, Pace},
     View,
 };
@@ -43,16 +45,6 @@ impl From<Tone> for Color {
             Tone::Warn => AMBER,
             Tone::Danger => RED,
             Tone::Muted => MUTED,
-        }
-    }
-}
-
-impl From<Pick> for Command {
-    fn from(pick: Pick) -> Self {
-        match pick {
-            Pick::Key { key } => Self::Key(key),
-            Pick::Open { key } => Self::Open(key),
-            Pick::Scroll { rows } => Self::Scroll(rows),
         }
     }
 }
@@ -325,7 +317,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     .iter()
                     .any(|(r, _)| r.contains_point(client.cursor))
         });
-        let pos = hover.unwrap_or(player);
+        // The cursor of a list says what it is on. The reticle has its own text.
+        let cursor = panel.scene.focus.filter(|_| panel.mode == Mode::Panel);
+        let pos = hover.or(cursor).unwrap_or(player);
         self.text(
             978,
             336,
@@ -355,8 +349,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         for (i, item) in items.iter().skip(page * 10).take(10).enumerate() {
             let slot = i as i32;
             // Only the keys of the map can be reassigned.
-            let own =
-                matches!(item.pick, Pick::Key { .. }) && (panel.mode != Mode::Move || !panel.map);
+            let own = matches!(item.pick, Request::Key { .. } | Request::Choose { .. })
+                && (panel.mode != Mode::Move || !panel.map);
             let shortcut = item
                 .key
                 .map(|key| if own { key } else { client.prefs.shortcut(key) });
@@ -367,7 +361,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             };
             self.button(
                 Rect::new(976 + slot % 2 * 138, 450 + slot / 2 * 45, 130, 37),
-                item.pick.into(),
+                Command::Send(item.pick.clone()),
                 &label,
             )?;
         }
@@ -396,11 +390,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 WHITE
             };
             let area = Rect::new(31, y, 902, step as u32);
-            let entry = row.pick.map(Command::from);
-            if let Some(cmd) = entry {
-                self.buttons.push((area, cmd));
+            let entry = row.pick.is_some();
+            if let Some(pick) = &row.pick {
+                self.buttons.push((area, Command::Send(pick.clone())));
             }
-            if selected || entry.is_some() && area.contains_point(self.mouse) {
+            if selected || entry && area.contains_point(self.mouse) {
                 self.fill(area, BUTTON)?;
                 if selected {
                     self.fill(Rect::new(31, y, 3, step as u32), AQUA)?;
@@ -421,7 +415,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             };
             self.button(
                 Rect::new(36 + i as i32 * 125, 638, 116, 35),
-                item.pick.into(),
+                Command::Send(item.pick.clone()),
                 &label,
             )?;
         }
@@ -430,6 +424,26 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             Command::Back,
             tr("Esc  돌아가기", "Esc  Back"),
         )
+    }
+
+    /// The question over the dimmed game. Its answers are the only buttons.
+    fn question(&mut self, prompt: &Prompt) -> Result<()> {
+        self.buttons.clear();
+        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
+        self.fill(Rect::new(340, 270, 600, 250), PANEL)?;
+        self.border(Rect::new(340, 270, 600, 250), LINE)?;
+        self.fill(Rect::new(340, 270, 600, 4), RUST)?;
+        self.text(376, 296, 528, 2, prompt.title, AMBER)?;
+        self.text(376, 344, 528, 1, prompt.detail, WHITE)?;
+        for (x, answer) in [376, 652].into_iter().zip(&prompt.answers) {
+            let key = answer.key.map_or(' ', |key| key.to_ascii_uppercase());
+            self.button(
+                Rect::new(x, 398, 252, 50),
+                Command::Send(answer.pick.clone()),
+                &format!("{key}  {}", answer.label),
+            )?;
+        }
+        self.text(376, 468, 528, 0, prompt.hint, MUTED)
     }
 
     fn slots(&mut self, client: &Client, selected: usize) -> Result<()> {
@@ -767,6 +781,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             )
         } else if panel.mode == Mode::Move && matches!(hud.pace, Pace::Driving { .. }) {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")
+        } else if panel.mode == Mode::Panel {
+            tr("방향키·클릭 커서 이동    커서 클릭 또는 Enter 선택    Esc 취소", "Arrows or click move the cursor    Click the cursor or press Enter to choose    Esc cancel")
         } else if panel.scene.focus.is_some() {
             tr("클릭으로 조준   조준점 클릭 또는 Enter로 발사·투척   + 집중   Esc 취소","Click to aim    Click reticle or press Enter to fire or throw    + steady    Esc cancel")
         } else if panel.mode == Mode::Move && !hud.finished {
@@ -824,6 +840,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.slots(client, index)?;
         } else if client.settings {
             self.settings(client)?;
+        }
+        if let Some(prompt) = &panel.question {
+            self.question(prompt)?;
         }
         self.canvas.present();
         Ok(())

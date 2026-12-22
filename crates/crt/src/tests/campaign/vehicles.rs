@@ -20,6 +20,17 @@ fn parked_vehicles(
     items: Value,
     vehicles: Value,
 ) -> Session<'static> {
+    parked_among(rules, turn, items, vehicles, json!([]), 42)
+}
+
+fn parked_among(
+    rules: CampaignRules,
+    turn: u32,
+    items: Value,
+    vehicles: Value,
+    traps: Value,
+    seed: u64,
+) -> Session<'static> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!(
@@ -34,7 +45,7 @@ fn parked_vehicles(
         "per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],"inv":items
     }});
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
-        "terrain":[["t_pavement",144]],"vehicles":vehicles}]);
+        "terrain":[["t_pavement",144]],"traps":traps,"vehicles":vehicles}]);
     let path = root.join("test.sav");
     fs::write(&path, format!("# version 30\n{character}")).unwrap();
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
@@ -43,7 +54,7 @@ fn parked_vehicles(
     let save = imported_by(save, rules);
     let mut game = Start {
         campaign: true,
-        seed: Some(42),
+        seed: Some(seed),
         campaign_rules: rules,
         bn_import: Some(&save),
         ..Default::default()
@@ -235,4 +246,46 @@ fn companion_car_crosses_and_returns_from_a_moving_save() {
     assert_eq!(npc.zone, "valley");
     assert!(w.vehicle_at(npc.position).is_none() && w.vehicle_at(w.player()).is_none());
     assert_eq!(game.mission.visited_regions().count(), 2);
+}
+
+/// Ride a bicycle over a trap, then report something else: with a list choice
+/// that takes no time, with one that says nothing, and with a plain report.
+/// The wheel contact belongs to the drive report, so it has to go with it, or
+/// the next load would refuse the save. A choice that is refused after time
+/// has passed keeps both, and the save has the same bytes as before.
+#[test]
+fn other_news_after_a_wheel_contact_can_be_saved() {
+    use crate::{controls::panels::tests::SAMPLE, messages::Message, view::marks::Tone};
+    let part = |id: &str, item: &str, dx: i32| json!({"id":id,"mount_dx":dx,"mount_dy":0,"base":{"typeid":item}});
+    let bike = json!([{"type":"bicycle","posx":5,"posy":6,"faceDir":0,"parts":[
+        part("xlframe_vertical_2","xlframe",0), part("saddle_pedal","saddle",0),
+        part("foot_pedals","foot_crank",0), part("wheel_bicycle","wheel_bicycle",1),
+        part("wheel_bicycle_rear","wheel_bicycle",-1)
+    ]}]);
+    let traps = json!([[7, 6, "tr_shotgun_2"]]);
+    let mut ride = parked_among(CampaignRules::default(), 123, json!([]), bike, traps, 8);
+    let start = ride.mission.clone();
+    ride.replay("$b$ew").unwrap();
+    // With seed 8 the wheel does not slip past the trap.
+    let ride = resume(&ride);
+    assert!(ride.mission.world.wheel_hit().is_some());
+    for action in ['t', 'g', 'e'] {
+        let mut run = resume(&ride);
+        run.open_panel(SAMPLE.id).unwrap();
+        let before = checkpoint::encode(&checkout().0, &run).unwrap();
+        assert!(run.pick(SAMPLE.id, 0, 'f').is_err());
+        assert!(checkpoint::encode(&checkout().0, &run).unwrap() == before);
+        assert!(run.mission.vehicle_report().is_some());
+        resume(&run);
+        run.pick(SAMPLE.id, 0, action).unwrap();
+        assert!(run.mission.world.wheel_hit().is_none(), "{action}");
+        let copy = resume(&run);
+        assert_eq!(copy.report, run.report);
+        let mut again = Session::new(start.clone());
+        again.replay(run.commands()).unwrap();
+        assert_eq!(crate::report(&again.mission), crate::report(&run.mission));
+    }
+    let mut run = resume(&ride);
+    run.tell(Message::new(Tone::Good, "알림", "News"));
+    assert_eq!(resume(&run).report, run.report);
 }

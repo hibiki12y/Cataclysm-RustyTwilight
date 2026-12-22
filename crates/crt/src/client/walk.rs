@@ -62,7 +62,7 @@ impl Walk {
             || world.player().neighbor(direction) != Some(pos)
             || world.senses_enabled() && !world.can_see(pos)
             || world.dangerous_trap(pos)
-            || world.fields_at(pos).next().is_some()
+            || world.harmful_field(pos)
             || world.radiation_at(pos).is_some_and(|n| n > 0)
             || world.map().at(pos)?.terrain.flags.contains("DEEP_WATER")
             || world.npc_at(pos).is_some()

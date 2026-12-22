@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
 use crate::controls::{CommunityInput, CommunityReport};
+use crate::messages::Message;
 use crate::mission::{CampaignRules, Mission, Phase};
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +30,9 @@ pub(super) struct MissionState {
     powers_report: Option<crate::controls::PowersReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
+    /// The report of any other action, written with `Session::tell`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<Message>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -101,12 +105,17 @@ impl MissionState {
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
             powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
             work_report: game.work_report().cloned(),
+            message: session.report.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
             last,
             committed,
         })
+    }
+
+    pub(super) fn message(&self) -> Option<&Message> {
+        self.message.as_ref()
     }
 
     pub(super) fn restore<'a>(
@@ -161,6 +170,7 @@ impl MissionState {
                 self.vehicle_report.is_some(),
                 self.tactics_report.is_some(),
                 self.powers_report.is_some(),
+                self.message.is_some(),
                 self.last.is_some(),
             ]
             .into_iter()
@@ -502,6 +512,7 @@ impl MissionState {
             );
         }
         session.legacy_pickup = saved.legacy_pickup;
+        session.report = self.message.clone();
         session.restore_commands(&saved.actions, self.committed)
     }
 }

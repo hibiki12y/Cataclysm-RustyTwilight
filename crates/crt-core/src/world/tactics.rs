@@ -4,8 +4,9 @@
 mod advanced;
 mod effects;
 pub use effects::CombatCondition;
+pub(in crate::world) use effects::GOO_GLOW;
 
-use super::{Action, Monster, World, MOVES_PER_TURN};
+use super::{actor_state::ActorState, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -158,6 +159,9 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) robot_ammo: Option<BTreeMap<String, u32>>,
+    /// State of later features. A new one takes a slot there, not a field here.
+    #[serde(default, skip_serializing_if = "ActorState::empty")]
+    pub(super) state: ActorState,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -214,6 +218,7 @@ impl Timers {
             && self.guns.values().all(|clock| clock.idle(now))
             && !self.disarmed
             && !self.docile
+            && self.state.settled(now)
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.sap_until <= now
@@ -226,7 +231,8 @@ impl Timers {
     pub(super) fn empty(&self) -> bool {
         self == &Self::default()
     }
-    // Lua state is validated separately, including outside tactics campaigns.
+    // Lua state and the feature slots are validated separately, including
+    // outside tactics campaigns.
     fn native_empty(&self) -> bool {
         self.ready.is_empty()
             && self.holding_until == 0

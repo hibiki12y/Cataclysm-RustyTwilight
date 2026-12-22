@@ -1,0 +1,376 @@
+//! Read one saved BN item, with everything inside it, into a [`StartingItem`].
+//!
+//! BN keeps all the state of an item in one record. Each module below owns
+//! the fields of one subject and writes them into the same `StartingItem`, so
+//! a rule that reads one more field changes a single module:
+//!
+//! - `wear`: damage, the fit and size of a garment and the arm of a shield.
+//! - `timers`: active items, countdowns, gas masks and the relic clock.
+//! - `food`: rot, poisoned water and unsafe food.
+//! - `vessels`: contained liquids, opened packages and nested solid items.
+//! - `vars`: `item_vars`, and what no other module reads.
+//!
+//! The walk itself and the loaded parts of guns are in this file.
+mod food;
+mod timers;
+mod vars;
+mod vessels;
+mod wear;
+pub(super) use vars::MAX_STATE_BYTES;
+pub(super) use wear::read_shield_side;
+
+use super::StartingItem;
+use crate::{world::Item, Catalog, ItemDefinition};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use vars::Vars;
+
+/// Shared by all items that one importer reads, so that the limits on their
+/// number and state and the list of warnings cover the whole save.
+pub(super) struct Inventory<'a> {
+    pub(super) turn: u32,
+    pub(super) native_world: bool,
+    pub(super) data: &'a Catalog,
+    pub(super) warnings: &'a mut BTreeSet<String>,
+    pub(super) remaining: usize,
+    /// Room left for records of item variables. Unlike too many items, more
+    /// text than this does not stop the import.
+    pub(super) state_bytes: usize,
+}
+
+/// One saved item together with the definitions every step asks for.
+struct Row<'r> {
+    raw: &'r Value,
+    id: &'r str,
+    def: &'r ItemDefinition,
+    kind: Item,
+    vars: Vars<'r>,
+    tags: Vec<String>,
+    contents: &'r [Value],
+    active: bool,
+    depth: u8,
+    /// An empty robot item that lies loose in a native world. BN's
+    /// monster::to_item wrote its damage, its label and its loyalty.
+    robot: bool,
+}
+
+pub(super) fn children(item: &Value) -> Result<&[Value]> {
+    match item.get("contents") {
+        None => Ok(&[]),
+        Some(v) => v
+            .as_array()
+            .or_else(|| v["items"].as_array())
+            .map(Vec::as_slice)
+            .context("unsupported BN contents"),
+    }
+}
+
+pub(super) fn count(item: &Value) -> Result<Option<u32>> {
+    item.get("charges")
+        .map(|v| serde_json::from_value(v.clone()).context("invalid BN item charges"))
+        .transpose()
+}
+
+fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
+    match value.map(i32::deserialize).transpose()?.unwrap_or(-1) {
+        -1 => Ok(None),
+        n if n > 0 => Ok(Some(n)),
+        _ => anyhow::bail!("invalid BN mission tag"),
+    }
+}
+
+impl<'r> Row<'r> {
+    fn read(raw: &'r Value, data: &'r Catalog, native_world: bool, depth: u8) -> Result<Self> {
+        let vars = Vars::read(raw);
+        let id = raw["typeid"].as_str().context("missing BN item typeid")?;
+        let def = data
+            .item_definition(id)
+            .with_context(|| format!("unknown BN item {id}"))?;
+        let kind = data.item_kind(id).context("missing BN item")?;
+        let contents = children(raw)?;
+        let tags = raw
+            .get("item_tags")
+            .map(Vec::<String>::deserialize)
+            .transpose()?
+            .unwrap_or_default();
+        ensure!(
+            tags.len() <= 256
+                && tags
+                    .iter()
+                    .all(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)),
+            "invalid BN item tags"
+        );
+        Ok(Self {
+            raw,
+            id,
+            def,
+            kind,
+            vars,
+            tags,
+            contents,
+            active: raw
+                .get("active")
+                .map(bool::deserialize)
+                .transpose()?
+                .unwrap_or(false),
+            depth,
+            robot: native_world
+                && depth == 0
+                && contents.is_empty()
+                && data
+                    .monster_definitions()
+                    .any(|d| d.revert_to_itype.as_deref() == Some(id)),
+        })
+    }
+
+    fn tagged(&self, names: &[&str]) -> bool {
+        self.tags.iter().any(|tag| names.contains(&tag.as_str()))
+    }
+}
+
+impl Inventory<'_> {
+    pub(super) fn item(
+        &mut self,
+        raw: &Value,
+        flag: Option<&str>,
+        depth: u8,
+    ) -> Result<StartingItem> {
+        self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
+        ensure!(depth < 24, "BN item nesting too deep");
+        let row = Row::read(raw, self.data, self.native_world, depth)?;
+        ensure!(
+            row.vars.get("contained_json").is_none() && row.vars.get("contained_name").is_none(),
+            "occupied BN carriers require a top-level player slot and world import"
+        );
+        let mut gear = StartingItem {
+            id: row.id.to_owned(),
+            count: 1,
+            charges: count(raw)?,
+            mission_uid: mission_tag(raw.get("mission_id"))?,
+            flags: flag.into_iter().map(str::to_owned).collect(),
+            native: self.unread_state(&row),
+            ..Default::default()
+        };
+        self.read_wear(&row, &mut gear)?;
+        self.read_timers(&row, &mut gear)?;
+        self.read_robot(&row, &mut gear)?;
+        self.read_food(&row, &mut gear)?;
+        if row.def.battery.is_some() {
+            self.read_battery(&row, &mut gear)?;
+            return Ok(gear);
+        }
+        if self.data.gun_stats(row.kind).is_some() || self.data.magazine_stats(row.kind).is_some() {
+            self.read_firearm(&row, &mut gear)?;
+            return Ok(gear);
+        }
+        if let Some(liquid) = self.read_liquid(&row, &mut gear, flag)? {
+            return Ok(liquid);
+        }
+        self.read_package(&row, &mut gear)?;
+        if row.def.count_by_charges {
+            let n = gear.charges.unwrap_or(u32::from(row.def.default_charges));
+            ensure!((1..=u32::from(u16::MAX)).contains(&n), "invalid BN stack");
+        } else if row.def.tool_capacity > 0 {
+            // BN omits a zero charge count. The catalog initial_charges
+            // apply to a newly spawned tool, not to a depleted saved one.
+            let fuel = gear.charges.unwrap_or(0);
+            ensure!(fuel <= row.def.tool_capacity, "tool over capacity");
+            gear.charges = Some(fuel);
+        }
+        Ok(gear)
+    }
+
+    /// A cell holds its charge as a nested stack of `battery` ammunition.
+    fn read_battery(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        let cell = row.def.battery.context("missing battery definition")?;
+        if let [child] = row.contents {
+            ensure!(
+                child["typeid"] == "battery",
+                "unsupported nested battery ammo"
+            );
+            gear.charges = Some(count(child)?.context("missing battery charge")?);
+        } else {
+            ensure!(row.contents.is_empty(), "multiple nested battery stacks");
+        }
+        let charges = gear.charges.unwrap_or(0);
+        ensure!(charges <= cell.capacity, "battery over capacity");
+        gear.relic_turn = self.relic_clock(row)?;
+        gear.charges = Some(charges);
+        Ok(())
+    }
+
+    /// Resolve conversions before validating the magazine. Native BN
+    /// contents may put the magazine before or after a fitted part.
+    fn read_gun_mods(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<Vec<Item>> {
+        let mut mods = Vec::new();
+        for child in row.contents {
+            let Some(kind) = child["typeid"]
+                .as_str()
+                .and_then(|id| self.data.item_kind(id))
+            else {
+                continue;
+            };
+            if self.integral_part(row, kind) {
+                ensure!(
+                    children(child)?.is_empty() && count(child)?.unwrap_or_default() == 0,
+                    "unsupported loaded integral gunmod"
+                );
+                continue;
+            }
+            if self.data.gun_stats(row.kind).is_some()
+                && self.data.gun_mod_stats(kind).is_some_and(|m| {
+                    m.supported
+                        || m.difficult
+                        || m.adds_firing_modes()
+                        || m.waterproof
+                        || m.wear.is_some()
+                })
+            {
+                let part = self.item(child, None, row.depth + 1)?;
+                ensure!(
+                    part.contents.is_empty() && part.charges.unwrap_or_default() == 0,
+                    "unsupported BN gunmod contents"
+                );
+                mods.push(kind);
+                gear.gun_mods.push(part);
+            }
+        }
+        Ok(mods)
+    }
+
+    fn integral_part(&self, row: &Row<'_>, kind: Item) -> bool {
+        self.data.integral_mods(row.kind).any(|part| part == kind)
+    }
+
+    /// A gun with its fitted parts, or a detached magazine. Integral guns use
+    /// curammo and charges. Detachable magazines are physical items and can
+    /// themselves contain a round stack.
+    fn read_firearm(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        let data = self.data;
+        let mods = self.read_gun_mods(row, gear)?;
+        let configured = data.assembled_gun(row.kind, &mods, crate::catalog::GunModRules::Wear);
+        ensure!(
+            mods.is_empty() || configured.is_ok(),
+            "incompatible BN gun modifications"
+        );
+        let gun = configured.as_deref().ok();
+        if let Some(gun) = gun {
+            self.read_gun_settings(row, gun, gear)?;
+        }
+        let mut loaded = None;
+        if let Some(ammo) = row.raw.get("curammo").and_then(Value::as_str) {
+            if ammo != "null" && gear.charges.unwrap_or_default() > 0 {
+                loaded = Some((ammo.to_owned(), gear.charges));
+            }
+        }
+        for child in row.contents {
+            let id = child["typeid"].as_str().context("missing BN gun content")?;
+            let kind = data.item_kind(id).context("unknown BN gun content")?;
+            if mods.contains(&kind) || self.integral_part(row, kind) {
+                continue;
+            }
+            if data.ammo_stats(kind).is_some() {
+                ensure!(
+                    children(child)?.is_empty() && loaded.is_none() && gear.magazine.is_none(),
+                    "ambiguous BN ammunition"
+                );
+                loaded = Some((id.to_owned(), count(child)?));
+            } else if data.magazine_stats(kind).is_some() {
+                ensure!(
+                    gun.is_some_and(|g| g.accepts_magazine(id))
+                        && gear.magazine.is_none()
+                        && loaded.is_none(),
+                    "incompatible BN magazine"
+                );
+                let magazine = self.item(child, None, row.depth + 1)?;
+                ensure!(
+                    magazine.contents.is_empty(),
+                    "unsupported BN magazine contents"
+                );
+                if magazine.damage.is_some() {
+                    self.warnings
+                        .insert("Installed magazine wear was omitted.".into());
+                }
+                if let Some(state) = magazine.native {
+                    gear.native.get_or_insert_with(Default::default).magazine =
+                        Some(Box::new(state));
+                }
+                gear.magazine = Some(magazine.id);
+                gear.ammo = magazine.ammo;
+                gear.charges = magazine.charges;
+            } else {
+                self.warnings
+                    .insert(format!("{}: nested solid items separated", row.id));
+                gear.contents
+                    .push(self.item(child, Some("no_auto_equip"), row.depth + 1)?);
+            }
+        }
+        if let Some((ammo, amount)) = loaded {
+            let round = data
+                .item_kind(&ammo)
+                .and_then(|kind| data.ammo_stats(kind))
+                .context("unknown BN ammunition")?;
+            let capacity = if let Some(holder) = data.magazine_stats(row.kind) {
+                ensure!(holder.accepts_ammo(round), "incompatible BN ammunition");
+                holder.capacity
+            } else {
+                let gun = gun.context("missing BN gun")?;
+                ensure!(
+                    gun.integral() && gun.accepts_ammo(round),
+                    "missing BN magazine or incompatible round"
+                );
+                gun.clip_size
+            };
+            let amount = amount.context("missing BN round count")?;
+            ensure!(
+                (1..=u32::from(capacity)).contains(&amount),
+                "invalid BN round count"
+            );
+            gear.ammo = Some(ammo);
+            gear.charges = Some(amount);
+        } else if gear.magazine.is_none() {
+            ensure!(gear.charges.unwrap_or(0) == 0, "missing BN ammunition type");
+            gear.charges = None;
+        }
+        Ok(())
+    }
+
+    /// The selected firing mode, and what past shots left in the barrel.
+    fn read_gun_settings(
+        &mut self,
+        row: &Row<'_>,
+        gun: &crate::GunStats,
+        gear: &mut StartingItem,
+    ) -> Result<()> {
+        if let Some(mode) = row.raw.get("mode").or_else(|| row.vars.get("item::mode")) {
+            let id = mode.as_str().context("invalid BN firing mode")?;
+            if id != "DEFAULT" {
+                if gun.modes.contains_key(id) {
+                    gear.fire_mode = Some(id.to_owned());
+                } else {
+                    self.warnings
+                        .insert("Unavailable BN firing mode was reset.".into());
+                }
+            }
+        }
+        let faults = row
+            .raw
+            .get("faults")
+            .map(BTreeSet::<String>::deserialize)
+            .transpose()?
+            .unwrap_or_default();
+        let state = crate::GunCondition {
+            dirt: row.vars.number("dirt", "invalid BN gun dirt")?.unwrap_or(0),
+            blackpowder: faults.contains("fault_gun_blackpowder"),
+            unlubricated: faults.contains("fault_gun_unlubricated"),
+            spent: faults.contains("fault_gun_chamber_spent"),
+        };
+        if state != crate::GunCondition::default() {
+            state.validate(gun.reliability)?;
+            gear.gun_condition = Some(state);
+        }
+        Ok(())
+    }
+}

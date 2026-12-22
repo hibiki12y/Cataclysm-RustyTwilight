@@ -6,16 +6,31 @@ use crate::controls::{Mode, Session, VehicleInput};
 
 /// The key that leaves a prompt without closing the screen around it.
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
-    if game.mobility.submenu() || game.stair_push.is_some() {
+    if game.mobility.submenu()
+        || game.stair_push.is_some()
+        || game.text_field().is_some()
+        || game.map_cursor().is_some()
+    {
         Some('\u{1b}')
     } else {
         game.start_menu_visible().then_some('0')
     }
 }
 
+/// The answer to an open question. Only Y agrees. None stands for a key
+/// without an [`Input`], which cancels like any other.
+pub(crate) fn answer(key: Option<Input>) -> Command {
+    Command::Answer {
+        yes: matches!(key, Some(Input::Char('y' | 'Y'))),
+    }
+}
+
 /// None means that the key does nothing in this state. P, Q and R belong to
-/// save, quit and restart unless they are letters of a text.
+/// save, quit and restart unless they are letters of a text or an answer.
 pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
+    if game.question.is_some() {
+        return Some(answer(Some(key)));
+    }
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
@@ -23,6 +38,8 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
         Input::Char('p' | 'P') => return Some(Command::Save {}),
         Input::Char('r' | 'R') => return Some(Command::Restart {}),
         Input::Char(key) => key,
+        // '.' is a letter in the text of a list, so Enter has its own key.
+        Input::Enter if game.text_field().is_some() => '\n',
         Input::Enter => confirms(game).then_some('.')?,
         Input::Backspace => erases(game).then_some('\u{8}')?,
         Input::Up | Input::Down | Input::Left | Input::Right => arrow(key, game)?,
@@ -42,6 +59,7 @@ fn confirms(game: &Session) -> bool {
         || matches!(
             game.mode,
             Mode::Aim
+                | Mode::Panel
                 | Mode::Crafting
                 | Mode::Homestead
                 | Mode::Tactics
@@ -55,6 +73,7 @@ fn erases(game: &Session) -> bool {
     game.mobility.pet_name.is_some()
         || game.mobility.stash.is_some()
         || game.mobility.typing_minutes()
+        || game.text_field().is_some()
         || game.mode.item_list()
         || matches!(
             game.mode,
@@ -80,6 +99,13 @@ fn arrow(key: Input, game: &Session) -> Option<char> {
         // The arrows drive, as on the map. K would switch every freezer.
         Mode::Vehicle if game.vehicle.input == VehicleInput::Drive => ('w', 'a', 's', 'd'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
+        Mode::Panel if game.map_cursor().is_some() => ('8', '4', '2', '6'),
+        // Letters are actions in a list, so left and right must not send one.
+        Mode::Panel => match key {
+            Input::Up => return Some('k'),
+            Input::Down => return Some('j'),
+            _ => return None,
+        },
         _ => ('w', 'a', 's', 'd'),
     };
     match key {
@@ -242,6 +268,7 @@ mod tests {
             );
         }),
         ("drive", "wasd.<", |g| g.mode = Mode::Vehicle),
+        ("list", "k-j-.-", |g| g.mode = Mode::Panel),
     ];
 
     const TABS: [VehicleInput; 15] = [
@@ -425,6 +452,13 @@ mod tests {
             table.click(here, super::super::Button::Primary, &mut game),
             Reply::Ignored
         ));
+        // R does not belong to this prompt, so no second question covers it.
+        table.refused(
+            Command::Restart {},
+            &mut game,
+            super::super::Refused::NotNow,
+        );
+        assert!(game.stair_push.is_some() && game.question.is_none());
         table.press(Input::Esc, &mut game);
         assert!(game.stair_push.is_none());
         assert!(encode(&game) == before);

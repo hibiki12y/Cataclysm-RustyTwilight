@@ -7,6 +7,7 @@ mod displacement;
 mod effects;
 mod impact;
 mod progression;
+mod rites;
 mod teaching;
 pub(super) use teaching::{experience_for_level, experience_modifier};
 mod summons;
@@ -22,6 +23,7 @@ use anyhow::{ensure, Context, Result};
 pub use effects::SpellStatus;
 pub(super) use progression::level_for_experience;
 pub use progression::SpellProgress;
+pub use rites::SpellReach;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(super) use summons::Summon;
@@ -173,16 +175,15 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut spells = BTreeMap::new();
         for &(id, level) in known {
-            let spell = data.spell(id).context("unknown spell")?;
+            let spell = data.playable_spell(id, |wave| self.in_wave(wave));
             ensure!(
-                spell.supported()
-                    && level <= spell.level_cap
+                spell.is_some_and(|s| level <= s.level_cap)
                     && spells.insert(id.to_owned(), level).is_none(),
                 "unsupported, duplicate or over-level spell {id}"
             );
         }
         let mut state = Magic {
-            rules: data.magic_hash()?,
+            rules: data.magic_hash(|wave| self.in_wave(wave))?,
             intelligence,
             known: spells,
             studied: BTreeMap::new(),
@@ -207,10 +208,9 @@ impl<'a> World<'a> {
         spells: &BTreeMap<String, u32>,
         mana: Option<u32>,
     ) -> Result<()> {
-        let data = self.map.catalog();
         let mut known = Vec::new();
         for (id, &xp) in spells {
-            let spell = data.spell(id).context("missing imported spell")?;
+            let spell = self.spell(id).context("missing imported spell")?;
             ensure!(xp <= experience_limit(spell), "invalid imported spell XP");
             let level = spell_level(spell, xp);
             known.push((id.as_str(), level));
@@ -325,11 +325,10 @@ impl<'a> World<'a> {
     }
 
     pub fn known_spells(&self) -> impl Iterator<Item = (&'a Spell, u8)> + '_ {
-        let data = self.map.catalog();
         self.magic
             .iter()
             .flat_map(|s| s.known.iter())
-            .map(|(id, &level)| (data.spell(id).expect("known spell"), level))
+            .map(|(id, &level)| (self.spell(id).expect("known spell"), level))
     }
     // Use the same thousandths for every class in a new RPG session. A
     // promotion can change the rate without losing or inflating partial mana.
@@ -398,7 +397,7 @@ impl<'a> World<'a> {
     pub fn preview_spell(&self, id: &str, target: Point) -> Result<SpellPreview> {
         let state = self.magic.as_ref().context("magic disabled")?;
         let &level = state.known.get(id).context("unknown spell")?;
-        let spell = self.map.catalog().spell(id).expect("learned");
+        let spell = self.spell(id).expect("learned");
         let range = spell.range(level);
         ensure!(
             self.hp > 0
@@ -422,7 +421,7 @@ impl<'a> World<'a> {
             SpellEffect::Push | SpellEffect::Swap | SpellEffect::Dash => {
                 self.displacement_target(spell, target)
             }
-            SpellEffect::Attack(_) => {
+            SpellEffect::Attack(_) | SpellEffect::Wonder => {
                 if spell.flags.contains("RANDOM_TARGET") {
                     !self.seeker_targets(spell, level).is_empty()
                         && (target == self.player || self.spell_enemy(target))
@@ -432,9 +431,14 @@ impl<'a> World<'a> {
                             || range == 0
                                 && (spell.targets.contains("none")
                                     || spell.targets.contains("ground")))
+                } else if self.exact_spells() {
+                    self.spell_accepts(spell, target)
                 } else {
                     self.spell_enemy(target) || spell.targets.contains("ground")
                 }
+            }
+            SpellEffect::Heal | SpellEffect::Enchant if self.exact_spells() => {
+                self.can_mend(spell, target)
             }
             SpellEffect::Heal | SpellEffect::Enchant => {
                 target == self.player && spell.targets.contains("self")
@@ -454,6 +458,7 @@ impl<'a> World<'a> {
             SpellEffect::Noise => {
                 self.senses_enabled() && (spell.targets.contains("ground") || target == self.player)
             }
+            SpellEffect::Rite => false,
         };
         ensure!(valid, "invalid target for {id}");
         if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
@@ -597,7 +602,7 @@ impl<'a> World<'a> {
     /// kill the group, spend mana or advance any of the random streams.
     pub fn cast_spell(&mut self, id: &str, target: Point) -> Result<SpellReport> {
         let mut cast = self.preview_spell(id, target)?;
-        let spell = self.map.catalog().spell(id).expect("learned");
+        let spell = self.spell(id).expect("learned");
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
@@ -655,15 +660,11 @@ impl<'a> World<'a> {
         next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
         if next.hp > 0 {
             for (id, cast, power) in staged.creations {
-                let effect = next.map.catalog().spell(&id).expect("validated creation");
+                let effect = next.spell(&id).expect("validated creation");
                 next.cast_arcane(effect, cast, power)?;
             }
             for (id, level) in staged.enchantments {
-                let effect = next
-                    .map
-                    .catalog()
-                    .spell(&id)
-                    .expect("validated enchantment");
+                let effect = next.spell(&id).expect("validated enchantment");
                 next.timed_spell(effect, level, None);
             }
             if next.map.catalog().extended_spells() {
@@ -686,12 +687,34 @@ impl<'a> World<'a> {
         staged: &mut chain::Staged,
     ) -> Result<()> {
         let effect = spell.effect.expect("supported");
+        // Fix the tiles first: a victim that dies would leave free ground.
+        let cells = self.exact_spells().then(|| self.spell_cells(spell, cast));
         match effect {
+            SpellEffect::Wonder => {
+                return self.cast_wonder(spell, cast, power, result, staged);
+            }
+            SpellEffect::Rite => self.perform_rite(spell)?,
             SpellEffect::Push | SpellEffect::Dash | SpellEffect::Swap => {
                 self.displace(spell, cast, power, result)?
             }
+            SpellEffect::Attack(kind) if cells.is_some() => {
+                let cells = cells.as_deref().unwrap_or_default();
+                self.strike_cells(spell, kind, cast, power, cells, result)?;
+                if spell.flags.contains("SWAP_POS") {
+                    self.follow_strike(cast.target)?;
+                }
+            }
+            SpellEffect::Heal | SpellEffect::Enchant if cells.is_some() => {
+                let cells = cells.as_deref().unwrap_or_default();
+                self.mend_cells(spell, cast, power, cells, result, staged)?;
+            }
             SpellEffect::Attack(kind) => {
+                // Earlier campaigns finish the cast of a dead survivor.
+                let ends = self.in_wave(1);
                 for slot in self.monster_slots() {
+                    if ends && self.hp == 0 {
+                        break;
+                    }
                     let Some(index) = self.monster_index(slot) else {
                         continue;
                     };
@@ -765,27 +788,20 @@ impl<'a> World<'a> {
                     }
                 }
                 if spell.rules.is_some()
+                    && !(ends && self.hp == 0)
                     && spell.targets.contains("self")
                     && self.spell_hits(spell, cast, self.player)
                 {
-                    let mut unit = DamageUnit {
+                    let unit = DamageUnit {
                         kind,
                         amount: power.clamp(0, 65535) as u16,
                         penetration: spell.penetration(cast.level),
                     };
-                    if !self.equipment_blocks_enabled() {
-                        // Legacy casts always hit the torso and spend no location rolls.
-                        self.protect(BodyPart::Torso, &mut unit, None, 100);
-                        self.implant_protect(BodyPart::Torso, &mut unit, 100);
-                        unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
-                        self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
-                    } else if unit.amount > 0 {
-                        self.spell_hit_player(spell, crate::AttackSource::Projectile, unit);
-                    }
+                    self.spell_harm_caster(spell, unit);
                     result.self_damage = self.damage_taken;
                 }
                 if spell.flags.contains("SWAP_POS") {
-                    self.swap_spell_position(cast.target)?;
+                    self.follow_strike(cast.target)?;
                 }
             }
             SpellEffect::Heal | SpellEffect::Enchant if cast.target != self.player => {
@@ -821,11 +837,24 @@ impl<'a> World<'a> {
         if spell.flags.contains("LOUD") {
             self.noise(self.player, 90, self.elapsed_moves);
         }
-        if let Some(field) = self.spell_field(spell, cast) {
+        if let Some(field) = self.spell_field(spell, cast, cells.as_deref()) {
             staged.fields.push(field);
         }
         self.cast_followups(spell, cast, result, staged)
     }
+
+    fn spell_harm_caster(&mut self, spell: &Spell, mut unit: DamageUnit) {
+        if !self.equipment_blocks_enabled() {
+            // Legacy casts always hit the torso and spend no location rolls.
+            self.protect(BodyPart::Torso, &mut unit, None, 100);
+            self.implant_protect(BodyPart::Torso, &mut unit, 100);
+            unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+            self.receive_units(BodyPart::Torso, [(unit.kind, unit.amount)], false);
+        } else if unit.amount > 0 {
+            self.spell_hit_player(spell, crate::AttackSource::Projectile, unit);
+        }
+    }
+
     fn modify_energy(&mut self, energy: SpellEnergy, delta: i64) {
         let change =
             |n: u32, max: u32| i64::from(n).saturating_add(delta).clamp(0, i64::from(max)) as u32;

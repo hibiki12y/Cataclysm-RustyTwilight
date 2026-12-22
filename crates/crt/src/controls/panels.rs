@@ -1,0 +1,591 @@
+//! The one list screen. A feature describes its list with a [`PanelDef`] in
+//! its own file and adds one entry to `PANELS` in `controls.rs`. Keys, the
+//! mouse, the filter, text entry, the map cursor, the record in the history
+//! and the saved menu all come from here.
+
+pub(crate) mod record;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::fmt;
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::Point;
+use serde::{Deserialize, Serialize};
+
+use super::{direction_for_key, Mode, Session, PANELS};
+use crate::view::{
+    panels::{self as data, ListPanel},
+    Language,
+};
+use record::Record;
+
+/// Bytes that one text may have before it is encoded for the history.
+pub(crate) const TEXT_LIMIT: usize = 2048;
+const FILTER_LIMIT: usize = 80;
+const LABEL_LIMIT: usize = 128;
+/// The filter uses the same editor. No list can name a field like this.
+const FILTER: &str = "/";
+/// The action of [`Session::pick`] that moves the cursor to a row and
+/// decides nothing. It cannot be typed or recorded.
+pub(crate) const SELECT: char = ' ';
+
+/// One list. Row ids are physical or stored ids and start at 1. An action
+/// without a row, for example in an empty list, gets row 0.
+pub(crate) struct PanelDef {
+    /// Letters, digits, '_' and '-'. Saves name it, so it can never change.
+    pub id: &'static str,
+    /// Only the five reserved keys: ' ` \ ( )
+    pub key: Option<char>,
+    pub label: (&'static str, &'static str),
+    /// Asked before the list opens, before each choice and in a replay. Rules
+    /// of a wave, the end of the game and a moving vehicle belong here.
+    pub available: fn(&Session) -> bool,
+    /// `Free` shows the list, the other steps start with a text or the map.
+    pub open: fn(&Session) -> Step,
+    pub content: fn(&Session, &PanelMenu, Language) -> ListPanel,
+    /// Decides from the row and the deed alone and checks everything itself,
+    /// also the length of a text: a replay calls it without an open screen.
+    /// Wounds, hits and other feedback of the action before are cleared first.
+    /// It returns `Changed` if and only if the state of the game changed. It
+    /// may use `Mission::apply` and, as its last step, `Session::tell`. After
+    /// an error or another step the caller puts back `mission` and `report`,
+    /// so nothing else of the session may change here.
+    pub choose: fn(&mut Session, row: u64, deed: &Deed) -> Result<Step>,
+}
+
+/// What the player settled on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Deed {
+    Act(char),
+    Text {
+        field: String,
+        text: String,
+    },
+    Square(Point),
+    /// Upper left and lower right corner.
+    Area(Point, Point),
+}
+
+/// What the shared code does next. Only `Changed` is recorded and committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
+pub(crate) enum Step {
+    Changed,
+    Free,
+    Close,
+    /// Ask for a text of at most `limit` bytes. The answer is `Deed::Text`.
+    Text {
+        field: &'static str,
+        label: (&'static str, &'static str),
+        text: String,
+        limit: usize,
+    },
+    Square {
+        from: Point,
+    },
+    Area {
+        from: Point,
+    },
+}
+
+/// The state of the open list. It is saved like the other menus.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelMenu {
+    pub id: String,
+    /// The chosen row. The first one is chosen when it is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<u64>,
+    /// Searches every list. It is never recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filter: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<Edit>,
+    /// The map stays visible while this is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<MapCursor>,
+}
+
+/// An open text field. Every letter is text here, also Q, P, R, '.' and '/'.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub field: String,
+    /// Korean and English.
+    pub label: [String; 2],
+    pub text: String,
+    /// Bytes, at most [`TEXT_LIMIT`].
+    pub limit: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapCursor {
+    pub at: Point,
+    pub area: bool,
+    /// The first corner of an area, once it is confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Point>,
+}
+
+/// The list or the row is not there any more. A client asks again.
+#[derive(Debug)]
+pub(crate) struct Gone(&'static str);
+
+impl fmt::Display for Gone {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Gone {}
+
+/// Letters of actions. P, Q and R save, quit and restart; J, K, W and S move
+/// the cursor. Enter sends '.'.
+pub(crate) fn action_letter(key: char) -> bool {
+    matches!(key, 'a'..='z' | '0'..='9' | '.') && !"pqrjkws".contains(key)
+}
+
+/// Ids of lists and names of text fields, as they appear in the history.
+pub(crate) fn plain_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
+}
+
+fn plain_text(text: &str, limit: usize) -> bool {
+    text.len() <= limit && !text.contains(char::is_control)
+}
+
+pub(crate) fn registered(id: &str) -> Option<&'static PanelDef> {
+    PANELS.iter().copied().find(|def| def.id == id)
+}
+
+/// The list that a reserved key opens on the map.
+pub(super) fn bound_to(key: char) -> Option<&'static PanelDef> {
+    PANELS.iter().copied().find(|def| def.key == Some(key))
+}
+
+impl Edit {
+    fn valid(&self) -> bool {
+        (self.field == FILTER || plain_name(&self.field))
+            && self
+                .label
+                .iter()
+                .all(|label| plain_text(label, LABEL_LIMIT))
+            && self.limit <= TEXT_LIMIT
+            && plain_text(&self.text, self.limit)
+    }
+
+    pub(crate) fn is_filter(&self) -> bool {
+        self.field == FILTER
+    }
+}
+
+impl PanelMenu {
+    /// What can be checked in a save before the game is restored.
+    pub(crate) fn valid(&self) -> bool {
+        registered(&self.id).is_some()
+            && plain_text(&self.filter, FILTER_LIMIT)
+            && self.edit.as_ref().map_or(true, |edit| {
+                self.cursor.is_none()
+                    && edit.valid()
+                    && (!edit.is_filter() || edit.text == self.filter)
+            })
+            && self.cursor.map_or(true, |c| c.area || c.anchor.is_none())
+    }
+
+    /// The rest needs the restored game.
+    fn fits(&self, game: &Session) -> bool {
+        let map = game.mission.world.map();
+        game.listed(&self.id).is_ok()
+            && self.cursor.map_or(true, |cursor| {
+                map.at(cursor.at).is_some() && cursor.anchor.map_or(true, |at| map.at(at).is_some())
+            })
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn restore_panel(&mut self, menu: PanelMenu) -> Result<()> {
+        ensure!(menu.fits(self), "invalid list selection");
+        self.panel = menu;
+        Ok(())
+    }
+
+    /// None unless a list is open.
+    pub(crate) fn panel(&self) -> Option<&PanelMenu> {
+        (self.mode == Mode::Panel).then_some(&self.panel)
+    }
+
+    /// The text field of the open list.
+    pub(crate) fn text_field(&self) -> Option<&Edit> {
+        self.panel()?.edit.as_ref()
+    }
+
+    /// The square that the player is choosing for the open list.
+    pub(crate) fn map_cursor(&self) -> Option<MapCursor> {
+        self.panel()?.cursor
+    }
+
+    /// The definition of the open list, as long as it is available.
+    pub(crate) fn open_list(&self) -> Option<&'static PanelDef> {
+        self.listed(&self.panel()?.id).ok()
+    }
+
+    /// Lists of this game for the buttons and F1.
+    pub(crate) fn lists(&self) -> impl Iterator<Item = &'static PanelDef> + '_ {
+        PANELS
+            .iter()
+            .copied()
+            .filter(|def| self.listed(def.id).is_ok())
+    }
+
+    fn listed(&self, id: &str) -> Result<&'static PanelDef> {
+        let world = &self.mission.world;
+        ensure!(!self.start_menu_visible(), "answer the question first");
+        ensure!(
+            world.animal_work().is_none() && world.pet_stash_activity().is_none(),
+            "finish or cancel the current work first"
+        );
+        let def = registered(id).ok_or(Gone("no such list"))?;
+        if !(def.available)(self) {
+            bail!(Gone("this list is not available"));
+        }
+        Ok(def)
+    }
+
+    /// Show a list. This takes no time and is not recorded.
+    pub(crate) fn open_panel(&mut self, id: &str) -> Result<()> {
+        let def = self.listed(id)?;
+        let step = (def.open)(self);
+        ensure!(
+            !matches!(step, Step::Changed | Step::Close),
+            "a list cannot act when it opens"
+        );
+        self.check(&step)?;
+        self.cancel();
+        self.mode = Mode::Panel;
+        self.panel = PanelMenu {
+            id: def.id.into(),
+            ..Default::default()
+        };
+        self.follow(step);
+        Ok(())
+    }
+
+    /// Refuse a step that could not be shown or saved.
+    fn check(&self, step: &Step) -> Result<()> {
+        match step {
+            Step::Text {
+                field,
+                label,
+                text,
+                limit,
+            } => ensure!(
+                plain_name(field)
+                    && [label.0, label.1]
+                        .iter()
+                        .all(|l| plain_text(l, LABEL_LIMIT))
+                    && *limit <= TEXT_LIMIT
+                    && plain_text(text, *limit),
+                "invalid text field {field}"
+            ),
+            Step::Square { from } | Step::Area { from } => ensure!(
+                self.mission.world.map().at(*from).is_some(),
+                "the cursor starts outside the map"
+            ),
+            Step::Changed | Step::Free | Step::Close => {}
+        }
+        Ok(())
+    }
+
+    fn follow(&mut self, step: Step) {
+        self.panel.edit = None;
+        self.panel.cursor = None;
+        let cursor = |at, area| MapCursor {
+            at,
+            area,
+            anchor: None,
+        };
+        match step {
+            Step::Changed | Step::Free => {}
+            Step::Close => self.cancel(),
+            Step::Text {
+                field,
+                label: (ko, en),
+                text,
+                limit,
+            } => {
+                self.panel.edit = Some(Edit {
+                    field: field.into(),
+                    label: [ko.into(), en.into()],
+                    text,
+                    limit,
+                });
+            }
+            Step::Square { from } => self.panel.cursor = Some(cursor(from, false)),
+            Step::Area { from } => self.panel.cursor = Some(cursor(from, true)),
+        }
+    }
+
+    /// Act on a row of the open list, or only move the cursor there with
+    /// [`SELECT`]. A client may send this late, so everything is checked.
+    pub(crate) fn pick(&mut self, panel: &str, row: u64, action: char) -> Result<()> {
+        self.shown(panel, row)?;
+        let menu = &self.panel;
+        ensure!(
+            menu.edit.is_none() && menu.cursor.is_none(),
+            "finish the text or the square first"
+        );
+        if action == SELECT {
+            if row == 0 || !data::visible(self).contains(&row) {
+                bail!(Gone("the filter hides this row"));
+            }
+            self.panel.row = Some(row);
+            return Ok(());
+        }
+        let list = data::current(self, Language::default()).context("no open list")?;
+        ensure!(
+            list.actions.iter().any(|item| item.key == Some(action)),
+            "no such action in this list"
+        );
+        self.choose(panel, row, Deed::Act(action))
+    }
+
+    /// The list is still open and the row is still in it. The second value
+    /// says whether the row can act.
+    fn shown(&self, panel: &str, row: u64) -> Result<(&'static PanelDef, bool)> {
+        let def = self.listed(panel)?;
+        let menu = self.panel().filter(|menu| menu.id == panel);
+        let menu = menu.ok_or(Gone("this list is closed"))?;
+        if row == 0 {
+            return Ok((def, true));
+        }
+        let list = (def.content)(self, menu, Language::default());
+        let row = list.rows.iter().find(|r| r.id == row);
+        Ok((def, row.ok_or(Gone("this row is gone"))?.enabled))
+    }
+
+    /// Settle something in the open list. It is recorded only after success.
+    pub(crate) fn choose(&mut self, panel: &str, row: u64, deed: Deed) -> Result<()> {
+        let (def, enabled) = self.shown(panel, row)?;
+        ensure!(enabled, "this row cannot be chosen now");
+        let step = self.perform(def, row, deed)?;
+        let finished = self.panel().is_none();
+        if finished || step == Step::Changed && self.listed(panel).is_err() {
+            self.cancel();
+            return Ok(());
+        }
+        let chosen = Some(row).filter(|&row| row != 0);
+        // A text or a square for the whole list must not reach an older row.
+        let pending = matches!(
+            step,
+            Step::Text { .. } | Step::Square { .. } | Step::Area { .. }
+        );
+        self.panel.row = chosen.or(self.panel.row.filter(|_| !pending));
+        self.follow(step);
+        Ok(())
+    }
+
+    /// The part that live play and a replay share.
+    fn perform(&mut self, def: &PanelDef, row: u64, deed: Deed) -> Result<Step> {
+        ensure!(deed.valid(), "invalid choice");
+        if let Deed::Square(a) | Deed::Area(a, _) = deed {
+            let b = if let Deed::Area(_, b) = deed { b } else { a };
+            let map = self.mission.world.map();
+            ensure!(
+                map.at(a).is_some() && map.at(b).is_some(),
+                "outside the map"
+            );
+        }
+        // The reports of the campaign go with the world: a wheel contact
+        // without its drive report could not be loaded.
+        let before = (self.mission.clone(), self.report.take());
+        self.mission.last = None;
+        // A choice that takes no time must not show the wounds or the wheel
+        // contact of the action before it.
+        self.mission.world.clear_action_feedback();
+        let step = (def.choose)(self, row, &deed).and_then(|step| {
+            self.check(&step)?;
+            Ok(step)
+        });
+        if !matches!(step, Ok(Step::Changed)) {
+            (self.mission, self.report) = before;
+            return step;
+        }
+        if self.report.is_none() && self.mission.last.is_none() {
+            // Nothing to say about this change. Old news would mislead.
+            self.mission.clear_work_reports();
+        }
+        let report = self.report.take();
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        let record = Record {
+            panel: def.id.into(),
+            row,
+            deed,
+        };
+        self.commands.push_str(&record.to_string());
+        self.commit_commands();
+        self.report = report;
+        self.settle()?;
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = crate::mission::Phase::Dead;
+            self.cancel();
+        }
+        Ok(Step::Changed)
+    }
+
+    /// Repeat one recorded choice. No list is open afterwards, as after any
+    /// other recorded action.
+    pub(super) fn replay_record(&mut self, text: &str) -> Result<()> {
+        let (record, rest) = record::read(text).context("invalid record of a list")?;
+        ensure!(rest.is_empty(), "invalid record of a list");
+        let def = self.listed(&record.panel)?;
+        self.cancel();
+        let step = self.perform(def, record.row, record.deed)?;
+        ensure!(step == Step::Changed, "the recorded choice changed nothing");
+        Ok(())
+    }
+
+    pub(super) fn panel_key(&mut self, key: char) -> Result<()> {
+        if self.panel.edit.is_some() {
+            return self.edit_key(key);
+        }
+        if let Some(cursor) = self.panel.cursor {
+            return self.cursor_key(cursor, key);
+        }
+        match key {
+            '\u{1b}' => self.cancel(),
+            '/' => {
+                self.panel.edit = Some(Edit {
+                    field: FILTER.into(),
+                    label: ["검색".into(), "Filter".into()],
+                    text: self.panel.filter.clone(),
+                    limit: FILTER_LIMIT,
+                });
+            }
+            'k' | 'w' | 'j' | 's' => {
+                let ids = data::visible(self);
+                let row = self.panel.row;
+                let index = ids.iter().position(|&id| Some(id) == row).unwrap_or(0);
+                let next = if matches!(key, 'j' | 's') {
+                    (index + 1).min(ids.len().saturating_sub(1))
+                } else {
+                    index.saturating_sub(1)
+                };
+                self.panel.row = ids.get(next).copied();
+            }
+            key if action_letter(key) => {
+                let row = data::selected(self).unwrap_or(0);
+                let id = self.panel.id.clone();
+                return self.pick(&id, row, key);
+            }
+            _ => bail!("no such action in this list"),
+        }
+        Ok(())
+    }
+
+    fn edit_key(&mut self, key: char) -> Result<()> {
+        let menu = &mut self.panel;
+        let edit = menu.edit.as_mut().context("no text field is open")?;
+        let filter = edit.is_filter();
+        match key {
+            '\u{1b}' => {
+                menu.edit = None;
+                if filter {
+                    menu.filter.clear();
+                }
+                return Ok(());
+            }
+            '\n' if filter => {
+                menu.edit = None;
+                return Ok(());
+            }
+            '\n' => {
+                let deed = Deed::Text {
+                    field: edit.field.clone(),
+                    text: edit.text.clone(),
+                };
+                let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
+                // A refused text stays open, so the player can correct it.
+                return self.choose(&id, row, deed);
+            }
+            '\u{8}' => {
+                edit.text.pop();
+            }
+            key => {
+                ensure!(!key.is_control(), "control characters are not text");
+                ensure!(
+                    edit.text.len() + key.len_utf8() <= edit.limit,
+                    "this text is full"
+                );
+                edit.text.push(key);
+            }
+        }
+        if filter {
+            menu.filter.clone_from(&edit.text);
+        }
+        Ok(())
+    }
+
+    fn cursor_key(&mut self, cursor: MapCursor, key: char) -> Result<()> {
+        let MapCursor { at, area, anchor } = cursor;
+        if let Some(dir) = direction_for_key(key) {
+            // The edge of the map stops the cursor.
+            if let Some(next) = at.neighbor(dir) {
+                let _ = self.move_cursor(next);
+            }
+            return Ok(());
+        }
+        match (key, anchor) {
+            ('\u{1b}', _) => self.panel.cursor = None,
+            ('.', None) if area => {
+                self.panel.cursor = Some(MapCursor {
+                    anchor: Some(at),
+                    ..cursor
+                });
+            }
+            ('.', _) => {
+                let deed = anchor.map_or(Deed::Square(at), |from| {
+                    let corner = |pick: fn(u16, u16) -> u16| Point {
+                        x: pick(from.x, at.x),
+                        y: pick(from.y, at.y),
+                    };
+                    Deed::Area(corner(u16::min), corner(u16::max))
+                });
+                let (id, row) = (self.panel.id.clone(), self.panel.row.unwrap_or(0));
+                return self.choose(&id, row, deed);
+            }
+            _ => bail!("move the cursor and confirm the square"),
+        }
+        Ok(())
+    }
+
+    /// Put the cursor of the open list on a square. This takes no time.
+    pub(crate) fn move_cursor(&mut self, at: Point) -> Result<()> {
+        ensure!(
+            self.mission.world.map().at(at).is_some(),
+            "target outside the map"
+        );
+        self.map_cursor().context("no cursor on the map")?;
+        if let Some(cursor) = &mut self.panel.cursor {
+            cursor.at = at;
+        }
+        Ok(())
+    }
+}
+
+impl Deed {
+    /// Only what the record can hold. The list checks the meaning.
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Act(key) => action_letter(*key),
+            Self::Text { field, text } => plain_name(field) && plain_text(text, TEXT_LIMIT),
+            Self::Square(_) => true,
+            Self::Area(a, b) => a.x <= b.x && a.y <= b.y,
+        }
+    }
+}

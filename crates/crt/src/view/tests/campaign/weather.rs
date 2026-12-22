@@ -81,6 +81,29 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     assert!(game.mission.world.damage_taken() > 0);
 }
 
+/// Nobody stands in a harmful field when this wait begins. A vent two tiles
+/// away then fills the survivor's square with toxic gas, which first hurts in
+/// the fifth second. The wait must stop there and not at the next minute.
+#[test]
+fn a_wait_stops_when_a_vent_reaches_the_survivor() {
+    // An imported pen without creatures. They make every wait check each
+    // second, which would hide the fault.
+    let mut game = super::mobility::leash::pen_with("vent", Start::default(), |raw| {
+        raw["active_monsters"] = serde_json::json!([]);
+    });
+    let world = &mut game.mission.world;
+    assert!(world.monsters().is_empty());
+    let vent = Direction::ALL
+        .into_iter()
+        .find_map(|d| world.player().neighbor(d)?.neighbor(d))
+        .unwrap();
+    world.place_field(vent, "fd_gas_vent", 3).unwrap();
+    assert!(!world.harmful_field(world.player()));
+    game.replay("~3").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 500);
+    assert!(game.mission.world.damage_taken() > 0);
+}
+
 /// Show the selected tile's real fields beside the two fire commands.
 /// The controls must remain reachable at minimum terminal size.
 #[test]
@@ -312,4 +335,140 @@ fn fungal_import_preserves_the_campaign_respirator_rules_on_reload() {
             });
         }
     }
+}
+
+/// The kinds of rule wave 1 on the smallest and on the usual screen. A gas
+/// and a stain have a name in both languages, but only the gas is a warning.
+/// The stain also never covers the thing that lies in it.
+#[test]
+fn new_fields_are_named_and_a_stain_hides_nothing() {
+    let mut game = climate();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let bare = |world: &crt_core::World, p: Point| {
+        world.can_see(p)
+            && world.items_at(p).is_empty()
+            && world.known_trap(p).is_none()
+            && world
+                .map()
+                .at(p)
+                .is_some_and(|cell| cell.terrain.symbol == '.' && cell.furniture.is_none())
+    };
+    let floor = Direction::ALL
+        .into_iter()
+        .filter_map(|dir| here.neighbor(dir))
+        .find(|&p| bare(world, p))
+        .expect("free floor beside the survivor");
+    world.place_field(floor, "fd_blood", 1).unwrap();
+    world.place_field(here, "fd_blood", 2).unwrap();
+    let view = View {
+        color: false,
+        language: Language::En,
+    };
+    let mark = |world: &crt_core::World| view.field_marker(world, floor, true);
+    assert_eq!(mark(world).as_deref(), Some("%"));
+    assert_eq!(view.field_marker(world, floor, false), None);
+    world.place_item_by_id(floor, "rock", 1).unwrap();
+    assert_eq!(mark(world), None, "blood covers an item");
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("핏자국", "Blood")), "{screen}");
+    });
+    game.key('#').unwrap();
+    screens(&game, |lang, screen| {
+        let label = lang.text("현 위치   % 핏자국 2", "Here   % Blood 2");
+        assert!(screen.contains(label), "{screen}");
+    });
+    game.key('#').unwrap();
+    let world = &mut game.mission.world;
+    world.place_field(here, "fd_tear_gas", 2).unwrap();
+    world.place_field(floor, "fd_tear_gas", 1).unwrap();
+    assert_eq!(mark(world).as_deref(), Some("8"));
+    screens(&game, |lang, screen| {
+        let label = lang.text("# 8 최루 가스 2", "# 8 Tear gas 2");
+        assert!(screen.contains(label), "{screen}");
+    });
+    // The same facts without a screen, for a client that sends commands only.
+    let hud = serde_json::to_string(&crate::view::snapshot::Snapshot::new(&game, Language::En));
+    assert!(hud.unwrap().contains("fd_tear_gas"));
+}
+
+/// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
+/// a rumble, then for a flash. The line under the map must name the later one
+/// at both sizes, reach a client that reads only data, and go with the next
+/// action. A campaign of an earlier release stays silent.
+#[test]
+fn the_action_line_tells_of_thunder_and_lightning() {
+    use crate::view::snapshot::Snapshot;
+    const THUNDER: (&str, &str) = (
+        "멀리서 천둥소리가 들립니다.",
+        "You hear a distant rumble of thunder.",
+    );
+    const LIGHTNING: (&str, &str) = (
+        "번개가 번쩍이며 주위를 밝힙니다!",
+        "A flash of lightning illuminates your surroundings!",
+    );
+    let silent = |game: &Session| {
+        screens(game, |lang, screen| {
+            for (ko, en) in [THUNDER, LIGHTNING] {
+                assert!(!screen.contains(lang.text(ko, en)), "{screen}");
+            }
+        });
+    };
+    let told = |game: &Session, (ko, en): (&str, &str)| {
+        shows(game, &[(ko, en)]);
+        for lang in [Language::Ko, Language::En] {
+            let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+            let event = data["hud"]["event"].as_str().unwrap();
+            assert_eq!(event.trim(), lang.text(ko, en));
+        }
+    };
+    let mut game = campaign(None);
+    silent(&game);
+    game.replay("~3~3~3~1").unwrap();
+    told(&game, THUNDER);
+    game.replay("~3").unwrap();
+    told(&game, LIGHTNING);
+    game.replay(".").unwrap();
+    silent(&game);
+
+    let (data, maps) = populated_catalog();
+    for rules in [
+        CampaignRules::DeathBlasts,
+        CampaignRules::Wave(crt_core::Wave::of_release("0.207.0").unwrap()),
+    ] {
+        let start = Start {
+            campaign: true,
+            campaign_rules: rules,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut old = Session::new(start.build(data, Some(maps)).unwrap());
+        old.replay("~3~3~3~1").unwrap();
+        assert_eq!(old.mission.world.weather().unwrap().id, "lightning");
+        assert_eq!(old.mission.world.storm_report(), None);
+        silent(&old);
+    }
+}
+
+/// Walk out of the shelter into a snowstorm. The weather screen shows how wet
+/// the survivor got, at the minimum size and in both languages.
+#[test]
+fn a_snowstorm_shows_on_the_weather_screen() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        clock: crate::mission::ClockStart {
+            day: Some(90),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay("g>>~1#").unwrap();
+    shows(&game, &[("눈보라", "Snowstorm"), ("젖음 0%", "Wet 0%")]);
+    game.replay("#~1#").unwrap();
+    shows(&game, &[("눈보라", "Snowstorm"), ("젖음 29%", "Wet 29%")]);
 }
