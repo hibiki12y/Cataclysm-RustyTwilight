@@ -524,9 +524,7 @@ impl Client {
             Event::MouseWheel { y, .. } if !self.settings && draw::map_mode(session) => {
                 Some(Request::Window(Command::Zoom(y)))
             }
-            Event::MouseWheel { y, .. }
-                if !self.settings && !session.editing() && draw::scrollable(session) =>
-            {
+            Event::MouseWheel { y, .. } if !self.settings && draw::scrollable(session) => {
                 Some(self.request(Command::Scroll(if y > 0 { -1 } else { 1 })))
             }
             Event::MouseButtonDown {

@@ -69,8 +69,13 @@ pub(crate) fn map_mode(game: &Session) -> bool {
         )
 }
 
-/// The screen has a free cursor that K and J move.
+/// The screen has a free cursor that K and J move. In a text field, on the
+/// map, on the vehicle drive screen and in a direction prompt the same
+/// letters are text or actions.
 pub(crate) fn scrollable(game: &Session) -> bool {
+    if game.editing() {
+        return false;
+    }
     if game.mode.item_list() {
         return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying;
     }

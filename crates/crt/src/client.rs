@@ -11,7 +11,10 @@ use std::{fmt, time::Instant};
 use crt_core::Point;
 use serde::{Deserialize, Serialize};
 
-use crate::controls::{Mode, Notice, Session, VehicleInput};
+use crate::{
+    controls::{Mode, Notice, Session},
+    view::screen::scrollable,
+};
 use pointer::Act;
 use slots::{Action, Slots, Storage};
 use walk::Walk;
@@ -174,25 +177,6 @@ pub(crate) fn place(game: &Session) -> Place {
         zone: world.active_zone().to_owned(),
         player: world.player(),
         focus: game.aim.map(|aim| aim.target),
-    }
-}
-
-/// Lists in which j and k only move the cursor. On the map, on the vehicle
-/// drive screen and in a direction prompt the same letters are actions.
-fn scrollable(game: &Session) -> bool {
-    if game.editing() {
-        return false;
-    }
-    match game.mode {
-        Mode::Nearby | Mode::Carried => {
-            let menu = &game.menu;
-            menu.power.is_none() && !menu.aiming && !menu.deploying
-        }
-        Mode::Character | Mode::Homestead | Mode::Powers | Mode::Tactics => true,
-        Mode::Crafting => game.mission.world.current_craft().is_none(),
-        Mode::Community => !game.community.field,
-        Mode::Vehicle => game.vehicle.input != VehicleInput::Drive,
-        _ => false,
     }
 }
 
@@ -383,7 +367,7 @@ pub(crate) mod tests {
         checkpoint::{self, Autosave, Slot},
         controls::step_key,
         mission::{CampaignRules, Start},
-        view::{Language, View},
+        view::{snapshot::Snapshot, Language, View},
     };
     use crt_core::{Catalog, Direction, MapLibrary, Survivor};
     use std::{
@@ -921,6 +905,16 @@ pub(crate) mod tests {
         table.refused(Command::Scroll { rows: 1 }, &mut game, Refused::NotNow);
         table.done(Command::Back {}, &mut game);
         assert!(encode(&game) == before);
+        // While a filter is typed J is a letter. The snapshot has to say so.
+        table.type_keys(";", &mut game);
+        for (key, free) in [('/', false), ('.', true)] {
+            table.type_keys(&key.to_string(), &mut game);
+            assert_eq!(Snapshot::new(&game, Language::En).scrollable, free);
+            match table.send(Command::Scroll { rows: 1 }, &mut game) {
+                Reply::Done => assert!(free),
+                reply => assert!(!free && matches!(reply, Reply::Refused(_)), "{reply:?}"),
+            }
+        }
     }
 
     /// Enter on the map used to wait a turn in the SDL client. It means
