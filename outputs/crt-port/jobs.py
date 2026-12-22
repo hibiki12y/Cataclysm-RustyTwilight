@@ -11,11 +11,25 @@ HERE = pathlib.Path(__file__).resolve().parent
 STEP = 4            # jobs in one slot
 LEAST, MOST = 12, 32  # most of the time of a build goes into one large crate, so more jobs than this stay idle
 WAIT = 180          # seconds to wait for a share before starting with the least
+# MemAvailable does not show what a command that has just started will use: count GROWTH GiB for each start in the last SETTLE seconds.
+GROWTH, SETTLE = 5, 60
+BN_GIB = 3          # one BN test process; these scripts start one for each job
+BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 
 
 def available_gib():
     text = pathlib.Path("/proc/meminfo").read_text()
     return int(text.split("MemAvailable:")[1].split()[0]) / 2**20
+
+
+def promised_gib(room, add=False):
+    """Memory that commands started in the last SETTLE seconds may still take. Call it with the gate locked."""
+    log = room / "started"
+    now = time.time()
+    recent = [t for t in map(float, log.read_text().split()) if 0 <= now - t < SETTLE] if log.exists() else []
+    if add:
+        log.write_text(" ".join(map(str, recent + [now])))
+    return len(recent) * GROWTH
 
 
 def own_target():
@@ -49,20 +63,23 @@ def take():
                     os.close(fd)
             # Leave half of the rest for the next lane.
             want = min(max(len(free) // 2, LEAST // STEP), MOST // STEP)
-            late = time.time() - start > WAIT
-            fits = available_gib() > cfg["memory_reserve_gib"]
-            # A lack of jobs only slows a build down, but a lack of memory can kill programs of the user: wait longer for it.
-            if fits and (len(free) >= want or late) or time.time() - start > 5 * WAIT:
+            waited = time.time() - start
+            spare = available_gib() - promised_gib(room) - cfg["memory_reserve_gib"]
+            # A lack of jobs only slows a build down, but a lack of memory kills programs of the user: never start without memory.
+            if spare > 0 and (len(free) >= want or waited > WAIT):
                 for fd in free[want:]:
                     os.close(fd)
                 for fd in free[:want]:
                     os.set_inheritable(fd, True)
-                jobs = max(min(len(free), want) * STEP, LEAST) if fits else LEAST
+                jobs = max(min(len(free), want) * STEP, LEAST)
+                if any(name in word for word in sys.argv[1:] for name in BN_SCRIPTS):
+                    jobs = max(min(jobs, int(spare // BN_GIB)), 1)
+                promised_gib(room, add=True)
                 break
             for fd in free:
                 os.close(fd)
         if not told:
-            print(f"jobs.py: waiting for a share ({len(free) * STEP} jobs, {available_gib():.0f} GiB free)", file=sys.stderr, flush=True)
+            print(f"jobs.py: waiting for a share ({len(free) * STEP} jobs, {available_gib():.0f} GiB free, {promised_gib(room)} GiB promised)", file=sys.stderr, flush=True)
             told = True
         time.sleep(2)
     os.environ.update(CRT_JOBS=str(jobs), CARGO_BUILD_JOBS=str(jobs), CMAKE_BUILD_PARALLEL_LEVEL=str(jobs))
