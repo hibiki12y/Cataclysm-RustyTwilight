@@ -701,6 +701,43 @@ fn the_shock_reaches_its_caster() {
     resumed(start(), &w);
 }
 
+/// A page that shows a status needs the time that a cast can roll and what is
+/// left of it. The caster keeps a stun with the other conditions of combat,
+/// and a monster with its spells, so cast at each and ask for both.
+#[test]
+fn a_status_tells_its_time() {
+    let spell = |w: &World<'static>, id| w.playable_spells().find(|s| s.id == id).unwrap();
+    let start = || {
+        let mut w = game(&["near_shock", "far_shock", "druid_veggrasp", "far_acid"]);
+        dummy(&mut w, at(3, 0), 1000);
+        w
+    };
+    let mut w = start();
+    let shock = spell(&w, "near_shock");
+    let far = spell(&w, "far_shock");
+    assert_eq!(shock.seconds(0), 3..=9);
+    let vines = spell(&w, "druid_veggrasp");
+    let fixed = vines.rules.as_ref().unwrap().duration(0);
+    assert_eq!(vines.seconds(0), fixed..=fixed);
+    assert_eq!(w.spell_time_left(shock, at(0, 0)), Some(0));
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(0));
+
+    cast(&mut w, "near_shock", at(0, 0));
+    let moves = w.combat_conditions()[&CombatCondition::Dazed];
+    let left = w.spell_time_left(shock, at(0, 0));
+    assert_eq!(left, Some(moves.div_ceil(100) as u32));
+    // The stun of the caster is not the one of the monster.
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(0));
+    assert_eq!(resumed(start(), &w).spell_time_left(shock, at(0, 0)), left);
+    cast(&mut w, "far_shock", at(3, 0));
+    let stored = w.monsters()[0].spell_effects()[0].seconds;
+    assert!((1..=9).contains(&stored));
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(stored));
+    // Acid never stays on its caster, and nobody stands on the free tile.
+    assert_eq!(w.spell_time_left(spell(&w, "far_acid"), at(0, 0)), None);
+    assert_eq!(w.spell_time_left(far, at(-3, 0)), None);
+}
+
 /// The acid trap wounds, leaves strong acid on the ground and corrodes for 5
 /// to 10 turns. The last turn at zero still counts, as in BN.
 #[test]
