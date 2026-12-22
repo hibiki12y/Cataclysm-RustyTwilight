@@ -105,9 +105,15 @@ impl Walk {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pointer::{inspect, interaction, Act};
+    use super::super::{
+        pointer::{inspect, interaction, Act},
+        status::Status,
+    };
     use super::*;
-    use crate::mission::Start;
+    use crate::{
+        mission::Start,
+        view::{snapshot::Snapshot, Language},
+    };
 
     fn game() -> Session<'static> {
         let data = crate::tests::catalog();
@@ -235,13 +241,8 @@ mod tests {
         assert!(walk.next(&hidden).is_some());
         hidden.key('5').unwrap();
         assert!(walk.next(&hidden).is_none());
-        #[cfg(feature = "graphics")]
-        assert!(
-            crate::view::graphical::Panel::new(&game, crate::view::Language::Ko)
-                .trap
-                .unwrap()
-                .contains("회수 1")
-        );
+        let shown = Snapshot::new(&game, Status::default(), Language::Ko);
+        assert!(shown.trap.unwrap().contains("회수 1"));
         hidden.key('r').unwrap();
         let origin = hidden.mission.world.player();
         let mut walk = Walk::plan(

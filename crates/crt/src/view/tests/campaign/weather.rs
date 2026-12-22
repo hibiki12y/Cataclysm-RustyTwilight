@@ -2,6 +2,7 @@
 //! wait controller must agree about the survivor's current square.
 
 use super::*;
+use crate::{client::status::Status, view::snapshot::Snapshot};
 use crt_core::FieldKind;
 
 fn climate() -> Session<'static> {
@@ -388,8 +389,9 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
         assert!(screen.contains(label), "{screen}");
     });
     // The same facts without a screen, for a client that sends commands only.
-    let hud = serde_json::to_string(&crate::view::snapshot::Snapshot::new(&game, Language::En));
-    assert!(hud.unwrap().contains("fd_tear_gas"));
+    let shown = Snapshot::new(&game, Status::default(), Language::En);
+    let hud = serde_json::to_string(&shown).unwrap();
+    assert!(hud.contains("fd_tear_gas"));
 }
 
 /// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
@@ -398,7 +400,6 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
 /// action. A campaign of an earlier release stays silent.
 #[test]
 fn the_action_line_tells_of_thunder_and_lightning() {
-    use crate::view::snapshot::Snapshot;
     const THUNDER: (&str, &str) = (
         "멀리서 천둥소리가 들립니다.",
         "You hear a distant rumble of thunder.",
@@ -417,7 +418,7 @@ fn the_action_line_tells_of_thunder_and_lightning() {
     let told = |game: &Session, (ko, en): (&str, &str)| {
         shows(game, &[(ko, en)]);
         for lang in [Language::Ko, Language::En] {
-            let data = serde_json::to_value(Snapshot::new(game, lang)).unwrap();
+            let data = serde_json::to_value(Snapshot::new(game, Status::default(), lang)).unwrap();
             let event = data["hud"]["event"].as_str().unwrap();
             assert_eq!(event.trim(), lang.text(ko, en));
         }

@@ -6,6 +6,8 @@ pub(crate) mod pointer;
 #[cfg(test)]
 mod restart_tests;
 pub(crate) mod slots;
+#[cfg(any(test, feature = "graphics"))]
+pub(crate) mod status;
 pub(crate) mod walk;
 
 use std::{fmt, time::Instant};
@@ -446,7 +448,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use super::{status::Status, *};
     use crate::{
         checkpoint::{self, Autosave, Slot},
         controls::step_key,
@@ -1113,7 +1115,10 @@ pub(crate) mod tests {
         table.type_keys(";", &mut game);
         for (key, free) in [('/', false), ('.', true)] {
             table.type_keys(&key.to_string(), &mut game);
-            assert_eq!(Snapshot::new(&game, Language::En).scrollable, free);
+            assert_eq!(
+                Snapshot::new(&game, Status::default(), Language::En).scrollable,
+                free
+            );
             match table.send(Command::Scroll { rows: 1 }, &mut game) {
                 Reply::Done => assert!(free),
                 reply => assert!(!free && matches!(reply, Reply::Refused(_)), "{reply:?}"),

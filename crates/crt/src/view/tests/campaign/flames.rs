@@ -268,10 +268,12 @@ fn an_older_campaign_reports_no_flames() {
 
 /// The window draws its own map. Its hover text and footer must describe
 /// the same fire as the terminal, before and after the explosion.
-#[cfg(feature = "graphics")]
 #[test]
 fn the_tile_view_names_a_burning_monster_and_its_explosion() {
-    use crate::view::graphical::{on_fire, Panel};
+    use crate::{
+        client::status::Status,
+        view::{flames::on_fire, snapshot::Snapshot},
+    };
     let mut s = arena(
         "window",
         CampaignRules::default(),
@@ -293,13 +295,21 @@ fn the_tile_view_names_a_burning_monster_and_its_explosion() {
                 language.text("불붙음", "On fire")
             )
         );
-        assert!(Panel::new(&s, language).flames.is_none());
+        assert!(Snapshot::new(&s, Status::default(), language)
+            .flames
+            .is_none());
     }
     s.key('.').unwrap();
     for (language, text) in [
         (Language::Ko, "gasoline zombie: 폭발하며 불길이 번집니다!"),
         (Language::En, "gasoline zombie: explodes and spreads fire!"),
     ] {
-        assert_eq!(Panel::new(&s, language).flames.unwrap().trim(), text);
+        assert_eq!(
+            Snapshot::new(&s, Status::default(), language)
+                .flames
+                .unwrap()
+                .trim(),
+            text
+        );
     }
 }

@@ -1,12 +1,7 @@
-//! The text about one square for both clients, and the names that the event
-//! loop of the SDL client still expects.
+//! The text about one square for a front end that draws its own map.
 use crt_core::{FieldKind, World};
 
-#[cfg(any(test, feature = "graphics"))]
-pub(crate) use super::flames::on_fire;
-#[cfg(not(any(test, feature = "graphics")))]
-use super::flames::on_fire;
-use super::{Mission, Point, View};
+use super::{flames::on_fire, Mission, Point, View};
 
 /// Use the same priority as the terminal hazard marker. Never reveal
 /// fire or gas at a remembered square behind a wall or smoke plume.
@@ -16,10 +11,6 @@ pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
     }
     world.shown_field(pos)
 }
-
-/// Remove this name together with the last use in `graphics/mod.rs`.
-#[cfg(feature = "graphics")]
-pub(crate) type Panel = super::snapshot::Snapshot;
 
 #[cfg(feature = "graphics")]
 pub(crate) fn heading(d: crt_core::Direction) -> char {

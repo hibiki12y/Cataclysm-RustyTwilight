@@ -10,6 +10,7 @@ use super::*;
 use crate::{
     checkpoint,
     client::{
+        status::Status,
         tests::{assert_same, checkout, encode, Table},
         Button, Command, Input, Refused, Reply,
     },
@@ -197,7 +198,7 @@ fn act(row: u64, action: char) -> Command {
 }
 
 fn snapshot(game: &Session) -> Value {
-    serde_json::to_value(Snapshot::new(game, Language::Ko)).unwrap()
+    serde_json::to_value(Snapshot::new(game, Status::default(), Language::Ko)).unwrap()
 }
 
 /// Rows of the open list that can act, from top to bottom.
@@ -275,7 +276,10 @@ fn one_entry_opens_a_list_in_every_client() {
         let label = language.text("시험 목록", "Test list");
         let item = choices.iter().find(|item| item.label == label).unwrap();
         assert_eq!((item.key, &item.pick), (None, &open(ID)));
-        assert_eq!(Snapshot::new(&game, language).actions, choices);
+        assert_eq!(
+            Snapshot::new(&game, Status::default(), language).actions,
+            choices
+        );
     }
     table.done(open(ID), &mut game);
     assert_eq!(game.panel().unwrap().id, ID);
@@ -435,7 +439,7 @@ fn squares_and_areas_are_chosen_on_the_map() {
         table.done(open(ID), game);
         let row = free_rows(game)[0];
         table.done(act(row, 'm'), game);
-        let shown = Snapshot::new(game, Language::Ko);
+        let shown = Snapshot::new(game, Status::default(), Language::Ko);
         assert!(shown.map);
         assert_eq!(shown.scene.focus, Some(from));
     }
@@ -450,7 +454,9 @@ fn squares_and_areas_are_chosen_on_the_map() {
         assert!(frame.contains('@') && frame.contains('X'), "{frame}");
         assert!(frame.contains('•') && frame.contains(&hint), "{frame}");
     }
-    let marks = Snapshot::new(&typed, Language::Ko).scene.marks;
+    let marks = Snapshot::new(&typed, Status::default(), Language::Ko)
+        .scene
+        .marks;
     let last = marks.last().unwrap();
     assert_eq!((last.at, last.shape), (to, Shape::Frame));
     assert!(marks.iter().any(|m| matches!(m.shape, Shape::Dot { .. })));
@@ -470,7 +476,9 @@ fn squares_and_areas_are_chosen_on_the_map() {
     typed = reload(&typed);
     assert_eq!(typed.map_cursor().unwrap().anchor, Some(from));
     let fills = |game: &Session| {
-        let marks = Snapshot::new(game, Language::Ko).scene.marks;
+        let marks = Snapshot::new(game, Status::default(), Language::Ko)
+            .scene
+            .marks;
         marks.iter().filter(|m| m.shape == Shape::Fill).count()
     };
     assert_eq!(fills(&typed), 3);
@@ -504,7 +512,9 @@ fn a_resident_stays_visible_under_a_mark() {
     let npc = game.mission.world.npc_at(resident).unwrap();
     assert!(!npc.hostile && game.mission.world.can_see(resident));
     let shown = |game: &Session, shape: Shape| {
-        let marks = Snapshot::new(game, Language::Ko).scene.marks;
+        let marks = Snapshot::new(game, Status::default(), Language::Ko)
+            .scene
+            .marks;
         let top = marks.iter().rev().find(|mark| mark.at == resident);
         assert_eq!(top.unwrap().shape, shape);
         for frame in frames(game) {
@@ -723,7 +733,7 @@ fn the_filter_is_free_and_works_in_both_languages() {
     table.press(Input::Enter, &mut game);
     assert!(data::visible(&game).is_empty());
     // An empty list still offers the filter, and its actions have no row.
-    let shown = Snapshot::new(&game, Language::En);
+    let shown = Snapshot::new(&game, Status::default(), Language::En);
     assert!(shown.navigation.iter().any(|item| item.key == Some('/')));
     assert_eq!(shown.actions[0].pick, act(0, '.'));
     assert_eq!((game.commands(), game.action_number()), ("", 0));
@@ -918,7 +928,8 @@ fn the_action_number_only_counts_recorded_actions() {
     let mut game = game();
     let mut table = Table::new(&game);
     let number = |game: &Session| {
-        let shown = [Language::Ko, Language::En].map(|l| Snapshot::new(game, l).action);
+        let shown =
+            [Language::Ko, Language::En].map(|l| Snapshot::new(game, Status::default(), l).action);
         assert_eq!(shown, [game.action_number(); 2]);
         shown[0]
     };

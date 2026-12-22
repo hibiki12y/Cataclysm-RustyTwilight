@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     checkpoint,
-    client::tests::checkout,
+    client::{status::Status, tests::checkout},
     mission::{CampaignRules, Start},
     view::snapshot::Snapshot,
 };
@@ -73,7 +73,8 @@ fn a_shot_in_the_lab_brings_a_pack_out_of_the_subway() {
     assert_eq!(seen.len(), 1);
     assert!(!unseen.is_empty());
     for language in [Language::Ko, Language::En] {
-        let shown = serde_json::to_value(Snapshot::new(&game, language)).unwrap();
+        let shown =
+            serde_json::to_value(Snapshot::new(&game, Status::default(), language)).unwrap();
         assert_eq!(shown["scene"]["floor"], -2);
         let monsters = shown["scene"]["monsters"].as_array().unwrap();
         assert_eq!(monsters.len(), 1, "{monsters:?}");

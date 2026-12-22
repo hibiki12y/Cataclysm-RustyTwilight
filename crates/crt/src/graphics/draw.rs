@@ -1,6 +1,5 @@
 //! Localized HUD and clickable controls. Everything on them comes from the
-//! snapshot and the client. The session is only passed on to the text about
-//! the square under the mouse.
+//! snapshot, the look of this picture and the settings of the window.
 
 use std::{collections::HashMap, path::Path};
 
@@ -13,16 +12,20 @@ use sdl2::{
     video::WindowContext,
 };
 
-use super::{atlas::Atlas, map_rect, Client, Command, Mode, Session, Viewport, TILESETS, ZOOMS};
-use crate::client::Command as Request;
-pub(super) use crate::view::screen::{map_mode, scrollable};
+use super::{
+    atlas::Atlas, map_rect, terrain::Look, Client, Command, Mode, Viewport, TILESETS, ZOOMS,
+};
+use crate::client::{
+    slots::Action,
+    status::{Route, SlotState},
+    Command as Request,
+};
 use crate::view::{
-    graphical::{heading, Panel},
+    graphical::heading,
     marks::Tone,
     question::Prompt,
     screen::{plain, Line},
-    snapshot::{Gauge, Pace},
-    View,
+    snapshot::{Gauge, Pace, Snapshot},
 };
 
 pub(super) const WIDTH: u32 = 1280;
@@ -36,6 +39,12 @@ pub(super) const LINE: Color = Color::RGB(54, 73, 81);
 pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
 pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
 pub(super) const RUST: Color = Color::RGB(250, 132, 75);
+
+/// The buttons over the map: smaller, larger, centre and kind of camera.
+/// They hide the squares below them from the mouse.
+pub(super) fn map_buttons() -> [Rect; 4] {
+    [(35, 41), (81, 41), (127, 103), (235, 117)].map(|(x, width)| Rect::new(x, 99, width, 32))
+}
 
 impl From<Tone> for Color {
     fn from(tone: Tone) -> Self {
@@ -180,7 +189,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.center(inner, 0, label, if hover { AQUA } else { WHITE })
     }
 
-    fn header(&mut self, client: &Client, panel: &Panel, objective: &str) -> Result<()> {
+    fn header(&mut self, client: &Client, shown: &Snapshot, objective: &str) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.fill(Rect::new(20, 17, 38, 30), RUST)?;
         for i in 0..3 {
@@ -188,7 +197,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         self.text(74, 15, 240, 2, "RUSTY TWILIGHT", WHITE)?;
         self.text(20, 48, 918, 1, objective.trim(), AMBER)?;
-        if let Some(clock) = panel.hud.clock {
+        if let Some(clock) = shown.hud.clock {
             let day = match client.language {
                 super::Language::Ko => format!("{}일차", clock.day),
                 super::Language::En => format!("DAY {:02}", clock.day),
@@ -205,7 +214,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 AQUA,
             )?;
         }
-        if let Some(seed) = panel.hud.seed {
+        if let Some(seed) = shown.hud.seed {
             self.text(
                 666,
                 15,
@@ -223,7 +232,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.button(
             Rect::new(960, 24, 95, 38),
             Command::Save,
-            &format!("P {} ·{}", tr("저장", "Save"), client.slots.active + 1),
+            &format!(
+                "P {} ·{}",
+                tr("저장", "Save"),
+                shown.status.slots.active + 1
+            ),
         )?;
         self.button(
             Rect::new(1063, 24, 90, 38),
@@ -249,10 +262,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         Ok(())
     }
 
-    fn sidebar(&mut self, game: &Session, client: &Client, panel: &Panel) -> Result<()> {
+    fn sidebar(&mut self, client: &Client, shown: &Snapshot, look: &Look) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
-        let hud = &panel.hud;
-        let player = panel.scene.player.at;
+        let hud = &shown.hud;
+        let player = shown.scene.player.at;
         self.fill(Rect::new(960, 86, 300, 600), PANEL)?;
         self.fill(Rect::new(960, 86, 4, 34), RUST)?;
         self.text(978, 87, 117, 1, tr("생존자", "SURVIVOR"), AMBER)?;
@@ -308,35 +321,23 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             }
         }
         self.fill(Rect::new(978, 326, 264, 1), LINE)?;
-        let hover = self.map_tile(game, client.cursor).filter(|_| {
-            panel.map
-                && !client.settings
-                && client.slots.selected.is_none()
-                && !self
-                    .buttons
-                    .iter()
-                    .any(|(r, _)| r.contains_point(client.cursor))
-        });
-        // The cursor of a list says what it is on. The reticle has its own text.
-        let cursor = panel.scene.focus.filter(|_| panel.mode == Mode::Panel);
-        let pos = hover.or(cursor).unwrap_or(player);
         self.text(
             978,
             336,
             258,
             0,
-            &format!("{}    {}, {}", tr("살펴보기", "INSPECT"), pos.x, pos.y),
+            &format!(
+                "{}    {}, {}",
+                tr("살펴보기", "INSPECT"),
+                look.at.x,
+                look.at.y
+            ),
             AQUA,
         )?;
-        let info = View {
-            language: client.language,
-            color: false,
-        }
-        .inspect(&game.mission, pos);
-        self.text(978, 362, 264, 1, &info, WHITE)?;
+        self.text(978, 362, 264, 1, &look.text, WHITE)?;
         self.fill(Rect::new(978, 404, 264, 1), LINE)?;
         self.text(978, 412, 264, 0, tr("행동", "ACTIONS"), MUTED)?;
-        let items = &panel.actions;
+        let items = &shown.actions;
         let pages = items.len().div_ceil(10).max(1);
         let page = client.page % pages;
         if pages > 1 {
@@ -350,7 +351,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             let slot = i as i32;
             // Only the keys of the map can be reassigned.
             let own = matches!(item.pick, Request::Key { .. } | Request::Choose { .. })
-                && (panel.mode != Mode::Move || !panel.map);
+                && (shown.mode != Mode::Move || !shown.map);
             let shortcut = item
                 .key
                 .map(|key| if own { key } else { client.prefs.shortcut(key) });
@@ -368,11 +369,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         Ok(())
     }
 
-    fn modal(&mut self, client: &Client, panel: &Panel) -> Result<()> {
+    fn modal(&mut self, client: &Client, shown: &Snapshot) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.fill(map_rect(), PANEL)?;
         // An empty last row takes no room.
-        let rows = match panel.screen.body.as_slice() {
+        let rows = match shown.screen.body.as_slice() {
             [rest @ .., last] if last.line.is_empty() => rest,
             rows => rows,
         };
@@ -408,7 +409,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 false,
             )?;
         }
-        for (i, item) in panel.navigation.iter().enumerate() {
+        for (i, item) in shown.navigation.iter().enumerate() {
             let label = match item.key {
                 Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
                 None => item.label.clone(),
@@ -446,8 +447,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(376, 468, 528, 0, prompt.hint, MUTED)
     }
 
-    fn slots(&mut self, client: &Client, selected: usize) -> Result<()> {
-        use super::slots::Action;
+    /// The files keep their names in the window. The snapshot has no path.
+    fn slots(&mut self, client: &Client, state: &SlotState, selected: usize) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.buttons.clear();
         self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
@@ -470,16 +471,13 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             ),
             WHITE,
         )?;
+        let used = state.used.unwrap_or_default();
         for (index, path) in client.slots.paths.iter().enumerate() {
             let y = 247 + index as i32 * 64;
             let area = Rect::new(270, y, 741, 53);
-            let active = if index == client.slots.active {
-                " P"
-            } else {
-                ""
-            };
+            let active = if index == state.active { " P" } else { "" };
             let title = path.file_name().unwrap_or_default().to_string_lossy();
-            let status = if path.exists() {
+            let status = if used[index] {
                 tr("저장됨", "Saved")
             } else {
                 tr("비어 있음", "Empty")
@@ -493,7 +491,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.text(367, y + 10, 510, 1, &title, WHITE)?;
             self.text(898, y + 10, 92, 0, status, MUTED)?;
         }
-        let note = match client.slots.pending {
+        let note = match state.pending {
             Some(Action::Write) => tr(
                 "기존 저장을 덮어씁니다. Enter로 확인하세요.",
                 "Overwrite this save? Press Enter to confirm.",
@@ -687,33 +685,31 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         Ok(())
     }
 
-    pub(super) fn draw(&mut self, game: &Session, client: &Client, panel: &Panel) -> Result<()> {
+    pub(super) fn draw(&mut self, client: &Client, shown: &Snapshot, look: &Look) -> Result<()> {
         self.buttons.clear();
         self.view = None;
+        let route = shown.status.route.as_ref();
         self.mouse = client.cursor;
         self.canvas.set_draw_color(Color::RGB(14, 21, 26));
         self.canvas.clear();
-        let (screen, hud) = (&panel.screen, &panel.hud);
+        let (screen, hud) = (&shown.screen, &shown.hud);
         // The start menu has neither line. Its first rows take their place.
         let row = |index: usize| screen.body.get(index).map(|row| &row.line);
         let heading = |line: Option<&Line>| line.map(|l| plain(l)).unwrap_or_default();
         self.header(
             client,
-            panel,
+            shown,
             &heading(screen.objective.as_ref().or_else(|| row(0))),
         )?;
         let tr = |ko, en| client.language.text(ko, en);
-        if panel.map {
-            self.terrain(&panel.scene, client)?;
-            self.button(Rect::new(35, 99, 41, 32), Command::Zoom(-1), "-")?;
-            self.button(Rect::new(81, 99, 41, 32), Command::Zoom(1), "+")?;
+        if shown.map {
+            self.terrain(client, shown, look.view)?;
+            let [smaller, larger, center, camera] = map_buttons();
+            self.button(smaller, Command::Zoom(-1), "-")?;
+            self.button(larger, Command::Zoom(1), "+")?;
+            self.button(center, Command::Center, tr("Home 중앙", "Home Center"))?;
             self.button(
-                Rect::new(127, 99, 103, 32),
-                Command::Center,
-                tr("Home 중앙", "Home Center"),
-            )?;
-            self.button(
-                Rect::new(235, 99, 117, 32),
+                camera,
                 Command::ToggleCamera,
                 if client.prefs.fixed_camera {
                     tr("F5 고정", "F5 Fixed")
@@ -722,21 +718,21 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 },
             )?;
         } else {
-            self.modal(client, panel)?;
+            self.modal(client, shown)?;
         }
         self.border(map_rect(), LINE)?;
-        self.sidebar(game, client, panel)?;
+        self.sidebar(client, shown, look)?;
         self.fill(Rect::new(20, 701, 1240, 81), PANEL)?;
         self.fill(Rect::new(20, 701, 4, 81), AQUA)?;
         let notice = heading(screen.notice.as_ref().or_else(|| row(1)));
         let notice = notice.trim();
-        let footer = if panel.map {
-            panel
+        let footer = if shown.map {
+            shown
                 .flames
                 .as_deref()
-                .or(panel.trap.as_deref())
-                .filter(|_| panel.mode == Mode::Move)
-                .or(panel.vehicle.as_deref())
+                .or(shown.trap.as_deref())
+                .filter(|_| shown.mode == Mode::Move)
+                .or(shown.vehicle.as_deref())
                 .or(hud.message.as_deref())
                 .unwrap_or_default()
                 .trim()
@@ -754,38 +750,38 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(
             40,
             704,
-            if client.walk.is_some() { 580 } else { 1200 },
+            if route.is_some() { 580 } else { 1200 },
             1,
             status,
             if client.error.is_some() { RED } else { WHITE },
         )?;
-        let hint = if client.walk.is_some() {
+        let hint = if route.is_some() {
             tr(
                 "경로를 다시 클릭하거나 Enter로 출발    우클릭 또는 Esc로 중지",
                 "Click destination again or press Enter to go    Right-click or Esc to stop",
             )
-        } else if panel.editing {
+        } else if shown.editing {
             tr(
                 "입력 중    Enter 입력 끝    Backspace 한 글자 삭제    Esc 취소",
                 "Editing    Enter finish    Backspace erase    Esc cancel",
             )
-        } else if !panel.map {
+        } else if !shown.map {
             tr(
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
             )
-        } else if panel.mode == Mode::Move && hud.pace == (Pace::Passenger {}) {
+        } else if shown.mode == Mode::Move && hud.pace == (Pace::Passenger {}) {
             tr(
                 "본인 클릭 또는 $ 차량    $B 하차    P 저장    Q 종료",
                 "Click yourself or $ for controls    $B exit    P save    Q quit",
             )
-        } else if panel.mode == Mode::Move && matches!(hud.pace, Pace::Driving { .. }) {
+        } else if shown.mode == Mode::Move && matches!(hud.pace, Pace::Driving { .. }) {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")
-        } else if panel.mode == Mode::Panel {
+        } else if shown.mode == Mode::Panel {
             tr("방향키·클릭 커서 이동    커서 클릭 또는 Enter 선택    Esc 취소", "Arrows or click move the cursor    Click the cursor or press Enter to choose    Esc cancel")
-        } else if panel.scene.focus.is_some() {
+        } else if shown.scene.focus.is_some() {
             tr("클릭으로 조준   조준점 클릭 또는 Enter로 발사·투척   + 집중   Esc 취소","Click to aim    Click reticle or press Enter to fire or throw    + steady    Esc cancel")
-        } else if panel.mode == Mode::Move && !hud.finished {
+        } else if shown.mode == Mode::Move && !hud.finished {
             if hud.traps {
                 tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품·함정 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items or traps    Wheel zoom    F4 more")
             } else {
@@ -801,12 +797,17 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(
             40,
             741,
-            if client.walk.is_some() { 580 } else { 1200 },
+            if route.is_some() { 580 } else { 1200 },
             0,
             hint,
             MUTED,
         )?;
-        if let Some(walk) = &client.walk {
+        if let Some(Route {
+            target,
+            steps,
+            moving,
+        }) = route
+        {
             self.fill(Rect::new(645, 705, 603, 69), PANEL)?;
             self.text(
                 660,
@@ -816,14 +817,14 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 &format!(
                     "{} {},{} · {} {}",
                     tr("목표", "To"),
-                    walk.target.x,
-                    walk.target.y,
-                    walk.steps.len(),
+                    target.x,
+                    target.y,
+                    steps.len(),
                     tr("행동", "actions")
                 ),
                 AQUA,
             )?;
-            if walk.due.is_none() {
+            if !moving {
                 self.button(
                     Rect::new(969, 718, 127, 41),
                     Command::Walk,
@@ -836,12 +837,13 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 tr("Esc 중지", "Esc Stop"),
             )?;
         }
-        if let Some(index) = client.slots.selected {
-            self.slots(client, index)?;
+        let slots = &shown.status.slots;
+        if let Some(index) = slots.selected {
+            self.slots(client, slots, index)?;
         } else if client.settings {
             self.settings(client)?;
         }
-        if let Some(prompt) = &panel.question {
+        if let Some(prompt) = &shown.question {
             self.question(prompt)?;
         }
         self.canvas.present();

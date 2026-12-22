@@ -225,6 +225,7 @@ mod tests {
         checkpoint,
         client::{
             self,
+            status::Status,
             tests::{assert_same, campaign, checkout, encode},
         },
         mission::{CampaignRules, InjuryStart, Start},
@@ -514,7 +515,8 @@ mod tests {
     fn both_waits_can_be_chosen_through_json() {
         let mut game = open(start(0));
         game.key('~').unwrap();
-        let json = serde_json::to_value(Snapshot::new(&game, Language::En)).unwrap();
+        let json =
+            serde_json::to_value(Snapshot::new(&game, Status::default(), Language::En)).unwrap();
         let rows = json["screen"]["body"].as_array().unwrap();
         for key in [BREATH, WEATHER] {
             let pick = serde_json::json!({"cmd": "key", "key": key});
