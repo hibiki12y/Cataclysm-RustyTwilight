@@ -321,6 +321,7 @@ pub struct Monster<'a> {
     native: Option<std::sync::Arc<bn_save::monsters::NativeMonster>>,
     /// Regenerated from the physical item used on the source map.
     deployed: Option<Box<lifecycle::RobotOrigin>>,
+    /// Set on every creature born in play, from a death or another cause.
     /// Rebuilt from the source population, independent of the current zone and slot.
     offspring: Option<lifecycle::Offspring>,
     spell_effects: Vec<SpellStatus>,

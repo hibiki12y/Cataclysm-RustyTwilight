@@ -1,7 +1,10 @@
 //! Reconstruct transformed actors from the regenerated zone. The save
 //! supplies no replacement monster stats or replacement loot tables.
 
-use super::{ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL};
+use super::{
+    births::{BodyReplay, SlotRange},
+    ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL,
+};
 use std::collections::BTreeSet;
 
 /// Net changes in the population alone do not equal the survivor's kill count.
@@ -101,6 +104,8 @@ impl World<'_> {
                     && born <= now,
                 "invalid monster origin date"
             );
+            // A horde member has its place in the roster as its number.
+            SlotRange::check(original, actor)?;
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
@@ -139,6 +144,8 @@ impl World<'_> {
                 now,
                 (home, original),
             )?;
+            let data = initial.map.catalog();
+            let mut history = BodyReplay::new(f, born, now)?;
             let advanced = self.advanced_tactics_enabled();
             ensure!(
                 f.stages.len() <= MAX_STAGES
@@ -168,16 +175,18 @@ impl World<'_> {
             }
             let mut could_revive = false;
             for (index, recorded) in f.stages.iter().copied().map(Some).chain(legacy).enumerate() {
+                history.advance(self, actor, data, index, due)?;
                 if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == index) {
                     ensure!(
                         (turn.at - born) / DAY >= due,
                         "fungal conversion before evolution"
                     );
-                    could_revive = actor.restore_fungus(initial.map.catalog(), turn)?;
+                    history.convert(turn.at)?;
+                    could_revive = actor.restore_fungus(data, turn)?;
                 }
-                let (days, def) = initial
-                    .map
-                    .catalog()
+                history.advance(self, actor, data, index, due)?;
+                history.alive()?;
+                let (days, def) = data
                     .growth(actor.kind.id(), s.seed, home, original)
                     .context("missing upgrade")?;
                 due += days;
@@ -187,13 +196,18 @@ impl World<'_> {
                 );
                 actor.transform(def);
             }
+            let upgrades = f.upgrades();
+            history.advance(self, actor, data, upgrades, due)?;
             if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == f.stages.len()) {
                 ensure!(
                     (turn.at - born) / DAY >= due,
                     "fungal conversion before evolution"
                 );
-                could_revive = actor.restore_fungus(initial.map.catalog(), turn)?;
+                history.convert(turn.at)?;
+                could_revive = actor.restore_fungus(data, turn)?;
             }
+            history.advance(self, actor, data, upgrades, due)?;
+            history.finish(self, f)?;
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
             if f.non_player_deaths > 0 {
@@ -226,7 +240,8 @@ impl World<'_> {
                     "invalid robot deactivation history"
                 );
             }
-            if f.revivals > 0 {
+            // Older games only counted revivals and had just one cause.
+            if f.revivals > 0 && f.body.is_empty() {
                 ensure!(
                     (revives || f.evolved || could_revive)
                         && u64::from(f.revivals) <= (now - born) / REVIVAL,
@@ -254,7 +269,7 @@ impl World<'_> {
                 // with the global weather clock until the save is taken.
                 c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
                 let deadline = if revives && !c.pulped {
-                    c.died_at.checked_add(REVIVAL)
+                    f.waits_from(c.died_at).checked_add(REVIVAL)
                 } else {
                     None
                 };

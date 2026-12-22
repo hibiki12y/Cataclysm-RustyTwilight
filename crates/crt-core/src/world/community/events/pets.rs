@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub(in crate::world) const PET_SLOT: usize = 1 << 28;
+pub(in crate::world) const PET_SLOT: usize = crate::world::lifecycle::SlotRange::Gifts.start();
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -1,6 +1,8 @@
 //! Track each body by its original spawn slot. Reviving the same monster
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
+mod births;
+pub(super) use births::SlotRange;
 mod decay;
 mod deployment;
 pub(super) use deployment::RobotOrigin;
@@ -76,6 +78,10 @@ struct Fate {
     deactivated: bool,
     dead: bool,
     remains: Option<Corpse>,
+    /// What changed the body or raised it, oldest first. Games older than
+    /// the record only count their revivals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    body: Vec<births::BodyEvent>,
 }
 
 fn no_losses(n: &u32) -> bool {
@@ -96,6 +102,9 @@ struct Population {
     deployments: Vec<deployment::Birth>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     broods: Vec<offspring::Birth>,
+    /// Every other permanent creature that appeared during play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    births: Vec<births::Birth>,
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
@@ -230,10 +239,15 @@ impl<'a> Monster<'a> {
 
 impl Population {
     fn born(&self, slot: usize) -> u64 {
+        self.birthday(slot).unwrap_or(self.arrived)
+    }
+
+    /// None for a creature that came with the map.
+    fn birthday(&self, slot: usize) -> Option<u64> {
         self.spore_birth(slot)
             .or_else(|| self.robot_birth(slot))
             .or_else(|| self.offspring_birth(slot))
-            .unwrap_or(self.arrived)
+            .or_else(|| self.recorded_birth(slot))
     }
 
     fn new(arrived: u64) -> Self {
@@ -242,6 +256,7 @@ impl Population {
             spores: None,
             deployments: Vec::new(),
             broods: Vec::new(),
+            births: Vec::new(),
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
         }
@@ -306,8 +321,6 @@ impl Population {
     }
 
     fn revive(&mut self, world: &mut World<'_>, now: u64) {
-        let player = world.player;
-        let map = &world.map;
         for (&slot, fate) in &mut self.changed {
             let Some(body) = &fate.remains else { continue };
             let Some(when) = body.revive_at else { continue };
@@ -315,33 +328,15 @@ impl Population {
                 continue;
             }
             let pos = body.position;
-            if player == pos
-                || world.zombies.iter().any(|m| m.position == pos)
-                || world.npc_at(pos).is_some()
-                || world.vehicle_at(pos).is_some()
-            {
-                continue;
-            }
-            let Some(def) = map.catalog().monster_definition(&body.monster) else {
+            let Some(def) = world.map.catalog().monster_definition(&body.monster) else {
                 continue;
             };
-            if !map
-                .at(pos)
-                .is_some_and(|c| c.move_cost().is_some() && def.allows_water_depth(c))
+            if !world.room_to_rise(pos, def)
+                || def.flags.contains("REVIVE_SPECIAL") && distance(world.player, pos) > 3
             {
                 continue;
             }
-            if def.flags.contains("REVIVE_SPECIAL") && distance(player, pos) > 3 {
-                continue;
-            }
-            let monsters = &mut world.zombies;
-            let at = monsters.partition_point(|m| m.spawn_index < slot);
-            let mut revived = Monster::from_definition(slot, pos, def);
-            revived.hp = def.hp.div_ceil(2);
-            monsters.insert(at, revived);
-            fate.remains = None;
-            fate.dead = false;
-            fate.revivals += 1;
+            fate.raise(world, slot, pos, def, &births::REANIMATION);
         }
     }
 }
@@ -474,14 +469,14 @@ impl World<'_> {
             .zombies
             .iter()
             .rev()
-            .find(|m| m.spawn_index < spores::FIRST)
+            .find(|m| m.spawn_index < SlotRange::Births.start())
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
             .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
-            .and_then(|z| z.changed.range(..spores::FIRST).next_back())
+            .and_then(|z| z.changed.range(..SlotRange::Births.start()).next_back())
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
@@ -586,6 +581,7 @@ impl World<'_> {
             || population.spores.is_some_and(|release| aged(release.at))
             || population.deployments.iter().any(|birth| aged(birth.at))
             || population.broods.iter().any(|birth| aged(birth.at))
+            || population.births.iter().any(|birth| aged(birth.at))
             || population.visitors.values().any(|v| aged(v.born))
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");
