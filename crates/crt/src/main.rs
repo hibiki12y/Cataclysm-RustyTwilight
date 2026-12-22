@@ -1817,7 +1817,8 @@ fn main() -> Result<()> {
                     .prepare(&data, maps.as_ref())?;
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
-                            eprintln!("BN import: {warning}");
+                            let source = language.text("BN 가져오기", "BN import");
+                            eprintln!("{source}: {}", compat::import_warning(warning, language));
                         }
                     }
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;

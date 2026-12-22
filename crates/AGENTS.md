@@ -688,6 +688,8 @@
 - Read a mod option through `Catalog::options` and add its name to
   `APPLIED` together with the rule. Do not refuse a loosely typed row:
   older modded saves hold them.
+- A new warning in `crt-core/src/world/bn_save` needs its Korean text in
+  `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
 - A rule that starts to use `Mutation::traits` calls
   `Catalog::check_mutation_traits` when it is enabled and binds the fields
   it reads to its own fingerprint. A spell effect opens with its wave in

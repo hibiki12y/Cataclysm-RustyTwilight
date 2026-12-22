@@ -1,6 +1,7 @@
 //! Select BN inputs explicitly. A checkpoint can name data dependencies,
 //! but never a filesystem path or permission to execute a Lua entry point.
 mod notice;
+mod warnings;
 mod world_mods;
 
 use std::{
@@ -19,6 +20,7 @@ use serde_json::json;
 
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
 use notice::{silent_scripts, Notice, Origin, Searched};
+pub(crate) use warnings::import_warning;
 use world_mods::{Unusable, WorldMods};
 
 #[derive(Default)]
