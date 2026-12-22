@@ -68,3 +68,26 @@ fn the_sale_list_names_the_items_it_refuses() {
         );
     });
 }
+
+/// The knife ends within one long wait. The line below the map must name it
+/// then, also after a reload, and not after the next step.
+#[test]
+fn a_conjured_item_does_not_vanish_silently() {
+    let mut s = hammers("vanished");
+    let gone = [("combat knife 사라짐", "combat knife vanished")];
+    let silent = |s: &Session| {
+        screens(s, |lang, screen| {
+            assert!(
+                !screen.contains(lang.text("사라짐", "vanished")),
+                "{screen}"
+            );
+        });
+    };
+    silent(&s);
+    s.replay("~1").unwrap();
+    shows(&s, &gone);
+    let mut s = reload(&s);
+    shows(&s, &gone);
+    s.key('.').unwrap();
+    silent(&s);
+}

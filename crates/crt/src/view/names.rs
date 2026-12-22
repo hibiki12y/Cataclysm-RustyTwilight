@@ -80,6 +80,19 @@ impl View {
             format!("   {}: {text}", self.language.text("메모", "Note"))
         })
     }
+
+    /// Name the conjured items that vanished from the pack after `turn`.
+    pub(super) fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
+        let gone = game.world.faded_items().iter().filter(|it| it.0 > turn);
+        let mut kinds: Vec<_> = gone.map(|it| self.item(game, it.1).1).collect();
+        let name = fit_name(kinds.pop()?, 16);
+        let more = match kinds.len() {
+            0 => String::new(),
+            n => format!(" +{n}"),
+        };
+        let gone = self.language.text("사라짐", "vanished");
+        Some(format!("  {name}{more} {gone}"))
+    }
 }
 
 #[cfg(test)]

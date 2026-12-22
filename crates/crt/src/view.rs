@@ -1329,10 +1329,11 @@ impl View {
         } else {
             (PALE, String::new())
         };
+        let faded = self.faded(game, since).unwrap_or_default();
         // Measure before adding ANSI escapes. A long strike can accumulate many blocked hits.
         let mut time = format!("  {} s", seconds(cost));
-        let width =
-            1 + text.width() + effect.width() + wound.width() + guard.width() + time.width();
+        let effects = effect.width() + faded.width();
+        let width = 1 + text.width() + effects + wound.width() + guard.width() + time.width();
         if width > usize::from(cols) {
             if taken > 0 {
                 wound = format!("  @-{taken}");
@@ -1342,14 +1343,19 @@ impl View {
         let text = fit_name(
             text,
             usize::from(cols)
-                .saturating_sub(1 + effect.width() + wound.width() + guard.width() + time.width()),
+                .saturating_sub(1 + effects + wound.width() + guard.width() + time.width()),
         );
         let effect = if effect.is_empty() {
             effect
         } else {
             self.paint(color, effect)
         };
-        format!("{text}{effect}{}{time}", wounds(&wound))
+        let faded = if faded.is_empty() {
+            faded
+        } else {
+            self.paint(AMBER, faded)
+        };
+        format!("{text}{effect}{faded}{}{time}", wounds(&wound))
     }
 
     fn guide(session: &Session, exits: &[campaign::Exit]) -> Option<Guide> {
