@@ -7,6 +7,7 @@ pub use hazards::FungalInfection;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
+mod storm;
 mod thermal;
 pub(super) mod webs;
 pub use thermal::{BodyTemperature, ThermalClothing, ThermalPart};
@@ -43,6 +44,11 @@ pub(super) struct Environment {
     hazards: Option<hazards::Hazards>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     webs: Option<webs::Webs>,
+    /// Lightning lights the current turn. The clock tells it after a reload.
+    #[serde(skip)]
+    flash: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    storm: Option<storm::StormReport>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
 }
@@ -67,16 +73,22 @@ impl World<'_> {
             "conflicting calendar"
         );
         let data = self.map.catalog();
+        let mut rules = data.environment_hash(calendar, seed)?;
+        if self.storms_enabled() {
+            rules = data.storm_hash(rules)?;
+        }
         self.environment = Some(Environment {
             calendar,
             seed,
             current: Some(data.weather_at(calendar, seed, 0)),
-            rules: data.environment_hash(calendar, seed)?,
+            rules,
             rolls: Random(seed ^ 0x656e_765f_6669_656c),
             exposure: Exposure::default(),
             radiation: None,
             hazards: None,
             webs: None,
+            flash: false,
+            storm: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),
         });
@@ -126,6 +138,7 @@ impl World<'_> {
             MINUTE
         };
         let moves = moves.min((tick - self.elapsed_moves % tick) as u32);
+        let moves = self.until_lightning(moves);
         // An imported clock can start midway through a forecast minute.
         // Sample the new temperature before a tank check in the next
         // minute without advancing fields or body exposure prematurely.
@@ -138,6 +151,7 @@ impl World<'_> {
     }
 
     pub(super) fn advance_environment(&mut self, start: u64) {
+        self.update_lightning();
         if self.environment.is_none() || self.hp == 0 {
             return;
         }
@@ -182,6 +196,7 @@ impl World<'_> {
             } else {
                 (previous / 60 + 1) * 60
             };
+            self.storm_turns(previous, tick.min(end));
             if radiation {
                 self.irradiate();
             }
@@ -329,6 +344,7 @@ impl World<'_> {
         );
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
+        self.check_storm(saved)?;
         saved.exposure.validate_parts(self.elapsed_moves)?;
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
@@ -348,6 +364,7 @@ impl World<'_> {
             ),
             ..saved.clone()
         });
+        self.update_lightning();
         Ok(())
     }
 }

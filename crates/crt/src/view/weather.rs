@@ -1,7 +1,7 @@
 //! Weather, personal exposure and visible hazards share the simulation's
 //! calendar. A forecast is a read-only query, never a step of the world.
 
-use crt_core::{FieldKind, Point, RadiationProtection, Scan, World};
+use crt_core::{FieldKind, Point, RadiationProtection, Scan, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(any(test, feature = "graphics"))]
@@ -319,6 +319,37 @@ impl View {
         }
         let (color, mark) = symbol(kind);
         Some(self.paint(color, mark))
+    }
+
+    /// Tell of the thunder or lightning that came during the last action.
+    pub(super) fn storm_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let report = game.world.storm_report()?;
+        let (_, spent) = game.last?;
+        let start = game.world.elapsed_moves().saturating_sub(spent);
+        let during = |second: Option<u64>| {
+            second.is_some_and(|second| second * u64::from(MOVES_PER_TURN) > start)
+        };
+        let tr = |ko, en| self.language.text(ko, en);
+        let (color, text) = if during(report.lightning) {
+            (
+                AMBER,
+                tr(
+                    "  번개가 번쩍이며 주위를 밝힙니다!",
+                    "  A flash of lightning illuminates your surroundings!",
+                ),
+            )
+        } else if during(report.thunder) {
+            (
+                WATER,
+                tr(
+                    "  멀리서 천둥소리가 들립니다.",
+                    "  You hear a distant rumble of thunder.",
+                ),
+            )
+        } else {
+            return None;
+        };
+        Some(self.paint(color, fit_name(text, cols.into())))
     }
 
     pub(super) fn weather_hint(&self, world: &World, room: usize) -> Option<String> {

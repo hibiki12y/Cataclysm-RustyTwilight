@@ -836,7 +836,11 @@ fn an_older_game_refuses_new_kinds_and_keeps_its_save() {
     }
     assert!(saved(&old).get("field_kinds").is_none());
     assert!(saved(&new).get("field_kinds").is_none());
-    assert_eq!(saved(&old)["environment"], saved(&new)["environment"]);
+    let [mut old, mut new] = [&old, &new].map(|game| saved(game)["environment"].take());
+    // Only the fingerprint differs, because new games also bind the storm rules.
+    let rules = [&mut old, &mut new].map(|state| state["rules"].take());
+    assert_ne!(rules[0], rules[1]);
+    assert_eq!(old, new);
 }
 
 /// New kinds have a random stream of their own. Blood beside classic gas may

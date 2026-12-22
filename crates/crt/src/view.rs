@@ -689,6 +689,9 @@ impl View {
             if game.phase.finished() {
                 return String::new();
             }
+            if let Some(line) = self.storm_line(game, cols) {
+                return line;
+            }
             let nearby = game
                 .world
                 .instances()
