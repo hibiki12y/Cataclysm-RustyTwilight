@@ -1,13 +1,79 @@
 //! Companion movement and combat share the live grid, monster list, doors
 //! and loot. Housekeeping also runs for residents of unloaded settlements.
-use super::{distance, Duty, Goal, QuestStatus, World};
+use super::features::{Actor, Feature};
+use super::{distance, Community, Duty, Goal, Npc, Quest, QuestStatus, World, FEATURES};
 use crate::{
     BodyPart, Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind,
     MOVES_PER_TURN,
 };
+use anyhow::ensure;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const FORAGE_RADIUS: u16 = 8;
+
+pub(super) const NEEDS: Feature = Feature {
+    name: "needs",
+    check: Some(|case| case.npc.needs.validate(case.npc.hp)),
+    pass: |w, id, start| w.live_on_stores(id, start),
+    ..Feature::NONE
+};
+
+/// The progress of a job is checked against the mission history.
+pub(super) const JOBS: Feature = Feature {
+    name: "jobs",
+    pass: |w, id, _| w.expire_jobs(id),
+    ..Feature::NONE
+};
+
+pub(super) const BRAWL: Feature = Feature {
+    name: "brawl",
+    act: |w, actor| w.strike_neighbor(actor),
+    ..Feature::NONE
+};
+
+pub(super) const FORAGE: Feature = Feature {
+    name: "forage",
+    check: Some(|case| {
+        ensure!(
+            !matches!(case.npc.duty, Duty::Settled | Duty::Forage)
+                || case.saved.camps.contains_key(&case.npc.zone),
+            "missing NPC camp"
+        );
+        Ok(())
+    }),
+    busy: |_, npc| npc.duty == Duty::Forage,
+    act: |w, &Actor { id, at, .. }| {
+        let foraging = w.resident(id).duty == Duty::Forage;
+        if foraging {
+            w.forage(id, at);
+        }
+        foraging
+    },
+    ..Feature::NONE
+};
+
+pub(super) const WALK: Feature = Feature {
+    name: "walk",
+    check: Some(|case| {
+        let npc = case.npc;
+        ensure!(
+            npc.duty != Duty::Follow || !npc.alive() || npc.zone == case.world.active_zone(),
+            "stranded follower"
+        );
+        Ok(())
+    }),
+    busy: |w, npc| (npc.hostile && w.hostile_sees_player(npc.position)) || w.companion_strays(npc),
+    act: |w, &Actor { id, at, .. }| {
+        let npc = w.resident(id);
+        let walks = w.companion_strays(npc)
+            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(at));
+        if walks {
+            w.walk_npc(id, at, w.player);
+        }
+        walks
+    },
+    ..Feature::NONE
+};
 
 impl World<'_> {
     fn hostile_sees_player(&self, at: Point) -> bool {
@@ -20,15 +86,18 @@ impl World<'_> {
         u32::from(d) <= range && self.sees(at, self.player)
     }
 
+    fn companion_strays(&self, n: &Npc) -> bool {
+        n.duty == Duty::Follow && distance(n.position, self.player) > 1
+    }
+
+    /// Awake on the player's floor and free to move.
+    fn takes_turns(&self, n: &Npc) -> bool {
+        n.alive() && n.zone == self.active_zone() && !self.is_vehicle_passenger(n.id)
+    }
+
     pub(in crate::world) fn has_active_npcs(&self) -> bool {
-        self.npcs().any(|n| {
-            n.zone == self.active_zone()
-                && n.alive()
-                && !self.is_vehicle_passenger(n.id)
-                && ((n.hostile && self.hostile_sees_player(n.position))
-                    || n.duty == Duty::Forage
-                    || (n.duty == Duty::Follow && distance(n.position, self.player) > 1))
-        })
+        self.npcs()
+            .any(|n| self.takes_turns(n) && FEATURES.iter().any(|f| (f.busy)(self, n)))
     }
 
     pub(in crate::world) fn yield_square(&mut self, target: Point) {
@@ -154,80 +223,74 @@ impl World<'_> {
 
     pub(in crate::world) fn advance_settlements(&mut self, start: u64) {
         self.record_visits();
-        let Some(c) = self.community.as_mut() else {
-            return;
-        };
+        for id in 1..=self.npcs().count() as u32 {
+            for feature in FEATURES {
+                (feature.pass)(self, id, start);
+            }
+        }
+    }
+
+    fn live_on_stores(&mut self, id: u32, start: u64) {
         let period = u64::from(super::super::needs::TICK);
         let ticks = self.elapsed_moves / period - start / period;
         let rates = self.map.catalog().needs_rates();
-        let mut deceased = Vec::new();
-        let mut failures = Vec::new();
-        for n in &mut c.state.npcs {
-            for _ in 0..ticks {
-                if !n.alive() {
-                    break;
-                }
-                if let Some(camp) = c
-                    .state
-                    .camps
-                    .get_mut(&n.zone)
-                    .filter(|_| matches!(n.duty, Duty::Settled | Duty::Forage))
-                {
-                    n.needs
-                        .settle_tick(rates, &mut camp.food_kcal, &mut camp.water);
-                } else {
-                    n.needs.settle_tick(rates, &mut n.food_kcal, &mut n.water);
-                }
-                if n.needs.death.is_some() {
-                    n.hp = 0;
-                    deceased.push(n.id);
-                }
+        let state = &mut self.community.as_mut().expect("enabled").state;
+        let n = &mut state.npcs[id as usize - 1];
+        let (food, water) = match n.duty {
+            Duty::Settled | Duty::Forage => state.camps.get_mut(&n.zone),
+            Duty::Guard | Duty::Follow => None,
+        }
+        .map_or((&mut n.food_kcal, &mut n.water), |camp| {
+            (&mut camp.food_kcal, &mut camp.water)
+        });
+        for _ in 0..ticks {
+            if n.hp == 0 {
+                return;
             }
-            // Check the whole book before applying failures. A lethal
-            // timeout also fails other active jobs, even earlier slots.
-            if c.state.events.is_some()
-                && n.alive()
-                && n.quests().any(|q| {
-                    q.status == QuestStatus::Active
-                        && q.deadline.is_some_and(|end| self.elapsed_moves > end)
-                        && c.data.missions()[&q.id].events.lethal_failure
-                })
-            {
-                n.hp = 0;
-                deceased.push(n.id);
-            }
-            let dead = !n.alive();
-            let id = n.id;
-            for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {
-                if dead
-                    || q.deadline
-                        .is_some_and(|deadline| self.elapsed_moves > deadline)
-                {
-                    q.status = QuestStatus::Failed;
-                    failures.push(id);
-                }
+            n.needs.settle_tick(rates, food, water);
+            if n.needs.death.is_some() {
+                return self.hurt_npc(id, u16::MAX);
             }
         }
-        for id in failures {
+    }
+
+    fn expire_jobs(&mut self, id: u32) {
+        let now = self.elapsed_moves;
+        let Community { state, data, .. } = self.community.as_ref().expect("enabled");
+        let n = &state.npcs[id as usize - 1];
+        let overdue =
+            |q: &Quest| q.status == QuestStatus::Active && q.deadline.is_some_and(|end| now > end);
+        // Check the whole book before applying failures. A lethal
+        // timeout also fails other active jobs, even earlier slots.
+        if state.events.is_some()
+            && n.alive()
+            && n.quests()
+                .any(|q| overdue(q) && data.missions()[&q.id].events.lethal_failure)
+        {
+            self.hurt_npc(id, u16::MAX);
+        }
+        let n = self.npc_mut(id);
+        let dead = !n.alive();
+        let mut failures = 0;
+        for q in n.quests_mut() {
+            if overdue(q) || (dead && q.status == QuestStatus::Active) {
+                q.status = QuestStatus::Failed;
+                failures += 1;
+            }
+        }
+        for _ in 0..failures {
             self.earn_trust(id, -3);
-        }
-        for id in deceased {
-            self.release_resident_gear(id);
         }
     }
 
     pub(in crate::world) fn advance_npc_turn(&mut self) {
-        let Some(c) = self.community.as_ref() else {
-            return;
-        };
-        for id in 1..=c.state.npcs.len() as u32 {
-            let npc = self.npc(id).expect("actor");
-            if !npc.alive() || npc.zone != self.active_zone() || self.is_vehicle_passenger(id) {
+        for id in 1..=self.npcs().count() as u32 {
+            let npc = self.resident(id);
+            if !self.takes_turns(npc) {
                 continue;
             }
-            let (at, hostile, duty, strength) = (npc.position, npc.hostile, npc.duty, npc.strength);
+            let (at, strength) = (npc.position, npc.strength);
             let (speed, might) = self.companion_bonuses(id);
-            let strength = strength.saturating_add(might);
             // BN effects.json makes the mission infection permanent with
             // a speed penalty of 80 until the cure removes the effect.
             let infection = self
@@ -245,39 +308,48 @@ impl World<'_> {
             if moves < MOVES_PER_TURN {
                 continue;
             }
-            if let Some(index) = self.zombies.iter().position(|z| {
-                distance(z.position, at) == 1 && z.attitude(at) == MonsterAttitude::Attack
-            }) {
-                self.npc_mut(id).moves -= MOVES_PER_TURN;
-                let damage = strength.saturating_add(2);
-                #[cfg(feature = "lua")]
-                let maximum = self.zombies[index].max_hp();
-                if self.hurt_monster(index, damage) == Outcome::Killed {
-                    let n = self.npc_mut(id);
-                    n.kills = n.kills.saturating_add(1);
-                    #[cfg(feature = "lua")]
-                    self.lua_rpg_kill(maximum, Some(id));
-                }
-                continue;
-            }
-            if hostile && distance(at, self.player) == 1 {
-                self.npc_mut(id).moves -= MOVES_PER_TURN;
-                let damage =
-                    strength.saturating_sub(self.mutation_physical_armor(crate::DamageType::Bash));
-                self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
-                if self.hp == 0 {
-                    return;
-                }
-            } else if duty == Duty::Forage {
-                self.forage(id, at);
-            } else if (duty == Duty::Follow || (hostile && self.hostile_sees_player(at)))
-                && distance(at, self.player) > 1
-            {
-                self.walk_npc(id, at, self.player);
-            } else {
+            let actor = Actor {
+                id,
+                at,
+                strength: strength.saturating_add(might),
+            };
+            if !FEATURES.iter().any(|f| (f.act)(self, &actor)) {
                 self.npc_mut(id).moves = 0;
             }
+            if self.hp == 0 {
+                return;
+            }
         }
+    }
+
+    fn resident(&self, id: u32) -> &Npc {
+        self.npc(id).expect("registered NPC")
+    }
+
+    /// A monster within reach comes first, then a hostile strikes the player.
+    fn strike_neighbor(&mut self, &Actor { id, at, strength }: &Actor) -> bool {
+        if let Some(index) = self.zombies.iter().position(|z| {
+            distance(z.position, at) == 1 && z.attitude(at) == MonsterAttitude::Attack
+        }) {
+            self.npc_mut(id).moves -= MOVES_PER_TURN;
+            let damage = strength.saturating_add(2);
+            #[cfg(feature = "lua")]
+            let maximum = self.zombies[index].max_hp();
+            if self.hurt_monster(index, damage) == Outcome::Killed {
+                let n = self.npc_mut(id);
+                n.kills = n.kills.saturating_add(1);
+                #[cfg(feature = "lua")]
+                self.lua_rpg_kill(maximum, Some(id));
+            }
+            return true;
+        }
+        if !self.resident(id).hostile || distance(at, self.player) != 1 {
+            return false;
+        }
+        self.npc_mut(id).moves -= MOVES_PER_TURN;
+        let damage = strength.saturating_sub(self.mutation_physical_armor(crate::DamageType::Bash));
+        self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
+        true
     }
 
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
