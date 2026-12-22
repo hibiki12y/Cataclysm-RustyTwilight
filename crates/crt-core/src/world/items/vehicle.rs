@@ -34,7 +34,7 @@ impl World<'_> {
     }
     pub(in crate::world) fn store_cargo(&mut self, id: u64) -> Result<()> {
         ensure!(
-            self.conjuration(id).is_none(),
+            self.conjured_seconds(id).is_none(),
             "temporary item cannot enter vehicle cargo"
         );
         let item = self.instance(id).context("unknown cargo")?;
@@ -64,7 +64,7 @@ impl World<'_> {
             batch.position.is_none()
                 && count > 0
                 && count < available
-                && self.conjuration(id).is_none(),
+                && self.conjured_seconds(id).is_none(),
             "invalid cargo quantity"
         );
         ensure!(
@@ -110,6 +110,7 @@ impl World<'_> {
             self.items.portions.insert(new_id, count);
         }
         self.items.last_id = new_id;
+        self.items.native.divide(id, new_id);
         self.items.cargo.insert(new_id, batch);
         Ok(new_id)
     }

@@ -330,7 +330,7 @@ impl World<'_> {
                 if it.position.is_some()
                     || it.equipped
                     || it.count != 1
-                    || self.conjuration(it.id).is_some()
+                    || self.conjured_seconds(it.id).is_some()
                 {
                     return None;
                 }

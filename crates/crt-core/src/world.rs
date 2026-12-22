@@ -1,6 +1,7 @@
 //! Player actions and deterministic, speed-based monster turns.
 
 mod action_points;
+mod actor_state;
 mod allies;
 mod bionics;
 mod bn_save;
@@ -78,8 +79,8 @@ pub use items::{
 };
 pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
 pub use magic::{
-    PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReport,
-    SpellStatus,
+    PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReach,
+    SpellReport, SpellStatus,
 };
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
@@ -320,6 +321,7 @@ pub struct Monster<'a> {
     native: Option<std::sync::Arc<bn_save::monsters::NativeMonster>>,
     /// Regenerated from the physical item used on the source map.
     deployed: Option<Box<lifecycle::RobotOrigin>>,
+    /// Set on every creature born in play, from a death or another cause.
     /// Rebuilt from the source population, independent of the current zone and slot.
     offspring: Option<lifecycle::Offspring>,
     spell_effects: Vec<SpellStatus>,
@@ -1098,6 +1100,7 @@ impl<'a> World<'a> {
         }
         self.advance_training(start, result);
         self.expire_spells(turns);
+        self.end_imported_conjurations();
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() && self.magic_enabled() {
             self.clamp_mana();

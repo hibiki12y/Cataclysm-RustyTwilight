@@ -137,6 +137,9 @@ pub struct Map<'a> {
     pub(crate) section_seed: Option<u64>,
     pub(crate) supply_drop: bool,
     pub(crate) territory: Option<(String, Point, Point)>,
+    /// Ground that finished missions gave to a faction. The saved missions
+    /// are its only record, see `world/community/land.rs`.
+    pub(crate) claims: Vec<(String, Point, Point)>,
     pub(crate) shift: Option<std::sync::Arc<LabShift<'a>>>,
     pub(crate) assignment: Option<std::sync::Arc<crate::community::FieldSite>>,
     // Regenerated with each building floor. Quest evidence is checked against
@@ -173,6 +176,7 @@ impl<'a> Map<'a> {
             section_seed: None,
             supply_drop: false,
             territory: None,
+            claims: Vec::new(),
             shift: None,
             assignment: None,
             floor_sections: Vec::new().into(),
@@ -205,12 +209,18 @@ impl<'a> Map<'a> {
         ])
     }
 
-    /// Static ownership bounds from the selected BN mission update.
+    /// The faction that holds a square. A finished mission replaces the
+    /// owner from the update that prepared the destination.
     pub fn faction_owner(&self, at: Point) -> Option<&str> {
-        let (id, a, b) = self.territory.as_ref()?;
-        ((a.x.min(b.x)..=a.x.max(b.x)).contains(&at.x)
-            && (a.y.min(b.y)..=a.y.max(b.y)).contains(&at.y))
-        .then_some(id.as_str())
+        self.claims
+            .iter()
+            .rev()
+            .chain(&self.territory)
+            .find(|(_, a, b)| {
+                (a.x.min(b.x)..=a.x.max(b.x)).contains(&at.x)
+                    && (a.y.min(b.y)..=a.y.max(b.y)).contains(&at.y)
+            })
+            .map(|(id, _, _)| id.as_str())
     }
 
     pub fn elevation(&self) -> i8 {

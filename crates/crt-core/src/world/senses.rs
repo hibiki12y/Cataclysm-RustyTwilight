@@ -421,6 +421,7 @@ impl World<'_> {
     fn daylight(&self) -> u8 {
         self.senses.as_ref().map_or(100, |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
+            let sky = self.lightning_glow().map_or(sky, |glow| sky.max(glow));
             (sky + self.weather().map_or(0., |w| f32::from(w.light_modifier))).max(1.) as u8
         })
     }

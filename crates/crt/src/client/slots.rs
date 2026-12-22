@@ -209,7 +209,7 @@ mod tests {
             mods: Some(vec!["speedydex".into()]),
             ..Default::default()
         };
-        let plan = options.plan(&data_dir, None).unwrap().unwrap();
+        let plan = options.choose(&data_dir, None).unwrap().plan.unwrap();
         let (data, maps) = plan.load_with_maps().unwrap();
         let start = |lua| {
             let mut mission = Start {

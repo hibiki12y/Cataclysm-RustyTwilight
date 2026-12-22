@@ -180,6 +180,10 @@ fn parked_bile_is_valid_without_opening_other_field_gates() {
     let other = || clearing(|_| false, 12, true);
     w.enter_zone("annex", Some(other())).unwrap();
     let saved = w.snapshot().unwrap();
+    // The death rules bind bile here. An older game saves no other checksum.
+    assert!(!serde_json::to_string(&saved)
+        .unwrap()
+        .contains("field_kinds"));
     let fresh = || single("mon_boomer", 12, true);
     let mut reloaded = fresh();
     reloaded.restore_snapshot(&saved, |_| Ok(other())).unwrap();

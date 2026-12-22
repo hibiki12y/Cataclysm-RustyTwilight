@@ -14,9 +14,8 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-// Reserve the eight possible spore slots and stay below mission rewards.
 // An item can be deployed repeatedly, but each activation has a new slot.
-const FIRST: usize = super::spores::FIRST + 8;
+const FIRST: usize = super::SlotRange::Robots.start();
 
 /// What the survivor knows before activating an inactive robot. A random
 /// placement needs no direction. A guaranteed result takes precedence
@@ -238,7 +237,7 @@ impl<'a> World<'a> {
         let item = data.definition_for_item(it.kind)?;
         let (rule, def) = robot(data, item)?;
         if it.count != 1
-            || self.conjuration(id).is_some()
+            || self.conjured_seconds(id).is_some()
             || self.contents(id).is_some()
             || it.equipped && self.weapon_instance() != Some(id)
             || it

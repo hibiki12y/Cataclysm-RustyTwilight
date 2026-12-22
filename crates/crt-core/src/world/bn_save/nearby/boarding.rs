@@ -285,7 +285,7 @@ impl Nearby {
         blocked.extend(self.actors.monsters.iter().map(|m| m.0));
         blocked.extend(map.initial_traps().iter().map(|trap| trap.position));
         if let Some(conditions) = &self.conditions {
-            blocked.extend(conditions.fields.iter().map(|f| f.position));
+            blocked.extend(conditions.harmful(inventory.data));
         }
         Direction::ALL
             .into_iter()

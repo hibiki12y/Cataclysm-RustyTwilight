@@ -11,14 +11,14 @@ fn rules(w: &mut World<'_>) {
 }
 
 fn fitted(part: &str, damage: u32) -> World<'static> {
-    let raw = native(
-        "m4a1",
-        json!([
-            {"typeid":"stanag30","contents":[{"typeid":"223","charges":12}]},
-            {"typeid":part,"damaged":damage}
-        ]),
-    );
-    let save = BnSave::parse(&raw, data()).unwrap();
+    fitted_with(json!([
+        {"typeid":"stanag30","contents":[{"typeid":"223","charges":12}]},
+        {"typeid":part,"damaged":damage}
+    ]))
+}
+
+fn fitted_with(contents: Value) -> World<'static> {
+    let save = BnSave::parse(&native("m4a1", contents), data()).unwrap();
     let mut w = fresh();
     rules(&mut w);
     w.prepare_gun_wear().unwrap();
@@ -143,6 +143,26 @@ fn gun_wear_breaks_the_bottle_only_on_a_fired_round() {
         assert_eq!(state.rounds, 11);
         assert_eq!(state.magazine_id, before.magazine_id);
     }
+}
+
+/// The record of a part belongs to its id and must not outlive the part.
+/// Fire once through a labeled bottle, which always breaks. Its record
+/// disappears, and the label of the magazine in the same gun stays.
+#[test]
+fn gun_wear_forgets_the_label_of_a_broken_part() {
+    let mut w = fitted_with(json!([
+        {"typeid":"stanag30","contents":[{"typeid":"223","charges":12}],
+            "item_vars":{"item_label":"Tape"}},
+        {"typeid":"bottle_suppressor","item_vars":{"item_label":"Quiet"}}
+    ]));
+    let gun = w.weapon_instance().unwrap();
+    let id = w.gun_mods(gun).next().unwrap().0;
+    let magazine = w.ranged_weapon(gun).unwrap().magazine_id.unwrap();
+    assert_eq!(w.item_state(id).unwrap().vars["item_label"], "Quiet");
+    assert_eq!(w.apply(Shoot(Point { x: 4, y: 0 })), Outcome::Fired);
+    assert!(w.gun_event().unwrap().attachment.unwrap().destroyed);
+    assert!(w.item_state(id).is_none());
+    assert_eq!(w.item_state(magazine).unwrap().vars["item_label"], "Tape");
 }
 
 /// A fixed first salt-water roll targets only a loose iron pistol. Repeat

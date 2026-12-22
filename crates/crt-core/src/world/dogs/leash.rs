@@ -152,7 +152,7 @@ impl World<'_> {
                         it.position.is_none()
                             && !it.equipped
                             && it.count == 1
-                            && self.conjuration(it.id).is_none()
+                            && self.conjured_seconds(it.id).is_none()
                             && self.item_definition(it.kind).is_some_and(rope)
                     })
                     .map(|it| Attach(it.id)),

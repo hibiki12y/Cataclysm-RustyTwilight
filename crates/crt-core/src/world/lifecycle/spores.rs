@@ -6,8 +6,7 @@ use crate::{fingerprint::Fingerprint, Direction, SpawnKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// Above the visitor range and below all mission pets and temporary summons.
-pub(super) const FIRST: usize = 1 << 27;
+pub(super) const FIRST: usize = super::SlotRange::Spores.start();
 const ID: &str = "mon_spore";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

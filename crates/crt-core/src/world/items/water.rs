@@ -165,7 +165,7 @@ impl World<'_> {
                 || it.equipped
                 || it.position.is_some_and(|p| !self.can_access_items(p))
                 || !def.use_actions.contains("WATER_PURIFIER")
-                || self.conjuration(it.id).is_some()
+                || self.conjured_seconds(it.id).is_some()
             {
                 return None;
             }

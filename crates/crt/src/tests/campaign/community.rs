@@ -5,6 +5,7 @@ mod book_practice;
 mod camp_upgrades;
 mod farm;
 mod giver_routes;
+mod land;
 mod lumbermill;
 mod mission_claims;
 mod mission_dialogue;
@@ -1107,7 +1108,8 @@ fn anomaly_destination_is_on_the_intercom_panel() {
 fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
     use crt_core::community::WinchResult;
     fn reach(run: &mut Session<'_>, target: Point) {
-        for _ in 0..180 {
+        // The whole ranch is 216 squares wide.
+        for _ in 0..240 {
             let w = &run.mission.world;
             if w.player() == target {
                 return;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{controls::step_key, mission::CampaignRules};
 
-fn opening(rules: CampaignRules, eddie: bool) -> Session<'static> {
+pub(super) fn opening(rules: CampaignRules, eddie: bool) -> Session<'static> {
     let (data, maps) = checkout();
     let mut game = Session::new(
         Start {
@@ -47,7 +47,7 @@ fn opening(rules: CampaignRules, eddie: bool) -> Session<'static> {
     resume(&game)
 }
 
-fn east(game: &mut Session<'_>) {
+pub(super) fn east(game: &mut Session<'_>) {
     let gate = game.mission.region_exit(Direction::East).unwrap();
     for _ in 0..96 {
         let w = &game.mission.world;

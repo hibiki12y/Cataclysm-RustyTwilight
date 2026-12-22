@@ -1,6 +1,6 @@
 //! Decay is independent of the resurrection timer. A blocked zombie can
 //! still rise even when its meat has spoiled. Pulping cancels that exception.
-use super::{Corpse, World, MOVES_PER_TURN};
+use super::{Corpse, Fate, World, MOVES_PER_TURN};
 use crate::{fingerprint::Fingerprint, random::Random, SpawnKind};
 use anyhow::{ensure, Context, Result};
 
@@ -119,6 +119,15 @@ impl World<'_> {
         }
     }
 
+    /// Replace a body that has rotted away by what is left of it.
+    pub(super) fn clear_rotted(&mut self, seed: u64, zone: &str, fate: &mut Fate) {
+        if fate.remains.as_ref().is_some_and(Corpse::rotted_away) {
+            if let Some(body) = fate.remains.take() {
+                self.scatter_remains(seed, zone, &body);
+            }
+        }
+    }
+
     /// Age all visited maps before moving weather and the grid to the next
     /// interval. Reentry does not charge a second absence interval.
     pub(in crate::world) fn advance_corpse_decay(&mut self, start: u64) {
@@ -140,14 +149,9 @@ impl World<'_> {
                 } else {
                     3600
                 };
-                body.age(
-                    self.elapsed_moves.saturating_sub(start.max(body.died_at)),
-                    rate,
-                );
-                if body.rotted_away() {
-                    self.scatter_remains(state.seed, zone, body);
-                    fate.remains = None;
-                }
+                let from = start.max(body.died_at).max(fate.rots_from);
+                body.age(self.elapsed_moves.saturating_sub(from), rate);
+                self.clear_rotted(state.seed, zone, fate);
             }
         }
         self.lifecycle = Some(state);

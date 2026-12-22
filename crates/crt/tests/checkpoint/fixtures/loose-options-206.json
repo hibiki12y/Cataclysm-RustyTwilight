@@ -1,0 +1,126 @@
+{
+  "game": {
+    "format": "crt-save-v2",
+    "version": "0.206.0",
+    "seed": null,
+    "survival": false,
+    "survivor": null,
+    "shelter_item": null,
+    "pickup": "automatic",
+    "actions": "d",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "move",
+    "guide": false,
+    "rules": 8898597301402790061,
+    "state": {
+      "world": {
+        "active": "valley",
+        "mods": 5211811482736283443,
+        "zones": [
+          {
+            "id": "valley",
+            "map": {
+              "width": 24,
+              "height": 14,
+              "initial": 13034873791160344804,
+              "changes": []
+            },
+            "player": {
+              "x": 3,
+              "y": 11
+            },
+            "charger": null,
+            "paused_at": 100,
+            "unplaced": 0,
+            "monsters": [],
+            "ground": [
+              {
+                "object": {
+                  "id": 1,
+                  "kind": "medium_battery_cell",
+                  "count": 1,
+                  "position": {
+                    "x": 4,
+                    "y": 2
+                  },
+                  "damage": 0
+                }
+              }
+            ]
+          }
+        ],
+        "elapsed_moves": 100,
+        "inventory": {
+          "last_id": 1,
+          "carried": [],
+          "weapon": null,
+          "worn": [],
+          "shield_side": null
+        },
+        "item_rules": 2835248386547032582,
+        "survivor": null,
+        "hp": 100,
+        "injuries": null,
+        "running": false,
+        "square_distance": false,
+        "manual_pickup": false,
+        "dangerous_pickups": false,
+        "weapon_wear": "normal",
+        "kills": 0,
+        "streams": {
+          "combat": 0,
+          "drops": 0,
+          "hits": 7523672605755273844,
+          "wear": 8603389807016701543,
+          "shields": 8316012596270756462,
+          "injuries": 7597126674084885102
+        },
+        "combat": null,
+        "ranged": null,
+        "feedback": {
+          "damage_taken": 0,
+          "blocked_damage": 0,
+          "damage_dealt": 0,
+          "last_hit": null,
+          "target": null,
+          "pickups": [],
+          "wear": null,
+          "healed": 0,
+          "treated": null,
+          "stopped_running": false
+        }
+      },
+      "phase": "find_battery",
+      "battery": {
+        "x": 4,
+        "y": 2
+      },
+      "last": [
+        "moved",
+        100
+      ],
+      "committed": 1
+    },
+    "compatibility": {
+      "imported": null,
+      "mods": {
+        "ids": [
+          "core",
+          "loose"
+        ],
+        "hash": 5211811482736283443,
+        "lua_ids": [],
+        "lua_hash": null
+      }
+    }
+  },
+  "checksum": 5609573599243893434
+}

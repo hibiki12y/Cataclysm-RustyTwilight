@@ -166,6 +166,7 @@ impl World<'_> {
                 .total -= 1;
             self.items.provenance.remove(&part.id);
             self.items.alterations.remove(&part.id);
+            self.items.native.remove(part.id);
             if let Some(w) = self.items.workshop.as_mut() {
                 w.forget(part.id);
             }

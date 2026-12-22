@@ -196,7 +196,7 @@ impl<'a> World<'a> {
             .map_or(0, |d| d.capacity())
             .saturating_sub(self.animal_gear_weight(pet));
         self.instances().filter(|it| self.compatible_armor(pet,*it)
-            && self.conjuration(it.id).is_none()
+            && self.conjured_seconds(it.id).is_none()
             && it.position.map_or_else(|| !it.equipped || self.can_drop_at(self.player)&&self.drop_cost(it.id,1).is_ok(),
                                         |p|self.can_access_items(p))
             // monexamine::add_armor rejects equality as well as excess.

@@ -3,7 +3,11 @@
 mod packs;
 use super::super::{Community, NativeReport, NativeTarget, State};
 use super::{EventState, Fingerprint, Goal, Phase, Quest, QuestStatus, Step, World};
-use crate::{random::Random, world::bn_save::choose_spawn, Catalog, Monster, Point, SpawnKind};
+use crate::{
+    random::Random,
+    world::{bn_save::choose_spawn, lifecycle::SlotRange},
+    Catalog, Monster, Point, SpawnKind,
+};
 use anyhow::{ensure, Context, Result};
 pub(in crate::world::community) use packs::{is_pack, CatTrip, OriginalCats, CATS};
 pub use packs::{CatOutcome, CatReport};
@@ -14,11 +18,8 @@ use std::{
 };
 
 const JOB: &str = "MISSION_KILL_HORDE_MASTER";
-// A native area has at most 120×120 ordinary spawns. Keep these slots
-// below lifecycle's visitor range, including for a second imported offer.
-const FIRST: usize = 1 << 21;
 const STRIDE: usize = 1024;
-const MAX_WAVES: usize = FIRST / STRIDE;
+const MAX_WAVES: usize = SlotRange::Hordes.size() / STRIDE;
 
 #[derive(Debug, Serialize)]
 pub(in crate::world::community) struct Site {
@@ -33,11 +34,13 @@ pub(in crate::world::community) struct Site {
     // Computed from a fixed table, not from snapshot data. Preserve
     // the v173 fingerprint of a horde with a single leader.
     #[serde(skip)]
-    slots: SlotRange,
+    slots: Blocks,
 }
 
+/// The spawn numbers of one job, a block of `stride` for each offer.
 #[derive(Debug)]
-struct SlotRange {
+struct Blocks {
+    range: SlotRange,
     first: usize,
     stride: usize,
 }
@@ -153,7 +156,7 @@ impl Site {
         let distance = x
             .abs_diff(px.div_euclid(24))
             .max(y.abs_diff(py.div_euclid(24)));
-        let Some(slots) = SlotRange::for_job(job, task) else {
+        let Some(slots) = Blocks::for_job(job, task) else {
             return Ok(None);
         };
         if !(u32::from(lo)..=u32::from(hi)).contains(&distance) {
@@ -259,6 +262,10 @@ impl Site {
                     .monster_definition(&birth.kind)
                     .context("missing horde monster")?;
                 let slot = self.slots.first + index * self.slots.stride + i;
+                ensure!(
+                    SlotRange::of(slot) == self.slots.range,
+                    "mission monster {slot} has the number of another origin"
+                );
                 let seed = self.seed ^ 0x686f_7264_655f_6c74 ^ slot as u64;
                 let mut actor = Monster::spawned(slot, birth.at, def, data, seed)?;
                 actor.rescue_dog =
@@ -542,7 +549,7 @@ impl<'a> World<'a> {
             .as_ref()
             .and_then(|c| c.horde_site.as_ref())
             .context("missing horde site")?;
-        let slot = FIRST + index * STRIDE + site.leader;
+        let slot = site.slots.first + index * site.slots.stride + site.leader;
         let mut living = false;
         let mut revived = false;
         for zone in self.visited_zones() {

@@ -1,6 +1,6 @@
 //! Effects travel with their actor, including on suspended maps. Store the
 //! source rather than a mutable copy of its modifiers, and validate on load.
-use super::{Spell, SpellEffect, World};
+use super::{rites::corrosion_seconds, Spell, SpellEffect, World};
 use crate::{Catalog, DamageType, DamageUnit, Monster, SpellRules, Survivor};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,7 @@ pub struct SpellStatus {
 
 impl SpellStatus {
     fn rules<'a>(&self, data: &'a Catalog) -> &'a SpellRules {
-        data.spell(&self.spell)
-            .and_then(|s| s.rules.as_ref())
-            .expect("validated effect")
+        data.effect_rules(&self.spell).expect("validated effect")
     }
 }
 
@@ -85,24 +83,25 @@ impl World<'_> {
         self.magic.as_ref().context("missing spellcaster")?;
         let mut ids = BTreeSet::new();
         for e in effects {
-            let spell = self
-                .map
-                .catalog()
-                .spell(&e.spell)
-                .context("unknown effect source")?;
+            let spell = self.spell(&e.spell).context("unknown effect source")?;
             let r = spell.rules.as_ref().context("missing spell rules")?;
+            let mut longest = r.longest(e.level, spell.flags.contains("RANDOM_DURATION"));
+            if r.status.as_deref() == Some("corroding") {
+                longest = corrosion_seconds(longest);
+            }
+            let exact = self.exact_spells();
             ensure!(
                 self.spell_progression()
                     && ids.insert(&e.spell)
                     && self.knows_effect_source(&e.spell, e.level)
                     && (1..=r.intensity_cap).contains(&e.intensity)
-                    && (1..=r.longest(e.level, spell.flags.contains("RANDOM_DURATION")))
-                        .contains(&e.seconds)
-                    && (r.status.is_some() || r.damage_per_turn(e.level) > 0)
+                    && (1..=longest).contains(&e.seconds)
+                    && (r.status.is_some() || !exact && r.damage_per_turn(e.level) > 0)
                     && if own {
                         spell.effect == Some(SpellEffect::Enchant)
                     } else {
                         matches!(spell.effect, Some(SpellEffect::Attack(_)))
+                            || exact && spell.effect == Some(SpellEffect::Enchant) && r.speed > 0
                     },
                 "invalid timed spell effect"
             );
@@ -172,18 +171,30 @@ impl World<'_> {
             + self.spell_bonus(|r| r.intelligence))
         .clamp(1, 20) as u8
     }
+    /// How long this cast lasts. Only a random duration spends a roll.
+    pub(super) fn spell_seconds(&mut self, spell: &Spell, level: u8) -> u32 {
+        let r = spell.rules.as_ref().expect("timed spell");
+        let lo = r.duration(level);
+        let hi = r.longest(level, spell.flags.contains("RANDOM_DURATION"));
+        if lo == hi {
+            lo
+        } else {
+            let rolls = &mut self.magic.as_mut().expect("enabled").rolls;
+            lo + rolls.below(u64::from(hi - lo) + 1) as u32
+        }
+    }
     pub(super) fn timed_spell(&mut self, spell: &Spell, level: u8, monster: Option<usize>) {
         let Some(r) = spell.rules.as_ref() else {
             return;
         };
-        let state = self.magic.as_mut().expect("enabled");
-        let lo = r.duration(level);
-        let hi = r.longest(level, spell.flags.contains("RANDOM_DURATION"));
-        let duration = if lo == hi {
-            lo
-        } else {
-            lo + state.rolls.below(u64::from(hi - lo) + 1) as u32
-        };
+        // BN reads the damage per turn of a spell but no rule uses it.
+        if self.exact_spells() && r.status.is_none() {
+            return;
+        }
+        let mut duration = self.spell_seconds(spell, level);
+        if r.status.as_deref() == Some("corroding") {
+            duration = corrosion_seconds(duration);
+        }
         if let Some(index) = monster {
             apply(
                 &mut self.zombies[index].spell_effects,
@@ -192,6 +203,7 @@ impl World<'_> {
                 duration,
             );
         } else {
+            let state = self.magic.as_mut().expect("enabled");
             apply(
                 &mut state.progression.as_mut().expect("progression").effects,
                 spell,
@@ -284,14 +296,26 @@ impl World<'_> {
     }
     pub(in crate::world) fn tick_monster_spells(&mut self) {
         let data = self.map.catalog();
+        let exact = self.exact_spells();
         let affected = self.affected_monsters(|m| !m.spell_effects.is_empty());
         for slot in affected.into_iter().rev() {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
-            let m = &self.zombies[index];
             let mut damage = 0_u16;
-            for e in &m.spell_effects {
+            if exact {
+                let acid: Vec<_> = self.zombies[index]
+                    .spell_effects
+                    .iter()
+                    .filter(|e| e.rules(data).status.as_deref() == Some("corroding"))
+                    .map(|e| e.seconds)
+                    .collect();
+                for seconds in acid {
+                    damage += self.corrosion_damage(seconds);
+                }
+            }
+            let m = &self.zombies[index];
+            for e in m.spell_effects.iter().filter(|_| !exact) {
                 let spell = data.spell(&e.spell).expect("validated spell");
                 let Some(SpellEffect::Attack(kind)) = spell.effect else {
                     continue;
