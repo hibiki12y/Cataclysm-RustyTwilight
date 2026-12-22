@@ -295,6 +295,35 @@ pub(crate) fn field_look(kind: FieldKind) -> Look {
     }
 }
 
+/// The fields of one square after `head`, on at most `limit` rows and at least
+/// one. A row ends between two names. If some do not fit, the last row says
+/// how many.
+pub(super) fn field_rows(head: &str, fields: &[String], width: usize, limit: usize) -> Vec<String> {
+    let mut rows = vec![head.to_owned()];
+    let mut gap = "";
+    for (i, field) in fields.iter().enumerate() {
+        let last = rows.len() >= limit;
+        let left = fields.len() - i;
+        // Only the last row keeps room for the number of missing names.
+        let more = if last && left > 1 {
+            format!("  +{}", left - 1).len()
+        } else {
+            0
+        };
+        let row = rows.last_mut().expect("first row");
+        if gap.is_empty() || row.width() + gap.len() + field.width() + more <= width {
+            *row += &format!("{gap}{field}");
+        } else if last {
+            *row += &format!("  +{left}");
+            break;
+        } else {
+            rows.push(format!("{}{field}", " ".repeat(head.width())));
+        }
+        gap = "  ";
+    }
+    rows
+}
+
 /// A stain leaves everything else on its tile visible, as in BN.
 fn bare_floor(world: &World, p: Point) -> bool {
     world
@@ -381,7 +410,10 @@ impl View {
         }
     }
 
-    pub(super) fn weather_panel(&self, game: &Mission, cols: u16) -> Vec<String> {
+    /// `room` is the number of rows below the heading of the screen.
+    pub(super) fn weather_panel(&self, game: &Mission, cols: u16, room: usize) -> Vec<String> {
+        /// The row of the current square in `lines`.
+        const HERE: usize = 7;
         let world = &game.world;
         let now = world.weather().expect("weather enabled");
         let body = world.exposure().expect("exposure enabled");
@@ -404,8 +436,7 @@ impl View {
                     format!("{glyph} {} {n}", self.language.field_name(kind))
                 }
             })
-            .collect::<Vec<_>>()
-            .join("  ");
+            .collect::<Vec<_>>();
         let mut lines = vec![
             self.paint(
                 RUST,
@@ -463,16 +494,8 @@ impl View {
                 body.poison
             )),
             self.paint(
-                if fields.is_empty() { MINT } else { DANGER },
-                line(&format!(
-                    "{}   {}",
-                    tr("현 위치", "Here"),
-                    if fields.is_empty() {
-                        tr("위험 물질 없음", "No active fields")
-                    } else {
-                        &fields
-                    }
-                )),
+                MINT,
+                line(tr("현 위치   위험 물질 없음", "Here   No active fields")),
             ),
             rule.clone(),
             self.paint(
@@ -646,12 +669,24 @@ impl View {
                 }
             }
         }
-        if contact.is_empty() {
+        // The key line and the row for the contact follow. A square with many
+        // fields may take the row of the legend, which has none of the new kinds.
+        let free = room.saturating_sub(lines.len() + 1);
+        let head = format!("{}   ", tr("현 위치", "Here"));
+        let here = |limit| field_rows(&head, &fields, width, limit);
+        let legend = contact.is_empty() && here(free + 1).len() <= free;
+        if !fields.is_empty() {
+            let limit = if contact.is_empty() { free + 1 } else { free };
+            let rows = here(limit).into_iter();
+            let rows = rows.map(|row| self.paint(DANGER, line(&row)));
+            lines.splice(HERE..=HERE, rows);
+        }
+        if legend {
             lines.push(line(tr(
                 "▲ 불   ≋ 연기   ☠ 독가스   ☢ 방사성 가스",
                 "▲ Fire   ≋ Smoke   ☠ Toxic gas   ☢ Nuclear gas",
             )));
-        } else {
+        } else if !contact.is_empty() {
             lines.push(line(&format!(
                 "{}  {}",
                 tr("노출", "Exposure"),

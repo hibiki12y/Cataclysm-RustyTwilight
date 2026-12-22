@@ -1898,7 +1898,8 @@ impl View {
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));
         } else if session.mode == Mode::Weather {
-            lines.extend(self.weather_panel(game, cols));
+            let room = usize::from(rows).saturating_sub(lines.len());
+            lines.extend(self.weather_panel(game, cols, room));
         } else if session.mode == Mode::Vehicle {
             lines.extend(self.vehicle_panel(session, cols, rows));
         } else if session.mode == Mode::Community {

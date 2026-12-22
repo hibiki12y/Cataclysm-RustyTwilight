@@ -392,6 +392,94 @@ fn new_fields_are_named_and_a_stain_hides_nothing() {
     assert!(hud.unwrap().contains("fd_tear_gas"));
 }
 
+/// Pour six liquids under the survivor and on the tile to the north. Their
+/// names fill more than one row of the small screen. Every name must be there
+/// in full in the weather panel and in the site menu, and the way out of both
+/// must stay visible. With more kinds than fit, the last row must count the
+/// missing ones.
+#[test]
+fn many_fields_on_one_square_are_all_accounted_for() {
+    const LIQUIDS: [FieldKind; 6] = [
+        FieldKind::Alcohol,
+        FieldKind::AlcoholStrong,
+        FieldKind::Oil,
+        FieldKind::CookingOil,
+        FieldKind::Chemical,
+        FieldKind::Condiment,
+    ];
+    let mut game = climate();
+    let here = game.mission.world.player();
+    let north = here.neighbor(Direction::North).unwrap();
+    let pour = |game: &mut Session, kinds: &[FieldKind]| {
+        for (kind, at) in kinds.iter().flat_map(|k| [(k, here), (k, north)]) {
+            let world = &mut game.mission.world;
+            world.place_field(at, kind.id(), 1).unwrap();
+        }
+    };
+    let panels = [
+        ("#", ("# / Esc 닫기", "# / Esc back")),
+        ("|8", ("| / Esc 닫기", "| / Esc back")),
+    ];
+    pour(&mut game, &LIQUIDS);
+    for (open, exit) in panels {
+        game.replay(open).unwrap();
+        screens(&game, |lang, screen| {
+            for kind in LIQUIDS {
+                let name = format!("{} 1", lang.field_name(kind));
+                assert!(screen.contains(&name), "{name}: {screen}");
+            }
+            assert!(screen.contains(lang.text(exit.0, exit.1)), "{screen}");
+        });
+        game.replay(&open[..1]).unwrap();
+    }
+    let spills: Vec<_> = FieldKind::ALL
+        .iter()
+        .copied()
+        .filter(|kind| !kind.classic())
+        .collect();
+    pour(&mut game, &spills);
+    for (open, exit) in panels {
+        game.replay(open).unwrap();
+        screens(&game, |lang, screen| {
+            let named = |kind: &&FieldKind| {
+                let name = format!(" {} 1", lang.field_name(**kind));
+                screen.contains(&name)
+            };
+            let shown = spills.iter().filter(named).count();
+            let rest = format!("  +{}", spills.len() - shown);
+            assert!(shown > 1 && screen.contains(&rest), "{rest}: {screen}");
+            assert!(!screen.contains('…'), "{screen}");
+            assert!(screen.contains(lang.text(exit.0, exit.1)), "{screen}");
+        });
+        game.replay(&open[..1]).unwrap();
+    }
+}
+
+/// Rows break between names. The last row counts what does not fit, and one
+/// row is the least. A single name that is too wide is left to the caller.
+#[test]
+fn field_rows_never_cut_a_name() {
+    use crate::view::weather::field_rows;
+    let names: Vec<_> = ["~ Oil 3", "~ Fuel 1", "~ Sewage 2", "~ Tea 1"]
+        .map(str::to_owned)
+        .into();
+    let rows = |width, limit| field_rows("Here   ", &names, width, limit);
+    assert_eq!(
+        rows(80, 3),
+        ["Here   ~ Oil 3  ~ Fuel 1  ~ Sewage 2  ~ Tea 1"]
+    );
+    assert_eq!(
+        rows(26, 3),
+        ["Here   ~ Oil 3  ~ Fuel 1", "       ~ Sewage 2  ~ Tea 1"]
+    );
+    for limit in [0, 1] {
+        assert_eq!(rows(28, limit), ["Here   ~ Oil 3  ~ Fuel 1  +2"]);
+        assert_eq!(rows(27, limit), ["Here   ~ Oil 3  +3"]);
+    }
+    assert_eq!(rows(20, 2), ["Here   ~ Oil 3", "       ~ Fuel 1  +2"]);
+    assert_eq!(field_rows("", &names[..1], 3, 1), ["~ Oil 3"]);
+}
+
 /// The seed 42 valley has a thunderstorm nine hours after the start. Wait for
 /// a rumble, then for a flash. The line under the map must name the later one
 /// at both sizes, reach a client that reads only data, and go with the next
