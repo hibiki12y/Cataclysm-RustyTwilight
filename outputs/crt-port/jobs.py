@@ -38,6 +38,17 @@ def promised_gib(room, add=0):
     return sum(gib for _, gib in recent)
 
 
+def is_first(room, ticket):
+    """Whether no living process has waited longer. Without this the start is a matter of luck. Call it with the gate locked."""
+    for other in sorted(room.glob("wait-*")):
+        if other == ticket:
+            break
+        if pathlib.Path("/proc", other.name.rsplit("-", 1)[1]).exists():
+            return False
+        other.unlink(missing_ok=True)
+    return True
+
+
 def is_small_check():
     words = sys.argv[1:]
     return words[:2] == ["cargo", "check"] and "-p" in words and not {"--workspace", "--all-targets", "--tests"} & set(words)
@@ -62,6 +73,8 @@ def take():
     room.mkdir(parents=True, exist_ok=True)
     start, told = time.time(), False
     small = is_small_check()
+    ticket = room / f"wait-{start:.3f}-{os.getpid()}"
+    ticket.touch()
     reserve = min(CHECK_RESERVE, cfg["memory_reserve_gib"]) if small else cfg["memory_reserve_gib"]
     while True:
         with open(room / "gate", "w") as gate:  # one process chooses at a time
@@ -79,7 +92,7 @@ def take():
             waited = time.time() - start
             spare = available_gib() - promised_gib(room) - reserve
             # A lack of jobs only slows a build down, but a lack of memory kills programs of the user: never start without memory.
-            if spare > 0 and (len(free) >= want or waited > WAIT):
+            if spare > 0 and free and (len(free) >= want or waited > WAIT) and (small or is_first(room, ticket)):
                 for fd in free[want:]:
                     os.close(fd)
                 for fd in free[:want]:
@@ -87,6 +100,7 @@ def take():
                 jobs = max(min(len(free), want) * STEP, LEAST)
                 if any(name in word for word in sys.argv[1:] for name in BN_SCRIPTS):
                     jobs = max(min(jobs, int(spare // BN_GIB)), 1)
+                ticket.unlink(missing_ok=True)
                 promised_gib(room, add=CHECK_GROWTH if small else GROWTH)
                 break
             for fd in free:
