@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# The files of tests/ belong to the suites below. tests/suites.rs fails when one is missing.
+autotests = false
 
 [features]
 bn-sqlite = ["dep:rusqlite", "dep:miniz_oxide"]
@@ -24,3 +26,43 @@ unicode-width.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "fighting"
+path = "tests/suites/fighting.rs"
+
+[[test]]
+name = "creatures"
+path = "tests/suites/creatures.rs"
+
+[[test]]
+name = "survivor"
+path = "tests/suites/survivor.rs"
+
+[[test]]
+name = "equipment"
+path = "tests/suites/equipment.rs"
+
+[[test]]
+name = "maps"
+path = "tests/suites/maps.rs"
+
+[[test]]
+name = "homestead"
+path = "tests/suites/homestead.rs"
+
+[[test]]
+name = "saves"
+path = "tests/suites/saves.rs"
+
+[[test]]
+name = "scripting"
+path = "tests/suites/scripting.rs"
+
+[[test]]
+name = "bn_world"
+path = "tests/bn_world.rs"
+
+[[test]]
+name = "suites"
+path = "tests/suites.rs"

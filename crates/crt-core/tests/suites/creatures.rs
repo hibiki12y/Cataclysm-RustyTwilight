@@ -1,0 +1,21 @@
+//! Monsters: their data, senses, tactics and special attacks, their places on a map, and what is left when they die.
+//! One entry per file of tests/, in alphabetical order.
+
+#[path = "../advanced_tactics.rs"]
+mod advanced_tactics;
+#[path = "../bile_release.rs"]
+mod bile_release;
+#[path = "../encounter.rs"]
+mod encounter;
+#[path = "../encounter_items.rs"]
+mod encounter_items;
+#[path = "../encounter_maps.rs"]
+mod encounter_maps;
+#[path = "../encounter_water.rs"]
+mod encounter_water;
+#[path = "../lifecycle.rs"]
+mod lifecycle;
+#[path = "../monsters.rs"]
+mod monsters;
+#[path = "../tactics.rs"]
+mod tactics;
