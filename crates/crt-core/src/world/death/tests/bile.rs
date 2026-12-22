@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     community::CommunityCatalog,
     vehicles::{VehicleAction, VehicleCatalog},
-    Calendar, CombatCondition, Direction, Survivor, Wave,
+    Calendar, CombatCondition, Direction, ExplosionStats, PulseRadii, Survivor, Wave,
 };
 
 fn game(gap: u16) -> World<'static> {
@@ -211,8 +211,11 @@ fn road(
         w.enable_vehicle_hazards(seed).unwrap();
     }
     w.spawn_monster(boomer, "mon_boomer").unwrap();
+    // A mine kills every cow beside the boomer, so nobody would be left to
+    // look at. Hulks survive it.
+    let neighbor = mine.map_or("mon_cow", |_| "mon_zombie_hulk");
     for &at in cows {
-        w.spawn_monster(at, "mon_cow").unwrap();
+        w.spawn_monster(at, neighbor).unwrap();
     }
     w.spawn_vehicle(vehicle, Point { x: 10, y: 10 }, Direction::East, 0)
         .unwrap();
@@ -561,4 +564,91 @@ fn a_sweep_hits_the_neighbors_that_its_burst_staggers() {
             assert!(escaped > 0, "{weapon:?} {boomer}");
         }
     }
+}
+
+/// Pressure reaches everybody at once. A boomer that dies in it may push its
+/// neighbors aside, but they must be hurt as they stood when the blast went
+/// off, neither spared nor hit harder. A yard without the boomer shows how
+/// much each square takes.
+#[test]
+fn a_burst_does_not_move_anyone_through_the_same_blast() {
+    let center = Point { x: 9, y: 5 };
+    let mut pushed = 0;
+    for seed in 0..60 {
+        let mut w = seeded(1, seed);
+        w.player = Point { x: 0, y: 11 };
+        w.zombies[0].hp = 1;
+        for p in [
+            (5, 4),
+            (5, 5),
+            (5, 6),
+            (6, 4),
+            (6, 6),
+            (7, 4),
+            (7, 5),
+            (7, 6),
+        ] {
+            w.spawn_monster(Point { x: p.0, y: p.1 }, "mon_zombie")
+                .unwrap();
+        }
+        let mut calm = w.clone();
+        calm.zombies.remove(0);
+        let stood: Vec<_> = calm.zombies.iter().map(|m| m.position).collect();
+        for w in [&mut w, &mut calm] {
+            w.blast_at(center, ExplosionStats::pressure(30, 3), 0);
+        }
+        let health = |w: &World<'_>| w.zombies.iter().map(|m| m.hp).collect::<Vec<_>>();
+        assert_eq!(health(&w), health(&calm), "{seed}");
+        assert!(calm.zombies.iter().any(|m| m.hp < 80));
+        assert!(calm.zombies.iter().any(|m| m.hp == 80));
+        let moved = w.zombies.iter().zip(&stood);
+        pushed += moved.filter(|(m, &p)| m.position != p).count();
+    }
+    assert!(pushed > 20, "{pushed}");
+}
+
+/// The same holds for an electromagnetic pulse. It destroys a robot whose
+/// explosion bursts a boomer, and the boomer pushes another robot from the
+/// last square of the pulse. That robot must still be hit.
+#[test]
+fn a_burst_does_not_move_a_robot_out_of_the_pulse() {
+    let center = Point { x: 2, y: 5 };
+    let radii = PulseRadii {
+        emp: Some(5),
+        scrambler: None,
+    };
+    let mut pushed = 0;
+    for seed in 0..60 {
+        let mut w = seeded(4, seed);
+        w.player = Point { x: 0, y: 11 };
+        w.enable_ranged().unwrap();
+        w.enable_robot_pulses(seed).unwrap();
+        w.zombies.clear();
+        w.enable_death_spawns().unwrap();
+        w.enable_death_blasts().unwrap();
+        let edge = Point { x: 7, y: 5 };
+        for (x, id) in [
+            (5, "mon_hazmatbot"),
+            (6, "mon_boomer"),
+            (7, "mon_hazmatbot"),
+        ] {
+            w.spawn_monster(Point { x, y: 5 }, id).unwrap();
+        }
+        w.zombies[0].hp = 1;
+        w.zombies[1].hp = 1;
+        w.zombies[2].hp = 5000;
+        w.apply_pulses(center, radii, 0);
+        let [robot] = &w.zombies[..] else {
+            panic!("{seed}: {:?}", w.zombies)
+        };
+        // Ten dice of the pulse, or 20 from the explosion of the other robot.
+        let pulse = w.combat_report().unwrap().attacks.iter().filter(|a| {
+            a.damage
+                .iter()
+                .any(|d| d.kind == crate::DamageType::Electric)
+        });
+        assert_eq!(pulse.count(), 2, "{seed}");
+        pushed += usize::from(robot.position != edge);
+    }
+    assert!(pushed > 0);
 }
