@@ -1,7 +1,7 @@
 //! Electrical connections between parked vehicles. A cable carries current
 //! both ways. Draw from (or charge) the local battery first, then visit each
 //! remote chassis once in order of attachment, breadth first.
-use super::{refrigeration::Blackouts, Fleet, State, Vehicle, World};
+use super::{refrigeration::Blackouts, systems::Systems, Fleet, State, Vehicle, World};
 use crate::MOVES_PER_TURN;
 use anyhow::{ensure, Context, Result};
 
@@ -81,10 +81,12 @@ impl World<'_> {
         let Some(fleet) = self.fleet.as_mut() else {
             return;
         };
+        let systems = Systems::of(self.wave);
         let mut darkened = false;
         for i in 0..fleet.state.vehicles.len() {
             let v = &fleet.state.vehicles[i];
-            if !v.lights_on && v.cooling_parts.is_empty() {
+            let running = systems.load(v, &fleet.data) > 0;
+            if !v.lights_on && v.cooling_parts.is_empty() && !running {
                 continue;
             }
             let powered = fleet.state.supplied(v);
@@ -93,6 +95,10 @@ impl World<'_> {
                 .retain(|&part| powered && v.parts[part].hp > 0);
             if v.lights_on && (!powered || v.lamp_watts(&fleet.data) == 0) {
                 v.lights_on = false;
+                darkened = true;
+            }
+            if running && !powered {
+                systems.dark(v);
                 darkened = true;
             }
         }
@@ -133,6 +139,13 @@ struct Accessory {
     watts: u64,
 }
 
+/// A chassis with solar panels, with a source of some system, or with both.
+struct Generator {
+    vehicle: u32,
+    order: Vec<u32>,
+    panels: u64,
+}
+
 impl Fleet {
     /// Each fill visits only its connected vehicles. A draw needs no
     /// capacity lookup, even if other zones have thousands of parked cars.
@@ -157,6 +170,7 @@ impl Fleet {
         let Some(cables) = self.state.cables.as_ref().filter(|_| start < end) else {
             return false;
         };
+        let systems = world.systems();
         let mut darkened = false;
         let mut capacities = Vec::new();
         let second = u64::from(MOVES_PER_TURN);
@@ -165,7 +179,7 @@ impl Fleet {
             let mut panels = Vec::new();
             for &id in component {
                 let v = &self.state.vehicles[id as usize - 1];
-                let watts = v.accessory_watts(&self.data);
+                let watts = v.accessory_watts(&self.data, systems);
                 if watts > 0 {
                     loads.push(Accessory {
                         order: self.state.power_order(id),
@@ -173,10 +187,12 @@ impl Fleet {
                     });
                 }
                 let watts = v.panel_watts(world, &self.data);
-                if watts > 0 {
-                    panels.push(Accessory {
+                let supply = systems.supply(world, v, &self.data, start / 60 * 60);
+                if watts > 0 || supply.is_some() {
+                    panels.push(Generator {
+                        vehicle: id,
                         order: self.state.power_order(id),
-                        watts,
+                        panels: watts,
                     });
                 }
             }
@@ -196,12 +212,17 @@ impl Fleet {
                 } else {
                     f64::from(self.calendar.at(minute * second).solar_light)
                 };
-                let solar = panels
+                let given = panels
                     .iter()
-                    .map(|p| (p.watts as f64 * scale / 100.).round() as u64)
+                    .map(|p| {
+                        let v = &self.state.vehicles[p.vehicle as usize - 1];
+                        let supply = systems.supply(world, v, &self.data, minute);
+                        ((p.panels as f64 * scale / 100.).round() as u64)
+                            .saturating_add(supply.unwrap_or(0))
+                    })
                     .collect::<Vec<_>>();
                 let mut reserve = self.state.reserve(component, Flow::Draw);
-                let generation = solar.iter().any(|&w| w > 0);
+                let generation = given.iter().any(|&w| w > 0);
                 if !generation && loads.is_empty() {
                     time = next;
                     continue;
@@ -227,6 +248,7 @@ impl Fleet {
                             let v = &mut self.state.vehicles[id as usize - 1];
                             darkened |= v.lights_on;
                             v.lights_on = false;
+                            systems.dark(v);
                             if !v.cooling_parts.is_empty() {
                                 blackouts.insert(
                                     id,
@@ -236,7 +258,7 @@ impl Fleet {
                         }
                         loads.clear();
                     }
-                    for (panel, &watts) in panels.iter().zip(&solar) {
+                    for (panel, &watts) in panels.iter().zip(&given) {
                         let charge = watts.saturating_mul(span);
                         let left = Flow::Store(&capacities).apply(
                             &mut self.state.vehicles,

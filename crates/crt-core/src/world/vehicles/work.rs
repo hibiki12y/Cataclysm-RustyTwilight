@@ -145,14 +145,7 @@ impl World<'_> {
                                 && data.parts()[&p.part].location == def.location)),
                     "mount occupied"
                 );
-                let new = VehiclePart {
-                    part,
-                    offset,
-                    hp: def.durability,
-                    fuel: None,
-                    charges: 0,
-                    liquid: None,
-                };
+                let new = VehiclePart::new(part, offset, def.durability);
                 ensure!(v.supports(data, &new, true), "missing support");
                 if let Some(kind) = def.cooler_for(self.tank_liquids_enabled()) {
                     if v.cooling_parts
@@ -182,6 +175,7 @@ impl World<'_> {
                 }
             }
             Remove(i) => {
+                self.systems().detach(&v, i)?;
                 v.release_mount(i)?;
                 let old = v.parts.remove(i);
                 ensure!(

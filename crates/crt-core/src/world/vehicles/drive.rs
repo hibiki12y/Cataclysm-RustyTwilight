@@ -1,6 +1,11 @@
 //! Rotations sweep each mount in 45 degree steps before travelling.
 //! Every traversed square is checked, even at top speed or in reverse.
-use super::{afloat, hazards::Sweep, road, Vehicle, VehicleCatalog, World, FACINGS};
+use super::{
+    afloat,
+    hazards::Sweep,
+    systems::{Ride, Step},
+    BrokenPart, Vehicle, VehicleCatalog, World, FACINGS,
+};
 use crate::{BodyPart, Direction, InjuryKind, Outcome, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -55,6 +60,9 @@ pub struct VehicleReport {
     pub transferred: u32,
     pub produced: Vec<u64>,
     pub elapsed: u64,
+    /// Every part of any vehicle that this action broke, once and in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub broken: Vec<BrokenPart>,
 }
 
 impl World<'_> {
@@ -69,13 +77,14 @@ impl World<'_> {
             .iter()
             .position(|p| vehicle.position(p.offset) == Some(at))
             .expect("occupied mount");
-        let data = &self.fleet.as_ref().expect("occupied garage").data;
-        vehicle.impact(data, self.map.catalog(), index, damage);
+        let data = self.fleet.as_ref().expect("occupied garage").data.clone();
+        self.crash_vehicle(&mut vehicle, &data, index, damage);
         let id = vehicle.id;
         *self.vehicle_mut(id) = vehicle;
         self.reconcile_vehicle_power();
         self.refresh_vehicle_sight();
         self.refresh_senses();
+        self.settle_broken_parts();
         true
     }
 
@@ -132,7 +141,8 @@ impl World<'_> {
                     !v.parts
                         .iter()
                         .filter_map(|p| v.position(p.offset))
-                        .any(|at| afloat(&self.map, at)),
+                        .any(|at| afloat(&self.map, at)
+                            && self.rolling_cost(&v, &self.map, at).is_none()),
                     "cannot operate a boat on deep water"
                 );
                 next.player = v.seat(&data).context("no working driver's seat")?;
@@ -266,6 +276,7 @@ impl World<'_> {
         *next.vehicle_mut(id) = v;
         next.reconcile_vehicle_power();
         next.refresh_vehicle_sight();
+        report.broken = next.settle_broken_parts();
         if next.active_zone() != self.active_zone() {
             next.arrive_hordes();
         }
@@ -327,6 +338,8 @@ impl World<'_> {
         // BN releases UNMOUNT_ON_MOVE parts before the first rotation
         // or step. A failed action discards both the drop and the drive.
         report.produced.extend(self.shed_vehicle_cables(v.id));
+        let systems = self.systems();
+        systems.depart(self, v, &mut Ride { data, report })?;
         let mut heading = FACINGS
             .iter()
             .position(|&dir| dir == v.facing)
@@ -349,6 +362,8 @@ impl World<'_> {
                 } else {
                     v.facing = candidate.facing;
                 }
+                systems.step(self, v, &mut Ride { data, report }, Step::Turn)?;
+                candidate.clone_from(v);
                 if stop {
                     break;
                 }
@@ -361,8 +376,12 @@ impl World<'_> {
             }
             if self.crosses_edge(v, direction) {
                 if let Some(route) = route {
-                    report.moved +=
+                    let crossed =
                         self.transfer_vehicle(v, data, direction, route, &mut cost, report)?;
+                    report.moved += crossed;
+                    if crossed > 0 {
+                        systems.step(self, v, &mut Ride { data, report }, Step::Crossing)?;
+                    }
                 } else {
                     v.speed = 0;
                     report.edge = Some(direction);
@@ -385,6 +404,8 @@ impl World<'_> {
                 self.tear_web(at);
             }
             self.tear_passenger_webs(v);
+            systems.step(self, v, &mut Ride { data, report }, Step::Square)?;
+            candidate.clone_from(v);
             if stop {
                 break;
             }
@@ -433,7 +454,7 @@ impl World<'_> {
                         .iter()
                         .position(|p| other.position(p.offset) == Some(at))
                         .expect("occupied");
-                    other.impact(data, self.map.catalog(), j, damage);
+                    self.crash_vehicle(&mut other, data, j, damage);
                     let id = other.id;
                     *self.vehicle_mut(id) = other;
                 }
@@ -454,7 +475,7 @@ impl World<'_> {
                     .any(|(part, d)| part.offset == offset && d.flags.contains("SEATBELT"));
                 self.hurt_npc(id, if buckled { severity } else { severity * 2 });
             }
-            v.impact(data, self.map.catalog(), i, damage);
+            self.crash_vehicle(v, data, i, damage);
             self.receive_damage(
                 BodyPart::Torso,
                 if belt { severity } else { severity * 2 },
@@ -465,6 +486,7 @@ impl World<'_> {
             v.engine_on = false;
             v.speed = 0;
         }
+        systems.arrive(self, v, &mut Ride { data, report })?;
         Ok(turns)
     }
 
@@ -478,13 +500,15 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(super) fn driving_obstacle(&self, at: Point, id: u32) -> bool {
-        !road(&self.map, at)
-            || self
-                .npc_at(at)
-                .is_some_and(|n| !self.is_vehicle_passenger(n.id))
+    /// The move cost of a square on this map that nobody stands in, or `None`
+    /// if the vehicle would hit something there.
+    pub(super) fn open_square(&self, v: &Vehicle, at: Point) -> Option<u16> {
+        let taken = self
+            .npc_at(at)
+            .is_some_and(|n| !self.is_vehicle_passenger(n.id))
             || self.zombies.iter().any(|z| z.position == at)
-            || self.vehicle_at(at).is_some_and(|other| other.id != id)
+            || self.vehicle_at(at).is_some_and(|other| other.id != v.id);
+        self.rolling_cost(v, &self.map, at).filter(|_| !taken)
     }
     fn obstruction(
         &self,
@@ -511,33 +535,18 @@ impl World<'_> {
                             y: previous.y,
                         },
                     ] {
-                        if self.driving_obstacle(side, from.id) {
+                        if self.open_square(to, side).is_none() {
                             return Some((index, Some(side)));
                         }
                     }
                 }
                 previous = at;
-                if self.driving_obstacle(at, from.id) {
+                let Some(square) = self.open_square(to, at) else {
                     return Some((index, Some(at)));
-                }
-                *cost = (*cost).max(self.map.standing_cost(at).expect("road"));
+                };
+                *cost = (*cost).max(square);
             }
         }
         None
-    }
-}
-impl Vehicle {
-    fn impact(&mut self, data: &VehicleCatalog, items: &crate::Catalog, index: usize, damage: u16) {
-        let offset = self.parts[index].offset;
-        for part in self.parts.iter_mut().filter(|p| p.offset == offset) {
-            part.hp = part.hp.saturating_sub(damage);
-            if part.hp == 0 {
-                part.charges = 0;
-                part.liquid = None;
-            }
-        }
-        self.speed = 0;
-        self.engine_on = false;
-        self.battery_j = self.battery_j.min(self.capacity(data, items));
     }
 }

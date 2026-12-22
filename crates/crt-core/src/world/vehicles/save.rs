@@ -1,6 +1,6 @@
 //! Resolve mounts against the active data before trusting any saved
 //! capacities. Cargo ids, driver coordinates and zone occupancy are global.
-use super::{afloat, road, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES};
+use super::{afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES};
 use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -192,7 +192,7 @@ impl World<'_> {
                     );
                 } else {
                     ensure!(
-                        (road(map, at) || moored && afloat(map, at))
+                        (self.rolling_cost(v, map, at).is_some() || moored && afloat(map, at))
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
                                 && saved.passengers.get(&n.id) == Some(&p.offset))
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
@@ -255,6 +255,13 @@ impl World<'_> {
                     && (!v.lights_on || v.lamp_watts(data) > 0),
                 "invalid vehicle energy"
             );
+            let case = Case {
+                world: self,
+                saved,
+                vehicle: v,
+                data,
+            };
+            case.check()?;
             ensure!(
                 v.cargo
                     .iter()

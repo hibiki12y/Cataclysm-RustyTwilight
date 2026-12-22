@@ -121,30 +121,11 @@ impl World<'_> {
         let mut next = self.clone();
         next.consume_requirements(recipes, &req, 1)?;
         let id = fleet.state.vehicles.len() as u32 + 1;
-        let vehicle = Vehicle {
-            identity: None,
-            id,
-            prototype: "none".into(),
-            zone: self.active_zone().into(),
-            origin,
-            facing: Direction::East,
-            speed: 0,
-            engine_on: false,
-            lights_on: false,
-            battery_j: 0,
-            folded_item: None,
-            cargo: vec![],
-            cargo_parts: vec![],
-            cooling_parts: Default::default(),
-            parts: vec![VehiclePart {
-                part: part.into(),
-                offset: [0, 0],
-                hp: d.durability,
-                fuel: None,
-                charges: 0,
-                liquid: None,
-            }],
-        };
+        let zone = self.active_zone();
+        let mut vehicle = Vehicle::new(id, "none", zone, origin, Direction::East);
+        vehicle
+            .parts
+            .push(VehiclePart::new(part, [0, 0], d.durability));
         next.fleet
             .as_mut()
             .expect("enabled")
@@ -210,6 +191,12 @@ impl World<'_> {
                 .all(|p| data.parts()[&p.part].flags.contains("FOLDABLE")),
             "all parts must be foldable"
         );
+        let systems = self.systems();
+        ensure!(
+            systems.load(v, data) == 0,
+            "switch off the vehicle before folding"
+        );
+        (0..v.parts.len()).try_for_each(|part| systems.detach(v, part))?;
         ensure!(v.cargo.is_empty(), "unload cargo before folding");
         let at = v
             .parts

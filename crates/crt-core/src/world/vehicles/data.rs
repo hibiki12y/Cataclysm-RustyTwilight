@@ -2,9 +2,10 @@
 use crate::{
     catalog::{self, optional},
     fingerprint::Fingerprint,
+    DamageType,
 };
 use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +21,74 @@ const KINDS: &[&str] = &[
     "AMMO",
     "construction",
 ];
+
+/// The BN fields of a row that no rule above reads. They stay out of the
+/// catalog fingerprint, so reading one never changes an older campaign. A
+/// system names what it uses in `reads` and so binds it to its own games.
+#[derive(Clone, Debug, Default)]
+pub struct Extra(BTreeMap<String, Value>);
+
+impl Extra {
+    fn of(row: &Value, read: &[&str]) -> Self {
+        let fields = row.as_object().into_iter().flatten();
+        Self(
+            fields
+                .filter(|(name, _)| !name.starts_with("//") && !read.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        )
+    }
+
+    /// Read one field, after inheritance. `None` if the row has none.
+    pub fn get<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        self.0
+            .get(name)
+            .map(T::deserialize)
+            .transpose()
+            .with_context(|| format!("vehicle field {name}"))
+    }
+
+    fn pick<'a>(&'a self, names: &'a [&str]) -> Vec<Option<&'a Value>> {
+        names.iter().map(|&name| self.0.get(name)).collect()
+    }
+}
+
+/// What `optional::inherit`, `apply_edits`, `read_part` and `prototype` use
+/// up. `damage_reduction` is not here, because only two of its kinds have a
+/// field of their own.
+const PART_FIELDS: &[&str] = &[
+    "type",
+    "id",
+    "abstract",
+    "copy-from",
+    "extend",
+    "delete",
+    "proportional",
+    "shapes",
+    "item",
+    "location",
+    "symbol",
+    "durability",
+    "flags",
+    "size",
+    "folded_volume",
+    "power",
+    "epower",
+    "energy_consumption",
+    "fuel_type",
+    "fuel_options",
+    "requirements",
+];
+const MODEL_FIELDS: &[&str] = &[
+    "type",
+    "id",
+    "name",
+    "parts",
+    "palette",
+    "blueprint",
+    "blueprint_origin",
+];
+const MOUNT_FIELDS: &[&str] = &["x", "y", "part", "parts", "fuel"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PartDefinition {
@@ -42,6 +111,8 @@ pub struct PartDefinition {
     pub consumption: u32,
     pub fuels: Vec<String>,
     pub requirements: Value,
+    #[serde(skip)]
+    pub extra: Extra,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -49,12 +120,16 @@ pub struct Mount {
     pub part: String,
     pub offset: [i16; 2],
     pub fuel: Option<String>,
+    #[serde(skip)]
+    pub extra: Extra,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct VehiclePrototype {
     pub name: String,
     pub parts: Vec<Mount>,
+    #[serde(skip)]
+    pub extra: Extra,
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -114,6 +189,22 @@ fn apply_edits(row: &mut Value) -> Result<()> {
                 json!(format!("{scaled} ml"))
             } else {
                 json!(scaled)
+            };
+        }
+    }
+    // Scale what no rule reads yet as well, but leave a field alone that an
+    // older rule reads without its multiplier.
+    let scaled = row["proportional"].as_object().cloned();
+    for (field, factor) in scaled.into_iter().flatten() {
+        if let (false, Some(factor), Some(n)) = (
+            PART_FIELDS.contains(&field.as_str()),
+            factor.as_f64(),
+            row[&field].as_f64(),
+        ) {
+            row[&field] = if row[&field].is_f64() {
+                json!(n * factor)
+            } else {
+                json!((n * factor) as i64)
             };
         }
     }
@@ -198,7 +289,35 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         epower: integer("epower")?,
         consumption: u32::try_from(integer("energy_consumption")?)?,
         requirements: row["requirements"].clone(),
+        extra: Extra::of(row, PART_FIELDS),
     })
+}
+
+impl PartDefinition {
+    /// What the part takes away from a blow of this kind. Bash and bullet
+    /// keep the numbers that campaigns with wheel hazards are bound to.
+    /// Everything else follows BN `load_damage_map`.
+    pub fn resist(&self, kind: DamageType) -> u16 {
+        let group = match kind {
+            DamageType::Bash => return self.bash_resist,
+            DamageType::Bullet => return self.bullet_resist,
+            DamageType::True => return 0,
+            DamageType::Cut | DamageType::Stab => "physical",
+            _ => "non_physical",
+        };
+        let Some(rule) = self.extra.0.get("damage_reduction") else {
+            return 0;
+        };
+        // BN calls it psi here and psionic in a monster attack.
+        let name = match kind {
+            DamageType::Psi => json!("psi"),
+            _ => json!(kind),
+        };
+        [text(&name), group, "all"]
+            .iter()
+            .find_map(|&name| rule[name].as_f64())
+            .map_or(0, |amount| amount as u16)
+    }
 }
 
 fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
@@ -216,6 +335,7 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
             part: part.into(),
             offset,
             fuel: entry["fuel"].as_str().map(str::to_owned),
+            extra: Extra::of(entry, MOUNT_FIELDS),
         });
         ensure!(parts.len() <= super::MAX_PARTS, "too many vehicle parts");
         Ok(())
@@ -261,6 +381,7 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
     Ok(VehiclePrototype {
         name: text(&row["name"]).into(),
         parts,
+        extra: Extra::of(row, MODEL_FIELDS),
     })
 }
 
@@ -280,6 +401,19 @@ impl VehicleCatalog {
     }
     pub fn prototypes(&self) -> &BTreeMap<String, VehiclePrototype> {
         &self.0.prototypes
+    }
+    /// Bind a game to the fields that its systems read.
+    pub(super) fn record_extra(&self, hash: &mut Fingerprint, names: &[&str]) -> Result<()> {
+        for (id, part) in self.parts() {
+            hash.record(&(id, part.extra.pick(names)))?;
+        }
+        for (id, model) in self.prototypes() {
+            hash.record(&(id, model.extra.pick(names)))?;
+            for mount in &model.parts {
+                hash.record(&mount.extra.pick(names))?;
+            }
+        }
+        Ok(())
     }
     pub fn groups(&self) -> &BTreeMap<String, Vec<(String, u32)>> {
         &self.0.groups
