@@ -81,7 +81,11 @@ impl Filters {
         }
         #[cfg(feature = "lua")]
         {
-            catalog.no_practice = catalog.options().number("SKILL_TRAINING_SPEED") == Some(0.);
+            // Only a mod can stop training, so a core row does not count.
+            let speed = catalog.options().get("SKILL_TRAINING_SPEED");
+            catalog.no_practice = speed.is_some_and(|speed| {
+                speed.mod_id.is_some() && speed.value == crate::catalog::OptionValue::Float(0.)
+            });
         }
         catalog.excluded_items = self.items;
         for (id, def) in &mut catalog.monsters.definitions {

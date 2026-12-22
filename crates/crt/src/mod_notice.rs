@@ -8,30 +8,37 @@ use crate::view::Language;
 /// The narrowest terminal the client supports.
 const COLUMNS: usize = 56;
 
+/// Korean and English headings.
+const UNAPPLIED: (&str, &str) = (
+    "아직 효과가 없는 모드 옵션:",
+    "Mod options without an effect yet:",
+);
+const IGNORED: (&str, &str) = (
+    "형식이 맞지 않아 무시한 모드 옵션:",
+    "Mod options ignored for a wrong type:",
+);
+
 /// Print the notice once, before the client takes over the terminal.
 /// Standard output stays free for the replay report.
 pub(crate) fn print(data: &Catalog, scripts: &[String], language: Language) {
-    let names = data
-        .options()
-        .without_effect(scripts)
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>();
-    for line in lines(&names, language) {
-        eprintln!("{line}");
+    let options = data.options();
+    let unapplied = options.without_effect(scripts).map(|(name, _)| name);
+    for (heading, names) in [
+        (UNAPPLIED, unapplied.collect::<Vec<_>>()),
+        (IGNORED, options.ignored().collect()),
+    ] {
+        for line in lines(language.text(heading.0, heading.1), &names) {
+            eprintln!("{line}");
+        }
     }
 }
 
 /// A heading and the names, broken between names.
-fn lines(names: &[&str], language: Language) -> Vec<String> {
+fn lines(heading: &str, names: &[&str]) -> Vec<String> {
     if names.is_empty() {
         return vec![];
     }
-    let mut lines = vec![language
-        .text(
-            "아직 효과가 없는 모드 옵션:",
-            "Mod options without an effect yet:",
-        )
-        .to_owned()];
+    let mut lines = vec![heading.to_owned()];
     let mut row = String::new();
     for (i, name) in names.iter().enumerate() {
         let comma = if i + 1 < names.len() { "," } else { "" };
@@ -64,12 +71,9 @@ mod tests {
             "MON_FUNGALOID_YOUNG_SPAWN_BUBBLE_CREATURES_DIVIDER",
             "NO_NPC_FOOD",
         ];
-        for (language, heading) in [
-            (Language::Ko, "아직 효과가 없는 모드 옵션:"),
-            (Language::En, "Mod options without an effect yet:"),
-        ] {
-            assert!(lines(&[], language).is_empty());
-            let text = lines(&names, language);
+        for heading in [UNAPPLIED.0, UNAPPLIED.1, IGNORED.0, IGNORED.1] {
+            assert!(lines(heading, &[]).is_empty());
+            let text = lines(heading, &names);
             assert_eq!(text[0], heading);
             assert!(text.iter().all(|l| l.width() <= COLUMNS), "{text:?}");
             assert_eq!(text[1..].join(" ").split(", ").collect::<Vec<_>>(), names);

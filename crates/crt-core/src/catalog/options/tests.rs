@@ -71,7 +71,8 @@ fn small(rows: &[Value]) -> Result<Catalog> {
 }
 
 /// All four types are found by name. A lookup with the wrong type finds
-/// nothing, and a row whose value contradicts its stype stops the load.
+/// nothing. A row whose value contradicts its stype is left out and named,
+/// and the fraction of a whole number is cut toward zero as in BN.
 #[test]
 fn each_type_is_found_by_name() {
     let data = small(&[
@@ -93,17 +94,23 @@ fn each_type_is_found_by_name() {
     assert!(options.bool("B").is_none() && options.get("E").is_none());
     for (stype, value) in [
         ("bool", json!(1)),
-        ("int", json!(1.5)),
+        ("int", json!("1")),
         ("float", json!("1")),
         ("string", json!(null)),
         ("int_map", json!(1)),
     ] {
-        let error = format!("{:#}", small(&[row("WRONG", stype, value)]).unwrap_err());
-        assert!(
-            error.contains("WRONG") && error.contains("stype"),
-            "{error}"
-        );
+        let data = small(&[row("WRONG", stype, value)]).unwrap();
+        assert!(data.options().get("WRONG").is_none(), "{stype}");
+        assert!(data.options().ignored().eq(["WRONG"]), "{stype}");
     }
+    let data = small(&[
+        row("UP", "int", json!(200.5)),
+        row("DOWN", "int", json!(-1.9)),
+    ])
+    .unwrap();
+    assert_eq!(data.options().int("UP"), Some(200));
+    assert_eq!(data.options().int("DOWN"), Some(-1));
+    assert_eq!(data.options().ignored().count(), 0);
 }
 
 /// Load two mods in both orders. The later one must win for stamina, needs,
@@ -166,8 +173,7 @@ fn the_last_mod_wins_and_a_save_keeps_its_order() {
     assert!(error.to_string().contains("changed BN mod"), "{error:#}");
 }
 
-/// Two rows in one mod stay an error for the options that always refused
-/// them, and so does a mod that changes the type of an option.
+/// Two rows in one mod stay an error for the options that always refused them.
 #[test]
 fn ambiguous_rows_in_one_mod_are_refused() {
     for name in ONCE {
@@ -188,12 +194,113 @@ fn ambiguous_rows_in_one_mod_are_refused() {
             "{error}"
         );
     }
+}
+
+/// Earlier releases ignored options without a reader and took the healing
+/// rate, the magic options and the training speed by their value alone. Rows
+/// that BN would refuse must therefore load and keep that meaning, so that a
+/// campaign with such a mod can resume.
+#[test]
+fn loosely_typed_rows_keep_their_earlier_meaning() {
+    let untyped =
+        |name: &str, value: Value| json!({"type":"EXTERNAL_OPTION","name":name,"value":value});
     let pack = Pack::new(&[
-        ("core", json!([row("X", "bool", json!(true))])),
-        ("a", json!([row("X", "int", json!(1))])),
+        (
+            "core",
+            json!([
+                row("MAX_HARVEST_COUNT", "int", json!(12)),
+                row("NO_FAULTS", "bool", json!(false)),
+                row("PLAYER_HEALING_RATE", "float", json!(0.0002)),
+                row("MANA_REGEN_FLAT", "int", json!(100)),
+            ]),
+        ),
+        (
+            "a",
+            json!([
+                row("MAX_HARVEST_COUNT", "float", json!(20.0)),
+                row("VEHICLE_LOCKS", "int", json!(0)),
+                untyped("NO_FAULTS", json!(true)),
+                {"type":"EXTERNAL_OPTION","stype":"bool","value":true},
+                row("PLAYER_HEALING_RATE", "int", json!(0.5)),
+                row("MANA_REGEN_FLAT", "float", json!(50)),
+                untyped("MANA_REGEN_IS_FLAT", json!(true)),
+                row("SKILL_TRAINING_SPEED", "int", json!(0)),
+            ]),
+        ),
+        (
+            "b",
+            json!([row("SKILL_TRAINING_SPEED", "float", json!("0"))]),
+        ),
     ]);
-    let error = format!("{:#}", pack.load(&["a"]).unwrap_err());
-    assert!(error.contains("X changes its stype"), "{error}");
+    let data = pack.load(&["a"]).unwrap();
+    let options = data.options();
+    assert!(options
+        .ignored()
+        .eq(["MAX_HARVEST_COUNT", "NO_FAULTS", "VEHICLE_LOCKS"]));
+    assert_eq!(options.int("MAX_HARVEST_COUNT"), Some(12));
+    assert_eq!(options.bool("NO_FAULTS"), Some(false));
+    assert_eq!(data.healing_rate, 0.5);
+    assert_eq!(options.number("PLAYER_HEALING_RATE"), Some(0.5));
+    assert_eq!(options.int("MANA_REGEN_FLAT"), Some(50));
+    let typed = small(&[
+        row("MANA_REGEN_FLAT", "int", json!(50)),
+        row("MANA_REGEN_IS_FLAT", "bool", json!(true)),
+    ])
+    .unwrap();
+    assert_eq!(data.magic_hash().unwrap(), typed.magic_hash().unwrap());
+    assert_eq!(options.number("SKILL_TRAINING_SPEED"), Some(0.0));
+    #[cfg(feature = "lua")]
+    assert!(data.no_practice);
+    // An unreadable speed in a later mod switches training on again.
+    let data = pack.load(&["a", "b"]).unwrap();
+    assert!(data.options().get("SKILL_TRAINING_SPEED").is_none());
+    #[cfg(feature = "lua")]
+    assert!(!data.no_practice);
+}
+
+/// A number that a rule cannot use stops the load. The message must lead a
+/// player with several mods to the mod, the file and the entry.
+#[test]
+fn a_refused_value_names_its_mod_and_entry() {
+    for (name, stype, value) in [
+        ("PLAYER_HEALING_RATE", "float", json!(-1)),
+        ("PLAYER_MAX_STAMINA", "int", json!(0)),
+        ("MIN_MOVE_COST", "int", json!(65536)),
+        ("PLAYER_THIRST_RATE", "float", json!(-1)),
+        ("GUN_DISPERSION_DIVIDER", "float", json!(0)),
+        ("MANA_REGEN_HOURS_RATE", "int", json!(0)),
+    ] {
+        let bad = json!([
+            row("NO_FAULTS", "bool", json!(true)),
+            row(name, stype, value)
+        ]);
+        let pack = Pack::new(&[("core", json!([])), ("good", json!([])), ("bad", bad)]);
+        let error = format!("{:#}", pack.load(&["good", "bad"]).unwrap_err());
+        assert!(error.contains("mod bad: "), "{name}: {error}");
+        assert!(error.contains("modinfo.json: entry 3: "), "{name}: {error}");
+    }
+}
+
+/// The core data has no row for the settings that BN declares in C++. A mod
+/// that repeats their default changes nothing, so the notice must skip it.
+#[test]
+fn a_mod_that_repeats_a_built_in_default_is_not_reported() {
+    let rows = |locks: bool, recoil: f64| {
+        json!([
+            row("VEHICLE_LOCKS", "bool", json!(locks)),
+            row("VEHICLE_GUN_RECOIL_FACTOR", "float", json!(recoil)),
+            row("SKILL_TRAINING_SPEED", "float", json!(1)),
+        ])
+    };
+    let pack = Pack::new(&[
+        ("core", json!([])),
+        ("same", rows(true, 1.0)),
+        ("other", rows(false, 100.0)),
+    ]);
+    assert!(names(&pack.load(&["same"]).unwrap(), &[]).is_empty());
+    let changed = ["VEHICLE_GUN_RECOIL_FACTOR", "VEHICLE_LOCKS"];
+    let other = pack.load(&["same", "other"]).unwrap();
+    assert_eq!(names(&other, &[]), changed);
 }
 
 /// The notice lists a changed option once, although two mods set it. It

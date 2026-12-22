@@ -4,13 +4,17 @@
 //! player: options_manager::get_option looks at external_overrides first,
 //! and load_external_option lets the last row win. The readers in the other
 //! catalog modules see one final row per name.
+//!
+//! A row that BN would reject must not stop the load: earlier releases
+//! ignored every option without a reader, and their campaigns must resume.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
+mod built_in;
 #[cfg(test)]
 mod tests;
 
@@ -60,25 +64,27 @@ pub enum OptionValue {
 }
 
 impl OptionValue {
-    fn read(record: &Value) -> Result<Self> {
+    /// The value of a row, or None if it does not match the declared type.
+    /// Like JsonIn::get_int, cut the fraction of a whole number.
+    fn read(name: &str, record: &Value) -> Option<Self> {
         let value = &record["value"];
-        let kind = record["stype"].as_str().context("missing stype")?;
-        match kind {
+        // CRT has always read these by their value, whatever the stype says.
+        let stype = match name {
+            "PLAYER_HEALING_RATE" | "SKILL_TRAINING_SPEED" => "float",
+            "MANA_REGEN_IS_FLAT" => "bool",
+            "MAGIC_STAT_SCALING_PERCENT" | "MANA_REGEN_FLAT" | "MANA_REGEN_HOURS_RATE" => "int",
+            _ => record["stype"].as_str()?,
+        };
+        match stype {
             "bool" => value.as_bool().map(Self::Bool),
             "int" => value
                 .as_i64()
-                .or_else(|| {
-                    value
-                        .as_f64()
-                        .filter(|n| n.fract() == 0.0 && n.abs() < 9e15)
-                        .map(|n| n as i64)
-                })
+                .or_else(|| value.as_f64().filter(|n| n.abs() < 9e15).map(|n| n as i64))
                 .map(Self::Int),
             "float" => value.as_f64().map(Self::Float),
             "string" => value.as_str().map(|text| Self::Text(text.to_owned())),
-            _ => bail!("unknown stype {kind}"),
+            _ => None,
         }
-        .with_context(|| format!("the value does not match stype {kind}"))
     }
 
     /// Read the text form of worldoptions.json with the type of `self`, as
@@ -107,7 +113,8 @@ impl OptionValue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameOption {
     pub value: OptionValue,
-    /// The value without mods or world settings. None if only a mod names it.
+    /// The value without mods or world settings. None if only a mod names it
+    /// and BN has no default for it.
     pub default: Option<OptionValue>,
     /// The mod that set the value last. None for the core data and the world.
     pub mod_id: Option<String>,
@@ -132,6 +139,7 @@ impl GameOption {
 #[derive(Clone, Debug, Default)]
 pub struct GameOptions {
     entries: BTreeMap<String, GameOption>,
+    ignored: BTreeSet<String>,
 }
 
 impl GameOptions {
@@ -204,15 +212,10 @@ impl GameOptions {
             })
     }
 
-    pub(super) fn healing_rate(&self) -> Result<f32> {
-        let rate = match self.get("PLAYER_HEALING_RATE") {
-            Some(_) => self
-                .number("PLAYER_HEALING_RATE")
-                .context("invalid healing rate")? as f32,
-            None => 0.0002,
-        };
-        ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
-        Ok(rate)
+    /// Options with a row that was left out, because its value or its stype
+    /// does not match the type of the option.
+    pub fn ignored(&self) -> impl Iterator<Item = &str> {
+        self.ignored.iter().map(String::as_str)
     }
 }
 
@@ -221,7 +224,7 @@ impl GameOptions {
 #[derive(Default)]
 pub(super) struct Loader {
     options: GameOptions,
-    /// The final row of each name, with its layer and file.
+    /// The final row of each name, with its layer and its place in the data.
     rows: BTreeMap<String, (Value, usize, String)>,
     layer: usize,
     mod_id: Option<String>,
@@ -233,47 +236,57 @@ impl Loader {
         self.mod_id = id.map(str::to_owned);
     }
 
-    pub(super) fn add(&mut self, record: Value, file: &Path) -> Result<()> {
-        let name = record["name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .context("EXTERNAL_OPTION without a name")?
-            .to_owned();
-        let value =
-            OptionValue::read(&record).with_context(|| format!("EXTERNAL_OPTION {name}"))?;
+    /// Add entry number `entry` of a file. A row without a name has no effect.
+    pub(super) fn add(&mut self, record: Value, file: &Path, entry: usize) -> Result<()> {
+        let Some(name) = record["name"].as_str().map(str::to_owned) else {
+            return Ok(());
+        };
         ensure!(
             !ONCE.contains(&name.as_str())
                 || self.rows.get(&name).map(|row| row.1) != Some(self.layer),
             "duplicate EXTERNAL_OPTION {name}"
         );
-        let previous = self.options.get(&name);
-        ensure!(
-            previous.map_or(true, |old| old.value.same_type(&value)),
-            "EXTERNAL_OPTION {name} changes its stype"
-        );
-        let default = if self.mod_id.is_none() {
-            Some(value.clone())
-        } else {
-            previous.and_then(|old| old.default.clone())
+        let previous = self.options.entries.get(&name).cloned();
+        let default = match &previous {
+            Some(option) => option.default.clone(),
+            None => built_in::default(&name),
         };
-        self.options.entries.insert(
-            name.clone(),
-            GameOption {
-                value,
-                default,
-                mod_id: self.mod_id.clone(),
-                from_data: true,
-            },
-        );
-        self.rows
-            .insert(name, (record, self.layer, file.display().to_string()));
+        let known = previous.map(|option| option.value).or(default.clone());
+        let value = OptionValue::read(&name, &record)
+            .filter(|value| known.map_or(true, |known| known.same_type(value)));
+        if let Some(value) = value {
+            let default = match self.mod_id {
+                None => Some(value.clone()),
+                Some(_) => default,
+            };
+            self.options.entries.insert(
+                name.clone(),
+                GameOption {
+                    value,
+                    default,
+                    mod_id: self.mod_id.clone(),
+                    from_data: true,
+                },
+            );
+        } else {
+            self.options.ignored.insert(name.clone());
+            if name == "SKILL_TRAINING_SPEED" {
+                // Earlier releases trained as usual after an unreadable speed.
+                self.options.entries.remove(&name);
+            }
+        }
+        let place = match &self.mod_id {
+            Some(id) => format!("mod {id}: {}: entry {entry}", file.display()),
+            None => format!("{}: entry {entry}", file.display()),
+        };
+        self.rows.insert(name, (record, self.layer, place));
         Ok(())
     }
 
     /// Hand the final row of each option to a reader that keeps its own rules.
     pub(super) fn each(&self, mut read: impl FnMut(&Value) -> Result<()>) -> Result<()> {
-        for (record, _, file) in self.rows.values() {
-            read(record).with_context(|| file.clone())?;
+        for (record, _, place) in self.rows.values() {
+            read(record).with_context(|| place.clone())?;
         }
         Ok(())
     }

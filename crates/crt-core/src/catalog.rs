@@ -653,7 +653,9 @@ struct Sources {
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
     options: options::Loader,
+    stamina: stamina::Options,
     needs: food::Options,
+    healing_rate: Option<f32>,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
@@ -763,7 +765,7 @@ impl Sources {
                 return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
-            "EXTERNAL_OPTION" => return self.options.add(serde_json::from_str(text)?, file),
+            "EXTERNAL_OPTION" => return self.options.add(serde_json::from_str(text)?, file, index),
             "skill" | "ammo_effect" | "ammunition_type" => {
                 return self.items.ranged.add(&serde_json::from_str(text)?)
             }
@@ -876,6 +878,12 @@ impl Sources {
 
     fn resolve(mut self) -> Result<Catalog> {
         self.options.each(|record| {
+            if record["name"] == "PLAYER_HEALING_RATE" {
+                let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
+                ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
+                self.healing_rate = Some(rate);
+            }
+            self.stamina.add(record)?;
             self.magic.option(record)?;
             self.needs.add(record)?;
             self.items.ranged.add(record)
@@ -932,9 +940,9 @@ impl Sources {
             damaged_soul: injuries.damaged_soul,
             items,
             hit_weights: self.hit_weights.resolve()?,
-            stamina: StaminaRules::read(&options)?,
+            stamina: self.stamina.resolve(),
             needs: self.needs.rates,
-            healing_rate: options.healing_rate()?,
+            healing_rate: self.healing_rate.unwrap_or(0.0002),
             options,
             climate: self.climate,
             builds,
