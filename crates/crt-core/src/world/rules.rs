@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::{BnSave, World};
 
 /// Every release that records a wave, oldest first, with its wave number.
-const RELEASES: &[(&str, u16)] = &[("0.207.0", 0)];
+const RELEASES: &[(&str, u16)] = &[("0.207.0", 0), ("0.208.0", 1)];
 
 /// The rules a game started with. Worlds, imports and campaigns of 0.206.0
 /// and earlier have none.
