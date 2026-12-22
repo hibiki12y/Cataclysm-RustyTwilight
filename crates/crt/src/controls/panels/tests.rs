@@ -900,6 +900,27 @@ fn a_report_stays_until_the_next_action() {
     }
 }
 
+/// Paste a text that is one byte too long into a note and into the filter.
+/// Nothing of it may stay in the field, or the next shorter text of a client
+/// would follow the old letters. The next text that fits is taken whole.
+#[test]
+fn a_text_that_does_not_fit_leaves_the_field_alone() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let text = |text: String| Command::Text { text };
+    table.done(open(ID), &mut game);
+    for (command, limit) in [(act(0, 'n'), 60), (Command::Key { key: '/' }, FILTER_LIMIT)] {
+        table.done(command, &mut game);
+        table.type_keys("qr", &mut game);
+        let before = encode(&game);
+        table.refused(text("x".repeat(limit - 1)), &mut game, Refused::Text);
+        assert!(encode(&game) == before);
+        table.done(text("x".repeat(limit - 2)), &mut game);
+        assert_eq!(game.text_field().unwrap().text.len(), limit);
+        table.press(Input::Esc, &mut game);
+    }
+}
+
 /// A client without a screen plays with commands and snapshots alone, both
 /// as JSON. It finds the list and its rows in the data, writes a note, saves
 /// in the middle of the text and goes on after loading the slot.

@@ -29,7 +29,8 @@ pub(crate) enum Command {
     Press {
         key: Input,
     },
-    /// Composed or pasted text. Refused unless a text field is open.
+    /// Composed or pasted text. Refused unless a text field is open and the
+    /// whole text fits.
     Text {
         text: String,
     },
@@ -117,8 +118,8 @@ pub(crate) enum Reply {
     /// The chosen slot is about to be overwritten or read. The same command
     /// again confirms.
     Confirm,
-    /// Nothing was recorded for the refused part. Letters typed before a
-    /// refused one stay, and a route has ended.
+    /// Nothing was recorded for the refused part, and a route has ended. A
+    /// refused text leaves its field as it was.
     // The terminal shows no reason, so only SDL and the tests read it.
     #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
@@ -306,14 +307,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if text.chars().any(char::is_control) {
                 return Err(Refused::Text.because("text contains a control character"));
             }
-            // A full stop or slash can close the field. The next letter
-            // would then be a command.
-            for ch in text.chars() {
-                if !game.editing() {
-                    break;
-                }
-                saved &= press_key(ch, game, storage).map_err(|e| Refused::Text.with(e.detail))?;
-            }
+            game.type_text(&text).map_err(|e| Refused::Text.with(e))?;
+            saved = autosaved(game, storage);
         }
         // 'r' passes every menu and reaches the restart. Open always
         // closes a text field first, so there it is never a letter.
@@ -994,6 +989,9 @@ pub(crate) mod tests {
             table.refused(text(control), &mut game, Refused::Text);
             assert_eq!(game.menu.filter, "");
         }
+        // A text that does not fit leaves nothing behind.
+        table.refused(text(&"q".repeat(300)), &mut game, Refused::Text);
+        assert_eq!(game.menu.filter, "");
         table.done(text("qPr"), &mut game);
         assert_eq!(game.menu.filter, "qpr");
         screens(&game, ("qpr", "qpr"));
@@ -1025,6 +1023,7 @@ pub(crate) mod tests {
         table.done(text("QRP 온별"), &mut game);
         assert_eq!(game.mobility.pet_name.as_deref(), Some("QRP 온별"));
         table.refused(text("가나다라마바사"), &mut game, Refused::Text);
+        assert_eq!(game.mobility.pet_name.as_deref(), Some("QRP 온별"));
         assert_eq!(game.commands(), "a");
     }
 

@@ -625,6 +625,38 @@ impl<'a> Session<'a> {
         self.settle()
     }
 
+    /// Type a whole text into the open field. A full stop or slash can close
+    /// a search; the rest is then dropped, because it would be commands. A
+    /// text that does not fit leaves the field as it was.
+    pub(crate) fn type_text(&mut self, text: &str) -> Result<()> {
+        // Typing is free, so only the menu that holds the field changes.
+        let before = (
+            self.menu.clone(),
+            self.crafting.clone(),
+            self.homestead.clone(),
+            self.vehicle.clone(),
+            self.mobility.clone(),
+            self.panel.clone(),
+        );
+        for ch in text.chars() {
+            if !self.editing() {
+                break;
+            }
+            if let Err(error) = self.key(ch) {
+                (
+                    self.menu,
+                    self.crafting,
+                    self.homestead,
+                    self.vehicle,
+                    self.mobility,
+                    self.panel,
+                ) = before;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// A choice can make the survivor pass out.
     fn settle(&mut self) -> Result<()> {
         if self.mission.world.resolve_effect_sleep()? {
