@@ -28,6 +28,7 @@ Rules for everyone:
 - ${a.repo} is the user's own checkout. Never edit, stage, commit, stash, reset or clean anything there. You may run ${TOOL} show ID (package details) and read files.
 - Work only below ${a.root}, in the checkout named in your task. Never push, never touch the branch ${a.branch}, never delete a branch or worktree you did not create.
 - Keep worktrees, build output and temporary files on this disk, below ${a.root}. Do not use /hdd or ~/.cache (it links to /hdd). Never use a build directory of another lane. Stop and report when less than 40 GiB is free.
+- Keep every script, log, settings file and other temporary file in <checkout>-tmp. Never use the shared scratchpad directory: agents have overwritten each other's files of the same name there.
 - No git log -S or -G: this partial clone would download history.
 - Prefix every cargo command with the environment given in your task. Use ${TESTS} [cargo test selection] instead of plain cargo test: it runs every selected test in parallel processes (the whole workspace takes about 6 minutes to build and 2 to run). Run only the tests that your change can affect, unless your task says otherwise.
 - cargo fmt and clippy live in ${a.root}/tools, not in the system: ${a.root}/tools/root/usr/bin (1.75, matches the installed rustc) and ${a.root}/tools/stable/bin (the stable toolchain that CI uses). Put one of them first in PATH for these commands only. Use CARGO_TARGET_DIR=<checkout>-clippy for clippy. Final checks of a package are cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings with 1.75. Do not install anything.
@@ -39,6 +40,8 @@ Rules for everyone:
 - Commit messages: Conventional Commits in English without a body, ending with the line "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>".
 - A campaign or save from an earlier release must replay unchanged. New rules apply only from this wave's gate (see world/rules.rs once wave 0 is merged).
 `
+// Late rounds find real defects in large packages, and a package left out delays the next wave.
+const ROUNDS = 5
 const PREP = { type: 'object', required: ['ok', 'reason', 'base'], properties: { ok: { type: 'boolean' }, reason: { type: 'string' }, base: { type: 'string', description: 'commit from which lanes start' } } }
 const CAP = { type: 'object', required: ['written', 'file', 'case', 'expected'], properties: { written: { type: 'boolean' }, file: { type: 'string' }, case: { type: 'string', description: 'Catch tag' }, expected: { type: 'string', description: 'what the capture measures' } } }
 const CAPRUN = { type: 'object', required: ['base', 'captures', 'problems'], properties: { base: { type: 'string' }, problems: { type: 'array', items: { type: 'string' } }, captures: { type: 'array', items: { type: 'object', required: ['package', 'passed', 'path', 'measured'], properties: { package: { type: 'string' }, passed: { type: 'boolean' }, path: { type: 'string' }, measured: { type: 'string', description: 'the measured BN values' } } } } } }
@@ -51,7 +54,7 @@ const REVIEW = { type: 'object', required: ['accept', 'problems'], properties: {
 const MERGES = { type: 'object', required: ['merged', 'rejected', 'tests'], properties: { tests: { type: 'string', description: 'commands and results on the final commit' },
   merged: { type: 'array', items: { type: 'object', required: ['id', 'commit', 'conflicts'], properties: { id: { type: 'string' }, commit: { type: 'string' }, conflicts: { type: 'array', items: { type: 'string' } } } } },
   rejected: { type: 'array', items: { type: 'object', required: ['id', 'reason'], properties: { id: { type: 'string' }, reason: { type: 'string' } } } } } }
-const CHECK = { type: 'object', required: ['passed', 'not_run', 'failures'], properties: { passed: { type: 'boolean' }, not_run: { type: 'array', items: { type: 'string' } }, failures: { type: 'array', items: { type: 'object', required: ['what', 'evidence', 'package'], properties: { what: { type: 'string' }, evidence: { type: 'string' }, package: { type: 'string', description: 'likely package id or "unknown"' } } } } } }
+const CHECK = { type: 'object', required: ['passed', 'not_run', 'failures'], properties: { passed: { type: 'boolean' }, not_run: { type: 'array', items: { type: 'string' } }, failures: { type: 'array', items: { type: 'object', required: ['what', 'evidence', 'package', 'severity'], properties: { severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, what: { type: 'string' }, evidence: { type: 'string' }, package: { type: 'string', description: 'likely package id or "unknown"' } } } } } }
 
 phase('Prepare')
 const prep = await agent(`${COMMON}
@@ -112,13 +115,13 @@ Implement one package completely. ${task}
 If the package cannot be finished, commit what is sound, return partial or blocked and say exactly what is missing.`, { label: `build:${p.id}`, phase: 'Implement', schema: DONE })
   if (!res) return { id: p.id, error: 'the implementing agent failed' }
   let review = null
-  for (let round = 0; round < 3 && res.status !== 'blocked'; round++) {
+  for (let round = 0; round < ROUNDS && res.status !== 'blocked'; round++) {
     review = await agent(`${COMMON}
 Review the branch ${branch} (git diff ${base}...${branch}) for package ${p.id}. You did not write it. ${task}
 Do not edit files. You may run tests in ${dir} with its cargo environment; nobody else uses it now. Read the BN source yourself and look for: behaviour that differs from BN without being declared, rules active in earlier campaigns, state lost or accepted without checks on restore, panics or overflow on imported values, acceptance criteria without a real test, tests that would pass without the change, edits outside the write set, duplicated mechanisms.
 The author reports: ${JSON.stringify(res)}
 Accept only without blocker or major problems. Give evidence for each problem.`, { label: `review:${p.id}${round ? `#${round + 1}` : ''}`, phase: 'Implement', schema: REVIEW })
-    if (!review || review.accept || round === 2) break
+    if (!review || review.accept || round === ROUNDS - 1) break
     const fixed = await agent(`${COMMON}
 Fix the review findings on branch ${branch}. ${task}
 Check each finding against the code and BN first. Fix the ones that are right, and explain the ones that are wrong with evidence. Then repeat the final checks (fmt, clippy, affected tests) and commit.
@@ -155,14 +158,17 @@ if (!merged.length) return { wave: a.wave, stopped: 'integrate', base, built, re
 
 phase('Verify')
 const ids = merged.map(m => m.id).join(', ')
+// Playing every new screen by hand is the slowest check by far, so several agents share it.
+const groups = []
+merged.forEach((x, i) => { const n = Math.ceil(merged.length / 3); (groups[i % n] = groups[i % n] || []).push(x.id) })
 const checks = [
   ['tests', `Run all Rust tests from a build without incremental data: ${target(INT, 0)} ${TESTS}, then the doc tests. At the same time run ${TESTS} -p cataclysm-rusty-twilight --features graphics,lua with CARGO_TARGET_DIR=${INT}-features, cargo fmt --all -- --check and cargo clippy --workspace --all-targets --locked -- -D warnings, once with 1.75 and default features and once with the stable toolchain and --all-features, each in its own target directory.`],
   ['saves', `Use a release build in ${INT} with CARGO_TARGET_DIR=${INT}-release, once for all of your steps. Run crates/scripts/native-save-smoke.py (it needs the BN test executable: ${a.root}/BUILD-NATIVE.md describes the existing build in ${a.root}/integration; use that build when its src/, data/ and tests/ equal those of ${BRANCH}, otherwise build in ${INT}), crates/scripts/import-smoke.py and crates/scripts/upgrade-history.sh. Read each script's --help or header first and use its --jobs option.`],
-  ['client', `Build the client with CARGO_TARGET_DIR=${INT}-client. Use every new screen, command and message of ${ids} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Use a separate save directory.`],
+  ...groups.map((g, i) => [`client-${i + 1}`, `Build the client with ${JOBS} and CARGO_TARGET_DIR=${INT}-client (other agents use the same directory with the same settings, so only the first one builds; copy the finished executable to your temporary directory). Use every new screen, command and message of ${g.join(', ')} in the real terminal client, in Korean and English at 56×21 and 80×24, save in the middle and resume in a new process. Other agents check the other packages. Run the four combinations of language and size at the same time, each with its own save directory.`]),
   ['review', `Do not build or edit. Read the whole diff ${base}...${BRANCH} as one change. Look for interactions between packages that no single review could see: order of effects within a turn, two owners of one state, double damage or double time cost, mechanisms built twice, rules outside the wave gate, and fields that the restore check does not cover.`],
 ]
 const verify = round => parallel(checks.map(([k, t]) => () => agent(`${COMMON}
-Verify the integrated wave in ${INT} on ${BRANCH}. Merged packages: ${ids}. Report only; do not fix or commit anything. List every step that you could not run under not_run.
+Verify the integrated wave in ${INT} on ${BRANCH}. Merged packages: ${ids}. Report only; do not fix or commit anything. Temporary files: ${INT}-tmp/${k}. Report minor problems too, with their severity. passed is false only when a check failed or a problem is a blocker or major. List every step that you could not run under not_run.
 ${t}`, { label: `verify:${k}${round ? `#${round + 1}` : ''}`, phase: 'Verify', schema: CHECK }).then(r => ({ check: k, ...(r || { passed: false, not_run: ['the agent failed'], failures: [] }) }))))
 let results = (await verify(0)).filter(Boolean)
 for (let round = 1; round < 3 && results.some(r => r.failures.length); round++) {
