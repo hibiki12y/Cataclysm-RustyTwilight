@@ -18,3 +18,7 @@ unicode-width = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# The game reads 27 MB of JSON at each start, and so does nearly every test.
+[profile.dev.package.serde_json]
+opt-level = 3
