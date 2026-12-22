@@ -1451,14 +1451,14 @@ impl View {
                         AMBER,
                         line(tr("발효종 회복 중", "Sourdough starter recovering")),
                     )
-                } else if !status.traits.is_empty() {
-                    line(&format!(
-                        "{} {}",
-                        tr("특성", "Traits"),
-                        status.traits.iter().cloned().collect::<Vec<_>>().join(", ")
-                    ))
                 } else {
-                    rule.clone()
+                    let traits = world.shown_resident_traits(npc.id);
+                    if traits.is_empty() {
+                        rule.clone()
+                    } else {
+                        let label = tr("특성", "Traits");
+                        line(&format!("{label} {}", traits.join(", ")))
+                    }
                 }
             } else {
                 rule.clone()

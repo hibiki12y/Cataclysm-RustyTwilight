@@ -1,13 +1,23 @@
 //! Exercise conversation, orders and trade through normal terminal keys.
 
 use super::*;
-use crt_core::community::{CommunityCatalog, Duty, QuestStatus};
+use crt_core::community::{CommunityCatalog, Duty, NpcAction, QuestStatus};
+
+fn community() -> &'static CommunityCatalog {
+    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
+    COMMUNITY.get_or_init(|| {
+        let (data, _) = populated_catalog();
+        CommunityCatalog::load(data.source().unwrap()).unwrap()
+    })
+}
 
 fn neighbors(templates: &[&str]) -> Session<'static> {
+    neighbors_of(community(), templates)
+}
+
+fn neighbors_of(catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
-    let catalog = COMMUNITY.get_or_init(|| CommunityCatalog::load(data.source().unwrap()).unwrap());
     let map: MapSpec = serde_json::from_value(serde_json::json!({
         "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
     }))
@@ -248,16 +258,17 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
     });
 }
 
-/// A huge boomer dies beside one of two neighbors. The talk menu names the
-/// bile on that one with the seconds left, and nothing on the other.
-#[test]
-fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
-    let mut game = neighbors(&["survivor_camper", "NPC_evac_shelter_survivor"]);
+/// Stand the neighbors around the survivor and kill a huge boomer in the
+/// northeast. Its bile lands on every square beside it.
+fn burst_boomer(templates: &[&str]) -> Session<'static> {
+    let mut game = neighbors(templates);
     let w = &mut game.mission.world;
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w.enable_monster_tactics().unwrap();
+    w.enable_environment(crt_core::Calendar::default(), 42)
+        .unwrap();
     w.enable_lifecycle(42).unwrap();
     w.enable_death_effects().unwrap();
     w.spawn_monster(Point { x: 3, y: 1 }, "mon_boomer_huge")
@@ -270,6 +281,105 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     while w.kills() == 0 {
         w.apply(crt_core::Action::Step(Direction::NorthEast));
     }
+    game
+}
+
+/// The sign on one square of the text map, counted from the survivor.
+fn sign_at(game: &Session, screen: &str, at: Point) -> Option<char> {
+    let here = game.mission.world.player();
+    let grid: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    // The sidebar, which also uses an @, starts after three blanks.
+    let (row, col) = screen.lines().enumerate().find_map(|(y, line)| {
+        let map = line.split("   ").next()?;
+        Some((y, map.chars().position(|c| c == '@')?))
+    })?;
+    // A wide screen leaves one column between two squares.
+    let step = if grid[row].get(col + 1) == Some(&' ') {
+        2
+    } else {
+        1
+    };
+    let col = (col + step * usize::from(at.x)).checked_sub(step * usize::from(here.x))?;
+    let row = (row + usize::from(at.y)).checked_sub(here.y.into())?;
+    grid.get(row)?.get(col).copied()
+}
+
+/// The bile of a huge boomer covers the square of a neighbor. Like a monster,
+/// the resident stands above it: a green N for a friend and a red X for an
+/// enemy, who would otherwise strike from a square that looks empty. The
+/// square without a resident still shows the bile.
+#[test]
+fn a_resident_is_drawn_above_the_bile_on_the_square() {
+    for (template, sign, tint) in [("survivor_camper", 'N', MINT), ("bandit", 'X', DANGER)] {
+        let game = burst_boomer(&[template]);
+        let w = &game.mission.world;
+        let at = w.player().neighbor(Direction::East).unwrap();
+        let free = w.player().neighbor(Direction::North).unwrap();
+        assert_eq!(w.npc_at(at).unwrap().hostile, sign == 'X');
+        for p in [at, free] {
+            assert_eq!(w.shown_field(p).unwrap().0, crt_core::FieldKind::Bile);
+            assert!(w.harmful_field(p));
+        }
+        screens(&game, |_, screen| {
+            assert_eq!(sign_at(&game, screen, at), Some(sign), "{screen}");
+            assert_eq!(sign_at(&game, screen, free), Some('%'), "{screen}");
+        });
+        let view = View {
+            language: Language::En,
+            color: true,
+        };
+        let frame = view.frame(&game, 80, 24);
+        assert!(frame.contains(&view.paint(tint, sign)), "{frame}");
+    }
+}
+
+/// Aim a grenade across a neighbor, throw it and let another resident step on
+/// it. The dots of the flight path and the lit charge leave both visible, as
+/// they do with monsters. The time to the blast stays below the map.
+#[test]
+fn a_resident_is_drawn_above_a_flight_path_and_a_lit_charge() {
+    let mut game = neighbors(&["survivor_camper"]);
+    let w = &mut game.mission.world;
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    let here = w.player();
+    let neighbor = here.neighbor(Direction::East).unwrap();
+    let beyond = neighbor.neighbor(Direction::East).unwrap();
+    let grenade = w.map().catalog().item_kind("grenade").unwrap();
+    let grenade = w.give_starting_item(grenade).unwrap();
+    game.replay(&format!(";{grenade}@")).unwrap();
+    while game.aim.unwrap().target.x < beyond.x {
+        game.key('d').unwrap();
+    }
+    assert_eq!(game.aim.unwrap().target, beyond);
+    screens(&game, |_, screen| {
+        assert_eq!(sign_at(&game, screen, beyond), Some('X'), "{screen}");
+        assert_eq!(sign_at(&game, screen, neighbor), Some('N'), "{screen}");
+    });
+    game.key('.').unwrap();
+    let w = &mut game.mission.world;
+    let charge = w.active_explosives()[0].position;
+    assert_ne!(charge, neighbor);
+    screens(&game, |_, screen| {
+        assert_eq!(sign_at(&game, screen, charge), Some('^'), "{screen}");
+    });
+    let w = &mut game.mission.world;
+    w.spawn_npc("survivor_camper", charge).unwrap();
+    screens(&game, |lang, screen| {
+        assert_eq!(sign_at(&game, screen, charge), Some('N'), "{screen}");
+        assert!(
+            screen.contains(lang.text("^ 폭발까지", "^ Blast in")),
+            "{screen}"
+        );
+    });
+}
+
+/// A huge boomer dies beside one of two neighbors. The talk menu names the
+/// bile on that one with the seconds left, and nothing on the other.
+#[test]
+fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
+    let mut game = burst_boomer(&["survivor_camper", "NPC_evac_shelter_survivor"]);
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
@@ -311,6 +421,52 @@ fn mission_events_select_the_current_dialogue_stage() {
         assert!(screen.contains(&script.failure), "{screen}")
     });
     assert_eq!(session.mission.world.elapsed_moves(), 200);
+}
+
+/// A patient who asks for an inhaler has asthma, and the bartender who got his
+/// yeast can sell brandy. The talk menu names the first trait. The second only
+/// tracks a conversation: BN never displays it, so no id may reach the player.
+#[test]
+fn a_resident_shows_the_names_of_traits_but_no_internal_ones() {
+    for (job, paid, id, name) in [
+        ("MISSION_GET_INHALER", None, "ASTHMA", Some("Asthmatic")),
+        (
+            "MISSION_RANCH_BARTENDER_2",
+            Some(("yeast", 20)),
+            "NPC_BRANDY",
+            None,
+        ),
+    ] {
+        let (catalog, owner) = community().with_mission(job, None).unwrap();
+        let mut game = neighbors_of(&catalog, &[owner.as_str()]);
+        let w = &mut game.mission.world;
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        if let Some((item, count)) = paid {
+            w.place_item_by_id(Point { x: 1, y: 1 }, item, count)
+                .unwrap();
+            w.interact_npc(
+                1,
+                NpcAction::Complete {
+                    skills: Default::default(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(w.mission_rewards().unwrap().residents[&1]
+            .traits
+            .contains(id));
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            assert!(!screen.contains(id), "{screen}");
+            let label = lang.text("특성", "Traits");
+            match name {
+                Some(name) => assert!(screen.contains(&format!("{label} {name}")), "{screen}"),
+                None => assert!(!screen.contains(label), "{screen}"),
+            }
+        });
+    }
 }
 
 /// The mission panel names the actual BN bakery at both supported widths.

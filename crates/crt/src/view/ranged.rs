@@ -45,7 +45,7 @@ impl Sight {
         }
     }
 
-    /// Keep the player and intervening monsters visible. The selected
+    /// Keep the player and intervening monsters and residents visible. The selected
     /// monster is identified by name and HP in the side panel.
     pub fn marker(&self, point: Point, occupied: bool) -> Option<(u8, char)> {
         if point == self.target {
