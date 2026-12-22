@@ -33,7 +33,7 @@ pub(crate) enum Command {
     Text {
         text: String,
     },
-    /// Exact session key. Lists and buttons send this: Key 'p' is Persuade,
+    /// Exact session key. Key 'p' is Persuade as in older replays,
     /// Press 'p' is Save. Outside text input 'r' is refused.
     Key {
         key: char,
@@ -803,10 +803,11 @@ pub(crate) mod tests {
         assert_eq!(game.commands(), "a");
     }
 
-    /// The scavenger of a real assignment can be persuaded with the letter p
-    /// of the action list. The physical key P saves the open conversation.
+    /// The scavenger of a real assignment can be persuaded with the listed
+    /// key +, typed or chosen. The physical key P saves the open conversation.
+    /// The session letter p of older replay files still means the same.
     #[test]
-    fn a_listed_p_persuades_and_the_physical_p_saves() {
+    fn plus_persuades_and_the_physical_p_saves() {
         let mut game = campaign(CampaignRules::default(), Some("MISSION_SCIENCE_REP_1"));
         let mut table = Table::new(&game);
         let mut keys = String::from("\"a.aeddvag");
@@ -836,18 +837,28 @@ pub(crate) mod tests {
         }
         table.type_keys("\"", &mut game);
         for language in [Language::Ko, Language::En] {
-            let entry = ('p', language.text("설득", "Persuade"));
+            let entry = ('+', language.text("설득", "Persuade"));
             assert!(language.actions(&game).1.contains(&entry));
         }
         let talk = game.community.input;
         table.press(Input::Char('p'), &mut game);
         assert_eq!(game.community.input, talk);
         assert_eq!(table.file(0), encode(&game));
-        table.done(Command::Key { key: 'p' }, &mut game);
-        assert_eq!(
-            game.community.input,
-            crate::controls::CommunityInput::Persuade
-        );
+        for command in [
+            Command::Key { key: 'p' },
+            Command::Key { key: '+' },
+            Command::Press {
+                key: Input::Char('+'),
+            },
+        ] {
+            table.done(Command::Key { key: 'i' }, &mut game);
+            assert_eq!(game.community.input, talk);
+            table.done(command, &mut game);
+            assert_eq!(
+                game.community.input,
+                crate::controls::CommunityInput::Persuade
+            );
+        }
         let mut typed = Session::new(game.initial.clone());
         typed.replay(&keys).unwrap();
         typed.replay("\"p.").unwrap();

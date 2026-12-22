@@ -1480,7 +1480,7 @@ impl View {
                 offer.price
             )));
             lines.push(line(&format!(
-                "P {} {}%   H {} {}%",
+                "+ {} {}%   H {} {}%",
                 tr("설득", "Persuade"),
                 offer.persuade,
                 tr("위협", "Intimidate"),

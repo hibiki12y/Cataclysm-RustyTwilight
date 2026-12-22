@@ -13,7 +13,7 @@ The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client
 - Ask for text with Step::Text and for a square or rectangle with Step::Square or Step::Area. Do not build your own editor, encoding or map cursor.
 - PanelDef.choose decides from the row id and the deed alone and checks everything itself, because replay calls it without an open screen. Return Changed only when the game state changed, also when no time passed.
 - Everything clickable carries the Command to send back. Rows use physical or stored ids, never positions. A choice whose row no longer exists is refused and changes nothing.
-- The physical keys P, Q and R belong to save, quit and restart. An action list may use 'p' as its session key, because it sends Key and not Press. 'r' may never be a session key: outside text input it reaches the restart code in every menu, and client::apply refuses it. 'q' has no use as a session key.
+- The physical keys P, Q and R belong to save, quit and restart. An action list shows only keys that can also be typed: persuasion is '+', while its old session key 'p' stays valid in replay files and as Key. 'r' may never be a session key: outside text input it reaches the restart code in every menu, and client::apply refuses it. 'q' has no use as a session key.
 - Record a new action only through the shared record form. Never change the spelling of an existing recorded action. Test it by doing the action, saving, loading and saving to the same file again.
 - Arrow keys and other navigation in lists and menus spend no game time and confirm nothing. On the map and on the vehicle drive screen the arrows are the movement and driving keys.
 - Anything new on the map goes through Seen in view/sight.rs and then into Scene. Each new kind needs a test with a hidden object that must be absent from the JSON and a visible one that must be present.
@@ -51,7 +51,7 @@ pub(crate) enum Command {
     Press { key: Input },
     /// Composed or pasted text without control characters. Refused unless Session::editing().
     Text { text: String },
-    /// Exact session key. Lists and buttons send this: Key 'p' is Persuade, Press 'p' is Save.
+    /// Exact session key. Lists and buttons send this. Key 'p' is Persuade as in older replays, Press 'p' is Save.
     /// 'r' and 'R' are refused outside text input.
     Key { key: char },
     /// Leave the current screen first (cancel), then Key. The same rule for 'r'.
@@ -311,7 +311,6 @@ pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 
 - Web server, accounts, lobby, WebSocket, browser client, message format and distribution to watchers. They need only Command as input and Snapshot as output. Several players in one world stays excluded.
 - User decision: should R ask before it restarts? Today R and then Q replaces both the save and the autosave with a new game. The Restart command makes a question possible, but it changes current behaviour.
-- Small separate fix: the security terminal task cannot be chosen. Its key is 'r' (controls/homestead.rs:71), but in the homestead menu 'r' restarts the game (controls.rs:708 and 902). I found this by reading the code; no test covers the menu path. It needs another letter.
 - One shared path to open or resume a game for the command line, the SDL title and a later web process (main.rs:1701-1860, graphics/title/mod.rs:258-347). No planned package has to change when it comes.
 - Small separate fix: the SDL title resumes a save without load_teachers (graphics/title/mod.rs:299 against main.rs:1773-1782). First test it with a spell-teacher save.
 - Small separate fix: play without a terminal draws one frame and replaces the --save file with a new game (main.rs:1811-1859). At the latest before a server starts the process with pipes.

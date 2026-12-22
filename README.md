@@ -1307,7 +1307,7 @@ cargo run --quiet --locked -- --campaign --quest-id MISSION_SCIENCE_REP_1 --repl
 cargo run --quiet --locked -- --load supply-v115.json --replay ''
 ```
 
-Find the scavenger near five open crates in the field. In the conversation menu press **P** to persuade or **H** to intimidate and confirm with **.**. You can also press **B** to buy the instrument.
+Find the scavenger near five open crates in the field. In the conversation menu press **+** to persuade or **H** to intimidate and confirm with **.**. You can also press **B** to buy the instrument.
 
 ## Join the Necropolis expedition
 
@@ -1373,7 +1373,7 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_ROBOFAC_IN
 cargo run --quiet --locked -- --load epsilon-v121.json --replay ''
 ```
 
-The fire door consoles on B2 and B4 cannot be used by hand yet: their key in the **|** menu is **R**, which restarts the campaign instead. On B6 step on a pressure plate to reveal the second elevator. Recover the document on B10 and report at the intercom.
+On B2 and B4 stand next to a fire door console and press **|**, the direction, **Z** and **.**. On B6 step on a pressure plate to reveal the second elevator. Recover the document on B10 and report at the intercom.
 
 ## Check suppressor wear
 
@@ -1418,7 +1418,7 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCIENCE_RE
 cargo run --quiet --locked -- --load rooms-v125.json --replay ''
 ```
 
-At seed 42 the cells are on B1 and the kennels are on B2. Another seed may place an armory. Its console cannot be used by hand yet: the key in the **|** menu is **R**, which restarts the campaign instead.
+At seed 42 the cells are on B1 and the kennels are on B2. If you find an armory on another seed, stand beside its console and press **|**, the direction, **Z** and **.** to unlock the door.
 
 ## Report a hunt completed in BN
 

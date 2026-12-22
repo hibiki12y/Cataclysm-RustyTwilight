@@ -505,8 +505,8 @@ impl View {
                     lines.push(self.paint(
                         MINT,
                         line(tr(
-                            "R 무기고 잠금 해제 (보안 3)",
-                            "R unlock armory (security 3)",
+                            "Z 무기고 잠금 해제 (보안 3)",
+                            "Z unlock armory (security 3)",
                         )),
                     ));
                 }
@@ -514,8 +514,8 @@ impl View {
                     lines.push(self.paint(
                         MINT,
                         line(tr(
-                            "R 방화문 잠금 해제 (보안 5)",
-                            "R unlock fire doors (security 5)",
+                            "Z 방화문 잠금 해제 (보안 5)",
+                            "Z unlock fire doors (security 5)",
                         )),
                     ));
                 }

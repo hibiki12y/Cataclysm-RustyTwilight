@@ -816,7 +816,10 @@ fn supply_drop_bilingual_choices_and_confirmation_resume() {
     let mut s = field_assignment("MISSION_SCIENCE_REP_1");
     let id = s.mission.world.supply_drop().unwrap().scavenger;
     walk(&mut s, Some(id));
-    s.replay("\"h").unwrap();
+    // P saves in the live clients, so + selects the persuasion there.
+    s.replay("\"+").unwrap();
+    assert_eq!(s.community.input, crate::controls::CommunityInput::Persuade);
+    s.key('h').unwrap();
     let mut s = resume(&s);
     assert_eq!(s.community.selected(&s.mission.world).unwrap().id, id);
     for (language, p, h) in [
@@ -829,7 +832,9 @@ fn supply_drop_bilingual_choices_and_confirmation_resume() {
         }
         .frame(&s, 72, 27);
         assert!(
-            frame.contains("microcentrifuge") && frame.contains(p) && frame.contains(h),
+            frame.contains("microcentrifuge")
+                && frame.contains(&format!("+ {p}"))
+                && frame.contains(&format!("H {h}")),
             "{frame}"
         );
     }
@@ -841,6 +846,75 @@ fn supply_drop_bilingual_choices_and_confirmation_resume() {
     assert_eq!(w.item_id(w.instance(item).unwrap().kind), "microcentrifuge");
     assert_eq!(s.mission.community_report().unwrap().received, 1);
     assert!(s.replay("\"p").is_err());
+}
+
+/// Walk from the shelter to B2 of the microlab and choose the console task
+/// with the letters that a player types. The task once had the key R, which
+/// restarted the campaign. The core tests cover the unlocking itself.
+#[test]
+fn security_console_task_is_chosen_from_the_work_menu() {
+    use crate::client::tests::Table;
+    use crt_core::overmap::Vertical;
+    let (data, maps) = checkout();
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor {
+                strength: 20,
+                dexterity: 20,
+                melee: 10,
+                ..Survivor::new(data)
+            }),
+            quest_id: Some("MISSION_ROBOFAC_INTERCOM_4"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    s.replay("\"a.aeddvag").unwrap();
+    let approach = |s: &mut Session, goal: &dyn Fn(&crt_core::World, Point) -> bool| {
+        for _ in 0..400 {
+            let w = &s.mission.world;
+            assert!(!s.mission.phase.finished(), "survivor died");
+            if w.grabbed() {
+                s.replay("@g").unwrap();
+                continue;
+            }
+            if goal(w, w.player()) {
+                return;
+            }
+            let (width, height) = (w.map().width(), w.map().height());
+            let route = (0..width * height)
+                .map(|i| Point {
+                    x: i % width,
+                    y: i / width,
+                })
+                .filter(|&p| goal(w, p))
+                .filter_map(|p| w.walking_route(p))
+                .min_by_key(|r| r.moves)
+                .unwrap_or_else(|| panic!("no route on floor {}", w.elevation()));
+            let key = crate::controls::step_key(route.steps[0]);
+            s.key(key).unwrap();
+        }
+        panic!("the walk does not end");
+    };
+    let gate = s.mission.region_exit(Direction::East).unwrap();
+    approach(&mut s, &|_, p| p == gate);
+    s.key('d').unwrap();
+    for _ in 0..2 {
+        approach(&mut s, &|w, p| {
+            w.map().at(p).is_some_and(|t| Vertical::Down.available(t))
+        });
+        s.key('[').unwrap();
+    }
+    assert_eq!(s.mission.region_name(), "physics_microlab");
+    let commands = s.commands().to_owned();
+    let mut table = Table::new(&s);
+    table.type_keys("|z", &mut s);
+    assert_eq!(s.homestead.input, crate::controls::HomesteadInput::Security);
+    assert_eq!(s.commands(), commands);
+    assert_eq!(s.mission.world.elevation(), -2);
 }
 
 /// The shelter menu must identify a real underground destination at the

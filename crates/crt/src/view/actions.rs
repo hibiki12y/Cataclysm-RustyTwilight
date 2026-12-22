@@ -647,7 +647,7 @@ impl Language {
                     .and_then(|n| world.negotiation(n.id))
                     .is_some()
                 {
-                    options.insert(1, ('p', tr("설득", "Persuade")));
+                    options.insert(1, ('+', tr("설득", "Persuade")));
                     options.insert(2, ('h', tr("위협", "Intimidate")));
                 }
                 if let Some(npc) = game.community.selected(world) {

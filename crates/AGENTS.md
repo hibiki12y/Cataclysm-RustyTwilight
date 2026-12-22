@@ -662,8 +662,10 @@
   `Snapshot`. Map data goes through `Seen` in `crt/src/view/sight.rs`. Add a
   sign as a `Mark` there, not as a branch in `graphics/terrain.rs`. Read
   `outputs/crt-port/client-boundary.md` before you change either client.
-- Never use `r` as the key of a menu action: outside text input it restarts
-  the game. The homestead security task still has this defect.
+- Never use `p`, `q` or `r` as the key of a menu action: outside text input
+  they save, quit and restart. Where a replay file already uses such a
+  letter, keep it there and add another key for play (selective
+  purification `y`, persuasion `+`).
 - Test frames drawn with `sized_frame` also check that the text survives
   `Screen`. A new colour code that `Screen::parse` does not know fails there.
 - Build an older import with `older::rewind(&mut value, "0.205.0")` from
