@@ -166,6 +166,21 @@ fn the_mask_has_to_be_worn_to_filter_the_air() {
     assert_eq!(masked, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
+/// Some kinds have fewer than three intensities. The refusal must name the
+/// kind and its highest intensity, or the player has to guess. The highest
+/// one itself starts a campaign.
+#[test]
+fn a_hazard_above_its_highest_intensity_is_explained() {
+    let crt = Sandbox::new("");
+    let start = |field| crt.run(&["--campaign", "--hazard", field, "--replay", ""]);
+    let refused = start("fd_gas_remover:2");
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    let text = String::from_utf8_lossy(&refused.stderr);
+    let reason = "fd_gas_remover has no intensity 2. Its highest intensity is 1";
+    assert!(text.contains(reason), "{text}");
+    assert!(start("fd_gas_remover:1").status.success());
+}
+
 /// An old grid has its original unattenuated output. Reject fire commands
 /// and malformed new hazards without replacing an existing checkpoint.
 #[test]

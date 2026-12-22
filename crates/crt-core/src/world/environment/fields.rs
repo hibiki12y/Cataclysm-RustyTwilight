@@ -419,17 +419,22 @@ impl World<'_> {
         let spilled = kind == FieldKind::Water || kind.companion_field();
         ensure!(
             self.older_field(kind) || self.in_wave(1) && (spilled || !kind.classic()),
-            "invalid field"
+            "{} needs a rule that this game does not use",
+            kind.id()
         );
         self.lay_field(p, kind, intensity)
     }
 
     fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
-            self.hp > 0
-                && self.map.at(p).is_some()
-                && (1..=self.map.catalog().climate.fields[&kind].levels()).contains(&intensity),
-            "invalid field"
+            self.hp > 0 && self.map.at(p).is_some(),
+            "invalid place for a field"
+        );
+        let highest = self.map.catalog().climate.fields[&kind].levels();
+        ensure!(
+            (1..=highest).contains(&intensity),
+            "{} has no intensity {intensity}. Its highest intensity is {highest}",
+            kind.id()
         );
         let Some(e) = &mut self.environment else {
             anyhow::bail!("environment disabled")
