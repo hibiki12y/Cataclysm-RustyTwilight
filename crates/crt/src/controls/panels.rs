@@ -2,10 +2,6 @@
 //! its own file and adds one entry to `PANELS` in `controls.rs`. Keys, the
 //! mouse, the filter, text entry, the map cursor, the record in the history
 //! and the saved menu all come from here.
-//!
-//! No list of the game is registered yet, so the parts that only a list
-//! uses would count as dead code outside the tests.
-#![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) mod record;
 #[cfg(test)]
@@ -73,6 +69,7 @@ pub(crate) enum Deed {
 
 /// What the shared code does next. Only `Changed` is recorded and committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 pub(crate) enum Step {
     Changed,
     Free,

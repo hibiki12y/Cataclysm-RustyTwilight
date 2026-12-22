@@ -43,6 +43,15 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &panels::tests::WAVE,
 ];
 
+/// Some parts of the list screen are used by lists alone. While the game has
+/// none, `allow(dead_code)` keeps them. It must not hide what is still unused
+/// after that, so the first list does not compile until it is gone.
+#[cfg(not(test))]
+const _: () = assert!(
+    PANELS.is_empty(),
+    "remove this check and every attribute marked `Until the first list`"
+);
+
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
 const TO_RELAY: &str = "dddddd dddddd dddddd";
