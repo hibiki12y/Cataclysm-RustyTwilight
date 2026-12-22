@@ -1,13 +1,23 @@
 //! Exercise conversation, orders and trade through normal terminal keys.
 
 use super::*;
-use crt_core::community::{CommunityCatalog, Duty, QuestStatus};
+use crt_core::community::{CommunityCatalog, Duty, NpcAction, QuestStatus};
+
+fn community() -> &'static CommunityCatalog {
+    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
+    COMMUNITY.get_or_init(|| {
+        let (data, _) = populated_catalog();
+        CommunityCatalog::load(data.source().unwrap()).unwrap()
+    })
+}
 
 fn neighbors(templates: &[&str]) -> Session<'static> {
+    neighbors_of(community(), templates)
+}
+
+fn neighbors_of(catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
-    let catalog = COMMUNITY.get_or_init(|| CommunityCatalog::load(data.source().unwrap()).unwrap());
     let map: MapSpec = serde_json::from_value(serde_json::json!({
         "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
     }))
@@ -411,6 +421,52 @@ fn mission_events_select_the_current_dialogue_stage() {
         assert!(screen.contains(&script.failure), "{screen}")
     });
     assert_eq!(session.mission.world.elapsed_moves(), 200);
+}
+
+/// A patient who asks for an inhaler has asthma, and the bartender who got his
+/// yeast can sell brandy. The talk menu names the first trait. The second only
+/// tracks a conversation: BN never displays it, so no id may reach the player.
+#[test]
+fn a_resident_shows_the_names_of_traits_but_no_internal_ones() {
+    for (job, paid, id, name) in [
+        ("MISSION_GET_INHALER", None, "ASTHMA", Some("Asthmatic")),
+        (
+            "MISSION_RANCH_BARTENDER_2",
+            Some(("yeast", 20)),
+            "NPC_BRANDY",
+            None,
+        ),
+    ] {
+        let (catalog, owner) = community().with_mission(job, None).unwrap();
+        let mut game = neighbors_of(&catalog, &[owner.as_str()]);
+        let w = &mut game.mission.world;
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        if let Some((item, count)) = paid {
+            w.place_item_by_id(Point { x: 1, y: 1 }, item, count)
+                .unwrap();
+            w.interact_npc(
+                1,
+                NpcAction::Complete {
+                    skills: Default::default(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(w.mission_rewards().unwrap().residents[&1]
+            .traits
+            .contains(id));
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            assert!(!screen.contains(id), "{screen}");
+            let label = lang.text("특성", "Traits");
+            match name {
+                Some(name) => assert!(screen.contains(&format!("{label} {name}")), "{screen}"),
+                None => assert!(!screen.contains(label), "{screen}"),
+            }
+        });
+    }
 }
 
 /// The mission panel names the actual BN bakery at both supported widths.
