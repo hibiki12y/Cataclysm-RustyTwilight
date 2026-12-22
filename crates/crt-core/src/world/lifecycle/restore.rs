@@ -91,6 +91,7 @@ impl World<'_> {
             z.deployments.last().map_or(true, |birth| birth.at < now),
             "robot deployed after zone closed"
         );
+        z.check_births(now)?;
         let present: BTreeSet<_> = live.collect();
         for actor in &mut initial.zombies {
             let slot = actor.spawn_index;

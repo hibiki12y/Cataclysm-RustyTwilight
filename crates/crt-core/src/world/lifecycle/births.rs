@@ -20,8 +20,15 @@ use std::{borrow::Cow, collections::BTreeMap, iter::Peekable, slice::Iter};
 /// finds the origin of a creature by it, so the ranges may never move.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::world) enum SlotRange {
-    /// Placed with the map, or by a mission wave on it.
+    /// Placed with the map. A late ordinary spawn takes the number after the
+    /// last one in use, which can lie in the range of a mission.
     Map,
+    /// Monsters of an accepted job, a block for each job and offer.
+    Packs,
+    /// Cats that were in a cage when their BN save was imported.
+    CagedCats,
+    /// The zombie horde of an accepted job, a block for each offer.
+    Hordes,
     /// Came from another map. An ordinary late spawn may follow it here.
     Visitors,
     /// Every cause in [`BIRTHS`].
@@ -38,8 +45,12 @@ pub(in crate::world) enum SlotRange {
 }
 
 /// The first number of each range. It ends where the next one starts.
-const RANGES: [(SlotRange, usize); 9] = [
+const RANGES: [(SlotRange, usize); 12] = [
+    // A native area has at most 120x120 ordinary spawns.
     (SlotRange::Map, 0),
+    (SlotRange::Packs, 1 << 20),
+    (SlotRange::CagedCats, (1 << 21) - 16_384),
+    (SlotRange::Hordes, 1 << 21),
     // A legal snapshot has at most 2^22 squares with one spawn on each.
     (SlotRange::Visitors, 1 << 22),
     (SlotRange::Births, 1 << 23),
@@ -66,13 +77,20 @@ impl SlotRange {
         RANGES[self as usize].1
     }
 
-    fn of(slot: usize) -> Self {
+    /// How many numbers a range before the last one holds.
+    pub(in crate::world) const fn size(self) -> usize {
+        RANGES[self as usize + 1].1 - self.start()
+    }
+
+    pub(in crate::world) fn of(slot: usize) -> Self {
         let next = RANGES.partition_point(|&(_, first)| first <= slot);
         RANGES[next - 1].0
     }
 
     /// Whether a rebuilt creature has the marks of its range. A cause that
     /// used the numbers of another one would change after the next load.
+    /// Mission monsters have no mark, so the mission checks their numbers
+    /// when it builds them, for play and for a load alike.
     pub(super) fn check(slot: usize, actor: &Monster<'_>) -> Result<()> {
         let range = Self::of(slot);
         ensure!(
@@ -170,6 +188,16 @@ pub(in crate::world) struct Newborn<'b> {
 }
 
 impl Population {
+    /// Births happen on the active map only. `closed` is the last move
+    /// that this one was active.
+    pub(super) fn check_births(&self, closed: u64) -> Result<()> {
+        ensure!(
+            self.births.last().map_or(true, |birth| birth.at <= closed),
+            "birth after zone closed"
+        );
+        Ok(())
+    }
+
     pub(super) fn recorded_birth(&self, slot: usize) -> Option<u64> {
         let index = slot.checked_sub(SlotRange::Births.start())?;
         self.births.get(index).map(|birth| birth.at)
@@ -262,46 +290,69 @@ impl<'a> World<'a> {
     }
 
     /// Apply a cause to a whole body on this map. A pulped body, a species
-    /// the cause does not cover and an occupied square are errors that
-    /// change nothing.
+    /// the cause does not cover, a call before its time and an occupied
+    /// square are errors that change nothing.
     #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
     pub(in crate::world) fn change_body(&mut self, slot: usize, cause: &BodyCause) -> Result<()> {
+        let zone = self.active_zone().to_owned();
+        let BodyEffect::Raises { who, after } = cause.effect else {
+            return self.turn_body(&zone, slot, cause);
+        };
         ensure!(self.in_wave(cause.wave), "body change without its rules");
         let body = self
             .corpses()
             .find(|c| c.slot == slot && !c.pulped)
             .context("no whole body")?;
-        let data = self.map.catalog();
-        let def = data
+        let (at, died_at) = (body.position, body.died_at);
+        let def = self
+            .map
+            .catalog()
             .monster_definition(&body.monster)
             .context("unknown body")?;
-        let at = body.position;
-        let now = self.elapsed_moves;
-        let zone = self.active_zone().to_owned();
-        match cause.effect {
-            BodyEffect::Turns { .. } => {
-                let life = self.lifecycle.as_mut().expect("body record");
-                let rules = (life.corpse_rules(), life.decay_rules.is_some());
-                life.zones
-                    .get_mut(&zone)
-                    .and_then(|z| z.changed.get_mut(&slot))
-                    .expect("body record")
-                    .turn(data, rules, now, cause)?;
-            }
-            BodyEffect::Raises { who, .. } => {
-                ensure!(who(def), "this species cannot rise");
-                ensure!(self.room_to_rise(at, def), "no room to rise");
-                // The record is out of the world while the list grows.
-                let mut life = self.lifecycle.take().expect("body record");
-                life.zones
-                    .get_mut(&zone)
-                    .and_then(|z| z.changed.get_mut(&slot))
-                    .expect("body record")
-                    .raise(self, slot, at, def, cause);
-                self.lifecycle = Some(life);
-            }
+        ensure!(who(def), "this species cannot rise");
+        ensure!(self.room_to_rise(at, def), "no room to rise");
+        // The record is out of the world while the list grows.
+        let mut life = self.lifecycle.take().expect("body record");
+        let fate = life
+            .zones
+            .get_mut(&zone)
+            .and_then(|z| z.changed.get_mut(&slot))
+            .expect("body record");
+        let ready = self.elapsed_moves - fate.waits_from(died_at) >= after;
+        if ready {
+            fate.raise(self, slot, at, def, cause);
         }
+        self.lifecycle = Some(life);
+        ensure!(ready, "too early to rise");
         Ok(())
+    }
+
+    /// Turn a whole body on any visited map into that of another species.
+    /// One that would have rotted away as the new species is gone at once
+    /// and leaves its remains. An error changes nothing.
+    #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
+    pub(in crate::world) fn turn_body(
+        &mut self,
+        zone: &str,
+        slot: usize,
+        cause: &BodyCause,
+    ) -> Result<()> {
+        ensure!(self.in_wave(cause.wave), "body change without its rules");
+        let (data, now) = (self.map.catalog(), self.elapsed_moves);
+        let mut life = self.lifecycle.take().context("no whole body")?;
+        let rules = (life.corpse_rules(), life.decay_rules.is_some());
+        let turned = life
+            .zones
+            .get_mut(zone)
+            .and_then(|z| z.changed.get_mut(&slot))
+            .context("no whole body")
+            .and_then(|fate| {
+                fate.turn(data, rules, now, cause)?;
+                self.clear_rotted(life.seed, zone, fate);
+                Ok(())
+            });
+        self.lifecycle = Some(life);
+        turned
     }
 }
 
@@ -329,10 +380,15 @@ pub(in crate::world) enum BodyEffect {
     /// The body stands up as a fresh creature of its species.
     Raises {
         who: fn(&MonsterDefinition) -> bool,
-        /// Least time in moves since the death or the last restart.
+        /// Least time in moves since the death or the last restart. The
+        /// history does not name earlier deaths, so a load can only check it
+        /// against the birth, revival or restart before the call.
         after: u64,
     },
 }
+
+#[cfg(test)]
+pub(in crate::world) use tests::CHAR;
 
 impl BodyCause {
     fn next_species<'a>(
@@ -372,6 +428,10 @@ static BODIES: &[&BodyCause] = &[
     &tests::SCORCH,
     #[cfg(test)]
     &tests::CALL,
+    #[cfg(test)]
+    &tests::MEND,
+    #[cfg(test)]
+    &tests::CHAR,
 ];
 
 /// One entry in the history of a body.
@@ -428,13 +488,37 @@ impl Fate {
             .map_or(died_at, |(at, _)| at)
     }
 
-    /// Turn a whole body into that of another species. This needs no actor,
-    /// so it also serves bodies on maps that the player has left. `rules`
-    /// are the corpse rules and whether bodies decay. Rot goes on from the
-    /// old body, and a species that starts to rot only now gets the age that
-    /// it would have had since its death.
+    /// Whether the present body can have been that of `kind` at `seen`. The
+    /// catalog decides again what each later change did. A change in the
+    /// same move can have come before or after.
+    pub(super) fn body_was(&self, data: &Catalog, kind: &str, seen: u64) -> bool {
+        let (Some(body), Some(then)) = (&self.remains, data.monster_definition(kind)) else {
+            return false;
+        };
+        let turns = |e: &BodyEvent| {
+            e.cause()
+                .is_ok_and(|c| matches!(c.effect, BodyEffect::Turns { .. }))
+        };
+        let first = self.body.iter().rposition(|e| !turns(e));
+        let turns = &self.body[first.map_or(0, |i| i + 1)..];
+        (0..=turns.len())
+            .filter(|&n| {
+                turns[..n].iter().all(|e| e.at <= seen) && turns[n..].iter().all(|e| e.at >= seen)
+            })
+            .any(|n| {
+                turns[n..]
+                    .iter()
+                    .try_fold(then, |def, e| e.cause().ok()?.next_species(data, def).ok())
+                    .is_some_and(|def| def.id == body.monster)
+            })
+    }
+
+    /// The record of [`World::turn_body`]. `rules` are the corpse rules and
+    /// whether bodies decay. Rot goes on from the old body, and a species
+    /// that starts to rot only now gets the age that it would have had since
+    /// its death.
     #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
-    pub(super) fn turn(
+    fn turn(
         &mut self,
         data: &Catalog,
         (rules, decays): (CorpseRules, bool),
@@ -466,6 +550,7 @@ impl Fate {
             let (moves, turn) = (now - died_at, u64::from(MOVES_PER_TURN));
             body.age_seconds = Some(moves / turn);
             body.rot_remainder = (moves % turn) as u32 * 3600;
+            self.rots_from = now;
         }
         Ok(())
     }
@@ -675,6 +760,29 @@ mod tests {
         },
     };
 
+    /// Flesh grows back on any body, and it never rises again.
+    pub(super) static MEND: BodyCause = BodyCause {
+        name: "test_mend",
+        wave: 1,
+        effect: BodyEffect::Turns {
+            into: |data, _| data.monster_definition("man"),
+            restarts: false,
+        },
+    };
+    /// Fire chars a zombie of the real game data.
+    pub(in crate::world) static CHAR: BodyCause = BodyCause {
+        name: "test_char",
+        wave: 1,
+        effect: BodyEffect::Turns {
+            into: |data, def| {
+                (def.species.contains("ZOMBIE") && def.id != "mon_zombie_scorched")
+                    .then(|| data.monster_definition("mon_zombie_scorched"))
+                    .flatten()
+            },
+            restarts: true,
+        },
+    };
+
     fn data() -> &'static Catalog {
         static DATA: OnceLock<Catalog> = OnceLock::new();
         DATA.get_or_init(|| {
@@ -684,8 +792,10 @@ mod tests {
                     {"type":"material","id":"flesh","rotting":true,"chip_resist":1},
                     {"type":"material","id":"bone","chip_resist":1},
                     {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
+                    {"type":"GENERIC","id":"rib","weight":"100 g","volume":"20 ml"},
+                    {"type":"harvest","id":"frame","entries":[{"type":"bone","drop":"rib","mass_ratio":0.25}]},
                     {"type":"item_group","id":"stash","subtype":"collection","entries":[{"item":"coin","count":2}]},
-                    {"type":"MONSTER","id":"man","material":"flesh","hp":8,"speed":0,"death_drops":"stash","flags":["IMMOBILE"]},
+                    {"type":"MONSTER","id":"man","material":"flesh","weight":"2 kg","harvest":"frame","hp":8,"speed":0,"death_drops":"stash","flags":["IMMOBILE"]},
                     {"type":"MONSTER","id":"nest","copy-from":"man"},
                     {"type":"MONSTER","id":"cat","copy-from":"man","hp":20},
                     {"type":"MONSTER","id":"kit","copy-from":"man","hp":10,"upgrades":{"age_grow":1,"into":"cat"}},
@@ -763,6 +873,9 @@ mod tests {
     fn ranges_keep_their_numbers_and_their_owners() {
         for (range, first) in [
             (SlotRange::Map, 0),
+            (SlotRange::Packs, 1_048_576),
+            (SlotRange::CagedCats, 2_080_768),
+            (SlotRange::Hordes, 2_097_152),
             (SlotRange::Visitors, 4_194_304),
             (SlotRange::Births, 8_388_608),
             (SlotRange::Spores, 134_217_728),
@@ -783,6 +896,7 @@ mod tests {
         };
         for (range, own, other) in [
             (SlotRange::Map, native, kit),
+            (SlotRange::Packs, native, kit),
             (SlotRange::Spores, native, kit),
             (SlotRange::Births, kit, native),
             (SlotRange::Offspring, kit, native),
@@ -870,6 +984,24 @@ mod tests {
         let next = load(fresh(), save(&w)).unwrap();
         assert_eq!(save(&next), save(&w));
         assert_eq!(next.monster_origin(&next.monsters()[0]), ("valley", slot));
+        // Once it is dead, no creature is left whose data depends on the
+        // birth. The date is still wrong if the birthplace was closed then.
+        w.advance_time(100).unwrap();
+        assert!(w.kill_monster(0));
+        let good = save(&w);
+        assert_eq!(save(&load(fresh(), good.clone()).unwrap()), good);
+        for (born, valid) in [(0, true), (1, false)] {
+            let mut edited = good.clone();
+            let zones = &mut edited["lifecycle"]["zones"];
+            zones["valley"]["births"][0]["at"] = json!(born);
+            let visitor = SlotRange::Visitors.start().to_string();
+            zones["far"]["visitors"][visitor]["born"] = json!(born);
+            let error = load(fresh(), edited).err();
+            assert_eq!(
+                error.map(|e| e.root_cause().to_string()).as_deref(),
+                (!valid).then_some("birth after zone closed")
+            );
+        }
     }
 
     /// Bad requests leave no trace. Edited records are refused on load, and
@@ -964,6 +1096,116 @@ mod tests {
         resume("man", &called);
         w.advance_time(6 * HOUR).unwrap();
         assert_eq!(fate(&mut save(&w))["revivals"], 2);
+    }
+
+    /// A cause that raises the dead has to wait as long as its rule says, or
+    /// the save would hold a revival that no load accepts. Try the ordinary
+    /// revival one move early and in time, counted from the death and then
+    /// from fire that restarts the wait.
+    #[test]
+    fn nobody_rises_before_the_wait_is_over() {
+        for burnt in [false, true] {
+            let mut w = yard("ghoul", Some(Wave::CURRENT));
+            w.advance_time(100).unwrap();
+            assert!(w.kill_monster(0));
+            w.advance_time(HOUR).unwrap();
+            if burnt {
+                w.change_body(0, &SCORCH).unwrap();
+            }
+            let since = if burnt { w.elapsed_moves() } else { 100 };
+            // Keep the body from rising by itself.
+            w.player = at(4);
+            w.advance_time((since + REVIVAL - 1 - w.elapsed_moves()) as u32)
+                .unwrap();
+            w.player = at(0);
+            let before = save(&w);
+            let e = w.change_body(0, &REANIMATION).unwrap_err();
+            assert_eq!(e.to_string(), "too early to rise");
+            assert_eq!(save(&w), before);
+            w.elapsed_moves += 1;
+            w.change_body(0, &REANIMATION).unwrap();
+            assert_eq!(w.monsters().len(), 1);
+            resume("ghoul", &w);
+        }
+    }
+
+    /// Missions remember the species of a body that they used. Turn a body
+    /// twice and ask for its species at each time. Only the true answer may
+    /// hold, before and after a load, and until the creature has risen.
+    #[test]
+    fn a_body_remembers_its_earlier_species() {
+        let mut w = yard("man", Some(Wave::CURRENT));
+        w.advance_time(100).unwrap();
+        assert!(w.kill_monster(0));
+        for cause in [&ROT, &SCORCH] {
+            w.advance_time(100).unwrap();
+            w.change_body(0, cause).unwrap();
+        }
+        w.advance_time(100).unwrap();
+        for w in [&w, &resume("man", &w)] {
+            let was = |died, seen, kind| w.corpse_history("valley", 0, (died, seen), kind);
+            for (seen, kinds) in [
+                (100, &["man"][..]),
+                (199, &["man"]),
+                (200, &["man", "ghoul"]),
+                (299, &["ghoul"]),
+                (300, &["ghoul", "bones"]),
+                (400, &["bones"]),
+            ] {
+                for kind in ["man", "ghoul", "bones", "nest", "dragon"] {
+                    assert_eq!(was(100, seen, kind), kinds.contains(&kind), "{seen} {kind}");
+                    assert!(!was(99, seen, kind));
+                }
+            }
+        }
+    }
+
+    /// An old body that cannot rise any more as its new species has rotted
+    /// for too long. It must leave its remains at once, on the active map
+    /// and on one that the survivor has left, and the save must load.
+    #[test]
+    fn an_old_body_falls_apart_when_it_turns() {
+        for (id, away) in [("bones", false), ("ghoul", false), ("bones", true)] {
+            let mut w = yard(id, Some(Wave::CURRENT));
+            assert!(w.kill_monster(0));
+            w.player = at(4);
+            w.advance_time(11 * 24 * HOUR).unwrap();
+            if away {
+                w.enter_zone("far", Some(empty())).unwrap();
+                w.turn_body("valley", 0, &MEND).unwrap();
+                w = resume(id, &w);
+                w.enter_zone("valley", None).unwrap();
+            } else {
+                w.change_body(0, &MEND).unwrap();
+            }
+            assert_eq!(w.corpses().count(), 0);
+            let rib = data().item_kind("rib").unwrap();
+            assert!(w.items_at(at(4)).iter().any(|&(kind, _)| kind == rib));
+            assert!(w.change_body(0, &CALL).is_err());
+            let mut w = resume(id, &w);
+            w.advance_time(HOUR).unwrap();
+            assert!(w.monsters().is_empty());
+            resume(id, &w);
+        }
+    }
+
+    /// Monsters act after the clock has moved on. A body that starts to rot
+    /// then already has its full age, so the same action must not add the
+    /// time again. Play the steps of such an action by hand.
+    #[test]
+    fn rot_that_starts_during_an_action_counts_once() {
+        let mut w = yard("bones", Some(Wave::CURRENT));
+        assert!(w.kill_monster(0));
+        w.advance_time(1000).unwrap();
+        w.elapsed_moves += 500;
+        w.change_body(0, &MEND).unwrap();
+        w.elapsed_moves += 300;
+        w.advance_corpse_decay(1000);
+        assert_eq!(w.corpses().next().unwrap().age_seconds, Some(18));
+        let mut w = resume("bones", &w);
+        w.advance_time(200).unwrap();
+        assert_eq!(w.corpses().next().unwrap().age_seconds, Some(20));
+        resume("bones", &w);
     }
 
     /// A creature born in play can die and rise like any other. It comes

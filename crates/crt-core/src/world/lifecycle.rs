@@ -3,6 +3,8 @@
 
 mod births;
 pub(super) use births::SlotRange;
+#[cfg(test)]
+pub(super) use births::CHAR;
 mod decay;
 mod deployment;
 pub(super) use deployment::RobotOrigin;
@@ -82,6 +84,10 @@ struct Fate {
     /// the record only count their revivals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     body: Vec<births::BodyEvent>,
+    /// When a change of species started the rot of the body. An action that
+    /// is still being played must not age the body for the time before.
+    #[serde(skip)]
+    rots_from: u64,
 }
 
 fn no_losses(n: &u32) -> bool {
@@ -444,7 +450,16 @@ impl World<'_> {
             .filter_map(|life| life.remains.as_ref())
     }
 
-    pub(super) fn corpse_history(&self, zone: &str, slot: usize, died: u64, monster: &str) -> bool {
+    /// Whether a creature died at `died` and its body was one of `monster`
+    /// at `seen`. The body can have changed, risen or decayed since.
+    pub(super) fn corpse_history(
+        &self,
+        zone: &str,
+        slot: usize,
+        (died, seen): (u64, u64),
+        monster: &str,
+    ) -> bool {
+        let data = self.map.catalog();
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(zone))
@@ -452,9 +467,9 @@ impl World<'_> {
             .is_some_and(|f| {
                 f.revivals > 0
                     || (f.dead
-                        && f.remains
-                            .as_ref()
-                            .map_or(true, |body| body.died_at == died && body.monster == monster))
+                        && f.remains.as_ref().map_or(true, |body| {
+                            body.died_at == died && f.body_was(data, monster, seen)
+                        }))
             })
     }
     pub(super) fn quest_revival(&self, zone: &str, slot: usize) -> bool {

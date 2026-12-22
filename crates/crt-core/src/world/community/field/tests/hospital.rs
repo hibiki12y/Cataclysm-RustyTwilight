@@ -1,5 +1,6 @@
 //! Exercise the campaign's physical USB, corpse and liquid item identities.
 use super::*;
+use crate::world::{lifecycle::CHAR, rules::Wave};
 const JOB: &str = "MISSION_GET_ZOMBIE_BLOOD_ANAL";
 
 fn setup(id: &str, owner: Option<&str>) -> (World<'static>, Vec<Building<'static>>) {
@@ -17,8 +18,11 @@ fn setup(id: &str, owner: Option<&str>) -> (World<'static>, Vec<Building<'static
     (w, route)
 }
 
-fn hospital() -> (World<'static>, World<'static>, Building<'static>, u64, u64) {
-    let (initial, mut route) = setup(JOB, None);
+fn hospital(wave: Option<Wave>) -> (World<'static>, World<'static>, Building<'static>, u64, u64) {
+    let (mut initial, mut route) = setup(JOB, None);
+    if let Some(wave) = wave {
+        initial.enable_wave(wave).unwrap();
+    }
     let b = route.remove(0);
     let mut w = initial.clone();
     assert_eq!(w.npc(1).unwrap().template, "science_rep");
@@ -90,7 +94,7 @@ fn hospital() -> (World<'static>, World<'static>, Building<'static>, u64, u64) {
 /// will not accept another blank drive in its place after a checkpoint.
 #[test]
 fn hospital_blood_tracks_one_recorded_drive_and_the_correct_doctor() {
-    let (mut w, initial, b, kit, drive) = hospital();
+    let (mut w, initial, b, kit, drive) = hospital(None);
     let before = w.elapsed_moves();
     w.interact_field().unwrap();
     assert_eq!(w.elapsed_moves() - before, 100);
@@ -131,11 +135,34 @@ fn hospital_blood_tracks_one_recorded_drive_and_the_correct_doctor() {
     assert!(w.interact_npc(1, report()).is_err());
 }
 
+/// The body can change after the survivor has taken its blood. Char the
+/// sampled zombie and go on. The sample still proves where it came from, but
+/// not that it was taken from a charred body.
+#[test]
+fn hospital_blood_outlives_a_change_of_its_body() {
+    let (mut w, initial, b, ..) = hospital(Some(Wave::CURRENT));
+    let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let sample = saved.pointer_mut("/community/hospital").unwrap().take();
+    assert_ne!(sample["monster"], "mon_zombie_scorched");
+    let slot = sample["slot"].as_u64().unwrap() as usize;
+    w.change_body(slot, &CHAR).unwrap();
+    let body = w.corpses().find(|c| c.slot == slot).unwrap();
+    assert_eq!(body.monster, "mon_zombie_scorched");
+    let w = restore(&w, &b, &initial);
+    let mut edit = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    edit["community"]["hospital"]["monster"] = json!("mon_zombie_scorched");
+    let e = initial
+        .clone()
+        .restore_snapshot(&serde_json::from_value(edit).unwrap(), |_| b.fresh(0))
+        .unwrap_err();
+    assert_eq!(e.root_cause().to_string(), "invalid hospital evidence");
+}
+
 /// Failure to present the exact kit and drive is atomic. The saved
 /// job must reject an invented corpse or a file from another assignment.
 #[test]
 fn hospital_blood_rejects_clutter_missing_drive_and_forged_history() {
-    let (mut w, initial, b, _, drive) = hospital();
+    let (mut w, initial, b, _, drive) = hospital(None);
     let (_, machine) = w.hospital_console().unwrap();
     let extra = w.place_single_by_id(machine, "rock").unwrap();
     let before = w.elapsed_moves();
