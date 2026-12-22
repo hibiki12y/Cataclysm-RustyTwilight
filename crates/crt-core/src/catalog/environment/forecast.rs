@@ -2,7 +2,7 @@
 //! A local map shares one smooth, seeded time series. It has no absolute
 //! overmap coordinates, so it does not sample BN's spatial noise volume.
 
-use crate::{random::Random, Calendar, Catalog};
+use crate::{fingerprint::Fingerprint, random::Random, Calendar, Catalog};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +24,42 @@ pub struct Weather {
     pub sight_penalty: f32,
     pub sound_attenuation: u8,
     pub ranged_penalty: u8,
+}
+
+/// What a weather does to the survivor beside rain. The numbers are BN's
+/// intensities: snow soaks up to twice `wet` percent, and thunder and
+/// lightning come once in so many turns.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct StormEffects {
+    pub wet: Option<i32>,
+    pub thunder: Option<i32>,
+    pub lightning: Option<i32>,
+}
+
+impl StormEffects {
+    fn read(row: &Value) -> Result<Self> {
+        let mut out = Self::default();
+        let Some(effects) = row.get("effects") else {
+            return Ok(out);
+        };
+        for effect in effects.as_array().context("expected a list of effects")? {
+            let name = effect["name"].as_str().context("missing effect name")?;
+            let intensity = effect["intensity"]
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .with_context(|| format!("invalid intensity of {name}"))?;
+            let slot = match name {
+                "wet" => &mut out.wet,
+                "thunder" => &mut out.thunder,
+                "lightning" => &mut out.lightning,
+                // Acid rain keeps its own rule. Morale is not simulated.
+                "effect" | "morale" => continue,
+                _ => anyhow::bail!("unknown effect {name}"),
+            };
+            ensure!(slot.replace(intensity).is_none(), "repeated effect {name}");
+        }
+        Ok(out)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -153,6 +189,12 @@ pub(super) struct Condition {
     rains: bool,
     acidic: bool,
     requirements: Requirements,
+    // Older games never read the effects, so they stay out of the older
+    // fingerprint and a bad entry only stops a game that would use it.
+    #[serde(skip)]
+    storm: StormEffects,
+    #[serde(skip)]
+    storm_fault: Option<String>,
 }
 impl Condition {
     pub(super) fn read(mut row: Value) -> Result<Self> {
@@ -176,8 +218,14 @@ impl Condition {
             "heavy" => 4,
             other => anyhow::bail!("unknown precipitation {other}"),
         };
+        let (storm, storm_fault) = match StormEffects::read(&row) {
+            Ok(storm) => (storm, None),
+            Err(fault) => (StormEffects::default(), Some(format!("{fault:#}"))),
+        };
         Ok(Self {
             precipitation,
+            storm,
+            storm_fault,
             ..serde_json::from_value(row)?
         })
     }
@@ -212,7 +260,65 @@ fn direction(seed: u64, hours: u64, season: usize) -> u16 {
     unreachable!()
 }
 
+/// Walks forward through the storm effects of a forecast, which can change
+/// only once a minute.
+pub(crate) struct StormSky<'a> {
+    catalog: &'a Catalog,
+    calendar: Calendar,
+    seed: u64,
+    effects: StormEffects,
+    until: u64,
+}
+
+impl StormSky<'_> {
+    /// The effects at `moves`, which may not lie before the previous call.
+    pub fn at(&mut self, moves: u64) -> StormEffects {
+        if moves >= self.until {
+            let weather = self.catalog.weather_at(self.calendar, self.seed, moves);
+            let kind = self.catalog.climate.types.get(&weather.id);
+            self.effects = kind.map_or_else(StormEffects::default, |w| w.storm);
+            self.until = self.calendar.next_tick(moves, 60).unwrap_or(u64::MAX);
+        }
+        self.effects
+    }
+}
+
+/// Gear that keeps snow off, or its wearer from hearing thunder.
+const STORM_GEAR: [&str; 4] = ["DEAF", "RAINPROOF", "RAIN_PROTECT", "WATERPROOF"];
+
 impl Catalog {
+    pub(crate) fn storm_sky(&self, calendar: Calendar, seed: u64) -> StormSky<'_> {
+        StormSky {
+            catalog: self,
+            calendar,
+            seed,
+            effects: StormEffects::default(),
+            until: 0,
+        }
+    }
+
+    /// Add the storm rules to the fingerprint of an older climate.
+    pub(crate) fn storm_hash(&self, legacy: u64) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(&legacy)?;
+        for (id, weather) in &self.climate.types {
+            if let Some(fault) = &weather.storm_fault {
+                anyhow::bail!("weather {id}: {fault}");
+            }
+            hash.record(&(id, weather.storm))?;
+        }
+        for id in self.item_ids() {
+            let Some(item) = self.item_definition(id) else {
+                continue;
+            };
+            let flags = STORM_GEAR.map(|flag| item.flags.contains(flag));
+            if flags.contains(&true) {
+                hash.record(&(id, flags))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
     /// Pure forecast. Repeated reads and previews do not move any random stream.
     pub fn weather_at(&self, calendar: Calendar, seed: u64, moves: u64) -> Weather {
         let clock = calendar.at(moves);
@@ -265,5 +371,40 @@ impl Catalog {
             sound_attenuation: w.sound_attn,
             ranged_penalty: w.ranged_penalty,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Pin the effects of BN's own weather. Rain and acid rain must stay
+    /// without one, because they already follow an older rule.
+    #[test]
+    fn bn_storms_have_their_intensities() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let mut found = Vec::new();
+        for (id, weather) in &data.climate.types {
+            assert_eq!(weather.storm_fault, None, "{id}");
+            let StormEffects {
+                wet,
+                thunder,
+                lightning,
+            } = weather.storm;
+            if weather.storm != StormEffects::default() {
+                found.push((id.as_str(), wet, thunder, lightning));
+            }
+        }
+        assert_eq!(
+            found,
+            [
+                ("lightning", None, Some(50), Some(600)),
+                ("snowing", Some(10), None, None),
+                ("snowstorm", Some(40), None, None),
+                ("thunder", None, Some(50), None),
+            ]
+        );
     }
 }
