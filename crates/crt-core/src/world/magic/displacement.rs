@@ -59,6 +59,19 @@ impl World<'_> {
             _ => false,
         }
     }
+    /// A strike can kill its target before the caster trades places with it.
+    /// The death may break the floor or push somebody else onto the square,
+    /// who then has to stand where the caster stood.
+    pub(super) fn follow_strike(&mut self, p: Point) -> Result<()> {
+        let here = self.map.at(self.player).context("caster off the map")?;
+        let mut occupants = self.zombies.iter().filter(|m| m.position == p);
+        let trades = self.map.standing_cost(p).is_some()
+            && occupants.all(|m| m.definition.map_or(true, |d| d.allows_water_depth(here)));
+        if self.in_wave(1) && !trades {
+            return Ok(());
+        }
+        self.swap_spell_position(p)
+    }
     pub(super) fn swap_spell_position(&mut self, p: Point) -> Result<()> {
         if let Some(i) = self.zombies.iter().position(|m| m.position == p) {
             self.zombies[i].position = self.player;

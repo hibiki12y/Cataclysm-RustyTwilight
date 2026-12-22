@@ -701,7 +701,7 @@ impl<'a> World<'a> {
                 let cells = cells.as_deref().unwrap_or_default();
                 self.strike_cells(spell, kind, cast, power, cells, result)?;
                 if spell.flags.contains("SWAP_POS") {
-                    self.swap_spell_position(cast.target)?;
+                    self.follow_strike(cast.target)?;
                 }
             }
             SpellEffect::Heal | SpellEffect::Enchant if cells.is_some() => {
@@ -795,7 +795,7 @@ impl<'a> World<'a> {
                     result.self_damage = self.damage_taken;
                 }
                 if spell.flags.contains("SWAP_POS") {
-                    self.swap_spell_position(cast.target)?;
+                    self.follow_strike(cast.target)?;
                 }
             }
             SpellEffect::Heal | SpellEffect::Enchant if cast.target != self.player => {

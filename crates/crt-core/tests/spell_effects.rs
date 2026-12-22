@@ -2,7 +2,7 @@
 //! monster catalogs, including live items and actors after a checkpoint.
 use crt_core::{
     BodyPart, Calendar, Catalog, DamageType, FieldKind, InjuryKind, MapSpec, MonsterAttitude,
-    Point, Survivor, World, ZombieStats,
+    Point, Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -11,31 +11,35 @@ fn p(x: u16) -> Point {
 }
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let mut d = Catalog::load_for_mission(&root.join("json")).unwrap();
-        d.enable_implant_rules();
-        let magic = root.join("mods/MagicalNights");
-        d.load_spells(&magic.join("Spells")).unwrap();
-        d.enable_spell_effects(&magic).unwrap();
-        for file in ["martial_manuals.json", "spellbooks.json"] {
-            d.load_spellbooks(&magic.join("items").join(file)).unwrap();
-        }
-        d
-    })
+    DATA.get_or_init(|| spellbook(Catalog::load_for_mission))
+}
+fn spellbook(load: fn(&Path) -> anyhow::Result<Catalog>) -> Catalog {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut d = load(&root.join("json")).unwrap();
+    d.enable_implant_rules();
+    let magic = root.join("mods/MagicalNights");
+    d.load_spells(&magic.join("Spells")).unwrap();
+    d.enable_spell_effects(&magic).unwrap();
+    for file in ["martial_manuals.json", "spellbooks.json"] {
+        d.load_spellbooks(&magic.join("items").join(file)).unwrap();
+    }
+    d
 }
 fn blank() -> World<'static> {
     board(".................")
 }
 fn board(row: &str) -> World<'static> {
-    let spec:MapSpec=serde_json::from_value(json!({"rows":[".................",row,"................."],"fill_ter":"t_floor","terrain":{"#":"t_wall","w":"t_window"}})).unwrap();
-    World::new(spec.build(data()).unwrap(), p(1)).unwrap()
+    board_of(data(), row)
+}
+fn board_of(data: &'static Catalog, row: &str) -> World<'static> {
+    let spec:MapSpec=serde_json::from_value(json!({"rows":[".................",row,"................."],"fill_ter":"t_floor","terrain":{"#":"t_wall","w":"t_window","~":"t_water_dp"}})).unwrap();
+    World::new(spec.build(data).unwrap(), p(1)).unwrap()
 }
 fn game(spells: &[(&str, u8)]) -> World<'static> {
     setup(blank(), spells)
 }
 fn setup(mut w: World<'static>, spells: &[(&str, u8)]) -> World<'static> {
-    let d = data();
+    let d = w.map().catalog();
     w.seed_combat(42);
     w.set_survivor(Survivor::new(d)).unwrap();
     w.enable_injuries().unwrap();
@@ -427,6 +431,50 @@ fn martial_manuals_use_real_melee_stats() {
         assert_eq!(w.player() == p(2), spell.flags.contains("SWAP_POS"));
         resumed(initial, &w);
     }
+}
+
+/// A swimmer kills a boomer on the shore with a strike that trades places. A
+/// larva that staggers onto the free square would drown in the trade, so the
+/// swimmer stays where they are. Without such a larva they come ashore. Each
+/// seed staggers the neighbors in its own way, and every result reloads.
+#[test]
+fn a_strike_trades_places_only_with_who_can_stand_there() {
+    // Only the whole catalog knows what a dead boomer drops.
+    static ALL: OnceLock<Catalog> = OnceLock::new();
+    let data = ALL.get_or_init(|| spellbook(Catalog::load));
+    let shore = |seed| {
+        let mut w = board_of(data, ".~...............");
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_lifecycle(seed).unwrap();
+        w.enable_death_effects().unwrap();
+        setup(w, &[("traveling_strike", 10)])
+    };
+    let mut landings = [0; 2];
+    for seed in 0..16 {
+        let mut w = shore(seed);
+        let blade = data.item_kind("machete").unwrap();
+        let blade = w.give_starting_item(blade).unwrap();
+        w.wield_starting_item(blade).unwrap();
+        w.spawn_monster(p(3), "mon_boomer").unwrap();
+        for x in 2..5 {
+            for y in 0..3 {
+                if (x, y) != (3, 1) {
+                    w.spawn_monster(Point { x, y }, "mon_ant_larva").unwrap();
+                }
+            }
+        }
+        let initial = w.clone();
+        let mut state = save(&w);
+        state["zones"][0]["monsters"][0]["hp"] = json!(1);
+        restore(&mut w, state).unwrap();
+        let r = cast(&mut w, "traveling_strike", p(3));
+        assert!(r.hits[0].killed);
+        let taken = w.monsters().iter().any(|m| m.position == p(3));
+        assert_eq!(w.player(), if taken { p(1) } else { p(3) }, "{seed}");
+        landings[usize::from(taken)] += 1;
+        resumed(initial, &w);
+    }
+    assert!(landings.iter().all(|&n| n > 0), "{landings:?}");
 }
 
 /// A combat laser's linked burn temporarily obstructs vision. Its final
