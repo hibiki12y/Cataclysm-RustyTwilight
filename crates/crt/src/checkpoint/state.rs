@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
 use crate::controls::{CommunityInput, CommunityReport};
-use crate::messages::Message;
+use crate::messages::{History, Message};
 use crate::mission::{CampaignRules, Mission, Phase};
 
 #[derive(Serialize, Deserialize)]
@@ -33,6 +33,9 @@ pub(super) struct MissionState {
     /// The report of any other action, written with `Session::tell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<Message>,
+    /// A save from before 0.209.0 has none and reads as an empty history.
+    #[serde(default, skip_serializing_if = "History::is_empty")]
+    messages: History,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -106,6 +109,7 @@ impl MissionState {
             powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
             work_report: game.work_report().cloned(),
             message: session.report.clone(),
+            messages: session.history.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
@@ -513,6 +517,7 @@ impl MissionState {
         }
         session.legacy_pickup = saved.legacy_pickup;
         session.report = self.message.clone();
+        session.history = self.messages.restore(now)?;
         session.restore_commands(&saved.actions, self.committed)
     }
 }

@@ -1,11 +1,17 @@
 //! What the game tells the player about an action. A message is one data
 //! type in both languages, so a new one needs no variant and no drawing code.
+//! The [`History`] keeps the latest messages for the message list.
+use std::collections::VecDeque;
+
+use anyhow::{ensure, Result};
+use crt_core::MOVES_PER_TURN;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    controls::Session,
+    controls::{Mode, Session},
     view::{
         marks::Tone,
+        messages::news,
         screen::{Line, Span},
         Language,
     },
@@ -13,6 +19,12 @@ use crate::{
 
 /// Bytes of one language. A notice is one line on the screen.
 const LIMIT: usize = 512;
+/// Messages that a game keeps, as many as BN does by default.
+pub(crate) const HISTORY: usize = 255;
+/// A message that comes again within three turns only raises the count.
+const REPEAT: u64 = 3 * MOVES_PER_TURN as u64;
+/// Rows of a list are JSON numbers, which are exact up to here in a browser.
+const LAST_ROW: u64 = 1 << 53;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +46,6 @@ fn fitted(text: &str) -> String {
     clean
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 impl Message {
     /// Never put a file path or a raw error into a message.
     pub fn new(tone: Tone, ko: &str, en: &str) -> Self {
@@ -57,12 +68,124 @@ impl Message {
         self.tone
     }
 
+    pub fn text(&self, language: Language) -> &str {
+        language.text(&self.ko, &self.en)
+    }
+
     pub fn line(&self, language: Language) -> Line {
         vec![Span {
-            text: language.text(&self.ko, &self.en).to_owned(),
+            text: self.text(language).to_owned(),
             fg: Some(self.tone.ink()),
             bg: None,
         }]
+    }
+}
+
+/// One line of the message list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Entry {
+    /// Elapsed moves when the message came, for a repeated one the last time.
+    pub at: u64,
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub count: u32,
+    pub message: Message,
+}
+
+fn once() -> u32 {
+    1
+}
+
+fn is_once(count: &u32) -> bool {
+    *count == 1
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// The latest messages, oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct History {
+    /// Messages that are not kept any more. A row keeps its id this way.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    gone: u64,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    entries: VecDeque<Entry>,
+    /// An action was recorded and its messages are not written down yet.
+    #[serde(skip)]
+    due: bool,
+    /// The time of the last action that was looked at. Wounds and other
+    /// events of the world stay readable through actions that take no time.
+    #[serde(skip)]
+    seen: u64,
+}
+
+impl History {
+    /// There is nothing to save. The fields that are not saved do not count.
+    pub fn is_empty(&self) -> bool {
+        self.gone == 0 && self.entries.is_empty()
+    }
+
+    /// The row ids and the messages, newest first.
+    pub fn rows(&self) -> impl Iterator<Item = (u64, &Entry)> {
+        let entries = self.entries.iter().enumerate().rev();
+        entries.map(|(i, entry)| (self.gone + i as u64 + 1, entry))
+    }
+
+    /// Called for each recorded action, before its reports are complete.
+    pub fn expect(&mut self) {
+        self.due = true;
+    }
+
+    fn add(&mut self, at: u64, message: Message) {
+        // A name from a mod can leave nothing to print.
+        if !message.valid() {
+            return;
+        }
+        if let Some(last) = self.entries.back_mut() {
+            if last.message == message && at <= last.at.saturating_add(REPEAT) {
+                last.count = last.count.saturating_add(1);
+                last.at = at;
+                return;
+            }
+        }
+        self.entries.push_back(Entry {
+            at,
+            count: 1,
+            message,
+        });
+        if self.entries.len() > HISTORY {
+            self.entries.pop_front();
+            self.gone += 1;
+        }
+    }
+
+    /// Forget all messages. A later one gets a new row id.
+    pub fn clear(&mut self) {
+        self.gone += self.entries.len() as u64;
+        self.entries.clear();
+    }
+
+    /// Continue a saved history at the time of the restored world.
+    pub fn restore(&self, now: u64) -> Result<Self> {
+        let times = || self.entries.iter().map(|entry| entry.at);
+        ensure!(
+            self.entries.len() <= HISTORY
+                && self.gone < LAST_ROW
+                && times().zip(times().skip(1)).all(|(a, b)| a <= b)
+                && times().all(|at| at <= now)
+                && self
+                    .entries
+                    .iter()
+                    .all(|entry| entry.count > 0 && entry.message.valid()),
+            "invalid saved messages"
+        );
+        Ok(Self {
+            seen: now,
+            ..self.clone()
+        })
     }
 }
 
@@ -76,4 +199,26 @@ impl Session<'_> {
         // A name from a mod can leave nothing to print. Say nothing then.
         self.report = Some(message).filter(Message::valid);
     }
+    /// Write down what the recorded action told the player. Every action
+    /// comes here once, after all of its reports are in place.
+    pub(crate) fn remember(&mut self) {
+        if !std::mem::take(&mut self.history.due) {
+            return;
+        }
+        let now = self.mission.world.elapsed_moves();
+        let passed = now > self.history.seen;
+        // The map shows advice, such as how to break free, in place of the
+        // result of the action. No other screen does.
+        let mode = std::mem::replace(&mut self.mode, Mode::Overmap);
+        let news = news(self, passed);
+        self.mode = mode;
+        self.history.seen = now;
+        for message in news {
+            self.history.add(now, message);
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "tests/messages.rs"]
+mod tests;

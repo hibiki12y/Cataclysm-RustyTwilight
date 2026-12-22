@@ -15,6 +15,7 @@ mod inventory;
 mod items;
 mod maintenance;
 pub(crate) mod marks;
+pub(crate) mod messages;
 mod mobility;
 mod needs;
 pub(crate) mod panels;

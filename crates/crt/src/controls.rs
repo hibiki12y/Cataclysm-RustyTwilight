@@ -9,6 +9,7 @@ mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
 mod levels;
+pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
 mod powers;
@@ -37,20 +38,12 @@ use crate::{client::Question, mission::Mission};
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one entry here.
 pub(crate) const PANELS: &[&PanelDef] = &[
+    &messages::PANEL,
     #[cfg(test)]
     &panels::tests::SAMPLE,
     #[cfg(test)]
     &panels::tests::WAVE,
 ];
-
-/// Some parts of the list screen are used by lists alone. While the game has
-/// none, `allow(dead_code)` keeps them. It must not hide what is still unused
-/// after that, so the first list does not compile until it is gone.
-#[cfg(not(test))]
-const _: () = assert!(
-    PANELS.is_empty(),
-    "remove this check and every attribute marked `Until the first list`"
-);
 
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
@@ -253,6 +246,8 @@ pub struct Session<'a> {
     panel: PanelMenu,
     /// What the last recorded action told the player, if it used `tell`.
     pub(crate) report: Option<crate::messages::Message>,
+    /// The latest messages for the message list.
+    pub(crate) history: crate::messages::History,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -290,6 +285,7 @@ impl<'a> Session<'a> {
             question: None,
             panel: PanelMenu::default(),
             report: None,
+            history: Default::default(),
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -346,6 +342,7 @@ impl<'a> Session<'a> {
         }
         self.committed = self.commands.len();
         self.report = None;
+        self.history.expect();
         self.action += 1;
     }
 
@@ -680,6 +677,7 @@ impl<'a> Session<'a> {
             }
             self.cancel();
         }
+        self.remember();
         Ok(())
     }
 
@@ -1011,6 +1009,7 @@ impl<'a> Session<'a> {
                 self.commands.clear();
                 self.committed = 0;
                 self.report = None;
+                self.history = Default::default();
                 return Ok(());
             }
             '.' | '5' => {
