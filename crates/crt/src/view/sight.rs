@@ -6,7 +6,7 @@
 //! also in a game without senses, where the whole terrain is known.
 use std::cell::RefCell;
 
-use crt_core::{Direction, FieldKind, Item, Point, World};
+use crt_core::{Direction, Item, Point, World};
 
 use super::{
     campaign,
@@ -31,17 +31,11 @@ const SIDES: [Direction; 4] = [
 /// Use the same priority as the terminal hazard marker. Never reveal
 /// fire or gas at a remembered square behind a wall or smoke plume.
 #[cfg(feature = "graphics")]
-pub(crate) fn hazard(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
+pub(crate) fn hazard(world: &World, pos: Point) -> Option<(crt_core::FieldKind, u8)> {
     if !world.can_see(pos) {
         return None;
     }
-    strongest(world, pos)
-}
-
-fn strongest(world: &World, pos: Point) -> Option<(FieldKind, u8)> {
-    world
-        .fields_at(pos)
-        .max_by_key(|(kind, n)| (*kind == FieldKind::Fire, *n, *kind))
+    world.shown_field(pos)
 }
 
 pub(super) struct Seen<'s, 'a> {
@@ -189,7 +183,7 @@ impl<'s, 'a> Seen<'s, 'a> {
     }
 
     fn field(&self, at: Point) -> Option<Field> {
-        let (kind, level) = strongest(self.world(), at)?;
+        let (kind, level) = self.world().shown_field(at)?;
         let look = field_look(kind);
         Some(Field {
             id: self.id(look.id),
@@ -198,7 +192,11 @@ impl<'s, 'a> Seen<'s, 'a> {
             tone: look.tone,
             level,
             links: self.links(at, |_, next| {
-                self.sees(next) && strongest(self.world(), next).is_some_and(|(k, _)| k == kind)
+                self.sees(next)
+                    && self
+                        .world()
+                        .shown_field(next)
+                        .is_some_and(|(k, _)| k == kind)
             }),
         })
     }

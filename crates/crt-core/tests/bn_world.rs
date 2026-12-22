@@ -347,9 +347,9 @@ fn native_fields_and_storage_are_live_after_reload() {
     assert!(save
         .warnings()
         .iter()
-        .any(|w| w.contains("Unsupported field")));
+        .all(|w| !w.contains("Unsupported field")));
     let info = save.world_info().unwrap();
-    assert_eq!(info["fields"], 6);
+    assert_eq!(info["fields"], 7);
     assert_eq!(info["batteries"], 2);
     assert_eq!(info["stored_kj"], 2000);
     drop(f);
@@ -364,6 +364,7 @@ fn native_fields_and_storage_are_live_after_reload() {
         (64, 67, ToxicGas, 3, 7),
         (68, 67, Web, 2, 7),
         (68, 67, FungalHaze, 1, 0),
+        (66, 66, Blood, 1, 3),
     ] {
         let at = Point { x, y };
         assert_eq!(w.field_at(at, kind), n);
@@ -438,7 +439,7 @@ fn legacy_field_ids_resolve_to_the_same_native_kinds() {
         [13, 3, 7, 15, 1, 11],
         6,
         6,
-        [10, 2, -133, 12, 1, 15],
+        [1, 1, 3, 10, 2, -133, 12, 1, 15],
         8,
         7,
         [5, 2, 7, 40, 1, 0]

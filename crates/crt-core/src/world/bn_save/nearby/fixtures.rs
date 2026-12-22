@@ -1,7 +1,10 @@
 //! Read the variable-width field stream in submap::store and the
 //! point / poly_serialized pairs used for active furniture.
 use super::{offset, valid_id, Inventory, Point};
-use crate::map::conditions::{Bank, Conditions, LoadedField};
+use crate::{
+    map::conditions::{Bank, Conditions, LoadedField},
+    FieldKind,
+};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -11,8 +14,18 @@ impl super::BnSave {
         self.native_areas().any(|area| {
             area.conditions
                 .as_ref()
-                .is_some_and(|c| c.allows(crate::FieldKind::FungicidalGas))
+                .is_some_and(|c| c.allows(FieldKind::FungicidalGas))
         })
+    }
+
+    /// An import from before rule wave 1 dropped most fields. It cannot
+    /// contain them now.
+    pub(in crate::world::bn_save) fn has_known_fields(&self) -> bool {
+        self.in_wave(1)
+            || !self
+                .native_areas()
+                .filter_map(|area| area.conditions.as_ref())
+                .any(Conditions::has_wave_1_fields)
     }
 }
 
@@ -42,7 +55,7 @@ impl Conditions {
             while let Some(id) = entries.next() {
                 let kind = if let Some(name) = id.as_str() {
                     ensure!(valid_id(name), "invalid BN field id");
-                    serde_json::from_value(id.clone()).ok()
+                    FieldKind::from_id(name)
                 } else {
                     let code = serde_json::from_value::<u32>(id.clone())
                         .context("invalid legacy field id")?;
@@ -63,17 +76,17 @@ impl Conditions {
                         ensure!(value.is_boolean(), "invalid BN electricity flag");
                     }
                 }
-                // Ordinary BN maps can contain acid and sparks without a spell pack.
-                // Animals check the live field before taking a forced step.
-                let Some(kind) = kind.filter(|k| {
-                    matches!(k, crate::FieldKind::Electricity | crate::FieldKind::Acid)
-                        || !k.requires_arcana() && *k != crate::FieldKind::Water
-                }) else {
+                // Only the own types of a mod are unknown here.
+                let Some(kind) = kind else {
                     inv.warnings
                         .insert("Unsupported field types were omitted.".into());
                     continue;
                 };
-                ensure!((1..=3).contains(&intensity), "invalid BN field intensity");
+                let levels = inv.data.climate.fields[&kind].levels();
+                ensure!(
+                    (1..=levels).contains(&intensity),
+                    "invalid BN field intensity"
+                );
                 self.fields.push(LoadedField {
                     position,
                     kind,

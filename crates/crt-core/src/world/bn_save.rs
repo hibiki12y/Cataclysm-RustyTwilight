@@ -1473,6 +1473,10 @@ impl BnSave {
             "invalid BN wave revision"
         );
         ensure!(
+            self.has_known_fields(),
+            "BN fields need the rules of wave 1"
+        );
+        ensure!(
             if self.death_blasts {
                 self.death_effects
             } else {

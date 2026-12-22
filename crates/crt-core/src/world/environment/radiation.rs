@@ -62,7 +62,7 @@ impl Radiation {
             self.origins.insert(id.into(), hash);
         }
     }
-    fn deposit(&mut self, id: &str, cell: u32, amount: u32) {
+    pub(super) fn deposit(&mut self, id: &str, cell: u32, amount: u32) {
         if amount == 0 {
             return;
         }
@@ -107,7 +107,8 @@ impl Radiation {
         }
         let worst = w.map.catalog().climate.fields[&FieldKind::NuclearGas]
             .radiation
-            .into_iter()
+            .iter()
+            .copied()
             .max()
             .unwrap_or(0);
         let bound = seconds
@@ -362,7 +363,7 @@ impl World<'_> {
                 .radiation
                 .saturating_add(u16::try_from(dose).unwrap_or(u16::MAX));
         }
-        let limits = self.map.catalog().climate.fields[&FieldKind::NuclearGas].radiation;
+        let limits = &self.map.catalog().climate.fields[&FieldKind::NuclearGas].radiation;
         for (&i, cell) in &e.here.cells {
             if let Some(gas) = cell.get(&FieldKind::NuclearGas) {
                 let max = limits[usize::from(gas.intensity - 1)];

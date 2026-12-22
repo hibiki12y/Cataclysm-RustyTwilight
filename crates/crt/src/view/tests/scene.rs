@@ -575,6 +575,27 @@ fn the_panel_numbers_follow_the_survivor() {
     assert_eq!((Some(cursor.at), cursor.shape), (aimed.focus, Shape::Frame));
 }
 
+/// The kinds of rule wave 1 take the same way to the screen as the older
+/// ones: a stain, a gas and a vent are in the data only while in sight.
+#[test]
+fn new_field_kinds_are_absent_while_out_of_sight() {
+    for id in ["fd_blood", "fd_tear_gas", "fd_fire_vent", "fd_foamcrete"] {
+        vanishes(
+            id,
+            3,
+            |scene, at| contents(scene, at, |c| c.field.as_ref().map(|_| ())).is_some(),
+            |game, at| game.mission.world.place_field(at, id, 1).unwrap(),
+        );
+    }
+    // BN does not draw a shock vent, so the data must not betray one either.
+    let mut game = floor();
+    let Point { x, y } = game.mission.world.player();
+    let at = Point { x: x + 3, y };
+    let world = &mut game.mission.world;
+    world.place_field(at, "fd_shock_vent", 1).unwrap();
+    assert!(honest(&game).ids.iter().all(|id| id != "fd_shock_vent"));
+}
+
 /// Pictures of fields are data now. Each kind needs an id of its own that
 /// BN defines, and a letter for a tileset without the picture.
 #[test]
@@ -596,11 +617,31 @@ fn every_field_has_its_own_look() {
         ColdAir,
         Fog,
     ];
+    assert_eq!(
+        kinds.len(),
+        FieldKind::ALL.iter().filter(|k| k.classic()).count()
+    );
+    let kinds = FieldKind::ALL;
     let mut ids: Vec<_> = kinds.iter().map(|&kind| field_look(kind).id).collect();
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), kinds.len());
     assert!(ids.iter().all(|id| id.starts_with("fd_")));
+    // Names are unique in each language, and a letter fills one column.
+    for lang in [Language::Ko, Language::En] {
+        let mut names: Vec<_> = kinds.iter().map(|&k| lang.field_name(k)).collect();
+        assert!(names.iter().all(|name| name.width() <= 18), "{names:?}");
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), kinds.len());
+    }
+    for &kind in kinds {
+        assert_eq!(field_look(kind).glyph.width(), Some(1), "{}", kind.id());
+        let korean = Language::Ko.field_name(kind);
+        assert!(!korean.is_ascii(), "{korean}");
+    }
+    // Every kind without a picture in the default tileset names another one.
+    assert_eq!(field_look(StickyFuel).fallback, Some("fd_blood"));
     assert_eq!(field_look(Fire).tone, Tone::Danger);
     assert_eq!(field_look(FungicidalGas).fallback, Some("fd_tear_gas"));
 }

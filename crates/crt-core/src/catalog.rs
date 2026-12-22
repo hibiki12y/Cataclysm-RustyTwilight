@@ -39,6 +39,7 @@ pub(crate) use bionics::joules;
 pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub(crate) use environment::FieldRules;
 pub use environment::{FieldKind, Weather};
 pub(crate) use food::duration;
 pub use food::{FoodStats, Medicine, NeedsRates};

@@ -58,7 +58,7 @@ impl Session<'_> {
             // Fire or gas can hurt every second. Otherwise recheck after
             // each weather update, before spreading fields can deal damage.
             if world.weather().is_some() {
-                let tick = if world.fields_at(world.player()).next().is_some() {
+                let tick = if world.harmful_field(world.player()) {
                     MOVES_PER_TURN
                 } else {
                     60 * MOVES_PER_TURN

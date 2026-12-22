@@ -93,7 +93,7 @@ impl World<'_> {
     pub(super) fn clear_landing(&self, p: Point) -> bool {
         self.free_square(p)
             && !self.deep(p)
-            && self.fields_at(p).next().is_none()
+            && !self.harmful_field(p)
             && !self
                 .trap_area()
                 .is_some_and(|area| area.active(&self.map, p).is_some())
