@@ -46,7 +46,13 @@ impl Combat {
         }
     }
 
-    pub(super) fn restore(&self, world: &World<'_>, now: u64, last_id: u64) -> Result<CombatState> {
+    pub(super) fn restore(
+        &self,
+        world: &World<'_>,
+        initial: &World<'_>,
+        now: u64,
+        last_id: u64,
+    ) -> Result<CombatState> {
         let data = world.map.catalog();
         let profiles = world.weapon_attacks_enabled();
         ensure!(
@@ -151,6 +157,11 @@ impl Combat {
                         block,
                         last_id,
                         last_wear.get(&block.id).copied(),
+                        initial.conjuration_ended(
+                            block.id,
+                            &block.item,
+                            now / u64::from(MOVES_PER_TURN),
+                        ),
                     )?;
                 }
                 if let Some(used) = &attack.weapon_attack {

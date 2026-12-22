@@ -579,7 +579,7 @@ impl<'a> World<'a> {
                 "changed original bottled water contamination"
             );
         }
-        next.restore_feedback(s)?;
+        next.restore_feedback(self, s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.validate_mount()?;
         next.validate_companion_clocks()?;
@@ -724,13 +724,13 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn restore_feedback(&mut self, s: &WorldSnapshot) -> Result<()> {
+    fn restore_feedback(&mut self, initial: &World<'_>, s: &WorldSnapshot) -> Result<()> {
         let data = self.map.catalog();
         let last = s.inventory.last_id;
         self.combat_rules = s
             .combat
             .as_ref()
-            .map(|c| c.restore(self, s.elapsed_moves, last))
+            .map(|c| c.restore(self, initial, s.elapsed_moves, last))
             .transpose()?;
         if let Some(report) = self.combat_report() {
             for attack in &report.attacks {

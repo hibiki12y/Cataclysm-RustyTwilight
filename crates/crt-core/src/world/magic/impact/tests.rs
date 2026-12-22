@@ -323,6 +323,40 @@ fn a_conjured_shield_can_expire_during_the_same_cast() {
     assert_eq!(saved(&fresh), saved(&w));
 }
 
+/// A BN save can bring a conjured shield whose spell the survivor never
+/// learned. Let it vanish during the cast that it blocked and load the
+/// record. The same block by a shield that was never conjured is refused.
+#[test]
+fn an_imported_conjured_shield_can_vanish_after_its_block() {
+    let start = |turns: Option<u32>| {
+        let mut w = world(3, true, None);
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let id = equip(&mut w, "shield_riot");
+        if turns.is_some() {
+            w.update_item_state(id, |s| s.conjured = turns).unwrap();
+        }
+        (w, id)
+    };
+    let (fresh, id) = start(Some(2));
+    let mut w = fresh.clone();
+    w.advance_time(199).unwrap();
+    assert_eq!(w.shield_instance(), Some(id));
+    assert!(w.cast_spell("gravity_well", ORIGIN).unwrap().success);
+    let block = w.combat_report().unwrap().attacks[0].block.as_ref();
+    assert_eq!(block.unwrap().id, id);
+    assert!(w.instance(id).is_none());
+    let mut copy = fresh;
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&copy), saved(&w));
+    for turns in [None, Some(900)] {
+        let (mut other, _) = start(turns);
+        assert!(other
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .is_err());
+    }
+}
+
 /// A later action replaces the report before it moves the equipment. Even
 /// dropping a wielded weapon for zero moves must produce a restorable state.
 #[test]
