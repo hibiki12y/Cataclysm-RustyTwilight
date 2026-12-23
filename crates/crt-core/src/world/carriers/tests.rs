@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     catalog::checkout::{data, data_root},
     catalog::mods::ModIndex,
-    Action, Catalog, MapSpec, UseDenial, Wave, WorldSnapshot,
+    Action, Catalog, MapSpec, MonsterAttitude, UseDenial, Wave, WorldSnapshot,
 };
 
 const HOME: Point = Point { x: 4, y: 4 };
@@ -460,4 +460,131 @@ fn an_earlier_campaign_has_no_carrier() {
         row.unwrap().denial,
         Some(UseDenial::Carrier(CarrierDenial::NoCreature))
     );
+}
+
+/// A fire burns on whole seconds, and BN's durations stand still inside. A
+/// stay of 104 moves keeps the fire on its seconds, with as many ticks to come.
+#[test]
+fn a_fire_keeps_its_phase_and_its_ticks() {
+    let mut timers: crate::world::tactics::Timers =
+        serde_json::from_value(json!({"ready": {}, "holding_until": 0, "burning_until": 3000}))
+            .unwrap();
+    timers.postpone(2450, 104);
+    assert_eq!(timers.burning_until, 3100);
+    timers.postpone(2600, 99);
+    assert_eq!(timers.burning_until, 3100);
+}
+
+/// Every end of BN's countdowns that had not passed at the catch moves by the
+/// time inside: attack cooldowns, friendship, orders, care, gun and state
+/// clocks. The date of the last milking goes on.
+#[test]
+fn every_countdown_stands_still_and_dates_go_on() {
+    let clocks = |a: u64, b: u64| {
+        json!({
+            "ready": {"bite": a, "grab": b}, "holding_until": 0,
+            "sap_until": a, "stunned_until": a, "down_until": b,
+            "friendly_until": a, "mount_wait": a, "stash_wait": a, "sheared_until": a,
+            "pet_play": {"total": 0, "remaining": 0, "paused": false, "waiting_until": a},
+            "pet_bond": {"level": 1, "until": a},
+            "allegiance": {"friendly": true, "pet": 60, "paid_until": a},
+            "care": {"fed_until": a, "tack": null, "tack_removed": false},
+            "guns": {"gun": {"ready_at": a, "aimed_until": b, "disabled": false}},
+            "udder": {"charges": 1, "last": 7},
+            "state": {"attacks": {"SCRATCH": {"ready_at": a}}},
+        })
+    };
+    let read = |v: Value| serde_json::from_value::<crate::world::tactics::Timers>(v).unwrap();
+    let mut timers = read(clocks(2000, 900));
+    timers.postpone(1000, 500);
+    let mut expected = read(clocks(2500, 900));
+    expected.held = 500;
+    assert_eq!(timers, expected);
+}
+
+/// The time of a temporary friend stops inside and still runs out afterwards.
+#[test]
+fn friendship_stops_inside_and_still_ends() {
+    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    w.zombies[0].timers.friendly_until = Some(1000);
+    use_at(&mut w, ids[0], EAST);
+    w.advance_time(5000).unwrap();
+    use_at(&mut w, ids[0], WEST);
+    let left = w.temporary_friendship_moves(&w.zombies[0]);
+    assert_eq!(left, Some(1000));
+    w.advance_time(1100).unwrap();
+    assert_eq!(w.temporary_friendship_moves(&w.zombies[0]), None);
+}
+
+/// Imported countdowns have no timer. They add the time spent inside, and one
+/// that was not set stays unset.
+#[test]
+fn imported_countdowns_add_the_time_inside() {
+    let (mut w, _) = new_game(&[("mon_dog", EAST)], &[]);
+    let native = |wait: u32, fed: u32, paid: u32| {
+        let mut n = json!({"position": {"x": 5, "y": 4}, "kind": "mon_dog", "speed": null,
+            "credit": 0, "bleeding": 0, "bleed_seconds": 0, "stunned": 0, "downed": 0, "cooldowns": {},
+            "disabled": [], "no_extra_death_drops": false, "items": [],
+            "mood": {"friendly": false, "anger": 0, "morale": 0, "player_anger": 0}});
+        if wait > 0 {
+            n["ai_waiting"] = json!(wait);
+            n["well_fed"] = json!(fed);
+            n["paid_duration"] = json!(paid);
+        }
+        Some(std::sync::Arc::new(serde_json::from_value(n).unwrap()))
+    };
+    let dog = &mut w.zombies[0];
+    dog.native = native(30, 40, 50);
+    dog.timers.held = 777;
+    assert_eq!(dog.original_wait(), 3777);
+    assert_eq!(dog.well_fed_until(), 4777);
+    assert_eq!(dog.allegiance().paid_until, Some(5777));
+    dog.native = native(0, 0, 0);
+    assert_eq!((dog.original_wait(), dog.well_fed_until()), (0, 0));
+    assert_eq!(dog.allegiance().paid_until, None);
+}
+
+/// A save with a time inside carriers that no game can reach is refused, for a
+/// creature on the map too.
+#[test]
+fn an_impossible_time_inside_is_refused() {
+    let fresh = || new_game(&[("mon_dog", EAST)], &["pet_carrier"]).0;
+    let saved = save(&fresh());
+    for held in [1, u64::MAX] {
+        let mut bad = saved.clone();
+        bad["zones"][0]["monsters"][0]["timers"]["held"] = json!(held);
+        assert!(load(fresh(), &bad).is_err(), "{held}");
+    }
+}
+
+/// BN sets a creature on sharp ground only while it attacks the survivor.
+#[test]
+fn a_creature_that_does_not_attack_avoids_sharp_ground() {
+    let open = |creature: &str| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".###.", ".#.S.", ".###.", "....."],
+            "fill_ter": "t_floor",
+            "terrain": {"#": "t_wall", "S": "t_window_frame"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(w.map.catalog()))
+            .unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(7).unwrap();
+        w.spawn_monster(Point { x: 0, y: 0 }, creature).unwrap();
+        let m = &w.zombies[0];
+        let attacks = m.attitude(w.player) == MonsterAttitude::Attack;
+        let careful = m.has_monster_flag("PATH_AVOID_DANGER_1");
+        let kind = data().item_kind("pet_carrier").unwrap();
+        let item = w.give_starting_item(kind).unwrap();
+        w.contain(0, item).unwrap();
+        (attacks, careful, w.carrier_targets(item).is_ok())
+    };
+    assert_eq!(open("mon_dog"), (false, true, false));
+    assert_eq!(open("mon_fungal_wolf"), (true, true, true));
 }

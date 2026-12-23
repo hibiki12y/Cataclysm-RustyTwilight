@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use anyhow::{ensure, Context, Result};
 
 use super::{gates, lifecycle::SlotRange, Monster, World};
-use crate::{CreatureSize, Direction, Point};
+use crate::{CreatureSize, Direction, MonsterAttitude, Point};
 
 /// The BN action of a carrier in the hand.
 pub(in crate::world) const CAPTURE: &str = "CAPTURE_MONSTER_ACT";
@@ -186,7 +186,8 @@ impl<'a> World<'a> {
     /// Whether the creature could stand on an adjacent free square.
     fn may_release(&self, m: &Monster<'_>, at: Point) -> bool {
         self.free_square(at)
-            && self.stands_on(m, at, self.friend_now(m))
+            // BN's `will_move_to` minds sharp ground unless the creature attacks.
+            && self.stands_on(m, at, m.attitude(self.player) != MonsterAttitude::Attack)
             && !(self.hazard_fields_enabled() && self.avoids_field_as(m, at, true))
     }
 
@@ -468,8 +469,7 @@ impl<'a> World<'a> {
             let actor = &occupant.actor;
             ensure!(
                 actor.summon.is_none()
-                    && !actor.native.as_ref().is_some_and(|n| n.mission.is_some())
-                    && actor.timers.held <= self.elapsed_moves,
+                    && !actor.native.as_ref().is_some_and(|n| n.mission.is_some()),
                 "invalid creature in a carrier"
             );
             if self.kind_anywhere(item).is_none() {

@@ -221,9 +221,14 @@ impl Timers {
             }
         };
         self.ready.values_mut().for_each(shift);
+        // A fire burns on whole seconds. It moves by the seconds that began
+        // inside, so it keeps its phase and its ticks to come.
+        if self.burning_until > caught {
+            let turns = caught.saturating_add(by) / SECOND - caught / SECOND;
+            self.burning_until = self.burning_until.saturating_add(turns * SECOND);
+        }
         [
             &mut self.sap_until,
-            &mut self.burning_until,
             &mut self.stunned_until,
             &mut self.down_until,
         ]
@@ -243,6 +248,9 @@ impl Timers {
         }
         if let Some(paid) = self.allegiance.as_mut().and_then(|a| a.paid_until.as_mut()) {
             shift(paid);
+        }
+        if let Some(bond) = &mut self.pet_bond {
+            bond.postpone(caught, by);
         }
         if let Some(care) = &mut self.care {
             care.postpone(caught, by);

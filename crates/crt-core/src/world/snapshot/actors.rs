@@ -459,6 +459,12 @@ impl<'a> World<'a> {
         map: &crate::map::Map<'a>,
         now: u64,
     ) -> Result<()> {
+        // First, because the checks below add it to imported countdowns.
+        let held = restored.timers.held;
+        ensure!(
+            held == 0 || self.carriers_possible() && held <= self.elapsed_moves,
+            "invalid time inside a carrier"
+        );
         restored.timers.state.validate(self, map, restored, now)?;
         self.validate_pet_orders(restored)?;
         self.validate_gun_clocks(restored, now)?;
