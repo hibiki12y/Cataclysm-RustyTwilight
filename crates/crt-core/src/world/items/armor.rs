@@ -415,7 +415,7 @@ impl World<'_> {
         Some(self.handling_moves(self.instance(id)?))
     }
 
-    pub(super) fn handling_moves(&self, it: ItemInstance) -> u32 {
+    pub(in crate::world) fn handling_moves(&self, it: ItemInstance) -> u32 {
         let (weight, volume) = self.dimensions(it);
         self.handling_cost_for_size(it, weight, volume)
     }

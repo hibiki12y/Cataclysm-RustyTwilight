@@ -4,16 +4,30 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{growable, point, Settlement, Site, Tile, World, SECOND};
+use super::{growable, point, Fertilizer, Settlement, Site, Tile, World, SECOND};
 use crate::{Cell, Map};
 
 /// Compare the saved crops with those of the fresh world from the import. A
 /// crop of the import can only disappear, or give its square to a sown one.
-fn check_crops(fresh: &Settlement, saved: &Settlement) -> Result<()> {
+fn check_crops(fresh: &Settlement, saved: &Settlement, fertilizer: bool) -> Result<()> {
     for (id, zone) in &saved.zones {
         let start = fresh.zones.get(id);
         for (i, crop) in &zone.crops {
             let first = start.and_then(|s| s.crops.get(i));
+            // The token of a BN plant is in the import, or nowhere. A plant of
+            // the import or a sown one can get fertilizer in play.
+            let imported = crop.fertilizer == Some(Fertilizer::Imported);
+            let token = match (crop.before, first) {
+                (Some(_), Some(first)) => {
+                    first.fertilizer == crop.fertilizer
+                        || first.fertilizer.is_none() && !imported
+                }
+                _ => !imported,
+            };
+            ensure!(
+                token && (crop.fertilizer.is_none() || fertilizer),
+                "invalid fertilizer of a crop"
+            );
             let ok = match (crop.before, first) {
                 (Some(before), Some(first)) => {
                     first.before == Some(before)
@@ -49,7 +63,7 @@ impl<'a> World<'a> {
                     && saved.zones.keys().map(String::as_str).eq(ids),
                 "settlement rules or zones changed"
             );
-            check_crops(current, saved)?;
+            check_crops(current, saved, self.in_wave(crate::world::gates::W_FORAGE))?;
             let networks = super::network::Networks::restore(
                 current.networks.as_ref(),
                 saved.networks.as_ref(),

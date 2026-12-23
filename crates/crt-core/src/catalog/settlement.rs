@@ -220,6 +220,7 @@ pub(super) struct Source {
     bash: Option<Value>,
     transforms_into: Option<String>,
     plant_data: Option<Value>,
+    harvest_by_season: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -240,6 +241,9 @@ pub struct SiteRules {
     /// site rules.
     #[serde(skip)]
     pub(crate) plant: Option<Plant>,
+    /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
+    #[serde(skip)]
+    pub(crate) harvest: super::forage::Seasons,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -305,6 +309,9 @@ impl SiteRules {
         }
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));
+        }
+        if let Some(rows) = &s.harvest_by_season {
+            self.harvest.apply(rows);
         }
     }
 }

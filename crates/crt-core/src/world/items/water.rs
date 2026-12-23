@@ -11,6 +11,8 @@ pub(in crate::world) fn max_water_poison(name: &str) -> u8 {
     match name {
         "water" => 4,
         "water_sewage" => 7,
+        // BN `produce_sap`: one fill in ten.
+        "maple_sap" => 1,
         _ => 0,
     }
 }

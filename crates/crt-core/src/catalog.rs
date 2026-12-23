@@ -24,7 +24,7 @@ pub(crate) mod enchantments;
 mod environment;
 mod fluid;
 mod food;
-mod forage;
+pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
@@ -783,7 +783,7 @@ fn unused_site_member(key: &str) -> bool {
     described(key)
         || matches!(
             key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
+            "deconstruct" | "oxytorch" | "pry"
         )
 }
 
