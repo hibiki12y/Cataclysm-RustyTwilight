@@ -898,8 +898,8 @@ fn native_inventory_rejects_impossible_clocks_atomically() {
 
 /// BN omits the charge field when an integral tool is dry. A fresh
 /// catalog tool would have 500 units. Check both saved balances, reject a
-/// timer on an unlit grenade and keep the separated contents of a medicine
-/// jar. A lit grenade is accepted, with a note about its fuse.
+/// timer on an unlit grenade and keep a filled medicine jar sealed around its
+/// contents. A lit grenade is accepted, with a note about its fuse.
 #[test]
 fn native_inventory_empty_tools_never_refill_during_import() {
     let mut source = fixture();
@@ -917,15 +917,26 @@ fn native_inventory_empty_tools_never_refill_during_import() {
             .collect::<Vec<_>>()
     };
     assert_eq!(balances(&w), vec![0, 31]);
-    assert!(w.instances().any(|it| w.item_id(it.kind) == "jar_glass"));
-    assert!(!w
+    let jar = w
         .instances()
-        .any(|it| w.item_id(it.kind) == "jar_glass_sealed"));
-    let med = w
-        .instances()
-        .find(|it| w.item_id(it.kind) == "aspirin")
+        .find(|it| w.item_id(it.kind) == "jar_glass_sealed")
         .unwrap();
-    assert_eq!(w.pack_charges(med.id), Some(7));
+    let inside: Vec<_> = w.nested(jar.id).map(|it| w.item_id(it.kind)).collect();
+    assert_eq!(inside, ["aspirin"]);
+    assert!(!w.instances().any(|it| w.item_id(it.kind) == "aspirin"));
+    // An import with the rules of an earlier release places the medicine
+    // beside the jar.
+    let mut earlier = serde_json::to_value(&save).unwrap();
+    older::rewind(&mut earlier, "0.209.0");
+    let mut apart = fresh();
+    apart
+        .import_bn_save(&serde_json::from_value(earlier).unwrap())
+        .unwrap();
+    let med = apart
+        .instances()
+        .find(|it| apart.item_id(it.kind) == "aspirin")
+        .unwrap();
+    assert_eq!(apart.pack_charges(med.id), Some(7));
     let mut copy = fresh();
     copy.import_bn_save(&save).unwrap();
     copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
