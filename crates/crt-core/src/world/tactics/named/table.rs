@@ -9,4 +9,5 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     // One row per line.
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
+    #[cfg(test)] &super::tests::CULL,
 ];

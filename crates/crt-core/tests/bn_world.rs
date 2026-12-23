@@ -2524,3 +2524,64 @@ fn companion_rewards_import_walking_faction_and_legacy_assignments() {
         assert_eq!(fresh.mission_opinions(), w.mission_opinions());
     }
 }
+
+/// A save keeps the clock of a declared attack that CRT has no rule for, cut
+/// to the period of the species, and reads a negative clock as none instead of
+/// refusing the import. An import of the last release cannot hold the record.
+#[test]
+fn native_attack_clocks_without_a_rule_are_kept() {
+    use crt_core::SpecialAttack::Bite;
+    let load = |eat: i64, bite: i64| {
+        let files = Files::new();
+        actors(
+            &files,
+            json!([
+                {"typeid":"mon_dog","pos_abs":[-6,-6,0],"hp":20,"special_attacks":{
+                    "EAT_FOOD":{"cooldown":eat,"enabled":true},
+                    "PARROT_AT_DANGER":{"cooldown":0,"enabled":true}}},
+                {"typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,"special_attacks":{
+                    "bite":{"cooldown":bite,"enabled":true}}}
+            ]),
+        );
+        files.load().unwrap()
+    };
+    let records = |save: &BnSave| {
+        let raw = serde_json::to_value(save).unwrap();
+        let text = raw.to_string();
+        (raw, text)
+    };
+    let record = "Timers of monster attacks without a CRT rule are kept as a record only.";
+    let save = load(92, -3);
+    let (raw, text) = records(&save);
+    assert!(
+        text.contains(r#""named":{"EAT_FOOD":{"cooldown":92}}"#),
+        "{text}"
+    );
+    assert!(save.warnings().iter().any(|w| w == record));
+    let mut w = start(&save);
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    let zombie = w
+        .monsters()
+        .iter()
+        .find(|m| m.kind.id() == "mon_zombie")
+        .unwrap();
+    assert_eq!(zombie.special_ready_at(Bite).unwrap_or(0), 0);
+
+    let (_, text) = records(&load(250, 0));
+    assert!(
+        text.contains(r#""named":{"EAT_FOOD":{"cooldown":100}}"#),
+        "{text}"
+    );
+
+    let mut old = raw;
+    rewind(&mut old, "0.209.0");
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    let error = old.validate().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("invalid BN named attack revision"),
+        "{error:#}"
+    );
+}

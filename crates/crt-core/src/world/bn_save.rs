@@ -868,6 +868,12 @@ impl BnSave {
             self.wave.is_none() || self.nearby.is_none() || self.death_blasts,
             "invalid BN wave revision"
         );
+        let named = self.in_wave(crate::world::gates::COMBAT_ATTACK_REGISTRY);
+        ensure!(
+            self.native_monster_records()
+                .all(|state| state.valid_named(named)),
+            "invalid BN named attack revision"
+        );
         self.loot_zones.validate(self.in_wave(2))?;
         ensure!(
             self.has_known_fields(),

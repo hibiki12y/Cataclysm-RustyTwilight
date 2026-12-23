@@ -88,6 +88,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Some firearm timers were shortened to the current weapon limits.", "일부 총기 타이머를 현재 무기의 한도로 줄였습니다."),
     ("Some monster attack timers were shortened to the current attack period.", "일부 몬스터의 공격 타이머를 현재 공격 주기로 줄였습니다."),
     ("Unsupported monster attack timers were omitted.", "지원하지 않는 몬스터의 공격 타이머는 제외했습니다."),
+    ("Timers of monster attacks without a CRT rule are kept as a record only.", "CRT에 규칙이 없는 몬스터 공격의 타이머는 기록으로만 보관합니다."),
     ("Unknown robot ammunition was omitted.", "알 수 없는 로봇 탄약은 제외했습니다."),
     ("An unsupported BN milking or shearing activity was omitted.", "지원하지 않는 BN 젖 짜기나 털 깎기 작업은 제외했습니다."),
     ("An unsupported BN pet training activity was omitted.", "지원하지 않는 BN 반려동물 훈련 작업은 제외했습니다."),

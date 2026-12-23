@@ -2,9 +2,19 @@
 //! process_turn. A regular creature ages on reactivation. A pet can also
 //! grow up in sight of the survivor.
 use super::{Fate, Monster, World, MAX_STAGES, MOVES_PER_TURN};
+use crate::Wave;
 use crate::{fingerprint::Fingerprint, world::bn_save::NativeEvolution, Catalog};
 use anyhow::{ensure, Result};
 use std::sync::Arc;
+
+/// Which attacks a new form starts anew.
+#[derive(Clone, Copy)]
+struct Resets {
+    effects: bool,
+    projectiles: bool,
+    /// None for a replay, where the saved clocks replace the named ones.
+    wave: Option<Wave>,
+}
 
 fn identity(home: &str, slot: usize) -> [i32; 3] {
     let mut h = Fingerprint::new();
@@ -22,8 +32,7 @@ impl<'a> Monster<'a> {
         clock: NativeEvolution,
         at: u64,
         origin: [i32; 3],
-        effects: bool,
-        projectiles: bool,
+        resets: Resets,
     ) -> bool {
         let Some(native) = self.native.as_ref() else {
             return false;
@@ -56,7 +65,9 @@ impl<'a> Monster<'a> {
             self.timers.webbed = timers.webbed;
             self.timers.docile =
                 timers.docile && (self.responds_to_whistle() || self.accepts_pet_orders());
-            self.timers.reset_attacks(form, at, effects, projectiles);
+            self.timers
+                .reset_attacks(form, at, resets.effects, resets.projectiles);
+            self.restart_named_attacks(data, at, resets.wave);
             if self.hp == 0 {
                 break;
             }
@@ -70,8 +81,11 @@ impl World<'_> {
     /// A change during initial placement is already present in the
     /// regenerated source. Only later checks belong in a slot's history.
     pub(super) fn advance_native(&mut self, clock: NativeEvolution, at: u64, reenter: bool) {
-        let effects = self.combat_effects_enabled();
-        let projectiles = self.native_companion_actions_enabled();
+        let resets = Resets {
+            effects: self.combat_effects_enabled(),
+            projectiles: self.native_companion_actions_enabled(),
+            wave: self.wave,
+        };
         let id = self.active_zone().to_owned();
         let mut lost = Vec::new();
         let population = self
@@ -107,7 +121,7 @@ impl World<'_> {
                 super::migration::origin(&population.visitors, &id, slot, population.born(slot));
             let key = identity(home, original);
             let mut next = actor.clone();
-            if !next.age_native(self.map.catalog(), clock, at, key, effects, projectiles) {
+            if !next.age_native(self.map.catalog(), clock, at, key, resets) {
                 continue;
             }
             if next.hp == 0 {
@@ -131,7 +145,7 @@ impl World<'_> {
             // actor. Only the change itself may be taken back below.
             let actor = &mut self.zombies[index];
             let before = actor.clone();
-            actor.age_native(self.map.catalog(), clock, at, key, effects, projectiles);
+            actor.age_native(self.map.catalog(), clock, at, key, resets);
             let body = (at == 0).then(|| self.zombies[index].clone());
             if self.hit_in(
                 index,
@@ -218,13 +232,18 @@ impl Fate {
             "invalid native evolution history"
         );
         let key = identity(origin.0, origin.1);
+        let replay = Resets {
+            effects: false,
+            projectiles: false,
+            wave: None,
+        };
         for &when in &self.native_checks {
             ensure!(
                 when >= u64::from(MOVES_PER_TURN),
                 "invalid initial BN evolution"
             );
             ensure!(
-                actor.age_native(data, clock, when, key, false, false),
+                actor.age_native(data, clock, when, key, replay),
                 "invalid native evolution time"
             );
         }
