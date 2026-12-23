@@ -57,16 +57,28 @@ impl World<'_> {
     fn push_destination(&self, m: &Monster<'_>, dir: Direction) -> Option<(Point, u32)> {
         let to = m.position.neighbor(dir)?;
         let cell = self.map.at(to)?;
-        let def = m.definition?;
+        let stationary = m.has_monster_flag("STATIONARY");
+        if stationary || !self.free_square(to) || !self.stands_on(m, to, true) {
+            return None;
+        }
+        let cost = m.push_cost(self.map.at(m.position)?, cell)?;
+        (cost > 0).then_some((to, cost))
+    }
+
+    /// The terrain, field and trap tests of BN's `monster::will_move_to` for a
+    /// free square. `calm` is false for a creature that attacks, which does
+    /// not mind sharp ground.
+    pub(in crate::world) fn stands_on(&self, m: &Monster<'_>, to: Point, calm: bool) -> bool {
+        let (Some(cell), Some(def)) = (self.map.at(to), m.definition) else {
+            return false;
+        };
         let flag = |id| m.has_monster_flag(id);
         let tile = |id| has_flag(cell, id);
         let fly = flag("FLIES");
         let tiny = def.combat.size_penalty == 30;
         let complex = flag("PATH_AVOID_DANGER_2");
         let simple = complex || flag("PATH_AVOID_DANGER_1");
-        if !self.free_square(to)
-            || flag("STATIONARY")
-            || !def.allows_water_depth(cell)
+        !(!def.allows_water_depth(cell)
             || flag("DIGS") && !cell.terrain.diggable && !tile("BURROWABLE")
             || flag("SUNDEATH") && self.map.outdoors(to) && self.ambient_light() >= 40
             || def.combat.size_penalty < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
@@ -80,17 +92,12 @@ impl World<'_> {
                             cell.terrain.id.as_str(),
                             "t_pit" | "t_pit_spiked" | "t_pit_glass"
                         ))
-            || simple && !fly && !tiny && tile("SHARP")
+            || simple && calm && !fly && !tiny && tile("SHARP")
             || complex
                 && flag("SEES")
                 && !tile("NO_FLOOR")
                 && self.unsafe_stair_trap(self.active_zone(), &self.map, to)
-            || self.hazard_fields_enabled() && self.avoids_field(m, to)
-        {
-            return None;
-        }
-        let cost = m.push_cost(self.map.at(m.position)?, cell)?;
-        (cost > 0).then_some((to, cost))
+            || self.hazard_fields_enabled() && self.avoids_field(m, to))
     }
 
     /// Return true when the pet entered the square, even if the landing

@@ -195,7 +195,9 @@ impl World<'_> {
         for load in self.items.ammo.loads.values() {
             add(load.ammo);
         }
-        for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
+        let inside = self.contained_creatures();
+        let actors = self.zombies.iter().chain(parked.flat_map(|z| &z.monsters));
+        for actor in actors.chain(inside) {
             for &(kind, _) in actor.death_loot() {
                 add(kind);
             }

@@ -14,6 +14,7 @@ mod combat;
 mod construction;
 mod cover;
 mod creature_size;
+pub use creature_size::CreatureSize;
 mod cutting;
 mod descriptions;
 mod dreams;

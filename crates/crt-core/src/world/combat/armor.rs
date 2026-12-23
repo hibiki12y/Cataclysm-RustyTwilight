@@ -156,7 +156,13 @@ impl World<'_> {
     ) {
         let damage = self.armor_damage(id).expect("worn armor");
         let damage = damage.saturating_add(self.absorb_reinforcement(id, increment));
-        let destroyed = damage > profile.max_damage;
+        // An animal inside must get out before the garment can go.
+        let destroyed = damage > profile.max_damage && self.release_before_breaking(id);
+        let damage = if destroyed {
+            damage
+        } else {
+            damage.min(profile.max_damage)
+        };
         let item_id = self.item_definition(item).expect("worn armor").id.clone();
         if destroyed {
             self.destroy_armor(id);

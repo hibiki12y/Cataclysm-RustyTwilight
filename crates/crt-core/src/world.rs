@@ -355,6 +355,8 @@ pub struct World<'a> {
     cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     features: features::Features,
+    /// Creatures inside carried items. Empty in most games.
+    carriers: carriers::Carriers<'a>,
     /// The screen of the last terminal command. Never saved.
     terminal_page: Option<Box<console::TerminalPage>>,
     community: Option<community::Community>,
@@ -470,6 +472,7 @@ impl<'a> World<'a> {
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
+            carriers: Default::default(),
             terminal_page: None,
             community: None,
             fleet: None,

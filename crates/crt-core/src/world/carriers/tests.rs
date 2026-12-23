@@ -1,0 +1,424 @@
+//! The carrier rules with numbers of BN, on the data of this checkout.
+use std::sync::OnceLock;
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::{
+    catalog::checkout::{data, data_root},
+    catalog::mods::ModIndex,
+    Action, Catalog, MapSpec, UseDenial, Wave, WorldSnapshot,
+};
+
+const HOME: Point = Point { x: 4, y: 4 };
+const EAST: Point = Point { x: 5, y: 4 };
+const WEST: Point = Point { x: 3, y: 4 };
+
+fn floor(data: &'static Catalog) -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": vec!["........."; 9], "fill_ter": "t_floor"}))
+            .unwrap();
+    World::new(spec.build(data).unwrap(), HOME).unwrap()
+}
+
+/// A new game of `wave` with the creatures around the survivor and the items
+/// in the bag. The same call makes the world that opens its save.
+fn yard(
+    data: &'static Catalog,
+    wave: Wave,
+    creatures: &[(&str, Point)],
+    items: &[&str],
+) -> (World<'static>, Vec<u64>) {
+    let mut w = floor(data);
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(crate::Survivor::new(w.map.catalog()))
+        .unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(7).unwrap();
+    for &(id, at) in creatures {
+        w.spawn_monster(at, id).unwrap();
+    }
+    let ids = items
+        .iter()
+        .map(|id| {
+            let kind = data.item_kind(id).unwrap();
+            w.give_starting_item(kind).unwrap()
+        })
+        .collect();
+    (w, ids)
+}
+
+fn new_game(creatures: &[(&str, Point)], items: &[&str]) -> (World<'static>, Vec<u64>) {
+    yard(data(), Wave::CURRENT, creatures, items)
+}
+
+/// The place of the carrier action among the actions of the item.
+fn slot(w: &World<'_>, item: u64) -> usize {
+    let found = w.item_uses().into_iter().find(|u| u.item == item);
+    found.expect("a carrier row").slot
+}
+
+fn use_at(w: &mut World<'_>, item: u64, at: Point) -> CarrierReport {
+    w.use_item_at(item, slot(w, item), at).unwrap()
+}
+
+fn save(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn load(mut fresh: World<'static>, saved: &Value) -> Result<World<'static>> {
+    let saved: WorldSnapshot = serde_json::from_value(saved.clone())?;
+    let data = fresh.map.catalog();
+    fresh.restore_snapshot(&saved, |_| Ok(floor(data)))?;
+    Ok(fresh)
+}
+
+fn denial(w: &World<'_>, item: u64) -> Option<CarrierDenial> {
+    w.carrier_targets(item).err()
+}
+
+/// BN's sizes come from the volume of a species. Each carrier of the data
+/// takes what its capacity allows, and a refusal changes nothing.
+#[test]
+fn each_carrier_takes_the_sizes_of_its_capacity() {
+    for (id, size) in [
+        ("mon_cat", CreatureSize::Tiny),
+        ("mon_dog", CreatureSize::Small),
+        ("mon_zombie", CreatureSize::Medium),
+        ("mon_sheep", CreatureSize::Large),
+    ] {
+        let fits = |carrier: &str| {
+            let (mut w, ids) = new_game(&[(id, EAST)], &[carrier]);
+            assert_eq!(w.creature_size_of(&w.zombies[0]), size, "{id}");
+            let before = save(&w);
+            let fits = w.carrier_targets(ids[0]).is_ok();
+            if !fits {
+                assert_eq!(denial(&w, ids[0]), Some(CarrierDenial::TooBig));
+                assert!(w.use_item_at(ids[0], 0, EAST).is_err());
+                assert_eq!(save(&w), before);
+            }
+            fits
+        };
+        assert_eq!(fits("chicken_cage"), size <= CreatureSize::Tiny, "{id}");
+        for carrier in ["pet_carrier", "pet_carrier_wooden", "petpack"] {
+            assert_eq!(fits(carrier), size <= CreatureSize::Small, "{id} {carrier}");
+        }
+    }
+    // The vehicle carriers only act as installed parts.
+    let (w, ids) = new_game(&[("mon_cat", EAST)], &["livestock_carrier"]);
+    assert!(w.item_uses().iter().all(|u| u.item != ids[0]));
+}
+
+fn mods(ids: &[&str]) -> Catalog {
+    let root = data_root().join("mods");
+    let index = ModIndex::discover(&root).unwrap();
+    index.resolve(ids).unwrap().load_with_maps().unwrap().0
+}
+
+/// The dinosaur carriers name their action in a list and hold the largest
+/// size. The backpack mod replaces the petpack and keeps action and size.
+#[test]
+fn mod_carriers_keep_action_and_capacity() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| mods(&["DinoMod", "i_noencum_backpacks"]));
+    for id in ["dino_carrier", "dino_carrier_wooden"] {
+        let def = data.definition_for_item(data.item_kind(id).unwrap()).unwrap();
+        assert_eq!(def.creature_capacity, Some(CreatureSize::Huge));
+        assert!(def.uses.contains_key(CAPTURE));
+    }
+    let (mut w, ids) = yard(data, Wave::CURRENT, &[("mon_tyrannosaurus", EAST)], &["dino_carrier"]);
+    w.zombies[0].hp = 1;
+    assert_eq!(use_at(&mut w, ids[0], EAST).outcome, CarrierOutcome::Caught);
+    let def = data.definition_for_item(data.item_kind("petpack").unwrap()).unwrap();
+    assert_eq!(def.creature_capacity, Some(CreatureSize::Small));
+}
+
+/// `one_in( 10 * hp / hp_max )`, so below a fifth of its health a creature
+/// cannot avoid the carrier.
+#[test]
+fn the_chance_to_avoid_follows_the_health() {
+    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    assert_eq!(w.zombies[0].max_hp(), 30);
+    for (hp, one_in) in [
+        (30, Some(10)),
+        (29, Some(9)),
+        (15, Some(5)),
+        (6, Some(2)),
+        (5, None),
+        (1, None),
+    ] {
+        w.zombies[0].hp = hp;
+        assert_eq!(w.carrier_targets(ids[0]).unwrap()[0].one_in, one_in, "{hp}");
+    }
+    let (mut w, ids) = new_game(&[("mon_dog_beagle", EAST)], &["pet_carrier"]);
+    w.zombies[0].hp = 1;
+    assert_eq!(w.carrier_targets(ids[0]).unwrap()[0].one_in, None);
+}
+
+/// A friend for now is always caught, at no cost and without a draw, as with
+/// BN's `friendly != 0`.
+#[test]
+fn a_friend_is_caught_without_time_or_a_draw() {
+    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    w.zombies[0].timers.friendly_until = Some(6000);
+    assert_eq!(w.carrier_targets(ids[0]).unwrap()[0].one_in, None);
+    let report = use_at(&mut w, ids[0], EAST);
+    assert_eq!((report.outcome, report.moves), (CarrierOutcome::Caught, 0));
+    assert_eq!(w.elapsed_moves, 0);
+    assert!(w.monsters().is_empty() && w.holds_animal(ids[0]));
+    let report = use_at(&mut w, ids[0], WEST);
+    assert_eq!((report.outcome, report.moves), (CarrierOutcome::Released, 0));
+    assert_eq!(w.elapsed_moves, 0);
+    assert_eq!(w.monsters()[0].position, WEST);
+}
+
+/// A wild dog at full health is caught once in ten tries. Only an escape
+/// takes time, 100 moves.
+#[test]
+fn a_wild_creature_avoids_and_costs_one_turn() {
+    let (w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    let mut caught = 0;
+    for seed in 0..400 {
+        let mut next = w.clone();
+        // The draw is keyed by the clock.
+        next.elapsed_moves = seed * 100;
+        let report = use_at(&mut next, ids[0], EAST);
+        if report.outcome == CarrierOutcome::Caught {
+            caught += 1;
+            assert_eq!((report.moves, next.elapsed_moves), (0, seed * 100));
+        } else {
+            assert_eq!(report.outcome, CarrierOutcome::Escaped);
+            assert_eq!(report.moves, 100);
+            assert_eq!(
+                next.elapsed_moves,
+                seed * 100 + u64::from(w.elapsed_cost(100))
+            );
+            assert!(!next.holds_animal(ids[0]));
+        }
+    }
+    assert!((20..=60).contains(&caught), "{caught} of 400");
+}
+
+/// BN's countdowns stand still inside a carrier, and every end that had not
+/// passed at the catch moves by the time inside.
+#[test]
+fn time_inside_does_not_run_down_the_clocks() {
+    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    w.advance_time(500).unwrap();
+    let at = w.zombies[0].position;
+    let now = w.elapsed_moves;
+    let dog = &mut w.zombies[0];
+    dog.timers.friendly_until = Some(now + 100_000);
+    dog.timers.down_until = now - 100;
+    dog.timers.stunned_until = now + 200;
+    dog.hp = 17;
+    dog.bleeding = 1;
+    dog.bleed_seconds = 100;
+    let id = dog.spawn_index;
+    use_at(&mut w, ids[0], at);
+    let held = 360_000;
+    w.advance_time(held).unwrap();
+    let saved = save(&w);
+    let mut back = load(new_game(&[("mon_dog", EAST)], &["pet_carrier"]).0, &saved).unwrap();
+    assert_eq!(save(&back), saved);
+    for w in [&mut w, &mut back] {
+        use_at(w, ids[0], WEST);
+        let dog = &w.zombies[0];
+        assert_eq!(dog.spawn_index, id);
+        assert_eq!((dog.hp, dog.bleeding, dog.bleed_seconds), (17, 1, 100));
+        assert_eq!(
+            dog.timers.friendly_until,
+            Some(now + 100_000 + u64::from(held))
+        );
+        assert_eq!(dog.timers.stunned_until, now + 200 + u64::from(held));
+        assert_eq!(dog.timers.down_until, now - 100);
+        assert_eq!(dog.timers.held, u64::from(held));
+    }
+    assert_eq!(save(&back), save(&w));
+}
+
+/// The item weighs as much as it and the body of the creature. The volume
+/// stays, and an empty twin of a stack stays light.
+#[test]
+fn an_occupied_carrier_weighs_as_both() {
+    for (carrier, creature, mg) in [
+        ("pet_carrier", "mon_dog_beagle", 11_000_000),
+        ("petpack", "mon_cat", 5_316_000),
+        ("pet_carrier", "mon_dog", 31_000_000),
+    ] {
+        let (mut w, ids) = new_game(&[(creature, EAST)], &[carrier]);
+        let before = w.dimensions(w.instance(ids[0]).unwrap());
+        w.zombies[0].hp = 1;
+        use_at(&mut w, ids[0], EAST);
+        let after = w.dimensions(w.instance(ids[0]).unwrap());
+        assert_eq!(after, (mg, before.1), "{carrier} {creature}");
+    }
+    let (mut w, ids) = new_game(&[("mon_cat", EAST)], &["pet_carrier", "pet_carrier"]);
+    w.zombies[0].hp = 1;
+    use_at(&mut w, ids[0], EAST);
+    assert_eq!(w.instance(ids[0]).unwrap().count, 1);
+    assert_eq!(w.dimensions(w.instance(ids[0]).unwrap()).0, 5_000_000);
+    assert!(!w.holds_animal(ids[1]));
+    assert_eq!(w.dimensions(w.instance(ids[1]).unwrap()).0, 1_000_000);
+    assert_eq!(w.item_uses().len(), 2);
+}
+
+/// The creature stays one member of the zone where it was caught. A release
+/// in another zone moves it there, and a save keeps one copy at each step.
+#[test]
+fn a_creature_travels_to_another_zone_once() {
+    let fresh = || new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    let count = |w: &World<'_>| w.every_creature_count();
+    let (mut w, ids) = fresh();
+    w.zombies[0].hp = 1;
+    use_at(&mut w, ids[0], EAST);
+    w.enter_zone("far", Some(floor(data()))).unwrap();
+    w = load(fresh().0, &save(&w)).unwrap();
+    assert_eq!((count(&w), w.monsters().len()), (1, 0));
+    use_at(&mut w, ids[0], WEST);
+    w = load(fresh().0, &save(&w)).unwrap();
+    assert_eq!((count(&w), w.monsters().len()), (1, 1));
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!((count(&w), w.monsters().len()), (1, 0));
+    w.enter_zone("far", None).unwrap();
+    use_at(&mut w, ids[0], WEST);
+    w.enter_zone("valley", None).unwrap();
+    w = load(fresh().0, &save(&w)).unwrap();
+    use_at(&mut w, ids[0], EAST);
+    w = load(fresh().0, &save(&w)).unwrap();
+    assert_eq!((count(&w), w.monsters().len(), w.kills), (1, 1, 0));
+}
+
+impl World<'_> {
+    fn every_creature_count(&self) -> usize {
+        let parked = self.zones.parked.values().map(|z| z.monsters.len());
+        self.zombies.len() + parked.sum::<usize>() + self.carriers.len()
+    }
+}
+
+/// A creature spawned while another is inside takes a new number.
+#[test]
+fn a_new_creature_does_not_take_the_number_of_a_contained_one() {
+    let (mut w, ids) = new_game(&[("mon_cat", WEST), ("mon_dog", EAST)], &["pet_carrier"]);
+    w.zombies[1].hp = 1;
+    let caught = w.zombies[1].spawn_index;
+    use_at(&mut w, ids[0], EAST);
+    w.spawn_monster(EAST, "mon_cat").unwrap();
+    assert!(w.zombies[1].spawn_index > caught);
+}
+
+/// A release needs a square that the creature could stand on. An open pit
+/// refuses a dog and not a cat, which is tiny.
+#[test]
+fn a_release_needs_a_square_to_stand_on() {
+    let open = |creature: &str| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".###.", ".#.P.", ".###.", "....."],
+            "fill_ter": "t_floor",
+            "terrain": {"#": "t_wall", "P": "t_pit"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(w.map.catalog()))
+        .unwrap();
+    w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(7).unwrap();
+        w.spawn_monster(Point { x: 0, y: 0 }, creature).unwrap();
+        let kind = data().item_kind("pet_carrier").unwrap();
+        let item = w.give_starting_item(kind).unwrap();
+        w.contain(0, item).unwrap();
+        w.carrier_targets(item)
+            .map(|t| t.into_iter().map(|t| t.at).collect::<Vec<_>>())
+    };
+    assert_eq!(open("mon_dog"), Err(CarrierDenial::NoRoom));
+    assert_eq!(open("mon_cat"), Ok(vec![Point { x: 3, y: 2 }]));
+}
+
+/// A wielded carrier that the creature makes too heavy would need the hand of
+/// the shield, so only a carrier in the pack takes it.
+#[test]
+fn a_shield_keeps_a_heavy_creature_out_of_a_wielded_carrier() {
+    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier", "shield_wooden_large"]);
+    w.enable_equipment_blocks().unwrap();
+    w.apply(Action::ToggleInstance(ids[1]));
+    w.apply(Action::ToggleInstance(ids[0]));
+    assert_eq!(w.weapon_instance(), Some(ids[0]));
+    assert!(w.hands_restricted());
+    assert_eq!(denial(&w, ids[0]), Some(CarrierDenial::TwoHanded));
+    w.apply(Action::ToggleInstance(ids[0]));
+    assert!(w.carrier_targets(ids[0]).is_ok());
+}
+
+/// A carrier that breaks lets its creature out next to the survivor. With no
+/// free square the item stays.
+#[test]
+fn a_breaking_carrier_lets_the_creature_out() {
+    let (mut w, ids) = new_game(&[("mon_cat", EAST)], &["pet_carrier"]);
+    w.zombies[0].hp = 1;
+    use_at(&mut w, ids[0], EAST);
+    let mut free = w.clone();
+    assert!(free.release_before_breaking(ids[0]));
+    assert_eq!(free.monsters().len(), 1);
+    assert!(!free.holds_animal(ids[0]));
+    for d in Direction::ALL {
+        let at = HOME.neighbor(d).unwrap();
+        w.spawn_monster(at, "mon_zombie").unwrap();
+    }
+    assert_eq!(denial(&w, ids[0]), Some(CarrierDenial::NoRoom));
+    assert!(!w.release_before_breaking(ids[0]));
+    assert!(w.holds_animal(ids[0]));
+}
+
+/// Damaged saves are refused.
+#[test]
+fn a_damaged_carrier_save_is_refused() {
+    let fresh = || new_game(&[("mon_dog", EAST)], &["pet_carrier", "chicken_cage"]);
+    let (mut w, ids) = fresh();
+    w.zombies[0].hp = 1;
+    use_at(&mut w, ids[0], EAST);
+    let saved = save(&w);
+    assert!(load(fresh().0, &saved).is_ok());
+    let refused = |edit: &dyn Fn(&mut Value)| {
+        let mut bad = saved.clone();
+        edit(&mut bad["zones"][0]["contained"]);
+        assert!(load(fresh().0, &bad).is_err(), "{}", bad["zones"][0]["contained"]);
+    };
+    refused(&|c| c[0]["carrier"] = json!(99));
+    refused(&|c| c[0]["carrier"] = json!(ids[1]));
+    refused(&|c| c[0]["caught_at"] = json!(1));
+    refused(&|c| {
+        let twin = c[0].clone();
+        c.as_array_mut().unwrap().push(twin);
+    });
+    let mut bad = saved.clone();
+    let actor = bad["zones"][0]["contained"][0]["actor"].clone();
+    bad["zones"][0]["monsters"] = json!([actor]);
+    assert!(load(fresh().0, &bad).is_err());
+}
+
+/// A campaign of an earlier release has no carrier row, and saves what it saved
+/// before.
+#[test]
+fn an_earlier_campaign_has_no_carrier() {
+    let wave = Wave::of_release("0.209.0").unwrap();
+    let (w, ids) = yard(data(), wave, &[("mon_dog", EAST)], &["pet_carrier"]);
+    assert!(w.item_uses().iter().all(|u| u.item != ids[0]));
+    let saved = save(&w);
+    assert!(saved["zones"][0].get("contained").is_none());
+    let (current, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+    let row = current.item_uses().into_iter().find(|u| u.item == ids[0]);
+    assert_eq!(row.unwrap().denial, None);
+    let (alone, ids) = new_game(&[], &["pet_carrier"]);
+    let row = alone.item_uses().into_iter().find(|u| u.item == ids[0]);
+    assert_eq!(
+        row.unwrap().denial,
+        Some(UseDenial::Carrier(CarrierDenial::NoCreature))
+    );
+}

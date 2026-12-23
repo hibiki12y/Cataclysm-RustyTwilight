@@ -357,7 +357,7 @@ impl World<'_> {
                     || self.items.ammo.has_attachments(id)
                     || self.tool_running(id);
                 let component = !self.items.equipped(id)
-                    && self.caged_cat(id).is_none()
+                    && !self.holds_animal(id)
                     && self.conjured_seconds(id).is_none()
                     && !loaded
                     && !self.holds_items(id)

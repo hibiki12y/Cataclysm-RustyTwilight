@@ -110,6 +110,7 @@ impl World<'_> {
         if self.item_id(kind) == "chicken_cage" {
             base.0 = base.0.saturating_add(self.carried_cat_weight(id, count));
         }
+        base.0 = base.0.saturating_add(self.occupant_weight(id, count));
         self.add_contents(id, kind, &mut base);
         self.ammunition_dimensions(id, kind, base)
     }

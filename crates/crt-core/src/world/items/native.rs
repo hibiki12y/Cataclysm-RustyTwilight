@@ -162,6 +162,7 @@ impl World<'_> {
         let parked = self.zones.parked.values().flat_map(|zone| &zone.monsters);
         let natives = self.zombies.iter().chain(parked);
         natives
+            .chain(self.contained_creatures())
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())

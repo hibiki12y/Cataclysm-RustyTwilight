@@ -301,6 +301,7 @@ impl World<'_> {
             .iter()
             .map(|m| (true, m))
             .chain(parked.map(|m| (false, m)))
+            .chain(self.contained_creatures().map(|m| (false, m)))
         {
             if let Some(udder) = m.timers.udder {
                 ensure!(

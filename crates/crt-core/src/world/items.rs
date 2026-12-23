@@ -253,6 +253,22 @@ impl Items {
         (id - first < u64::from(batch.units())).then_some((first, batch))
     }
 
+    /// Make one unit a batch of its own, for state that only it has. False
+    /// when no batch of this world holds the id.
+    pub(in crate::world) fn set_apart(&mut self, id: u64) -> bool {
+        let found = self.batch(id).is_some();
+        if found {
+            self.isolate(id);
+        }
+        found
+    }
+
+    /// Whether the unit shares no batch. An id in cargo or nowhere does.
+    pub(in crate::world) fn stands_alone(&self, id: u64) -> bool {
+        self.batch(id)
+            .map_or(true, |(first, b)| first == id && b.units() == 1)
+    }
+
     /// All equipped ids start a batch of their own. This keeps consumption of
     /// a spare independent of which member the player originally selected.
     fn isolate(&mut self, id: u64) -> &mut Batch {
@@ -910,7 +926,7 @@ impl World<'_> {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
                     .rev()
-                    .find(|&id| self.caged_cat(id).is_none() && !self.holds_solids(id))
+                    .find(|&id| !self.holds_animal(id) && !self.holds_solids(id))
                     .map(|id| (first, last, id))
             })
         else {

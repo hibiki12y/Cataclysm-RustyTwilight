@@ -195,7 +195,7 @@ impl<'a> World<'a> {
         if self.conjured_seconds(item).is_some() || self.conjured_seconds(into).is_some() {
             return Err(NestDenial::Conjured);
         }
-        if self.caged_cat(item).is_some() {
+        if self.holds_animal(item) {
             return Err(NestDenial::Occupied);
         }
         if self.vehicle_assembly_enabled() && self.item_id(child.kind) == "generic_folded_vehicle" {

@@ -181,6 +181,10 @@ pub(super) struct Timers {
     /// State of later features. A new one takes a slot there, not a field here.
     #[serde(default, skip_serializing_if = "ActorState::empty")]
     pub(super) state: ActorState,
+    /// Moves that this creature spent inside carriers. Its imported
+    /// countdowns stood still for them.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) held: u64,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -205,6 +209,49 @@ impl Timers {
                 at.saturating_add(u64::from(timing.cooldown) * SECOND),
             );
         }
+    }
+
+    /// Move every end that was still to come at `caught` by the `by` moves
+    /// that the creature spent inside a carrier, where BN's countdowns stand
+    /// still. Dates, such as those of milk and births, go on.
+    pub(super) fn postpone(&mut self, caught: u64, by: u64) {
+        let shift = |end: &mut u64| {
+            if *end > caught {
+                *end = end.saturating_add(by);
+            }
+        };
+        self.ready.values_mut().for_each(shift);
+        [
+            &mut self.sap_until,
+            &mut self.burning_until,
+            &mut self.stunned_until,
+            &mut self.down_until,
+        ]
+        .into_iter()
+        .for_each(shift);
+        [
+            &mut self.sheared_until,
+            &mut self.friendly_until,
+            &mut self.mount_wait,
+            &mut self.stash_wait,
+        ]
+        .into_iter()
+        .flatten()
+        .for_each(shift);
+        if let Some(play) = &mut self.pet_play {
+            shift(&mut play.waiting_until);
+        }
+        if let Some(paid) = self.allegiance.as_mut().and_then(|a| a.paid_until.as_mut()) {
+            shift(paid);
+        }
+        if let Some(care) = &mut self.care {
+            care.postpone(caught, by);
+        }
+        for clock in self.guns.values_mut() {
+            clock.postpone(caught, by);
+        }
+        self.state.postpone(caught, by);
+        self.held = self.held.saturating_add(by);
     }
 
     pub(super) fn release_grip(&mut self) {
@@ -238,6 +285,7 @@ impl Timers {
             && !self.disarmed
             && !self.docile
             && self.state.settled(now)
+            && self.held == 0
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.sap_until <= now

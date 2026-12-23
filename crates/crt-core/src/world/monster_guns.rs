@@ -50,6 +50,15 @@ impl GunClock {
         };
     }
 
+    /// Both locks stand still inside a carrier.
+    pub(super) fn postpone(&mut self, caught: u64, by: u64) {
+        for end in [&mut self.ready_at, &mut self.aimed_until] {
+            if *end > caught {
+                *end = end.saturating_add(by);
+            }
+        }
+    }
+
     pub(super) fn idle(&self, now: u64) -> bool {
         !self.disabled && self.ready_at <= now && self.aimed_until <= now
     }

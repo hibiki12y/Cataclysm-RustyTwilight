@@ -23,8 +23,8 @@ use anyhow::{bail, ensure, Context, Result};
 use super::{Item, World};
 use crate::{
     fingerprint::Fingerprint,
-    world::{gates, items::active::ToolEffect},
-    UseAction, UseActions, UseRule,
+    world::{carriers, gates, items::active::ToolEffect},
+    CarrierDenial, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -51,6 +51,11 @@ const RULES: &[Rule] = &[
         action: "set_transformed",
         wave: gates::ITEMS_ACTIVE_TOOLS,
         label: "Activate",
+    },
+    Rule {
+        action: carriers::CAPTURE,
+        wave: gates::ANIMAL_CARRIER,
+        label: "Capture/place",
     },
 ];
 
@@ -96,6 +101,8 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// A carrier for a creature.
+    Carrier(CarrierDenial),
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
 }
@@ -121,9 +128,11 @@ impl<'a> World<'a> {
     }
 
     fn use_rule(&self, action: &UseAction) -> Option<&'static Rule> {
-        RULES
-            .iter()
-            .find(|rule| rule.action == action.action && self.in_wave(rule.wave))
+        RULES.iter().find(|rule| {
+            rule.action == action.action
+                && self.in_wave(rule.wave)
+                && (rule.action != carriers::CAPTURE || self.carriers_possible())
+        })
     }
 
     /// Whether an item that was `origin` can be `kind` now, because uses change
@@ -207,7 +216,12 @@ impl<'a> World<'a> {
                         slot,
                         action,
                         label: action.label.as_deref().unwrap_or(rule.label),
-                        denial: self.attempt(item, action)?.err(),
+                        // A carrier needs a square, so nothing is tried here.
+                        denial: if action.action == carriers::CAPTURE {
+                            self.carrier_targets(item).err().map(UseDenial::Carrier)
+                        } else {
+                            self.attempt(item, action)?.err()
+                        },
                         one_way: self.one_way(batch.kind, action),
                     })
                 })
@@ -256,6 +270,11 @@ impl<'a> World<'a> {
             let usable = !matches!(action.rule, UseRule::Invalid(_));
             if usable && self.use_rule(action).is_some() {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
+                if action.action == carriers::CAPTURE {
+                    let def = self.map.catalog().definition_for_item(kind);
+                    let capacity = def.and_then(|def| def.creature_capacity);
+                    hash.record(&("creature capacity", capacity))?;
+                }
             }
         }
         Ok(())

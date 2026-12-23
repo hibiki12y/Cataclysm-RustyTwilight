@@ -32,7 +32,7 @@ impl World<'_> {
         );
         let it = self.instance(item).context("missing work item")?;
         ensure!(
-            self.caged_cat(item).is_none(),
+            !self.holds_animal(item),
             "release the cat before working on its cage"
         );
         ensure!(

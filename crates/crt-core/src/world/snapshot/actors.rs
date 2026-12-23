@@ -1,12 +1,12 @@
 //! A monster's source slot fixes its kind, stats and pre-rolled death loot.
 //! Store only the live changes plus an identity check against regeneration.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::super::{items::snapshot::Record, zones::Zone, Monster, World};
+use super::super::{carriers::Occupant, items::snapshot::Record, zones::Zone, Monster, World};
 use crate::{fingerprint::Fingerprint, map::MapDelta, Catalog, Point, ZombieKind, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +122,8 @@ impl Actor {
         tactics: bool,
         advanced: bool,
         effects: bool,
+        // A wall can stand now where a creature in a carrier was caught.
+        carried: bool,
     ) -> Result<Monster<'a>> {
         let data = initial.map.catalog();
         let index = initial
@@ -160,10 +162,11 @@ impl Actor {
             .at(self.position)
             .context("monster outside zone")?;
         ensure!(
-            initial.map.standing_cost(self.position).is_some()
-                && source
-                    .definition
-                    .map_or(true, |def| def.allows_water_depth(cell)),
+            carried
+                || initial.map.standing_cost(self.position).is_some()
+                    && source
+                        .definition
+                        .map_or(true, |def| def.allows_water_depth(cell)),
             "invalid monster position"
         );
         ensure!(
@@ -212,7 +215,18 @@ pub(super) struct Area {
     paused_at: u64,
     unplaced: u64,
     monsters: Vec<Actor>,
+    /// Creatures of this zone that are inside carriers, by their slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contained: Vec<Contained>,
     ground: Vec<Record>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Contained {
+    carrier: u64,
+    caught_at: u64,
+    actor: Actor,
 }
 
 impl Area {
@@ -236,8 +250,27 @@ impl Area {
                 &w.zombies,
             ),
         };
+        let mut contained = w
+            .carriers
+            .iter()
+            .filter(|(_, o)| o.zone == id)
+            .map(|(&carrier, o)| {
+                Ok(Contained {
+                    carrier,
+                    caught_at: o.caught_at,
+                    actor: Actor::save(
+                        &o.actor,
+                        map.catalog(),
+                        w.combat_enabled(),
+                        w.advanced_tactics_enabled(),
+                    )?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        contained.sort_by_key(|c| c.actor.slot);
         Ok(Self {
             id: id.to_owned(),
+            contained,
             map: map.delta(),
             player,
             charger,
@@ -289,7 +322,8 @@ impl Area {
             "zone setup changed"
         );
         ensure!(
-            self.monsters.iter().filter(|a| a.summon.is_none()).count() <= initial.zombies.len(),
+            self.monsters.iter().filter(|a| a.summon.is_none()).count() + self.contained.len()
+                <= initial.zombies.len(),
             "too many monsters"
         );
         world.restore_population(
@@ -299,6 +333,7 @@ impl Area {
             self.monsters
                 .iter()
                 .filter(|a| a.summon.is_none())
+                .chain(self.contained.iter().map(|c| &c.actor))
                 .map(|a| a.slot),
         )?;
         *bursts += world.bile_bursts(&self.id, &initial);
@@ -338,6 +373,7 @@ impl Area {
                 world.monster_tactics_enabled(),
                 world.advanced_tactics_enabled(),
                 world.combat_effects_enabled(),
+                false,
             )?;
             #[cfg(feature = "lua")]
             {
@@ -359,23 +395,11 @@ impl Area {
                     }
                 }
             }
-            restored
-                .timers
-                .state
-                .validate(world, &initial.map, &restored, self.paused_at)?;
-            world.validate_pet_orders(&restored)?;
-            world.validate_gun_clocks(&restored, self.paused_at)?;
-            world.validate_friendship(&restored, self.paused_at)?;
-            world.validate_burning(&restored, self.paused_at)?;
-            world.validate_pet_bond(&restored)?;
-            world.validate_pet_play(&restored)?;
-            world.validate_pet_training(&restored)?;
-            world.validate_mount_wait(&restored)?;
-            world.validate_allegiance(&restored)?;
-            world.validate_robot_ammo(&restored)?;
+            world.validate_restored(&restored, &initial.map, self.paused_at)?;
             monsters.push(restored);
             previous = Some(actor.slot);
         }
+        self.restore_contained(&initial, world, &occupied_slots(&monsters))?;
         let ground = world.restore_ground(&self.ground, &initial.map, ids)?;
         Ok(Zone {
             map: initial.map,
@@ -386,5 +410,80 @@ impl Area {
             charger: self.charger,
             paused_at: self.paused_at,
         })
+    }
+
+    /// The creatures in carriers get the checks of the others, at the clock of
+    /// their catch.
+    fn restore_contained<'a>(
+        &self,
+        initial: &World<'a>,
+        world: &mut World<'a>,
+        live: &HashSet<usize>,
+    ) -> Result<()> {
+        let mut previous = None;
+        for saved in &self.contained {
+            let actor = &saved.actor;
+            ensure!(
+                previous.map_or(true, |slot| slot < actor.slot) && !live.contains(&actor.slot),
+                "duplicate or unsorted creature in a carrier"
+            );
+            previous = Some(actor.slot);
+            ensure!(
+                saved.caught_at <= self.paused_at
+                    && actor.summon.is_none()
+                    && actor.timers.webbed <= 3
+                    && (actor.timers.webbed == 0 || world.web_fields_enabled()),
+                "invalid creature in a carrier"
+            );
+            world.validate_spell_effects(&actor.spell_effects, false)?;
+            let restored = actor.restore(
+                initial,
+                saved.caught_at,
+                world.combat_enabled(),
+                world.monster_tactics_enabled(),
+                world.advanced_tactics_enabled(),
+                world.combat_effects_enabled(),
+                true,
+            )?;
+            world.validate_restored(&restored, &initial.map, saved.caught_at)?;
+            let occupant = Occupant {
+                zone: self.id.clone(),
+                caught_at: saved.caught_at,
+                actor: restored,
+            };
+            ensure!(
+                Arc::make_mut(&mut world.carriers)
+                    .insert(saved.carrier, occupant)
+                    .is_none(),
+                "two creatures in one carrier"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn occupied_slots(monsters: &[Monster<'_>]) -> HashSet<usize> {
+    monsters.iter().map(|m| m.spawn_index).collect()
+}
+
+impl<'a> World<'a> {
+    /// The checks of one restored creature on its map at its clock.
+    fn validate_restored(
+        &self,
+        restored: &Monster<'a>,
+        map: &crate::map::Map<'a>,
+        now: u64,
+    ) -> Result<()> {
+        restored.timers.state.validate(self, map, restored, now)?;
+        self.validate_pet_orders(restored)?;
+        self.validate_gun_clocks(restored, now)?;
+        self.validate_friendship(restored, now)?;
+        self.validate_burning(restored, now)?;
+        self.validate_pet_bond(restored)?;
+        self.validate_pet_play(restored)?;
+        self.validate_pet_training(restored)?;
+        self.validate_mount_wait(restored)?;
+        self.validate_allegiance(restored)?;
+        self.validate_robot_ammo(restored)
     }
 }

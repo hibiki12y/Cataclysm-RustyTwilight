@@ -264,6 +264,7 @@ impl World<'_> {
             .zombies
             .iter()
             .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+            .chain(self.contained_creatures())
         {
             let Some(state) = m.timers.leash else {
                 continue;
