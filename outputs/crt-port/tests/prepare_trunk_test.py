@@ -160,7 +160,8 @@ pub use world::{community_alias, DebugAlias, ItemAlias, MapAlias, NeedsAlias, Se
         for line in self.read(".gitattributes").splitlines():
             if "merge=union" not in line or "*" in line or line.startswith("#") or line.split()[0].endswith("features.rs"):
                 continue
-            text = self.read(line.split()[0])
+            # A table may keep rustfmt out, and a row may have its `cfg` on the same line.
+            text = re.sub(r"^#\[rustfmt::skip\]$|^ +#\[cfg\([^\n]*\)\](?= &)", "", self.read(line.split()[0]), flags=re.M)
             self.assertNotRegex(text, r"#\[|\bfn |\bimpl |\{", line)
 
     def test_two_branches_that_extend_the_same_lists_merge(self):
