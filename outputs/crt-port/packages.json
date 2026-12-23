@@ -810,6 +810,7 @@
     "crates/crt-core/src/catalog/monsters/traits.rs",
     "crates/crt-core/src/catalog/tactics/named.rs",
     "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/catalog/mods/load.rs",
     "crates/crt-core/src/world/lifecycle/native.rs",
     "crates/crt-core/src/world/lifecycle/fungus.rs",
@@ -849,7 +850,6 @@
    ],
    "regions": {
     "crates/crt-core/src/world/tactics/named.rs": [
-     "+NAMED",
      "engine"
     ],
     "crates/crt/src/view/tactics.rs": [
@@ -878,6 +878,9 @@
     ],
     "crates/crt-core/src/world/bn_save/nearby/spawns.rs": [
      "special attacks"
+    ],
+    "crates/crt-core/src/world/tactics/named/table.rs": [
+     "+NAMED"
     ]
    }
   },
@@ -1624,7 +1627,7 @@
    ],
    "seam_files": [
     "crates/crt-core/src/catalog.rs",
-    "crates/crt-core/src/world/tactics/named.rs"
+    "crates/crt-core/src/world/tactics/named/table.rs"
    ],
    "new_files": [
     "crates/crt-core/src/catalog/tactics/spellcasting.rs",
@@ -1646,7 +1649,7 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -1673,7 +1676,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/settlement/crops.rs"
    ],
    "new_files": [
@@ -1693,7 +1696,7 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -1722,7 +1725,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/death.rs",
     "crates/crt-core/src/catalog/lifecycle/death.rs"
    ],
@@ -1746,7 +1749,7 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -1778,7 +1781,7 @@
     "crates/crt-core/src/world/death/clouds.rs"
    ],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/lifecycle/fungus.rs"
    ],
    "new_files": [
@@ -1802,11 +1805,11 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
-     "+NAMED"
-    ],
     "crates/crt-core/src/world/lifecycle/fungus.rs": [
      "fungal attacks"
+    ],
+    "crates/crt-core/src/world/tactics/named/table.rs": [
+     "+NAMED"
     ]
    },
    "finish_after": [
@@ -1837,7 +1840,7 @@
     "crates/crt-core/src/world/death/bursts.rs"
    ],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/catalog/lifecycle/death.rs"
    ],
    "new_files": [
@@ -1859,7 +1862,7 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -1888,7 +1891,7 @@
    "exclusive_files": [],
    "seam_files": [
     "crates/crt-core/src/world/lifecycle/deployment.rs",
-    "crates/crt-core/src/world/tactics/named.rs"
+    "crates/crt-core/src/world/tactics/named/table.rs"
    ],
    "new_files": [
     "crates/crt-core/src/catalog/tactics/deployers.rs",
@@ -1914,7 +1917,7 @@
     "crates/crt-core/src/world/lifecycle/deployment.rs": [
      "births"
     ],
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -1942,7 +1945,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/tactics/advanced.rs"
    ],
    "new_files": [
@@ -1969,11 +1972,11 @@
     "The effect attention had no owner. mattack::stare is one of its sources, and this package already ports it."
    ],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
-     "+NAMED"
-    ],
     "crates/crt-core/src/world/tactics/advanced.rs": [
      "control attacks"
+    ],
+    "crates/crt-core/src/world/tactics/named/table.rs": [
+     "+NAMED"
     ]
    },
    "finish_after": [
@@ -2004,7 +2007,7 @@
     "crates/crt-core/src/world/lifecycle/offspring.rs"
    ],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/catalog/lifecycle/death.rs"
    ],
    "new_files": [
@@ -2028,7 +2031,7 @@
     "BRAINBLOB is already mapped to the same split as BLOBSPLIT in catalog/lifecycle/death.rs (l.110). That file must change and is not listed. Plants, self-destruct and bosses edit it too. → List the file, and take birth records from f-actor-slots instead of a new slot range."
    ],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -2056,7 +2059,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/lifecycle.rs",
     "crates/crt-core/src/world/lifecycle/restore.rs"
    ],
@@ -2078,11 +2081,11 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
-     "+NAMED"
-    ],
     "crates/crt-core/src/world/lifecycle/restore.rs": [
      "+BODIES"
+    ],
+    "crates/crt-core/src/world/tactics/named/table.rs": [
+     "+NAMED"
     ]
    },
    "finish_after": [
@@ -2109,7 +2112,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/tactics/advanced.rs"
    ],
    "new_files": [
@@ -2132,11 +2135,11 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
-     "+NAMED"
-    ],
     "crates/crt-core/src/world/tactics/advanced.rs": [
      "knock_player_back"
+    ],
+    "crates/crt-core/src/world/tactics/named/table.rs": [
+     "+NAMED"
     ]
    },
    "finish_after": [
@@ -2164,7 +2167,7 @@
    ],
    "exclusive_files": [],
    "seam_files": [
-    "crates/crt-core/src/world/tactics/named.rs",
+    "crates/crt-core/src/world/tactics/named/table.rs",
     "crates/crt-core/src/world/death.rs",
     "crates/crt-core/src/catalog/lifecycle/death.rs"
    ],
@@ -2188,7 +2191,7 @@
    ],
    "review_notes": [],
    "regions": {
-    "crates/crt-core/src/world/tactics/named.rs": [
+    "crates/crt-core/src/world/tactics/named/table.rs": [
      "+NAMED"
     ]
    },
@@ -8083,7 +8086,6 @@
    "exclusive_files": [],
    "seam_files": [
     "crates/crt-core/src/world.rs",
-    "crates/crt-core/src/world/work.rs",
     "crates/crt-core/src/world/items/uses.rs",
     "crates/crt-core/src/world/work/table.rs"
    ],
@@ -8110,9 +8112,6 @@
     "It depends on I25 only for world/work.rs. → Depend on the shared job engine."
    ],
    "regions": {
-    "crates/crt-core/src/world/work.rs": [
-     "+rows"
-    ],
     "crates/crt-core/src/world/work/table.rs": [
      "+rows"
     ]
@@ -13045,7 +13044,7 @@
     "crates/crt-core/src/world.rs",
     "crates/crt/src/controls/zones.rs",
     "crates/crt/src/view/zones.rs",
-    "crates/crt-core/src/world/work.rs",
+    "crates/crt-core/src/world/work/table.rs",
     "crates/crt-core/src/world/mobility.rs",
     "crates/crt-core/src/map/route.rs",
     "crates/crt-core/src/world/items.rs",
@@ -13083,11 +13082,11 @@
     "The function that moves one item between squares and cargo goes into world/items/relocate.rs, not into items/haul.rs: that name belongs to ui-advanced-inventory. If ui-advanced-inventory is merged first, call its transfer functions where they fit."
    ],
    "regions": {
-    "crates/crt-core/src/world/work.rs": [
-     "+rows"
-    ],
     "crates/crt-core/src/world/mobility.rs": [
      "carry"
+    ],
+    "crates/crt-core/src/world/work/table.rs": [
+     "+rows"
     ]
    },
    "finish_after": [
