@@ -168,12 +168,10 @@ impl<'a> World<'a> {
             #[cfg(feature = "lua")]
             let session = self.lua_entering_zone(id, &new)?;
             let mut new = new;
-            if self.gun_wear {
-                if !new.gun_mods_enabled {
-                    new.prepare_gun_mods()?;
-                }
-                new.prepare_found_guns()?;
+            if self.gun_wear && !new.gun_mods_enabled {
+                new.prepare_gun_mods()?;
             }
+            new.settle_found(self)?;
             let ground = self.items.register_ground(new.items)?;
             #[cfg(feature = "lua")]
             {

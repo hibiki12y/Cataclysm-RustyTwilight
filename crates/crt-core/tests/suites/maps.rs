@@ -23,6 +23,8 @@ mod hazard_fields;
 mod levels;
 #[path = "../library.rs"]
 mod library;
+#[path = "../map_loot.rs"]
+mod map_loot;
 #[path = "../mapgen.rs"]
 mod mapgen;
 #[path = "../nested_mapgen.rs"]

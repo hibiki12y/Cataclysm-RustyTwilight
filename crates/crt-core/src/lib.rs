@@ -40,7 +40,9 @@ pub use catalog::{
 pub use catalog::{GameOption, GameOptions, OptionValue};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
-pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
+pub use mapgen::{
+    FoundFirearm, FoundState, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind,
+};
 pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport,

@@ -192,7 +192,7 @@ pub(super) struct Items {
     weapon: Option<u64>,
     attack: Option<String>,
     ammo: ammunition::Ammunition,
-    found: Vec<(u64, u16, crate::FoundFirearm)>,
+    found: Vec<found::Found>,
     craft: Option<crate::crafting::CraftActivity>,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
@@ -456,15 +456,7 @@ impl World<'_> {
     }
 
     pub(super) fn apply_spawn_modifiers(&mut self, first: u64, spawn: &Spawn) -> Result<()> {
-        if let Some(found) = spawn.firearm.as_deref() {
-            self.items
-                .found
-                .push((first, spawn.count.try_into()?, found.clone()));
-            if self.gun_wear {
-                self.prepare_found_guns()?;
-            }
-        }
-        Ok(())
+        self.find_spawn(found::Found::new(first, spawn)?)
     }
 
     /// Accept a mapgen quantity only if every unit can be represented in play.

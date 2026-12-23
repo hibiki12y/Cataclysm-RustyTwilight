@@ -1,11 +1,153 @@
 //! Resolve only mapgen-derived item modifiers. Profession equipment, imports,
 //! crafting and abandoned gear must retain their original ammunition and dirt.
+//!
+//! From wave 2 every item of a map also gets the damage, charges, packaging
+//! and amount that BN would give it, see [`crate::mapgen::FoundState`]. CRT
+//! has no nested solids yet, so they lie beside their package.
+use std::collections::BTreeMap;
+
 use super::{
     ammunition::{Ammunition, Load},
     Item, World,
 };
-use crate::{mapgen::GunModifier, random::Random, GunStats};
-use anyhow::Result;
+use crate::{
+    character::StartingItem,
+    mapgen::{FoundPiece, GunModifier},
+    random::Random,
+    Catalog, FoundFirearm, FoundState, GunStats, Point, Spawn,
+};
+use anyhow::{Context, Result};
+
+/// One placement whose state waits for the rules of a campaign.
+#[derive(Clone, Debug)]
+pub(super) struct Found {
+    first: u64,
+    count: u16,
+    firearm: Option<FoundFirearm>,
+    state: Option<FoundState>,
+}
+
+impl Found {
+    pub(super) fn new(first: u64, spawn: &Spawn) -> Result<Self> {
+        Ok(Self {
+            first,
+            count: spawn.count.try_into()?,
+            firearm: spawn.firearm.as_deref().cloned(),
+            state: spawn.state.as_deref().cloned(),
+        })
+    }
+}
+
+/// One physical item to put on the ground.
+struct Put {
+    gear: StartingItem,
+    damage: u32,
+    guns: Vec<GunModifier>,
+    base: bool,
+    /// A liquid that lies on the square without a vessel.
+    loose: bool,
+}
+
+impl Put {
+    fn new(item: &FoundPiece) -> Self {
+        Self {
+            gear: StartingItem {
+                id: item.id.clone(),
+                count: 1,
+                charges: item.charges.map(|n| n.min(u32::from(u16::MAX))),
+                ..Default::default()
+            },
+            damage: item.damage,
+            guns: item.guns.clone(),
+            base: item.base,
+            loose: false,
+        }
+    }
+
+    /// Fill `vessel` with this liquid, if CRT can keep it there. A factory
+    /// seal is not refillable but holds its first contents.
+    fn pour(mut self, data: &Catalog, vessel: &str) -> std::result::Result<Self, Self> {
+        let sealed = || {
+            let def = data.item_definition(vessel)?;
+            let slot = def.container.filter(|slot| slot.watertight)?;
+            let liquid = data.item_definition(&self.gear.id)?;
+            let charges = self
+                .gear
+                .charges
+                .unwrap_or(u32::from(liquid.default_charges));
+            let fits = !def.count_by_charges
+                && charges > 0
+                && liquid.volume_for(charges.try_into().ok()?) <= slot.capacity_ml;
+            let sealed = !slot.seals;
+            let opens = || {
+                let opened = def.unseals_into.as_deref()?;
+                data.item_definition(opened)?
+                    .container
+                    .filter(|c| c.watertight && c.capacity_ml >= slot.capacity_ml)
+            };
+            (fits && (!sealed || opens().is_some())).then_some(sealed)
+        };
+        let Some(sealed) = sealed() else {
+            return Err(self);
+        };
+        self.gear.container = Some(vessel.to_owned());
+        if sealed {
+            self.gear.flags.insert("bn_sealed".into());
+        }
+        Ok(self)
+    }
+}
+
+fn is_liquid(data: &Catalog, item: &FoundPiece) -> bool {
+    data.item_definition(&item.id)
+        .is_some_and(|def| def.liquid && def.count_by_charges)
+}
+
+/// List the item, its packages and its contents as separate objects. Only a
+/// liquid stays inside a vessel.
+fn separate(data: &Catalog, item: &FoundPiece, vessel: Option<&str>, out: &mut Vec<Put>) {
+    if !data.spawn_enabled(crate::SpawnKind::Item, &item.id) {
+        return;
+    }
+    if is_liquid(data, item) {
+        let default = data
+            .item_definition(&item.id)
+            .and_then(|def| def.default_container.as_deref());
+        let mut put = Put::new(item);
+        // Without any vessel BN leaves the liquid on the floor.
+        for vessel in vessel
+            .into_iter()
+            .chain(default.filter(|_| vessel.is_some()))
+        {
+            put = match put.pour(data, vessel) {
+                Ok(filled) => return out.push(filled),
+                Err(put) => put,
+            };
+        }
+        put.loose = true;
+        return out.push(put);
+    }
+    if let [content] = &item.inside[..] {
+        if is_liquid(data, content) && data.spawn_enabled(crate::SpawnKind::Item, &content.id) {
+            if let Ok(filled) = Put::new(content).pour(data, &item.id) {
+                return out.push(filled);
+            }
+        }
+    }
+    let mut put = Put::new(item);
+    // Taking the contents out breaks a factory seal.
+    let opened = data
+        .item_definition(&item.id)
+        .and_then(|def| def.unseals_into.as_deref())
+        .filter(|id| !item.inside.is_empty() && data.has_item(id));
+    if let Some(opened) = opened {
+        put.gear.id = opened.to_owned();
+    }
+    out.push(put);
+    for content in &item.inside {
+        separate(data, content, Some(&item.id), out);
+    }
+}
 
 fn pick([a, b]: [i32; 2], rng: &mut Random) -> u16 {
     let range = a.abs_diff(b);
@@ -52,20 +194,293 @@ impl Ammunition {
 }
 
 impl World<'_> {
+    /// The guns of a campaign without the rules of wave 2.
     pub(in crate::world) fn prepare_found_guns(&mut self) -> Result<()> {
-        for (first, count, found) in std::mem::take(&mut self.items.found) {
-            let mut rng = Random(found.seed ^ 0x666f_756e_645f_676e);
-            for n in 0..count {
-                let id = first + u64::from(n);
-                let Some((_, batch)) = self.items.batch(id) else {
-                    continue;
-                };
-                for rule in &found.modifiers {
-                    self.apply_gun_modifier(id, batch.kind, rule, &mut rng)?;
-                }
+        for found in std::mem::take(&mut self.items.found) {
+            self.load_found_guns(&found)?;
+        }
+        Ok(())
+    }
+
+    fn load_found_guns(&mut self, found: &Found) -> Result<()> {
+        let Some(firearm) = &found.firearm else {
+            return Ok(());
+        };
+        let mut rng = Random(firearm.seed ^ 0x666f_756e_645f_676e);
+        for n in 0..found.count {
+            let id = found.first + u64::from(n);
+            let Some((_, batch)) = self.items.batch(id) else {
+                continue;
+            };
+            for rule in &firearm.modifiers {
+                self.apply_gun_modifier(id, batch.kind, rule, &mut rng)?;
             }
         }
         Ok(())
+    }
+
+    /// Record a new placement, or resolve it at once if the rules are known.
+    pub(super) fn find_spawn(&mut self, found: Found) -> Result<()> {
+        if self.in_wave(2) {
+            return self.settle_items(vec![found], None, false);
+        }
+        if found.firearm.is_some() || found.state.is_some() {
+            self.items.found.push(found);
+            if self.gun_wear {
+                self.prepare_found_guns()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve the items of this new map by the rules of the campaign that
+    /// enters it.
+    pub(in crate::world) fn settle_found(&mut self, campaign: &World<'_>) -> Result<()> {
+        if campaign.in_wave(2) {
+            let found = std::mem::take(&mut self.items.found);
+            return self.settle_items(found, Some(campaign), false);
+        }
+        // Earlier campaigns find full packs only.
+        self.items.portions.clear();
+        if campaign.gun_wear {
+            self.prepare_found_guns()?;
+        }
+        Ok(())
+    }
+
+    /// Take over what waits on a site that was copied into this map. `ids`
+    /// maps the first id of each placement.
+    pub(in crate::world) fn adopt_found(&mut self, site: &World<'_>, ids: &BTreeMap<u64, u64>) {
+        if self.in_wave(2) {
+            let found = site.items.found.iter().filter_map(|found| {
+                Some(Found {
+                    first: *ids.get(&found.first)?,
+                    ..found.clone()
+                })
+            });
+            self.items.found.extend(found);
+        }
+    }
+
+    /// Resolve the site that [`Self::adopt_found`] brought into the valley.
+    pub(in crate::world) fn settle_found_start(&mut self) -> Result<()> {
+        if self.in_wave(2) {
+            let found = std::mem::take(&mut self.items.found);
+            self.settle_items(found, None, true)?;
+        }
+        Ok(())
+    }
+
+    /// How much of [`super::Batch::damage`] makes one level. Wrecks and gun
+    /// parts that wear out keep the thousandths of BN.
+    fn damage_unit(&self, kind: Item) -> u32 {
+        let part = self.map.catalog().gun_mod_stats(kind);
+        if self.wreck_limit(kind).is_some() || part.is_some_and(|part| part.wear.is_some()) {
+            1000
+        } else {
+            1
+        }
+    }
+
+    /// The most damage that a save of this campaign accepts for the item.
+    /// `starting` is a site that the campaign chooses before its first turn.
+    fn found_damage_limit(&self, kind: Item, starting: bool) -> u32 {
+        let data = self.map.catalog();
+        let def = self.item_definition(kind);
+        let mut limit = self
+            .weapon_durability(kind)
+            .map_or(0, |d| d.max_damage)
+            .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
+            .max(self.additional_damage_limit(kind))
+            .max(
+                def.and_then(|d| d.pet_armor.as_ref())
+                    .map_or(0, |a| a.max_damage),
+            );
+        if starting {
+            // The last rules for clothing are not on yet, but always follow.
+            limit = [
+                data.extremity_gear(kind).map(|(_, p)| p.max_damage),
+                data.respirator(kind).map(|(_, p, _)| p.max_damage),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(limit, u32::max);
+        }
+        limit
+    }
+
+    /// The rules come from `campaign`, or from this world if it is played.
+    fn settle_items(
+        &mut self,
+        all: Vec<Found>,
+        campaign: Option<&World<'_>>,
+        starting: bool,
+    ) -> Result<()> {
+        let data = self.map.catalog();
+        let guns = campaign.map_or(self.gun_wear, |w| w.gun_wear);
+        let mut placed = Vec::new();
+        for found in all {
+            let Some(state) = &found.state else {
+                if guns {
+                    self.load_found_guns(&found)?;
+                }
+                continue;
+            };
+            let Some((_, batch)) = self.items.batch(found.first) else {
+                continue;
+            };
+            let Some(at) = batch.position else { continue };
+            let limit = |w: &Self, kind| campaign.unwrap_or(w).found_damage_limit(kind, starting);
+            // A count of bandages is one pack of so many uses.
+            let pack = batch.kind == Item::Bandage;
+            for n in 0..found.count {
+                let id = found.first + u64::from(if pack { 0 } else { n });
+                if self.items.batch(id).is_none() {
+                    continue;
+                }
+                let mut rng = state.stream(n);
+                let mut item = state.unpack(data, data.item_id(batch.kind), &mut rng)?;
+                let copies = state.rate.apply(data, &mut item, &mut rng);
+                let mut puts = Vec::new();
+                separate(data, &item, None, &mut puts);
+                let mut raw = Some(id);
+                for _ in 0..copies {
+                    for put in &puts {
+                        let reuse = raw.filter(|_| put.base && !pack);
+                        let ids = match reuse.filter(|&id| self.keep_found(id, put)) {
+                            Some(id) => {
+                                raw = None;
+                                vec![id]
+                            }
+                            None => self.put_found(at, put)?,
+                        };
+                        let Some(&id) = ids.first() else { continue };
+                        let kind = self.items.batch(id).expect("found item").1.kind;
+                        let damage = put.damage * campaign.unwrap_or(self).damage_unit(kind);
+                        let damage = damage.min(limit(self, kind));
+                        if damage > 0 {
+                            self.items.isolate(id).damage = damage;
+                        }
+                        if guns {
+                            for rule in &put.guns {
+                                self.apply_gun_modifier(id, kind, rule, &mut rng)?;
+                            }
+                        }
+                        placed.extend(ids);
+                    }
+                }
+                if let Some(id) = raw {
+                    self.dismiss_item(id);
+                }
+            }
+        }
+        self.join_stacks(&placed);
+        Ok(())
+    }
+
+    /// Give the placed object its charges, so that it keeps its id. False if
+    /// it needs a vessel or more than one pack.
+    fn keep_found(&mut self, id: u64, put: &Put) -> bool {
+        let kind = self.items.batch(id).expect("placed item").1.kind;
+        let data = self.map.catalog();
+        if put.gear.container.is_some() || put.gear.id != data.item_id(kind) {
+            return false;
+        }
+        let Some(charges) = put.gear.charges else {
+            return true;
+        };
+        let Some(def) = data.definition_for_item(kind) else {
+            return true;
+        };
+        if def.battery.is_some() || def.tool_capacity > 0 {
+            self.items.isolate(id).stored_charges = Some(charges);
+            return true;
+        }
+        let full = u32::from(def.default_charges);
+        if !def.count_by_charges || charges == full {
+            return true;
+        }
+        if charges > full && data.ammo_stats(kind).is_none() {
+            return false;
+        }
+        self.items.isolate(id);
+        self.items.portions.insert(id, charges as u16);
+        true
+    }
+
+    fn put_found(&mut self, at: Point, put: &Put) -> Result<Vec<u64>> {
+        if !put.loose {
+            return self.place_bn_stack(at, std::slice::from_ref(&put.gear));
+        }
+        let data = self.map.catalog();
+        let kind = data.item_kind(&put.gear.id).context("missing liquid")?;
+        let full = data
+            .definition_for_item(kind)
+            .map_or(1, |d| d.default_charges);
+        let charges = put.gear.charges.map_or(full, |n| n as u16).max(1);
+        Ok(self.place_loose_liquid(at, kind, charges, None)?.collect())
+    }
+
+    /// map::add_item_or_charges merges equal stacks on a square. CRT keeps a
+    /// pile of rounds in one object, and other stacks in full packs with at
+    /// most one opened pack.
+    fn join_stacks(&mut self, ids: &[u64]) {
+        let data = self.map.catalog();
+        let mut stacks = BTreeMap::<_, Vec<u64>>::new();
+        for &id in ids {
+            let Some((_, batch)) = self.items.batch(id) else {
+                continue;
+            };
+            let counted = data
+                .definition_for_item(batch.kind)
+                .is_some_and(|def| def.count_by_charges && def.default_charges > 0);
+            if let Some(at) = batch.position.filter(|_| counted && batch.damage == 0) {
+                let key = (at.y, at.x, batch.kind, batch.born_at, batch.rot_delta);
+                stacks.entry(key).or_default().push(id);
+            }
+        }
+        for ((.., kind, _, _), ids) in stacks {
+            if kind == Item::Bandage {
+                self.join_bandages(&ids);
+                continue;
+            }
+            let full = data
+                .definition_for_item(kind)
+                .map_or(1, |def| def.default_charges);
+            let most = if data.ammo_stats(kind).is_some() {
+                u16::MAX
+            } else {
+                full
+            };
+            let amount = |w: &Self, id| w.items.portions.get(&id).copied().unwrap_or(full);
+            let mut left: u64 = ids.iter().map(|&id| u64::from(amount(self, id))).sum();
+            for id in ids {
+                let n = left.min(u64::from(most)) as u16;
+                left -= u64::from(n);
+                if n == 0 {
+                    self.dismiss_item(id);
+                } else if n != amount(self, id) {
+                    self.items.isolate(id);
+                    if n == full {
+                        self.items.portions.remove(&id);
+                    } else {
+                        self.items.portions.insert(id, n);
+                    }
+                }
+            }
+        }
+    }
+
+    fn join_bandages(&mut self, ids: &[u64]) {
+        let Some((&first, rest)) = ids.split_first() else {
+            return;
+        };
+        for id in rest {
+            // The totals count uses, so they stay as they are.
+            if let Some(pack) = self.items.batches.remove(id) {
+                self.items.batches.get_mut(&first).expect("pack").count += pack.count;
+            }
+        }
     }
 
     fn apply_gun_modifier(

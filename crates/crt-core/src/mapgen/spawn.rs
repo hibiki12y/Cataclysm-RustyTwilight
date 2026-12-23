@@ -3,7 +3,11 @@
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::weights::{Selection, Weighted};
+use super::{
+    item_state::{placement_seed, FoundState, Layer},
+    spawn_rates::{Rate, RateRule},
+    weights::{Selection, Weighted},
+};
 use crate::{overmap::SECTOR_SIZE, present, random::Random, Catalog, Point};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -22,6 +26,23 @@ pub struct Spawn {
     pub id: String,
     pub position: Point,
     pub count: u32,
+    /// Damage, charges and packaging, which only later campaigns use.
+    #[serde(skip)]
+    pub state: Option<Box<FoundState>>,
+}
+
+impl Spawn {
+    /// A placement of bare items or of monsters.
+    pub fn new(kind: SpawnKind, id: impl Into<String>, position: Point, count: u32) -> Self {
+        Self {
+            firearm: None,
+            kind,
+            id: id.into(),
+            position,
+            count,
+            state: None,
+        }
+    }
 }
 
 /// A record may repeat a rule at every square. Bound the work even for empty groups
@@ -242,7 +263,7 @@ impl SpawnRule {
         }
         let attempts = location.max(piece);
         out.reserve(attempts)?;
-        for _ in 0..attempts {
+        for n in 0..attempts {
             let chance = chances.pick(rng);
             if chance == 0 || (chance < 100 && rng.below(100) >= u64::from(chance)) {
                 continue;
@@ -281,12 +302,16 @@ impl SpawnRule {
                     y: self.y.context("missing y coordinate")?.pick(rng),
                 },
             };
+            // A stream of its own keeps the draws of old maps in place.
+            let seed = placement_seed(rng, id, position, n);
+            let state = (kind == SpawnKind::Item).then(|| {
+                let certain = chance == 100;
+                let rate = Rate::new(seed, RateRule::Item { certain });
+                Box::new(FoundState::new(seed, vec![Layer::Package], rate))
+            });
             out.spawns.push(Spawn {
-                firearm: None,
-                kind,
-                id: id.to_owned(),
-                position,
-                count: u32::from(count),
+                state,
+                ..Spawn::new(kind, id, position, u32::from(count))
             });
         }
         Ok(())
@@ -415,16 +440,7 @@ mod tests {
         let rule = json!({"monster":["mon_demo",["mon_other",1]],"pack_size":5});
         for (seed, id) in [(0, "mon_demo"), (69, "mon_other")] {
             let pack = sample(rule.clone(), SpawnKind::Monster, Some(AT), seed).unwrap();
-            assert_eq!(
-                pack,
-                [Spawn {
-                    firearm: None,
-                    kind: SpawnKind::Monster,
-                    id: id.to_owned(),
-                    position: AT,
-                    count: 5
-                }]
-            );
+            assert_eq!(pack, [Spawn::new(SpawnKind::Monster, id, AT, 5)]);
         }
     }
 

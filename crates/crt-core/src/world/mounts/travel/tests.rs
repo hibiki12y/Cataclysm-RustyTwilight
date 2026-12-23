@@ -25,13 +25,7 @@ fn region(terrain: &str, animal: Option<Point>) -> World<'static> {
     .unwrap();
     let spawns = animal
         .into_iter()
-        .map(|position| Spawn {
-            firearm: None,
-            kind: SpawnKind::Monster,
-            id: "mon_horse".into(),
-            position,
-            count: 1,
-        })
+        .map(|position| Spawn::new(SpawnKind::Monster, "mon_horse", position, 1))
         .collect();
     World::from_frontier(
         GeneratedMap {

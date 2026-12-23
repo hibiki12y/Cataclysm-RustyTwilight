@@ -1,6 +1,7 @@
 //! Use BN's shelter and tower entrances on the real mirrored valley plan.
 
 mod followers;
+mod loot;
 mod riding;
 
 use super::*;

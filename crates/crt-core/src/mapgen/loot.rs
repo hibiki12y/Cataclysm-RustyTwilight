@@ -5,24 +5,36 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 use super::spawn::{defaulted, Range, SpawnRolls};
-use super::{firearms::Loot, FoundFirearm, GunModifier, ItemSource, Spawn, SpawnKind};
+use super::{
+    firearms::Loot,
+    item_state::{placement_seed, FoundState, Layer},
+    spawn_rates::{Rate, RateRule},
+    FoundFirearm, GunModifier, ItemSource, Spawn, SpawnKind,
+};
 use crate::{present, random::Random, Catalog, Point};
 
 /// One draw places the whole collection on the same square, including duplicate entries.
-fn place(
+pub(super) fn place(
     out: &mut SpawnRolls,
     position: Point,
     items: Vec<Loot>,
     catalog: &Catalog,
-    seed: u64,
+    rng: &Random,
+    copy: u16,
+    rule: RateRule,
 ) -> Result<()> {
+    let seed = rng.0;
+    // Everything from one draw shares its rate, whatever it contains.
+    let draw = placement_seed(rng, "", position, copy);
+
     out.reserve(u16::try_from(items.len().saturating_sub(1)).context("too many loot entries")?)?;
-    for Loot {
-        id,
-        count,
-        modifiers,
-    } in items
-    {
+    for (n, item) in items.into_iter().enumerate() {
+        let Loot {
+            id,
+            count,
+            modifiers,
+            layers,
+        } = item;
         let firearm = (!modifiers.is_empty()
             && catalog.item_kind(&id).is_some_and(|kind| {
                 catalog.gun_stats(kind).is_some() || catalog.magazine_stats(kind).is_some()
@@ -33,12 +45,12 @@ fn place(
                 modifiers,
             })
         });
+        let row = draw ^ (n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let state = FoundState::new(row, layers, Rate::new(draw, rule));
         out.spawns.push(Spawn {
-            kind: SpawnKind::Item,
-            id,
-            position,
-            count,
             firearm,
+            state: Some(Box::new(state)),
+            ..Spawn::new(SpawnKind::Item, id, position, count)
         });
     }
     Ok(())
@@ -97,7 +109,7 @@ impl ItemPlacement {
         let location = if at.is_some() { 1 } else { repeat.pick(rng) };
         let attempts = location.max(repeat.pick(rng));
         out.reserve(attempts)?;
-        for _ in 0..attempts {
+        for n in 0..attempts {
             // At the default item rate BN's roll_remainder(chance / 100) yields zero or one.
             let chance = self.chance.unwrap_or(Range::Fixed(1)).pick(rng);
             if chance < 100 && rng.below(100) >= u64::from(chance) {
@@ -111,7 +123,12 @@ impl ItemPlacement {
                 },
             };
             let items = self.item.loot(catalog, rng, &mut out.group_budget)?;
-            place(out, position, items, catalog, rng.0)?;
+            let rule = if self.item.is_item(catalog) {
+                RateRule::Named
+            } else {
+                RateRule::Group
+            };
+            place(out, position, items, catalog, rng, n, rule)?;
         }
         Ok(())
     }
@@ -169,19 +186,21 @@ impl LootPlacement {
         // load_objects<jmapgen_loot> clamps either repeat endpoints or chance at rate 1.0.
         let repeat = self.repeat.unwrap_or(Range::Fixed(1));
         let mut chance = self.chance.unwrap_or(100);
+        let mut single = true;
         let repeat = match repeat {
             Range::Fixed(1) | Range::Pair([_, 1]) => {
                 chance = chance.max(1);
                 repeat
             }
             _ => {
+                single = false;
                 let (lo, hi) = repeat.bounds();
                 Range::Pair([lo.max(1), hi.max(1)])
             }
         };
         let attempts = repeat.pick(rng).max(1);
         out.reserve(attempts)?;
-        for _ in 0..attempts {
+        for n in 0..attempts {
             if chance < 100 && rng.below(100) >= u64::from(chance) {
                 continue;
             }
@@ -190,6 +209,7 @@ impl LootPlacement {
                     id: id.clone(),
                     count: 1,
                     modifiers: Vec::new(),
+                    layers: Vec::new(),
                 }],
                 None => ItemSource::named_group(self.group.clone().context("missing loot group")?)
                     .loot(catalog, rng, &mut out.group_budget)?,
@@ -197,19 +217,27 @@ impl LootPlacement {
             // jmapgen_loot wraps its source in a new collection. Unlike
             // jmapgen_item_group it forwards these two percentages.
             if self.ammo != 0 || self.magazine != 0 {
+                let rule = GunModifier {
+                    ammo: self.ammo,
+                    magazine: self.magazine,
+                    ..Default::default()
+                };
+                let layer = Layer::modify(&rule);
                 for item in &mut items {
-                    item.modifiers.push(GunModifier {
-                        ammo: self.ammo,
-                        magazine: self.magazine,
-                        ..Default::default()
-                    });
+                    item.modifiers.push(rule.clone());
+                    item.layers.push(layer.clone());
+                }
+            } else {
+                for item in &mut items {
+                    item.layers.push(Layer::Package);
                 }
             }
             let position = Point {
                 x: self.x.pick(rng),
                 y: self.y.pick(rng),
             };
-            place(out, position, items, catalog, rng.0)?;
+            let rule = RateRule::Loot(single.then_some(chance));
+            place(out, position, items, catalog, rng, n, rule)?;
         }
         Ok(())
     }
