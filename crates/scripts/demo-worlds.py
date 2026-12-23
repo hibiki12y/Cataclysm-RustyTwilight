@@ -2572,6 +2572,16 @@ def death_bursts(dest):
         ("fuel_spark", [target("mon_gas_zombie", 2406)], ()),
         ("fuel_fire", [target("mon_gas_zombie", 2406, onfire=lit)], ()),
         ("burning_zombie", [target("mon_zombie", 2407, hp=80, onfire=lit)], ()),
+        # The bile reaches the first zombie but not the second.
+        (
+            "bile_burst",
+            [
+                target("mon_boomer_huge", 2406),
+                target("mon_zombie", 2406, 2404, hp=80),
+                target("mon_zombie", 2408, hp=80),
+            ],
+            (),
+        ),
     ):
         world = dest / name
         character(
@@ -2588,6 +2598,42 @@ def death_bursts(dest):
         for x, y in walls:
             terrain[12 * y + x] = ["t_wall", 1]
         submap(world, terrain=terrain)
+
+
+def wave_rules(dest):
+    """One world for each rule that only started or imported in wave 1 or later."""
+    noon = 43200
+
+    # The vines hold the zombie and hurt it only once.
+    world = dest / "spell_vines"
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        [
+            dict(
+                typeid="mon_zombie",
+                pos_abs=(2408, 2405, 0),
+                hp=80,
+                effects={"stunned": effect("stunned", 60)},
+            )
+        ],
+        turn=noon,
+        int_max=16,
+        magic=dict(mana=900, spellbook=[dict(id="druid_veggrasp", xp=0)]),
+        skills={"spellcraft": 10},
+        stamina=10000,
+    )
+    submap(world, terrain=[["t_grass", 144]])
+
+    # A gas that earlier releases leave out of the import.
+    world = dest / "strange_gas"
+    character(world / "test.sav", (2405, 2405, 0), turn=noon, stamina=10000)
+    submap(world, terrain=[["t_grass", 144]], fields=[5, 5, ["fd_relax_gas", 3, 0]])
+
+    # The second day of winter brings a snowstorm at seed 42.
+    world = dest / "snow_day"
+    character(world / "test.sav", (2405, 2405, 0), turn=91 * 86400 + noon)
+    submap(world, terrain=[["t_grass", 144]])
 
 
 def mounted_combat(dest):
@@ -2781,6 +2827,7 @@ def main():
         death_effects(dest)
         death_spawns(dest)
         death_bursts(dest)
+        wave_rules(dest)
         mounted_combat(dest)
         mounted_threats(dest)
         mounted_floors(dest)

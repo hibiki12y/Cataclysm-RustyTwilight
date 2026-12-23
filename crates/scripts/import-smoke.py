@@ -195,6 +195,10 @@ CASES = {
     "fuel_spark": ("d", ".", ["--seed", "317"]),
     "fuel_fire": ("d", "a", ["--seed", "317"]),
     "burning_zombie": ("..", "....", ["--seed", "317"]),
+    "bile_burst": ("d", ".", ["--seed", "317"]),
+    "spell_vines": ("0s;.", ".....", ["--magical-nights", "--seed", "42"]),
+    "strange_gas": (".", "~1", ["--seed", "42"]),
+    "snow_day": ("~1", ".", ["--seed", "42"]),
     "pulse_emp": (";2@7...", ".", ["--seed", "2"]),
     "pulse_scramble": (";2@7...", ".", ["--seed", "317"]),
     "pulse_expiry": (".", ".", ["--seed", "317"]),
@@ -901,6 +905,38 @@ def check_offspring(name, initial, continued):
         and bodies(continued) == sorted([*parent, child[0]])
     ):
         raise RuntimeError(f"{name} changed a body or replaced a sibling")
+
+
+def check_wave_rules(name, initial, continued):
+    """See the rules of wave 1 before the save and after the reload."""
+    if name == "bile_burst":
+        # The kill and the wait cost the same clock that ends both conditions.
+        sticky = [report["tactics"]["conditions"] for report in (initial, continued)]
+        ok = (
+            sticky[0].keys() == sticky[1].keys() == {"blinded", "glowing"}
+            and all(left == sticky[0][k] - 100 for k, left in sticky[1].items())
+            and [m.get("move_debt_hundredths") for m in initial["monsters"]]
+            == [25000, None]
+            and [m["hp"] for m in continued["monsters"]] == [80, 80]
+            and initial["fields"] == {"fd_bile": 2}
+        )
+    elif name == "spell_vines":
+        health = [report["monsters"][0]["hp"] for report in (initial, continued)]
+        (held,) = continued["powers"]["magic"]["affected"]
+        ok = health == [67, 67] and held["effects"][0]["spell"] == "druid_veggrasp"
+    elif name == "strange_gas":
+        # The gas thins out while the survivor waits a minute in it.
+        ok = (
+            initial["fields"] == {"fd_relax_gas": 3}
+            and continued["fields"].get("fd_relax_gas", 0) < 3
+            and "Unsupported field types were omitted."
+            not in initial["bn_import"]["warnings"]
+        )
+    else:
+        skin = [part["wetness"] for part in initial["exposure"]["parts"]]
+        ok = initial["weather"]["id"] == "snowstorm" and max(skin) == 79
+    if not ok:
+        raise RuntimeError(f"{name} did not follow the rules of wave 1")
 
 
 def check_burst(name, initial, continued):
@@ -3047,6 +3083,8 @@ def check_world(binary, data, directory, source, log=print):
         check_offspring(name, initial, continued)
     if name.startswith(("blast_", "fuel_")) or name == "burning_zombie":
         check_burst(name, initial, continued)
+    if name in {"bile_burst", "spell_vines", "strange_gas", "snow_day"}:
+        check_wave_rules(name, initial, continued)
     if name in {"pulse_emp", "pulse_scramble", "pulse_expiry"}:
         check_pulse(name, initial, continued)
     if name == "bot_reload":

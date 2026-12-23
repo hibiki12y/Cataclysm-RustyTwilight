@@ -19,6 +19,7 @@ pub(super) use crate::view::screen::{map_mode, scrollable};
 use crate::view::{
     graphical::{heading, Panel},
     marks::Tone,
+    question::Prompt,
     screen::{plain, Line},
     snapshot::{Gauge, Pace},
     View,
@@ -425,6 +426,26 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         )
     }
 
+    /// The question over the dimmed game. Its answers are the only buttons.
+    fn question(&mut self, prompt: &Prompt) -> Result<()> {
+        self.buttons.clear();
+        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
+        self.fill(Rect::new(340, 270, 600, 250), PANEL)?;
+        self.border(Rect::new(340, 270, 600, 250), LINE)?;
+        self.fill(Rect::new(340, 270, 600, 4), RUST)?;
+        self.text(376, 296, 528, 2, prompt.title, AMBER)?;
+        self.text(376, 344, 528, 1, prompt.detail, WHITE)?;
+        for (x, answer) in [376, 652].into_iter().zip(&prompt.answers) {
+            let key = answer.key.map_or(' ', |key| key.to_ascii_uppercase());
+            self.button(
+                Rect::new(x, 398, 252, 50),
+                Command::Send(answer.pick.clone()),
+                &format!("{key}  {}", answer.label),
+            )?;
+        }
+        self.text(376, 468, 528, 0, prompt.hint, MUTED)
+    }
+
     fn slots(&mut self, client: &Client, selected: usize) -> Result<()> {
         use super::slots::Action;
         let tr = |ko, en| client.language.text(ko, en);
@@ -819,6 +840,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             self.slots(client, index)?;
         } else if client.settings {
             self.settings(client)?;
+        }
+        if let Some(prompt) = &panel.question {
+            self.question(prompt)?;
         }
         self.canvas.present();
         Ok(())

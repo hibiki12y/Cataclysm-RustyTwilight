@@ -32,7 +32,7 @@ pub use ranged::AimCursor;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
-use crate::mission::Mission;
+use crate::{client::Question, mission::Mission};
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one entry here.
@@ -42,6 +42,15 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     #[cfg(test)]
     &panels::tests::WAVE,
 ];
+
+/// Some parts of the list screen are used by lists alone. While the game has
+/// none, `allow(dead_code)` keeps them. It must not hide what is still unused
+/// after that, so the first list does not compile until it is gone.
+#[cfg(not(test))]
+const _: () = assert!(
+    PANELS.is_empty(),
+    "remove this check and every attribute marked `Until the first list`"
+);
 
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";
@@ -236,6 +245,9 @@ pub struct Session<'a> {
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
     pub notice: Option<Notice>,
+    /// Asked by the client layer alone. A replay never asks, and neither the
+    /// recorded keys nor a save know about it.
+    pub(crate) question: Option<Question>,
     /// The state of the open list. Read it with `Session::panel`, because an
     /// old one stays here after the list is closed.
     panel: PanelMenu,
@@ -275,6 +287,7 @@ impl<'a> Session<'a> {
             stair_push: None,
             sleeping: false,
             notice: None,
+            question: None,
             panel: PanelMenu::default(),
             report: None,
             action: 0,

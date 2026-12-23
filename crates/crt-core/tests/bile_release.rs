@@ -587,3 +587,58 @@ fn a_bn_save_brings_both_effects() {
         assert!(old.apply_combat_conditions(&mut world(&old)).is_err());
     }
 }
+
+/// A save belongs to the rules that it was played with. Bile must beat the
+/// environmental protection of an implant and of a garment, so a game that
+/// changes either number may not load such a save. Releases up to 0.207 had
+/// no bile, and what they saved has to load whatever an implant seals.
+#[test]
+fn a_save_binds_what_keeps_the_bile_out() {
+    let catalog = |lenses: u8, goggles: u8| {
+        let mut rows = vec![
+            json!({"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2}),
+            json!({"type":"bionic","id":"lenses","occupied_bodyparts":[["eyes",1]],"bash_protec":[["eyes",1]],
+                "env_protec":[["eyes",lenses]]}),
+            json!({"type":"ARMOR","id":"goggles","name":"goggles","weight":"100 g","volume":"100 ml",
+                "covers":["eyes"],"coverage":100,"material_thickness":1,
+                "environmental_protection":goggles}),
+        ];
+        rows.extend(BodyPart::ALL.map(|part| {
+            json!({"type":"body_part","id":part.id(),"hit_size_relative":[1,1,1],"bionic_slots":10})
+        }));
+        Catalog::from_json(&Value::Array(rows).to_string()).unwrap()
+    };
+    fn game<'a>(data: &'a Catalog, release: &str) -> World<'a> {
+        let spec = json!({"rows":["....."],"fill_ter":"t_dirt"});
+        let spec: MapSpec = serde_json::from_value(spec).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::of_release(release).unwrap()).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_bionics(&["lenses"], 0).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_death_effects().unwrap();
+        w
+    }
+    let played = catalog(7, 5);
+    for (release, lenses, goggles, loads) in [
+        ("0.208.0", 7, 5, true),
+        ("0.208.0", 8, 5, false),
+        ("0.208.0", 7, 6, false),
+        ("0.207.0", 7, 5, true),
+        ("0.207.0", 8, 5, true),
+    ] {
+        let state = game(&played, release).snapshot().unwrap();
+        let changed = catalog(lenses, goggles);
+        let loaded = game(&changed, release).restore_snapshot(&state, |_| unreachable!());
+        assert_eq!(
+            loaded.is_ok(),
+            loads,
+            "{release} {lenses} {goggles}: {loaded:?}"
+        );
+    }
+}

@@ -486,6 +486,25 @@ fn combat_reports_both_sides_and_a_kill() {
     assert!(en.contains("@.....*") && en.contains("No zombies in view"));
 }
 
+/// The message line ends with the key of the menu when there is room. A
+/// report of a fight is painted in several colours, and their codes must not
+/// count as letters, or the hint is missing exactly when the player is hurt.
+#[test]
+fn a_painted_report_leaves_room_for_the_menu_hint() {
+    let mut session = encounter(1, false);
+    session.key('d').unwrap();
+    for (language, hint) in [(Language::Ko, "F1 행동"), (Language::En, "F1 Menu")] {
+        let lines = [false, true].map(|color| {
+            let screen = View { language, color }.screen(&session, MIN_COLS, MIN_ROWS);
+            let text = screen.render(false);
+            let report = text.lines().find(|line| line.contains("-5 HP"));
+            report.unwrap().trim_end().to_owned()
+        });
+        assert!(lines[0].ends_with(hint), "{lines:?}");
+        assert_eq!(lines[0], lines[1]);
+    }
+}
+
 /// Waiting in reach causes a reproducible defeat. Restart restores the original frame.
 #[test]
 fn defeat_and_restart_are_visible_in_both_languages() {

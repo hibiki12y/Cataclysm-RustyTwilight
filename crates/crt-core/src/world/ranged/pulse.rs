@@ -191,16 +191,15 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn apply_pulses(&mut self, center: Point, radii: PulseRadii, now: u64) {
-        for slot in self.monster_slots() {
+    pub(in crate::world) fn apply_pulses(&mut self, center: Point, radii: PulseRadii, now: u64) {
+        // A robot that explodes can burst a boomer, which pushes others aside.
+        // The pulse still finds everybody where they stood when it went off.
+        let robots = self.zombies.iter().filter(|m| m.electronic());
+        let robots: Vec<_> = robots.map(|m| (m.spawn_index, m.position)).collect();
+        for (slot, at) in robots {
             let Some(index) = self.monster_index(slot) else {
                 continue;
             };
-            let m = &self.zombies[index];
-            if !m.electronic() {
-                continue;
-            }
-            let at = m.position;
             if radii
                 .emp
                 .is_some_and(|r| self.exposed(center, at, r).is_some())

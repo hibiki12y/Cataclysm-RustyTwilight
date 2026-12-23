@@ -14,6 +14,7 @@ The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client
 - PanelDef.choose decides from the row id and the deed alone and checks everything itself, because replay calls it without an open screen. Return Changed only when the game state changed, also when no time passed.
 - Everything clickable carries the Command to send back. Rows use physical or stored ids, never positions. A choice whose row no longer exists is refused and changes nothing.
 - The physical keys P, Q and R belong to save, quit and restart. An action list shows only keys that can also be typed: persuasion is '+', while its old session key 'p' stays valid in replay files and as Key. 'r' may never be a session key: outside text input it reaches the restart code in every menu, and client::apply refuses it. 'q' has no use as a session key.
+- A restart always asks (decided by the user). `Restart {}` only opens the question, and `Answer { yes: true }` is the only command that restarts. While `Snapshot.question` is set, a front end shows it over everything else and offers its answers. Save, Load, Slot and Quit close the question and do their own job; every other command only cancels it. A front end sends nothing for the repeats of a held key that answered the question. The question takes no time, is neither recorded nor saved, and `Session::key('r')` and replays never ask.
 - Record a new action only through the shared record form. Never change the spelling of an existing recorded action. Test it by doing the action, saving, loading and saving to the same file again.
 - Arrow keys and other navigation in lists and menus spend no game time and confirm nothing. On the map and on the vehicle drive screen the arrows are the movement and driving keys.
 - Anything new on the map goes through Seen in view/sight.rs and then into Scene. Each new kind needs a test with a hidden object that must be absent from the JSON and a visible one that must be present.
@@ -64,8 +65,10 @@ pub(crate) enum Command {
     Walk {}, Stride {}, Stop {},
     /// Esc: '0' in the start menu, '\u{1b}' in a submenu, quit in Move, else cancel().
     Back {},
-    /// The only way to restart. Ends in Session::key('r').
+    /// Ask whether to restart. Sent again, it cancels.
     Restart {},
+    /// Answer the open question. Only a yes to it ends in Session::key('r').
+    Answer { yes: bool },
     /// Select a save slot (0..=3), or leave the slot screen with None.
     Slot { index: Option<u8> },
     Save {}, Load {}, Quit {},
@@ -223,6 +226,7 @@ pub(crate) struct Snapshot {
     pub actions: Vec<ActionItem>,    // Language::actions: terminal F1, SDL sidebar, browser buttons
     pub navigation: Vec<ActionItem>, // [ ] j k / . from draw.rs modal()
     pub flames: Option<String>, pub trap: Option<String>, pub vehicle: Option<String>,
+    pub question: Option<Prompt>,    // id, title, detail, two answers with their commands, hint
     // f-client-panel adds:  pub action: u64, pub list: Option<ListPanel>
     // f-client-status adds: pub status: Status, and `new` takes it as an argument
 }
@@ -310,7 +314,6 @@ pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 ## Left for later
 
 - Web server, accounts, lobby, WebSocket, browser client, message format and distribution to watchers. They need only Command as input and Snapshot as output. Several players in one world stays excluded.
-- User decision: should R ask before it restarts? Today R and then Q replaces both the save and the autosave with a new game. The Restart command makes a question possible, but it changes current behaviour.
 - One shared path to open or resume a game for the command line, the SDL title and a later web process (main.rs:1701-1860, graphics/title/mod.rs:258-347). No planned package has to change when it comes.
 - Small separate fix: the SDL title resumes a save without load_teachers (graphics/title/mod.rs:299 against main.rs:1773-1782). First test it with a spell-teacher save.
 - Small separate fix: play without a terminal draws one frame and replaces the --save file with a new game (main.rs:1811-1859). At the latest before a server starts the process with pipes.

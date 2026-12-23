@@ -34,7 +34,7 @@ fn fitted(text: &str) -> String {
     clean
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // The first list calls it.
+#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 impl Message {
     /// Never put a file path or a raw error into a message.
     pub fn new(tone: Tone, ko: &str, en: &str) -> Self {
@@ -69,7 +69,7 @@ impl Message {
 impl Session<'_> {
     /// Report the action that was just done. This is the one way to a notice
     /// that is saved with the game. The next recorded action removes it.
-    #[cfg_attr(not(test), allow(dead_code))] // The first list calls it.
+    #[cfg_attr(not(test), allow(dead_code))] // Until the first list.
     pub(crate) fn tell(&mut self, message: Message) {
         self.mission.last = None;
         self.mission.clear_work_reports();

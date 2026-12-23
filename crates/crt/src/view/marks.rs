@@ -38,7 +38,6 @@ pub(crate) enum Tone {
     Good,
     Warn,
     Danger,
-    #[allow(dead_code)] // Belongs to the palette that later packages use.
     Muted,
 }
 

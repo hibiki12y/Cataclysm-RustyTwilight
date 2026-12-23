@@ -1,6 +1,6 @@
 //! Data that determines what remains on the ground after a death.
 use super::{Catalog, Fingerprint, MonsterDefinition, Result};
-use crate::{DamageType, ExplosionStats, FieldKind, ItemDefinition};
+use crate::{BodyPart, DamageType, ExplosionStats, FieldKind, ItemDefinition};
 use std::collections::BTreeSet;
 
 /// A finite release of one field. Distances use tenths of an orthogonal
@@ -208,6 +208,39 @@ impl Catalog {
         for kind in [FieldKind::Fire, FieldKind::Smoke] {
             let rules = &self.climate.fields[&kind];
             hash.record(&(kind, rules, rules.underwater_age, rules.gas_absorption))?;
+        }
+        Ok(hash.finish())
+    }
+
+    /// Add what keeps bile out of the eyes and off the skin. No earlier rule
+    /// binds the seals of an implant, and those of most garments only count
+    /// here, so a release before port wave 1 keeps the older fingerprint.
+    pub(crate) fn bile_hash(&self, legacy: u64) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(&legacy)?;
+        for implant in self.bionics().filter(|b| !b.env_protec.is_empty()) {
+            hash.record(&(&implant.id, &implant.env_protec))?;
+        }
+        for id in self.item_ids() {
+            let Some(item) = self.item_kind(id) else {
+                continue;
+            };
+            // A garment has one entry for each rule that lets it be worn.
+            let masks = [self.items.masks.get(&item).copied(), self.filter_hood(item)];
+            let worn = [
+                self.combat_armor_stats(item).zip(self.armor_profile(item)),
+                self.blocking_armor(item),
+                self.radiation_suit(item),
+                self.extremity_gear(item),
+            ];
+            let masks = masks.map(|m| m.map(|(stats, profile, _)| (stats, profile)));
+            for (stats, profile) in worn.into_iter().chain(masks).flatten() {
+                let seal = profile.environmental_protection(0);
+                if seal > 0 {
+                    let covered = BodyPart::ALL.map(|part| stats.covers(part));
+                    hash.record(&(id, seal, profile.max_damage, covered))?;
+                }
+            }
         }
         Ok(hash.finish())
     }

@@ -1,0 +1,47 @@
+//! Maps: mapgen, the overmap, sites and their levels, terrain, fields, traps, light, weather and time.
+//! One entry per file of tests/, in alphabetical order.
+
+#[path = "../calendar.rs"]
+mod calendar;
+#[path = "../checkout.rs"]
+mod checkout;
+#[path = "../entrances.rs"]
+mod entrances;
+#[path = "../environment.rs"]
+mod environment;
+#[path = "../expedition.rs"]
+mod expedition;
+#[path = "../field_assignments.rs"]
+mod field_assignments;
+#[path = "../field_kinds.rs"]
+mod field_kinds;
+#[path = "../frontier.rs"]
+mod frontier;
+#[path = "../hazard_fields.rs"]
+mod hazard_fields;
+#[path = "../levels.rs"]
+mod levels;
+#[path = "../library.rs"]
+mod library;
+#[path = "../mapgen.rs"]
+mod mapgen;
+#[path = "../nested_mapgen.rs"]
+mod nested_mapgen;
+#[path = "../overmap.rs"]
+mod overmap;
+#[path = "../sector_sweep.rs"]
+mod sector_sweep;
+#[path = "../shaft.rs"]
+mod shaft;
+#[path = "../site_fields.rs"]
+mod site_fields;
+#[path = "../site_floors.rs"]
+mod site_floors;
+#[path = "../start_sites.rs"]
+mod start_sites;
+#[path = "../storm.rs"]
+mod storm;
+#[path = "../trap_maps.rs"]
+mod trap_maps;
+#[path = "../water_sources.rs"]
+mod water_sources;

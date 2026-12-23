@@ -13,6 +13,15 @@
 
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
+- A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
+  file, add `#[path = "../NAME.rs"]` and `mod NAME;` to the suite whose first comment fits, in
+  alphabetical order. Do not add a `[[test]]` entry: each executable compiles and links by itself.
+  Run one file with `cargo test -p crt-core --test SUITE NAME::`, for example
+  `--test fighting reach::`. `--test suites` fails when a file is in no suite or in two.
+  The files of a suite share one process, so give temporary directories the name of the file.
+- Reading or writing a type with serde_json is generic code, which each test crate and the client
+  would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
+  large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
 - Check CLI defaults against `--help` when combining modes. For example, `--overmap` uses seed 0
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
@@ -507,8 +516,8 @@
 - Compare paid and unpaid replies from the same saved mission. A declined
   payment must preserve the existing balance and the actual reward.
   Check both the report and the resident's opinion on a second reload.
-- Use an explicit #[path] when an integration test root in tests/foo.rs
-  loads helpers from tests/foo/. Run the named integration test itself.
+- Use an explicit #[path] when a test file tests/foo.rs loads helpers from
+  tests/foo/. Run the tests of that file: `--test SUITE foo::`.
 - Check the active slot in both forms of the mission report. Native
   assignments expose the selected UID in `community.quest`. For an
   ordinary shelter job use `npcs` to verify its status, even with an
@@ -523,8 +532,8 @@
   then resume. Check both the instructor's next offer and the student's
   experience. No credit or repeat report should appear on resumption.
 - Check new menu shortcuts through Session::key and both live clients.
-  R restarts play even in a conversation. Save with a reward selected,
-  then use Z to resume the lesson and verify that R still restarts.
+  R asks for a restart even in a conversation. Save with a reward selected,
+  then use Z to resume the lesson and verify that R and Y still restart.
 - Compare elapsed time and completed work separately for long lessons.
   A lightly dressed student can lose speed in the cold. Verify both the
   partial progress and the last tick through the normal campaign controls.
@@ -593,7 +602,7 @@
   Keep this separate from the rules for starting with a hazard. Test a
   new map, a BN import and a checkpoint from before cables were added.
 - In a Cargo integration test, give a child module in a subdirectory an
-  explicit #[path] relative to the test entry point. Check with rustc or
+  explicit #[path] relative to the file that names it. Check with rustc or
   cargo test because rustfmt alone can accept the wrong layout.
 
 - When an action adds a permanent monster, reopen the checkpoint made
@@ -708,6 +717,12 @@
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.
   Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
+- A restart needs two commands: `Restart` opens the question and only
+  `Answer { yes: true }` restarts. While it is open, every key except Y only
+  cancels and must not act. `Session::question` belongs to `client::apply`.
+  `Session::key('r')` and `--replay` never ask.
+  Each front end also drops the repeats of a held key that answered: SDL by
+  its repeat flag, the terminal by the time between presses.
 - Never use `p`, `q` or `r` as the key of a menu action: outside text input
   they save, quit and restart. Where a replay file already uses such a
   letter, keep it there and add another key for play (selective

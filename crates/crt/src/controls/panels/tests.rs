@@ -912,7 +912,7 @@ fn an_edited_save_is_refused() {
 
 /// The number rises once for each recorded action of any screen. Saving,
 /// browsing, a refusal and another language leave it alone. A load and a
-/// restart go on counting, and the number is not part of the save.
+/// restart go on counting, a question does not count, and the number is not part of the save.
 #[test]
 fn the_action_number_only_counts_recorded_actions() {
     let mut game = game();
@@ -948,6 +948,8 @@ fn the_action_number_only_counts_recorded_actions() {
     table.done(Command::Load {}, &mut game);
     assert_eq!((game.commands(), number(&game)), ("5", 3));
     table.done(Command::Restart {}, &mut game);
+    assert_eq!((game.commands(), number(&game)), ("5", 3));
+    table.done(Command::Answer { yes: true }, &mut game);
     assert_eq!((game.commands(), number(&game)), ("", 3));
     table.type_keys("5", &mut game);
     assert_eq!(number(&game), 4);

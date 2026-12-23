@@ -371,7 +371,8 @@ momentum, or wait a turn in Tai Chi. A dormant selection resumes with its buff.
 Try --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load, --save and --autosave only with play or --replay. Loading restores seed, mode and stats.
-Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside searches.";
+Wait with . or 5, restart with r, quit with q. In live play r asks first and y confirms.
+In --replay r restarts at once. Replay spaces are ignored outside searches.";
 
 enum Command {
     Play,

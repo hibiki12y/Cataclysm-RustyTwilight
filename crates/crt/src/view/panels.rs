@@ -57,7 +57,7 @@ pub(crate) struct EditView {
     pub limit: usize,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // The first list calls them.
+#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 impl ListPanel {
     pub fn new(id: &'static str, title: impl Into<String>) -> Self {
         Self {
@@ -83,7 +83,7 @@ impl ListPanel {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // The first list calls it.
+#[cfg_attr(not(test), allow(dead_code))] // Until the first list.
 impl PanelRow {
     pub fn new<T: Into<String>>(id: u64, cells: impl IntoIterator<Item = T>) -> Self {
         debug_assert!(id != 0, "row 0 stands for the whole list");

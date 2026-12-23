@@ -38,3 +38,6 @@
 *.ttf     binary
 
 lua_annotations.txt linguist-generated=true
+
+# Many branches add a test file to the same list at the same time. Keep the lines of both.
+crates/crt-core/tests/suites/*.rs merge=union
