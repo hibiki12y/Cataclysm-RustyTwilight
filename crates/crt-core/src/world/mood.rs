@@ -959,8 +959,7 @@ impl World<'_> {
                 // BN writes this loop twice over one running distance.
                 for &cub in cubs.iter().chain(&cubs) {
                     let cub = &self.zombies[cub];
-                    let rating =
-                        rules::rating(distance(cub.position, self.player), survivor_power);
+                    let rating = rules::rating(distance(cub.position, self.player), survivor_power);
                     best = if (smart || rating < best) && self.sees_survivor(cub, now) {
                         rating
                     } else {
