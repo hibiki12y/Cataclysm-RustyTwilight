@@ -317,14 +317,16 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
     assert_eq!(instance(&preview, 77)["tool_charges"], 20);
     assert_eq!(instance(&preview, 19)["id"], "stick");
     let flame = crt.replay(&["--load", SAVE, "--replay", ".|3", "--save", SAVE]);
-    // Matches take BN's 1000 moves on a stick, which stays where it is.
-    assert_eq!(flame["elapsed_moves"], 1000);
+    assert_eq!(flame["elapsed_moves"], 40);
     assert_eq!(flame["homestead"]["fields"], json!({"fd_fire":1}));
     assert_eq!(instance(&flame, 77)["tool_charges"], 19);
-    assert_eq!(instance(&flame, 19)["id"], "stick");
+    assert!(flame["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|it| it["instance"] != 19));
     assert_eq!(instance(&flame, 20)["id"], "stick");
-    // The square to the west has a wooden floor, which BN can light.
-    for key in ["l.", "4e."] {
+    for key in ["l.", "4l.", "4e."] {
         crt.reject(&["--load", SAVE, "--replay", key, "--save", SAVE]);
     }
     assert_eq!(flame, crt.replay(&["--load", SAVE, "--replay", ""]));
@@ -353,6 +355,30 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
         out,
         crt.replay(&["--campaign", "--replay", "|3l.+/water_clean.*2.|3e.|3"])
     );
+}
+
+/// Since the lighting job of BN, a match takes 1000 moves and one charge on a
+/// stick, which stays where it is. Light the bench as above in a campaign of
+/// the current rules, save it and go on in a new process. Two squares that
+/// cannot burn still refuse the match.
+#[test]
+fn a_match_lights_a_stick_and_leaves_it_there() {
+    let crt = Sandbox::new("");
+    let preview = crt.replay(&["--campaign", "--replay", "|3l", "--save", SAVE]);
+    assert_eq!(preview["homestead"]["input"], "light");
+    assert_eq!(instance(&preview, 77)["tool_charges"], 20);
+    let flame = crt.replay(&["--load", SAVE, "--replay", ".|3", "--save", SAVE]);
+    assert_eq!(flame["elapsed_moves"], 1000);
+    assert_eq!(flame["homestead"]["fields"], json!({"fd_fire":1}));
+    assert_eq!(instance(&flame, 77)["tool_charges"], 19);
+    for stick in [19, 20] {
+        assert_eq!(instance(&flame, stick)["id"], "stick");
+    }
+    // The square to the west has a wooden floor, which BN can light.
+    for key in ["l.", "4e."] {
+        crt.reject(&["--load", SAVE, "--replay", key, "--save", SAVE]);
+    }
+    assert_eq!(flame, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
 /// As in BN, a fire that made no smoke leaves none when it is put out. An
