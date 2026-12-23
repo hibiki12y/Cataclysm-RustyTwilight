@@ -2239,6 +2239,17 @@ fn report(game: &Mission) -> serde_json::Value {
     if let Some(setup) = &game.compatibility {
         setup.report(game, &mut result);
     }
+    let dormant: Vec<_> = game
+        .world
+        .dormant_effects()
+        .map(|e| {
+            json!({"id":e.id, "part":e.part, "intensity":e.intensity,
+                "seconds":e.remaining_seconds})
+        })
+        .collect();
+    if !dormant.is_empty() {
+        result["dormant_effects"] = dormant.into();
+    }
     if game.encounter.is_none() && game.campaign.is_none() {
         result["remaining_moves"] = game.remaining().into();
     }
