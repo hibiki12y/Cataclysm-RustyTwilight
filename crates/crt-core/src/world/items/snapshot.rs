@@ -256,6 +256,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.burns_fuel() {
+                hash.record(&definition.map(|d| &d.materials))?;
+            }
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;
             }
@@ -582,6 +585,7 @@ impl World<'_> {
             ensure!(
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
+                    && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()

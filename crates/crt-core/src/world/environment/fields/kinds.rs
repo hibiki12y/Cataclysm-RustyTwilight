@@ -44,12 +44,12 @@ const BEE_KILLERS: [FieldKind; 18] = {
 /// The seconds to simulate, as `World::elapsed_moves` counts them.
 #[derive(Clone, Copy)]
 pub(in crate::world::environment) struct Clock {
-    calendar: Calendar,
-    seed: u64,
-    from: u64,
-    to: u64,
+    pub(super) calendar: Calendar,
+    pub(super) seed: u64,
+    pub(super) from: u64,
+    pub(super) to: u64,
     /// Extra age per second in the open before `rain_divisor`.
-    rain: i64,
+    pub(super) rain: i64,
 }
 
 #[derive(Default)]
@@ -57,10 +57,13 @@ struct Turn {
     changed: bool,
     /// Radiation that fields left on their tile.
     fallout: Vec<(u32, u32)>,
+    /// Fire burns fuel, so incendiary clouds only name their target.
+    fuel: bool,
+    sparks: Vec<Point>,
 }
 
 /// A stream of its own for each second, tile and kind.
-fn rolls(seed: u64, second: u64, tile: u32, kind: FieldKind) -> Random {
+pub(super) fn rolls(seed: u64, second: u64, tile: u32, kind: FieldKind) -> Random {
     let mut rng = Random(seed ^ 0x6669_656c_645f_6b69);
     for part in [second, u64::from(tile), kind as u64] {
         rng = Random(rng.next() ^ part);
@@ -68,7 +71,7 @@ fn rolls(seed: u64, second: u64, tile: u32, kind: FieldKind) -> Random {
     rng
 }
 
-fn rules<'m>(map: &Map<'m>, kind: FieldKind) -> &'m FieldRules {
+pub(super) fn rules<'m>(map: &Map<'m>, kind: FieldKind) -> &'m FieldRules {
     let data: &'m Catalog = map.catalog();
     &data.climate.fields[&kind]
 }
@@ -78,7 +81,7 @@ fn sway(rng: &mut Random) -> i32 {
     rng.below(3) as i32 - 1
 }
 
-fn shifted(map: &Map<'_>, p: Point, dx: i32, dy: i32) -> Option<Point> {
+pub(super) fn shifted(map: &Map<'_>, p: Point, dx: i32, dy: i32) -> Option<Point> {
     let shift = |n: u16, d: i32| u16::try_from(i32::from(n) + d).ok();
     let q = Point {
         x: shift(p.x, dx)?,
@@ -171,7 +174,7 @@ impl Cloud {
     }
 
     /// Ages stay within the range that BN can save.
-    fn grow_older(&mut self, seconds: i64) {
+    pub(super) fn grow_older(&mut self, seconds: i64) {
         self.age = self
             .age
             .saturating_add(seconds)
@@ -200,11 +203,11 @@ impl Place {
 }
 
 impl Fields {
-    fn cloud(&self, tile: u32, kind: FieldKind) -> Option<Cloud> {
+    pub(super) fn cloud(&self, tile: u32, kind: FieldKind) -> Option<Cloud> {
         self.cells.get(&tile)?.get(&kind).copied()
     }
 
-    fn change(&mut self, tile: u32, kind: FieldKind, edit: impl FnOnce(&mut Cloud)) {
+    pub(super) fn change(&mut self, tile: u32, kind: FieldKind, edit: impl FnOnce(&mut Cloud)) {
         if let Some(cloud) = self
             .cells
             .get_mut(&tile)
@@ -214,7 +217,7 @@ impl Fields {
         }
     }
 
-    fn erase(&mut self, tile: u32, kind: FieldKind) {
+    pub(super) fn erase(&mut self, tile: u32, kind: FieldKind) {
         if let Some(cell) = self.cells.get_mut(&tile) {
             cell.remove(&kind);
             if cell.is_empty() {
@@ -280,14 +283,22 @@ impl Fields {
 
     /// Let every new field get older where it is. Floors without the player
     /// do only this.
-    pub(in crate::world::environment) fn settle(&mut self, map: &Map<'_>, clock: Clock) -> bool {
+    pub(in crate::world::environment) fn settle(
+        &mut self,
+        map: &Map<'_>,
+        clock: Clock,
+        fuel: bool,
+    ) -> bool {
         let mut changed = false;
         self.cells.retain(|&i, cell| {
-            if cell.keys().next_back().map_or(true, |k| k.classic()) {
+            let burning = fuel
+                && cell.contains_key(&FieldKind::Fire)
+                && map.at(point(map, i)).is_some_and(|t| t.terrain.id != "t_lava");
+            if !burning && cell.keys().next_back().map_or(true, |k| k.classic()) {
                 return true;
             }
             cell.retain(|&kind, cloud| {
-                if kind.classic() {
+                if kind.classic() && !(burning && kind == FieldKind::Fire) {
                     return true;
                 }
                 let before = cloud.intensity;
@@ -317,7 +328,7 @@ impl Fields {
 
     /// End the turn of a field on its tile, unless it is gone. Only this step
     /// ages a field for its second and rolls its half-life.
-    fn finish(&mut self, map: &Map<'_>, clock: &Clock, i: u32, kind: FieldKind) -> bool {
+    pub(super) fn finish(&mut self, map: &Map<'_>, clock: &Clock, i: u32, kind: FieldKind) -> bool {
         let Some(before) = self.cloud(i, kind) else {
             return false;
         };
@@ -380,7 +391,11 @@ impl Fields {
             FieldKind::Incendiary => {
                 let (dx, dy) = (sway(&mut rng), sway(&mut rng));
                 if let Some(q) = shifted(map, p, dx, dy) {
-                    out.changed |= self.kindle(map, q);
+                    if out.fuel {
+                        out.sparks.push(q);
+                    } else {
+                        out.changed |= self.kindle(map, q);
+                    }
                 }
             }
             FieldKind::GasRemover => {
@@ -596,44 +611,81 @@ impl Environment {
 
 impl World<'_> {
     /// Advance the kinds of rule wave 1 on every floor. Older games have none.
+    /// A fire that burns fuel steps here too.
     pub(in crate::world::environment) fn advance_field_kinds(&mut self, seconds: Range<u64>) {
         let layered = self.layered_floors_enabled();
+        let fuel = self.burns_fuel();
         let e = self.environment.as_mut().expect("enabled");
-        let present = |fields: &Fields| fields.recent().next().is_some();
+        let present = |fields: &Fields| {
+            fields.recent().next().is_some()
+                || fuel && fields.cells.values().any(|c| c.contains_key(&FieldKind::Fire))
+        };
         let away = e.parked.values().any(present);
         if seconds.is_empty() || !away && !present(&e.here) {
             return;
         }
         let clock = e.field_clock(self.map.catalog(), seconds);
-        let mut out = Turn::default();
+        let mut out = Turn {
+            fuel,
+            ..Turn::default()
+        };
         let mut second = clock.from;
-        while second < clock.to && e.here.restless(&self.map) {
+        // The second up to which the floors without the player are aged.
+        let mut aged = clock.from;
+        while second < clock.to {
+            let e = self.environment.as_ref().expect("enabled");
+            if !e.here.restless(&self.map) && !(fuel && self.any_fire_alive(false)) {
+                break;
+            }
             second += 1;
             let now = Clock {
                 from: second - 1,
                 to: second,
                 ..clock
             };
+            let e = self.environment.as_mut().expect("enabled");
+            let held: Vec<u32> = if fuel {
+                e.here.cells.keys().copied().collect()
+            } else {
+                Vec::new()
+            };
             e.here.turn(&self.map, now, &mut out);
+            if fuel {
+                for target in std::mem::take(&mut out.sparks) {
+                    self.spark(target);
+                }
+                out.changed |= self.burn_second(&now, &held, &mut aged);
+            }
         }
         let rest = Clock {
             from: second,
             ..clock
         };
-        out.changed |= e.here.settle(&self.map, rest);
+        let e = self.environment.as_mut().expect("enabled");
+        out.changed |= e.here.settle(&self.map, rest, fuel);
         if let Some(radiation) = &mut e.radiation {
             let zone = self.zones.active.as_deref().unwrap_or("valley");
             for (tile, amount) in out.fallout {
                 radiation.deposit(zone, tile, amount);
             }
         }
-        if away && layered {
-            for (id, fields) in &mut e.parked {
-                fields.settle(&self.zones.parked[id].map, clock);
-            }
+        if layered {
+            self.settle_parked(Clock {
+                from: aged,
+                ..clock
+            });
         }
         if out.changed {
             self.invalidate_visibility();
+        }
+    }
+
+    /// Age the fields of the floors without the player.
+    pub(super) fn settle_parked(&mut self, clock: Clock) {
+        let fuel = self.burns_fuel();
+        let e = self.environment.as_mut().expect("enabled");
+        for (id, fields) in &mut e.parked {
+            fields.settle(&self.zones.parked[id].map, clock, fuel);
         }
     }
 
@@ -664,6 +716,7 @@ impl World<'_> {
         self.environment
             .as_ref()
             .is_some_and(|e| e.here.restless(&self.map))
+            || self.burns_fuel() && self.any_fire_alive(true)
     }
 
     /// The field that a client draws on this tile. A new kind covers a classic

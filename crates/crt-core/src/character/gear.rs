@@ -123,6 +123,10 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub corpse: Option<CorpseState>,
+    /// BN `item::burnt`: the damage that fire has done. It shows in the name
+    /// and keeps packs apart. A body counts its own in [`CorpseState`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub burnt: u32,
 }
 
 impl NativeItemState {
@@ -162,6 +166,14 @@ impl NativeItemState {
                 .as_ref()
                 .map_or(true, |m| m.magazine.is_none() && m.valid())
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
+            && self.burnt <= i32::MAX as u32
+            && (self.burnt == 0 || self.corpse.is_none())
+    }
+
+    /// Whether this record, or that of its magazine, holds what only the
+    /// rules of the burning fire know.
+    pub(crate) fn singed(&self) -> bool {
+        self.burnt > 0 || self.magazine.as_ref().is_some_and(|m| m.burnt > 0)
     }
 }
 

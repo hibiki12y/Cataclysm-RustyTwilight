@@ -196,6 +196,7 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    flammable: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,6 +213,10 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// The JSON member `flammable`, which overrides the flags. Bound by
+    /// `Catalog::burn_hash`, outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) flammable: Option<bool>,
 }
 
 impl SiteRules {
@@ -252,6 +257,7 @@ impl SiteRules {
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
         }
+        self.flammable = s.flammable.or(self.flammable);
     }
 }
 

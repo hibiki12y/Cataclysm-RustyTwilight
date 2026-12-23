@@ -163,6 +163,7 @@ impl Inventory<'_> {
             self.read_package(&row, &mut gear)?;
             return Ok(gear);
         }
+        self.read_burnt(&row, &mut gear)?;
         self.read_wear(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;

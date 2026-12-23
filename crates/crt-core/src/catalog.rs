@@ -879,7 +879,11 @@ impl Sources {
             }
             "MONSTER_FACTION" => return self.factions.add(text),
             // Item types registered by DynamicDataLoader in src/init.cpp.
-            "material" => return self.items.materials.add(&serde_json::from_str(text)?),
+            "material" => {
+                let record = serde_json::from_str(text)?;
+                self.items.burns.add(&record);
+                return self.items.materials.add(&record);
+            }
             "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
