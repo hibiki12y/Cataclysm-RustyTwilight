@@ -5,7 +5,12 @@ mod notes;
 mod office;
 mod wreck;
 use super::{data::Rules, World, FACINGS};
-use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
+use crate::{
+    mapgen::{spawn_rates::vehicle_chance, weights::Weighted},
+    overmap::SiteSection,
+    random::Random,
+    Point,
+};
 use anyhow::{ensure, Context, Result};
 #[allow(unused_imports)] // For vehicles from mission updates.
 pub(in crate::world) use condition::{Condition, Draft};
@@ -221,7 +226,12 @@ impl World<'_> {
                 let mut rng = Random(seed ^ 0x7665_6869_636c_6573);
                 for entry in section.entries.iter() {
                     for _ in 0..pick(entry.repeat, &mut rng) {
-                        if rng.below(100) >= u64::from(entry.chance) {
+                        let chance = if collide {
+                            vehicle_chance(self.map.catalog(), u32::from(entry.chance))
+                        } else {
+                            u32::from(entry.chance)
+                        };
+                        if rng.below(100) >= u64::from(chance) {
                             continue;
                         }
                         let x = pick(entry.x, &mut rng);

@@ -336,9 +336,18 @@ impl World<'_> {
             // engines that can are recorded, so data without faults keeps its number.
             for part in data.parts().values() {
                 if part.flags.contains("ENGINE")
-                    && items.item_definition(&part.item).is_some_and(|i| i.faults)
+                    && items
+                        .item_definition(&part.item)
+                        .is_some_and(|i| !i.faults.is_empty())
                 {
                     hash.record(&("faults", &part.item))?;
+                }
+            }
+            // The start valley is made anew, with the walls that these rates let break.
+            for name in ["VEHICLE_SPAWNRATE", "VEHICLE_DAMAGE"] {
+                let rate = crate::mapgen::spawn_rates::vehicle_rate(items, name);
+                if rate != 1.0 {
+                    hash.record(&(name, rate.to_bits()))?;
                 }
             }
         }

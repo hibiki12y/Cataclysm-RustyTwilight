@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Calendar, Catalog, MapSpec};
+use crate::{character::StartingItem, Calendar, Catalog, MapSpec};
 use serde_json::json;
 
 fn data() -> Catalog {
@@ -74,4 +74,29 @@ fn a_blow_breaks_the_furniture_and_half_of_the_glass() {
     let count = (0..64).filter(|&seed| broken("f_open", seed)).count();
     assert!((20..=44).contains(&count), "{count}");
     assert_eq!((0..64).filter(|&seed| broken("f_case", seed)).count(), 0);
+}
+
+/// BN searches for room for debris only in the 24x24 tile of the broken square. At x=24 the
+/// first square of the 5x5 around it lies in the tile to the west.
+#[test]
+fn debris_stays_in_its_tile() {
+    let data = data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":vec![".".repeat(48); 3],"fill_ter":"floor"
+    }))
+    .unwrap();
+    let map = spec.build(&data).unwrap();
+    let mut w = World::new(map, Point { x: 0, y: 0 }).unwrap();
+    let origin = Point { x: 24, y: 2 };
+    let rock = StartingItem {
+        id: "rock".into(),
+        count: 1,
+        ..StartingItem::default()
+    };
+    let ids = w.place_bn_stack(origin, &[rock]).unwrap();
+    w.settle_rubble(origin, &ids, false);
+    assert_eq!(
+        w.instance(ids[0]).unwrap().position,
+        Some(Point { x: 24, y: 0 })
+    );
 }

@@ -135,3 +135,31 @@ fn a_tank_follows_the_formula_of_bn() {
         .count();
     assert!((450..=550).contains(&filled), "{filled}");
 }
+
+/// BN keeps the faults of an item as a set, which a copy can extend and delete from. An engine
+/// item without any is broken outright by the engine roll, so the set decides.
+#[test]
+fn a_copied_item_can_extend_and_delete_faults() {
+    let engine = |id: &str, extra: serde_json::Value| {
+        let mut row = serde_json::json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L",
+            "weight":"1 kg"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        row
+    };
+    let data = crate::Catalog::from_json(
+        &serde_json::json!([
+            engine("base", serde_json::json!({"faults":["a"]})),
+            engine("less", serde_json::json!({"copy-from":"base","delete":{"faults":["a"]}})),
+            engine("kept", serde_json::json!({"copy-from":"base","extend":{"faults":[]}})),
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let faults = |id: &str| !data.item_definition(id).unwrap().faults.is_empty();
+    assert_eq!(
+        (faults("base"), faults("less"), faults("kept")),
+        (true, false, true)
+    );
+}

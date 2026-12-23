@@ -2,7 +2,6 @@
 //! there. Roofs do not fall and floors do not open.
 
 use crate::{
-    character::StartingItem,
     mapgen::ItemSource,
     random::Random,
     world::{items::has_flag, World},
@@ -11,6 +10,9 @@ use crate::{
 
 /// BN gives up on a square after this many blows.
 const BLOWS: usize = 26;
+
+/// The items that one blow can leave. BN has no limit, and a count from a mod could hang it.
+const MOST_DEBRIS: usize = 1 << 12;
 
 impl World<'_> {
     /// Without settlement rules nothing breaks.
@@ -83,26 +85,16 @@ impl World<'_> {
         } else {
             return false;
         };
+        // BN `item_group::items_from`: every copy with its own charges and packaging.
         let drops = bash
             .items
             .clone()
             .and_then(|items| ItemSource::try_from(items).ok())
-            .and_then(|source| source.generate(data, rolls.next()).ok())
+            .and_then(|source| source.pieces(data, rolls, MOST_DEBRIS).ok())
             .unwrap_or_default();
-        for (id, count) in drops {
-            let stack = data
-                .item_definition(&id)
-                .is_some_and(|d| d.count_by_charges);
-            let (copies, count) = if stack { (1, count) } else { (count, 1) };
-            for _ in 0..copies {
-                let item = StartingItem {
-                    id: id.clone(),
-                    count,
-                    ..StartingItem::default()
-                };
-                if let Ok(ids) = self.place_bn_stack(p, &[item]) {
-                    self.settle_rubble(p, &ids, next.terrain.cost > 0);
-                }
+        for piece in drops {
+            for ids in self.put_piece(p, &piece) {
+                self.settle_rubble(p, &ids, next.terrain.cost > 0);
             }
         }
         let valley = zone == "valley";

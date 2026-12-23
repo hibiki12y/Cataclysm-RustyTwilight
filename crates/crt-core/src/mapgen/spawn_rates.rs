@@ -46,6 +46,20 @@ fn option(data: &Catalog, name: &str) -> f64 {
         .map_or(1.0, |n| n.clamp(0.0, 100.0))
 }
 
+/// BN's world options `VEHICLE_SPAWNRATE` and `VEHICLE_DAMAGE`.
+pub(crate) fn vehicle_rate(data: &Catalog, name: &str) -> f32 {
+    option(data, name) as f32
+}
+
+/// The chance of a mapgen vehicle in percent. BN leaves a sure one alone.
+pub(crate) fn vehicle_chance(data: &Catalog, chance: u32) -> u32 {
+    if chance == 100 {
+        return chance;
+    }
+    let rate = vehicle_rate(data, "VEHICLE_SPAWNRATE");
+    ((chance as f32 * rate).round() as u32).min(100)
+}
+
 /// The rate of the fuel in the tanks of a new vehicle.
 pub(crate) fn fuel_rate(data: &Catalog) -> f64 {
     option(data, "ITEM_SPAWNRATE") * option(data, "SPAWN_RATE_fuel")
@@ -155,5 +169,8 @@ impl Rate {
 
 /// Whether map generation reads the option with this name.
 pub(crate) fn reads(option: &str) -> bool {
-    option == "ITEM_SPAWNRATE" || option.starts_with("SPAWN_RATE_")
+    matches!(
+        option,
+        "ITEM_SPAWNRATE" | "VEHICLE_DAMAGE" | "VEHICLE_SPAWNRATE"
+    ) || option.starts_with("SPAWN_RATE_")
 }

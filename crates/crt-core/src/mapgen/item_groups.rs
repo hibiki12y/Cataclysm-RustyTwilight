@@ -619,6 +619,23 @@ impl ItemSource {
         Ok(draw.into_loot())
     }
 
+    /// The items of one draw as BN creates them, at most `most` of them.
+    pub(crate) fn pieces(
+        &self,
+        catalog: &Catalog,
+        rng: &mut Random,
+        most: usize,
+    ) -> Result<Vec<super::FoundPiece>> {
+        self.validate(catalog.into())?;
+        let mut out = vec![];
+        for row in self.loot(catalog, rng, &mut usize::from(u16::MAX))? {
+            for _ in 0..(row.count as usize).min(most - out.len()) {
+                out.push(row.resolve(catalog, rng)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Whether the source names an item. BN adds that item without a group.
     pub(super) fn is_item(&self, catalog: &Catalog) -> bool {
         matches!(&self.0, Source::Named(name) if !catalog.item_groups.contains(name))

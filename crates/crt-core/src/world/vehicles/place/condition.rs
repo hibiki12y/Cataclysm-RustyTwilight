@@ -188,6 +188,9 @@ impl Condition {
     /// Fill the stores and damage the parts, in the order of the parts.
     pub fn apply(&self, v: &mut Draft, data: &VehicleCatalog, items: &Catalog, rolls: &mut Random) {
         let rate = crate::mapgen::spawn_rates::fuel_rate(items);
+        let damage = crate::mapgen::spawn_rates::vehicle_rate(items, "VEHICLE_DAMAGE");
+        // Of 4d8, BN breaks a part up to `broken` and leaves it whole from `unhurt` on.
+        let (broken, unhurt) = ((8.0 * damage) as u32, (20.0 * damage) as u32);
         let has = |i: usize, v: &Draft, flag: &str| {
             data.parts()[&v.vehicle.parts[i].part].flags.contains(flag)
         };
@@ -208,7 +211,7 @@ impl Condition {
                         .and_then(|d| d.container)
                         .map_or(0, |c| c.capacity_ml);
                     let stack = items.item_definition(&fuel).map_or(1, |d| d.stack_size);
-                    let units = tank_charge(size as u32, stack, self.fuel, rate, rolls);
+                    let units = tank_charge(size, stack, self.fuel, rate, rolls);
                     v.vehicle.parts[i].charges = units.min(cap);
                 }
             }
@@ -218,16 +221,18 @@ impl Condition {
                 continue;
             }
             let roll: u32 = (0..4).map(|_| 1 + rolls.below(8) as u32).sum();
-            let health = if roll >= 20 {
+            let health = if roll >= unhurt {
                 u32::from(durability)
-            } else if roll <= 8 {
+            } else if roll <= broken {
                 0
             } else {
-                (roll - 8) * u32::from(durability) / 12
+                (roll - broken) * u32::from(durability) / (unhurt - broken)
             };
             v.set_health(i, durability, health);
             if def.flags.contains("ENGINE") {
-                let faults = items.item_definition(&def.item).is_some_and(|d| d.faults);
+                let faults = items
+                    .item_definition(&def.item)
+                    .is_some_and(|d| !d.faults.is_empty());
                 if self.engine && !faults {
                     v.set_health(i, durability, 0);
                 }
@@ -303,9 +308,12 @@ fn battery_charge(capacity_kj: u32, pct: i32, rolls: &mut Random) -> u32 {
 }
 
 /// Units in a tank before damage. BN divides by 250 ml, whatever the liquid's volume is.
-fn tank_charge(capacity_ml: u32, stack_size: u32, pct: i32, rate: f64, rolls: &mut Random) -> u32 {
+fn tank_charge(capacity_ml: u64, stack_size: u32, pct: i32, rate: f64, rolls: &mut Random) -> u32 {
     let stack = u64::from(stack_size.max(1));
-    let units = u64::from(capacity_ml) * u64::try_from(pct).unwrap_or(0) / 100 * stack / 250;
+    let units = u128::from(capacity_ml) * u128::from(u32::try_from(pct).unwrap_or(0)) / 100
+        * u128::from(stack)
+        / 250;
+    let units = u64::try_from(units).unwrap_or(u64::MAX);
     let units = if rate < 1.0 {
         if rolls.uniform() < rate {
             units
@@ -313,10 +321,10 @@ fn tank_charge(capacity_ml: u32, stack_size: u32, pct: i32, rate: f64, rolls: &m
             0
         }
     } else {
-        ((units as f64 * rate) as u64).min(u64::from(capacity_ml))
+        ((units as f64 * rate) as u64).min(capacity_ml)
     };
     // `ammo_set` cuts at the capacity of the tank in units.
-    let most = u64::from(capacity_ml)
+    let most = capacity_ml
         .checked_div(250 / stack)
         .unwrap_or(u64::MAX);
     u32::try_from(units.min(most)).unwrap_or(u32::MAX)

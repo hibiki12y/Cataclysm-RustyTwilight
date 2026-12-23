@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     annotations::{Note, VehicleNote, VehicleSource},
-    mapgen::weights::Weighted,
+    mapgen::{spawn_rates::vehicle_chance, weights::Weighted},
     overmap::SiteSection,
     random::Random,
     world::World,
@@ -153,7 +153,8 @@ impl World<'_> {
     fn settle_note(&mut self, at: Point, note: &VehicleNote, lot: &mut Vec<Draft>) -> Result<()> {
         let mut rolls = Random(note.seed ^ NOTE_STREAM);
         // BN's roll against `chance / 100` in whole percent. At 0 it never passes.
-        if rolls.below(100) >= u64::from(note.chance) {
+        let chance = vehicle_chance(self.map.catalog(), note.chance);
+        if rolls.below(100) >= u64::from(chance) {
             return Ok(());
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
@@ -194,7 +195,7 @@ impl World<'_> {
     /// in `lot` and not in the fleet. False if it was refused.
     pub(in crate::world) fn settle_vehicle(
         &mut self,
-        v: Draft,
+        mut v: Draft,
         lot: &mut Vec<Draft>,
         rolls: &mut Random,
     ) -> bool {
@@ -202,6 +203,7 @@ impl World<'_> {
         if others + lot.len() >= MAX_VEHICLES || v.vehicle.parts.is_empty() {
             return false;
         }
+        self.empty_wrong_tanks(&mut v.vehicle);
         let mut joined = vec![];
         let mut made = v.clone();
         match self.collide(&mut made, lot, &mut joined, rolls) {
@@ -227,6 +229,21 @@ impl World<'_> {
                 false
             }
             Fit::Unfit => false,
+        }
+    }
+
+    /// A model of a mod can name a fuel that its tank does not take. The liquid rules refuse
+    /// such a tank in a save, so it stays empty.
+    fn empty_wrong_tanks(&self, v: &mut Vehicle) {
+        let Some(fleet) = self.fleet.as_ref().filter(|f| f.state.tank_liquids) else {
+            return;
+        };
+        for part in &mut v.parts {
+            let def = &fleet.data.parts()[&part.part];
+            if part.fuel.as_deref().is_some_and(|f| !def.accepts_liquid(f)) {
+                part.charges = 0;
+                part.liquid = None;
+            }
         }
     }
 

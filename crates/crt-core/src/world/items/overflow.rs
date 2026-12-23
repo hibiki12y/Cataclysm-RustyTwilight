@@ -368,7 +368,8 @@ impl World<'_> {
 
     /// mapgen_constructor::add_item_or_charges with overflow, for the drop of a tile that is
     /// about to change. The item lies on `origin`, which still has its old tile. BN then tries
-    /// the 5x5 around it row by row from the north-west, without a test of a path. `keeps` is
+    /// the 5x5 around it row by row from the north-west, without a test of a path, and stays in
+    /// the 24x24 tile. `keeps` is
     /// false when the broken square will stay a wall, where CRT allows no stack.
     pub(in crate::world) fn settle_rubble(&mut self, origin: Point, ids: &[u64], keeps: bool) {
         let Some(first) = ids.first().and_then(|&id| self.instance(id)) else {
@@ -385,6 +386,7 @@ impl World<'_> {
                 .flat_map(|dy| (-OVERFLOW_RADIUS..=OVERFLOW_RADIUS).map(move |dx| (dx, dy)))
                 .filter(|&d| d != (0, 0))
                 .filter_map(|(dx, dy)| offset(origin, dx, dy))
+                .filter(|p| (p.x / 24, p.y / 24) == (origin.x / 24, origin.y / 24))
         };
         let target = if keeps && fits(self, origin, false) {
             Some(origin)

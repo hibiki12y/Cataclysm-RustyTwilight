@@ -194,6 +194,29 @@ impl Ammunition {
 }
 
 impl World<'_> {
+    /// Put one created item with its packages and contents on a square, outside of the found
+    /// items of a map. One list of ids for each object that lies there.
+    pub(in crate::world) fn put_piece(&mut self, at: Point, piece: &FoundPiece) -> Vec<Vec<u64>> {
+        let mut puts = Vec::new();
+        separate(self.map.catalog(), piece, None, &mut puts);
+        let mut placed = Vec::new();
+        for put in puts {
+            let Ok(ids) = self.put_found(at, &put) else {
+                continue;
+            };
+            if let Some(&id) = ids.first() {
+                let kind = self.items.batch(id).expect("placed item").1.kind;
+                let damage = (put.damage * self.damage_unit(kind))
+                    .min(self.found_damage_limit(kind, false));
+                if damage > 0 {
+                    self.items.isolate(id).damage = damage;
+                }
+                placed.push(ids);
+            }
+        }
+        placed
+    }
+
     /// The guns of a campaign without the rules of wave 2.
     pub(in crate::world) fn prepare_found_guns(&mut self) -> Result<()> {
         for found in std::mem::take(&mut self.items.found) {
