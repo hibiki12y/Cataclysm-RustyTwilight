@@ -46,6 +46,8 @@ mod needs;
 mod pinned;
 #[path = "checkpoint/powers.rs"]
 mod powers;
+#[path = "checkpoint/rules.rs"]
+mod rules;
 #[path = "checkpoint/senses.rs"]
 mod senses;
 #[path = "checkpoint/tactics.rs"]
