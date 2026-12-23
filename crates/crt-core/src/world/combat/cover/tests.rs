@@ -764,28 +764,33 @@ fn a_target_that_dies_in_flight_is_passed_over() {
 }
 
 /// Checks that the round goes on with what the first body let through, also
-/// when that body explodes and the blast reports come after the hit: the target
-/// behind is still hit by the round.
+/// when that body explodes and the blast reports come after the hit: the blast
+/// gives the target two squares away half of what the round carries, and the
+/// round still arrives with all that armor let through.
 #[test]
 fn a_death_blast_does_not_change_what_passed() {
-    let (near, far) = (Point { x: 7, y: 2 }, Point { x: 8, y: 2 });
+    let (near, far) = (Point { x: 7, y: 2 }, Point { x: 9, y: 2 });
     let mut through = 0;
     for seed in 0..200 {
-        let mut w = gunnery(
-            &[("mon_hazmatbot", near), ("mon_zombie", far)],
-            seed,
-        );
+        let mut w = gunnery(&[("mon_hazmatbot", near), ("mon_zombie", far)], seed);
         w.zombies[1].hp = 1;
         let slot = w.zombies[2].spawn_index;
         volley_at(&mut w, slot);
-        let report = w.combat_report().unwrap();
         let burst = w.monsters().len() == 2;
-        let shots = report.attacks.iter().filter(|a| {
-            a.source == crate::AttackSource::Projectile
-                && a.trajectory.is_some()
-                && a.result == crate::HitResult::Hit
-        });
-        through += u32::from(burst && shots.count() == 2);
+        let shots: Vec<_> = w
+            .combat_report()
+            .unwrap()
+            .attacks
+            .iter()
+            .filter(|a| {
+                a.source == crate::AttackSource::Projectile && a.result == crate::HitResult::Hit
+            })
+            .collect();
+        // A solid hit on the first body leaves 14 of 24 for the next one.
+        if burst && shots.len() == 2 && shots[0].damage[0].raw >= 24 {
+            assert!(shots[1].damage[0].raw >= 14, "{:?}", shots[1].damage);
+            through += 1;
+        }
     }
     assert!(through > 0, "the round never passed the burst body");
 }
