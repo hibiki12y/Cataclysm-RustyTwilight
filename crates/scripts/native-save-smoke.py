@@ -183,12 +183,20 @@ def copy_world(source, target, scenario):
         return read("o.0.0")["npcs"], cells
 
 
-def count_bodies(report):
-    """List an imported body as BN does, as an item. CRT makes it a corpse."""
+def count_bodies(report, slot):
+    """List an imported body as BN does, as an item. CRT makes it a corpse.
+
+    The report names only the bodies in sight, and the smoke of a blast can hide
+    them. So read them from the checkpoint.
+    """
     if "item_instances" not in report:
         return report
-    for body in report.get("tactics", {}).get("corpses", []):
-        if body["slot"] >= IMPORTED_BODY:
+    world = json.loads(slot.read_bytes())["game"]["state"]["world"]
+    zones = (world.get("lifecycle") or {}).get("zones", {})
+    for found in zones.get(report["active_zone"], {}).get("bodies", []):
+        # A body that rose or was used up has no remains.
+        body = found.get("remains")
+        if body and body["slot"] >= IMPORTED_BODY:
             at = body["position"]
             row = {
                 "instance": body["slot"],
@@ -207,7 +215,7 @@ def compare(case, args, folder, say):
     def play(slot, start, keys):
         command = [args.crt, "--data-dir", ROOT / "data/json", *start]
         report = run([*command, "--replay", keys, "--save", slot], folder)
-        return count_bodies(json.loads(report))
+        return count_bodies(json.loads(report), folder / slot)
 
     initial = {}
     expected = {}
