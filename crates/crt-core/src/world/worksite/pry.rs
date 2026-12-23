@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 
 use crate::{
-    catalog::{Loot, Pry},
+    catalog::{korean, Loot, Pry},
     character::StartingItem,
     gates,
     random::Random,
@@ -112,48 +112,6 @@ pub(super) fn loot(rows: &[Loot], rolls: &mut Random) -> Vec<StartingItem> {
         }
     }
     items
-}
-
-/// The Korean text of a BN message of these jobs.
-pub(super) fn korean(english: &str) -> Option<&'static str> {
-    Some(match english {
-        "You pry open the door." => "문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the door." => "지레질했지만 문이 열리지 않습니다.",
-        "You damage the door!" => "문이 부서졌습니다!",
-        "You pry open the window." => "창문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the window." => "지레질했지만 창문이 열리지 않습니다.",
-        "You break the glass." => "유리가 깨졌습니다.",
-        "You lift the manhole cover." => "맨홀 뚜껑을 들어 올렸습니다.",
-        "You pry, but cannot lift the manhole cover." => {
-            "지레질했지만 맨홀 뚜껑이 들리지 않습니다."
-        }
-        "You pry open the gate." => "철문을 지레로 열었습니다.",
-        "You pry, but cannot pry open the gate." => "지레질했지만 철문이 열리지 않습니다.",
-        "You wedge open the coffin." => "관 뚜껑을 비집어 열었습니다.",
-        "You pry, but the coffin remains closed." => "지레질했지만 관이 열리지 않습니다.",
-        "You pop open the crate." => "나무 상자를 열었습니다.",
-        "You pry, but cannot pop open the crate." => "지레질했지만 나무 상자가 열리지 않습니다.",
-        "You pry open the safe." => "금고를 지레로 열었습니다.",
-        "You pry, but cannot pry open the safe." => "지레질했지만 금고가 열리지 않습니다.",
-        "Your clumsy attempt jams the safe!" => "서툰 지레질에 금고가 고장 났습니다!",
-        "You pry open the display case." => "진열장을 지레로 열었습니다.",
-        "You pry, but cannot pry open the display." => "지레질했지만 진열장이 열리지 않습니다.",
-        "With a satisfying click, the lock on the gate opens." => {
-            "딸깍 소리와 함께 철문의 자물쇠가 열렸습니다."
-        }
-        "With a satisfying click, the lock on the gun safe door opens." => {
-            "딸깍 소리와 함께 총기 금고의 자물쇠가 열렸습니다."
-        }
-        "With a satisfying click, the display case slides open." => {
-            "딸깍 소리와 함께 진열장이 열렸습니다."
-        }
-        "With a satisfying click, the lock on the door opens." => {
-            "딸깍 소리와 함께 문의 자물쇠가 열렸습니다."
-        }
-        "The door swings open…" => "문이 활짝 열립니다…",
-        "The lock opens…" => "자물쇠가 열립니다…",
-        _ => return None,
-    })
 }
 
 /// A message of the data, or `fallback` when the rule has none.
@@ -285,7 +243,8 @@ impl<'a> World<'a> {
 
     fn use_charges(&self, id: u64) -> Option<u32> {
         let def = self.item_definition(self.instance(id)?.kind)?;
-        (def.tool_capacity > 0 && def.charges_per_use > 0).then_some(def.charges_per_use)
+        (def.charges_per_use > 0 && (def.tool_capacity > 0 || !def.tool_cells.is_empty()))
+            .then_some(def.charges_per_use)
     }
 
     pub(super) fn pay_tool(&mut self, tool: Option<u64>) -> Result<()> {

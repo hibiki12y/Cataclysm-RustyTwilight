@@ -30,7 +30,7 @@ mod injury;
 mod items;
 mod lifecycle;
 mod locks;
-pub(crate) use locks::{Loot, Pry};
+pub(crate) use locks::{korean, Loot, Pry};
 mod magic;
 mod martial;
 pub mod mods;

@@ -86,6 +86,48 @@ fn loot(v: &Value) -> Vec<Loot> {
         .collect()
 }
 
+/// The Korean text of a BN message of these jobs.
+pub(crate) fn korean(english: &str) -> Option<&'static str> {
+    Some(match english {
+        "You pry open the door." => "문을 지레로 열었습니다.",
+        "You pry, but cannot pry open the door." => "지레질했지만 문이 열리지 않습니다.",
+        "You damage the door!" => "문이 부서졌습니다!",
+        "You pry open the window." => "창문을 지레로 열었습니다.",
+        "You pry, but cannot pry open the window." => "지레질했지만 창문이 열리지 않습니다.",
+        "You break the glass." => "유리가 깨졌습니다.",
+        "You lift the manhole cover." => "맨홀 뚜껑을 들어 올렸습니다.",
+        "You pry, but cannot lift the manhole cover." => {
+            "지레질했지만 맨홀 뚜껑이 들리지 않습니다."
+        }
+        "You pry open the gate." => "철문을 지레로 열었습니다.",
+        "You pry, but cannot pry open the gate." => "지레질했지만 철문이 열리지 않습니다.",
+        "You wedge open the coffin." => "관 뚜껑을 비집어 열었습니다.",
+        "You pry, but the coffin remains closed." => "지레질했지만 관이 열리지 않습니다.",
+        "You pop open the crate." => "나무 상자를 열었습니다.",
+        "You pry, but cannot pop open the crate." => "지레질했지만 나무 상자가 열리지 않습니다.",
+        "You pry open the safe." => "금고를 지레로 열었습니다.",
+        "You pry, but cannot pry open the safe." => "지레질했지만 금고가 열리지 않습니다.",
+        "Your clumsy attempt jams the safe!" => "서툰 지레질에 금고가 고장 났습니다!",
+        "You pry open the display case." => "진열장을 지레로 열었습니다.",
+        "You pry, but cannot pry open the display." => "지레질했지만 진열장이 열리지 않습니다.",
+        "With a satisfying click, the lock on the gate opens." => {
+            "딸깍 소리와 함께 철문의 자물쇠가 열렸습니다."
+        }
+        "With a satisfying click, the lock on the gun safe door opens." => {
+            "딸깍 소리와 함께 총기 금고의 자물쇠가 열렸습니다."
+        }
+        "With a satisfying click, the display case slides open." => {
+            "딸깍 소리와 함께 진열장이 열렸습니다."
+        }
+        "With a satisfying click, the lock on the door opens." => {
+            "딸깍 소리와 함께 문의 자물쇠가 열렸습니다."
+        }
+        "The door swings open…" => "문이 활짝 열립니다…",
+        "The lock opens…" => "자물쇠가 열립니다…",
+        _ => return None,
+    })
+}
+
 impl Pry {
     /// BN `pry_result::load`: each member that the object leaves out takes its
     /// default, also in a `copy-from` child.
@@ -177,5 +219,65 @@ impl Catalog {
                     && !d.flags.contains("DURABLE_LOCKPICK")
                     && !d.flags.contains("PERFECT_LOCKPICK")
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many rules the data of the game has, and that every tile and item
+    /// that they name exists and every message has a Korean text. A missing
+    /// one would hide a job or show English.
+    #[test]
+    fn every_rule_of_the_data_is_complete() {
+        let data = crate::catalog::checkout::data();
+        let mut counts = [0; 3];
+        let mut seconds = Vec::new();
+        for (furniture, table) in [(false, &data.terrain), (true, &data.furniture)] {
+            for (name, entry) in &table.entries {
+                let lock = &entry.site.lock;
+                let exists = |id: &str| {
+                    assert!(
+                        if furniture {
+                            data.furniture(id).is_some()
+                        } else {
+                            data.terrain(id).is_some()
+                        },
+                        "{name}: {id}"
+                    );
+                };
+                let spoken = |text: &str| {
+                    assert!(text.is_empty() || korean(text).is_some(), "{name}: {text}");
+                };
+                if let Some(rule) = &lock.pry {
+                    counts[0] += 1;
+                    exists(&rule.opened);
+                    rule.broken.iter().for_each(|id| exists(id));
+                    for row in rule.found.iter().chain(&rule.debris) {
+                        assert!(data.item_definition(&row.item).is_some(), "{}", row.item);
+                    }
+                    [&rule.success, &rule.failure, &rule.damage]
+                        .into_iter()
+                        .for_each(|text| spoken(text));
+                    if matches!(name.as_str(), "t_door_locked" | "f_crate_c") {
+                        seconds.push((name.as_str(), rule.break_noise));
+                    }
+                }
+                if let Some(next) = &lock.picked {
+                    counts[1] += 1;
+                    exists(next);
+                    spoken(&lock.pick_message);
+                }
+                if let Some(next) = &lock.unnailed {
+                    counts[2] += 1;
+                    exists(next);
+                    assert!(lock.nails[0] > 0 && lock.nails[1] > 0, "{name}");
+                }
+            }
+        }
+        assert_eq!(counts, [18, 10, 11]);
+        seconds.sort_unstable();
+        assert_eq!(seconds, [("f_crate_c", 12), ("t_door_locked", 10)]);
     }
 }
