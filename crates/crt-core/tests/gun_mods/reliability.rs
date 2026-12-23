@@ -319,13 +319,23 @@ fn gun_reliability_manual_cycle_precedes_the_next_fault() {
     assert_eq!(w.shot_preview(TARGET).unwrap().move_cost, 75);
 }
 
+/// Ammunition, dirt, fitted parts, faults, under water and the random seed.
+type Case = (
+    &'static str,
+    u16,
+    &'static [&'static str],
+    &'static [&'static str],
+    bool,
+    u64,
+);
+
 /// BN's "Dusty" has no effect. Fire twin rifles that differ only in it, with
 /// the same seeds, through normal shots, every failure and wear. After each
 /// trigger the whole saved games, random streams included, must be equal once
 /// the fault is taken out of the dusty one.
 #[test]
 fn a_dusty_gun_shoots_and_draws_like_a_clean_one() {
-    let cases: [(&str, u16, &[&str], &[&str], bool, u64); 7] = [
+    let cases: [Case; 7] = [
         ("bp_223", 0, &[], &[], false, 1),
         ("223", 10_000, &[], &[], false, 42),
         ("223", 0, &[], &[], true, 7),
