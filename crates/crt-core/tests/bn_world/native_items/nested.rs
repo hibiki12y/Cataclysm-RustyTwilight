@@ -372,7 +372,10 @@ fn nested_contents_cells_of_two_tools_add_up() {
             if charges == 0 {
                 json!({"typeid":"soldering_iron"})
             } else {
-                holding("soldering_iron", json!([cell("light_battery_cell", charges)]))
+                holding(
+                    "soldering_iron",
+                    json!([cell("light_battery_cell", charges)]),
+                )
             }
         };
         let save = source(json!([iron(first), iron(second)]), filler());
@@ -398,13 +401,19 @@ fn nested_contents_separate_from_every_outer_holder() {
     let tea = counted("dandelion_tea", 1);
     for (tree, loose) in [
         (
-            holding("bag_canvas", json!([holding("box_small", json!([grenade]))])),
+            holding(
+                "bag_canvas",
+                json!([holding("box_small", json!([grenade]))]),
+            ),
             "grenade_act",
         ),
         (
             holding(
                 "bag_canvas",
-                json!([holding("box_small", json!([holding("bag_plastic", json!([grenade]))]))]),
+                json!([holding(
+                    "box_small",
+                    json!([holding("bag_plastic", json!([grenade]))])
+                )]),
             ),
             "grenade_act",
         ),

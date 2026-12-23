@@ -146,7 +146,11 @@ fn the_cutting_action_requires_an_enabled_survivor_mutation_set() {
 }
 
 /// A BN import of a pack in which `tool` holds its cell. `rows` is the floor.
-fn imported(d: &'static Catalog, rows: serde_json::Value, pack: serde_json::Value) -> World<'static> {
+fn imported(
+    d: &'static Catalog,
+    rows: serde_json::Value,
+    pack: serde_json::Value,
+) -> World<'static> {
     let player = json!({"turn":90062,"player":{"name":"Owner","abs_pos":[-20,60,1],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
         "traits":["hair_black","hair_long"],"worn":[{"typeid":"backpack"}],"inv":pack}});
@@ -197,7 +201,10 @@ fn a_trimmer_runs_on_the_cell_inside_it() {
         .unwrap()
         .id;
     let colors = w.lua_hair_menu(trimmer, Some(2)).unwrap();
-    let red = colors.options.iter().find(|(_, row)| row.0.ends_with("red"));
+    let red = colors
+        .options
+        .iter()
+        .find(|(_, row)| row.0.ends_with("red"));
     let red = *red.unwrap().0;
     assert_eq!(w.lua_haircut(trimmer, 2, red).unwrap(), Some(true));
     assert_eq!(w.battery(own).unwrap().charges, 10);

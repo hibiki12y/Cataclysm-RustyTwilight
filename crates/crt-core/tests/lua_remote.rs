@@ -1,7 +1,8 @@
 #![cfg(feature = "lua")]
 //! Exercise the unmodified smart-house mapgen callback and item action.
 use crt_core::{
-    mods::ModIndex, Action, BnSave, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, World,
+    mods::ModIndex, Action, BnSave, Calendar, Catalog, Direction, MapSpec, Outcome, Point,
+    Survivor, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -209,7 +210,11 @@ fn remote_out_of_range_across_a_boundary_does_not_use_charges() {
 }
 
 /// A BN import of a pack in which `tool` holds its cell. `rows` is the floor.
-fn imported(d: &'static Catalog, rows: serde_json::Value, pack: serde_json::Value) -> World<'static> {
+fn imported(
+    d: &'static Catalog,
+    rows: serde_json::Value,
+    pack: serde_json::Value,
+) -> World<'static> {
     let player = json!({"turn":90062,"player":{"name":"Owner","abs_pos":[-20,60,1],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
         "worn":[{"typeid":"backpack"}],"inv":pack}});
