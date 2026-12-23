@@ -455,6 +455,9 @@ impl Actors {
             }
         }
         if world.in_wave(crate::world::gates::SM_DIET) {
+            if let Some(meals) = &self.meals {
+                meals.check_import(save.turn, world.map.catalog())?;
+            }
             world.features.diet = self.meals.clone().map(Box::new);
         }
         world.native_pet_morale = self.pet_play_morale;

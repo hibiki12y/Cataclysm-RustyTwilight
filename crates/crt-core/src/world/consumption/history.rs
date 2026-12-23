@@ -83,6 +83,8 @@ impl History {
             let row = row.as_object().context("invalid BN meal")?;
             // BN allows a row without one of its members.
             let at = row.get("time").map_or(Some(0), Value::as_i64);
+            // BN reads the time into an int.
+            let at = at.filter(|&t| i32::try_from(t).is_ok());
             let at = at.context("invalid BN meal time")?;
             let item = row.get("type_id").map_or(Some(""), Value::as_str);
             let item = item.context("invalid BN meal type")?;
@@ -102,6 +104,40 @@ impl History {
     }
 }
 
+impl History {
+    /// What holds for every record. Play can add to a full import.
+    fn check_rows(&self, data: &Catalog) -> Result<()> {
+        let imported = self.imported as usize;
+        ensure!(
+            !self.meals.is_empty()
+                && imported <= self.meals.len().min(ROWS)
+                && self.meals.len() - imported <= ROWS,
+            "invalid food record"
+        );
+        ensure!(
+            self.meals.iter().all(|m| data.item_kind(&m.item).is_some()),
+            "unknown food in the food record"
+        );
+        Ok(())
+    }
+
+    /// The record of a stored import, before it enters a world: it holds
+    /// only rows of a BN save that was written at `turn`.
+    pub(in crate::world) fn check_import(&self, turn: u32, data: &Catalog) -> Result<()> {
+        self.check_rows(data)?;
+        let time = |m: &Meal| m.at.checked_add(i64::from(turn));
+        ensure!(
+            self.imported as usize == self.meals.len()
+                && self
+                    .meals
+                    .iter()
+                    .all(|m| time(m).is_some_and(|t| i32::try_from(t).is_ok())),
+            "invalid food record"
+        );
+        Ok(())
+    }
+}
+
 impl Subsystem for History {
     fn wave() -> u16 {
         gates::SM_DIET
@@ -112,14 +148,7 @@ impl Subsystem for History {
         let data = world.map.catalog();
         let now = world.diet_clock();
         let imported = self.imported as usize;
-        ensure!(
-            !self.meals.is_empty() && self.meals.len() <= ROWS && imported <= self.meals.len(),
-            "invalid food record"
-        );
-        ensure!(
-            self.meals.iter().all(|m| data.item_kind(&m.item).is_some()),
-            "unknown food in the food record"
-        );
+        self.check_rows(data)?;
         let start = initial
             .features
             .diet
@@ -128,6 +157,14 @@ impl Subsystem for History {
         ensure!(
             start.ends_with(&self.meals[..imported]),
             "the imported meals changed"
+        );
+        // A meal drops the rows at the front that were old then.
+        let kept = self.meals.last().map_or(0, |m| m.at.saturating_sub(RECENT));
+        let dropped = &start[..start.len() - imported];
+        ensure!(
+            dropped.is_empty()
+                || imported < self.meals.len() && dropped.iter().all(|m| m.at < kept),
+            "imported meals are missing"
         );
         let played = &self.meals[imported..];
         ensure!(
