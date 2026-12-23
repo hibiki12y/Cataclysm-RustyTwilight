@@ -126,7 +126,7 @@ impl World<'_> {
         match work {
             Install { part, .. } => {
                 ensure!(
-                    v.parts.len() < MAX_PARTS && (self.vacant(at) || v.occupies(at)),
+                    v.parts.len() < MAX_PARTS && (v.occupies(at) || self.has_room(&v, at)),
                     "invalid mount position"
                 );
                 let frame = def.location == "structure";

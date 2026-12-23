@@ -232,7 +232,7 @@ impl World<'_> {
         ensure!(
             v.parts
                 .iter()
-                .all(|p| v.position(p.offset).is_some_and(|at| self.vacant(at))),
+                .all(|p| v.position(p.offset).is_some_and(|at| self.has_room(&v, at))),
             "unfolding area blocked"
         );
         let mut next = self.clone();

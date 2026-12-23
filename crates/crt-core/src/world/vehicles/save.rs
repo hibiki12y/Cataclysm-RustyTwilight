@@ -192,7 +192,7 @@ impl World<'_> {
                     );
                 } else {
                     ensure!(
-                        (self.rolling_cost(v, map, at).is_some() || moored && afloat(map, at))
+                        (self.can_lie(map, at) || moored && afloat(map, at))
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
                                 && saved.passengers.get(&n.id) == Some(&p.offset))
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,

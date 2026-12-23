@@ -87,10 +87,17 @@ pub(super) struct System {
     pub supply: fn(&World<'_>, &Vehicle, &VehicleCatalog, u64) -> Option<u64>,
     /// The power is gone. Switch off all that draws.
     pub dark: fn(&mut Vehicle),
-    /// Whether this vehicle can stand on a square, on the given map. The
-    /// first row with an answer decides, else only dry ground carries it.
+    /// Whether this vehicle can drive onto a square, or be set down there, on
+    /// the given map. The first row with an answer decides, else only dry
+    /// ground carries it. The answer may depend on parts and load.
     pub ground: fn(&World<'_>, &Vehicle, &Map<'_>, Point) -> Option<Ground>,
-    /// A part broke. The vehicle is back in the world, already without it.
+    /// Squares beside dry ground where some vehicle can come to lie. `ground`
+    /// can open only these. A save may have any vehicle there, because a boat
+    /// can lose its hull or take on too much load on the lake. So the vehicle
+    /// is no argument: a row that wants more of it asks in `check`.
+    pub rest: fn(&Map<'_>, Point) -> bool,
+    /// A part broke. The vehicle is back in the world, already without it,
+    /// and still in its place, even if `ground` would no longer let it in.
     pub broken: fn(&mut World<'_>, &BrokenPart),
     /// Why part `usize` cannot be taken off, for example because it is full.
     pub detach: fn(&Vehicle, usize) -> Result<()>,
@@ -98,8 +105,10 @@ pub(super) struct System {
 
 /// What the hooks of a drive share. During a drive the world still has the
 /// vehicle where it set off: `settle_drive` puts the moving copy in place
-/// before a question about what stands where. A drive whose hook breaks the
-/// engine or the driver's seat fails as a whole.
+/// before a question about what stands where. A hook hits the moving copy at
+/// once with `strike_part`; blows by `damage_vehicle_part` land after the
+/// drive. A drive whose hook breaks the engine or the driver's seat fails as a
+/// whole.
 #[cfg_attr(not(test), allow(dead_code))] // Until the first system.
 pub(super) struct Ride<'a> {
     pub data: &'a VehicleCatalog,
@@ -148,6 +157,7 @@ impl System {
         supply: |_, _, _, _| None,
         dark: |_| {},
         ground: |_, _, _, _| None,
+        rest: |_, _| false,
         broken: |_, _| {},
         detach: |_, _| Ok(()),
     };
@@ -267,7 +277,7 @@ impl World<'_> {
         Systems::of(self.wave)
     }
 
-    /// The move cost of a square for a vehicle, or `None` if it cannot be
+    /// The move cost of a square for a vehicle, or `None` if it cannot drive
     /// there. Who stands on the square is another question.
     pub(super) fn rolling_cost(&self, v: &Vehicle, map: &Map<'_>, at: Point) -> Option<u16> {
         let answer = self
@@ -275,10 +285,16 @@ impl World<'_> {
             .rows()
             .find_map(|row| (row.ground)(self, v, map, at));
         match answer {
-            Some(Ground::Open(cost)) => Some(cost),
+            Some(Ground::Open(cost)) => Some(cost).filter(|_| self.can_lie(map, at)),
             Some(Ground::Barred) => None,
             None => map.standing_cost(at).filter(|_| super::road(map, at)),
         }
+    }
+
+    /// Whether a vehicle of this game can be on a square at all. This holds
+    /// wherever one can drive or be set down, whatever happens to it there.
+    pub(super) fn can_lie(&self, map: &Map<'_>, at: Point) -> bool {
+        super::road(map, at) || self.systems().rows().any(|row| (row.rest)(map, at))
     }
 
     /// Let each system use the time since `start`.

@@ -61,6 +61,7 @@ pub struct VehicleReport {
     pub produced: Vec<u64>,
     pub elapsed: u64,
     /// Every part of any vehicle that this action broke, once and in order.
+    /// What breaks in the turns that then pass is not part of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub broken: Vec<BrokenPart>,
 }
@@ -121,6 +122,7 @@ impl World<'_> {
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
+        next.hold_blows();
         let mut report = VehicleReport::default();
         let mut turns = 1;
         match action {
@@ -276,7 +278,7 @@ impl World<'_> {
         *next.vehicle_mut(id) = v;
         next.reconcile_vehicle_power();
         next.refresh_vehicle_sight();
-        report.broken = next.settle_broken_parts();
+        report.broken = next.release_blows();
         if next.active_zone() != self.active_zone() {
             next.arrive_hordes();
         }

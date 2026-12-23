@@ -3,17 +3,19 @@
 //! floats and passes damage on from part to part.
 use super::*;
 use crate::{
+    crafting::RecipeCatalog,
+    overmap::{Frontier, RegionCoord},
     vehicles::{
         damage::Blow,
         VehicleAction::{Board, Drive, Start},
-        VehiclePart,
+        VehiclePart, VehicleWork,
     },
     Calendar, Catalog, Cell, DamageType, Direction,
     Direction::East,
-    MOVES_PER_TURN,
+    MapLibrary, MOVES_PER_TURN,
 };
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 /// What the machine remembers.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -29,6 +31,8 @@ pub(in crate::world::vehicles) struct Drill {
     /// Moves of time that the machine has seen go by.
     passed: u64,
     broken: Vec<BrokenPart>,
+    /// Vehicles and parts to hit from outside in the next step of a drive.
+    aims: Vec<(u32, usize)>,
 }
 
 /// A row that fills in nothing changes nothing for the rows after it.
@@ -63,12 +67,21 @@ pub(in crate::world::vehicles) const DRILL: System = System {
         note(v, |drill| drill.departures += 1);
         Ok(())
     },
-    step: |_, v, _, step| {
-        note(v, |drill| match step {
-            Step::Turn => drill.turns += 1,
-            Step::Square => drill.squares += 1,
-            Step::Crossing => drill.crossings += 1,
+    step: |world, v, _, step| {
+        let mut aims = vec![];
+        note(v, |drill| {
+            match step {
+                Step::Turn => drill.turns += 1,
+                Step::Square => drill.squares += 1,
+                Step::Crossing => drill.crossings += 1,
+            }
+            aims = std::mem::take(&mut drill.aims);
         });
+        for (vehicle, part) in aims {
+            // As a monster that explodes under the wheels would do.
+            let broken = world.damage_vehicle_part(vehicle, part, DamageType::True, 500)?;
+            ensure!(broken.is_empty(), "reported before the end of the drive");
+        }
         Ok(())
     },
     arrive: |_, v, ride| {
@@ -104,11 +117,13 @@ pub(in crate::world::vehicles) const DRILL: System = System {
                 Ground::Barred
             })
     },
+    rest: crate::world::vehicles::afloat,
     broken: |world, part| {
         note(world.vehicle_mut(part.vehicle), |drill| {
             drill.broken.push(part.clone());
         });
         let v = world.vehicle(part.vehicle).unwrap();
+        assert_eq!(v.parts[part.part].hp, 0, "reported, but still whole");
         if v.parts[part.part].part == "fuse" {
             // Both neighbours, so that each fuse is also hit again later.
             for next in [part.part.wrapping_sub(1), part.part + 1] {
@@ -137,6 +152,8 @@ fn data() -> &'static Catalog {
             {"type":"terrain","id":"t_lake","name":"lake","symbol":"~","move_cost":8,
                 "flags":["TRANSPARENT","LIQUID","SWIMMABLE","DEEP_WATER"]},
             {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"},
+            {"type":"GENERIC","id":"generic_folded_vehicle","name":"folded vehicle",
+                "volume":"1 L","weight":"1 kg"},
             {"type":"MAGAZINE","id":"pack","name":"pack","volume":"1 L","weight":"5 kg",
                 "ammo_type":"battery","capacity":500,"flags":["RECHARGE"]}
         ]);
@@ -147,7 +164,8 @@ fn data() -> &'static Catalog {
 fn cars(factor: u32) -> VehicleCatalog {
     let part = |id: &str, item: &str, location: &str, flags: Value| {
         json!({"type":"vehicle_part","id":id,"item":item,"symbol":"#","durability":100,
-            "location":location,"flags":flags})
+            "location":location,"flags":flags,"folded_volume":"1 L",
+            "requirements":{"install":{"time":100},"removal":{"time":100}}})
     };
     let mut motor = part("motor", "plate", "", json!(["ENGINE"]));
     motor["power"] = json!(50);
@@ -165,17 +183,19 @@ fn cars(factor: u32) -> VehicleCatalog {
             {"x":0,"y":0,"parts":parts},{"x":-1,"y":0,"parts":["frame","wheel"]}]})
     };
     let rows = json!([
-        part("frame", "plate", "structure", json!([])),
-        part("seat", "plate", "", json!(["BOARDABLE", "SEAT", "CONTROLS"])),
+        part("frame", "plate", "structure", json!(["FOLDABLE", "MOUNTABLE"])),
+        part("seat", "plate", "", json!(["FOLDABLE", "BOARDABLE", "SEAT", "CONTROLS"])),
         part("wheel", "plate", "", json!(["WHEEL", "STEERABLE"])),
         part("pack", "pack", "", json!([])),
         part("dynamo", "plate", "", json!(["DRILL_DYNAMO"])),
-        part("hull", "plate", "", json!(["DRILL_HULL"])),
+        part("hull", "plate", "", json!(["FOLDABLE", "DRILL_HULL"])),
         part("fuse", "plate", "", json!([])),
         motor,
         model("cart", body.clone()),
         model("mill", with("dynamo")),
         model("boat", with("hull")),
+        {"type":"vehicle","id":"raft","name":"raft","parts":[
+            {"x":0,"y":0,"parts":["frame","seat","hull"]}]},
         {"type":"vehicle","id":"bomb","name":"bomb","parts":[
             {"x":0,"y":0,"parts":["fuse","fuse","fuse","frame","fuse"]}]}
     ]);
@@ -200,6 +220,7 @@ fn shore(wave: Option<Wave>, factor: u32) -> World<'static> {
     }
     w.enable_vehicles(&cars(factor), Calendar::default())
         .unwrap();
+    w.enable_vehicle_assembly().unwrap();
     w
 }
 
@@ -444,6 +465,138 @@ fn a_system_decides_which_ground_carries_a_vehicle() {
     assert_eq!(w.vehicle(1).unwrap().origin.x, 20);
 }
 
+/// Where a vehicle may drive is a stricter question than where it may lie. A
+/// boat that stands on the beach or loses its hull on the lake cannot drive,
+/// but the game got there by its own rules, so each save must open again.
+#[test]
+fn a_vehicle_that_cannot_drive_where_it_lies_can_still_be_saved() {
+    let fresh = || shore(Some(Wave::CURRENT), 1);
+    let again = |w: &World<'_>| {
+        let saved = save(w);
+        let resumed = load(fresh(), &saved).unwrap();
+        assert_eq!(save(&resumed), saved);
+        resumed
+    };
+    let mut w = again(&parked("boat"));
+    for action in [Board, Start] {
+        w.vehicle_action(1, action).unwrap();
+    }
+    let stuck = go(&mut w, 0);
+    assert_eq!((stuck.moved, stuck.collision), (0, true));
+    again(&w);
+
+    // Only what floats can be set down on the lake.
+    let mut w = fresh();
+    assert!(w.spawn_vehicle("cart", p(25, 5), East, 100).is_err());
+    w.spawn_vehicle("boat", p(25, 5), East, 100).unwrap();
+    w.player = p(25, 4);
+    for action in [Board, Start] {
+        w.vehicle_action(1, action).unwrap();
+    }
+    assert_eq!(go(&mut w, 0).moved, 1);
+    let hull = 5;
+    let broken = w.damage_vehicle_part(1, hull, DamageType::Bash, 500);
+    assert_eq!(broken.unwrap()[0].part, hull);
+    let mut w = again(&w);
+    let stuck = go(&mut w, 0);
+    assert_eq!((stuck.moved, stuck.collision), (0, true));
+    again(&w);
+}
+
+/// Unfolding a raft and adding a frame to it ask the same question as driving:
+/// both work on the lake with a hull and fail without one.
+#[test]
+fn a_boat_can_be_unfolded_and_extended_on_the_water() {
+    let recipes = RecipeCatalog::default();
+    let frame = || VehicleWork::Install {
+        part: "frame".into(),
+        offset: [0, 1],
+    };
+    for floats in [true, false] {
+        let mut w = shore(Some(Wave::CURRENT), 1);
+        w.spawn_vehicle("raft", p(18, 5), East, 0).unwrap();
+        w.player = p(19, 5);
+        w.place_single_by_id(p(19, 4), "plate").unwrap();
+        w.fold_vehicle(1).unwrap();
+        if !floats {
+            w.vehicle_mut(1).parts[2].hp = 0;
+        }
+        let unfolded = w.unfold_vehicle(1, p(20, 5));
+        assert_eq!(unfolded.is_ok(), floats, "{unfolded:?}");
+        if floats {
+            let added = w.vehicle_work(1, frame(), &recipes, &BTreeMap::new());
+            added.unwrap();
+            assert!(w.vehicle(1).unwrap().occupies(p(20, 6)));
+        }
+        let saved = save(&w);
+        load(shore(Some(Wave::CURRENT), 1), &saved).unwrap();
+    }
+}
+
+/// Sail over the edge of the map onto the lake of the next one. The hooks see
+/// one crossing and no square, their state moves along, and the row decides on
+/// the squares beyond the edge too: dry land there turns the boat back.
+#[test]
+fn a_boat_crosses_the_edge_of_a_map() {
+    let next = |terrain: &str| {
+        let cell = Cell {
+            terrain: data().terrain(terrain).unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data(), 24, 24, vec![cell; 24 * 24]);
+        World::new(map, p(12, 12)).unwrap()
+    };
+    let gates = |at: RegionCoord| {
+        let (west, east) = (p(0, 5), p(39, 5));
+        Some(if at == RegionCoord::VALLEY {
+            [None, Some(east), None, None]
+        } else {
+            [None, None, None, Some(west)]
+        })
+    };
+    for terrain in ["t_lake", "t_road"] {
+        let mut w = shore(Some(Wave::CURRENT), 1);
+        w.enter_zone("frontier/1/0", Some(next(terrain))).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        w.spawn_vehicle("boat", p(39, 5), East, 100).unwrap();
+        w.vehicle_mut(1).systems.drill = Some(Drill::default());
+        w.player = p(39, 4);
+        for action in [Board, Start] {
+            w.vehicle_action(1, action).unwrap();
+        }
+        let before = save(&w);
+        let forward = Drive {
+            steer: 0,
+            throttle: 1,
+        };
+        let maps = MapLibrary::default();
+        let sailed = Frontier::new(42).drive_with_gates(&mut w, &maps, forward, gates);
+        if terrain == "t_road" {
+            let error = sailed.unwrap_err().to_string();
+            assert!(error.contains("entrance by terrain"), "{error}");
+            assert_eq!(save(&w), before);
+            continue;
+        }
+        let report = sailed.unwrap();
+        assert_eq!(report.edge, Some(East));
+        let v = w.vehicle(1).unwrap();
+        assert_eq!((v.zone.as_str(), v.origin), ("frontier/1/0", p(1, 5)));
+        let seen = drill(&w);
+        assert_eq!((seen.departures, seen.crossings, seen.squares), (1, 1, 0));
+        assert_eq!(seen.arrivals, [report.moved]);
+
+        let saved = save(&w);
+        let mut resumed = shore(Some(Wave::CURRENT), 1);
+        let snapshot = serde_json::from_value(saved.clone()).unwrap();
+        resumed
+            .restore_snapshot(&snapshot, |_| Ok(next("t_lake")))
+            .unwrap();
+        assert_eq!(save(&resumed), saved);
+        assert_eq!(go(&mut resumed, 0).moved, 2);
+        assert_eq!(drill(&resumed).squares, 2);
+    }
+}
+
 /// Each fuse sets off its neighbours, which hit back at it. Every part still
 /// breaks and is reported once, so the chain ends.
 #[test]
@@ -489,15 +642,39 @@ fn a_crash_tells_the_systems_of_both_vehicles() {
     assert_eq!(report.broken[0].position, p(11, 5));
 }
 
-/// A part in use can be neither taken off nor folded away.
+/// A part in use can be neither taken off nor folded away, and a machine that
+/// runs keeps the vehicle from being folded. Each time only the reason goes
+/// away, and the same work then succeeds.
 #[test]
 fn a_system_can_hold_on_to_its_part() {
-    let mut w = parked("cart");
-    w.vehicle_mut(1).parts[2].systems.drill = Some(1);
-    let v = w.vehicle(1).unwrap();
-    assert!(w.systems().detach(v, 1).is_ok());
-    assert!(w.systems().detach(v, 2).is_err());
-    assert!(Systems::of(None).detach(v, 2).is_ok());
+    let recipes = RecipeCatalog::default();
+    let mut w = shore(Some(Wave::CURRENT), 1);
+    w.spawn_vehicle("raft", p(5, 5), East, 0).unwrap();
+    let hull = 2;
+    let remove = |w: &mut World<'_>| {
+        w.vehicle_work(1, VehicleWork::Remove(hull), &recipes, &BTreeMap::new())
+    };
+    w.vehicle_mut(1).parts[hull].systems.drill = Some(1);
+    let before = save(&w);
+    let error = remove(&mut w).unwrap_err();
+    assert_eq!(error.to_string(), "drill in use");
+    let error = w.fold_vehicle(1).unwrap_err();
+    assert_eq!(error.to_string(), "drill in use");
+    assert_eq!(save(&w), before);
+    w.vehicle_mut(1).parts[hull].systems = PartSystems::default();
+    assert_eq!(remove(&mut w.clone()).unwrap().produced.len(), 1);
+
+    let machine = |on| {
+        Some(Drill {
+            on,
+            ..Drill::default()
+        })
+    };
+    w.vehicle_mut(1).systems.drill = machine(true);
+    let error = w.fold_vehicle(1).unwrap_err();
+    assert!(error.to_string().starts_with("switch off"), "{error}");
+    w.vehicle_mut(1).systems.drill = machine(false);
+    assert_eq!(w.fold_vehicle(1).unwrap().produced.len(), 1);
 }
 
 /// The rules of a game cover the BN fields that its systems read. An older
@@ -534,4 +711,42 @@ fn parts_struck_during_an_action_wait_for_its_end() {
     assert_eq!(broken.len(), 1);
     assert_eq!(drill(&w).broken, broken);
     assert!(w.settle_broken_parts().is_empty());
+}
+
+/// Something in the world, such as a monster that explodes under the wheels,
+/// can hit any vehicle by the public function while one is driving. The drive
+/// works on a copy, so the blows land at its end. Each part stays broken, is
+/// told to the systems once and is in the report of the action.
+#[test]
+fn a_blow_from_outside_during_a_drive_is_neither_lost_nor_doubled() {
+    let (motor, pack) = (3, 4);
+    let mut w = parked("cart");
+    w.spawn_vehicle("cart", p(12, 9), East, 100).unwrap();
+    w.vehicle_mut(2).systems.drill = Some(Drill::default());
+    for action in [Board, Start] {
+        w.vehicle_action(1, action).unwrap();
+    }
+    let aims = vec![(1, motor), (2, pack), (1, motor)];
+    w.vehicle_mut(1).systems.drill.as_mut().unwrap().aims = aims;
+    let report = go(&mut w, 0);
+    assert_eq!((report.moved, report.collision), (1, false));
+    let named: Vec<_> = report.broken.iter().map(|b| (b.vehicle, b.part)).collect();
+    assert_eq!(named, [(1, motor), (2, pack)]);
+    for (id, part) in named {
+        let v = w.vehicle(id).unwrap();
+        assert_eq!(v.parts[part].hp, 0);
+        let told = &v.systems.drill.as_ref().unwrap().broken;
+        assert_eq!(told, &report.broken[id as usize - 1..id as usize]);
+    }
+    let v = w.vehicle(1).unwrap();
+    assert_eq!((v.speed, v.engine_on), (0, false));
+    assert_eq!(w.vehicle(2).unwrap().battery_j, 0);
+    assert!(w
+        .damage_vehicle_part(1, motor, DamageType::True, 500)
+        .unwrap()
+        .is_empty());
+    // Between two actions a blow lands at once again.
+    let later = w.damage_vehicle_part(1, pack, DamageType::True, 500);
+    assert_eq!(later.unwrap().len(), 1);
+    load(shore(Some(Wave::CURRENT), 1), &save(&w)).unwrap();
 }

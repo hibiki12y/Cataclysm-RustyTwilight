@@ -393,8 +393,15 @@ impl World<'_> {
                 .any(|p| p.x.abs_diff(self.player.x) <= 1 && p.y.abs_diff(self.player.y) <= 1)
     }
     fn vacant(&self, at: Point) -> bool {
+        road(&self.map, at) && self.unoccupied(at)
+    }
+    /// Whether a mount of `v` can be set down on a square: on dry ground, also
+    /// a boat, and elsewhere only what can drive there.
+    fn has_room(&self, v: &Vehicle, at: Point) -> bool {
+        self.vacant(at) || self.unoccupied(at) && self.rolling_cost(v, &self.map, at).is_some()
+    }
+    fn unoccupied(&self, at: Point) -> bool {
         self.player != at
-            && road(&self.map, at)
             && self.npc_at(at).is_none()
             && !self.zombies.iter().any(|z| z.position == at)
             && self.vehicle_at(at).is_none()
@@ -425,10 +432,6 @@ impl World<'_> {
         let mut vehicle = Vehicle::new(id, prototype, self.active_zone(), origin, facing);
         for mount in &template.parts {
             let def = &fleet.data.parts()[&mount.part];
-            let at = vehicle
-                .position(mount.offset)
-                .context("vehicle outside map")?;
-            ensure!(self.vacant(at), "blocked vehicle mount {at:?}");
             let fuel = mount
                 .fuel
                 .as_deref()
@@ -447,6 +450,13 @@ impl World<'_> {
         }
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
+        // Whether it floats depends on all of its parts.
+        for part in &vehicle.parts {
+            let at = vehicle
+                .position(part.offset)
+                .context("vehicle outside map")?;
+            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+        }
         self.fleet
             .as_mut()
             .expect("enabled")

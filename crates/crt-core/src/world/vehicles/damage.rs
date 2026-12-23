@@ -64,12 +64,24 @@ pub struct BrokenPart {
     pub liquid: Option<TankLiquid>,
 }
 
+/// A blow from outside at one chosen part.
+#[derive(Clone, Copy, Debug)]
+struct Aim {
+    vehicle: u32,
+    part: usize,
+    kind: DamageType,
+    amount: u16,
+}
+
 /// Broken parts whose consequences are still to come. It is empty between
 /// two actions and therefore not saved.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Breakage {
     waiting: VecDeque<BrokenPart>,
     settling: bool,
+    /// Blows from outside while an action works on its own copy of a vehicle,
+    /// which would overwrite them. `None` when no action is under way.
+    held: Option<Vec<Aim>>,
 }
 
 impl Vehicle {
@@ -144,14 +156,15 @@ impl World<'_> {
 
     /// Let the systems answer for each broken part, in the order in which
     /// they broke. What breaks meanwhile joins the same queue, so a chain
-    /// ends after each part of each vehicle at the latest.
+    /// ends after each part of each vehicle at the latest. During an action
+    /// they wait for `release_blows`.
     pub(super) fn settle_broken_parts(&mut self) -> Vec<BrokenPart> {
         let mut settled = Vec::new();
         let systems = self.systems();
         let Some(breakage) = self.fleet.as_mut().map(|f| &mut f.breakage) else {
             return settled;
         };
-        if std::mem::replace(&mut breakage.settling, true) {
+        if breakage.held.is_some() || std::mem::replace(&mut breakage.settling, true) {
             return settled;
         }
         while let Some(broken) = self.breakage().waiting.pop_front() {
@@ -162,6 +175,20 @@ impl World<'_> {
         settled
     }
 
+    /// An action takes a copy of a vehicle and will put it back.
+    pub(super) fn hold_blows(&mut self) {
+        self.breakage().held = Some(vec![]);
+    }
+
+    /// The copy is back. Land what hit any vehicle meanwhile and return every
+    /// part that the action broke.
+    pub(super) fn release_blows(&mut self) -> Vec<BrokenPart> {
+        for aim in self.breakage().held.take().into_iter().flatten() {
+            self.land(aim);
+        }
+        self.settle_broken_parts()
+    }
+
     fn breakage(&mut self) -> &mut Breakage {
         &mut self.fleet.as_mut().expect("enabled").breakage
     }
@@ -170,10 +197,16 @@ impl World<'_> {
     /// as BN `vehicle::damage` does with an aimed blow. Working armor on the
     /// mount takes the full blow and spares the rest, but nothing on the roof.
     /// A blow aimed at the armor itself meets it twice, as in BN. Lights,
-    /// coolers, sight and the engine follow at once.
+    /// coolers, sight and the engine follow at once. Unlike in BN, a closed
+    /// door does not take a blow aimed at its `DOOR_MOTOR`, because doors have
+    /// no state here yet.
     ///
-    /// Returns what broke. Inside the answer of a system to a broken part it
-    /// returns nothing, because the outer call still settles the new ones.
+    /// Returns what broke. While a vehicle action is under way, for example
+    /// for a monster that explodes under the wheels, the blow lands at the end
+    /// of the action, also on the driven vehicle. The call then returns nothing
+    /// and the parts are in [`VehicleReport::broken`](super::VehicleReport).
+    /// Inside the answer of a system to a broken part it returns nothing
+    /// either, because the outer call still settles the new ones.
     /// A caller that uses another kind than bash and bullet binds its games to
     /// the BN field `damage_reduction`.
     pub fn damage_vehicle_part(
@@ -188,7 +221,28 @@ impl World<'_> {
             .filter(|v| v.folded_item.is_none())
             .context("unknown vehicle")?;
         ensure!(part < source.parts.len(), "unknown vehicle part");
-        let mut v = source.clone();
+        let aim = Aim {
+            vehicle,
+            part,
+            kind,
+            amount,
+        };
+        if let Some(held) = &mut self.breakage().held {
+            held.push(aim);
+            return Ok(vec![]);
+        }
+        self.land(aim);
+        Ok(self.settle_broken_parts())
+    }
+
+    fn land(&mut self, aim: Aim) {
+        let Aim {
+            vehicle,
+            part,
+            kind,
+            amount,
+        } = aim;
+        let mut v = self.vehicle(vehicle).expect("checked").clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let def = |p: &super::VehiclePart| &data.parts()[&p.part];
         let hit = def(&v.parts[part]);
@@ -218,6 +272,5 @@ impl World<'_> {
         self.reconcile_vehicle_power();
         self.refresh_vehicle_sight();
         self.refresh_senses();
-        Ok(self.settle_broken_parts())
     }
 }
