@@ -1,12 +1,18 @@
 //! Cargo lives outside carried/ground indexes. Detaching a single batch
 //! preserves nested liquid, ammunition, age, damage and the instance id.
 use super::{Outcome, World};
-use crate::ItemInstance;
+use crate::{Item, ItemInstance};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
     pub fn cargo_item(&self, id: u64) -> Option<ItemInstance> {
         Some(self.items.cargo.get(&id)?.instance(id, false))
+    }
+    /// The kind of the rounds in a magazine that lies in cargo.
+    pub(in crate::world) fn cargo_magazine_ammo(&self, id: u64) -> Option<Item> {
+        let kind = self.items.cargo.get(&id)?.kind;
+        self.map.catalog().magazine_stats(kind)?;
+        Some(self.items.ammo.loads.get(&id)?.ammo)
     }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
@@ -43,19 +49,24 @@ impl World<'_> {
             !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
             "inaccessible cargo"
         );
+        self.shelve(id);
+        Ok(())
+    }
+    /// The move of [`Self::store_cargo`] for a caller that has checked reach.
+    pub(in crate::world) fn shelve(&mut self, id: u64) {
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {
-            self.items.remove_ground(p, batch.kind, batch.count);
+            self.items
+                .remove_ground(p, batch.kind, u32::from(batch.count));
         } else {
             self.items
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("item")
-                .carried -= batch.count;
+                .carried -= u32::from(batch.count);
         }
         self.items.cargo.insert(id, batch);
-        Ok(())
     }
     /// Preflight the same constraints for the selection and its execution.
     pub(in crate::world) fn validate_cargo_split(&self, id: u64, count: u16) -> Result<u16> {
@@ -78,7 +89,7 @@ impl World<'_> {
         ensure!(self.items.last_id < u64::MAX, "item instance ids exhausted");
         ensure!(
             batch.kind == crate::Item::Bandage
-                || self.items.quantities[&batch.kind].total < u16::MAX,
+                || self.items.quantities[&batch.kind].total < self.quantity_limit(),
             "too many packs"
         );
         Ok(available)
@@ -98,7 +109,7 @@ impl World<'_> {
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("carried pack")
-                .carried -= count;
+                .carried -= u32::from(count);
             batch.count = count;
         } else {
             let q = self
@@ -134,7 +145,8 @@ impl World<'_> {
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);
-        self.items.add_ground(self.player, batch.kind, batch.count);
+        self.items
+            .add_ground(self.player, batch.kind, u32::from(batch.count));
         self.items.batches.insert(id, batch);
         ensure!(
             matches!(self.pickup(id), Outcome::PickedUp(_)),
@@ -191,6 +203,20 @@ impl World<'_> {
 impl World<'_> {
     pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::HashSet<u64>> {
         let mut ids = std::collections::HashSet::new();
+        // A package is never inside another item, and nothing is inside it:
+        // unfolding would not find the one and would consume the other. A BN
+        // save brings folded vehicles that CRT has no vehicle for. Those are
+        // ordinary items, which may be stacked or inside another one.
+        let imported = self.items.native_inventory;
+        ensure!(
+            imported
+                || !self
+                    .items
+                    .nested
+                    .batches()
+                    .any(|(_, b)| self.item_id(b.kind) == "generic_folded_vehicle"),
+            "invalid vehicle package"
+        );
         let parked = self
             .zones
             .parked
@@ -204,8 +230,11 @@ impl World<'_> {
             .chain(&self.items.cargo)
         {
             if self.item_id(batch.kind) == "generic_folded_vehicle" {
+                if imported && batch.count > 1 {
+                    continue;
+                }
                 ensure!(
-                    batch.count == 1 && batch.contents.is_none(),
+                    batch.count == 1 && batch.contents.is_none() && !self.holds_solids(id),
                     "invalid vehicle package"
                 );
                 ensure!(ids.insert(id), "duplicate vehicle package");
@@ -251,7 +280,7 @@ impl World<'_> {
             super::Items::add_to_stacks(
                 stacks.entry(position).or_default(),
                 batch.kind,
-                batch.count,
+                u32::from(batch.count),
             );
             batches.insert(id, batch);
         }

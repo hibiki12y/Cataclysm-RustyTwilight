@@ -43,6 +43,8 @@ struct Setup<'a> {
     car: bool,
     /// The survivor can feel drugs and illnesses.
     body: bool,
+    /// A paper floor at [`SUPPORT`] that brings the floors around it down.
+    support: bool,
 }
 
 impl Setup<'_> {
@@ -54,6 +56,7 @@ impl Setup<'_> {
             speech: 0,
             car: false,
             body: false,
+            support: false,
         }
     }
 
@@ -63,8 +66,13 @@ impl Setup<'_> {
         } else {
             (2, "t_floor")
         };
-        let rows = vec![".........."; rows];
-        let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":ground})).unwrap();
+        let mut rows = vec![".........."; rows];
+        if self.support {
+            rows[1] = ".P........";
+        }
+        let terrain = json!({"P":"t_floor_paper"});
+        let spec = json!({"rows":rows,"fill_ter":ground,"terrain":terrain});
+        let spec: MapSpec = serde_json::from_value(spec).unwrap();
         World::new(spec.build(data()).unwrap(), p(0)).unwrap()
     }
 
@@ -83,6 +91,9 @@ impl Setup<'_> {
         w.enable_martial_arts(0, &[]).unwrap();
         let noon = Calendar::new(0, 12, 30).unwrap();
         w.enable_senses(noon).unwrap();
+        if self.support {
+            w.enable_settlement(noon).unwrap();
+        }
         if self.body {
             w.enable_needs().unwrap();
             w.enable_disease_progression().unwrap();
@@ -1458,5 +1469,326 @@ fn an_attacker_has_the_last_word() {
         assert_eq!(step.parting.as_deref(), words);
         assert!(step.ended && w.conversation(ID).is_none());
         assert!(setup.resume(&w).npc(ID).unwrap().hostile);
+    }
+}
+
+/// The same setup for a campaign of the release before the list of talks.
+fn earlier(setup: Setup<'_>) -> Setup<'_> {
+    Setup {
+        wave: Wave::of_release("0.209.0"),
+        ..setup
+    }
+}
+
+/// BN lists the items of `for_item` in the declared order and one reply for
+/// each carried item of a category, every one at the front. After offers it
+/// adds no "Bye.". A campaign of 0.209.0 keeps its merged, sorted list.
+#[test]
+fn replies_stand_in_the_order_of_bn() {
+    let rules = camp(json!([
+        topic(json!([
+            {"text":"Never mind.","topic":"TALK_DONE"},
+            {"text":"jobs","topic":"TALK_MISSION_LIST"}
+        ])),
+        {"type":"talk_topic","id":"TALK_MISSION_LIST","dynamic_line":"Work?",
+         "responses":[{"text":"Oh, okay.","topic":"TALK_NONE"}]},
+        {"type":"npc","id":"jars","name_suffix":"Jars","class":"helper","faction":"camp",
+         "chat":"TALK_JARS"},
+        {"type":"talk_topic","id":"TALK_JARS","dynamic_line":"Well?",
+         "repeat_responses":[
+             {"for_item":["jar_glass","jar_3l_glass"],
+              "response":{"text":"Jar: <topic_item>","topic":"TALK_DONE"}},
+             {"for_category":["food"],
+              "response":{"text":"Food: <topic_item>","topic":"TALK_DONE"}}],
+         "responses":[{"text":"Bye.","topic":"TALK_DONE"}]}
+    ]));
+    let name = |id: &str| data().item_definition(id).unwrap().name.clone();
+    let jar = |id| format!("Jar: {}", name(id));
+    let food = |id| format!("Food: {}", name(id));
+    let new = Setup::new(&rules, "jars");
+    for (setup, expected) in [
+        (
+            new,
+            vec![
+                food("meat_smoked"),
+                food("jerky"),
+                food("jerky"),
+                jar("jar_3l_glass"),
+                jar("jar_glass"),
+                "Bye.".to_owned(),
+            ],
+        ),
+        (
+            earlier(new),
+            vec![
+                food("meat_smoked"),
+                food("jerky"),
+                jar("jar_glass"),
+                jar("jar_3l_glass"),
+                "Bye.".to_owned(),
+            ],
+        ),
+    ] {
+        let mut w = setup.start();
+        for item in ["jar_glass", "jar_3l_glass", "jerky", "jerky", "meat_smoked"] {
+            give(&mut w, item);
+        }
+        open(&mut w);
+        assert_eq!(texts(&w), expected);
+        setup.resume(&w);
+    }
+    let new = Setup::new(&rules, "guide");
+    for (setup, bye) in [(new, false), (earlier(new), true)] {
+        let mut w = setup.start();
+        open(&mut w);
+        say(&mut w, "jobs");
+        let mut expected = vec!["Tell me about it.", "Oh, okay."];
+        expected.extend(bye.then_some("Bye."));
+        assert_eq!(texts(&w), expected);
+        setup.resume(&w);
+    }
+}
+
+/// BN finds a listed item as a vessel as well as its contents, and keeps the
+/// declared order for the goods of the resident too. The resident gets goods
+/// by buying them. A campaign of 0.209.0 does neither.
+#[test]
+fn filled_vessels_and_goods_of_the_resident_are_listed() {
+    let sell = |item: &str| {
+        json!({"text":format!("sell {item}"),"topic":"TALK_GUIDE",
+               "effect":{"u_sell_item":item,"count":1,"cost":0}})
+    };
+    let rules = camp(json!([
+        topic(json!([sell("knife_combat"), sell("jerky"), {"text":"show","topic":"TALK_SHOW"}])),
+        {"type":"talk_topic","id":"TALK_SHOW","dynamic_line":"Well?",
+         "repeat_responses":[
+             {"is_npc":true,"for_item":["knife_combat","jerky"],
+              "response":{"text":"Theirs: <topic_item>","topic":"TALK_DONE"}},
+             {"for_item":["jar_glass"],
+              "response":{"text":"Jar: <topic_item>","topic":"TALK_DONE"}}],
+         "responses":[{"text":"Bye.","topic":"TALK_DONE"}]}
+    ]));
+    let name = |id: &str| data().item_definition(id).unwrap().name.clone();
+    let theirs = |id| format!("Theirs: {}", name(id));
+    let new = Setup::new(&rules, "guide");
+    for (setup, is_new) in [(new, true), (earlier(new), false)] {
+        let mut w = setup.start();
+        give(&mut w, "knife_combat");
+        give(&mut w, "jerky");
+        assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+        let jar = w.place_single_by_id(p(0), "jar_glass").unwrap();
+        let water = data().item_kind("water_clean").unwrap();
+        w.place_liquid(jar, water, 1).unwrap();
+        w.apply(Action::Step(Direction::North));
+        assert_eq!(w.instance(jar).unwrap().position, None);
+        open(&mut w);
+        say(&mut w, "sell knife_combat");
+        say(&mut w, "sell jerky");
+        say(&mut w, "show");
+        let mut expected = if is_new {
+            vec![format!("Jar: {}", name("jar_glass")), theirs("jerky")]
+        } else {
+            vec![theirs("knife_combat")]
+        };
+        expected.push(if is_new {
+            theirs("knife_combat")
+        } else {
+            theirs("jerky")
+        });
+        expected.push("Bye.".to_owned());
+        assert_eq!(texts(&w), expected);
+        setup.resume(&w);
+    }
+}
+
+/// The chance of a trial by the numbers of BN: difficulty 30, plus 16 of the
+/// player (intelligence and perception 8, no speech), less half of the 18 or
+/// 19 that this resident rolled, is 37. Trust 3 counts twice and value 2 once
+/// (45), a `mod` of TRUST times 2 adds 6 (51), and names in the wrong case add
+/// nothing.
+#[test]
+fn chances_follow_the_formula_of_bn() {
+    let persuade = |text: &str, mods: Value| {
+        json!({"text":text,"trial":{"type":"PERSUADE","difficulty":30,"mod":mods},
+               "success":{"topic":"TALK_GUIDE"},"failure":{"topic":"TALK_GUIDE"}})
+    };
+    let rules = camp(json!([topic(json!([
+        persuade("plain", json!([])),
+        persuade("trusting", json!([["TRUST", 2]])),
+        persuade("wrong names", json!([["trust", 2], ["OWED", 5]])),
+        {"text":"nice","topic":"TALK_GUIDE","opinion":{"trust":3,"value":2}}
+    ]))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let chance = |w: &World<'_>, text: &str| talk(w).replies[find(w, text)].trial.unwrap().1;
+    assert_eq!(chance(&w, "plain"), 37);
+    say(&mut w, "nice");
+    assert_eq!(chance(&w, "plain"), 45);
+    assert_eq!(chance(&w, "trusting"), 51);
+    assert_eq!(chance(&w, "wrong names"), 45);
+}
+
+/// BN warns before a reply whose outcomes can turn the resident hostile, by
+/// the anger or the effect. The flags are set on the replies that can be
+/// chosen, never on a locked one and never in a campaign of 0.209.0.
+#[test]
+fn replies_that_can_start_a_fight_are_marked() {
+    let rules = camp(json!([topic(json!([
+        {"text":"calm","topic":"TALK_GUIDE","opinion":{"anger":19}},
+        {"text":"insult","topic":"TALK_GUIDE","opinion":{"anger":20}},
+        {"text":"attack","topic":"TALK_DONE","effect":"hostile"},
+        {"text":"fight","topic":"TALK_DONE","effect":"insult_combat"},
+        {"text":"sure","trial":{"type":"PERSUADE","difficulty":200},
+         "success":{"topic":"TALK_GUIDE"},"failure":{"topic":"TALK_DONE","effect":"hostile"}},
+        {"text":"risky","trial":{"type":"PERSUADE","difficulty":30},
+         "success":{"topic":"TALK_GUIDE"},"failure":{"topic":"TALK_DONE","effect":"hostile"}},
+        {"text":"mug","topic":"TALK_DONE","effect":["start_mugging","hostile"]}
+    ]))]));
+    let new = Setup::new(&rules, "guide");
+    for (setup, marked) in [(new, true), (earlier(new), false)] {
+        let mut w = setup.start();
+        open(&mut w);
+        let view = talk(&w);
+        for reply in &view.replies {
+            let dangerous = matches!(reply.text.as_str(), "insult" | "attack" | "risky");
+            assert_eq!(reply.hostile, marked && dangerous, "{}", reply.text);
+            assert!(!reply.helpless, "{}", reply.text);
+        }
+        assert!(lock(&w, "mug").is_some());
+    }
+}
+
+/// An ally who is asked for a lesson in conversation rolls the trial of the
+/// lessons: the account keeps the attempt, so the lesson screen does not ask
+/// again. A campaign of 0.209.0 leaves the account alone.
+#[test]
+fn a_talk_about_lessons_uses_the_account_of_the_teacher() {
+    let rules = camp(json!([
+        topic(json!([{"text":"Bye.","topic":"TALK_DONE"}])),
+        {"type":"npc_class","id":"teacher","name":"teacher","job_description":"I teach.",
+         "skills":[{"skill":"speech","level":{"constant":5}}]},
+        {"type":"npc","id":"tutor","name_suffix":"Tutor","class":"teacher","faction":"camp",
+         "gender":"female","chat":"TALK_GUIDE"},
+        {"type":"talk_topic","id":"TALK_FRIEND","dynamic_line":"Yes?","responses":[
+            {"text":"Teach me.","condition":{"not":"is_by_radio"},
+             "trial":{"type":"CONDITION","condition":{"not":{"or":[
+                 {"npc_need":"thirst","amount":80},{"npc_need":"hunger","amount":160},
+                 {"npc_need":"fatigue","level":"TIRED"},{"npc_has_effect":"asked_to_train"},
+                 "u_driving","npc_driving"]}}},
+             "success":{"topic":"TALK_TRAIN_PERSUADE"},
+             "failure":{"topic":"TALK_DENY_TRAIN"}}]},
+        {"type":"talk_topic","id":"TALK_DENY_TRAIN","dynamic_line":"No.",
+         "responses":[{"text":"Oh.","topic":"TALK_DONE"}]},
+        {"type":"talk_topic","id":"TALK_TRAIN_PERSUADE","dynamic_line":"Why?","responses":[
+            {"text":"Come on, we're friends.",
+             "trial":{"type":"PERSUADE","difficulty":0,
+                      "mod":[["TRUST",6],["VALUE",2],["ANGER",-6]]},
+             "success":{"topic":"TALK_TRAIN"},
+             "failure":{"topic":"TALK_GUIDE",
+                        "effect":{"npc_add_effect":"asked_to_train","duration":3600}}}]}
+    ]));
+    let new = Setup::new(&rules, "tutor");
+    for (setup, account) in [(new, true), (earlier(new), false)] {
+        let mut w = setup.start();
+        w.interact_npc(ID, NpcAction::Follow).unwrap();
+        open(&mut w);
+        say(&mut w, "Teach me.");
+        let offered = w.private_training(ID).unwrap().chance.unwrap();
+        let chance = talk(&w).replies[find(&w, "Come on, we're friends.")]
+            .trial
+            .unwrap()
+            .1;
+        if account {
+            assert_eq!(chance, offered);
+        }
+        let mut other = setup.resume(&w);
+        let report = say(&mut w, "Come on, we're friends.");
+        say(&mut other, "Come on, we're friends.");
+        assert_eq!(state(&w), state(&other));
+        let success = report.talk.unwrap().success.unwrap();
+        let kept = w.training_accounts().and_then(|all| all.get(&ID));
+        assert_eq!(kept.map(|a| a.attempts), account.then_some(1));
+        if account && success {
+            assert_eq!(w.private_training(ID).unwrap().chance, None);
+        }
+        setup.resume(&w);
+    }
+}
+
+const SUPPORT: Point = Point { x: 1, y: 1 };
+
+/// One collapse can kill the survivor and the resident at once. The clock does
+/// not run then, but the finished game must still hold no open conversation
+/// and no running job of a dead resident, or its save is refused. How: a talk
+/// with an accepted job, both left at one point of health, and the floor
+/// broken with many dice until both die, beside a case where only the
+/// resident dies. Each game is saved and loaded.
+#[test]
+fn a_collapse_that_kills_both_ends_the_talk_and_the_job() {
+    let rules = camp(json!([topic(json!([{"text":"Bye.","topic":"TALK_DONE"}]))]));
+    let mut setup = Setup::new(&rules, "guide");
+    setup.support = true;
+    let mut w = setup.start();
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut w);
+    let mut hurt = state(&w);
+    hurt["community"]["npcs"][0]["hp"] = json!(1);
+    let mut both = hurt.clone();
+    // The one health value is the head or the torso on a scale of 100.
+    let max = |part| both["injuries"]["parts"][part]["max_hp"].as_u64().unwrap();
+    both["hp"] = json!(100_u64.div_ceil(max(0).max(max(1))));
+    // The head and the torso, the two parts that the survivor dies of.
+    for part in [0, 1] {
+        both["injuries"]["parts"][part]["hp"] = json!(1);
+    }
+    for (start, dies) in [(both, true), (hurt, false)] {
+        let mut seen = false;
+        for seed in 1..=400_u64 {
+            let mut start = start.clone();
+            start["settlement"]["rolls"] = json!(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut w = setup.load(&start).unwrap();
+            assert!(w.bash_at(SUPPORT).unwrap());
+            let npc = w.npc(ID).unwrap();
+            if npc.alive() || (w.hp() == 0) != dies {
+                continue;
+            }
+            seen = true;
+            assert!(w.conversation(ID).is_none());
+            assert_eq!(npc.quest.as_ref().unwrap().status, QuestStatus::Failed);
+            setup.resume(&w);
+            break;
+        }
+        assert!(seen, "no dice kill the resident, survivor dies: {dies}");
+    }
+}
+
+/// A reply can kill the resident or make an enemy of them. Either ends the talk,
+/// and death fails the accepted job, or the save is refused. Such a reply is a
+/// deed, so it takes a turn and the clock settles it. How: each reply leads
+/// back to the same topic, so only the death or the anger can end the
+/// conversation. Then the game is saved and loaded.
+#[test]
+fn a_reply_that_kills_or_angers_ends_the_talk() {
+    // With an accepted job the talk opens on the question about it.
+    let asked = json!({"type":"talk_topic","id":"TALK_MISSION_INQUIRE","responses":[
+        {"text":"die","topic":"TALK_MISSION_INQUIRE","effect":"npc_die"},
+        {"text":"attack","topic":"TALK_MISSION_INQUIRE","effect":"hostile"}
+    ]});
+    let rules = camp(json!([topic(json!([])), asked]));
+    let setup = Setup::new(&rules, "guide");
+    let mut start = setup.start();
+    start.interact_npc(ID, NpcAction::Accept).unwrap();
+    open(&mut start);
+    for (text, dies) in [("die", true), ("attack", false)] {
+        let mut w = start.clone();
+        assert_eq!(say(&mut w, text).elapsed, 100, "{text}");
+        for w in [&setup.resume(&w), &w] {
+            let npc = w.npc(ID).unwrap();
+            assert_eq!((!npc.alive(), npc.hostile), (dies, !dies), "{text}");
+            assert!(w.conversation(ID).is_none(), "{text}");
+            let status = npc.quest.as_ref().unwrap().status;
+            assert_eq!(status == QuestStatus::Failed, dies, "{text}");
+        }
     }
 }

@@ -2,12 +2,14 @@
 //! the plot. BN divides growth into three epochs scaled to season length.
 
 use super::{index, point, Site, World, SECOND};
+use crate::catalog::{Definition, Seed};
+use crate::world::gates;
 use crate::Point;
-use crate::{Calendar, Map, MOVES_PER_TURN};
+use crate::{Calendar, Catalog, Map, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CropStage {
     Seed,
@@ -25,6 +27,139 @@ impl CropStage {
             Self::Harvest => "f_plant_harvest",
         }
     }
+
+    /// The stage that BN's GROWTH_ flag gives to plant furniture. None
+    /// without exactly one of these flags.
+    pub(in crate::world) fn of(furniture: &Definition) -> Option<Self> {
+        let mut stages = [
+            (Self::Seed, "GROWTH_SEED"),
+            (Self::Seedling, "GROWTH_SEEDLING"),
+            (Self::Mature, "GROWTH_MATURE"),
+            (Self::Harvest, "GROWTH_HARVEST"),
+        ]
+        .into_iter()
+        .filter(|(_, flag)| furniture.flags.contains(*flag));
+        let (stage, _) = stages.next()?;
+        stages.next().is_none().then_some(stage)
+    }
+
+    fn after(self) -> Option<Self> {
+        match self {
+            Self::Seed => Some(Self::Seedling),
+            Self::Seedling => Some(Self::Mature),
+            Self::Mature => Some(Self::Harvest),
+            Self::Harvest => None,
+        }
+    }
+
+    fn of_epochs(epochs: u8) -> Self {
+        match epochs {
+            0 => Self::Seed,
+            1 => Self::Seedling,
+            2 => Self::Mature,
+            _ => Self::Harvest,
+        }
+    }
+
+    /// Where BN's growth steps end at an age of `epochs`. A plant never goes
+    /// back, and a mature one between one and two epochs still takes a step.
+    pub(in crate::world) fn settled(self, epochs: u8) -> Self {
+        if self == Self::Mature && epochs == 1 {
+            Self::Harvest
+        } else {
+            self.max(Self::of_epochs(epochs))
+        }
+    }
+}
+
+/// Seconds of one growth step.
+pub(in crate::world) fn epoch(seed: &Seed, calendar: Calendar) -> u64 {
+    (seed
+        .grow_seconds
+        .saturating_mul(u64::from(calendar.season_days()))
+        / 14
+        / 3)
+    .max(1)
+}
+
+/// Whole epochs of an age, from 0 to 3. 0 for a negative age.
+pub(in crate::world) fn epochs(epoch: u64, age: i64) -> u8 {
+    (u64::try_from(age).unwrap_or(0) / epoch).min(3) as u8
+}
+
+/// The stage of a plant that stood at `start` with a seed of `age` seconds
+/// and has grown for `grown` seconds since. None if the clock overflows.
+fn stage_at(start: CropStage, age: i64, grown: u64, epoch: u64) -> Option<CropStage> {
+    let first = epochs(epoch, age);
+    let now = epochs(epoch, age.checked_add_unsigned(grown)?);
+    Some(if start == CropStage::Mature && first == 0 && now >= 1 {
+        CropStage::Harvest
+    } else {
+        start.max(CropStage::of_epochs(now))
+    })
+}
+
+/// Whether CRT can take every growth step that this plant still has to take.
+pub(in crate::world) fn growable(data: &Catalog, furniture: &Definition) -> bool {
+    let mut here = furniture;
+    let Some(mut stage) = CropStage::of(here) else {
+        return false;
+    };
+    loop {
+        let plant = here.site.plant.as_ref().filter(|p| !p.scaled);
+        let (true, Some(plant)) = (here.flags.contains("PLANT"), plant) else {
+            return false;
+        };
+        let next = plant.next.as_deref().map(|id| data.furniture(id));
+        let Some(following) = stage.after() else {
+            // The harvest must not leave a plant that has no seed.
+            return match next {
+                Some(next) => next.is_some_and(|f| !f.flags.contains("PLANT")),
+                None => true,
+            };
+        };
+        match next.flatten() {
+            Some(next) if CropStage::of(next) == Some(following) => {
+                here = next;
+                stage = following;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// What a harvest inherits from its seed. No item of CRT can carry it yet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Taint {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub poison: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_poison: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_hallu: bool,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
+impl Taint {
+    pub(in crate::world) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What the seed had behind it when BN saved it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Before {
+    /// In seconds. Negative for a birthday that is still to come.
+    pub age: i64,
+    /// The plant can be ahead of its seed, and it never goes back.
+    pub stage: CropStage,
+    #[serde(default, skip_serializing_if = "Taint::is_none")]
+    pub taint: Taint,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -33,6 +168,13 @@ pub struct Crop {
     pub seed: String,
     pub planted_at: u64,
     pub stage: CropStage,
+    /// Only a crop of a BN import has this.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub before: Option<Before>,
 }
 
 impl Crop {
@@ -42,19 +184,39 @@ impl Crop {
         calendar: Calendar,
         now: u64,
     ) -> Option<CropStage> {
-        let seed = map.catalog().item_definition(&self.seed)?.seed.as_ref()?;
-        let epoch = (seed
-            .grow_seconds
-            .saturating_mul(u64::from(calendar.season_days()))
-            / 14
-            / 3)
-        .max(1);
-        Some(match now.checked_sub(self.planted_at)? / SECOND / epoch {
-            0 => CropStage::Seed,
-            1 => CropStage::Seedling,
-            2 => CropStage::Mature,
-            _ => CropStage::Harvest,
-        })
+        let data = map.catalog();
+        // Only an imported crop can have a seed that is not food.
+        let seed = match self.before {
+            Some(_) => data.planted_seed(&self.seed)?.1,
+            None => data.item_definition(&self.seed)?.seed.as_ref()?,
+        };
+        let grown = now.checked_sub(self.planted_at)? / SECOND;
+        let (start, age) = self
+            .before
+            .map_or((CropStage::Seed, 0), |b| (b.stage, b.age));
+        stage_at(start, age, grown, epoch(seed, calendar))
+    }
+
+    /// The furniture of `stage` for a plant that stands as `now`: BN's own
+    /// chain for an imported plant, or `f_plant_*`.
+    pub(super) fn furniture<'a>(
+        &self,
+        data: &'a Catalog,
+        now: &'a Definition,
+        stage: CropStage,
+    ) -> Option<&'a Definition> {
+        if self.before.is_none() {
+            return data.furniture(stage.furniture());
+        }
+        let mut here = now;
+        // A growable chain has at most three steps.
+        for _ in 0..3 {
+            if CropStage::of(here)? >= stage {
+                break;
+            }
+            here = data.furniture(here.site.plant.as_ref()?.next.as_deref()?)?;
+        }
+        (CropStage::of(here) == Some(stage)).then_some(here)
     }
 }
 
@@ -74,11 +236,24 @@ impl Site {
         for &(i, stage) in &changes {
             let p = point(map, i);
             let mut cell = map.at(p).expect("crop tile");
-            cell.furniture = map.catalog().furniture(stage.furniture());
-            self.crops.get_mut(&i).expect("crop").stage = stage;
+            let data = map.catalog();
+            let crop = self.crops.get_mut(&i).expect("crop");
+            cell.furniture = cell.furniture.and_then(|f| crop.furniture(data, f, stage));
+            crop.stage = stage;
             self.set_tile(map, p, cell);
         }
         !changes.is_empty()
+    }
+}
+
+impl Site {
+    /// Drop the crop of a square that breaks. BN keeps the seed under a plant
+    /// that is left standing, as on a floor that falls. A sown crop goes as
+    /// it always did.
+    pub(super) fn break_crop(&mut self, i: u32, stands: bool) {
+        if !(stands && self.crops.get(&i).is_some_and(|c| c.before.is_some())) {
+            self.crops.remove(&i);
+        }
     }
 }
 
@@ -152,6 +327,7 @@ impl World<'_> {
                 seed: def.id.clone(),
                 planted_at: self.elapsed_moves,
                 stage: CropStage::Seed,
+                before: None,
             };
             self.site_mut().crops.insert(i, crop);
             self.edit_site(p, cell);
@@ -168,10 +344,27 @@ impl World<'_> {
             .filter(|c| c.stage == CropStage::Harvest)
             .context("crop not ready")?;
         let data = self.map.catalog();
-        let seed = data
-            .item_definition(&crop.seed)
-            .and_then(|d| d.seed.as_ref())
-            .context("unknown seed")?;
+        let seed = match crop.before {
+            Some(_) => data.planted_seed(&crop.seed).map(|(_, seed)| seed),
+            None => data
+                .item_definition(&crop.seed)
+                .and_then(|d| d.seed.as_ref()),
+        }
+        .context("unknown seed")?;
+        // Released campaigns harvest such a plant like any other.
+        ensure!(
+            seed.fruit != "null" || !self.in_wave(gates::B_PLANTED_CROPS),
+            "this plant has no ordinary harvest"
+        );
+        // An imported planter or rack stays behind after the harvest.
+        let left = match crop.before {
+            Some(_) => cell
+                .furniture
+                .and_then(|f| f.site.plant.as_ref()?.next.as_deref())
+                .map(|id| data.furniture(id).context("missing harvested furniture"))
+                .transpose()?,
+            None => None,
+        };
         let mut next = self.clone();
         let rolls = &mut next.settlement.as_mut().expect("settlement").rolls;
         let mut pick = |n: u8| (n / 2 + rolls.below(u64::from(n - n / 2) + 1) as u8).max(1);
@@ -199,10 +392,189 @@ impl World<'_> {
         }
         let i = index(&self.map, p);
         next.site_mut().crops.remove(&i);
-        cell.furniture = None;
+        cell.furniture = left;
         next.edit_site(p, cell);
         next.work(10 * MOVES_PER_TURN)?;
         *self = next;
         Ok(out)
+    }
+
+    /// Give a square of an imported floor the record of its BN plant. The
+    /// map already has the furniture of that moment.
+    pub(in crate::world) fn plant_bn_crop(&mut self, plant: BnPlant<'_>) -> Result<()> {
+        let BnPlant {
+            zone,
+            at,
+            seed,
+            age,
+            taint,
+        } = plant;
+        let (map, site) = self.floor_parts(zone)?;
+        let stage = map
+            .at(at)
+            .and_then(|c| c.furniture)
+            .and_then(CropStage::of)
+            .context("missing BN plant")?;
+        let crop = Crop {
+            seed: seed.to_owned(),
+            planted_at: 0,
+            stage,
+            before: Some(Before { age, stage, taint }),
+        };
+        site.crops.insert(index(map, at), crop);
+        Ok(())
+    }
+}
+
+/// A plant of a BN import, ready for its floor.
+pub(in crate::world) struct BnPlant<'s> {
+    pub zone: &'s str,
+    pub at: Point,
+    pub seed: &'s str,
+    /// In seconds at the moment of the import.
+    pub age: i64,
+    pub taint: Taint,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: the closed formula for imported plants equals BN's growth steps.
+    /// Why: import and growth use the formula instead of single steps.
+    /// How: run BN's table of grow_plant until nothing changes for each stage
+    /// and age, then compare.
+    #[test]
+    fn settled_equals_repeated_bn_steps() {
+        use CropStage::*;
+        const E: i64 = 100;
+        let step = |stage: CropStage, age: i64| -> CropStage {
+            let waits = age < E
+                || stage == Harvest
+                || (age < 2 * E && stage == Seedling)
+                || ((2 * E..3 * E).contains(&age) && stage == Mature);
+            if waits {
+                stage
+            } else {
+                stage.after().unwrap()
+            }
+        };
+        let repeat = |mut stage: CropStage, age: i64| {
+            for _ in 0..4 {
+                stage = step(stage, age);
+            }
+            stage
+        };
+        for stage in [Seed, Seedling, Mature, Harvest] {
+            for age in [-E, 0, E - 1, E, 2 * E - 1, 2 * E, 3 * E - 1, 3 * E, 9 * E] {
+                assert_eq!(
+                    stage.settled(epochs(E as u64, age)),
+                    repeat(stage, age),
+                    "{stage:?} at {age}"
+                );
+            }
+            // Growth after the import is the same as a BN square that is
+            // visited every turn.
+            for age in (-E..4 * E).step_by(10) {
+                let mut here = repeat(stage, age);
+                let start = here;
+                for grown in 0..=5 * E {
+                    here = repeat(here, age + grown);
+                    assert_eq!(
+                        stage_at(start, age, grown as u64, E as u64),
+                        Some(here),
+                        "{stage:?} from {age} after {grown}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// What: only a chain with every remaining stage in order can grow.
+    /// Why: a mod can skip a stage, loop, leave the chain or set a multiplier,
+    /// and growth would then have no furniture to use.
+    /// How: load such furniture from a small catalog and ask for each. The
+    /// catalog also has a mod's seed that only changes a part of its parent's
+    /// slot, which must load.
+    #[test]
+    fn growable_needs_every_following_stage() {
+        let row = |id: &str, flag: &str, plant: serde_json::Value| {
+            serde_json::json!({"type":"furniture","id":id,"name":id,"symbol":"#",
+                "move_cost_mod":0,"flags":["PLANT", flag],"plant_data":plant})
+        };
+        let to = |id: &str| serde_json::json!({ "transform": id });
+        let rows = serde_json::json!([
+            row("f_ripe", "GROWTH_HARVEST", to("f_null")),
+            row("f_mature", "GROWTH_MATURE", to("f_ripe")),
+            row("f_good", "GROWTH_SEEDLING", to("f_mature")),
+            row("f_skips", "GROWTH_SEED", to("f_mature")),
+            row("f_loops", "GROWTH_SEED", to("f_loops")),
+            row("f_lost", "GROWTH_MATURE", to("f_nowhere")),
+            row("f_fast", "GROWTH_MATURE",
+                serde_json::json!({"transform":"f_ripe","growth_multiplier":2.0})),
+            row("f_two", "GROWTH_SEED", to("f_good")),
+            {"type":"furniture","id":"f_both","name":"both","symbol":"#","move_cost_mod":0,
+             "flags":["PLANT","GROWTH_SEED","GROWTH_SEEDLING"],"plant_data":to("f_mature")},
+            row("f_again", "GROWTH_HARVEST", to("f_again")),
+            row("f_bush", "GROWTH_HARVEST", to("f_good")),
+            {"type":"GENERIC","id":"part_seed","name":"part seed","symbol":",",
+             "weight":"1 g","volume":"1 ml",
+             "seed_data":{"plant_name":"x","fruit":"part_seed","grow":"1 day"}},
+            {"type":"GENERIC","id":"part_child","copy-from":"part_seed","name":"child",
+             "seed_data":{"harvest_inherit_flags":["HIDDEN_ITEM"]}},
+            {"type":"GENERIC","id":"slow_child","copy-from":"part_seed","name":"slow",
+             "seed_data":{"grow":"3 days"}},
+            {"type":"GENERIC","id":"other_child","copy-from":"slow_child","name":"other",
+             "seed_data":{"fruit":"part_child","fruit_div":2}},
+        ]);
+        let folder = std::env::temp_dir().join(format!("crt-crops-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("furniture.json"), rows.to_string()).unwrap();
+        let data = Catalog::load(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        let data = data.unwrap();
+        let slot = |id| {
+            let seed = data.planted_seed(id).unwrap().1;
+            (seed.fruit.as_str(), seed.grow_seconds, seed.fruit_div)
+        };
+        // BN assigns each member of a child on the inherited slot.
+        assert_eq!(slot("part_child"), ("part_seed", 86_400, 1));
+        assert_eq!(slot("slow_child"), ("part_seed", 3 * 86_400, 1));
+        assert_eq!(slot("other_child"), ("part_child", 3 * 86_400, 2));
+        let grows = |id| growable(&data, data.furniture(id).unwrap());
+        for id in ["f_ripe", "f_mature", "f_good", "f_two"] {
+            assert!(grows(id), "{id}");
+        }
+        for id in [
+            "f_skips", "f_loops", "f_lost", "f_fast", "f_both", "f_again", "f_bush",
+        ] {
+            assert!(!grows(id), "{id}");
+        }
+    }
+
+    /// What: the rules of a campaign with planted crops bind the growth
+    /// chains and the seeds outside food.
+    /// Why: a changed chain would move saved plants to other furniture.
+    /// How: change each in a small catalog and compare the hashes.
+    #[test]
+    fn plant_rules_have_their_own_hash() {
+        let hashes = |next: &str, days: &str| {
+            let rows = serde_json::json!([
+                {"type":"furniture","id":"f_young","name":"young","symbol":"#",
+                 "move_cost_mod":0,"flags":["PLANT","GROWTH_MATURE"],
+                 "plant_data":{"transform":next}},
+                {"type":"GENERIC","id":"spore","name":"spore","symbol":",",
+                 "weight":"1 g","volume":"1 ml",
+                 "seed_data":{"plant_name":"x","fruit":"spore","grow":days}},
+            ]);
+            let data = Catalog::from_json(&rows.to_string()).unwrap();
+            let site = data.site_hash(Calendar::default()).unwrap();
+            (site, data.plant_hash(site).unwrap())
+        };
+        let base = hashes("f_null", "1 day");
+        for changed in [hashes("f_other", "1 day"), hashes("f_null", "2 days")] {
+            assert_eq!(changed.0, base.0);
+            assert_ne!(changed.1, base.1);
+        }
     }
 }

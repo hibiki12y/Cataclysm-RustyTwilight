@@ -107,7 +107,11 @@ impl<'a> World<'a> {
         if advanced {
             let level = self.weapon_condition(id).map_or(0, |w| w.level);
             if level > 0 {
-                gun.to_mut().wear_level = level;
+                gun.to_mut().wear_level = level as i8;
+            }
+            // BN damage level -1: an accurized gun.
+            if self.gun_upkeep() && self.garment_reinforced(id) {
+                gun.to_mut().wear_level = -1;
             }
             if self.weapon_instance() == Some(id) && self.gun_support_available() {
                 for part in data.integral_mods(kind).chain(parts) {
@@ -153,7 +157,7 @@ impl<'a> World<'a> {
                 .filter(|it| {
                     it.position.is_none()
                         && !it.equipped
-                        && self.contents(id).is_none()
+                        && !self.holds_items(id)
                         && !self.items.portions.contains_key(&id)
                 })
                 .map(|it| it.kind)

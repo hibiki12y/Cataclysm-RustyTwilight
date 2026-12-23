@@ -2,6 +2,7 @@
 //! keep their spawn slot and original equipment through conversion. The
 //! checkpoint records when to apply the catalog's rule, never a target id.
 use super::{Lifecycle, Monster, World, MOVES_PER_TURN};
+use crate::Wave;
 use crate::{
     fingerprint::Fingerprint, random::Random, Catalog, Direction, FieldKind, MonsterDefinition,
     Point, SpawnKind,
@@ -70,6 +71,8 @@ impl<'a> Monster<'a> {
         turn: Conversion,
         effects: bool,
         projectiles: bool,
+        // None for a replay, where the saved clocks replace these.
+        named: Option<(&Catalog, Wave)>,
     ) {
         // monster::poly truncates the ratio after multiplying by the new
         // maximum. An injured creature can die when the result is zero.
@@ -86,12 +89,19 @@ impl<'a> Monster<'a> {
         self.timers.sap_until = sap;
         self.timers
             .reset_attacks(def, turn.at, effects, projectiles);
+        if let Some((data, wave)) = named {
+            self.restart_named_attacks(data, turn.at, Some(wave));
+        }
         if !turn.loyal {
             self.mission_pet = None;
             self.timers.nickname = None;
             self.forget_feeding();
             self.timers.pet_play = None;
             self.timers.allegiance = None;
+            if let Some(origin) = self.offspring.as_mut().filter(|o| o.pet) {
+                origin.pet = false;
+                origin.side = super::Side::Wild;
+            }
             if let Some(native) = &mut self.native {
                 let n = std::sync::Arc::make_mut(native);
                 n.mood.friendly = false;
@@ -113,7 +123,7 @@ impl<'a> Monster<'a> {
         let revives = data
             .monster_definition(self.kind.id())
             .is_some_and(|m| m.flags.contains("REVIVES"));
-        self.fungal_form(def, turn, false, false);
+        self.fungal_form(def, turn, false, false, None);
         Ok(revives)
     }
 }
@@ -237,6 +247,7 @@ impl World<'_> {
         }
         let effects = self.combat_effects_enabled();
         let projectiles = self.native_companion_actions_enabled();
+        let named = self.wave.map(|wave| (self.map.catalog(), wave));
         let actor = &mut self.zombies[index];
         let mut turn = Conversion {
             at,
@@ -259,7 +270,7 @@ impl World<'_> {
             history.fungus = Some(turn);
         }
         actor.position = position;
-        actor.fungal_form(def, turn, effects, projectiles);
+        actor.fungal_form(def, turn, effects, projectiles, named);
         if actor.hp == 0 && !self.kill_monster(index) {
             self.zombies[index].hp = 1;
         }

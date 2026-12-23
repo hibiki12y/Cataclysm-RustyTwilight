@@ -1,1 +1,327 @@
-//! Planned for the package `ui-translation-loader`.
+//! Korean names of item types that a translation file does not give.
+
+/// The id of a type and its name.
+pub(super) const ITEMS: &[(&str, &str)] = &[
+    ("striped_shirt", "줄무늬 셔츠"),
+    ("striped_pants", "줄무늬 바지"),
+    ("halter_top", "홀터넥 상의"),
+    ("bikini_bottom", "비키니 하의"),
+    ("boots_hiking", "등산화"),
+    ("bat_metal_bolted", "볼트 방망이"),
+    ("gloves_leather", "가죽 장갑"),
+    ("gauntlet_fencing", "펜싱 장갑"),
+    ("gauntlet_fencing_l", "왼손 펜싱 장갑"),
+    ("shield_wooden", "목제 방패"),
+    ("shield_wooden_large", "대형 목제 방패"),
+    ("shield_riot", "진압 방패"),
+    ("shield_ballistic", "방탄 방패"),
+    ("shield_ballistic_large", "대형 방탄 방패"),
+    ("shield_leather", "가죽 보강 방패"),
+    ("shield_kevlar", "케블라 안감 방패"),
+    ("shield_banded", "철테 방패"),
+    ("shield_leather_large", "대형 가죽 보강 방패"),
+    ("shield_kevlar_large", "대형 케블라 안감 방패"),
+    ("shield_banded_large", "대형 철테 방패"),
+    ("shield_welded", "용접 방패"),
+    ("shield_welded_hard", "경강 용접 방패"),
+    ("shield_welded_composite", "복합재 용접 방패"),
+    ("shield_welded_superalloy", "초합금 용접 방패"),
+    ("shield_buckler", "버클러"),
+    ("shield_buckler_superalloy", "초합금 버클러"),
+    ("shield_spiked", "가시 방패"),
+    ("shield_spiked_large", "대형 가시 방패"),
+    ("shield_bronze", "청동 방패"),
+    ("shield_scute", "비늘 방패"),
+    ("carbon_buckler", "탄소 섬유 버클러"),
+    ("carbon_shield", "탄소 섬유 방탄 방패"),
+    ("2byarm_guard", "각목 팔 보호대"),
+    ("armguard_chitin", "키틴 팔 보호대"),
+    ("armguard_acidchitin", "내산 키틴 팔 보호대"),
+    ("armguard_bronze", "청동 팔 보호대"),
+    ("armguard_hard", "경질 팔 보호대"),
+    ("armguard_larmor", "가죽 팔 보호대"),
+    ("armguard_lightplate", "경판금 팔 보호대"),
+    ("armguard_lightplate_superalloy", "초합금 팔 보호대"),
+    ("armguard_metal", "금속 팔 보호대"),
+    ("armguard_paper", "종이 팔 보호대"),
+    ("armguard_scrap", "고철 팔 보호대"),
+    ("armguard_scute", "비늘 팔 보호대"),
+    ("carbon_armguard", "탄소 섬유 팔 보호대"),
+    ("shield_targe_wooden", "목제 소형 방패"),
+    ("greatclub_wood", "목제 대형 곤봉"),
+    ("steel_plate", "강철 장갑판"),
+    ("bottle_plastic", "플라스틱 병"),
+    ("bag_iv", "수액 주머니"),
+    ("canteen", "수통"),
+    ("lighter", "라이터"),
+    ("apple", "사과"),
+    ("crackers", "크래커"),
+    ("water_clean", "깨끗한 물"),
+    ("light_battery_cell", "소형 배터리"),
+    ("light_disposable_cell", "소형 일회용 배터리"),
+    ("glock_19", "글록 19"),
+    ("glockmag", "글록 탄창"),
+    ("9mm", "9mm 탄약"),
+    ("shortbow", "단궁"),
+    ("longbow", "장궁"),
+    ("arrow_wood", "나무 화살"),
+    ("grenade", "수류탄"),
+    ("broken_turret_light", "경량 터렛 잔해"),
+    ("broken_secubot", "보안 로봇 잔해"),
+    ("broken_manhack", "마나핵 잔해"),
+    ("broken_haulerbot", "운반 로봇 잔해"),
+    ("broken_science_bot", "과학 로봇 잔해"),
+    ("broken_grenade_hack", "수류탄 드론 잔해"),
+    ("grenade_emp", "EMP 수류탄"),
+    ("EMPbomb", "EMP 폭탄"),
+    ("scrambler", "스크램블러 수류탄"),
+];
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crt_core::{Catalog, Item, Point, Survivor};
+    use unicode_width::UnicodeWidthStr;
+
+    use super::ITEMS;
+    use crate::{
+        client::tests::{campaign, checkout, encode},
+        compat,
+        controls::Session,
+        mission::{CampaignRules, Mission},
+        translate::{Locale, Tongue},
+        view::{snapshot::Snapshot, Language, View},
+    };
+
+    const HEADER: &str =
+        "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\
+                          \"Content-Transfer-Encoding: 8bit\\n\"\n\
+                          \"Plural-Forms: nplurals=1; plural=0;\\n\"\n\n";
+
+    fn loaded(id: &str, entries: &str) -> Language {
+        Tongue::from_po(id, &format!("{HEADER}{entries}"))
+    }
+
+    fn bat(id: &str, translation: &str) -> Language {
+        loaded(
+            id,
+            &format!("msgid \"bolted bat\"\nmsgstr \"{translation}\"\n"),
+        )
+    }
+
+    fn survival() -> Session<'static> {
+        let data = crate::tests::catalog();
+        let survivor = Some(Survivor::new(data));
+        let mission = Mission::valley(data, 42, survivor, None, Default::default());
+        Session::new(mission.unwrap())
+    }
+
+    fn frame(game: &Session, language: Language, cols: u16, rows: u16) -> String {
+        let color = false;
+        let frame = View { language, color }.frame(game, cols, rows);
+        assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+        for line in frame.lines() {
+            assert!(line.width() <= usize::from(cols), "{line:?}");
+        }
+        frame
+    }
+
+    /// The name of one type from JSON records, as View::item asks for it.
+    fn name(language: Language, record: serde_json::Value) -> String {
+        let records = serde_json::json!([record]).to_string();
+        let data = Catalog::from_json(&records).unwrap();
+        let id = data.item_ids().next().unwrap();
+        language.item_name(data.item_definition(id).unwrap()).into()
+    }
+
+    /// The moved table has the 73 types that View::item named before, each of
+    /// which exists in the data.
+    #[test]
+    fn the_korean_table_names_73_types_of_the_data() {
+        let mut ids: Vec<_> = ITEMS.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 73);
+        for id in ids {
+            assert!(checkout().0.has_item(id), "{id}");
+        }
+    }
+
+    /// A file comes before the built-in Korean name, the table before the
+    /// English name. A translation that no row can show counts as missing.
+    #[test]
+    fn a_file_then_the_table_then_english() {
+        let record = serde_json::json!(
+            {"type":"GENERIC","id":"bat_metal_bolted","name":{"str":"bolted bat"}}
+        );
+        let named = |language| name(language, record.clone());
+        assert_eq!(named(Language::Ko), "볼트 방망이");
+        assert_eq!(named(Language::En), "bolted bat");
+        assert_eq!(named(bat("ko_KR", "볼트 배트")), "볼트 배트");
+        assert_eq!(named(bat("fr_FR", "batte boulonnée")), "batte boulonnée");
+        for bad in ["", " ", "a\\033[2Jb", "a\u{202e}b"] {
+            assert_eq!(named(bat("ko_KR", bad)), "볼트 방망이", "{bad:?}");
+            assert_eq!(named(bat("fr_FR", bad)), "bolted bat", "{bad:?}");
+        }
+        assert_eq!(named(bat("fr_FR", &"漢".repeat(200))).chars().count(), 128);
+        // BN asks the plural getter with 1, and this rule selects form 1.
+        let forms = "msgid \"bolted bat\"\nmsgid_plural \"bats\"\n\
+                     msgstr[0] \"zero\"\nmsgstr[1] \"one\"\n";
+        let rule = HEADER.replace("nplurals=1; plural=0;", "nplurals=2; plural=1;");
+        let language = Tongue::from_po("fr_FR", &format!("{rule}{forms}"));
+        assert_eq!(named(language), "one");
+        // An entry without forms has no form 1. BN then shows the English name.
+        let single = format!("{rule}msgid \"bolted bat\"\nmsgstr \"batte\"\n");
+        assert_eq!(named(Tongue::from_po("fr_FR", &single)), "bolted bat");
+    }
+
+    /// BN looks a name up with its context alone. The Arcana file has "The
+    /// Cleansing Flame" without one, which the book must not use. "pike" the
+    /// weapon must not become the fish.
+    #[test]
+    fn a_name_with_a_context_takes_no_other_translation() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods/Arcana_BN/lang");
+        let po = std::fs::read_to_string(dir.join("ko.po")).unwrap();
+        let arcana = Tongue::from_po("ko_KR", &po);
+        let book = serde_json::json!({"type":"BOOK","id":"book_hexenhammer",
+            "name":{"str":"The Cleansing Flame","ctxt":"book title"}});
+        let plain = serde_json::json!({"type":"BOOK","id":"book_hexenhammer",
+            "name":{"str":"The Cleansing Flame"}});
+        assert_eq!(name(arcana, book.clone()), "The Cleansing Flame");
+        assert_eq!(name(arcana, plain.clone()), "정화의 화염");
+        let titled = loaded(
+            "ko_KR",
+            "msgctxt \"book title\"\nmsgid \"The Cleansing Flame\"\nmsgstr \"책\"\n",
+        );
+        assert_eq!(name(titled, book), "책");
+        assert_eq!(name(titled, plain), "The Cleansing Flame");
+        let fish = loaded(
+            "fr_FR",
+            "msgctxt \"fish\"\nmsgid \"pike\"\nmsgstr \"brochet\"\n\n\
+             msgid \"pike\"\nmsgstr \"brochet\"\n",
+        );
+        let pike = serde_json::json!(
+            {"type":"GENERIC","id":"pike","name":{"str":"pike","ctxt":"weapon"}}
+        );
+        assert_eq!(name(fish, pike), "pike");
+    }
+
+    /// The inventory shows the name of the file in French beside the English
+    /// screen text, also a very long one, at both sizes.
+    #[test]
+    fn a_translated_name_shows_in_the_inventory_and_fits() {
+        let mut game = survival();
+        game.key('i').unwrap();
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let french = frame(&game, bat("fr_FR", "batte boulonnée"), cols, rows);
+            assert!(french.contains("batte boulonnée"), "{french}");
+            assert!(french.contains("Q quit"), "{french}");
+            let korean = frame(&game, bat("ko_KR", "볼트 배트"), cols, rows);
+            assert!(korean.contains("볼트 배트"), "{korean}");
+            let long = frame(&game, bat("fr_FR", &"漢".repeat(60)), cols, rows);
+            assert!(long.contains('漢'), "{long}");
+        }
+    }
+
+    /// A language without files shows the screens of English.
+    #[test]
+    fn a_language_without_files_shows_english() {
+        let mut game = survival();
+        let french = loaded("fr_FR", "");
+        for key in ['.', 'i'] {
+            game.key(key).unwrap();
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                assert_eq!(
+                    frame(&game, french, cols, rows),
+                    frame(&game, Language::En, cols, rows)
+                );
+            }
+        }
+    }
+
+    /// The texts that chose Korean with `==` give the other 11 languages
+    /// English, and a loaded Korean stays Korean.
+    #[test]
+    fn only_korean_gets_korean_screen_text() {
+        let data = &checkout().0;
+        for id in ["ko_KR", "fr_FR"] {
+            let language = loaded(id, "");
+            let korean = id == "ko_KR";
+            let warning = "Stamina limited to CRT maximum.";
+            assert_eq!(compat::import_warning(warning, language) != warning, korean);
+            let notice = anyhow::Error::new(compat::Notice::new("가", "a"));
+            let shown = compat::translate(notice, language).to_string();
+            assert_eq!(shown, if korean { "가" } else { "a" });
+            let mood = language.morale("morale_food_good", data);
+            assert_eq!(mood.contains("즐김"), korean, "{mood}");
+        }
+    }
+
+    /// The language changes neither the game nor its records. The snapshot
+    /// says which one it shows.
+    #[test]
+    fn the_language_changes_nothing_in_the_game() {
+        let play = |language: Language| {
+            let mut game = survival();
+            for key in ['d', 'i', 'i', '.', 's'] {
+                game.key(key).unwrap();
+                frame(&game, language, 80, 24);
+                Snapshot::new(
+                    &game,
+                    crate::client::status::status(
+                        &crate::client::slots::Slots::new(Path::new("manual")),
+                        None,
+                        None,
+                    ),
+                    language,
+                );
+            }
+            (game.commands().to_owned(), game.action_number())
+        };
+        let french = bat("fr_FR", "batte boulonnée");
+        assert_eq!(play(Language::Ko), play(Language::En));
+        assert_eq!(play(Language::Ko), play(french));
+        let mut a = campaign(CampaignRules::default(), None);
+        let b = campaign(CampaignRules::default(), None);
+        let before = encode(&a);
+        frame(&a, french, 80, 24);
+        assert_eq!(encode(&a), before);
+        assert_eq!(encode(&b), before);
+        a.key('.').unwrap();
+        assert_eq!(Locale::named("fr_FR"), Some(french.locale()));
+    }
+
+    /// The side panel of the window gets the whole name of View::item, so it
+    /// is cut there.
+    #[test]
+    fn the_inspection_holds_at_most_128_letters_of_a_name() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let player = game.mission.world.player();
+        let data = &checkout().0;
+        let kind = data.item_kind("bat_metal_bolted").unwrap();
+        let world = &mut game.mission.world;
+        let at = (-4..=4i16)
+            .flat_map(|x| (-4..=4i16).map(move |y| (x, y)))
+            .filter(|&offset| offset != (0, 0))
+            .map(|(x, y)| Point {
+                x: player.x.wrapping_add_signed(x),
+                y: player.y.wrapping_add_signed(y),
+            })
+            .find(|&at| {
+                let free = world.can_see(at)
+                    && world.items_at(at).is_empty()
+                    && world.vehicle_at(at).is_none()
+                    && world.npc_at(at).is_none()
+                    && world.known_trap(at).is_none();
+                free && world.place_item(at, kind, 1).is_ok()
+            })
+            .expect("a free square");
+        assert!(matches!(kind, Item::Dynamic(_)));
+        let language = bat("fr_FR", &"漢".repeat(100_000));
+        let color = false;
+        let text = View { language, color }.inspect(&game.mission, at);
+        let letters = text.chars().filter(|&c| c == '漢').count();
+        assert!(letters > 0 && letters <= 128, "{letters} {text}");
+    }
+}

@@ -130,7 +130,7 @@ impl World<'_> {
 
     pub(in crate::world) fn enter_player_web(&mut self) {
         if !self.web_fields_enabled()
-            || self.boarded_vehicle().is_some()
+            || self.in_vehicle()
             || self.field_at(self.player, Web) == 0
             || self.immune_by_trait(Web)
             || self.has_mutation("WEB_WALKER")

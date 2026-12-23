@@ -7,7 +7,7 @@ const JOB: &str = "MISSION_LEARN_ABOUT_CATTAIL_JELLY";
 /// the same BN definitions. Unknown ids should produce no partial output.
 #[test]
 fn resident_reference_matches_the_offer() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (mode, count) in [
         ("--list-npcs", 111),
         ("--list-missions", 177),
@@ -36,7 +36,7 @@ fn resident_reference_matches_the_offer() {
 /// separate process. Empty credit and out-of-range rows must be atomic.
 #[test]
 fn trade_preserves_credit_and_row_identity() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let sell = crt.replay(&["--campaign", "--replay", "ws\"s1", "--save", SAVE]);
     assert_eq!(sell["community"]["goods"][0]["physical"], 12);
     assert_eq!(sell["community"]["goods"][0]["price"], 1500);
@@ -79,7 +79,7 @@ fn trade_preserves_credit_and_row_identity() {
 /// seven real portions and a second turn-in cannot mint another reward.
 #[test]
 fn wetland_errand_consumes_twenty_stalks_and_teaches_a_recipe() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = ["--campaign", "--skill", "survival:2", "--replay"];
     let bank = "\"a.222223666988888888777887788";
     let home = "2233333333333333333333333333333332233322222222144478888\"c.";
@@ -118,7 +118,7 @@ fn wetland_errand_consumes_twenty_stalks_and_teaches_a_recipe() {
 /// shelter stairs and give one canteen serving to that follower's camp.
 #[test]
 fn the_same_follower_crosses_floors_and_stocks_the_camp() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let cellar = crt.replay(&["--campaign", "--replay", "ws\"f.y[\"", "--save", SAVE]);
     assert_eq!(cellar["community"]["nearby"], json!([1]));
     assert_eq!(cellar["npcs"][0]["zone"], "level/0/0/-1");
@@ -166,7 +166,7 @@ fn a_prior_cellar_never_gains_a_resident() {
 /// the heavy item from the nearby shelf and keep exactly one follow-up.
 #[test]
 fn selected_quest_giver_pays_once_and_remembers_the_next_offer() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--quest-giver",
@@ -225,7 +225,7 @@ fn selected_quest_giver_pays_once_and_remembers_the_next_offer() {
 /// its physical supplies when a different process accepts the saved offer.
 #[test]
 fn field_assignment_resumes_before_accepting_and_after_receiving_the_drive() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mission = "MISSION_GET_SOFTWARE";
     let start = crt.replay(&[
         "--campaign",
@@ -273,7 +273,7 @@ fn field_assignment_resumes_before_accepting_and_after_receiving_the_drive() {
 /// processes. A second report cannot consume another item or pay again.
 #[test]
 fn mission_rewards_cure_the_opener_once_and_resume_the_paid_report() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mission = "MISSION_GET_INHALER";
     let start = crt.replay(&[
         "--campaign",
@@ -316,7 +316,7 @@ fn mission_rewards_cure_the_opener_once_and_resume_the_paid_report() {
 /// and preserve the exact selected destination through checkpoint loading.
 #[test]
 fn mission_sites_checkpoint_distinguishes_a_scenario_from_a_resident_job() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "MISSION_HEIST_DRIVER";
     let start = crt.replay(&[
         "--campaign",
@@ -348,7 +348,7 @@ fn mission_sites_checkpoint_distinguishes_a_scenario_from_a_resident_job() {
 /// the skipped opener. The eastward route is rebuilt in the original order.
 #[test]
 fn mission_sites_checkpoint_preserves_the_escort_and_two_stops() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -376,7 +376,7 @@ fn mission_sites_checkpoint_preserves_the_escort_and_two_stops() {
 /// A failed report on the unvisited prototype field preserves the checkpoint.
 #[test]
 fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (id, owner, itinerary) in [
         (
             "MISSION_ROBOFAC_INTERCOM_1",
@@ -418,7 +418,7 @@ fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
 /// job must preserve its identity, route and unpaid state across processes.
 #[test]
 fn mission_terminals_checkpoint_preserves_the_lab_and_issued_box() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "MISSION_GET_BLACK_BOX_TRANSCRIPT";
     let start = crt.replay(&[
         "--campaign",
@@ -451,7 +451,7 @@ fn mission_terminals_checkpoint_preserves_the_lab_and_issued_box() {
 /// future garage without granting a prospectus before meeting its foreman.
 #[test]
 fn ranch_prospectus_checkpoint_reserves_the_garage() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -475,7 +475,7 @@ fn ranch_prospectus_checkpoint_reserves_the_garage() {
 /// assignments without giving the survivor a scavenger's tool on startup.
 #[test]
 fn supply_drop_checkpoint_keeps_the_doctor_and_laboratories() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -504,7 +504,7 @@ fn supply_drop_checkpoint_keeps_the_doctor_and_laboratories() {
 /// must retain the same issuer and reject attempts to collect them again.
 #[test]
 fn lab_routes_checkpoint_preserves_the_scientist_and_three_cards() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -539,7 +539,7 @@ fn lab_routes_checkpoint_preserves_the_scientist_and_three_cards() {
 /// including the two issued items and the still-unvisited destination.
 #[test]
 fn hospital_blood_checkpoint_preserves_the_issued_items_and_route() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -563,7 +563,7 @@ fn hospital_blood_checkpoint_preserves_the_issued_items_and_route() {
 /// payment or duplicate acceptance without overwriting the original slot.
 #[test]
 fn convoy_checkpoint_keeps_the_kit_and_card_until_the_report() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--seed",
@@ -607,7 +607,7 @@ fn convoy_checkpoint_keeps_the_kit_and_card_until_the_report() {
 /// accepted job cannot grant an earlier reward or a free template.
 #[test]
 fn photonics_checkpoint_preserves_the_unvisited_tower() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -636,7 +636,7 @@ fn photonics_checkpoint_preserves_the_unvisited_tower() {
 /// generating either the lab document or its payment at the shelter.
 #[test]
 fn anomaly_checkpoint_requires_recovery_at_the_physics_lab() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--quest-id",
@@ -666,7 +666,7 @@ fn anomaly_checkpoint_requires_recovery_at_the_physics_lab() {
 /// with the playable route. A field offer must still require a visit.
 #[test]
 fn mission_audit_distinguishes_acceptance_from_a_field_visit() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "MISSION_ROBOFAC_INTERCOM_4";
     let audit = crt.replay(&["--audit-mission", id]);
     assert_eq!(audit["seed"], 42);
@@ -745,7 +745,7 @@ fn mission_audit_traces_the_resolved_offer_sequence() {
 /// conflicting commands are usage errors and must leave existing saves alone.
 #[test]
 fn mission_audit_rejects_ambiguous_commands_without_writing_slots() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     fs::write(crt.dir.join(SAVE), b"untouched").unwrap();
     for args in [
         &["--audit-mission"][..],
@@ -834,7 +834,7 @@ fn mission_audit_covers_each_entry_once() {
 /// Verify the resident, saved choice, and refusal to complete twice.
 #[test]
 fn mission_payment_survives_a_restart_without_double_credit() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let mut start = vec![
         "--campaign",
         "--quest-id",

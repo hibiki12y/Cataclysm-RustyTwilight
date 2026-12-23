@@ -174,7 +174,8 @@ impl World<'_> {
         }
         let player_kill = credit == KillCredit::Survivor;
         let burst = self.death_burst(&self.zombies[index]);
-        self.record_death(index, player_kill, burst.consumes_body());
+        let consumed = burst.consumes_body();
+        self.record_death(index, player_kill, consumed, excess);
         let slain = self.zombies.remove(index);
         if self.ridden_slot() == Some(slain.spawn_index) {
             self.release_mount();
@@ -193,6 +194,7 @@ impl World<'_> {
             self.kills += 1;
         }
         self.release_death_fields(&slain);
+        self.splatter_death(&slain, excess, consumed);
         self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);
         self.place_offspring(offspring);

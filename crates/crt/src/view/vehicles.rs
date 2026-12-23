@@ -8,7 +8,7 @@ use crate::controls::{devices, Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
 use crt_core::{
     vehicles::{Cooling, Vehicle},
-    World,
+    World, MOVES_PER_TURN,
 };
 
 impl Language {
@@ -34,8 +34,10 @@ impl Language {
         }
     }
 
-    fn vehicle_name(self, v: &Vehicle) -> &str {
-        if v.prototype == "none" {
+    pub(super) fn vehicle_name(self, v: &Vehicle) -> &str {
+        if v.is_wreck() {
+            self.text("잔해", "Wreckage")
+        } else if v.prototype == "none" {
             self.text("조립 차량", "Custom vehicle")
         } else {
             &v.prototype
@@ -119,6 +121,27 @@ impl View {
         let world = &game.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
+        // A backfire of the last action, on any vehicle of this map.
+        let banged = game.last.is_some_and(|(_, cost)| {
+            let start = world.elapsed_moves().saturating_sub(cost);
+            world
+                .vehicles()
+                .filter(|v| v.zone == world.active_zone())
+                .filter_map(|v| world.vehicle_backfire(v.id))
+                .any(|second| second * u64::from(MOVES_PER_TURN) > start)
+        });
+        let bang = || {
+            fit_name(
+                &format!(
+                    "{key}{}",
+                    tr(
+                        "역화! 엔진에서 큰 폭음이 났습니다",
+                        "Backfire! A loud bang from the engine",
+                    )
+                ),
+                width,
+            )
+        };
         if let Some(report) = game.vehicle_report() {
             let v = world.vehicle(report.id)?;
             let time = seconds(report.moves);
@@ -151,12 +174,26 @@ impl View {
                     arrow(v.facing)
                 ));
             }
+            if banged {
+                return Some(bang());
+            }
             if report.input == VehicleInput::Drive && report.produced > 0 {
                 return Some(fit_name(
                     &format!(
                         "{key}{} {}   {} {:+}   {time}s",
                         tr("떨어진 케이블", "Cables dropped"),
                         report.produced,
+                        arrow(v.facing),
+                        v.speed
+                    ),
+                    width,
+                ));
+            }
+            if report.input == VehicleInput::Drive && world.vehicle_tow_struggles(v.id) {
+                return Some(fit_name(
+                    &format!(
+                        "{key}{}   {} {:+}   {time}s",
+                        tr("견인 힘 부족", "Straining to tow"),
                         arrow(v.facing),
                         v.speed
                     ),
@@ -179,13 +216,19 @@ impl View {
                 ));
             }
             if let Some(cable) = report.cable {
-                let action = if report.produced == 0 {
-                    tr("케이블 연결", "Cable connected")
+                let action = match (world.is_tow_cable(cable.item), report.produced) {
+                    (false, 0) => tr("케이블 연결", "Cable connected"),
+                    (false, _) => tr("케이블 회수", "Cable recovered"),
+                    (true, 0) => tr("견인줄 연결", "Tow line attached"),
+                    (true, _) => tr("견인줄 회수", "Tow line recovered"),
+                };
+                let other = if cable.other == v.id {
+                    tr("전력망", "grid").into()
                 } else {
-                    tr("케이블 회수", "Cable recovered")
+                    format!("#{}", cable.other)
                 };
                 return Some(fit_name(
-                    &format!("{key}{action}  #{} ↔ #{}   {time}s", v.id, cable.other),
+                    &format!("{key}{action}  #{} ↔ {other}   {time}s", v.id),
                     width,
                 ));
             }
@@ -211,6 +254,9 @@ impl View {
                     width,
                 ));
             }
+        }
+        if banged {
+            return Some(bang());
         }
         if let Some(v) = world.boarded_vehicle().filter(|_| place != Place::Log) {
             return Some(fit_name(
@@ -605,21 +651,31 @@ impl View {
                 let options = world.vehicle_cable_options(v.id);
                 empty_transfer = options.is_empty();
                 for (i, choice) in options.iter().enumerate().skip(start).take(page) {
-                    let action = if choice.disconnect {
-                        tr("회수", "Recover")
-                    } else {
-                        tr("연결", "Connect")
+                    let action = match (choice.tow, choice.disconnect) {
+                        (false, true) => tr("회수", "Recover"),
+                        (false, false) => tr("연결", "Connect"),
+                        (true, true) => tr("견인 해제", "Untow"),
+                        (true, false) => tr("견인", "Tow"),
                     };
-                    row(
-                        i,
+                    let text = if choice.other == v.id {
+                        format!("{action} {}  {}", tr("전력망", "grid"), choice.cable)
+                    } else {
                         format!(
                             "{action} #{}  {}/{}  {}",
                             choice.other, choice.distance, choice.reach, choice.cable
-                        ),
-                    );
+                        )
+                    };
+                    row(i, text);
                 }
                 if let Some(choice) = options.get(menu.index) {
-                    if let Some(other) = world.vehicle(choice.other) {
+                    if choice.other == v.id {
+                        lines.push(line(&match world.grid_cable_energy(choice.item) {
+                            Some((stored, capacity)) => {
+                                format!("{} {stored}/{capacity} kJ", tr("전력망", "Grid"))
+                            }
+                            None => tr("전력망 없음", "No grid").into(),
+                        }));
+                    } else if let Some(other) = world.vehicle(choice.other) {
                         let name = other
                             .identity
                             .as_ref()
@@ -668,7 +724,7 @@ impl View {
                 let items = menu.items(world, v);
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
-                    let name = self.own_name(world, id, world.item_id(it.kind));
+                    let name = self.line_name(game, *it);
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food

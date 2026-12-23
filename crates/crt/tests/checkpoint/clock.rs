@@ -19,7 +19,7 @@ fn wall_time(value: &Value) -> Value {
 /// diagonal. A reload must not round the fractional second or skip a tick.
 #[test]
 fn midnight_on_a_custom_calendar_survives_a_pending_wait() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--start-day",
@@ -70,7 +70,7 @@ fn upgrade_pre_calendar_city_and_wait_three_days() {
 /// following date, while the first sunrise after 08:00 is 05:28.
 #[test]
 fn event_waits_use_the_destination_days_solar_times() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let dawn = crt.replay(&["--campaign", "--replay", "~4"]);
     assert_eq!(wall_time(&dawn), json!([1, "spring", 17, 5, 28, 0, 0]));
     assert_eq!(dawn["clock"]["is_night"], true);
@@ -89,7 +89,7 @@ fn event_waits_use_the_destination_days_solar_times() {
 /// A request for an hour cannot skip a nearby enemy's next attack.
 #[test]
 fn combat_interrupts_a_long_wait() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let before = crt.replay(&["--campaign", "--replay", "g>", "--save", SAVE]);
     let after = crt.replay(&["--load", SAVE, "--replay", "~3"]);
     let cost = after["elapsed_moves"].as_u64().unwrap() - before["elapsed_moves"].as_u64().unwrap();
@@ -103,7 +103,7 @@ fn combat_interrupts_a_long_wait() {
 /// override and an unknown panel action without creating a save file.
 #[test]
 fn reject_invalid_dates_and_wait_keys() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for args in [
         vec!["--campaign", "--start-day", "65536"],
         vec!["--campaign", "--start-hour", "24"],

@@ -62,7 +62,7 @@ fn batch_menu_and_work_site_survive_a_file_rewrite() {
 /// the same slot to exercise the history check before overwriting it.
 #[test]
 fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let keys = "^+/pointy_stick.*13.+x+/water_clean.*2.";
     let water = crt.replay(&["--campaign", "--replay", keys, "--save", SAVE]);
     assert!(water["current_craft"].is_null());
@@ -122,22 +122,35 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
     assert_eq!(meal, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
-/// Read a real chapter and disassemble the only copy. The acquired recipe
-/// must still be searchable when the book has been reduced to paper.
+/// Read real chapters and disassemble the only copy. BN teaches a cookbook's
+/// dishes by the level before each chapter, so the fourth chapter teaches
+/// them. A learned recipe must still be searchable when the book is paper.
 #[test]
 fn reading_teaches_a_recipe_that_outlives_the_book() {
     let crt = Sandbox::new("");
-    let unread = crt.replay(&["--campaign", "--replay", "+/liver_onion."]);
+    let unread = crt.replay(&["--campaign", "--replay", "+/mayonnaise."]);
     assert_eq!(unread["crafting"]["matches"], 0);
-    let read = crt.replay(&["--campaign", "--replay", ",56b", "--save", SAVE]);
-    assert_eq!(read["learned_recipes"], json!(["liver_onion"]));
-    assert_eq!(read["work_report"]["practice"], 40);
+    let chapters = ",56b,56b,56b,56b";
+    let read = crt.replay(&["--campaign", "--replay", chapters, "--save", SAVE]);
+    assert_eq!(
+        read["learned_recipes"],
+        json!([
+            "fried_tripe",
+            "grilled_sweetbread",
+            "humble_pie",
+            "jam_fruit",
+            "macaroni_helper",
+            "mayonnaise",
+            "stewed_tripe"
+        ])
+    );
+    assert_eq!(read["work_report"]["practice"], 39);
     let recovered = crt.replay(&["--load", SAVE, "--replay", ",56z", "--save", SAVE]);
     let first = recovered["work_report"]["produced"][0].as_u64().unwrap();
     assert_eq!(instance(&recovered, first)["id"], "paper");
-    assert_eq!(recovered["elapsed_moves"], 60_800);
-    let learned = crt.replay(&["--load", SAVE, "--replay", "+/liver_onion.", "--save", SAVE]);
-    assert_eq!(learned["crafting"]["recipe"], "liver_onion");
+    assert_eq!(recovered["elapsed_moves"], 240_800);
+    let learned = crt.replay(&["--load", SAVE, "--replay", "+/mayonnaise.", "--save", SAVE]);
+    assert_eq!(learned["crafting"]["recipe"], "mayonnaise");
     assert_eq!(learned, crt.replay(&["--load", SAVE, "--replay", ""]));
     crt.reject(&["--load", SAVE, "--replay", "+,56b"]);
 }
@@ -147,7 +160,7 @@ fn reading_teaches_a_recipe_that_outlives_the_book() {
 /// loaded bat recipe gives a neutral attempt on the default stream.
 #[test]
 fn mend_a_weapon_damaged_by_real_combat() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let route = "aeddva ssssssswwwwww";
     let old = crt.replay(&[
         "--campaign",
@@ -197,7 +210,7 @@ fn mend_a_weapon_damaged_by_real_combat() {
 /// recipe. A genuine v0.24 character keeps the older rules on restart.
 #[test]
 fn queries_and_previous_skill_sheet_use_the_right_revision() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     assert_eq!(crt.success(&["--list-recipes"]).lines().count(), 3235);
     let recipe = crt.replay(&["--recipe-info", "water_clean"]);
     assert_eq!(recipe["time_moves"], 30_000);
@@ -228,7 +241,7 @@ fn queries_and_previous_skill_sheet_use_the_right_revision() {
 /// garment must issue four new rag ids and replay exactly from the start.
 #[test]
 fn recovered_components_survive_the_campaign_checkpoint() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let make = "+/loincloth..";
     let made = crt.replay(&["--campaign", "--replay", make, "--save", SAVE]);
     let id = made["craft_report"]["produced"][0].as_u64().unwrap();
@@ -256,7 +269,7 @@ fn recovered_components_survive_the_campaign_checkpoint() {
 /// that copy's fit, plus the exact thread and fabric paid.
 #[test]
 fn fitting_a_loose_garment_preserves_its_identity_across_restarts() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let setup = ["--campaign", "--seed", "61", "--shelter-item", "loincloth"];
     let fitted = crt.replay(&[&setup[..], &["--replay", ",12m", "--save", SAVE]].concat());
     // Both copies retain the type's OVERSIZE flag. BN ignores sizing

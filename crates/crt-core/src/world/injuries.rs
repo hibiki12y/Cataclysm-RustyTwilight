@@ -10,7 +10,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
-use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use super::{Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
 use crate::{random::Random, BandageTreatment, BodyPart, DamageType, InjuryRules};
 
 const HOUR: u32 = 3600;
@@ -428,7 +428,8 @@ enum Until<'f, W> {
     Landed,
     /// Work stops when the survivor is disturbed or this turns false.
     Idle(&'f dyn Fn(&W) -> bool),
-    /// A wait stops at the first attack, blast or rising body.
+    /// A wait stops at the first attack, blast, rising body, collapse or
+    /// notice of a waiting event.
     News,
 }
 
@@ -804,7 +805,10 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, Until::Done).map(drop)
+        self.advance_interval(moves, Until::Done)?;
+        // A crossing that is paid this way brings a haul along too.
+        self.follow_trail();
+        Ok(())
     }
 
     /// Let the time of an action pass and keep what it has already told.
@@ -813,8 +817,9 @@ impl World<'_> {
     }
 
     /// Let up to `moves` pass for a survivor who waits. From wave 2 on the
-    /// wait ends in the second of the first attack or blast, or in which a
-    /// body rises in sight, also when the time until then had no monster.
+    /// wait ends in the second of the first attack, blast or collapse, or in
+    /// which a body rises in sight or a waiting event is noticed, also when
+    /// the time until then had no monster.
     pub fn advance_wait(&mut self, moves: u32) -> Result<()> {
         let until = if self.in_wave(2) {
             Until::News
@@ -841,14 +846,15 @@ impl World<'_> {
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, Until::Landed).map(drop)
+        // What the change of map has told of a haul stays.
+        let told = self.haul_report;
+        self.advance_interval(moves, Until::Landed)?;
+        self.haul_report = told.or(self.haul_report);
+        self.follow_trail();
+        Ok(())
     }
 
     fn advance_interval(&mut self, mut moves: u32, until: Until<'_, Self>) -> Result<bool> {
-        let working = match until {
-            Until::Idle(available) => Some(available),
-            _ => None,
-        };
         let landing = matches!(until, Until::Landed);
         let explosives = self.active_explosives().len();
         ensure!(self.hp > 0, "the survivor is dead");
@@ -879,6 +885,27 @@ impl World<'_> {
                 return Ok(false);
             }
         }
+        self.spend(moves, until, load, explosives)
+    }
+
+    /// Let `moves` pass in slices. Only wounds, traps and falls that happen
+    /// here interrupt: the caller clears or keeps the feedback of before.
+    fn spend(
+        &mut self,
+        mut moves: u32,
+        until: Until<'_, Self>,
+        load: Load,
+        explosives: usize,
+    ) -> Result<bool> {
+        let working = match until {
+            Until::Idle(available) => Some(available),
+            _ => None,
+        };
+        let damage = self.damage_taken;
+        let blocked = self.blocked_damage;
+        let trapped = self.trap_alert();
+        let fallen = self.last_mount_fall().is_some();
+        let noticed = self.timed_event_report();
         while moves > 0 && self.hp > 0 {
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.oxygen().is_none()
@@ -887,6 +914,7 @@ impl World<'_> {
                 && !self.has_active_npcs()
                 && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
+                && !self.vehicles_sounding()
             {
                 moves
             } else {
@@ -897,6 +925,7 @@ impl World<'_> {
             let slice = self.until_needs_tick(slice);
             let slice = self.until_feature(slice);
             let slice = self.until_light_tick(slice);
+            let slice = self.until_tool_tick(slice);
             let slice = self.until_environment_tick(slice);
             let slice = self.until_revival(slice);
             let slice = self.until_horde_tick(slice);
@@ -911,11 +940,11 @@ impl World<'_> {
             let symptoms = self.symptom_cost_since(start);
             let interrupted = working.is_some_and(|available| {
                 !available(self)
-                    || self.last_mount_fall().is_some()
+                    || !fallen && self.last_mount_fall().is_some()
                     || symptoms > 0
-                    || self.damage_taken > 0
-                    || self.trap_alert()
-                    || self.blocked_damage > 0
+                    || self.damage_taken > damage
+                    || !trapped && self.trap_alert()
+                    || self.blocked_damage > blocked
                     || self.npcs().any(|n| {
                         n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position)
                     })
@@ -932,12 +961,52 @@ impl World<'_> {
                 && (self.damage_taken > 0
                     || self.rising.is_some()
                     || self.combat_report().is_some()
+                    || self.collapse.is_some()
+                    || self.timed_event_report() != noticed
                     || self.active_explosives().len() != explosives)
             {
                 break;
             }
         }
         Ok(self.hp > 0)
+    }
+
+    /// Pay for an item that has moved already, and keep what the action has
+    /// told. False: stop after it. The rest of its time passes also after an
+    /// interruption, as BN's debt of moves does.
+    pub(super) fn pay_moved(&mut self, moves: u32, available: impl Fn(&Self) -> bool) -> bool {
+        if self.hp == 0 {
+            return false;
+        }
+        if moves == 0 {
+            return true;
+        }
+        let start = self.elapsed_moves;
+        let explosives = self.active_explosives().len();
+        let load = self.load();
+        let done = self.spend(moves, Until::Idle(&available), load, explosives);
+        if matches!(done, Ok(true)) {
+            return true;
+        }
+        let mut rest = moves;
+        let mut since = start;
+        // A survivor who is about to pass out stops the clock after each
+        // slice, so go on until the whole debt is paid.
+        loop {
+            let paid = u32::try_from(self.elapsed_moves - since).unwrap_or(u32::MAX);
+            rest = rest.saturating_sub(paid);
+            if rest == 0 || self.hp == 0 {
+                break;
+            }
+            since = self.elapsed_moves;
+            let load = self.load();
+            // Nothing can refuse the time of a survivor who lives.
+            let _ = self.spend(rest, Until::Done, load, explosives);
+            if self.elapsed_moves == since {
+                break;
+            }
+        }
+        false
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {

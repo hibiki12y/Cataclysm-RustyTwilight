@@ -156,9 +156,12 @@ impl World<'_> {
     /// A detached magazine retains the same rounds when dropped or reinserted.
     pub fn magazine_load(&self, id: u64) -> Option<(Item, u16)> {
         let load = self.items.ammo.loads.get(&id)?;
-        self.map
-            .catalog()
-            .magazine_stats(self.items.batch(id)?.1.kind)?;
+        // A magazine in a cargo hold is not among the batches.
+        let kind = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.batch(id)?.1.kind,
+        };
+        self.map.catalog().magazine_stats(kind)?;
         Some((load.ammo, load.rounds))
     }
 
@@ -189,12 +192,9 @@ impl World<'_> {
         if let Some(mag) = storage.installed.get(&id) {
             holder = mag.id;
             let def = self.item_definition(mag.batch.kind).expect("magazine");
-            let well = self
-                .map
-                .catalog()
-                .gun_stats(kind)
-                .expect("gun")
-                .magazine_well_ml;
+            // The cell in a running tool has no well.
+            let well = self.map.catalog().gun_stats(kind);
+            let well = well.map_or(0, |gun| gun.magazine_well_ml);
             extra_weight = def.weight_for(1);
             volume = volume.saturating_add(def.volume_for(1).saturating_sub(well));
         }
@@ -373,7 +373,8 @@ impl World<'_> {
             // another supported caliber if it cannot use the carried rounds.
             let mut compatible = false;
             for (id, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
-                if !gun.accepts_magazine(self.item_id(batch.kind)) {
+                // An installed magazine has no place in a save for solids.
+                if !gun.accepts_magazine(self.item_id(batch.kind)) || self.holds_solids(id) {
                     continue;
                 }
                 let Some(stats) = catalog.magazine_stats(batch.kind) else {
@@ -543,6 +544,30 @@ impl World<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
+    /// rounds fall where the weapon was. Removable gunmods are destroyed with
+    /// it, and CRT has no physical mod of another kind.
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+        let Some((_, batch)) = self.items.batch(weapon) else {
+            return;
+        };
+        let place = batch.position.or(Some(self.player));
+        let rounds = self.items.ammo.loads.remove(&weapon);
+        let magazine = self.items.ammo.installed.remove(&weapon);
+        if let Some(mut part) = magazine {
+            part.batch.position = place;
+            self.items.batches.insert(part.id, part.batch);
+            self.items
+                .add_ground(place.expect("a square"), part.batch.kind, 1);
+        }
+        if let Some(load) = rounds {
+            let id = self
+                .insert_items(load.ammo, 1, place)
+                .expect("spilled rounds have room on the ground");
+            self.items.portions.insert(id, load.rounds);
+        }
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {

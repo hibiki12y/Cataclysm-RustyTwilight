@@ -79,7 +79,7 @@ fn smash(s: &mut Session<'_>, direction: char) {
 /// cross the original paired stairs, break both locks, and revisit the roof.
 #[test]
 fn solar_array_uses_real_stair_and_bash_controls_and_keeps_each_breach() {
-    let mut s = start(CampaignRules::default());
+    let mut s = start(CampaignRules::pinned());
     supply(&mut s);
     s.replay("aeddvag,12.=").unwrap();
     let exit = s.mission.region_exit(Direction::East).unwrap();

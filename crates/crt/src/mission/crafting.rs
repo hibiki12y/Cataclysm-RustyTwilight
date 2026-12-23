@@ -2,7 +2,10 @@
 use super::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    crafting::{CraftOutcome, CraftReport, CraftStop, ItemWork, Recipe, RecipeCatalog, WorkReport},
+    crafting::{
+        fault_left, CraftOutcome, CraftReport, CraftStop, FaultMethod, GunRepairResult,
+        GunRepairStep, ItemWork, Lesson, Recipe, RecipeCatalog, WorkReport,
+    },
     Direction, Point, World, MOVES_PER_TURN,
 };
 use std::collections::BTreeSet;
@@ -136,6 +139,12 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref()?.work_report.as_ref()
     }
 
+    #[cfg(test)]
+    pub(crate) fn learn_for_test(&mut self, id: &str) {
+        let campaign = self.campaign.as_mut().expect("crafting campaign");
+        campaign.learned.insert(id.to_owned());
+    }
+
     pub fn learned_recipes(&self) -> Option<&BTreeSet<String>> {
         self.campaign.as_ref().map(|c| &c.learned)
     }
@@ -168,11 +177,42 @@ impl<'a> Mission<'a> {
             .ok()
     }
 
+    /// The recipes that the work on `id` could teach and that the survivor
+    /// knows already. Practice during the work can teach more of them, so
+    /// this is asked before the work.
+    fn known_lessons(&self, id: u64, action: &ItemWork) -> BTreeSet<String> {
+        let Some((recipes, item)) = self.recipes().zip(self.world.instance(id)) else {
+            return BTreeSet::new();
+        };
+        let kind = self.world.item_id(item.kind);
+        let ids: Vec<&String> = match action {
+            ItemWork::Dismantle => recipes
+                .disassembly(kind)
+                .map(|r| &r.id)
+                .into_iter()
+                .collect(),
+            ItemWork::Study => recipes
+                .recipes
+                .values()
+                .filter(|r| r.book_learn.contains_key(kind))
+                .map(|r| &r.id)
+                .collect(),
+            _ => Vec::new(),
+        };
+        ids.into_iter()
+            .filter(|id| self.knows_recipe(id))
+            .cloned()
+            .collect()
+    }
+
     pub fn item_work(&mut self, id: u64, action: ItemWork) -> Result<()> {
         ensure!(!self.phase.finished(), "work is unavailable");
         let recipes = self.recipes().context("crafting is unavailable")?;
+        let learning = self.world.recipe_learning();
         let known = if action == ItemWork::Repair && self.world.repair_outcomes() {
             self.repair_knowledge(id)
+        } else if learning {
+            self.known_lessons(id, &action)
         } else {
             BTreeSet::new()
         };
@@ -184,7 +224,9 @@ impl<'a> Mission<'a> {
         }
         self.last = None;
         self.clear_work_reports();
-        report.learned.retain(|id| !self.knows_recipe(id));
+        if !learning {
+            report.learned.retain(|id| !self.knows_recipe(id));
+        }
         let campaign = self.campaign.as_mut().expect("crafting campaign");
         campaign.learned.extend(report.learned.iter().cloned());
         campaign.work_report = Some(report);
@@ -205,31 +247,49 @@ impl<'a> Mission<'a> {
             return Ok(());
         }
         let recipes = self.recipes().context("unexpected item work")?;
+        let learning = self.world.recipe_learning();
         ensure!(
             learned
                 .iter()
                 .all(|id| initial.is_some_and(|ids| ids.contains(id))
-                    || recipes
-                        .get(id)
-                        .is_some_and(|r| !r.never_learn && !r.book_learn.is_empty())),
+                    || recipes.get(id).is_some_and(|r| !r.never_learn
+                        && (!r.book_learn.is_empty() || learning && recipes.taught_by_parts(id)))),
             "invalid book knowledge"
         );
         if let Some(r) = &report {
             let modern = self.world.repair_outcomes();
             ensure!(
-                r.repair.is_some() == (modern && r.action == ItemWork::Repair && r.completed)
+                r.repair.is_some()
+                    == (modern
+                        && r.action == ItemWork::Repair
+                        && r.completed
+                        && r.gun_repair.is_none())
+                    && (r.gun_repair.is_none()
+                        || (modern && r.action == ItemWork::Repair && r.completed))
                     && r.recovery.is_some()
                         == (modern && r.action == ItemWork::Dismantle && r.completed)
                     && (r.remaining.is_none()
                         || (!r.completed
-                            && r.remaining == self.world.work_remaining(r.item, r.action)
+                            && r.remaining == self.world.work_remaining(r.item, r.action.clone())
                             && r.produced.is_empty()
                             && r.consumption == Default::default())),
                 "invalid workshop result"
             );
-            if let ItemWork::Maintain(method) = r.action {
-                let service = recipes.gun_service(method).context("missing gun service")?;
-                let condition = self.world.gun_condition(r.item);
+            if let ItemWork::Maintain(method) = &r.action {
+                let upkeep = self.world.gun_upkeep();
+                let data = recipes.fault_method(method).filter(|_| upkeep);
+                let service = if upkeep {
+                    data.map(|m| &m.service)
+                } else {
+                    recipes.gun_service(method)
+                };
+                let service = service.context("missing gun service")?;
+                let mended = if let Some(data) = data {
+                    !r.completed || self.valid_mending(r, method.fault(), data)
+                } else {
+                    let condition = self.world.gun_condition(r.item);
+                    condition.is_some_and(|state| !method.applies(state))
+                };
                 ensure!(
                     self.world.gun_maintenance_enabled()
                         && r.moves > 0
@@ -237,7 +297,7 @@ impl<'a> Mission<'a> {
                         && r.skill.is_none()
                         && r.practice == 0
                         && r.produced.is_empty()
-                        && (!r.completed || condition.is_some_and(|state| !method.applies(state)))
+                        && (!r.completed || mended)
                         && (!r.completed
                             || self
                                 .world
@@ -245,6 +305,12 @@ impl<'a> Mission<'a> {
                                 .is_some_and(|i| self.world.item_id(i.kind) == r.kind))
                         && (r.completed || r.consumption == Default::default()),
                     "invalid gun maintenance report"
+                );
+            }
+            if let Some(repair) = &r.gun_repair {
+                ensure!(
+                    self.valid_gun_repair(r, repair),
+                    "invalid gun repair result"
                 );
             }
             if let Some(m) = &r.repair {
@@ -313,7 +379,8 @@ impl<'a> Mission<'a> {
                             }
                             Reinforced => {
                                 t.action == Adjustment::Reinforce
-                                    && state.is_some_and(|a| a.reinforced)
+                                    && (state.is_some_and(|a| a.reinforced)
+                                        || self.world.reinforced(r.item))
                             }
                             Repaired => false,
                             _ => true,
@@ -342,13 +409,43 @@ impl<'a> Mission<'a> {
                     "invalid repair result"
                 );
             }
+            let entry = recipes
+                .disassembly(&r.kind)
+                .filter(|d| !d.decomp_learn.is_empty());
+            if let Some(lesson) = r.lesson {
+                ensure!(
+                    learning
+                        && r.action == ItemWork::Dismantle
+                        && r.completed
+                        && entry.is_some_and(|d| if lesson == Lesson::Learned {
+                            r.learned.len() == 1 && r.learned.contains(&d.id)
+                        } else {
+                            r.learned.is_empty()
+                        }),
+                    "invalid disassembly lesson"
+                );
+            }
+            let sourced = match r.action {
+                ItemWork::Study => {
+                    !learning
+                        || r.learned.is_empty()
+                        || r.completed
+                            && r.learned.iter().all(|id| {
+                                recipes
+                                    .get(id)
+                                    .is_some_and(|x| x.book_learn.contains_key(&r.kind))
+                            })
+                }
+                ItemWork::Dismantle if r.lesson == Some(Lesson::Learned) => true,
+                _ => r.learned.is_empty(),
+            };
             ensure!(
                 r.item > 0
                     && self.world.map().catalog().has_item(&r.kind)
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.learned.is_subset(learned)
                     && initial.map_or(true, |ids| r.learned.is_disjoint(ids))
-                    && (r.learned.is_empty() || r.action == ItemWork::Study),
+                    && sourced,
                 "invalid item work report"
             );
         }
@@ -364,12 +461,20 @@ impl<'a> Mission<'a> {
 
     pub fn craft(&mut self, id: &str, batch: u16) -> Result<CraftReport> {
         let recipes = self.recipes().context("crafting is unavailable")?;
+        // A book only has to start the work, not to continue it.
+        let resuming = self
+            .world
+            .current_craft()
+            .is_some_and(|job| job.recipe == id);
         ensure!(
-            !self.phase.finished() && self.knows_recipe(id),
+            !self.phase.finished()
+                && (self.knows_recipe(id)
+                    || resuming
+                    || self.world.recipe_guide(recipes, id).is_some()),
             "unknown recipe {id}"
         );
         let recipe = recipes.get(id).context("missing recipe")?;
-        let report = self
+        let mut report = self
             .world
             .craft_for(recipes, id, batch, 600 * MOVES_PER_TURN)?;
         if self.world.hp() == 0 {
@@ -380,6 +485,14 @@ impl<'a> Mission<'a> {
                 let points = recipe.batch_time(batch)?.div_ceil(600).clamp(1, 300);
                 self.world
                     .practice(skill, points, recipe.difficulty.saturating_add(1));
+            }
+        }
+        // Asked again: the practice of this craft may have taught it.
+        if self.world.hp() > 0 && report.completed && !self.knows_recipe(id) {
+            report.recall = self.world.recall_recipe(recipes, id)?;
+            if report.recall.as_ref().is_some_and(|r| r.learned) {
+                let campaign = self.campaign.as_mut().expect("crafting campaign");
+                campaign.learned.insert(id.to_owned());
             }
         }
         self.last = None;
@@ -397,15 +510,39 @@ impl<'a> Mission<'a> {
         }
         let recipes = self.recipes().context("unexpected crafting data")?;
         self.world.validate_craft(recipes)?;
+        let learning = self.world.recipe_learning();
+        // The book of an unknown recipe may be gone by now.
+        let startable = |id: &str| {
+            self.may_continue(id)
+                || learning && recipes.get(id).is_some_and(|r| !r.book_learn.is_empty())
+        };
         if let Some(job) = self.world.current_craft() {
-            ensure!(self.knows_recipe(&job.recipe), "unknown saved craft");
+            ensure!(startable(&job.recipe), "unknown saved craft");
         }
         if let Some(r) = &report {
             let ruined = r.outcome.as_ref().is_some_and(|o| {
                 o.stop == Some(CraftStop::Ruined) && self.world.current_craft().is_none()
             });
+            if let Some(recall) = &r.recall {
+                let recipe = recipes
+                    .get(&r.recipe)
+                    .filter(|x| learning && r.completed && !x.book_learn.is_empty())
+                    .context("invalid crafting report")?;
+                let fits = recall.guide.as_ref().map_or(true, |guide| {
+                    let required = recipes.chapter(&guide.book).map_or(0, |c| c.required);
+                    recipe.book_level(&guide.book, required) == Some(guide.level)
+                });
+                ensure!(
+                    fits && (!recall.learned
+                        || !recipe.never_learn
+                            && self
+                                .learned_recipes()
+                                .is_some_and(|ids| ids.contains(&r.recipe))),
+                    "invalid recipe recall"
+                );
+            }
             ensure!(
-                self.knows_recipe(&r.recipe)
+                startable(&r.recipe)
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.moves <= 600 * MOVES_PER_TURN
                     && r.outcome.as_ref().map_or(true, |outcome| {
@@ -429,5 +566,102 @@ impl<'a> Mission<'a> {
             .expect("crafting campaign")
             .craft_report = report;
         Ok(())
+    }
+
+    /// Only a firearm is mended, and the method leaves its effects on it.
+    fn valid_mending(&self, r: &WorkReport, fault: &str, data: &FaultMethod) -> bool {
+        let world = &self.world;
+        let Some(def) = world.map().catalog().item_definition(&r.kind) else {
+            return false;
+        };
+        let also = data.also_mends.as_deref();
+        let dry = def.flags.contains("NEEDS_NO_LUBE");
+        let left = fault_left(data.turns_into.as_deref(), dry);
+        let now = world.faults_of(r.item);
+        let added = left.filter(|&next| Some(next) != also);
+        let fouling = matches!(fault, "fault_gun_dirt" | "fault_gun_blackpowder");
+        def.kind == "GUN"
+            && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")
+            && added.map_or(true, |next| now.contains(next))
+            && also.map_or(true, |other| !now.contains(other))
+            && (added == Some(fault) || !now.contains(fault))
+            && !(fouling && world.gun_condition(r.item).is_some_and(|c| c.dirt > 0))
+    }
+
+    /// A kit repair is done at once, but monsters act while its time passes
+    /// and can then wear or take the gun.
+    fn valid_gun_repair(&self, r: &WorkReport, repair: &GunRepairResult) -> bool {
+        let world = &self.world;
+        let Some(recipes) = self.recipes() else {
+            return false;
+        };
+        let def = world.map().catalog().item_definition(&r.kind);
+        let cost = recipes.gun_kit_charges(&repair.kit);
+        let now = world
+            .instance(r.item)
+            .filter(|it| world.item_id(it.kind) == r.kind)
+            .map(|_| {
+                let damage = world.gun_damage(r.item).unwrap_or(0);
+                if world.gun_accurized(r.item) {
+                    -1000
+                } else {
+                    i64::from(damage) * 1000
+                }
+            });
+        let max = world
+            .map()
+            .catalog()
+            .item_kind(&r.kind)
+            .and_then(|kind| world.gun_damage_limit(kind))
+            .map_or(0, |max| i64::from(max) * 1000);
+        // A kit with charges of its own pays from itself, another one from a
+        // cell that fits it.
+        let own = world
+            .map()
+            .catalog()
+            .item_definition(&repair.kit)
+            .is_some_and(|d| d.tool_capacity > 0);
+        // One power holder and one reusable kit, and nothing is used up.
+        let paid = match r.consumption.tools.as_slice() {
+            [t] => {
+                let held = world.instance(t.id);
+                Some(t.count) == cost
+                    && t.id != 0
+                    && t.holder.is_none()
+                    && !t.recoverable
+                    && if own {
+                        t.kind == repair.kit && r.consumption.reusable.contains(&t.id)
+                    } else {
+                        recipes.gun_kit_takes(&repair.kit, &t.kind)
+                    }
+                    && held.map_or(true, |it| world.item_id(it.kind) == t.kind)
+            }
+            _ => false,
+        };
+        let kit = r.consumption.reusable.first().is_some_and(|&id| {
+            let held = world.instance(id);
+            id != 0 && held.map_or(true, |it| world.item_id(it.kind) == repair.kit)
+        });
+        world.gun_upkeep()
+            && paid
+            && kit
+            && r.consumption.reusable.len() == 1
+            && r.consumption.implant_j == 0
+            && def.is_some_and(|d| {
+                d.kind == "GUN"
+                    && !d.flags.contains("PRIMITIVE_RANGED_WEAPON")
+                    && !d.flags.contains("NO_REPAIR")
+            })
+            && (0..=max).contains(&i64::from(repair.before))
+            && repair.before % 1000 == 0
+            && repair.step == GunRepairStep::choose(repair.before)
+            && repair.after == repair.step.after(repair.before)
+            && now.map_or(true, |d| d >= i64::from(repair.after))
+            && r.consumption.components.is_empty()
+            && r.produced.is_empty()
+            && r.learned.is_empty()
+            && r.remaining.is_none()
+            && r.skill.as_deref() == Some("mechanics")
+            && r.moves > 0
     }
 }

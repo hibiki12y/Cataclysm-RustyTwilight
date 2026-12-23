@@ -1,6 +1,6 @@
 //! A vehicle battery charge is one kJ. Keep fractional charges in joules.
 //! The drive consumes one simulated second of power per driving action.
-use super::{systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
+use super::{noise, systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
 use crate::{overmap::LevelCoord, Catalog, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
@@ -131,6 +131,27 @@ impl Vehicle {
             (self.battery_j + alternator).min(self.capacity(data, world.map.catalog()));
         Ok(())
     }
+    /// Take what the engines burn at rest in this second.
+    pub(super) fn idle_fuel(&mut self, data: &VehicleCatalog, load: u32, second: u64) {
+        for (fuel, watts) in noise::appetite(self, data) {
+            let Some(&joules) = data.0.fuel_j.get(&fuel) else {
+                continue;
+            };
+            let mut charges = noise::sip(watts, load, joules, second);
+            let tanks = self
+                .parts
+                .iter_mut()
+                .filter(|p| p.hp > 0 && p.fuel.as_ref() == Some(&fuel));
+            for part in tanks {
+                let n = charges.min(part.charges);
+                charges -= n;
+                part.remove_charges(n);
+                if charges == 0 {
+                    break;
+                }
+            }
+        }
+    }
     pub(super) fn refill(
         &mut self,
         world: &mut World<'_>,
@@ -191,18 +212,38 @@ impl World<'_> {
         &mut self,
         start: u64,
     ) -> super::refrigeration::Blackouts {
+        self.prune_grid_entries();
+        if self.has_grid_links()
+            && self.vehicle_refrigeration_enabled()
+            && self.has_native_networks()
+        {
+            return self.advance_linked_power(start);
+        }
+        self.advance_vehicle_span(start, self.elapsed_moves)
+    }
+
+    pub(super) fn advance_vehicle_span(
+        &mut self,
+        start: u64,
+        end: u64,
+    ) -> super::refrigeration::Blackouts {
         let mut blackouts = super::refrigeration::Blackouts::new();
         let Some(mut fleet) = self.fleet.take() else {
             return blackouts;
         };
         let second = u64::from(MOVES_PER_TURN);
-        let end = self.elapsed_moves / second;
+        let end = end / second;
         let systems = self.systems();
-        let mut darkened = fleet.advance_networks(self, start / second, end, &mut blackouts);
+        let (linked, banks, mut darkened) =
+            fleet.advance_grid_vehicles(self, start / second, end, &mut blackouts);
+        darkened |= fleet.advance_networks(self, start / second, end, &mut blackouts, &linked);
         let cables = fleet.state.cables.as_ref();
         let data = &fleet.data;
         for v in &mut fleet.state.vehicles {
-            if v.folded_item.is_some() || cables.is_some_and(|c| c.members(v.id).is_some()) {
+            if v.folded_item.is_some()
+                || linked.contains(&v.id)
+                || cables.is_some_and(|c| c.members(v.id).is_some())
+            {
                 continue;
             }
             let mut time = start / second;
@@ -256,6 +297,9 @@ impl World<'_> {
             }
         }
         self.fleet = Some(fleet);
+        if let Some(banks) = banks {
+            self.commit_banks(&banks);
+        }
         if darkened {
             self.refresh_vehicle_sight();
         }

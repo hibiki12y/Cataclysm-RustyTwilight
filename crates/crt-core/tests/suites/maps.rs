@@ -7,6 +7,10 @@ mod calendar;
 mod checkout;
 #[path = "../collapse.rs"]
 mod collapse;
+#[path = "../console_hacking.rs"]
+mod console_hacking;
+#[path = "../consoles.rs"]
+mod consoles;
 #[path = "../entrances.rs"]
 mod entrances;
 #[path = "../environment.rs"]
@@ -17,6 +21,8 @@ mod expedition;
 mod field_assignments;
 #[path = "../field_kinds.rs"]
 mod field_kinds;
+#[path = "../fire_fuel.rs"]
+mod fire_fuel;
 #[path = "../frontier.rs"]
 mod frontier;
 #[path = "../hazard_fields.rs"]
@@ -25,8 +31,12 @@ mod hazard_fields;
 mod levels;
 #[path = "../library.rs"]
 mod library;
+#[path = "../look.rs"]
+mod look;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_extras.rs"]
+mod map_extras;
 #[path = "../map_loot.rs"]
 mod map_loot;
 #[path = "../mapgen.rs"]
@@ -51,5 +61,7 @@ mod storm;
 mod timed_events;
 #[path = "../trap_maps.rs"]
 mod trap_maps;
+#[path = "../vehicle_symbols.rs"]
+mod vehicle_symbols;
 #[path = "../water_sources.rs"]
 mod water_sources;

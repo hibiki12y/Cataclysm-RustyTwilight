@@ -168,6 +168,12 @@ impl World<'_> {
                 styles.to_vec(),
             );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
+            // No release before the gate wrote it. An import that is read
+            // now and then played by older rules keeps it unused.
+            let saved = state.and_then(|s| s.dexterity);
+            if let Some(value) = saved.filter(|_| save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE)) {
+                class.dexterity = super::defense::Dexterity::Saved(value);
+            }
             ensure!(
                 rules.classes.insert(key.clone(), class).is_none()
                     && rules.factions.contains_key(&row.faction),
@@ -273,6 +279,9 @@ pub(in crate::world) struct ResidentState {
     pub health: i32,
     pub stimulant: i32,
     pub owed: i32,
+    /// BN `dex_max`. Earlier imports have none and roll it from the class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dexterity: Option<u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,6 +439,7 @@ impl World<'_> {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
         npc.features.bile = None;
+        npc.features.fetched = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

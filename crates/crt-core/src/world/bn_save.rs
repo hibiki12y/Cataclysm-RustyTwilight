@@ -16,7 +16,9 @@ pub(super) mod modifiers;
 pub(super) use actors::BODY;
 pub(super) mod monsters;
 mod nearby;
-pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};
+use nearby::{check_values, Budget};
+pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
+pub use nearby::{ImportLimit, LimitExceeded};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod options;
 mod progress;
@@ -281,7 +283,9 @@ impl BnSave {
     /// World imports validate in load_world, once the native inventory,
     /// cages and actor records can be checked against the loaded areas.
     fn parse_source(text: &str, data: &Catalog, native_world: bool) -> Result<Self> {
-        ensure!(text.len() <= LIMIT, "BN save exceeds 32 MiB");
+        if text.len() > LIMIT {
+            return Err(Budget::new(ImportLimit::SaveBytes).exceeded().into());
+        }
         let (header, body) = text
             .trim_start_matches('\u{feff}')
             .split_once('\n')
@@ -295,10 +299,18 @@ impl BnSave {
             (29..=30).contains(&version),
             "unsupported BN save version {version}"
         );
+        // Bound the memory of decoding before serde sees the text.
+        check_values(body.as_bytes())?;
         let mut root: Value = serde_json::from_str(body)?;
         ensure!(root.is_object(), "BN save body must be a JSON object");
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
+        // A world import reads them in load_world, once the map is known.
+        let omitted = if native_world {
+            BTreeSet::new()
+        } else {
+            nearby::omitted(&root["player"], data)
+        };
         // BN spawns this gun only while mounted. Reconstruct it from
         // the mech, never as a second, detachable inventory item.
         let mech_weapon = root["player"]["mounted_creature"]
@@ -327,6 +339,7 @@ impl BnSave {
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
         ]);
+        warnings.extend(omitted);
         let wave = super::rules::Wave::CURRENT;
         let progress = Some(progress::Progress::read(
             &mut player,
@@ -398,8 +411,12 @@ impl BnSave {
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
-            remaining: 4096,
+            items: Budget::new(ImportLimit::CarriedItems),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: items::MAX_STATE_BYTES,
+            owner: wave
+                .reaches(super::gates::UI_LOOT_SORTING)
+                .then_some(player.name.as_str()),
         };
         let mut items = vec![];
         let mut cages = Vec::new();
@@ -646,14 +663,14 @@ impl BnSave {
         }
         fn gear(
             items: &[StartingItem],
-            remaining: &mut usize,
+            budget: &mut Budget,
             depth: u8,
             save: &BnSave,
         ) -> Result<()> {
             let native = save.includes_actors();
             let inventory = save.native_inventory;
             for item in items {
-                *remaining = remaining.checked_sub(1).context("too many BN items")?;
+                budget.take(1)?;
                 ensure!(
                     depth < 24
                         && item.count == 1
@@ -684,14 +701,33 @@ impl BnSave {
                             && item.container.is_none()
                             && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
-                            && !a.reinforced
-                            && (a.fitted || a.size.is_some())
-                            && item.container.is_none())
+                            && (item.container.is_none() || a.reinforced)
+                            // An accurized gun or a reinforced weapon. The type
+                            // is checked at the start.
+                            && if a.reinforced {
+                                (save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)
+                                    || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                                    && !a.fitted
+                                    && a.size.is_none()
+                                    && item.damage.is_none()
+                            } else {
+                                a.fitted || a.size.is_some()
+                            })
+                        // A fitted mod has no fine adjustment.
+                        && !item
+                            .gun_mods
+                            .iter()
+                            .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
+                            // The importer resumes no running tool yet.
+                            && s.running.is_none()
                             && (s.corpse.is_none() || save.in_wave(2))
-                            && (s.magazine.is_none() || item.magazine.is_some()))
+                            && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
+                            && (s.magazine.is_none() || item.magazine.is_some())
+                            && (s.faults.is_empty()
+                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0
@@ -715,8 +751,8 @@ impl BnSave {
                             && item.container.is_some())),
                     "invalid imported BN equipment"
                 );
-                gear(&item.gun_mods, remaining, depth + 1, save)?;
-                gear(&item.contents, remaining, depth + 1, save)?;
+                gear(&item.gun_mods, budget, depth + 1, save)?;
+                gear(&item.contents, budget, depth + 1, save)?;
             }
             Ok(())
         }
@@ -793,13 +829,12 @@ impl BnSave {
         if let Some(study) = &self.spell_study {
             study.validate(self)?;
         }
-        let mut remaining = nearby::MAX_ITEMS;
+        let mut remaining = Budget::new(ImportLimit::WorldItems);
         for area in self.native_areas() {
+            remaining.take(area.crop_count())?;
             if self.includes_actors() {
                 for count in area.stock_counts() {
-                    remaining = remaining
-                        .checked_sub(usize::from(count))
-                        .context("too many BN items")?;
+                    remaining.take(usize::from(count))?;
                 }
             }
             for stack in area.carried_stacks() {
@@ -818,7 +853,7 @@ impl BnSave {
         if let Some(progress) = &self.progress {
             progress.validate(self)?;
         }
-        let mut profile_budget = 4096;
+        let mut profile_budget = Budget::new(ImportLimit::CarriedItems);
         self.validate_cages()?;
         ensure!(
             !self.native_pet_play || self.native_pet_feeding,
@@ -862,6 +897,12 @@ impl BnSave {
         ensure!(
             self.wave.is_none() || self.nearby.is_none() || self.death_blasts,
             "invalid BN wave revision"
+        );
+        let named = self.in_wave(crate::world::gates::COMBAT_ATTACK_REGISTRY);
+        ensure!(
+            self.native_monster_records()
+                .all(|state| state.valid_named(named)),
+            "invalid BN named attack revision"
         );
         self.loot_zones.validate(self.in_wave(2))?;
         ensure!(
@@ -984,6 +1025,57 @@ impl BnSave {
         }
         gear(&p.items, &mut profile_budget, 0, self)
     }
+    /// Refuse, before anything is built, an import that needs more item packs
+    /// or item variables than a save may hold. Reads the records only.
+    fn validate_expansion(&self, data: &Catalog) -> Result<()> {
+        if !self.in_wave(super::gates::B_IMPORT_LIMITS) {
+            return Ok(());
+        }
+        let survivor = std::iter::once(self.profile.items.as_slice()).chain(
+            self.caged_animals
+                .iter()
+                .flatten()
+                .map(|entry| entry.cat.state.items.as_slice()),
+        );
+        let world = self.native_areas().flat_map(|area| {
+            area.carried_stacks()
+                .chain(area.fleet.iter().map(|v| v.cargo.as_slice()))
+                .chain(
+                    area.fleet
+                        .iter()
+                        .flat_map(|v| v.cable_items().map(std::slice::from_ref)),
+                )
+                .chain(area.ground.iter().map(|(_, items)| items.as_slice()))
+        });
+        let mut objects = 0u64;
+        let mut objects_of = |items: &[StartingItem]| {
+            objects = items.iter().fold(objects, |sum, item| {
+                sum.saturating_add(super::items::least_objects(data, item))
+            });
+        };
+        let text_of = |items: &[StartingItem]| {
+            items.iter().fold(0u64, |sum, item| {
+                sum.saturating_add(super::items::state_text(data, item))
+            })
+        };
+        let mut carried_text = 0u64;
+        for items in survivor {
+            objects_of(items);
+            carried_text = carried_text.saturating_add(text_of(items));
+        }
+        let mut world_text = 0u64;
+        for items in world {
+            objects_of(items);
+            world_text = world_text.saturating_add(text_of(items));
+        }
+        if objects > MAX_NEW_OBJECTS {
+            return Err(Budget::new(ImportLimit::Objects).exceeded().into());
+        }
+        if carried_text.max(world_text) > items::MAX_STATE_BYTES as u64 {
+            return Err(Budget::new(ImportLimit::ItemState).exceeded().into());
+        }
+        Ok(())
+    }
     pub fn has_bottled_poison(&self) -> bool {
         let tainted =
             |items: &[StartingItem]| items.iter().any(StartingItem::contains_poisoned_water);
@@ -1077,6 +1169,7 @@ impl World<'_> {
             "BN import needs a fresh world"
         );
         save.validate()?;
+        save.validate_expansion(self.map.catalog())?;
         let mut next = self.clone();
         next.adopt_wave(save)?;
         next.cataclysm = save.cataclysm;

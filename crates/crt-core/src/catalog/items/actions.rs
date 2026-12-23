@@ -11,6 +11,9 @@
 mod drug;
 mod practice;
 
+pub use drug::{DrugUse, EffectDose};
+pub use practice::{Instrument, SkillPractice};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
@@ -34,6 +37,14 @@ pub struct UseAction {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum UseRule {
     Transform(Box<Transform>),
+    /// `consume_drug`. No rule yet.
+    Drug(Box<DrugUse>),
+    /// `train_skill`. No rule yet.
+    Practice(Box<SkillPractice>),
+    /// `musical_instrument`. No rule yet.
+    Instrument(Box<Instrument>),
+    SetTransform(Box<SetTransform>),
+    SetTransformed(Box<SetTransformed>),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -67,6 +78,61 @@ pub struct Transform {
     pub need_charges_message: Option<String>,
     #[serde(skip)]
     pub need_fire_message: Option<String>,
+}
+
+/// set_transform_iuse: the main piece of a set also switches its worn parts.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetTransform {
+    pub change: Transform,
+    /// The parts have this flag.
+    pub flag: String,
+    /// The action switches the set off.
+    pub turn_off: bool,
+    pub set_charges: u32,
+}
+
+/// set_transformed_iuse: a part of a set.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetTransformed {
+    pub change: Transform,
+    /// Only the main piece switches it.
+    pub restricted: bool,
+    /// Flag of the main pieces that a restricted part needs.
+    pub dependencies: String,
+}
+
+/// The effects of a running tool that no `use_action` or flag names: BN
+/// `drop_action`, `emits` and enchantments that work only while active. None
+/// if the record says nothing about them.
+pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>> {
+    use crate::ToolEffect;
+    let relic = record.get("relic_data");
+    // Whether an effect that needs the running item changes what it sees.
+    let sight = relic.and_then(|relic| {
+        let effects = relic["passive_effects"].as_array().into_iter().flatten();
+        let active = effects.filter(|e| {
+            let conditions = e.get("conditions").or_else(|| e.get("condition"));
+            conditions.is_some_and(|c| {
+                c.as_str() == Some("ACTIVE")
+                    || c.as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == "ACTIVE"))
+            })
+        });
+        active.map(|e| e.get("special_vision").is_some()).max()
+    });
+    let emits = record["emits"].as_array().is_some_and(|a| !a.is_empty());
+    let dropped = record.get("drop_action").is_some();
+    let effect = if emits {
+        Some(ToolEffect::Heat)
+    } else if dropped {
+        Some(ToolEffect::Explosion)
+    } else {
+        sight.map(|sight| match sight {
+            true => ToolEffect::NightSight,
+            false => ToolEffect::Other,
+        })
+    };
+    (effect.is_some() || relic.is_some() || record.get("emits").is_some()).then_some(effect)
 }
 
 /// Apply one record to the inherited actions like set_use_methods_from_json.
@@ -113,8 +179,39 @@ fn read(value: &Value) -> Option<(String, UseAction)> {
 fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
     Ok(match kind {
         "transform" => UseRule::Transform(Box::new(Transform::read(value)?)),
+        "consume_drug" => UseRule::Drug(Box::new(DrugUse::read(value)?)),
+        "train_skill" => UseRule::Practice(Box::new(SkillPractice::read(value)?)),
+        "musical_instrument" => UseRule::Instrument(Box::new(Instrument::read(value)?)),
+        "set_transform" => UseRule::SetTransform(Box::new(SetTransform {
+            change: Transform::read(value)?,
+            flag: field(value, "flag")?.unwrap_or_default(),
+            turn_off: field(value, "turn_off")?.unwrap_or(false),
+            set_charges: u32::try_from(field::<i32>(value, "set_charges")?.unwrap_or(0))
+                .unwrap_or(0),
+        })),
+        "set_transformed" => UseRule::SetTransformed(Box::new(SetTransformed {
+            change: Transform::read(value)?,
+            restricted: field(value, "restricted")?.unwrap_or(true),
+            dependencies: field(value, "dependencies")?.unwrap_or_default(),
+        })),
         _ => UseRule::Untyped,
     })
+}
+
+/// BN `time_duration`: a string with units, or a whole number of turns.
+fn turns(value: &Value) -> Result<i64> {
+    let turns = match value {
+        Value::String(_) => crate::catalog::duration(value),
+        _ => value.as_i64(),
+    };
+    turns
+        .filter(|&n| i32::try_from(n).is_ok())
+        .with_context(|| format!("invalid duration {value}"))
+}
+
+/// A member that BN requires.
+fn required<T: DeserializeOwned>(value: &Value, key: &str) -> Result<T> {
+    field(value, key)?.with_context(|| format!("missing {key}"))
 }
 
 /// A translation is a string or an object with the English text.
@@ -187,19 +284,27 @@ impl Transform {
 
 impl Catalog {
     /// Whether one or more transformations turn the type `from` into `to`.
-    pub(crate) fn transforms_into(&self, from: &str, to: &str) -> bool {
+    /// With `switched`, sets and the end of a tool's power count too.
+    pub(crate) fn transforms_into(&self, from: &str, to: &str, switched: bool) -> bool {
         let mut seen = BTreeSet::from([from]);
         let mut next = vec![from];
         while let Some(id) = next.pop() {
-            let uses = self.item_definition(id).into_iter().flat_map(|d| &d.uses);
-            for (_, action) in uses {
-                if let UseRule::Transform(rule) = &action.rule {
-                    if rule.target == to {
-                        return true;
-                    }
-                    if seen.insert(&rule.target) {
-                        next.push(&rule.target);
-                    }
+            let Some(def) = self.item_definition(id) else {
+                continue;
+            };
+            let targets = def.uses.values().filter_map(|a| match &a.rule {
+                UseRule::Transform(rule) => Some(&rule.target),
+                UseRule::SetTransform(rule) if switched => Some(&rule.change.target),
+                UseRule::SetTransformed(rule) if switched => Some(&rule.change.target),
+                _ => None,
+            });
+            let reverted = def.revert_to.iter().filter(|_| switched);
+            for target in targets.chain(reverted) {
+                if target == to {
+                    return true;
+                }
+                if seen.insert(target) {
+                    next.push(target);
                 }
             }
         }
@@ -325,6 +430,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
         let data = Catalog::load(&root).unwrap();
         let mut transforms = 0;
+        let (mut drugs, mut practices, mut instruments) = (0, 0, 0);
         for id in data.item_ids() {
             let def = data.item_definition(id).unwrap();
             for name in &def.use_actions {
@@ -336,18 +442,153 @@ mod tests {
                         assert!(data.item_kind(&rule.target).is_some(), "{id}: {rule:?}");
                         transforms += 1;
                     }
+                    UseRule::Drug(_) => drugs += 1,
+                    UseRule::Practice(_) => practices += 1,
+                    UseRule::Instrument(_) => instruments += 1,
+                    UseRule::SetTransform(rule) => {
+                        assert!(data.item_kind(&rule.change.target).is_some(), "{id}");
+                    }
+                    UseRule::SetTransformed(rule) => {
+                        assert!(data.item_kind(&rule.change.target).is_some(), "{id}");
+                    }
                     UseRule::Untyped => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }
         }
         assert!(transforms > 250, "{transforms}");
+        assert_eq!((drugs, practices, instruments), (60, 24, 15));
         let of = |id: &str| &data.item_definition(id).unwrap().uses;
         assert_eq!(rule(of("roller_shoes_off"), "transform").moves, 500);
         assert_eq!(keys(of("compbow")), ["loosen_limbs", "transform"]);
         let needs = rule(of("compbow"), "loosen_limbs").qualities;
         assert_eq!(needs, BTreeMap::from([("SCREW_FINE".to_owned(), 1)]));
-        assert!(data.transforms_into("compbow_low", "compbow_high"));
-        assert!(!data.transforms_into("compbow", "baton"));
+        assert!(data.transforms_into("compbow_low", "compbow_high", false));
+        assert!(!data.transforms_into("compbow", "baton", false));
+    }
+
+    fn parameters(id: &str, key: &str) -> UseRule {
+        let data = crate::catalog::checkout::data();
+        data.item_definition(id).unwrap().uses[key].rule.clone()
+    }
+
+    fn drug(id: &str) -> DrugUse {
+        let UseRule::Drug(drug) = parameters(id, "consume_drug") else {
+            panic!("{id}");
+        };
+        *drug
+    }
+
+    fn map(rows: &[(&str, i32)]) -> BTreeMap<String, i32> {
+        rows.iter().map(|&(id, n)| (id.to_owned(), n)).collect()
+    }
+
+    /// The parameters of `consume_drug` are BN's numbers. Read four real drugs
+    /// and compare them with their records and with the defaults of
+    /// iuse_actor.h.
+    #[test]
+    fn drug_parameters_of_bn_items() {
+        let heroin = drug("heroin");
+        assert_eq!(heroin.tools_needed, map(&[("syringe", 1)]));
+        let effects: Vec<_> = heroin.effects.iter().map(|e| (&*e.id, e.seconds)).collect();
+        assert_eq!(
+            effects,
+            [("pkill3", 480), ("pkill2", 1200), ("cough_suppress", 1000)]
+        );
+        assert_eq!((heroin.moves, heroin.snippet_chance), (100, 5));
+        assert_eq!(
+            (heroin.tolerance_factor, heroin.lightweight_factor),
+            (1.2, 0.8)
+        );
+        assert!(heroin.tolerance_applies && heroin.too_much_minutes == 10.);
+        let crack = drug("crack");
+        assert_eq!(crack.effects.len(), 3);
+        assert_eq!(crack.effects[0], crack.effects[2]);
+        assert_eq!(crack.effects[0].seconds, 6000);
+        assert_eq!(crack.stats, map(&[("hunger", -10)]));
+        assert_eq!(crack.fields, map(&[("fd_cracksmoke", 2)]));
+        assert_eq!(crack.charges_needed, map(&[("fire", 1)]));
+        assert_eq!(crack.tools_needed, map(&[("apparatus", -1)]));
+        let joint = drug("joint");
+        assert_eq!(joint.lit_item.as_deref(), Some("joint_lit"));
+        assert_eq!(joint.smoking_minutes, 4);
+        let pills = drug("vitamins");
+        assert_eq!(pills.vitamins.len(), 5);
+        assert!(pills.vitamins.values().all(|&range| range == (24, 48)));
+        assert_eq!(pills.message.as_deref(), Some("You take the %s."));
+    }
+
+    /// `train_skill` and `musical_instrument` take whole numbers, a skill id
+    /// and texts. A laptop and a banjo show them.
+    #[test]
+    fn practice_and_instrument_parameters_of_bn_items() {
+        let UseRule::Practice(laptop) = parameters("laptop", "train_skill") else {
+            panic!("laptop");
+        };
+        assert_eq!(laptop.skill, "computer");
+        let levels = (laptop.min_level, laptop.max_level);
+        assert_eq!((levels, laptop.xp, laptop.xp_chance), ((0, 3), 8, 90));
+        assert_eq!(laptop.interval_minutes, 12);
+        let UseRule::Instrument(banjo) = parameters("banjo", "musical_instrument") else {
+            panic!("banjo");
+        };
+        assert_eq!((banjo.volume, banjo.fun, banjo.fun_bonus), (18, -3, 2));
+        assert_eq!((banjo.speed_penalty, banjo.description_seconds), (18, 20));
+        assert_eq!((banjo.player_texts.len(), banjo.npc_texts.len()), (3, 0));
+    }
+
+    /// Small fixtures for the cases that no item of BN shows: the defaults,
+    /// the first row of a vitamin, the two spellings of a body part, a number
+    /// of turns, and data that BN refuses.
+    #[test]
+    fn defaults_edges_and_wrong_values() {
+        let rule = |action: Value| {
+            let uses = uses(json!([row("tool", json!({"use_action": action}))]), "tool");
+            uses.into_values().next().unwrap().rule
+        };
+        let UseRule::Drug(drug) = rule(json!({"type": "consume_drug",
+            "vitamins": [["iron", 1], ["iron", 5, 9]],
+            "effects": [{"id": "a", "duration": 480, "bp": "ARM_L"},
+                {"id": "b", "duration": "2 minutes", "bp": "arm_l"},
+                {"id": "c", "bp": "NUM_BP"}, {"id": "d", "bp": "tail", "permanent": true}],
+            "addiction_type_too_much": [["short"], ["cig", "nicotine"]]}))
+        else {
+            panic!("no drug");
+        };
+        assert_eq!(drug.vitamins, BTreeMap::from([("iron".to_owned(), (1, 1))]));
+        let doses: Vec<_> = drug
+            .effects
+            .iter()
+            .map(|e| (e.seconds, e.part.as_deref(), e.permanent))
+            .collect();
+        assert_eq!(
+            doses,
+            [
+                (480, Some("arm_l"), false),
+                (120, Some("arm_l"), false),
+                (0, None, false),
+                (0, None, true)
+            ]
+        );
+        assert_eq!(drug.too_much, [("cig".to_owned(), "nicotine".to_owned())]);
+        let UseRule::Instrument(flute) = rule(json!({"type": "musical_instrument",
+            "volume": 1, "fun": 2, "description_frequency": 90}))
+        else {
+            panic!("no instrument");
+        };
+        assert_eq!((flute.speed_penalty, flute.description_seconds), (10, 90));
+        for wrong in [
+            json!({"type": "train_skill", "training_msg": "x"}),
+            json!({"type": "train_skill", "training_skill": "computer"}),
+            json!({"type": "musical_instrument", "volume": 1, "fun": 1}),
+            json!({"type": "consume_drug", "moves": "fast"}),
+            json!({"type": "consume_drug", "effects": [{"duration": 1}]}),
+            json!({"type": "consume_drug", "effects": [{"id": "a", "duration": "5 parsecs"}]}),
+            json!({"type": "consume_drug", "effects": [{"id": "a", "duration": 3000000000_u64}]}),
+            json!({"type": "consume_drug", "vitamins": [["iron"]]}),
+        ] {
+            let kept = rule(wrong.clone());
+            assert!(matches!(kept, UseRule::Invalid(_)), "{wrong}: {kept:?}");
+        }
     }
 }

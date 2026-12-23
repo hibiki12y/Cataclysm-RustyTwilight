@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.208.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.209.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -105,6 +105,14 @@ The last command takes you back through the city. Use `@g` to escape a grab on t
 ## Manage zones
 
 Press **)** on the map, or pick **Zone manager** in the **F1** list, to see the loot and work zones of BN. Press **Enter** on a **new zone** row and choose two corners to make one. **E** names it, **T** changes its kind, **O** its options and **L** the layout of a blueprint. **A** turns it on or off, **U/D** move it in the list and **X** deletes it. **/** searches names and kind ids such as `LOOT_FOOD`. Zones are saved, but no automatic job sorts items into them yet. Only campaigns that started with the new rules have the manager.
+
+## Use items and read the messages
+
+Open these lists from the list of actions (**F1** in the terminal, **F4** in the tile window).
+
+- **Use item** folds, unfolds or changes an item that you carry. The chosen row shows the result, the time and the price. **Enter** confirms. Campaigns that start in 0.209.0 or later have this list.
+- **Pets and robots** shows what you can do with animals and robots beside you. Feeding, and moving items in or out of a pet's bag, stay in the `_` movement menu. All keys of that menu still work.
+- **Message log** also opens with **`\`** on the map. It shows the last 255 messages, newest first, and stays in the save. **/** searches. **E** and then `y` erases all messages.
 
 ## Check the time and wait
 
@@ -398,6 +406,7 @@ The save records the mod list and data fingerprints. If you set `--mods-dir`, su
 
 A BN import uses the mods in the `mods.json` of its world, in that order. Pass `--mods` to choose another list; CRT then says how it differs.
 Scripts stay off until you name their mods in `--lua-mods`. If mods are not installed, CRT names them and stops. Put them in `data/mods`, or leave them out with `--mods`. `--mods-dir` replaces `data/mods`, so its directory must be next to `data/json` and hold every mod, including `bn`.
+In a BN world that you first import with 0.209.0 or later, bodies on the ground keep their kind and rot, and can rise when their time comes. Lit explosives go off after the time they have left, but gas, fire and flash grenades do not go off. Abilities up to 100 are accepted. BN zones and mood entries come along.
 CRT lists mod options that have no effect yet on stderr when it starts or resumes. The tile window does not show this list.
 
 The optional Lua 5.4 build needs a C compiler. Use `--lua-mods` only for scripts you trust. Repeat that approval on each launch.
@@ -1450,11 +1459,13 @@ Stand beside the giver, press **"** to talk and **M** to review the job. Press *
 Accept the third Free Merchants job and deliver the ranch prospectus. Walk east along the southern road and north to the foreman at (89, 182). Pick up prospectus #166, return it to the merchant, then use the inside winch at the refugee center and save.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
 After resuming, press **8** twice to step outside, then press **|**, **6**, **G** and **.** to turn the other winch. Both winches operate the same ten-square gate. Check that the opening is clear of companions and cargo.
+
+This key file was written for the rules of 0.209.0, so the first command names them with `--rules`. A newer fight can end differently and leave the keys out of step.
 
 ## Check where a mission starts
 
@@ -1531,10 +1542,10 @@ Look under `missions` for the ranch foreman’s `chain`. It runs from job 1 thro
 ```sh
 cargo run --quiet --locked -- --audit-mission MISSION_RANCH_FOREMAN_1 --seed 42
 cargo run --quiet --locked -- --audit-mission MISSION_ROBOFAC_MERC_1_RADIO --seed 42
-cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
+cargo run --quiet --locked -- --campaign --rules 0.209.0 --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
 ```
 
-The final command replays the trip from the scrap trader to the refugee center merchant and back. Check for one entry in `npcs[0].completed` and 10,000 in `credit`. To play it yourself, open the merchant’s dialogue, press **I** and **.**, then pick up the agreement from the floor. Stand next to the scrap trader and press **"**, **C** and **.** to hand it over.
+The final command replays the trip from the scrap trader to the refugee center merchant and back. Check for one entry in `npcs[0].completed` and 10,000 in `credit`. To play it yourself, open the merchant’s dialogue, press **I** and **.**, then pick up the agreement from the floor. Stand next to the scrap trader and press **"**, **C** and **.** to hand it over. These keys also play by the rules of 0.209.0.
 
 ## Check fitted clothes on two floors
 
@@ -2993,7 +3004,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.208.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.209.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 A game keeps the rules of the release it started in, also after an upgrade.
 CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.

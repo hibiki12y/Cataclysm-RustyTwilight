@@ -317,6 +317,8 @@ fn native_undersize_and_fit_survive_import_and_can_be_adjusted() {
         "inv":[{"typeid":"jacket_leather","item_tags":["FIT","resized_small"]},{"typeid":"hoodie","item_tags":["OVERSIZE","FIT"]}]}});
     let save = BnSave::parse(&format!("# version 30\n{raw}"), catalog).unwrap();
     let mut start = fresh(catalog, "t_floor");
+    // The workshop takes the rules of its wave, so the wave comes first.
+    start.enable_wave(save.wave().unwrap()).unwrap();
     start.enable_repair_outcomes(388).unwrap();
     start.enable_tailoring_adjustments().unwrap();
     start.enable_garment_sizing().unwrap();
@@ -349,4 +351,51 @@ fn native_undersize_and_fit_survive_import_and_can_be_adjusted() {
         Some(GarmentSize::Oversize)
     );
     resume(&start, &w);
+}
+
+/// What: a split wetsuit is fitted like any garment, part by part. Why: BN
+/// fits each portion before the average, and the empty legs stay empty. How:
+/// preview the fitting of a loose suit, do it and ask each part.
+#[test]
+fn a_split_wetsuit_is_fitted_part_by_part() {
+    let fitted = (0..40).any(fits_the_wetsuit);
+    assert!(fitted, "no seed fits the suit");
+}
+
+/// One attempt. A failed roll of the seed answers false.
+fn fits_the_wetsuit(seed: u64) -> bool {
+    let (data, recipes) = data();
+    let mut w = fresh(data, "t_floor");
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let mut profile = CharacterProfile::valley(Survivor::new(data), 0);
+    profile.skills.insert("tailor".into(), 8);
+    w.set_survivor(profile.survivor(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_training(&profile).unwrap();
+    w.enable_repair_outcomes(seed).unwrap();
+    w.enable_tailoring_adjustments().unwrap();
+    let suit = data.item_kind("wetsuit_spring").unwrap();
+    assert_eq!(w.give_starting_item(suit).unwrap(), 1);
+    w.place_single_by_id(pos(1), "sewing_kit").unwrap();
+    for material in ["neoprene", "nylon", "rag"] {
+        w.place_item_by_id(pos(1), material, 6).unwrap();
+    }
+    assert_eq!(w.apply(Action::ToggleInstance(1)), Outcome::Worn(suit));
+    let parts = |w: &World| {
+        [BodyPart::Torso, BodyPart::ArmL, BodyPart::LegL].map(|p| w.clothing_encumbrance(p))
+    };
+    assert_eq!(parts(&w), [5, 5, 0]);
+    let preview = w.repair_preview(recipes, 1, &Default::default()).unwrap();
+    let fit = preview.tailoring.unwrap();
+    assert_eq!(
+        (fit.action, fit.encumbrance, fit.after),
+        (Adjustment::Refit, 5, 2)
+    );
+    let done = w.item_work(recipes, 1, ItemWork::Repair).unwrap();
+    let success = done.repair.unwrap().outcome == RepairOutcome::Refitted;
+    if success {
+        assert_eq!(parts(&w), [2, 2, 0]);
+    }
+    success
 }

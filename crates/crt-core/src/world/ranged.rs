@@ -5,7 +5,7 @@ mod ammo_effects;
 mod cone;
 mod disabling_ammo;
 mod explosion;
-pub(super) use explosion::BlastQueue;
+pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
 pub(super) mod flight;
 mod imported;
@@ -76,6 +76,18 @@ pub struct RangedReport {
         skip_serializing_if = "Option::is_none"
     )]
     pub cover: Option<crate::CoverHit>,
+    /// The action hit something, and every hit was a graze.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grazed: bool,
+}
+
+/// The items that a blast destroyed where the survivor could see them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlastToll {
+    pub destroyed: u16,
+    /// The catalog id of the first of them.
+    pub first: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
@@ -115,6 +127,9 @@ pub(super) struct RangedState {
     pub(super) recoil: f64,
     pub(super) explosives: Vec<ActiveExplosive>,
     pub(super) report: Option<RangedReport>,
+    /// What the last blasts destroyed in sight, for the message line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) toll: Option<BlastToll>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) gun_event: Option<crate::GunEvent>,
 }
@@ -154,6 +169,8 @@ struct Shot {
     reload_and_shoot: bool,
     draw_stamina: u32,
     dispersion: Dispersion,
+    /// The gun's skill, not capped as the dispersion's is.
+    skill: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +209,7 @@ impl World<'_> {
             recoil: MAX_RECOIL,
             explosives: Vec::new(),
             report: None,
+            toll: None,
             gun_event: None,
         });
         Ok(())
@@ -234,6 +252,10 @@ impl World<'_> {
             return self.recoil();
         }
         self.recoil_at(target) as u32
+    }
+
+    pub fn blast_toll(&self) -> Option<&BlastToll> {
+        self.ranged.as_ref()?.toll.as_ref()
     }
 
     pub fn ranged_report(&self) -> Option<&RangedReport> {
@@ -509,6 +531,7 @@ impl World<'_> {
             reload_and_shoot: gun.reload_and_shoot,
             draw_stamina,
             dispersion,
+            skill: self.skill(&gun.skill),
         })
     }
 
@@ -578,7 +601,13 @@ impl World<'_> {
             .find(|z| z.position == target && self.can_see(target))
             .and_then(|z| {
                 self.monster_definition(z.kind)
-                    .map(|d| z.trained_dodge(d.combat.dodge))
+                    .map(|d| self.monster_dodge(z, d.combat.dodge, self.elapsed_moves))
+            })
+            .or_else(|| {
+                // BN counts the dodge of a person as well.
+                let seen = self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE) && self.can_see(target);
+                let id = self.npc_at(target).filter(|_| seen)?.id;
+                Some(self.resident_dodge(id))
             })
             .unwrap_or(0.);
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);

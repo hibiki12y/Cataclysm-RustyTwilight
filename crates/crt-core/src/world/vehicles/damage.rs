@@ -2,6 +2,7 @@
 //! `damage_direct` and `mod_hp`. Crashes, wheels on a trap, blasts and every
 //! later cause end in [`Vehicle::strike`]. A part that breaks is reported once.
 use super::{PartDefinition, TankLiquid, Vehicle, VehicleCatalog, World};
+use crate::world::ranged::Contact;
 use crate::{random::Random, DamageType, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -202,9 +203,149 @@ impl World<'_> {
     /// part that the action broke.
     pub(super) fn release_blows(&mut self) -> Vec<BrokenPart> {
         for aim in self.breakage().held.take().into_iter().flatten() {
-            self.land(aim);
+            self.land(aim, None);
         }
         self.settle_broken_parts()
+    }
+
+    /// The squares of a vehicle on the active floor, as they stand when the
+    /// wheel of `contact` is where it was hit.
+    fn blast_squares(
+        &self,
+        contact: Option<Contact>,
+    ) -> impl Iterator<Item = (&Vehicle, usize, Point)> + '_ {
+        let driven = contact.map(|c| c.vehicle);
+        self.vehicles()
+            .filter(|v| v.zone == self.active_zone())
+            .flat_map(move |v| {
+                v.parts.iter().enumerate().filter_map(move |(i, part)| {
+                    let at = v.position(part.offset)?;
+                    let at = match contact {
+                        Some(c) if driven == Some(v.id) => c.place(at)?,
+                        _ => at,
+                    };
+                    Some((v, i, at))
+                })
+            })
+    }
+
+    /// Whether a working part stops movement through this square.
+    pub(in crate::world) fn blast_vehicle_obstacle(
+        &self,
+        at: Point,
+        contact: Option<Contact>,
+    ) -> bool {
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        self.blast_squares(contact).any(|(v, i, p)| {
+            let part = &v.parts[i];
+            let flags = &fleet.data.parts()[&part.part].flags;
+            p == at
+                && part.hp > 0
+                && flags.contains("OBSTACLE")
+                && !(part.systems.is_open() && flags.contains("OPENABLE"))
+        })
+    }
+
+    /// The record of a folded vehicle needs its item.
+    pub(in crate::world) fn holds_folded_vehicle(&self, item: u64) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| f.state.vehicles.iter().any(|v| v.folded_item == Some(item)))
+    }
+
+    pub(in crate::world) fn blast_vehicle_at(&self, at: Point, contact: Option<Contact>) -> bool {
+        self.blast_squares(contact).any(|(_, _, p)| p == at)
+    }
+
+    /// BN `vehicle::damage` without an aimed part: one part of the mount
+    /// takes a blow of a blast. A rotor in the last place of the mount takes
+    /// half of them before the draw. Armor on the mount takes the full blow.
+    pub(in crate::world) fn blast_mount(
+        &mut self,
+        at: Point,
+        amount: u16,
+        contact: Option<Contact>,
+        rolls: &mut Random,
+    ) {
+        if amount == 0 {
+            return;
+        }
+        let mounted: Vec<(u32, usize)> = self
+            .blast_squares(contact)
+            .filter(|&(_, _, p)| p == at)
+            .map(|(v, i, _)| (v.id, i))
+            .collect();
+        let Some(&(vehicle, last)) = mounted.last() else {
+            return;
+        };
+        let data = self
+            .fleet
+            .as_ref()
+            .expect("vehicle at the square")
+            .data
+            .clone();
+        let part = &self.vehicle(vehicle).expect("listed").parts[last];
+        let rotor = data.parts()[&part.part].rotor_diameter > 0;
+        let part = if rotor && rolls.below(2) == 0 {
+            last
+        } else {
+            let parts: Vec<_> = mounted.iter().filter(|m| m.0 == vehicle).collect();
+            parts[rolls.below(parts.len() as u64) as usize].1
+        };
+        let aim = Aim {
+            vehicle,
+            part,
+            kind: Some(DamageType::Bash),
+            amount,
+        };
+        if contact.is_some() {
+            // The wheel sweep has put its copy back and reads this result.
+            self.land(aim, contact);
+        } else {
+            self.blow_from_outside(aim);
+        }
+    }
+
+    /// A cargo part that breaks spills what it holds on its square.
+    fn spill_broken_cargo(&mut self, vehicle: u32, before: &[u16], contact: Option<Contact>) {
+        let fleet = self.fleet.as_ref().expect("enabled");
+        let v = self.vehicle(vehicle).expect("checked");
+        let spilled: Vec<_> = v
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|&(i, p)| {
+                p.hp == 0 && before[i] > 0 && fleet.data.parts()[&p.part].flags.contains("CARGO")
+            })
+            .filter_map(|(i, p)| {
+                let at = v.position(p.offset)?;
+                // A wheel blast hit the vehicle where it was at the contact.
+                let at = match contact.filter(|c| c.vehicle == vehicle) {
+                    Some(c) => c.place(at)?,
+                    None => at,
+                };
+                Some((i, at))
+            })
+            .collect();
+        let zone = v.zone.clone();
+        for (part, at) in spilled {
+            let v = self.vehicle_mut(vehicle);
+            let mut ids = Vec::new();
+            // Older records have one shared hold and keep it.
+            for i in (0..v.cargo_parts.len()).rev() {
+                if v.cargo_parts[i] == part {
+                    v.cargo_parts.remove(i);
+                    ids.push(v.cargo.remove(i));
+                }
+            }
+            if !ids.is_empty() {
+                ids.reverse();
+                self.drop_stored_items(&zone, at, ids.into_iter());
+                self.invalidate_visibility();
+            }
+        }
     }
 
     fn breakage(&mut self) -> &mut Breakage {
@@ -215,9 +356,9 @@ impl World<'_> {
     /// as BN `vehicle::damage` does with an aimed blow. Working armor on the
     /// mount takes the full blow and spares the rest, but nothing on the roof.
     /// A blow aimed at the armor itself meets it twice, as in BN. Lights,
-    /// coolers, sight and the engine follow at once. Unlike in BN, a closed
-    /// door does not take a blow aimed at its `DOOR_MOTOR`, because doors have
-    /// no state here yet.
+    /// coolers, sight and the engine follow at once. A blow aimed at a
+    /// `DOOR_MOTOR` lands on the closed door of its mount, as in BN, in the
+    /// waves that have vehicle doors.
     ///
     /// Returns what broke. While a vehicle action is under way, for example
     /// for a monster that explodes under the wheels, the blow lands at the end
@@ -347,11 +488,11 @@ impl World<'_> {
             held.push(aim);
             return vec![];
         }
-        self.land(aim);
+        self.land(aim, None);
         self.settle_broken_parts()
     }
 
-    fn land(&mut self, aim: Aim) {
+    fn land(&mut self, aim: Aim, contact: Option<Contact>) {
         let Aim {
             vehicle,
             part,
@@ -360,11 +501,15 @@ impl World<'_> {
         } = aim;
         let mut v = self.vehicle(vehicle).expect("checked").clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let before: Vec<_> = v.parts.iter().map(|p| p.hp).collect();
         match kind {
             Some(kind) => self.pierce_mount(&mut v, &data, part, kind, amount),
             None => self.crash_vehicle(&mut v, &data, part, amount),
         }
         *self.vehicle_mut(vehicle) = v;
+        if self.blast_damage_enabled() {
+            self.spill_broken_cargo(vehicle, &before, contact);
+        }
         self.reconcile_vehicle_power();
         self.refresh_vehicle_sight();
         self.refresh_senses();
@@ -380,6 +525,15 @@ impl World<'_> {
         amount: u16,
     ) {
         let def = |p: &super::VehiclePart| &data.parts()[&p.part];
+        // A blow at a door motor lands on the strongest closed door of the
+        // mount, a broken one too.
+        let part = if self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)
+            && def(&v.parts[part]).flags.contains("DOOR_MOTOR")
+        {
+            v.door_behind_motor(data, part).unwrap_or(part)
+        } else {
+            part
+        };
         let hit = def(&v.parts[part]);
         let offset = v.parts[part].offset;
         let armor = v
@@ -405,3 +559,6 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

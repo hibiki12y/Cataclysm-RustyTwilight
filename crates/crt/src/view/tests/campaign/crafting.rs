@@ -317,7 +317,7 @@ fn a_short_status_line_keeps_the_name_of_the_product() {
 #[test]
 fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
     use crt_core::Direction::{East, West};
-    let mut game = shelter();
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>").unwrap();
     let gate = game.mission.region_exit(East).unwrap();
     assert_eq!(game.mission.world.player(), gate);
@@ -362,6 +362,8 @@ fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
 fn a_mistake_shows_the_lost_ingredient_and_takes_a_new_one() {
     let mut game = shelter();
     game.replay("^,56b").unwrap();
+    // The chapter teaches the dish only with the skill. The mistake needs none.
+    game.mission.learn_for_test("liver_onion");
     let world = &mut game.mission.world;
     let shelf = world.instance(19).unwrap().position.unwrap();
     // One piece of liver has four charges.
@@ -752,4 +754,704 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
         assert_eq!(world.elapsed_moves(), 100);
         assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
     }
+}
+
+/// A split garment shows each group of parts with its own values, in both
+/// languages at both widths, and a long item id drops words, never a group.
+/// Open the item list on the vest and a wetsuit, then ask the line itself.
+#[test]
+fn split_armor_lists_every_group_of_parts() {
+    let mut game = shelter();
+    let (data, _) = populated_catalog();
+    let world = &mut game.mission.world;
+    let [vest, suit] = ["ballistic_vest_heavy", "wetsuit_spring"].map(|name| {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap()
+    });
+    for (id, ko, en) in [
+        (
+            vest,
+            "몸통 100%/13  양팔·양다리 40%/6",
+            "Torso 100%/13  Arms·Legs 40%/6",
+        ),
+        (
+            suit,
+            "몸통·양팔 90%/5  양다리 30%/0",
+            "Torso·Arms 90%/5  Legs 30%/0",
+        ),
+    ] {
+        let mut list = reload(&game);
+        list.key(';').unwrap();
+        for _ in 0..40 {
+            if frame(&list, Language::En).contains(en) {
+                break;
+            }
+            list.key('s').unwrap();
+        }
+        screens(&list, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}")
+        });
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let armor = game.mission.world.armor_instance_stats(id).unwrap();
+            for number in [id, 1_234_567] {
+                for cols in [MIN_COLS, 80] {
+                    let cols = usize::from(cols);
+                    let line = view.split_status(number, armor, "", "", cols);
+                    assert!(line.contains(language.text(ko, en)), "{line}");
+                    assert!(line.width() <= cols, "{line}");
+                }
+            }
+        }
+    }
+}
+
+/// The square of the workbench shelf with the cookbook, which is item 56.
+fn shelf(game: &Session) -> crt_core::Point {
+    let book = game.mission.world.instance(56).unwrap();
+    assert_eq!(game.mission.world.item_id(book.kind), "cookbook");
+    book.position.unwrap()
+}
+
+/// One call raises a skill by at most one level.
+fn raise(game: &mut Session, skill: &str, level: u8) {
+    while game.mission.world.skill(skill) < level {
+        game.mission.world.practice(skill, 10_000, level);
+    }
+}
+
+fn learned(game: &Session) -> Vec<String> {
+    let all = game.mission.learned_recipes().unwrap();
+    all.iter().cloned().collect()
+}
+
+/// Change one value of a save, sign it again and expect that it is refused.
+/// Signing it unchanged must still load.
+fn refused(game: &Session, edits: &[(&str, serde_json::Value)]) {
+    let (data, maps) = populated_catalog();
+    let load = |file| {
+        let bytes = crate::checkpoint::signed(file).unwrap();
+        crate::checkpoint::decode_with_maps(&bytes, data, maps)
+    };
+    let file: serde_json::Value = serde_json::from_slice(&encode(game)).unwrap();
+    assert!(load(file.clone()).is_ok());
+    for (path, value) in edits {
+        let mut bad = file.clone();
+        let state = &mut bad["game"]["state"];
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        state.pointer_mut(parent).unwrap()[key] = value.clone();
+        assert!(load(bad).is_err(), "{path} {value}");
+    }
+}
+
+const BOOK_DISHES: [&str; 7] = [
+    "fried_tripe",
+    "grilled_sweetbread",
+    "humble_pie",
+    "jam_fruit",
+    "macaroni_helper",
+    "mayonnaise",
+    "stewed_tripe",
+];
+
+/// A new campaign lists the recipes of a book in reach next to the known
+/// ones, with a mark, the level of the book and its name. Without the skill
+/// there is none. The menu shows both languages at both screen sizes.
+#[test]
+fn the_menu_marks_recipes_that_only_a_book_offers() {
+    let mut game = shelter();
+    game.replay("+/mayonnaise.").unwrap();
+    assert!(game.crafting.rows(&game.mission).is_empty());
+    game.replay("+").unwrap();
+    raise(&mut game, "cooking", 1);
+    let rows: Vec<_> = crate::controls::CraftMenu::default()
+        .rows(&game.mission)
+        .iter()
+        .filter(|r| !game.mission.knows_recipe(&r.id))
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(rows, BOOK_DISHES);
+    game.replay("+/mayonnaise.").unwrap();
+    screens(&game, |lang, screen| {
+        let mark = format!("{} mayonnaise", lang.text("[책]", "[B]"));
+        assert!(screen.contains(&mark), "{screen}");
+        let level = format!("{} 1", lang.text("책", "Book"));
+        assert!(screen.contains(&level), "{screen}");
+    });
+    game.replay("++/pointy_stick.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("[책]", "[B]")), "{screen}");
+    });
+}
+
+/// Mayonnaise at cooking 1 is certain to be memorized from the cookbook: nine
+/// minutes are far longer than the time BN expects. A mistake draws nothing.
+/// The number of the row replays to the same recipe, and the recipe stays
+/// known after a reload, without the mark and after the book is gone. An
+/// edited report is refused.
+#[test]
+fn crafting_from_a_book_teaches_the_recipe_and_keeps_it() {
+    let mut game = shelter();
+    raise(&mut game, "cooking", 1);
+    let at = shelf(&game);
+    let supplies = [
+        ("butter", 2),
+        ("powder_eggs", 1),
+        ("pickle", 1),
+        ("salt", 1),
+        ("ceramic_bowl", 1),
+        ("bottle_plastic", 1),
+    ];
+    let stock = |game: &mut Session| {
+        for (id, n) in supplies {
+            game.mission.world.place_item_by_id(at, id, n).unwrap();
+        }
+    };
+    stock(&mut game);
+    let start = game.mission.clone();
+    game.replay("+/mayonnaise..").unwrap();
+    for _ in 0..50 {
+        let report = game.mission.craft_report().unwrap();
+        if report.completed {
+            break;
+        }
+        assert_eq!(report.recall, None);
+        stock(&mut game);
+        game.replay("+>").unwrap();
+    }
+    let report = game.mission.craft_report().unwrap().clone();
+    let recall = report.recall.clone().unwrap();
+    let guide = recall.guide.clone().unwrap();
+    assert!(report.completed && recall.learned, "{report:?}");
+    assert_eq!((guide.book.as_str(), guide.level), ("cookbook", 1));
+    assert_eq!(learned(&game), ["mayonnaise"]);
+    screens(&game, |lang, screen| {
+        let line = lang.text("+1 제작법", "+1 recipe");
+        assert!(screen.contains(line), "{screen}");
+    });
+    if !game.commands().contains("+>") {
+        let mut replay = Session::new(start);
+        replay.replay(game.commands()).unwrap();
+        assert_eq!(replay.mission.craft_report(), Some(&report));
+    }
+    let copy = reload(&game);
+    assert_eq!(copy.mission.craft_report(), Some(&report));
+    assert_eq!(learned(&copy), ["mayonnaise"]);
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[
+            ("/craft_report/recall/guide/level", 2.into()),
+            ("/craft_report/recall/guide/book", "mag_fiction".into()),
+            ("/learned", serde_json::json!([])),
+            ("/learned", serde_json::json!(["pointy_stick"])),
+        ],
+    );
+    game.replay("+/mayonnaise.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("[책]", "[B]")), "{screen}");
+    });
+}
+
+/// The book only has to start the work. A casing of an unknown recipe is
+/// saved half done after the manual is taken to pieces, loads, is finished,
+/// and BN then computes the chance as for a book of level 1.
+#[test]
+fn a_started_craft_goes_on_without_its_book() {
+    let mut game = shelter();
+    raise(&mut game, "fabrication", 3);
+    game.mission.world.seed_combat(13);
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let manual = world.place_single_by_id(at, "manual_pistol").unwrap();
+    for (id, n) in [("22_casing", 10), ("oxy_powder", 100)] {
+        world.place_item_by_id(at, id, n).unwrap();
+    }
+    let recipes = game.mission.recipes().unwrap();
+    assert!(!game.mission.knows_recipe("22_casing_new"));
+    let world = &mut game.mission.world;
+    let part = world.craft_for(recipes, "22_casing_new", 1, 100).unwrap();
+    assert!(!part.completed && part.recall.is_none(), "{part:?}");
+    game.mission
+        .item_work(manual, crt_core::crafting::ItemWork::Dismantle)
+        .unwrap();
+    assert!(game.mission.world.instance(manual).is_none());
+    assert!(game
+        .mission
+        .world
+        .recipe_guide(recipes, "22_casing_new")
+        .is_none());
+    let mut copy = reload(&game);
+    assert!(copy.mission.world.current_craft().is_some());
+    copy.replay("+>").unwrap();
+    let report = copy.mission.craft_report().unwrap().clone();
+    let recall = report.recall.clone().unwrap();
+    assert!(
+        report.completed && recall.guide.is_none() && recall.learned,
+        "{report:?}"
+    );
+    assert_eq!(learned(&copy), ["22_casing_new"]);
+    assert_eq!(encode(&reload(&copy)), encode(&copy));
+}
+
+/// BN teaches a chapter's recipes by the level of each one alone, before the
+/// practice of the chapter. The last points of cooking 2 show the order: the
+/// chapter teaches jam and then raises cooking to the level that learns it
+/// without a book.
+#[test]
+fn a_chapter_teaches_by_level_before_its_practice() {
+    let mut game = shelter();
+    game.replay(",56b").unwrap();
+    assert!(learned(&game).is_empty());
+    let mut skilled = shelter();
+    raise(&mut skilled, "cooking", 1);
+    skilled.replay(",56b").unwrap();
+    assert_eq!(learned(&skilled), BOOK_DISHES);
+    let mut close = shelter();
+    raise(&mut close, "cooking", 2);
+    let mut probe = close.mission.world.clone();
+    let mut points = 0;
+    while probe.skill("cooking") == 2 {
+        probe.practice("cooking", 1, 10);
+        points += 1;
+    }
+    for _ in 30..points {
+        close.mission.world.practice("cooking", 1, 10);
+    }
+    assert!(!close.mission.knows_recipe("jam_fruit"));
+    close.replay(",56b").unwrap();
+    assert_eq!(close.mission.world.skill("cooking"), 3);
+    let report = close.mission.work_report().unwrap();
+    assert!(report.learned.contains("jam_fruit"), "{report:?}");
+    let copy = reload(&close);
+    assert_eq!(learned(&copy), learned(&close));
+    assert_eq!(encode(&copy), encode(&close));
+    // A report that claims a recipe of no such book is refused.
+    refused(
+        &close,
+        &[
+            ("/work_report/learned", serde_json::json!(["two_way_radio"])),
+            ("/work_report/lesson", "another".into()),
+        ],
+    );
+}
+
+/// A radio has no book, so only its parts can teach it. The lesson is saved,
+/// loads with the recipe known, and the line for it fits the smallest screen.
+#[test]
+fn dismantling_teaches_a_recipe_of_no_book() {
+    let mut game = shelter();
+    raise(&mut game, "electronics", 7);
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let radio = world.place_single_by_id(at, "two_way_radio").unwrap();
+    world.place_item_by_id(at, "screwdriver", 1).unwrap();
+    let iron = world.place_single_by_id(at, "soldering_ethanol").unwrap();
+    world.set_initial_charge(iron, 500).unwrap();
+    assert!(!game.mission.knows_recipe("two_way_radio"));
+    // Half an hour of work takes three requests of ten minutes each.
+    for _ in 0..3 {
+        game.mission
+            .item_work(radio, crt_core::crafting::ItemWork::Dismantle)
+            .unwrap();
+    }
+    let report = game.mission.work_report().unwrap().clone();
+    assert_eq!(report.lesson, Some(crt_core::crafting::Lesson::Learned));
+    assert_eq!(learned(&game), ["two_way_radio"]);
+    screens(&game, |lang, screen| {
+        let line = lang.text("+1 제작법", "+1 recipe");
+        assert!(screen.contains(line), "{screen}");
+    });
+    let copy = reload(&game);
+    assert!(copy.mission.knows_recipe("two_way_radio"));
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[
+            ("/work_report/lesson", "another".into()),
+            ("/work_report/lesson", "unskilled".into()),
+            (
+                "/learned",
+                serde_json::json!(["two_way_radio", "pointy_stick"]),
+            ),
+        ],
+    );
+}
+
+/// A campaign of the release before keeps its rules: no recipe comes from a
+/// book in reach, and a chapter still teaches a dish without the skill.
+#[test]
+fn an_earlier_campaign_keeps_its_book_rules() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    raise(&mut game, "cooking", 1);
+    game.replay("+/mayonnaise.").unwrap();
+    assert!(game.crafting.rows(&game.mission).is_empty());
+    let mut unskilled = earlier();
+    unskilled.replay(",56b").unwrap();
+    assert_eq!(learned(&unskilled), ["liver_onion"]);
+    let copy = reload(&unskilled);
+    assert_eq!(encode(&copy), encode(&unskilled));
+}
+
+/// The kit repair and the cleaning tool as a player sees them. An imported
+/// survivor with a worn rifle reads what M does, repairs it with one key,
+/// opens the list of the gun from the pipe cleaner and replays the same keys.
+/// Every screen is checked in Korean and English at both sizes.
+#[test]
+fn gun_kit_repair_and_cleaning_tools_show_on_screen() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":8},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000,
+            "contents":[{"typeid":"stanag30","contents":[{"typeid":"223","charges":11}]}]},
+        "inv":[{"typeid":"large_repairkit"},{"typeid":"pipe_cleaner"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(";/m4a1.").unwrap();
+    shows(
+        &game,
+        &[("M 총 수리", "M fix gun"), ("손상 1→0", "wear 1→0")],
+    );
+    game.key('m').unwrap();
+    assert_eq!(game.mission.world.gun_damage(id), Some(0));
+    shows(&game, &[("총 수리 완료", "Gun fully repaired")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("분산 10→8", "dispersion 10→8")]);
+    game.key('m').unwrap();
+    assert!(game.mission.world.gun_accurized(id));
+    shows(&game, &[("정밀 조정 완료", "Gun accurized")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("정밀 조정됨", "accurized")]);
+    // Nothing has a fault, so the cleaning tool only says so. The first
+    // semicolon closes the item screen, the second opens it again.
+    game.replay(&format!(";;{cleaner}")).unwrap();
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("손볼 총이 없습니다", "There is no gun to clean or mend")],
+    );
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(replay.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// A cleaning tool opens the fault list of the wielded gun, with the words of
+/// the fault methods on the same screen as for the gun itself.
+#[test]
+fn a_cleaning_tool_opens_the_gun_fault_list() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":["fault_gun_chamber_spent"]},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(&format!(";{cleaner}")).unwrap();
+    shows(&game, &[("L 총기 정비", "L Gun maintenance")]);
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+    );
+}
+
+/// A forged report must be refused when the game is loaded. `restore_work`
+/// is the check that the checkpoint loader runs on the saved report.
+fn accepts(game: &Session, report: crt_core::crafting::WorkReport) -> bool {
+    let learned = game.mission.learned_recipes().cloned().unwrap_or_default();
+    game.mission
+        .clone()
+        .restore_work(Some(report), &learned)
+        .is_ok()
+}
+
+/// A finished cleaning is forged: onto the cleaning tool, and as the method
+/// that also lubricates.
+#[test]
+fn a_forged_cleaning_report_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":1},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","faults":["fault_gun_blackpowder"]},
+        "inv":[{"typeid":"pipe_cleaner"},{"typeid":"screwdriver"},{"typeid":"rag"},
+            {"typeid":"bottle_plastic","contents":[{"typeid":"vinegar","charges":5}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/pipe_cleaner.l").unwrap();
+    shows(&game, &[("흑색화약 세척", "Clean blackpowder")]);
+    game.key('.').unwrap();
+    // The long job stops now and then, and the same keys go on with it.
+    for _ in 0..40 {
+        if game.mission.work_report().unwrap().completed {
+            break;
+        }
+        game.replay(";/pipe_cleaner.l.").unwrap();
+    }
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(report.completed, "{report:?}");
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report.clone();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    forged.item = cleaner.unwrap().id;
+    forged.kind = "pipe_cleaner".into();
+    assert!(!accepts(&game, forged));
+    let mut forged = report;
+    forged.action = crt_core::crafting::ItemWork::Maintain(
+        crt_core::crafting::GunMaintenance::CleanBlackpowderAndLube,
+    );
+    assert!(!accepts(&game, forged));
+}
+
+/// A kit with charges of its own, as the furniture kits of the data and the
+/// kits of some mods, pays from itself. The finished repair must pass the
+/// check that the checkpoint loader runs, and no other holder may.
+#[test]
+fn gun_repair_paid_from_the_kits_own_charges_loads() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"fake_gridsmallgunkit","charges":1000}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    let kit = report.consumption.tools[0].id;
+    assert_eq!(report.consumption.reusable, [kit].into());
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report;
+    forged.consumption.tools[0].id = kit + 1000;
+    assert!(!accepts(&game, forged));
+}
+
+/// Opening the fault list of the selected gun keeps the search, so that the
+/// list behind it is the one that the player left.
+#[test]
+fn a_gun_opened_from_a_search_keeps_the_search() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"}},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.l").unwrap();
+    assert!(game.menu.maintenance.is_some());
+    assert_eq!(game.menu.filter, "m4a1");
+}
+
+/// The paid record of a kit repair names a cell that fits and one kit.
+#[test]
+fn a_forged_gun_repair_payment_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"large_repairkit"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(accepts(&game, report.clone()));
+    let forgeries: [fn(&mut crt_core::crafting::WorkReport); 6] = [
+        |r| r.consumption.tools[0].id = 0,
+        |r| r.consumption.tools[0].kind = "rag".into(),
+        |r| r.consumption.tools[0].holder = Some(1),
+        |r| r.consumption.reusable.clear(),
+        |r| r.consumption.implant_j = 1,
+        |r| {
+            let holder = r.consumption.tools[0].id;
+            r.consumption.reusable = [holder].into();
+        },
+    ];
+    // A kit without charges of its own never pays from itself.
+    let own: fn(&mut crt_core::crafting::WorkReport) = |r| {
+        let kit = *r.consumption.reusable.first().unwrap();
+        r.consumption.tools[0].id = kit;
+        r.consumption.tools[0].kind = "large_repairkit".into();
+    };
+    for (n, forge) in forgeries.iter().chain([&own]).enumerate() {
+        let mut forged = report.clone();
+        forge(&mut forged);
+        assert!(!accepts(&game, forged), "forgery {n}");
+    }
+}
+
+/// The item menu offers to reinforce an intact bat, then tells the result of
+/// the attempt in the words for a weapon, in both languages and sizes.
+#[test]
+fn an_intact_bat_offers_reinforcement_in_the_item_menu() {
+    let mut game = shelter();
+    // Reinforcing needs better light than mending, as in BN.
+    let lamp = populated_catalog().0.item_kind("atomic_lamp").unwrap();
+    game.mission.world.give_starting_item(lamp).unwrap();
+    game.replay("aed;2").unwrap();
+    let preview = game.mission.world.repair_preview(
+        populated_catalog().0.recipe_catalog().unwrap(),
+        2,
+        &Default::default(),
+    );
+    assert!(preview.is_ok(), "{preview:?}");
+    screens(&game, |lang, screen| {
+        for hint in [lang.text("M 보강", "M reinforce"), "splinter"] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('m').unwrap();
+    let done = game.mission.world.reinforced(2);
+    screens(&game, |lang, screen| {
+        let result = if done {
+            lang.text("보강 완료", "Reinforced")
+        } else {
+            lang.text("보강 실패, 변화 없음", "Not reinforced")
+        };
+        assert!(screen.contains(result), "{screen}");
+        if done {
+            let status = lang.text("보강 손상 0/4", "Reinforced Wear 0/4");
+            assert!(screen.contains(status), "{screen}");
+        }
+    });
+}
+
+/// A crafted halberd that breaks in a fight reports the held stick and how
+/// many parts lie on the floor or are lost, at both minimum sizes.
+#[test]
+fn a_broken_halberd_names_its_parts() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        combat: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut game.mission.world;
+    let at = world.player();
+    for name in ["duct_tape", "blade", "stick_long"] {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap();
+    }
+    let recipes = data.recipe_catalog().unwrap();
+    let id = world
+        .craft(recipes, "makeshift_halberd", 1)
+        .unwrap()
+        .produced[0];
+    if world.instance(id).unwrap().position.is_some() {
+        world.apply(crt_core::Action::Pickup(id));
+    }
+    if let Some(other) = world.weapon_instance().filter(|&other| other != id) {
+        world.apply(crt_core::Action::ToggleInstance(other));
+    }
+    if world.weapon_instance() != Some(id) {
+        world.apply(crt_core::Action::ToggleInstance(id));
+    }
+    assert_eq!(world.weapon_instance(), Some(id));
+    let zombie = crt_core::ZombieStats {
+        hp: 500,
+        speed: 1,
+        vision_night: 2,
+        melee_dice: 1,
+        melee_dice_sides: 1,
+        attack_cost: 100,
+    };
+    let toward = crt_core::Direction::ALL
+        .into_iter()
+        .find(|&d| {
+            at.neighbor(d)
+                .is_some_and(|p| world.spawn_zombie(p, zombie).is_ok())
+        })
+        .expect("free square");
+    world.set_weapon_wear(crt_core::WeaponWear::Always);
+    world.seed_combat(1);
+    for _ in 0..100 {
+        if world.instance(id).is_none() {
+            break;
+        }
+        world.apply(crt_core::Action::Step(toward));
+    }
+    let parts = world.last_weapon_parts().to_vec();
+    assert!(!parts.is_empty());
+    let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+    let floor = count(crt_core::PartFate::Dropped);
+    let lost = count(crt_core::PartFate::Destroyed);
+    let held = count(crt_core::PartFate::Held) == 1;
+    assert!(held, "the seed leaves the stick in hand: {parts:?}");
+    screens(&game, |lang, screen| {
+        let line = format!(
+            "{}  {} {floor}  {} {lost}  {}",
+            lang.text("무기가 부서져 흩어짐", "Weapon broke apart"),
+            lang.text("바닥", "floor"),
+            lang.text("소실", "lost"),
+            lang.text("쥠", "holding"),
+        );
+        assert!(screen.contains(&line), "{line}\n{screen}");
+    });
 }

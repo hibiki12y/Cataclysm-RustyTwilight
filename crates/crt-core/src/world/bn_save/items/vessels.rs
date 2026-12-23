@@ -20,6 +20,7 @@ impl Inventory<'_> {
         let id = child["typeid"]
             .as_str()
             .context("missing contained item typeid")?;
+        let id = super::current_id(self.data, id);
         let content = self
             .data
             .item_definition(id)
@@ -31,7 +32,18 @@ impl Inventory<'_> {
             return Ok(None);
         };
         let mut item = self.item(child, flag, row.depth + 1)?;
-        let n = u16::try_from(item.charges.context("missing liquid count")?)?;
+        // A portable vessel holds at most 65,535 charges in CRT.
+        let named = item.charges.unwrap_or_else(|| {
+            let room = u128::from(slot.capacity_ml) * u128::from(content.stack_size)
+                / (content.volume_ml as u128).max(1);
+            u32::from(content.default_charges).min(u32::try_from(room).unwrap_or(u32::MAX))
+        });
+        let n = u16::try_from(named).unwrap_or_else(|_| {
+            self.warnings
+                .insert("Liquid beyond 65535 charges in one vessel was omitted.".into());
+            u16::MAX
+        });
+        item.charges = Some(u32::from(n));
         ensure!(
             n > 0
                 && (slot.seals || def.unseals_into.is_some() || def.opened_package)
@@ -61,6 +73,8 @@ impl Inventory<'_> {
             );
         }
         item.container = Some(row.id.into());
+        // The reinforcement, like `native`, stays that of the vessel.
+        item.alterations = vessel.alterations.take().filter(|a| a.reinforced);
         item.native = vessel.native.take();
         Ok(Some(item))
     }

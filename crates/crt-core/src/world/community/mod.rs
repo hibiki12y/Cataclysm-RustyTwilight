@@ -5,6 +5,10 @@ mod aggression;
 mod back_bay;
 mod bile;
 mod body;
+pub use body::{
+    Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
+    ResidentEffect, ResidentImplant, ResidentPart, ResidentTrait, Rules,
+};
 mod camp_upgrades;
 mod chains;
 mod collapse;
@@ -28,6 +32,7 @@ mod factory;
 mod farm;
 pub use factory::MerchantCamp;
 mod features;
+mod fetched;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -100,7 +105,10 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    body::PROFILE,
     talk::TALK,
+    aggression::GRUDGE,
+    fetched::FETCHED,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -204,7 +212,13 @@ struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<Box<body::Profile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grudge: Option<aggression::Grudge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fetched: Option<fetched::Fetched>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
@@ -415,6 +429,14 @@ impl World<'_> {
         for item in self.map.catalog().item_definitions() {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
         }
+        // What a resident dodges with is not part of the class record. A
+        // class without rules of its own for it adds nothing.
+        if self.in_wave(super::gates::COMBAT_LINE_OF_FIRE) {
+            let own = |class: &data::Class| !class.dexterity.plain() || !class.teacher.plain();
+            for (id, class) in data.classes().iter().filter(|(_, class)| own(class)) {
+                fingerprint.record(&(id, &class.dexterity, &class.teacher))?;
+            }
+        }
         self.community = Some(Community {
             data: data.clone(),
             teacher_seed: None,
@@ -513,6 +535,18 @@ impl World<'_> {
             && self.map.standing_cost(p).is_some()
             && self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+            && self
+                .map
+                .at(p)
+                .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
+    /// Where a resident can walk, which includes a parked vehicle. Nobody is
+    /// put there: that is [`Self::npc_square_free`].
+    fn npc_can_enter(&self, p: Point) -> bool {
+        p != self.player
+            && self.foothold(p).is_some()
+            && self.npc_at(p).is_none()
             && !self.zombies.iter().any(|z| z.position == p)
             && self
                 .map

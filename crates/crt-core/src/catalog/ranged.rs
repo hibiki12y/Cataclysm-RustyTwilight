@@ -10,9 +10,11 @@ mod modes;
 mod modifications;
 mod payloads;
 mod pulses;
+mod traits;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
 pub use pulses::{PulseRadii, PulseTool};
+pub(crate) use traits::{BlastTraits, Burst, Cookoff};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,9 +51,23 @@ pub(crate) struct FiringEffects {
     pub(crate) skips_mod_wear: bool,
     #[serde(skip)]
     pub(crate) flight: FlightTags,
+    // The grading facts. `item_rules` records them, so released campaigns
+    // that hash this struct do not change.
+    #[serde(skip)]
+    pub(crate) nogib: bool,
+    #[serde(skip)]
+    pub(crate) no_damage: bool,
+    /// WIDE, SHOT or BOUNCE.
+    #[serde(skip)]
+    pub(crate) wide: bool,
 }
 
 impl FiringEffects {
+    /// NOGIB, NO_DAMAGE and whether the projectile is wide.
+    pub(crate) fn grading(self) -> (bool, bool, bool) {
+        (self.nogib, self.no_damage, self.wide)
+    }
+
     fn from_tags(tags: &BTreeSet<String>) -> Self {
         Self {
             recycled: tags.contains("RECYCLED"),
@@ -61,6 +77,11 @@ impl FiringEffects {
                 .iter()
                 .any(|&key| tags.contains(key)),
             flight: FlightTags::from_tags(tags),
+            nogib: tags.contains("NOGIB"),
+            no_damage: tags.contains("NO_DAMAGE"),
+            wide: ["WIDE", "SHOT", "BOUNCE"]
+                .iter()
+                .any(|&key| tags.contains(key)),
         }
     }
 }
@@ -103,7 +124,7 @@ pub struct GunStats {
     #[serde(skip)]
     pub(crate) wear_dispersion: i32,
     #[serde(skip)]
-    pub(crate) wear_level: u8,
+    pub(crate) wear_level: i8,
     pub(crate) handling: i32,
     divider: f64,
     projectile: Projectile,
@@ -328,6 +349,11 @@ impl ShotStats {
             .map_or(100, Impact::armor_percent)
     }
 
+    /// The damage before armor and before the cut to whole numbers.
+    pub(crate) fn total_damage(&self) -> f64 {
+        self.impacts.iter().map(Impact::total).sum()
+    }
+
     /// BN first subtracts penetration from armor, scales that remainder,
     /// then applies the damage multiplier to the damage that got through.
     pub fn damage_after_armor(&self, kind: DamageType, armor: u32) -> u16 {
@@ -420,7 +446,7 @@ impl Catalog {
         let mut impacts = damage::combine(&base.damage, ammo_damage, draw);
         if weapon.wear_level > 0 {
             for unit in &mut impacts {
-                unit.apply_wear(weapon.wear_level);
+                unit.apply_wear(weapon.wear_level as u8);
             }
         }
         let damage = impacts

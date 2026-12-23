@@ -1,5 +1,6 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
+mod blast;
 mod character;
 mod community;
 mod crafting;
@@ -11,7 +12,9 @@ mod masks;
 mod mobility;
 mod native_animals;
 mod native_city;
+mod native_construction;
 mod native_followups;
+mod native_grid_cables;
 mod native_horde;
 mod native_packs;
 mod native_residents;
@@ -19,6 +22,7 @@ mod native_tracker;
 mod native_travel;
 mod needs;
 mod powers;
+mod relics;
 mod senses;
 mod tactics;
 mod vehicles;
@@ -30,9 +34,20 @@ use crate::checkpoint::imported_by;
 use crate::mission::{CampaignRules, Start};
 
 fn campaign(kit: Option<&str>) -> Session<'static> {
+    started(kit, Default::default())
+}
+
+/// The same campaign for a script that walks past monsters and then reads
+/// exact values. A new rule of a fight does not reach it.
+fn pinned_campaign(kit: Option<&str>) -> Session<'static> {
+    started(kit, crate::mission::CampaignRules::pinned())
+}
+
+fn started(kit: Option<&str>, campaign_rules: crate::mission::CampaignRules) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let start = Start {
         campaign: true,
+        campaign_rules,
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         ranged_kit: kit,
@@ -221,7 +236,7 @@ fn cycling_exits_updates_both_maps_and_does_not_move_the_survivor() {
 /// round trip marks both regions as visited and a restart clears the chart.
 #[test]
 fn arrival_gate_and_selected_direction_survive_a_round_trip() {
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     let initial = frame(&game, Language::En);
     // A guard interrupts the initial walk. Equip the bat and jacket, then
     // resume after each contact until the east gate is reachable.
@@ -272,7 +287,7 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
 /// valley. The local map name, address and trail connections all change.
 #[test]
 fn a_third_region_keeps_previous_visits_and_marks_trails() {
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>d>d").unwrap();
     screens(&game, |lang, screen| {
         assert!(
@@ -476,7 +491,9 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
     assert_eq!(count(&loud), 0);
     quiet.replay("~3").unwrap();
     assert_eq!(count(&quiet), 0);
-    loud.replay(":*6.~3").unwrap();
+    // West: a resident stands on the next square east, and aiming at them
+    // would turn them hostile and cut the wait short.
+    loud.replay(":*4.~3").unwrap();
     assert_eq!(count(&loud), 4);
     let report = crate::report(&loud.mission);
     assert_eq!(
@@ -519,4 +536,39 @@ fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
     assert_eq!(crate::report(&loud.mission), crate::report(&next.mission));
     next.key('r').unwrap();
     assert_eq!(crate::report(&next.mission), initial);
+}
+
+/// What: a world with more items than the old cap goes into a checkpoint and
+/// comes back. Why: the checkpoint keeps the whole import. How: 20,000
+/// hammers, BN's limit of 4,000 on each of five squares, saved and reopened.
+#[test]
+fn a_large_imported_world_reopens_from_its_checkpoint() {
+    use std::fs;
+    let (data, maps) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-large-{}", std::process::id()));
+    let segment = dir.join("maps/-1.-1.0");
+    fs::create_dir_all(&segment).unwrap();
+    let character = serde_json::json!({"turn":0,"player":{
+        "id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+        "per_max":8,"stamina":8000}});
+    let hammers = vec![serde_json::json!({"typeid":"hammer"}); 4000];
+    let rows = (0..5).flat_map(|x| [x.into(), 0.into(), serde_json::json!(hammers)]);
+    let map = serde_json::json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"items":rows.collect::<Vec<serde_json::Value>>()}]);
+    fs::write(dir.join("test.sav"), format!("# version 30\n{character}")).unwrap();
+    fs::write(segment.join("-1.-1.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&dir.join("test.sav"), data);
+    fs::remove_dir_all(&dir).unwrap();
+    let session = imported_campaign(save.unwrap(), Start::default());
+    let hammers = |s: &Session| {
+        let world = &s.mission.world;
+        let hammer = data.item_kind("hammer");
+        let kinds = world.instances().filter(|it| Some(it.kind) == hammer);
+        kinds.count()
+    };
+    assert_eq!(hammers(&session), 20_000);
+    let bytes = crate::checkpoint::encode(data, &session).unwrap();
+    let next = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(hammers(&next), 20_000);
+    assert_eq!(crate::checkpoint::encode(data, &next).unwrap(), bytes);
 }

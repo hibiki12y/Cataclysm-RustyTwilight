@@ -20,32 +20,50 @@ pub struct Seed {
 
 impl Seed {
     pub(super) fn read(v: &Value) -> Result<Self> {
-        let growth = duration(&v["grow"])
-            .filter(|&n| n > 0)
-            .context("invalid seed growth")?;
-        let fruit_div = v
-            .get("fruit_div")
-            .map_or(Some(1), Value::as_u64)
-            .and_then(|n| u16::try_from(n).ok())
-            .filter(|&n| n > 0)
-            .context("invalid fruit divisor")?;
-        Ok(Self {
-            fruit: v["fruit"]
+        Self::read_over(v, None)
+    }
+
+    /// BN assigns each member of `seed_data` on the inherited slot, so a
+    /// member that `v` leaves out comes from `base`.
+    pub(super) fn read_over(v: &Value, base: Option<&Self>) -> Result<Self> {
+        let grow_seconds = match (v.get("grow"), base) {
+            (None, Some(base)) => base.grow_seconds,
+            _ => duration(&v["grow"])
+                .filter(|&n| n > 0)
+                .context("invalid seed growth")? as u64,
+        };
+        let fruit_div = match v.get("fruit_div") {
+            None => base.map_or(1, |base| base.fruit_div),
+            Some(n) => n
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&n| n > 0)
+                .context("invalid fruit divisor")?,
+        };
+        let fruit = match (v.get("fruit"), base) {
+            (None, Some(base)) => base.fruit.clone(),
+            _ => v["fruit"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .context("missing fruit")?
                 .to_owned(),
-            grow_seconds: growth as u64,
+        };
+        Ok(Self {
+            fruit,
+            grow_seconds,
             required_flag: v["required_terrain_flag"]
                 .as_str()
+                .or_else(|| base.map(|base| base.required_flag.as_str()))
                 .unwrap_or("PLANTABLE")
                 .to_owned(),
-            byproducts: v
-                .get("byproducts")
-                .map(|rows| serde_json::from_value(rows.clone()))
-                .transpose()?
-                .unwrap_or_default(),
-            spawn_seeds: v["spawn_seeds"].as_bool().unwrap_or(true),
+            byproducts: match v.get("byproducts") {
+                Some(rows) => serde_json::from_value(rows.clone())?,
+                None => base.map(|base| base.byproducts.clone()).unwrap_or_default(),
+            },
+            spawn_seeds: v["spawn_seeds"]
+                .as_bool()
+                .or_else(|| base.map(|base| base.spawn_seeds))
+                .unwrap_or(true),
             fruit_div,
         })
     }
@@ -127,6 +145,10 @@ pub struct Bash {
     pub(crate) blocked: [Option<u16>; 2],
     #[serde(skip)]
     pub(crate) supported: [Option<u16>; 2],
+    /// The drop group as written. `debris` keeps only the entries of a list, and mapgen needs
+    /// named groups and charges too.
+    #[serde(skip)]
+    pub(crate) items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -182,6 +204,7 @@ impl Bash {
             below: v["bash_below"].as_bool().unwrap_or(false),
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
+            items: v.get("items").cloned(),
         })
     }
 }
@@ -196,6 +219,9 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    plant_data: Option<Value>,
+    flammable: Option<bool>,
+    deconstruct: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -218,6 +244,121 @@ pub struct SiteRules {
     pub(super) source: Value,
     #[serde(skip)]
     pub(crate) whole: Breakage,
+    /// BN `plant_data`. Bound by `Catalog::plant_hash`, separately from the
+    /// site rules.
+    #[serde(skip)]
+    pub(crate) plant: Option<Plant>,
+    /// The JSON member `flammable`, which overrides the flags. Bound by
+    /// `Catalog::burn_hash`, outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) flammable: Option<bool>,
+    /// The raw BN block of a tile that can be taken apart, bound by
+    /// `Catalog::takedown_hash`.
+    #[serde(skip)]
+    pub(crate) deconstruct: Option<Value>,
+    /// Any `active` data. BN gives electronics practice for taking it apart.
+    #[serde(skip)]
+    pub(crate) powered: bool,
+    /// Active furniture that has no device. Bound by `Catalog::tile_hash`,
+    /// outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) special: Option<ActiveSpecial>,
+}
+
+/// What BN's `plant_data` says about the next growth step of a plant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Plant {
+    /// `None` for `f_null`.
+    pub next: Option<String>,
+    /// A growth or harvest multiplier other than 1.0, which CRT cannot play.
+    pub scaled: bool,
+}
+
+impl Plant {
+    fn read(v: &Value) -> Self {
+        Self {
+            next: v["transform"]
+                .as_str()
+                .filter(|&id| id != "f_null")
+                .map(str::to_owned),
+            scaled: ["growth_multiplier", "harvest_multiplier"]
+                .iter()
+                .any(|&key| v.get(key).is_some_and(|n| n.as_f64() != Some(1.))),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum ActiveSpecial {
+    Connector,
+    /// A missing next furniture removes the square's furniture.
+    Countdown {
+        seconds: u32,
+        next: Option<String>,
+    },
+    GridLink,
+    /// What BN clones for a new portal. It starts without a target.
+    Portal {
+        bionic_tap: bool,
+        one_way: bool,
+        load_radius: i32,
+        item_flag: Option<String>,
+        special: Option<String>,
+    },
+}
+
+impl ActiveSpecial {
+    fn read(active: &Value) -> Option<Self> {
+        let v = &active[1];
+        Some(match active[0].as_str()? {
+            "vehicle_connector" => Self::Connector,
+            "countdown" => Self::Countdown {
+                // BN reads a plain number as turns, not as hours.
+                seconds: v
+                    .get("timer")
+                    .map_or(Some(5), |t| t.as_i64().or_else(|| duration(t)))
+                    .and_then(|n| u32::try_from(n).ok())?,
+                next: v["transform"]["id"]
+                    .as_str()
+                    .filter(|&id| !id.is_empty() && id != "f_null")
+                    .map(str::to_owned),
+            },
+            "grid_link" => Self::GridLink,
+            "portal" => {
+                let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+                Self::Portal {
+                    bionic_tap: v["allow_bionic_tap"] == true,
+                    one_way: v["one_way"] == true,
+                    load_radius: v["load_radius"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .unwrap_or(0),
+                    item_flag: text("linkable_item_flag"),
+                    special: text("dynamic_special"),
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+impl SiteRules {
+    /// The BN type name of the active data of this furniture.
+    pub(crate) fn active_kind(&self) -> Option<&'static str> {
+        Some(match (&self.device, &self.special) {
+            (Some(Device::Battery { .. }), _) => "battery",
+            (Some(Device::Solar { .. }), _) => "solar",
+            (Some(Device::Wind { .. }), _) => "wind",
+            (Some(Device::Charger { .. }), _) => "charger",
+            (Some(Device::Steady { .. }), _) => "steady_consumer",
+            (Some(Device::Watcher { .. }), _) => "charge_watcher",
+            (None, Some(ActiveSpecial::Connector)) => "vehicle_connector",
+            (None, Some(ActiveSpecial::Countdown { .. })) => "countdown",
+            (None, Some(ActiveSpecial::GridLink)) => "grid_link",
+            (None, Some(ActiveSpecial::Portal { .. })) => "portal",
+            (None, None) => return None,
+        })
+    }
 }
 
 impl SiteRules {
@@ -251,6 +392,8 @@ impl SiteRules {
         }
         if let Some(active) = &s.active {
             self.device = Device::read(active);
+            self.powered = active[0].is_string();
+            self.special = ActiveSpecial::read(active);
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
@@ -265,9 +408,16 @@ impl SiteRules {
                 self.whole = Breakage::read(&self.source);
             }
         }
+        if let Some(block) = &s.deconstruct {
+            self.deconstruct = Some(block.clone());
+        }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
         }
+        if let Some(plant) = &s.plant_data {
+            self.plant = Some(Plant::read(plant));
+        }
+        self.flammable = s.flammable.or(self.flammable);
     }
 }
 
@@ -285,6 +435,9 @@ pub struct Construction {
     pub post_terrain: Option<String>,
     pub post_furniture: Option<String>,
     pub requirements: Value,
+    /// Read by newer games only. `site_hash` must not record it.
+    #[serde(skip)]
+    pub rules: super::BuildRules,
 }
 
 impl Construction {
@@ -324,6 +477,7 @@ impl Construction {
             .transpose()?
             .unwrap_or_default();
         let check_empty = raw["pre_special"] == "check_empty";
+        let rules = super::BuildRules::read(&raw);
         let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
         let pre_terrain = field("pre_terrain");
         let post_terrain = field("post_terrain");
@@ -347,6 +501,7 @@ impl Construction {
             post_terrain,
             post_furniture,
             requirements: raw,
+            rules,
         }))
     }
 }
@@ -386,6 +541,18 @@ impl Catalog {
 }
 
 impl Catalog {
+    /// Extend the site rules by the active furniture without a device.
+    pub(crate) fn tile_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("active_tiles", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(special) = &entry.site.special {
+                hash.record(&(name, special))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
     /// Extend the site rules by what rule wave 2 reads of a tile that breaks.
     /// Older games neither use nor record it.
     pub(crate) fn smash_hash(&self, site: u64) -> Result<u64> {
@@ -396,6 +563,57 @@ impl Catalog {
                 if let Some(b) = &entry.site.bash {
                     hash.record(&(name, b.below, b.blocked, b.supported))?;
                 }
+            }
+        }
+        Ok(hash.finish())
+    }
+
+    /// Extend the site rules by the drops that a wall under a mapgen vehicle leaves.
+    pub(crate) fn clearing_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("clearing", site))?;
+        for table in [&self.terrain, &self.furniture] {
+            for (name, entry) in &table.entries {
+                if let Some(items) = entry.site.bash.as_ref().and_then(|b| b.items.as_ref()) {
+                    hash.record(&(name, items))?;
+                }
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by the growth chains of plant furniture and the
+    /// seeds that are not food. Older games neither use nor record them.
+    pub(crate) fn plant_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("plant", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(plant) = &entry.site.plant {
+                hash.record(&(name, &plant.next, plant.scaled))?;
+            }
+        }
+        for def in self.item_definitions() {
+            if let Some(seed) = &def.ammo_seed {
+                hash.record(&(&def.id, seed))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by what an unfinished construction of BN reads
+    /// when it is taken down: where its materials can lie, and which of them
+    /// spill.
+    pub(crate) fn unfinished_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("unfinished", site))?;
+        self.bind_drop_sites(&mut hash)?;
+        for def in self.item_definitions() {
+            if let Some(field) = def.spill_field {
+                hash.record(&(&def.id, field.id()))?;
             }
         }
         Ok(hash.finish())
@@ -418,4 +636,22 @@ pub(crate) struct Gate {
     pub complex_shape: bool,
     #[serde(default)]
     pub bashing_damage: i32,
+}
+
+#[cfg(test)]
+mod special_tests {
+    use super::ActiveSpecial;
+
+    /// BN reads a plain number as a time in turns. A mod can write the timer
+    /// of a countdown so, and it must not count as hours.
+    #[test]
+    fn a_number_as_timer_counts_turns() {
+        for timer in [serde_json::json!(5), serde_json::json!("5 s")] {
+            let active = serde_json::json!(["countdown", { "timer": timer }]);
+            assert!(matches!(
+                ActiveSpecial::read(&active),
+                Some(ActiveSpecial::Countdown { seconds: 5, .. })
+            ));
+        }
+    }
 }

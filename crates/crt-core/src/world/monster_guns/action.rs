@@ -51,13 +51,15 @@ impl<'a> World<'a> {
             };
             Some((distance, target))
         };
-        // From the cover rules on a shooter asks for sight and range, as
-        // BN does: what stands in the way takes its share of the shot.
-        let cover = self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE);
+        // A hostile gunner does not look for people on the way. From the
+        // cover rules on a shooter asks for sight and range, as BN does:
+        // what stands in the way takes its share of the shot.
+        let reckless = attitude != Friend && self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE);
+        let cover = self.in_wave(crate::gates::COMBAT_COVER_DAMAGE);
         let clear = |t: &Target| {
             origin.line_to(t.position).all(|p| {
                 (cover || self.map.standing_cost(p).is_some() && !self.vehicle_obstacle(p))
-                    && self.npc_at(p).is_none()
+                    && (reckless || self.npc_at(p).is_none())
                     && (attitude != Friend || !self.protected_square(p))
             })
         };

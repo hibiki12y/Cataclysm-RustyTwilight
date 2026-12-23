@@ -46,13 +46,8 @@ impl World<'_> {
     ) -> Result<u16> {
         let id = self.npc_at(cast.target).context("missing companion")?.id;
         if spell.effect == Some(SpellEffect::Heal) {
-            let n = self.npc_mut(id);
-            let value = n
-                .max_hp()
-                .saturating_sub(n.hp)
-                .min(power.unsigned_abs().min(u32::from(u16::MAX)) as u16);
-            n.hp += value;
-            return Ok(value);
+            let amount = power.unsigned_abs().min(u32::from(u16::MAX)) as u16;
+            return Ok(self.heal_resident(id, amount));
         }
         let duration = spell
             .rules

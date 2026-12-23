@@ -9,6 +9,8 @@ use anyhow::{ensure, Context, Result};
 use sdl2::keyboard::{Keycode, Mod};
 use serde::{Deserialize, Serialize};
 
+use crate::translate::LOCALES;
+
 pub(super) const ZOOMS: [u32; 7] = [20, 24, 32, 40, 48, 56, 64];
 pub(super) const KEYS: [char; 4] = ['w', 'a', 's', 'd'];
 const COMMANDS: [char; 8] = [';', ',', '+', '"', '$', 'm', 'i', '~'];
@@ -44,6 +46,10 @@ pub(super) struct Settings {
     pub volume: u8,
     pub animate: bool,
     pub fixed_camera: bool,
+    /// The id of the language that the player chose. An older client refuses
+    /// the file with it, so it is written only after a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl Default for Settings {
@@ -58,6 +64,7 @@ impl Default for Settings {
             volume: 50,
             animate: true,
             fixed_camera: false,
+            language: None,
         }
     }
 }
@@ -98,6 +105,11 @@ impl Settings {
                     return None;
                 }
             }
+        }
+        // An unknown language loses only itself, not the other settings.
+        let known = |id: &str| LOCALES.iter().any(|l| l.id == id);
+        if prefs.language.as_deref().is_some_and(|id| !known(id)) {
+            prefs.language = None;
         }
         Some(prefs)
     }
@@ -315,5 +327,32 @@ mod tileset_tests {
             ..Default::default()
         }
         .valid());
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::*;
+
+    /// A file without a choice has no language key, a choice reads back, and
+    /// an unknown id loses only itself.
+    #[test]
+    fn the_language_is_kept_only_when_known() {
+        let plain = serde_json::to_value(Settings::default()).unwrap();
+        assert!(plain.get("language").is_none());
+        let chosen = Settings {
+            language: Some("fr_FR".into()),
+            ..Settings::default()
+        };
+        let bytes = serde_json::to_vec(&chosen).unwrap();
+        assert_eq!(Settings::decode(&bytes), Some(chosen));
+        for bad in [r#""xx""#, r#""""#, "null", r#""fr""#] {
+            let file = format!(
+                r#"{{"zoom":2,"actions":[";",",","+","\"","$","m","i","~"],"language":{bad}}}"#
+            );
+            let read = Settings::decode(file.as_bytes()).unwrap();
+            assert_eq!((read.zoom, read.language), (2, None), "{bad}");
+        }
+        assert_eq!(Settings::decode(br#"{"language":7}"#), None);
     }
 }

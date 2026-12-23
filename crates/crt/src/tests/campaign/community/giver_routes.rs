@@ -157,7 +157,7 @@ fn explicit_building_keeps_its_own_site() {
 /// Only campaigns with refurbishment plans add the camp beyond the ants.
 #[test]
 fn broker_reserves_both_packs_after_reload() {
-    for campaign_rules in [CampaignRules::BackBay, CampaignRules::default()] {
+    for campaign_rules in [CampaignRules::BackBay, CampaignRules::pinned()] {
         let mut run = opening(Start {
             campaign_rules,
             quest_giver: Some("NPC_homeless_broker"),

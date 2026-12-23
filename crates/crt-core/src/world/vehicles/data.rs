@@ -152,6 +152,9 @@ pub struct PartDefinition {
     pub bash_resist: u16,
     #[serde(skip)]
     pub bullet_resist: u16,
+    /// A blast takes a rotor before other parts.
+    #[serde(skip)]
+    pub(crate) rotor_diameter: u16,
     pub flags: BTreeSet<String>,
     pub size_ml: u64,
     /// Included in the assembly rules fingerprint, separately from v31.
@@ -340,6 +343,7 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
     };
     Ok(PartDefinition {
         bash_resist: protection("bash")?,
+        rotor_diameter: u16::try_from(integer("rotor_diameter")?)?,
         bullet_resist: protection("bullet")?,
         item: row["item"].as_str().context("missing part item")?.into(),
         location: text(&row["location"]).into(),
@@ -469,13 +473,22 @@ impl VehicleCatalog {
     }
     /// Bind a game to the fields that its systems read.
     pub(super) fn record_extra(&self, hash: &mut Fingerprint, names: &[&str]) -> Result<()> {
+        // A row without any of the names adds nothing, so data that lacks them
+        // keeps the number that it has without the system.
+        let mut record = |id: &str, extra: &Extra| {
+            let values = extra.pick(names);
+            if values.iter().all(Option::is_none) {
+                return Ok(());
+            }
+            hash.record(&(id, values))
+        };
         for (id, part) in self.parts() {
-            hash.record(&(id, part.extra.pick(names)))?;
+            record(id, &part.extra)?;
         }
         for (id, model) in self.prototypes() {
-            hash.record(&(id, model.extra.pick(names)))?;
+            record(id, &model.extra)?;
             for mount in &model.parts {
-                hash.record(&mount.extra.pick(names))?;
+                record(id, &mount.extra)?;
             }
         }
         Ok(())

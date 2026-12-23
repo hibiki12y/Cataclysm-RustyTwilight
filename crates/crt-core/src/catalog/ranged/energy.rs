@@ -208,9 +208,10 @@ impl Energy {
 
     /// BN `Creature::deal_projectile_attack`: the body keeps the share that
     /// armor stopped, then takes 10 damage and 5 penetration from each row.
-    /// `scale` is the grade of the hit and `passed` what armor let through.
-    pub fn through_body(&mut self, scale: f32, passed: u32) {
-        let ratio = (passed as f32 / (self.total() * scale).max(1.0)).min(1.0);
+    /// `before` arrived at the armor and `passed` went through, both after
+    /// the grade of the hit.
+    pub fn through_body(&mut self, before: u32, passed: u32) {
+        let ratio = (passed as f32 / (before as f32).max(1.0)).min(1.0);
         for unit in &mut self.impacts {
             unit.amount = (unit.amount * ratio - 10.0).max(0.0);
             unit.penetration = (unit.penetration * ratio - 5.0).max(0.0);
@@ -272,18 +273,18 @@ mod tests {
     #[test]
     fn a_body_takes_its_share_and_ten_damage() {
         let mut full = bullet(55, 24);
-        full.through_body(1.0, 55);
+        full.through_body(55, 55);
         assert_eq!((full.total(), full.penetration()), (45.0, 19.0));
-        // A grade of 1.266 lets 27 of 27.85 through: capped at a ratio of 1.
+        // A grade of 1.266 makes 28 of 22: all of it goes through.
         let mut graded = bullet(22, 0);
-        graded.through_body(1.266, 28);
+        graded.through_body(28, 28);
         assert_eq!(graded.total(), 12.0);
         // Armor takes 10 of 30: two thirds, then minus 10.
         let mut armored = bullet(30, 0);
-        armored.through_body(1.0, 20);
+        armored.through_body(30, 20);
         assert!((armored.total() - 10.0).abs() < 0.001);
         let mut graze = bullet(30, 0);
-        graze.through_body(0.01, 0);
+        graze.through_body(1, 0);
         assert_eq!(graze.total(), 0.0);
     }
 

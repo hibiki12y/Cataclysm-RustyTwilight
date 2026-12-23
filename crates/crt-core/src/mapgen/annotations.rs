@@ -146,7 +146,8 @@ pub struct Pump {
 pub enum VehicleSource {
     /// `place_vehicles` of the whole map, which `World::populate_vehicles` places by itself.
     Section,
-    /// `place_vehicles` of a nested map.
+    /// `place_vehicles` of a nested map. The mission convoy, which the zone places by itself, is
+    /// one of these.
     Nested,
     /// A symbol of the `vehicles` layer, in a palette or in a map.
     Symbol,
@@ -170,6 +171,12 @@ pub struct VehicleNote {
     pub status: i32,
     pub locked: Option<bool>,
     pub beyond_bounds: bool,
+    /// The repetition of its record that made it, from zero. BN repeats no symbol.
+    pub round: u32,
+    /// Made inside a nested map, also by a symbol of one.
+    pub nested: bool,
+    /// Not among the notes of earlier rules, so it does not count against their limit.
+    extra: bool,
     /// For the rolls that are left, so that one vehicle cannot shift those of another.
     pub seed: u64,
 }
@@ -266,6 +273,26 @@ impl Map<'_> {
             .map(|entry| &entry.note)
     }
 
+    /// Forget the sign of a square, whether its furniture still shows it or
+    /// not, and tell whether there was one.
+    pub(crate) fn erase_sign(&mut self, at: Point) -> bool {
+        let sign = |a: &Annotation| a.position == at && matches!(a.note, Note::Sign(_));
+        let found = self.annotations.0.iter().any(sign);
+        if found {
+            Arc::make_mut(&mut self.annotations.0).retain(|a| !sign(a));
+        }
+        found
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_sign(&mut self, position: Point, text: &str) {
+        let note = Note::Sign(Writing {
+            source: text.into(),
+            seed: 0,
+        });
+        Arc::make_mut(&mut self.annotations.0).push(Annotation { position, note });
+    }
+
     pub fn sign_at(&self, at: Point) -> Option<&Writing> {
         self.notes_at(at).find_map(|note| match note {
             Note::Sign(text) => Some(text),
@@ -282,6 +309,15 @@ impl Map<'_> {
 
     pub fn console_at(&self, at: Point) -> Option<&Console> {
         self.notes_at(at).find_map(|note| match note {
+            Note::Console(console) => Some(console.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// The terminal that mapgen placed here, also when its tile is gone since.
+    pub(crate) fn placed_console(&self, at: Point) -> Option<&Console> {
+        let here = self.annotations.0.iter().filter(|e| e.position == at);
+        here.map(|e| &e.note).find_map(|note| match note {
             Note::Console(console) => Some(console.as_ref()),
             _ => None,
         })
@@ -338,12 +374,16 @@ impl<'a> World<'a> {
     }
 }
 
-/// The texts that signs and graffiti take from a category.
+/// The texts that signs, graffiti and terminals take from a category.
 #[derive(Debug, Default)]
-pub(super) struct Snippets(BTreeMap<String, Vec<String>>);
+pub(crate) struct Snippets(BTreeMap<String, Vec<String>>);
 
 impl Snippets {
-    pub(super) fn add(&mut self, row: &Value) {
+    pub(crate) fn get(&self, category: &str) -> &[String] {
+        self.0.get(category).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn add(&mut self, row: &Value) {
         let Some(category) = row["category"].as_str() else {
             return;
         };
@@ -426,6 +466,10 @@ pub(super) struct VehicleRule {
     status: i32,
     locked: Option<bool>,
     beyond_bounds: bool,
+}
+
+fn extra(note: &Note) -> bool {
+    matches!(note, Note::Vehicle(vehicle) if vehicle.extra)
 }
 
 /// How one mapgen object fills its note.
@@ -555,6 +599,10 @@ pub(super) struct Rolls<'a> {
     rng: Random,
     snippets: &'a Snippets,
     notes: Vec<Annotation>,
+    /// The notes of `notes` that earlier rules did not have.
+    extra: usize,
+    /// For the vehicles that come after the limit of earlier rules.
+    extra_rng: Random,
 }
 
 impl<'a> Rolls<'a> {
@@ -563,6 +611,8 @@ impl<'a> Rolls<'a> {
             rng: Random(seed ^ 0x6e6f_7465_7300_0001),
             snippets,
             notes: Vec::new(),
+            extra: 0,
+            extra_rng: Random(seed ^ 0x6e6f_7465_7300_0002),
         }
     }
 
@@ -574,9 +624,47 @@ impl<'a> Rolls<'a> {
         Annotations(Arc::new(self.notes))
     }
 
-    /// Turn the notes since `start` from the squares of a room to those of its parent.
-    pub(super) fn relocate(&mut self, start: usize, to: impl Fn(Point) -> Option<Point>) {
-        relocate(&mut self.notes, start, to);
+    /// Turn the notes of a nested chunk into the squares of its parent. A vehicle can lie below
+    /// its chunk, because BN checks it against the whole 24x24 tile. So only `root`, the canvas
+    /// of the outermost map, drops it outside of the tile where the chunk was called.
+    pub(super) fn relocate_chunk(
+        &mut self,
+        start: usize,
+        size: Size,
+        turns: u16,
+        origin: Point,
+        canvas: Size,
+        root: bool,
+    ) {
+        let mut index = 0;
+        self.notes.retain_mut(|entry| {
+            index += 1;
+            if index <= start {
+                return true;
+            }
+            let (x, y) = (i32::from(entry.position.x), i32::from(entry.position.y));
+            let (w, h) = (i32::from(size.0), i32::from(size.1));
+            let (x, y) = match turns % 4 {
+                1 => (h - 1 - y, x),
+                2 => (w - 1 - x, h - 1 - y),
+                3 => (y, w - 1 - x),
+                _ => (x, y),
+            };
+            let (x, y) = (x + i32::from(origin.x), y + i32::from(origin.y));
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                return false;
+            };
+            entry.position = Point { x, y };
+            let inside = x < canvas.0 && y < canvas.1;
+            match &mut entry.note {
+                Note::Vehicle(vehicle) => {
+                    vehicle.extra |= !inside;
+                    !root || inside && (x / 24, y / 24) == (origin.x / 24, origin.y / 24)
+                }
+                _ => inside,
+            }
+        });
+        self.extra = self.notes.iter().filter(|e| extra(&e.note)).count();
     }
 
     fn write(&mut self, text: &Text) -> Writing {
@@ -614,51 +702,109 @@ impl<'a> Rolls<'a> {
 
     /// Note graffiti or a vehicle, on the square `at` of a symbol or on its own coordinates.
     pub(super) fn place(&mut self, placed: &Placed, at: Option<Point>, size: Size, nested: bool) {
-        for _ in 0..placed.repeat.roll(&mut self.rng).max(1) {
-            if self.notes.len() >= LIMIT {
+        let full = |rolls: &Self| rolls.notes.len() - rolls.extra >= LIMIT;
+        // Earlier rules stop here without another roll. A vehicle still needs its request, once
+        // for a symbol, which BN does not repeat.
+        let rounds = if full(self) {
+            if !matches!(placed.rule, Rule::Vehicle(_)) {
                 return;
             }
-            let square = match (at, placed.square) {
-                (Some(p), _) => Some(p),
-                (None, Some((x, y))) => {
-                    let (x, y) = (x.roll(&mut self.rng), y.roll(&mut self.rng));
-                    u16::try_from(x)
-                        .ok()
-                        .zip(u16::try_from(y).ok())
-                        .map(|(x, y)| Point { x, y })
-                }
-                (None, None) => None,
+            std::mem::swap(&mut self.rng, &mut self.extra_rng);
+            let rounds = match at {
+                Some(_) => 1,
+                None => placed.repeat.roll(&mut self.rng).max(1),
             };
-            let note = match &placed.rule {
-                Rule::Graffiti(text) => Note::Graffiti(self.write(text)),
-                Rule::Vehicle(rule) => Note::Vehicle(VehicleNote {
-                    vehicle: rule.vehicle.clone(),
-                    source: match (at, nested) {
-                        (Some(_), _) => VehicleSource::Symbol,
-                        (None, true) => VehicleSource::Nested,
-                        (None, false) => VehicleSource::Section,
-                    },
-                    chance: rule.chance.roll(&mut self.rng),
-                    rotation: rule.rotations[self.rng.below(rule.rotations.len() as u64) as usize]
-                        .rem_euclid(360),
-                    fuel: rule.fuel,
-                    status: rule.status,
-                    locked: rule.locked,
-                    beyond_bounds: rule.beyond_bounds,
-                    seed: self.rng.next(),
-                }),
-                _ => return,
-            };
-            // Writing without a word is no writing.
-            let blank = matches!(&note, Note::Graffiti(text) if text.source.is_empty());
-            if let Some(p) = square.filter(|p| !blank && p.x < size.0 && p.y < size.1) {
-                self.push(p, note);
+            std::mem::swap(&mut self.rng, &mut self.extra_rng);
+            rounds
+        } else {
+            placed.repeat.roll(&mut self.rng).max(1)
+        };
+        for round in 0..rounds {
+            let over = full(self);
+            let wanted = matches!(placed.rule, Rule::Vehicle(_)) && (at.is_none() || round == 0);
+            if over && (!wanted || self.extra >= LIMIT) {
+                return;
+            }
+            if over {
+                std::mem::swap(&mut self.rng, &mut self.extra_rng);
+            }
+            self.place_one(placed, at, size, nested, round, over);
+            if over {
+                std::mem::swap(&mut self.rng, &mut self.extra_rng);
             }
         }
     }
 
+    fn place_one(
+        &mut self,
+        placed: &Placed,
+        at: Option<Point>,
+        size: Size,
+        nested: bool,
+        round: u32,
+        over: bool,
+    ) {
+        let square = match (at, placed.square) {
+            (Some(p), _) => Some(p),
+            (None, Some((x, y))) => {
+                let (x, y) = (x.roll(&mut self.rng), y.roll(&mut self.rng));
+                u16::try_from(x)
+                    .ok()
+                    .zip(u16::try_from(y).ok())
+                    .map(|(x, y)| Point { x, y })
+            }
+            (None, None) => None,
+        };
+        let mut note = match &placed.rule {
+            Rule::Graffiti(text) => Note::Graffiti(self.write(text)),
+            Rule::Vehicle(rule) => Note::Vehicle(VehicleNote {
+                vehicle: rule.vehicle.clone(),
+                source: match (at, nested) {
+                    (Some(_), _) => VehicleSource::Symbol,
+                    (None, true) => VehicleSource::Nested,
+                    (None, false) => VehicleSource::Section,
+                },
+                chance: rule.chance.roll(&mut self.rng),
+                rotation: rule.rotations[self.rng.below(rule.rotations.len() as u64) as usize]
+                    .rem_euclid(360),
+                fuel: rule.fuel,
+                status: rule.status,
+                locked: rule.locked,
+                beyond_bounds: rule.beyond_bounds,
+                round,
+                nested,
+                extra: over,
+                seed: self.rng.next(),
+            }),
+            _ => return,
+        };
+        // Writing without a word is no writing.
+        let blank = matches!(&note, Note::Graffiti(text) if text.source.is_empty());
+        let Some(p) = square.filter(|_| !blank) else {
+            return;
+        };
+        if p.x >= size.0 || p.y >= size.1 {
+            // BN checks a vehicle of a nested map against the whole tile, not against its
+            // chunk. Earlier rules had no note there.
+            match &mut note {
+                Note::Vehicle(vehicle) if nested && at.is_none() && p.x < 24 && p.y < 24 => {
+                    vehicle.extra = true;
+                }
+                _ => return,
+            }
+        }
+        if extra(&note) {
+            if self.extra < LIMIT {
+                self.extra += 1;
+                self.notes.push(Annotation { position: p, note });
+            }
+        } else {
+            self.push(p, note);
+        }
+    }
+
     fn push(&mut self, position: Point, note: Note) {
-        if self.notes.len() < LIMIT {
+        if self.notes.len() - self.extra < LIMIT {
             self.notes.push(Annotation { position, note });
         }
     }

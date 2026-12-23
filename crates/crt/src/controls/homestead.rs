@@ -1,10 +1,12 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+mod takedown;
 mod work;
+pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Construction, Direction, ItemInstance, Point};
+use crt_core::{gates, Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Notice, Session};
@@ -102,6 +104,10 @@ impl HomesteadInput {
     }
 }
 
+fn no_leftovers(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomesteadReport {
@@ -111,8 +117,16 @@ pub struct HomesteadReport {
     pub moves: u64,
     pub completed: bool,
     pub harvested: usize,
+    /// Pieces and charges of by-products that a finished construction left.
+    #[serde(default, skip_serializing_if = "no_leftovers")]
+    pub leftovers: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winch: Option<crt_core::community::WinchResult>,
+    /// Set when an unfinished construction of BN was taken down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reclaimed: Option<crt_core::Reclaimed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takedown: Option<TakedownNote>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -130,6 +144,9 @@ pub struct HomesteadMenu {
     number: Option<usize>,
     #[serde(skip)]
     pub blocked: bool,
+    /// `-` asked once about the construction on the selected square.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub confirm: bool,
 }
 
 impl Default for HomesteadMenu {
@@ -145,6 +162,7 @@ impl Default for HomesteadMenu {
             detail: 0,
             number: None,
             blocked: false,
+            confirm: false,
         }
     }
 }
@@ -165,37 +183,15 @@ impl HomesteadMenu {
         }
     }
 
-    pub fn destination_square(&self, game: &Mission) -> Option<Point> {
-        neighbor(game, self.destination?)
+    /// The selected neighbour with an unfinished construction that the
+    /// survivor sees. `>` and `-` act on it, before any paused job.
+    pub fn site_square(&self, game: &Mission) -> Option<Point> {
+        neighbor(game, self.target)
+            .filter(|&p| game.world.can_see(p) && game.world.build_site(p).is_some())
     }
 
-    pub fn plans<'a>(&self, game: &'a Mission) -> Vec<&'a Construction> {
-        let mut rows: Vec<_> = game
-            .world
-            .map()
-            .catalog()
-            .constructions()
-            .filter(|plan| {
-                self.filter.is_empty()
-                    || [
-                        Some(&plan.id),
-                        plan.post_terrain.as_ref(),
-                        plan.post_furniture.as_ref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|id| id.to_ascii_lowercase().contains(&self.filter))
-            })
-            .collect();
-        if !self.filter.is_empty() {
-            if let Some(i) = rows
-                .iter()
-                .position(|row| row.id.eq_ignore_ascii_case(&self.filter))
-            {
-                rows[..=i].rotate_right(1);
-            }
-        }
-        rows
+    pub fn destination_square(&self, game: &Mission) -> Option<Point> {
+        neighbor(game, self.destination?)
     }
 
     pub fn seeds(&self, game: &Mission) -> Vec<ItemInstance> {
@@ -242,7 +238,7 @@ impl HomesteadMenu {
 
     fn row_count(&self, game: &Mission) -> usize {
         match self.input {
-            HomesteadInput::Build => self.plans(game).len(),
+            HomesteadInput::Build => self.rows(game).len(),
             HomesteadInput::Wire => 6,
             HomesteadInput::Sow => self.seeds(game).len(),
             HomesteadInput::Fill => self.vessels(game).len(),
@@ -255,17 +251,34 @@ impl HomesteadMenu {
         if self.input != HomesteadInput::Build {
             return 0;
         }
-        let plans = self.plans(game);
-        let Some(plan) = plans.get(self.index) else {
+        let rows = self.rows(game);
+        let Some(row) = rows.get(self.index) else {
             return 0;
         };
         let Some(req) = game
             .recipes()
-            .and_then(|recipes| recipes.resolve(&plan.requirements).ok())
+            .and_then(|recipes| recipes.resolve(row.requirements()).ok())
         else {
             return 0;
         };
-        super::CraftMenu::requirement_count(&req) + plan.skills.len()
+        let needs = super::CraftMenu::requirement_count(&req) + row.skills().len();
+        match row {
+            // A take-apart row lists its pieces before its requirements.
+            BuildRow::Takedown(_) => needs + usize::from(needs > 0),
+            BuildRow::Build(plan) => needs + Self::condition_count(game, plan),
+        }
+    }
+
+    /// The detail rows that newer games add after the materials: diggable
+    /// ground, darkness and one row for each by-product.
+    fn condition_count(game: &Mission, plan: &Construction) -> usize {
+        if !game.world.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return 0;
+        }
+        let data = game.world.map().catalog();
+        usize::from(plan.rules.needs_diggable)
+            + usize::from(plan.rules.dark_craftable)
+            + data.byproduct_ranges(plan).len()
     }
 
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
@@ -290,6 +303,7 @@ impl HomesteadMenu {
                 .chars()
                 .all(|c| c == ' ' || c.is_ascii_graphic())
             || (self.editing && (self.number.is_some() || self.index != 0 || self.detail != 0))
+            || (self.confirm && self.site_square(game).is_none())
         {
             return false;
         }
@@ -316,18 +330,9 @@ impl HomesteadMenu {
         }
         match self.input {
             HomesteadInput::Build => {
-                let plan = *self
-                    .plans(game)
-                    .get(self.index)
-                    .context("no matching construction")?;
-                let number = game
-                    .world
-                    .map()
-                    .catalog()
-                    .constructions()
-                    .position(|p| p.id == plan.id)
-                    .context("unknown construction")?
-                    + 1;
+                let rows = self.rows(game);
+                let row = rows.get(self.index).context("no matching construction")?;
+                let number = takedown::number(game, row.id())? + 1;
                 key.push_str(&format!("*{number}"));
             }
             HomesteadInput::Sow
@@ -345,7 +350,7 @@ impl HomesteadMenu {
     }
 }
 
-impl Mission<'_> {
+impl<'a> Mission<'a> {
     pub(crate) fn ranch_winch(&self, at: Point) -> bool {
         self.campaign
             .as_ref()
@@ -375,27 +380,31 @@ impl Mission<'_> {
         let mut next = self.world.clone();
         let mut harvested = 0;
         let mut winch = None;
+        let mut leftovers = 0;
+        let mut takedown = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
             Build => {
-                let plan = *menu
-                    .plans(self)
-                    .get(menu.index)
-                    .context("no matching construction")?;
+                let rows = menu.rows(self);
+                let plan = *rows.get(menu.index).context("no matching construction")?;
+                if plan.takedown() && self.levels_enabled() {
+                    self.check_takedown_passages(target)?;
+                }
                 let recipes = self.recipes().context("missing recipes")?;
-                if next.mobility_enabled() {
+                let done = if next.mobility_enabled() {
                     next.construct_for(
                         target,
-                        &plan.id,
+                        plan.id(),
                         &training.skills,
                         recipes,
                         600 * crt_core::MOVES_PER_TURN,
                     )?
-                    .completed
                 } else {
-                    next.construct(target, &plan.id, &training.skills, recipes)?
-                        .completed
-                }
+                    next.construct(target, plan.id(), &training.skills, recipes)?
+                };
+                leftovers = done.leftovers;
+                takedown = done.takedown.map(|d| TakedownNote::new(&d));
+                done.completed
             }
             Till => {
                 next.till(target)?;
@@ -503,17 +512,67 @@ impl Mission<'_> {
             target
         };
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
+        self.finish_homestead(
+            next,
+            HomesteadReport {
+                input: menu.input,
+                target,
+                destination,
+                moves,
+                completed,
+                harvested,
+                leftovers,
+                winch,
+                reclaimed: None,
+                takedown,
+            },
+        )
+    }
+
+    /// Finish the unfinished construction at `target`, or take it down.
+    fn work_site(&mut self, target: Point, take_down: bool) -> Result<()> {
+        let skills = &self.training().context("missing skills")?.skills;
+        let mut next = self.world.clone();
+        let mut completed = false;
+        let mut leftovers = 0;
+        let mut reclaimed = None;
+        if take_down {
+            reclaimed = Some(next.cancel_site(target)?);
+        } else {
+            let budget = 600 * crt_core::MOVES_PER_TURN;
+            let report = next.resume_site(target, skills, budget)?;
+            completed = report.completed;
+            leftovers = report.leftovers;
+        }
+        if completed && self.levels_enabled() {
+            self.check_passages(&next, target)?;
+        }
+        let moves = next.elapsed_moves() - self.world.elapsed_moves();
+        self.finish_homestead(
+            next,
+            HomesteadReport {
+                input: HomesteadInput::Build,
+                target,
+                destination: None,
+                moves,
+                completed,
+                harvested: 0,
+                leftovers,
+                winch: None,
+                reclaimed,
+                takedown: None,
+            },
+        )
+    }
+
+    fn finish_homestead(
+        &mut self,
+        next: crt_core::World<'a>,
+        report: HomesteadReport,
+    ) -> Result<()> {
         self.clear_work_reports();
         let campaign = self.campaign.as_mut().context("no campaign")?;
-        campaign.homestead_report = Some(HomesteadReport {
-            input: menu.input,
-            target,
-            destination,
-            moves,
-            completed,
-            harvested,
-            winch,
-        });
+        campaign.homestead_report = Some(report);
         self.world = next;
         self.last = None;
         if self.world.hp() == 0 {
@@ -529,6 +588,17 @@ impl Session<'_> {
         let menu = &self.homestead;
         let mut details = json!(menu);
         let game = &self.mission;
+        if let Some(site) = menu
+            .site_square(game)
+            .and_then(|p| game.world.build_site(p))
+        {
+            details["site"] = json!({
+                "plan": site.plan,
+                "percent": site.percent,
+                "left": site.left,
+                "parts": site.parts,
+            });
+        }
         if let Some(pos) = menu.square(game) {
             let cell = game.world.map().at(pos).expect("validated menu square");
             details["position"] = json!(pos);
@@ -557,9 +627,9 @@ impl Session<'_> {
                 details["wire"] = json!(game.world.wire_plan(menu.index));
             }
             HomesteadInput::Build => {
-                let plans = menu.plans(game);
+                let plans = menu.rows(game);
                 details["matches"] = json!(plans.len());
-                details["plan"] = json!(plans.get(menu.index).map(|p| &p.id));
+                details["plan"] = json!(plans.get(menu.index).map(|p| p.id()));
             }
             HomesteadInput::Deploy => {
                 let rows = menu.deployments(game);
@@ -631,8 +701,10 @@ impl Session<'_> {
 
     pub(super) fn homestead_key(&mut self, key: char) -> Result<()> {
         use HomesteadInput::*;
+        let site = self.homestead.site_square(&self.mission);
         let menu = &mut self.homestead;
         menu.blocked = false;
+        let asked = std::mem::take(&mut menu.confirm);
         if menu.editing {
             match key {
                 '.' | '/' => menu.editing = false,
@@ -647,7 +719,35 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '-' if site.is_some() && !asked => menu.confirm = true,
+            '>' | '-' if site.is_some() => {
+                let command = format!("|{}{key}", step_key(menu.target));
+                let command = match key {
+                    '-' => command + "-",
+                    _ => command,
+                };
+                if let Err(error) = self
+                    .mission
+                    .work_site(site.expect("visible site"), key == '-')
+                {
+                    menu.blocked = true;
+                    return Err(error);
+                }
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&command);
+                self.commit_commands();
+            }
             '>' | '-' if self.mission.world.current_build().is_some() => {
+                // A panel that is opened again selects the first neighbour,
+                // which may hold a construction of BN. Record the selected
+                // direction, so that a replay means the job again.
+                let direction = self
+                    .mission
+                    .world
+                    .has_build_sites()
+                    .then(|| step_key(menu.target));
                 let job = self.mission.world.current_build().expect("active job");
                 if key == '-' {
                     self.mission.world.cancel_build();
@@ -663,23 +763,29 @@ impl Session<'_> {
                         .into_iter()
                         .find(|&d| world.player().neighbor(d) == Some(job.target))
                         .context("invalid work site")?;
-                    let index = world
-                        .map()
-                        .catalog()
-                        .constructions()
-                        .position(|p| p.id == job.blueprint)
-                        .context("unknown blueprint")?;
-                    self.mission.homestead(&HomesteadMenu {
+                    let index = takedown::number(&self.mission, &job.blueprint)?;
+                    let resume = HomesteadMenu {
                         input: Build,
                         target,
                         index,
                         ..Default::default()
-                    })?;
+                    };
+                    if let Err(error) = self.mission.homestead(&resume) {
+                        // Show the reason in the build panel. Nothing changed.
+                        let gate = gates::ITEMS_DECONSTRUCTION_CONDITIONS;
+                        if self.mission.world.in_wave(gate) {
+                            *menu = resume;
+                            menu.blocked = true;
+                        }
+                        return Err(error);
+                    }
                 }
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
-                self.commands.extend(['|', key]);
+                self.commands.push('|');
+                self.commands.extend(direction);
+                self.commands.push(key);
                 self.commit_commands();
                 // Older games replay without the words.
                 if key == '-' && self.mission.world.in_wave(2) {
@@ -725,6 +831,9 @@ impl Session<'_> {
                         menu.select(menu.input);
                     }
                     menu.target = direction;
+                    if menu.input == Build && menu.number.is_none() {
+                        menu.start_on_takedown(&self.mission);
+                    }
                 }
             }
             'j' | 'k' => {
@@ -758,6 +867,9 @@ impl Session<'_> {
                     .find(|input| input.key() == key && input.available(&self.mission))
                     .context("choose a task or close with |")?;
                 menu.select(input);
+                if input == Build {
+                    menu.start_on_takedown(&self.mission);
+                }
             }
         }
         Ok(())

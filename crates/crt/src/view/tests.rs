@@ -1339,3 +1339,42 @@ fn a_shortened_name_fits_by_its_real_width() {
         }
     }
 }
+
+/// What: counts of six digits are shown in full. Why: a new campaign holds
+/// more than 65,535 of a kind. How: collect 131,070 batteries and 131,070
+/// bandages and read every screen at both sizes in both languages.
+#[test]
+fn counts_past_16_bits_are_shown_in_full() {
+    let mut session = arena(34, false, None);
+    let world = &mut session.mission.world;
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let survivor = crt_core::Survivor::new(world.map().catalog());
+    world.set_survivor(survivor).unwrap();
+    world.enable_injuries().unwrap();
+    for (x, item) in [
+        (1, Item::Battery),
+        (2, Item::Battery),
+        (3, Item::Bandage),
+        (4, Item::Bandage),
+    ] {
+        world.place_item(Point { x, y: 0 }, item, u16::MAX).unwrap();
+    }
+    session.replay("dddd").unwrap();
+    assert_eq!(session.mission.world.count(Item::Bandage), 131_070);
+    let check = |session: &Session, wanted: &[&str]| {
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let shown = sized_frame(session, language, cols, rows);
+                for text in wanted {
+                    assert!(shown.contains(text), "{text}\n{shown}");
+                }
+            }
+        }
+    };
+    check(&session, &["131070"]);
+    session.key('i').unwrap();
+    check(&session, &["131070"]);
+    session.key('i').unwrap();
+    session.key('f').unwrap();
+    check(&session, &["131070"]);
+}

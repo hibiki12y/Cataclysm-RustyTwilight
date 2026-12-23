@@ -130,6 +130,7 @@ impl World<'_> {
                 .batches
                 .get_mut(&id)
                 .or_else(|| self.items.cargo.get_mut(&id))
+                .or_else(|| self.items.nested.get_mut(id))
                 .or_else(|| {
                     let parked = self
                         .zones

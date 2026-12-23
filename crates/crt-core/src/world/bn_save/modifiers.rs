@@ -2,7 +2,10 @@
 //! the world they become the first spans of the one effect timeline, which
 //! `ailments` owns.
 use super::{actors::BODY, effects::decimal, Catalog, World};
-use crate::world::ailments::{Schedule, Span};
+use crate::world::{
+    ailments::{Schedule, Span},
+    SaveFault,
+};
 use crate::{fingerprint::Fingerprint, ModifierRule};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -132,7 +135,7 @@ impl Modifiers {
             let rule = data
                 .modifier_rule(&e.id)
                 .context("missing BN effect rules")?;
-            ensure!(e.valid(rule), "invalid BN {} duration or intensity", e.id);
+            ensure!(e.valid(rule), SaveFault::EffectDose(e.id.clone()));
             used.insert(e.id.as_str());
             used.extend(rule.after.as_ref().map(|(id, _)| id.as_str()));
         }

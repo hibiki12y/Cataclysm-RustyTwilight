@@ -8,11 +8,11 @@
 //! so they never disturb the placement stream.
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use serde_json::Value;
 
 use super::{firearms::Loot, spawn_rates::Rate, GunModifier};
-use crate::{random::Random, Catalog, ItemDefinition, Point};
+use crate::{character::StartingItem, random::Random, Catalog, ItemDefinition, Point, SpawnKind};
 
 /// Separates the draws of this module from those of [`super::FoundFirearm`].
 const STREAM: u64 = 0x6974_656d_7374_6174;
@@ -129,6 +129,16 @@ impl ItemModifier {
             container: names("container-item", "container-group").pop(),
             contents: names("contents-item", "contents-group"),
         }
+    }
+
+    /// The rule, and the container and contents as (is a group, id).
+    pub(super) fn parts(&self) -> (&GunModifier, Vec<(bool, &str)>) {
+        let parts = self.container.iter().chain(&self.contents);
+        let parts = parts.map(|source| match source {
+            Source::Item(id) => (false, id.as_str()),
+            Source::Group(id) => (true, id.as_str()),
+        });
+        (&self.rule, parts.collect())
     }
 
     /// Follow a migration of item ids like the entry itself.
@@ -254,22 +264,8 @@ impl Source {
     }
 }
 
-impl super::ItemSource {
-    /// One draw of the group, with the charges and states of its entries.
-    /// An entry with a count makes that many pieces, each drawn by itself.
-    pub(crate) fn pieces(&self, data: &Catalog, rng: &mut Random) -> Result<Vec<FoundPiece>> {
-        let mut pieces = Vec::new();
-        for loot in self.loot(data, rng, &mut usize::from(u16::MAX))? {
-            for _ in 0..loot.count {
-                pieces.push(loot.resolve(data, rng)?);
-            }
-        }
-        Ok(pieces)
-    }
-}
-
 impl Loot {
-    fn resolve(&self, data: &Catalog, rng: &mut Random) -> Result<FoundPiece> {
+    pub(super) fn resolve(&self, data: &Catalog, rng: &mut Random) -> Result<FoundPiece> {
         resolve(data, FoundPiece::new(&self.id), &self.layers, rng)
     }
 }
@@ -323,6 +319,35 @@ impl FoundPiece {
         }
         vessel.inside.push(self);
         vessel
+    }
+}
+
+impl super::ItemSource {
+    /// One [`StartingItem`] for each item that BN `item_group::items_from`
+    /// would make, in order. BN spends other dice, but the chances are equal.
+    pub(crate) fn starting_items(
+        &self,
+        data: &Catalog,
+        rng: &mut Random,
+    ) -> Result<Vec<StartingItem>> {
+        let rows = self.loot(data, rng, &mut usize::from(u16::MAX))?;
+        let mut made = Vec::new();
+        for row in rows {
+            for _ in 0..row.count {
+                let piece = row.resolve(data, rng)?;
+                ensure!(piece.inside.is_empty(), "a packaged by-product");
+                if data.spawn_enabled(SpawnKind::Item, &piece.id) {
+                    made.push(StartingItem {
+                        id: piece.id,
+                        count: 1,
+                        charges: piece.charges,
+                        damage: (piece.damage > 0).then_some(piece.damage),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        Ok(made)
     }
 }
 

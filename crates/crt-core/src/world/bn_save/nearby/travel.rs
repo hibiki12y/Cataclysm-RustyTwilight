@@ -1,11 +1,12 @@
 //! Walk the saved BN graph, without generating any new map data. Each area
 //! covers exactly five overmap tiles per axis, even at negative coordinates.
-use super::{Abs, Inventory, Map, Nearby, Point, Source, World, SIDE};
+use super::{
+    Abs, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
+};
 use crate::{overmap::Vertical, Direction};
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub(in crate::world) const MAX_AREAS: usize = 64;
 const WIDTH: i32 = SIDE as i32;
 const LAST: u16 = SIDE - 1;
 
@@ -82,13 +83,18 @@ impl Candidate {
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
-            remaining: super::MAX_ITEMS,
+            items: Budget::new(ImportLimit::WorldItems),
+            read: inv.read,
             state_bytes: inv.state_bytes,
+            owner: inv.owner,
         };
-        let Some(area) = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)? else {
+        let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
+        // What was read stays in memory until the search ends.
+        inv.read = probe.read;
+        let Some(area) = area else {
             return Ok(None);
         };
-        let items = super::MAX_ITEMS - probe.remaining;
+        let items = probe.items.used();
         inv.state_bytes = probe.state_bytes;
         let connections = area
             .map(inv.data, true)?
@@ -170,10 +176,7 @@ impl Nearby {
                 continue;
             }
             let candidate = candidates.remove(&to).flatten().expect("matched candidate");
-            inv.remaining = inv
-                .remaining
-                .checked_sub(candidate.items)
-                .context("too many BN items")?;
+            inv.items.take(candidate.items)?;
             inv.warnings.extend(candidate.warnings);
             included.insert(to);
             enqueue(&mut pending, to, candidate.connections);

@@ -8,7 +8,9 @@ pub(super) use births::CHAR;
 pub(super) use births::{BirthCause, Newborn};
 pub(super) use offspring::Side;
 mod breeding;
-mod butchery;
+pub(super) use breeding::State as Breeding;
+pub(in crate::world) mod butchery;
+pub use butchery::Carved;
 mod catches;
 mod decay;
 mod deployment;
@@ -30,6 +32,7 @@ mod thralls;
 mod yields;
 mod zombify;
 
+use super::rules;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{catalog::CorpseRules, Map, MonsterDefinition, Point, ZombieKind};
 use anyhow::{ensure, Context, Result};
@@ -70,6 +73,79 @@ pub struct Corpse {
         skip_serializing_if = "crate::world::lifecycle::decay::no_remainder"
     )]
     rot_remainder: u32,
+    /// BN item damage from the last hit, 0 to 4000. Only with yield rules.
+    #[serde(default, skip_serializing_if = "no_damage")]
+    pub damage: u16,
+    /// The last hit tore the body apart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gibbed: bool,
+    /// What butchering has done to it.
+    #[serde(
+        default,
+        deserialize_with = "cut_body",
+        skip_serializing_if = "Carved::is_empty"
+    )]
+    carved: Carved,
+}
+
+fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
+    let carved = Carved::deserialize(from)?;
+    if carved.is_empty() {
+        return Err(serde::de::Error::custom("an empty record of cuts"));
+    }
+    Ok(carved)
+}
+
+fn no_damage(n: &u16) -> bool {
+    *n == 0
+}
+
+impl Corpse {
+    /// BN's item::damage_level(4), from 0 for a sound body to 4.
+    pub fn damage_level(&self) -> u8 {
+        yields::damage_level(self.damage.into())
+    }
+
+    /// What butchering has done to the body.
+    pub fn carved(&self) -> &Carved {
+        &self.carved
+    }
+
+    /// A body that is pulped or cut never gets up again.
+    pub fn can_rise(&self) -> bool {
+        !self.pulped && self.carved.is_empty()
+    }
+
+    /// The mod Civilians is done with a body that is pulped or badly
+    /// dressed.
+    pub fn spent(&self) -> bool {
+        self.pulped || self.carved.badly_dressed()
+    }
+
+    /// Pulping hits a body until its damage is the maximum.
+    pub(in crate::world) fn smash(&mut self, yields: bool) {
+        self.pulped = true;
+        self.revive_at = None;
+        if yields {
+            self.damage = 4000;
+        }
+    }
+
+    /// Restore: damage exists only with yield rules, and it pulps a body at
+    /// the maximum. NOGIB species are never torn but leave no body.
+    fn check_damage(&self, yields: bool, nogib: bool) -> Result<()> {
+        ensure!(
+            if yields {
+                self.damage <= 4000
+                    && (self.damage == 4000) == self.pulped
+                    && (!self.gibbed || self.damage == 4000 && !nogib)
+            } else {
+                self.damage == 0 && !self.gibbed
+            },
+            "invalid body damage"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -173,6 +249,13 @@ pub(super) struct Lifecycle {
         skip_serializing_if = "Option::is_none"
     )]
     blast_rules: Option<u64>,
+    /// BN's harvest amounts, body damage, mood and splatter.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    yield_rules: Option<u64>,
     /// Feedback of the last action, like the combat log in the snapshot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     flames: Vec<super::FlameDeath>,
@@ -199,7 +282,9 @@ impl Lifecycle {
     }
 
     fn corpse_rules(&self) -> CorpseRules {
-        if self.blast_rules.is_some() {
+        if self.yield_rules.is_some() {
+            CorpseRules::Callbacks
+        } else if self.blast_rules.is_some() {
             CorpseRules::Blasts
         } else if self.offspring_rules.is_some() {
             CorpseRules::Offspring
@@ -218,6 +303,8 @@ fn distance(a: Point, b: Point) -> u16 {
 impl<'a> Monster<'a> {
     pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
+        self.matured |=
+            def.life.breeding.dated() && self.definition.is_some_and(|d| !d.life.breeding.dated());
         self.kind = ZombieKind::Dynamic(&def.id);
         self.definition = Some(def);
         self.stats = def.stats();
@@ -298,7 +385,8 @@ impl Population {
         now: u64,
         seed: u64,
         id: &str,
-        advanced: bool,
+        // Whether forms change again, and the wave that restarts named attacks.
+        (advanced, wave): (bool, Option<rules::Wave>),
     ) {
         for actor in monsters {
             if actor.summon.is_some()
@@ -339,6 +427,7 @@ impl Population {
                     break;
                 }
                 actor.transform(def);
+                actor.restart_named_attacks(map.catalog(), now, wave);
                 let fate = self.changed.entry(slot).or_default();
                 fate.evolved = true;
                 if !advanced {
@@ -398,8 +487,13 @@ impl World<'_> {
                 && self.lifecycle.is_none(),
             "monster lifecycle requires a new world"
         );
+        let yields = self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS);
+        let yield_rules = yields
+            .then(|| self.map.catalog().yield_hash())
+            .transpose()?;
         let mut start = Population::new(0);
-        start.bodies = self.adopt_bodies(seed);
+        let cuts = yields && self.butchery_data();
+        start.bodies = self.adopt_bodies(seed, yields, cuts);
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
             native_evolution: None,
@@ -407,6 +501,7 @@ impl World<'_> {
             death_rules: None,
             offspring_rules: None,
             blast_rules: None,
+            yield_rules,
             flames: Vec::new(),
             fungus: None,
             seed,
@@ -492,9 +587,13 @@ impl World<'_> {
     }
 
     pub fn corpses(&self) -> impl Iterator<Item = &Corpse> {
+        self.corpses_of(self.active_zone())
+    }
+
+    fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
         self.lifecycle
             .as_ref()
-            .and_then(|s| s.zones.get(self.active_zone()))
+            .and_then(|s| s.zones.get(zone))
             .into_iter()
             .flat_map(|p| {
                 let own = p.changed.values().map(|life| &life.remains);
@@ -548,7 +647,13 @@ impl World<'_> {
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
-    pub(super) fn record_death(&mut self, index: usize, player_kill: bool, consumed: bool) {
+    pub(super) fn record_death(
+        &mut self,
+        index: usize,
+        player_kill: bool,
+        consumed: bool,
+        excess: u32,
+    ) {
         let Some(s) = &mut self.lifecycle else {
             return;
         };
@@ -571,8 +676,17 @@ impl World<'_> {
         if consumed || def.is_some_and(|d| !d.can_leave_corpse(rules)) {
             return;
         }
+        let (damage, gibbed) = if rules == CorpseRules::Callbacks {
+            yields::death_damage(excess, actor.max_hp().max(1))
+        } else {
+            (0, false)
+        };
+        if gibbed && def.is_some_and(|d| d.flags.contains("NOGIB")) {
+            return;
+        }
+        let pulped = damage == 4000;
         let revive_at = def
-            .filter(|d| d.flags.contains("REVIVES"))
+            .filter(|d| !pulped && d.flags.contains("REVIVES"))
             .and_then(|_| now.checked_add(REVIVAL));
         life.remains = Some(Corpse {
             slot,
@@ -580,7 +694,10 @@ impl World<'_> {
             position: actor.position,
             died_at: now,
             revive_at,
-            pulped: false,
+            pulped,
+            carved: Carved::default(),
+            damage,
+            gibbed,
             age_seconds: (s.decay_rules.is_some()
                 && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
             .then_some(0),
@@ -640,7 +757,9 @@ impl World<'_> {
         let now = self.elapsed_moves;
         let population = s.zones.entry(self.active_zone().into()).or_insert_with(|| {
             let mut new = Population::new(now);
-            new.bodies = self.adopt_bodies(s.seed);
+            let yields = s.yield_rules.is_some();
+            let cuts = yields && self.butchery_data();
+            new.bodies = self.adopt_bodies(s.seed, yields, cuts);
             new
         });
         population.revive(self, now);
@@ -655,7 +774,15 @@ impl World<'_> {
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");
             let advanced = self.advanced_tactics_enabled();
-            population.grow(&self.map, &mut self.zombies, now, s.seed, id, advanced);
+            let wave = self.wave;
+            population.grow(
+                &self.map,
+                &mut self.zombies,
+                now,
+                s.seed,
+                id,
+                (advanced, wave),
+            );
         }
         let native = s.native_evolution.filter(|c| c.factor > 0);
         self.lifecycle = Some(s);

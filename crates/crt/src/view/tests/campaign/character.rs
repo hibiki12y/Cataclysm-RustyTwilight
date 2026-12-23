@@ -245,13 +245,14 @@ fn an_imported_survivor_shows_abilities_above_twenty() {
             game.key('i').unwrap();
             game.key('%').unwrap();
             screens(game, |lang, screen| {
-                let row = match lang {
-                    Language::Ko => format!(
+                let row = if lang.korean() {
+                    format!(
                         "힘 {strength}   민첩 {dexterity}   지능 {intelligence}   지각 {perception}"
-                    ),
-                    Language::En => format!(
+                    )
+                } else {
+                    format!(
                         "STR {strength}   DEX {dexterity}   INT {intelligence}   PER {perception}"
-                    ),
+                    )
                 };
                 assert!(screen.contains(&row), "{screen}");
             });
@@ -334,24 +335,49 @@ fn overview_lists_the_causes_of_the_mood() {
     }
     let mut game = build(serde_json::json!(rows));
     game.key('%').unwrap();
-    for (language, end) in [(Language::Ko, "개"), (Language::En, " more")] {
-        for (cols, rows, more) in [(MIN_COLS, MIN_ROWS, 13), (80, 24, 7)] {
-            let screen = sized_frame(&game, language, cols, rows);
-            let text = format!("{} {more}{end}", language.text("외", "and"));
-            assert!(screen.contains(&text), "{screen}");
-            assert!(screen.contains(language.text("% / Esc 닫기", "% / Esc back")));
-        }
+    // A long English name takes a whole row, so fewer causes have a place.
+    for (language, cols, rows, more) in [
+        (Language::Ko, MIN_COLS, MIN_ROWS, 13),
+        (Language::En, MIN_COLS, MIN_ROWS, 15),
+        (Language::Ko, 80, 24, 7),
+        (Language::En, 80, 24, 8),
+    ] {
+        let end = language.text("개", " more");
+        let screen = sized_frame(&game, language, cols, rows);
+        let text = format!("{} {more}{end}", language.text("외", "and"));
+        assert!(
+            screen.contains(&text),
+            "{language:?} {cols} {text}\n{screen}"
+        );
+        assert!(screen.contains(language.text("% / Esc 닫기", "% / Esc back")));
     }
     // The smallest screen scrolls to the causes that had no place, and the
     // simulation and the replay stay as they were.
     let turns = game.mission.world.elapsed_moves();
+    let sizes = [(MIN_COLS, MIN_ROWS), (80, 24)];
     for _ in 0..30 {
         game.key('s').unwrap();
     }
     for (language, weakest) in [(Language::Ko, "면도함"), (Language::En, "Freshly Shaven")] {
-        let screen = sized_frame(&game, language, MIN_COLS, MIN_ROWS);
-        assert!(screen.contains("14–22/22  W/S"), "{screen}");
-        assert!(screen.contains(weakest), "{screen}");
+        for (cols, rows) in sizes {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(screen.contains("19–22/22  W/S"), "{screen}");
+            assert!(screen.contains(weakest), "{screen}");
+        }
+    }
+    // Every step back up changes the page, on each screen and in each
+    // language, and no name loses its end on the way.
+    for _ in 0..18 {
+        let shown = |game: &Session| {
+            [Language::Ko, Language::En]
+                .map(|language| sizes.map(|(cols, rows)| sized_frame(game, language, cols, rows)))
+        };
+        let before = shown(&game);
+        game.key('w').unwrap();
+        for (old, new) in before.iter().flatten().zip(shown(&game).iter().flatten()) {
+            assert_ne!(old, new);
+            assert!(!new.contains('…'), "{new}");
+        }
     }
     assert!(game.commands().is_empty());
     assert_eq!(game.mission.world.elapsed_moves(), turns);

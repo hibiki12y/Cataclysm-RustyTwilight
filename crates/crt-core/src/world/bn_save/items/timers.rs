@@ -99,7 +99,13 @@ impl Inventory<'_> {
                  is in a vehicle, with someone else or on another floor."
                     .into(),
             );
-        } else if row.active && (def.flags.contains("BOMB") || data.timed_blast(row.kind).is_some())
+        } else if row.active
+            && (def.flags.contains("BOMB")
+                || def.canister
+                || data.timed_blast(row.kind).is_some()
+                || ["MOLOTOV_LIT", "FIRECRACKER_ACT", "FIRECRACKER_PACK_ACT"]
+                    .iter()
+                    .any(|&action| def.use_actions.contains(action)))
         {
             self.warnings.insert(format!(
                 "The {} will not go off, because this game has no rule for its \

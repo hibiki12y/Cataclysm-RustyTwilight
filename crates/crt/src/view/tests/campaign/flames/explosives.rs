@@ -38,6 +38,10 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     s = reload(&s);
     s.replay(&format!(";{id}")).unwrap();
     shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "radius 6")]);
+    // The line under the list names the charge as the row does.
+    screens(&s, |_, screen| {
+        assert!(!screen.contains("dynamite_act"), "{screen}");
+    });
     s.replay("@").unwrap();
     shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "Radius 6")]);
     s.replay("*").unwrap();
@@ -50,6 +54,15 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     shows(&s, &[(&ko, &en), (&there, &there)]);
     s.replay("...").unwrap();
     assert!(s.mission.world.active_explosives().is_empty());
+    // The log is newest first: the blast is older than the blows it dealt.
+    let log: Vec<_> = s
+        .history
+        .rows()
+        .map(|(_, entry)| entry.message.text(Language::En).to_owned())
+        .collect();
+    let blast = log.iter().position(|line| line.starts_with("Detonation"));
+    let blow = log.iter().rposition(|line| line.starts_with("Hit taken"));
+    assert!(blast.is_some() && blast > blow && blow.is_some(), "{log:?}");
     screens(&s, |lang, screen| {
         // The blast line names the charge, not its id.
         assert!(!screen.contains("dynamite_act"), "{screen}");
@@ -117,4 +130,21 @@ fn a_vehicle_refuses_a_burning_charge_with_the_reason() {
             "A burning fuse cannot be stowed.",
         )],
     );
+}
+
+/// The first of two sticks kills. No warning for the other one may stay on
+/// the screen of a finished game.
+#[test]
+fn a_death_by_a_blast_ends_the_warning_for_the_next_one() {
+    let stick = |charges| json!({"typeid":"dynamite_act","active":true,"charges":charges});
+    let mut s = pen("fatal", json!([stick(1), stick(9), stick(1), stick(1)]));
+    s.replay("...").unwrap();
+    assert!(s.mission.phase.finished());
+    assert!(!s.mission.world.active_explosives().is_empty());
+    screens(&s, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("폭발까지", "Blast in")),
+            "{screen}"
+        );
+    });
 }

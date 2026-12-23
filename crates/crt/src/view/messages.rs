@@ -1,7 +1,10 @@
 //! The messages of an action in both languages, and the list that shows
 //! the past ones. The texts are those of the status lines, so a message
 //! reads the same when it comes and in the list.
-use crt_core::{AttackReport, Combatant, HitResult, Outcome, SpecialAttack, MOVES_PER_TURN};
+use crt_core::{
+    character::SkillGain, AttackReport, Combatant, HitResult, Outcome, SpecialAttack,
+    MOVES_PER_TURN,
+};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
@@ -16,7 +19,7 @@ pub(super) const WIDE: u16 = 400;
 const LONG: u64 = 60 * MOVES_PER_TURN as u64;
 
 /// The same text in both languages, or nothing.
-fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
+pub(super) fn both(tone: Tone, text: impl Fn(&View) -> Option<String>) -> Option<Message> {
     let [ko, en] = [Language::Ko, Language::En].map(|language| {
         text(&View {
             language,
@@ -74,6 +77,9 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
             }));
         }
         news.extend(events(session));
+    }
+    if passed || fresh {
+        news.extend(super::transfer::haul_news(&game.world));
     }
     if (passed || fresh) && game.world.hp() == 0 {
         news.extend(both(Tone::Danger, |view| {
@@ -184,6 +190,13 @@ fn events(session: &Session) -> Vec<Message> {
         view.rising_line(game).map(str::to_owned)
     }));
     news.extend(both(Tone::Warn, |view| view.special_attack(game)));
+    // The blast comes before the blows that it deals.
+    let blast = world
+        .ranged_report()
+        .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
+    news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
+    let gains = world.training().into_iter().flat_map(|t| t.skill_gains());
+    news.extend(gains.flat_map(skill_gain));
     news.extend(blows(game).filter_map(|attack| {
         let tone = if dealt(attack) > 0 {
             Tone::Danger
@@ -218,8 +231,18 @@ fn events(session: &Session) -> Vec<Message> {
             Tone::Warn
         };
         news.extend(both(tone, |view| {
+            if let Some(text) = view.broken_parts(game) {
+                return Some(text);
+            }
             let text = if wear.destroyed {
                 view.language.text("무기 파괴", "Weapon broken")
+            } else if game
+                .world
+                .weapon_condition(wear.id)
+                .is_some_and(|c| c.damage == 0 && c.max_damage > 0)
+            {
+                view.language
+                    .text("보강이 벗겨짐", "Reinforcement worn off")
             } else {
                 view.language.text("무기 손상", "Weapon damaged")
             };
@@ -233,10 +256,6 @@ fn events(session: &Session) -> Vec<Message> {
             Some(format!("{text}  {}", view.item(game, item.kind).1))
         })
     }));
-    let blast = world
-        .ranged_report()
-        .filter(|shot| shot.pellets == 0 && shot.explosion_radius > 0);
-    news.extend(blast.and_then(|_| both(Tone::Danger, |view| view.impact_line(game, WIDE))));
     news.extend(both(Tone::Danger, |view| {
         view.timed_event_line(session, WIDE)
     }));
@@ -245,6 +264,30 @@ fn events(session: &Session) -> Vec<Message> {
         Some(line)
     }));
     news
+}
+
+/// BN's two notices of a level that practice gave.
+fn skill_gain(gain: &SkillGain) -> impl Iterator<Item = Message> + '_ {
+    let level = gain.level;
+    let up = both(Tone::Good, |view| {
+        let name = view.language.skill(&gain.skill);
+        Some(if view.language.korean() {
+            format!("{name} 기술 레벨이 {level}(으)로 올랐습니다!")
+        } else {
+            format!("Your skill in {name} has increased to {level}!")
+        })
+    });
+    let trivial = gain.trivial.then(|| {
+        both(Tone::Muted, |view| {
+            let name = view.language.skill(&gain.skill);
+            Some(if view.language.korean() {
+                format!("이 수준의 {name} 연습은 이제 너무 쉽습니다.")
+            } else {
+                format!("You feel that {name} tasks of this level are becoming trivial.")
+            })
+        })
+    });
+    up.into_iter().chain(trivial.flatten())
 }
 
 impl View {

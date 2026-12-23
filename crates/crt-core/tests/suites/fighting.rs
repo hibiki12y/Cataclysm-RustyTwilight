@@ -13,8 +13,12 @@ mod combat;
 mod combat_catalog;
 #[path = "../combat_effects.rs"]
 mod combat_effects;
+#[path = "../combat_practice.rs"]
+mod combat_practice;
 #[path = "../combat_rules.rs"]
 mod combat_rules;
+#[path = "../conditions.rs"]
+mod conditions;
 #[path = "../cover_damage.rs"]
 mod cover_damage;
 #[path = "../guard_order.rs"]
@@ -27,6 +31,8 @@ mod hand_armor_definitions;
 mod injuries;
 #[path = "../injury_data.rs"]
 mod injury_data;
+#[path = "../line_of_fire.rs"]
+mod line_of_fire;
 #[path = "../martial.rs"]
 mod martial;
 #[path = "../martial_buffs.rs"]
@@ -41,6 +47,8 @@ mod ranged;
 mod ranged_catalog;
 #[path = "../reach.rs"]
 mod reach;
+#[path = "../shot_grading.rs"]
+mod shot_grading;
 #[path = "../stamina.rs"]
 mod stamina;
 #[path = "../weapon_attacks.rs"]

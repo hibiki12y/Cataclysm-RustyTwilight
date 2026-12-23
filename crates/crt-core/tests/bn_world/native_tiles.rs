@@ -186,30 +186,32 @@ fn malformed_tile_variables_are_rejected() {
     }
 }
 
-/// The texts of a whole world share one limit, or a checkpoint could become
-/// too large to load. Two long texts on two floors fit alone but not
-/// together. A line break needs two characters in a save and counts twice.
+/// The texts of a whole world share one limit of 16 MiB, or they could fill
+/// the memory. Long texts on two floors fit, and a third record passes the
+/// limit. A line break needs two characters in a save and counts twice.
 #[test]
 fn overlong_tile_variables_are_rejected() {
+    const EAST: &str = "maps/0.-1.0/0.-1.0.map";
     let files = native_column();
+    fs::create_dir_all(files.0.join("maps/0.-1.0")).unwrap();
+    let floor = json!([{"version":30,"coordinates":[0,-1,0],"terrain":[["t_floor",144]]}]);
+    fs::write(files.0.join(EAST), floor.to_string()).unwrap();
     let write = |path: &str, text: String| {
         edit_submaps(&files, path, |rows| {
             rows[0]["terrain_vars"] = json!([[1, 1], {"note":text}]);
         });
     };
-    let long = "x".repeat(5 << 19);
+    let long = "x".repeat(6 << 20);
     write(MAP, long.clone());
+    write(CELLAR, long.clone());
     let save = files.load().unwrap();
     assert_eq!(save.terrain_vars([-11, -11, 0]).unwrap()["note"], long);
-    for (above, below) in [
-        (long.clone(), long),
-        ("x".repeat(4 << 20), String::new()),
-        ("\n".repeat(5 << 19), String::new()),
-    ] {
-        write(MAP, above);
-        write(CELLAR, below);
+    for text in [long, "\n".repeat(3 << 20)] {
+        for path in [MAP, CELLAR, EAST] {
+            write(path, text.clone());
+        }
         let error = format!("{:#}", files.load().unwrap_err());
-        assert!(error.contains("variables are too long"), "{error}");
+        assert!(error.contains("tile variables exceed 16 MiB"), "{error}");
     }
 }
 
@@ -252,9 +254,9 @@ fn damaged_tile_variables_in_a_checkpoint_are_rejected() {
         (
             |raw| {
                 let note = &mut raw["nearby"]["extras"]["terrain_vars"][0][1]["corner"];
-                *note = json!("x".repeat(4 << 20));
+                *note = json!("x".repeat(16 << 20));
             },
-            "variables are too long",
+            "The BN tile variables exceed 16 MiB",
         ),
     ];
     for (i, (spoil, error)) in damages.into_iter().enumerate() {

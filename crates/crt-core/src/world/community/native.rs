@@ -1,10 +1,13 @@
 //! Live targets from a BN import. A marker is never an interaction. The
 //! original object or actor must participate in the normal gameplay action.
-use super::{distance, Duty, NativeReport, Npc, PersonGoal, Quest, QuestStatus, State, World};
+use super::{
+    distance, Duty, FieldProgress, NativeReport, Npc, PersonGoal, Quest, QuestEvidence,
+    QuestStatus, State, World,
+};
 use crate::Point;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod animals;
 pub(super) use animals::{jesse_followup, JESSE_ONE, JESSE_TWO};
@@ -71,6 +74,22 @@ pub(super) fn resident(n: &Npc, id: i32) -> bool {
             .strip_prefix("bn_resident_")
             .and_then(|s| s.parse::<i32>().ok())
             == Some(id)
+}
+
+/// Drop the record of data that went with a destroyed drive, for the
+/// assignments in `active` only.
+pub(super) fn forget_download(
+    logs: &mut BTreeMap<i32, Vec<Action>>,
+    active: &BTreeSet<i32>,
+    drive: u64,
+) {
+    logs.retain(|uid, log| {
+        log.retain(|a| {
+            !active.contains(uid)
+                || !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive)
+        });
+        !log.is_empty()
+    });
 }
 
 fn actions(s: &State, uid: i32) -> &[Action] {
@@ -228,7 +247,9 @@ impl World<'_> {
             .community
             .iter()
             .flat_map(|c| c.state.native_actions.values().flatten())
-            .filter(|a| matches!(a.event, Event::Analysis(drive) if drive == id))
+            .filter(|a| {
+                matches!(a.event, Event::Analysis(drive) if self.medium(drive) == self.medium(id))
+            })
             .count();
         used < usize::from(count)
     }
@@ -253,6 +274,80 @@ impl World<'_> {
             .context("carry the original blood analysis file")?;
         self.record(uid, Event::Analysis(drive));
         Ok(())
+    }
+
+    /// Whether a drive holds a file that somebody still waits for. CRT keeps
+    /// no file inside the item, only these records of who wrote where.
+    pub(in crate::world) fn has_recording(&self, drive: u64) -> bool {
+        if self.remaining_files(drive) {
+            return true;
+        }
+        let Some(c) = &self.community else {
+            return false;
+        };
+        // A report empties the drives that were handed in, and no others.
+        let delivered = |log: &[Action]| {
+            log.iter()
+                .any(|a| matches!(&a.event, Event::Delivered(ids) if ids.contains(&drive)))
+        };
+        let tagged = self.items.native_tags.get(&drive);
+        tagged.is_some_and(|tags| {
+            tags.iter()
+                .any(|&(uid, ..)| !delivered(actions(&c.state, uid)))
+        }) || c
+            .state
+            .native_actions
+            .values()
+            .any(|log| download(log) == Some(drive) && !delivered(log))
+            || c.state
+                .hospital
+                .as_ref()
+                .is_some_and(|p| p.download.as_ref().is_some_and(|d| d.drive == drive))
+            || c.state.npcs.iter().flat_map(Npc::quests).any(|q| {
+                matches!(&q.evidence, Some(QuestEvidence::Field {
+                    progress: FieldProgress::Terminal { download: Some(d) }, ..
+                }) if d.drive == drive)
+            })
+    }
+
+    /// A drive is gone before its file was handed in. Take back the record of
+    /// the download, so that the console offers the file again. An imported
+    /// analysis file cannot come back: CRT has no blood analysis yet.
+    pub(in crate::world) fn forget_recording(&mut self, drive: u64) {
+        let Some(c) = &mut self.community else {
+            return;
+        };
+        c.state.native_actions.retain(|_, log| {
+            if !log.iter().any(|a| matches!(a.event, Event::Delivered(_))) {
+                log.retain(
+                    |a| !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive),
+                );
+            }
+            !log.is_empty()
+        });
+        if let Some(p) = &mut c.state.hospital {
+            p.forget_download(drive);
+        }
+        for q in c.state.npcs.iter_mut().flat_map(Npc::quests_mut) {
+            if matches!(&q.evidence, Some(QuestEvidence::Field {
+                progress: FieldProgress::Terminal { download: Some(d) }, ..
+            }) if d.drive == drive)
+            {
+                q.evidence = None;
+            }
+        }
+    }
+
+    /// The records of a BN parcel job, for tests of what is on a drive.
+    #[cfg(test)]
+    pub(super) fn record_parcel(&mut self, uid: i32, downloaded: Option<u64>, handed_in: &[u64]) {
+        if let Some(drive) = downloaded {
+            let at = [0; 3];
+            self.record(uid, Event::Downloaded { at, drive });
+        }
+        if !handed_in.is_empty() {
+            self.record(uid, Event::Delivered(handed_in.to_vec()));
+        }
     }
 
     /// Physical storage devices containing this survivor's outstanding files.
@@ -497,7 +592,7 @@ impl World<'_> {
                             .as_ref()
                             .and_then(|f| f.get(id))
                             .context("unknown BN analysis medium")?;
-                        let used = analyses.entry(*id).or_insert(0usize);
+                        let used = analyses.entry(self.medium(*id)).or_insert(0usize);
                         *used += 1;
                         q.status == QuestStatus::Completed
                             && *used <= usize::from(count)
@@ -651,6 +746,7 @@ impl World<'_> {
             && id <= self.items.last_id
             && seen.insert(id)
             && self.instance(id).is_none()
+            && !self.is_nested(id)
             && !self.items.cargo.contains_key(&id)
             && !self.zones.parked.values().any(|z| z.ground.has_object(id))
     }

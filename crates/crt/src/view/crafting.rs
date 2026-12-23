@@ -1,8 +1,12 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{
-    Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements, WorkPlace,
+use crt_core::{
+    crafting::{
+        Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
+        WorkPlace,
+    },
+    World,
 };
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
@@ -15,7 +19,12 @@ use crate::mission::Mission;
 
 impl Language {
     fn product<'a>(self, mission: &'a Mission, recipe: &'a Recipe) -> &'a str {
-        let data = mission.world.map().catalog();
+        self.result_name(&mission.world, recipe)
+    }
+
+    /// The name of what a recipe makes.
+    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+        let data = world.map().catalog();
         let name = data
             .item_definition(&recipe.result)
             .map_or(recipe.result.as_str(), |def| def.name.as_str());
@@ -28,7 +37,7 @@ impl Language {
         }
     }
 
-    fn craft_problem(self, reason: &str) -> &'static str {
+    pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "not enough liquid storage" => self.text(
                 "액체를 담을 용기가 부족합니다.",
@@ -73,7 +82,7 @@ impl Language {
         }
     }
 
-    fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+    pub(super) fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
         let parts: Vec<_> = parts
             .into_iter()
             .map(|(id, count)| format!("{id} ×{count}"))
@@ -247,9 +256,30 @@ impl View {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
-                    ItemWork::Maintain(method) => self.language.maintenance_label(method, true),
+                    ItemWork::Maintain(ref method) => {
+                        let kind = game.world.map().catalog().item_kind(&work.kind);
+                        let item = kind.map_or("", |kind| self.item(game, kind).1);
+                        return Some(fit_name(
+                            &format!(
+                                "{}  #{}  {}s",
+                                self.language
+                                    .maintenance_label(game.recipes(), method, true, item),
+                                work.item,
+                                seconds(u64::from(work.moves)),
+                            ),
+                            width,
+                        ));
+                    }
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
+                    ItemWork::Repair if work.gun_repair.is_some() => {
+                        use crt_core::crafting::GunRepairStep::*;
+                        match work.gun_repair.as_ref().map(|r| r.step) {
+                            Some(Accurize) => tr("정밀 조정 완료", "Gun accurized"),
+                            Some(OneStep) => tr("총 수리", "Gun repaired"),
+                            _ => tr("총 수리 완료", "Gun fully repaired"),
+                        }
+                    }
                     ItemWork::Repair => {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
@@ -263,7 +293,11 @@ impl View {
                                     .as_ref()
                                     .is_some_and(|m| m.chance.tailoring.is_some()) =>
                             {
-                                tr("의복 변화 없음", "Garment unchanged")
+                                if game.world.garment_adjustments(work.item).is_none() {
+                                    tr("보강 실패, 변화 없음", "Not reinforced")
+                                } else {
+                                    tr("의복 변화 없음", "Garment unchanged")
+                                }
                             }
                             Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
                             Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),
@@ -285,7 +319,16 @@ impl View {
                 ItemWork::Dismantle => {
                     let mut result =
                         format!("{} {}", work.produced.len(), tr("개 회수", "recovered"));
-                    if let Some(r) = &work.recovery {
+                    // A lesson takes the place of the losses, so both fit.
+                    if let Some(lesson) = work.lesson {
+                        use crt_core::crafting::Lesson;
+                        result.push_str("  ");
+                        result.push_str(match lesson {
+                            Lesson::Learned => tr("+1 제작법", "+1 recipe"),
+                            Lesson::Another => tr("하나 더 분해", "try again"),
+                            Lesson::Unskilled => tr("기술 부족", "low skill"),
+                        });
+                    } else if let Some(r) = &work.recovery {
                         let lost = r.lost_to_damage.saturating_add(r.lost_to_skill);
                         if lost > 0 {
                             result.push_str(&format!(" {lost} {}", tr("개 손실", "lost")));
@@ -313,8 +356,21 @@ impl View {
         };
         if report.completed {
             let time = seconds(u64::from(report.moves));
-            let label = tr("제작 완료", "Crafted");
-            let line = format!("{label}  {time}s  {product}  {}", note(report));
+            let line = match &report.recall {
+                Some(recall) if recall.learned => format!(
+                    "{}  {time}s  {}  {product}",
+                    tr("제작 완료", "Crafted"),
+                    tr("+1 제작법", "+1 recipe")
+                ),
+                recall => {
+                    let label = match recall {
+                        Some(_) => tr("책 보고 제작", "Crafted from book"),
+                        None => tr("제작 완료", "Crafted"),
+                    };
+                    format!("{label}  {time}s  {product}")
+                }
+            };
+            let line = format!("{line}  {}", note(report));
             return Some(fit_name(line.trim_end(), width));
         }
         let Some(job) = game.world.current_craft() else {
@@ -414,6 +470,13 @@ impl View {
         let fixed = if world.in_wave(2) { 18 } else { 17 };
         let page = usize::from(rows.saturating_sub(fixed)).max(1);
         let start = menu.index / page * page;
+        // The book that explains a recipe the survivor does not know.
+        let guide = |id: &str| {
+            let catalog = game.recipes()?;
+            (!game.knows_recipe(id))
+                .then(|| world.recipe_guide(catalog, id))
+                .flatten()
+        };
         for index in start..start + page {
             if let Some(recipe) = recipes.get(index) {
                 let name = self.language.product(game, recipe);
@@ -422,10 +485,11 @@ impl View {
                 } else {
                     (' ', PALE)
                 };
+                let mark = guide(&recipe.id).map_or("", |_| tr("[책] ", "[B] "));
                 lines.push(self.paint(
                     color,
                     line(&format!(
-                        "{pointer} {:>4}   {}   {name}",
+                        "{pointer} {:>4}   {mark}{}   {name}",
                         index + 1,
                         recipe.id
                     )),
@@ -465,6 +529,9 @@ impl View {
                     tr("난이도", "Difficulty"),
                     recipe.difficulty
                 );
+                if let Some(book) = guide(&recipe.id) {
+                    text.push_str(&format!("   {} {}", tr("책", "Book"), book.level));
+                }
                 let bonus = if speed.is_some() {
                     world.craft_dice(id)
                 } else {
@@ -490,7 +557,16 @@ impl View {
                     MINT,
                     line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
                 ),
-                Ok(_) => self.paint(MINT, line(tr("제작 가능", "Ready to craft"))),
+                Ok(_) => {
+                    let mut text = tr("제작 가능", "Ready to craft").to_owned();
+                    if let Some(guide) = guide(&recipe.id) {
+                        let name = data
+                            .item_definition(&guide.book)
+                            .map_or(guide.book.as_str(), |def| def.name.as_str());
+                        text.push_str(&format!("   {}: {name}", tr("책", "Book")));
+                    }
+                    self.paint(MINT, line(&text))
+                }
                 Err(error) => {
                     let reason = error.to_string();
                     let text = if !missing.is_empty() && reason.starts_with("missing accessible") {

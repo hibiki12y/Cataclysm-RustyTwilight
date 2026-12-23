@@ -5,6 +5,7 @@ mod clocks;
 mod ecology;
 mod flags;
 mod pursuit;
+use super::super::conditions::ImportedConditions;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;
@@ -16,8 +17,35 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 struct RawAttack {
-    cooldown: u32,
+    /// An int in BN. Only an edited save has a negative one.
+    cooldown: i32,
     enabled: bool,
+}
+
+impl RawAttack {
+    /// A negative clock is over after BN's next turn.
+    fn left(&self) -> u32 {
+        u32::try_from(self.cooldown).unwrap_or(0)
+    }
+}
+
+/// A clock of an attack that is not a [`SpecialAttack`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SavedAttack {
+    /// Seconds.
+    #[serde(skip_serializing_if = "no_wait")]
+    cooldown: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
+    /// CRT had a rule for it when it read the save. A later version with
+    /// more rules must not start clocks that this campaign never had.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    played: bool,
+}
+
+fn no_wait(seconds: &u32) -> bool {
+    *seconds == 0
 }
 
 #[derive(Default, Deserialize)]
@@ -258,6 +286,9 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) robot_payload: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
+    /// States of the rules of combat conditions that the save brought.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conditions: Option<ImportedConditions>,
     bleeding: u16,
     bleed_seconds: u32,
     /// Remaining seconds of whole-body fire on the original actor. BN
@@ -274,6 +305,9 @@ pub(in crate::world) struct NativeMonster {
     sap: u16,
     cooldowns: BTreeMap<SpecialAttack, u32>,
     pub(in crate::world) disabled: BTreeSet<SpecialAttack>,
+    /// Named attacks, also those without a rule, which stay as a record.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    named: BTreeMap<String, SavedAttack>,
     no_extra_death_drops: bool,
     pub(in crate::world) items: Vec<StartingItem>,
     /// BN releases ropes and batteries as loot but omits both from
@@ -485,6 +519,7 @@ impl RawMonster {
                 BTreeMap::new()
             },
             effects: None,
+            conditions: None,
             bleeding: 0,
             bleed_seconds: 0,
             burning: None,
@@ -493,6 +528,7 @@ impl RawMonster {
             sap: 0,
             cooldowns: BTreeMap::new(),
             disabled: BTreeSet::new(),
+            named: BTreeMap::new(),
             no_extra_death_drops: self.no_extra_death_drops,
             items: vec![],
         };
@@ -502,6 +538,8 @@ impl RawMonster {
         let mut ridden = false;
         let mut imported = Shared::default();
         let mut targeted = 0;
+        let mut states = ImportedConditions::default();
+        let tied_item = self.tied_item.as_ref().and_then(|i| i["typeid"].as_str());
         effects(&self.effects, |id, bp, seconds, intensity, permanent| {
             if imported.read(id, bp, seconds, intensity, permanent)? {
                 return Ok(());
@@ -584,6 +622,10 @@ impl RawMonster {
                     );
                     *value = true;
                 }
+                "tied" if friendly >= 0 && !permanent => states.bind(tied_item)?,
+                "deaf" | "paralyzepoison" | "slimed" | "corroding"
+                    if !permanent
+                        && states.read(inventory.data, id, (bp, seconds, intensity))? => {}
                 "monster_saddled" | "saddled" | "ridden" => {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN mount effect");
                     if id != "ridden" {
@@ -688,13 +730,14 @@ impl RawMonster {
             "invalid BN ridden animal"
         );
         state.effects = Some(imported);
+        state.conditions = (!states.is_empty()).then_some(states);
         // BN has one targeting effect per shooter. Split it only across
         // attacks that can acquire a target. Expired rows were dropped by
         // the shared effect reader.
         let mut attacks = self.special_attacks;
         for gun in guns {
             let raw = attacks.remove(&gun.id);
-            let remaining = raw.as_ref().map_or(0, |a| a.cooldown);
+            let remaining = raw.as_ref().map_or(0, RawAttack::left);
             let aim = if gun.aim.player || gun.aim.monster {
                 targeted
             } else {
@@ -715,14 +758,14 @@ impl RawMonster {
             // Only the two grocery bots have PAID_BOT, and both are PAY_BOT.
             // Its shipped period is one turn.
             if id == "PAID_BOT" && inventory.native_world && def.flags.contains("PAY_BOT") {
-                if attack.cooldown > 1 {
+                if attack.left() > 1 {
                     inventory.warnings.insert(
                         "Some monster attack timers were shortened to the current attack period."
                             .into(),
                     );
                 }
                 let clock = super::super::mounts::PaidBotClock {
-                    cooldown: attack.cooldown.min(1),
+                    cooldown: attack.left().min(1),
                     enabled: attack.enabled,
                 };
                 state.paid_bot = (clock.cooldown > 0 || !clock.enabled).then_some(clock);
@@ -731,17 +774,15 @@ impl RawMonster {
             let Some((kind, timing)) = SpecialAttack::from_bn_id(&id)
                 .and_then(|k| def.tactics.timing(k, true, true).map(|t| (k, t)))
             else {
-                inventory
-                    .warnings
-                    .insert("Unsupported monster attack timers were omitted.".into());
+                state.read_named(inventory, def, id, &attack);
                 continue;
             };
             ensure!(seen.insert(kind), "duplicate BN monster attack");
             if !attack.enabled {
                 state.disabled.insert(kind);
             }
-            if attack.cooldown > 0 {
-                if attack.cooldown > timing.cooldown {
+            if attack.left() > 0 {
+                if attack.left() > timing.cooldown {
                     inventory.warnings.insert(
                         "Some monster attack timers were shortened to the current attack period."
                             .into(),
@@ -749,7 +790,7 @@ impl RawMonster {
                 }
                 state
                     .cooldowns
-                    .insert(kind, attack.cooldown.min(timing.cooldown));
+                    .insert(kind, attack.left().min(timing.cooldown));
             }
         }
         // monster::die first returns equipment to inv, then drops the
@@ -824,6 +865,55 @@ fn robot_ammo(
 }
 
 impl NativeMonster {
+    /// An attack that the species declares keeps its clock, also without a
+    /// rule. Another id is not an attack of this creature.
+    fn read_named(
+        &mut self,
+        inventory: &mut Inventory<'_>,
+        def: &crate::MonsterDefinition,
+        id: String,
+        raw: &RawAttack,
+    ) {
+        let Some(attack) = def.tactics.declared.get(&id) else {
+            inventory
+                .warnings
+                .insert("Unsupported monster attack timers were omitted.".into());
+            return;
+        };
+        let rule = crate::world::tactics::import_limit(inventory.data, def, attack);
+        let longest = rule.unwrap_or(attack.cooldown).max(1);
+        if raw.left() > longest {
+            inventory.warnings.insert(
+                "Some monster attack timers were shortened to the current attack period.".into(),
+            );
+        }
+        let row = SavedAttack {
+            cooldown: raw.left().min(longest),
+            off: !raw.enabled,
+            played: rule.is_some(),
+        };
+        if row.cooldown == 0 && !row.off {
+            return;
+        }
+        if !row.played {
+            inventory.warnings.insert(
+                "Timers of monster attacks without a CRT rule are kept as a record only.".into(),
+            );
+        }
+        self.named.insert(id, row);
+    }
+
+    /// Whether the save switched off an attack that has a rule.
+    pub(in crate::world) fn named_off(&self, id: &str) -> bool {
+        self.named.get(id).is_some_and(|row| row.played && row.off)
+    }
+
+    /// No older import has a clock of a named attack.
+    pub(in crate::world) fn valid_named(&self, enabled: bool) -> bool {
+        self.named.is_empty()
+            || enabled && self.named.values().all(|row| row.cooldown > 0 || row.off)
+    }
+
     /// Equipment follows loose items in monster::die order. Check each
     /// boundary before using saved indices, including on inactive floors.
     pub(super) fn valid_projectiles(&self, enabled: bool) -> bool {
@@ -1085,7 +1175,12 @@ impl NativeMonster {
         &self.items[..self.items.len().saturating_sub(excluded)]
     }
 
-    pub(super) fn apply_spawn_form(&mut self, def: &crate::MonsterDefinition) {
+    pub(super) fn apply_spawn_form(
+        &mut self,
+        def: &crate::MonsterDefinition,
+        data: &Catalog,
+        named: bool,
+    ) {
         self.kind.clone_from(&def.id);
         self.transform();
         self.cooldowns = def
@@ -1093,6 +1188,19 @@ impl NativeMonster {
             .available_with_projectiles(true, true, true)
             .filter_map(|(kind, timing)| (timing.cooldown > 0).then_some((*kind, timing.cooldown)))
             .collect();
+        // As the other attacks, each one with a rule starts on cooldown.
+        if named {
+            let rows = def.tactics.declared.iter().filter_map(|(id, attack)| {
+                let cooldown = crate::world::tactics::import_limit(data, def, attack)?;
+                let row = SavedAttack {
+                    cooldown,
+                    off: false,
+                    played: true,
+                };
+                Some((id.clone(), row))
+            });
+            self.named = rows.collect();
+        }
     }
 
     pub(in crate::world) fn started_at(&self, point: Point) -> bool {
@@ -1213,8 +1321,29 @@ impl NativeMonster {
                 "invalid BN monster attack clock"
             );
         }
+        if let Some(states) = &self.conditions {
+            states.apply(actor, data)?;
+        }
         for (&kind, &seconds) in &self.cooldowns {
             actor.timers.start_cooldown(kind, seconds);
+        }
+        for (id, row) in &self.named {
+            let attack = def
+                .tactics
+                .declared
+                .get(id)
+                .context("unknown BN monster attack")?;
+            let longest = if row.played {
+                crate::world::tactics::import_limit(data, def, attack)
+                    .context("invalid BN monster attack clock")?
+            } else {
+                attack.cooldown.max(1)
+            };
+            ensure!(row.cooldown <= longest, "invalid BN monster attack clock");
+            if row.played {
+                let ready_at = u64::from(row.cooldown) * u64::from(MOVES_PER_TURN);
+                actor.import_named_attack(id, ready_at);
+            }
         }
         ensure!(
             self.burning
@@ -1272,10 +1401,208 @@ impl NativeMonster {
     /// monster::poly resets species-dependent mood and attacks, but not
     /// allegiance, faction memory or the physical inventory.
     pub(in crate::world) fn transform(&mut self) {
+        self.named.clear();
         self.mood.anger = None;
         self.mood.morale = None;
         self.mood.aggro_character = None;
         self.disabled.clear();
         self.guns.clear();
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use super::*;
+    use crate::catalog::AttackDeclaration;
+    use crate::world::bn_save::nearby::{Budget, ImportLimit};
+    use serde_json::json;
+
+    /// One species that declares an attack with a rule (the test fuse of
+    /// `world/tactics/named.rs`, cooldown 5) and one without a rule.
+    fn data() -> &'static Catalog {
+        static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        DATA.get_or_init(|| {
+            let rows = json!([{"type":"MONSTER","id":"bomber","hp":8,"speed":100}]);
+            let mut data = Catalog::from_json(&rows.to_string()).unwrap();
+            for id in ["TEST_FUSE", "UNKNOWN"] {
+                data.declare_attack(
+                    "bomber",
+                    AttackDeclaration {
+                        id: id.into(),
+                        actor: None,
+                        cooldown: 5,
+                        settings: json!({"reach":2}),
+                    },
+                );
+            }
+            data
+        })
+    }
+
+    fn read(attack: &str, cooldown: i64, enabled: bool) -> (NativeMonster, BTreeSet<String>) {
+        let raw = json!({"special_attacks":{attack:{"cooldown":cooldown,"enabled":enabled}}});
+        let raw: RawMonster = serde_json::from_value(raw).unwrap();
+        let mut warnings = BTreeSet::new();
+        let mut inventory = Inventory {
+            data: data(),
+            native_world: true,
+            cataclysm: 0,
+            turn: 100_000,
+            warnings: &mut warnings,
+            items: Budget::of(ImportLimit::WorldItems, 16),
+            read: Budget::new(ImportLimit::ReadRecords),
+            state_bytes: usize::MAX,
+            owner: None,
+        };
+        let state = raw
+            .read("bomber", Point { x: 1, y: 0 }, 0, false, &mut inventory)
+            .unwrap();
+        (state, warnings)
+    }
+
+    /// The clocks of the live monster after the import, and whether the
+    /// fuse counts as switched off.
+    fn play(state: &NativeMonster) -> (Value, bool) {
+        let def = data().monster_definition("bomber").unwrap();
+        let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
+        state.apply(&mut actor, data()).unwrap();
+        actor.native = Some(std::sync::Arc::new(state.clone()));
+        let timers = serde_json::to_value(&actor.timers).unwrap();
+        (
+            timers["state"]["attacks"].clone(),
+            state.named_off("TEST_FUSE"),
+        )
+    }
+
+    /// Each saved clock of a named attack is read as BN leaves it: cut to the
+    /// cooldown, a negative one as none, switched off kept, without a rule as
+    /// a record only and an id that the species lacks dropped.
+    #[test]
+    fn named_clocks_of_a_save() {
+        const SHORTENED: &str =
+            "Some monster attack timers were shortened to the current attack period.";
+        const RECORD: &str =
+            "Timers of monster attacks without a CRT rule are kept as a record only.";
+        const OMITTED: &str = "Unsupported monster attack timers were omitted.";
+        let row = |cooldown, off, played| SavedAttack {
+            cooldown,
+            off,
+            played,
+        };
+        let cases = [
+            (
+                "TEST_FUSE",
+                3,
+                true,
+                Some(row(3, false, true)),
+                None,
+                json!({"TEST_FUSE":{"ready_at":300}}),
+                false,
+            ),
+            (
+                "TEST_FUSE",
+                9,
+                true,
+                Some(row(5, false, true)),
+                Some(SHORTENED),
+                json!({"TEST_FUSE":{"ready_at":500}}),
+                false,
+            ),
+            ("TEST_FUSE", -4, true, None, None, Value::Null, false),
+            (
+                "TEST_FUSE",
+                -4,
+                false,
+                Some(row(0, true, true)),
+                None,
+                Value::Null,
+                true,
+            ),
+            (
+                "UNKNOWN",
+                3,
+                true,
+                Some(row(3, false, false)),
+                Some(RECORD),
+                Value::Null,
+                false,
+            ),
+            (
+                "NOT_ITS_OWN",
+                3,
+                true,
+                None,
+                Some(OMITTED),
+                Value::Null,
+                false,
+            ),
+        ];
+        for (id, cooldown, enabled, saved, warning, clocks, off) in cases {
+            let (state, warnings) = read(id, cooldown, enabled);
+            assert_eq!(state.named.get(id), saved.as_ref(), "{id} {cooldown}");
+            assert_eq!(
+                warnings.iter().map(String::as_str).next(),
+                warning,
+                "{id} {cooldown}"
+            );
+            assert_eq!(play(&state), (clocks, off), "{id} {cooldown}");
+            let copy: NativeMonster =
+                serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+            assert_eq!(copy, state);
+        }
+        // A change of species forgets the clocks, as monster::poly does.
+        let (mut state, _) = read("TEST_FUSE", 3, false);
+        state.transform();
+        assert!(state.named.is_empty());
+        assert!(serde_json::to_value(&state).unwrap().get("named").is_none());
+    }
+
+    /// A stored record that play cannot write is refused: empty, too long or
+    /// of an attack that the species or the table does not have.
+    #[test]
+    fn impossible_named_clocks_are_refused() {
+        let (state, _) = read("TEST_FUSE", 3, true);
+        assert!(state.valid_named(true));
+        assert!(!state.valid_named(false));
+        let def = data().monster_definition("bomber").unwrap();
+        for (id, cooldown, played) in [
+            ("TEST_FUSE", 6, true),
+            ("UNKNOWN", 6, false),
+            ("UNKNOWN", 3, true),
+            ("NOT_ITS_OWN", 3, false),
+        ] {
+            let mut forged = state.clone();
+            forged.named = BTreeMap::from([(
+                id.to_owned(),
+                SavedAttack {
+                    cooldown,
+                    off: false,
+                    played,
+                },
+            )]);
+            let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
+            assert!(forged.apply(&mut actor, data()).is_err(), "{id} {cooldown}");
+        }
+        let mut empty = state.clone();
+        empty.named.insert("UNKNOWN".into(), SavedAttack::default());
+        assert!(!empty.valid_named(true));
+    }
+
+    /// A queued spawn that grew starts the attacks with a rule on cooldown,
+    /// in a game of this wave only.
+    #[test]
+    fn a_grown_queued_spawn_waits_for_its_attacks() {
+        let def = data().monster_definition("bomber").unwrap();
+        let (mut state, _) = read("TEST_FUSE", -1, true);
+        state.apply_spawn_form(def, data(), true);
+        let rows: Vec<_> = state.named.iter().collect();
+        let full = SavedAttack {
+            cooldown: 5,
+            off: false,
+            played: true,
+        };
+        assert_eq!(rows, [(&"TEST_FUSE".to_owned(), &full)]);
+        state.apply_spawn_form(def, data(), false);
+        assert!(state.named.is_empty());
     }
 }

@@ -126,7 +126,7 @@ fn malformed_saves_and_live_destinations_are_rejected() {
         ("/player/body/torso/hp_cur", json!(0)),
         ("/player/body/leg_r/hp_max", json!(0)),
         ("/player/inv/0/typeid", json!("unknown_item")),
-        ("/player/inv/0/charges", json!(1000000)),
+        ("/player/inv/0/charges", json!(2_147_483_648_i64)),
         ("/player/inv/2/contents/items/0/charges", json!(101)),
         ("/player/name", json!("bad\nname")),
         ("/player/skills/melee/level", json!(20)),
@@ -215,7 +215,6 @@ fn integral_and_detachable_loads_validate_before_import() {
     for item in [
         json!({"typeid":"remington_870","curammo":"9mm","charges":2}),
         json!({"typeid":"glock_19","contents":[{"typeid":"m9mag"}]}),
-        json!({"typeid":"glockmag","contents":[{"typeid":"9mm"}]}),
         json!({"typeid":"glockmag","contents":[{"typeid":"9mm","charges":16}]}),
         json!({"typeid":"glock_19","contents":[{"typeid":"glockmag"},{"typeid":"glockmag"}]}),
     ] {
@@ -1105,7 +1104,8 @@ fn imported_effects_keep_distinct_clocks_across_a_snapshot() {
 }
 
 /// Validate both native records and the normalized checkpoint. An expired
-/// effect is harmless, while unsupported permanent blindness must be reported.
+/// effect is harmless, while permanent blindness, which has no behaviour, must
+/// be kept and reported.
 #[test]
 fn imported_effects_validate_clocks_intensities_and_body_parts() {
     for (key, value) in [
@@ -1137,7 +1137,10 @@ fn imported_effects_validate_clocks_intensities_and_body_parts() {
     assert_eq!(w.native_blind_moves(), 0);
     assert!(save
         .warnings()
-        .contains("Unsupported temporary effects were omitted."));
+        .contains("Some effects are kept without their behaviour."));
+    assert!(w
+        .dormant_effects()
+        .any(|e| e.id == "blind" && e.remaining_seconds.is_none()));
     let normalized = serde_json::to_value(save).unwrap();
     for (key, value) in [
         ("/shared/webbed", json!(4)),

@@ -309,27 +309,30 @@ impl World<'_> {
             amount: raw,
             penetration: 0,
         };
+        let mut incoming = raw;
         if self.combat_enabled() {
-            if foot {
+            let added = if foot {
                 let side = if part == BodyPart::LegL {
                     Side::Left
                 } else {
                     Side::Right
                 };
                 let mut rolls = self.combat_state().armor;
-                self.protect_layers(&mut unit, 100, &mut rolls, |armor, _| {
-                    armor.covers_foot(side)
+                let added = self.protect_layers(&mut unit, 100, &mut rolls, |armor, _| {
+                    armor.covers_foot(side).then(|| armor.coverage_foot(side))
                 });
                 self.combat_state().armor = rolls;
+                added
             } else {
-                self.protect(part, &mut unit, None, 100);
-            }
+                self.protect(part, &mut unit, None, 100)
+            };
+            incoming = raw.saturating_add(added);
             self.implant_protect(part, &mut unit, 100);
             self.shell_protect(part, &mut unit, 100);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
             unit.mitigate(self.current_bonuses().damage(unit.kind).armor.max(0) as u32);
         }
-        let prevented = raw - unit.amount;
+        let prevented = incoming.saturating_sub(unit.amount);
         self.blocked_damage = self.blocked_damage.saturating_add(prevented);
         self.last_hit = Some((part, prevented));
         let before = self.damage_taken;
@@ -401,5 +404,40 @@ impl World<'_> {
             moves,
         });
         state.pending = crate::world::movement::elapsed_at_speed(moves, speed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BodyPart, Catalog, MapSpec, Point, Survivor, Wave, World};
+    use serde_json::json;
+
+    /// Checks: a fall that a relic makes worse counts nothing as blocked. Why:
+    /// ARMOR may be positive, and the damage then exceeds the fall. How: a
+    /// fall on the body and one on a foot with ARMOR_BASH +10.
+    #[test]
+    fn a_relic_can_make_a_fall_worse() {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[
+                {"values":[{"value":"ARMOR_BASH","add":10}]}]}}
+        ]);
+        let data = Catalog::from_json(&records.to_string()).unwrap();
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let charm = data.item_kind("charm").unwrap();
+        w.place_item(Point { x: 1, y: 0 }, charm, 1).unwrap();
+        w.apply(crate::Action::Step(crate::Direction::East));
+        let id = w.instances().next().expect("charm").id;
+        w.apply(crate::Action::Pickup(id));
+        for (part, foot) in [(BodyPart::Torso, false), (BodyPart::LegL, true)] {
+            assert_eq!(w.fall_damage(part, foot, 5), 15);
+            assert_eq!(w.last_hit_blocked(), 0);
+        }
     }
 }

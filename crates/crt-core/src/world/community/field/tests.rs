@@ -448,6 +448,91 @@ fn a_second_blank_drive_does_not_contain_the_download() {
     assert!(w.quest_ready(1));
 }
 
+/// Put the carried `drive` alone on a scanner beside the survivor and let BN's
+/// data error of a failed hack strike. The floor is a scanner only meanwhile.
+fn destroy_on_scanner(w: &mut World<'_>, drive: u64) -> crate::SampleError {
+    let pad = Direction::ALL
+        .into_iter()
+        .filter_map(|d| w.player.neighbor(d))
+        .find(|&p| w.npc_square_free(p) && w.items_at(p).is_empty())
+        .expect("an empty square");
+    let outcome = w.apply(Action::Drop {
+        id: drive,
+        count: 1,
+        position: pad,
+    });
+    assert!(matches!(outcome, Outcome::Dropped(_)), "{outcome:?}");
+    let floor = w.map().at(pad).unwrap();
+    let mut scanner = floor;
+    scanner.terrain = w.map().catalog().terrain("t_floor_blue").unwrap();
+    w.map.rebuild_tile(pad, scanner);
+    let found = w.destroy_data().unwrap();
+    w.map.rebuild_tile(pad, floor);
+    found
+}
+
+/// BN lets the survivor download again after a drive is destroyed. Let a data
+/// error destroy the drive, save, and take the software on a second drive.
+#[test]
+fn a_destroyed_download_can_be_made_again() {
+    let (mut w, b, initial) = trip("MISSION_GET_SOFTWARE");
+    solve(&mut w);
+    let Some(FieldProgress::Terminal {
+        download: Some(file),
+    }) = w.field_progress(1).cloned()
+    else {
+        panic!()
+    };
+    assert!(w.has_recording(file.drive));
+    let found = destroy_on_scanner(&mut w, file.drive);
+    assert_eq!(found, crate::SampleError::Destroyed);
+    assert!(w.instance(file.drive).is_none());
+    let mut w = restore(&w, &b, &initial);
+    assert!(!w.quest_ready(1));
+    let other = w.near_free(w.player, 1).unwrap();
+    let blank = w.place_single_by_id(other, "usb_drive").unwrap();
+    assert!(!w.has_recording(blank));
+    assert!(matches!(
+        w.apply(Action::Pickup(blank)),
+        Outcome::PickedUp(_)
+    ));
+    w.interact_field().unwrap();
+    assert!(w.has_recording(blank));
+    assert!(restore(&w, &b, &initial).quest_ready(1));
+}
+
+/// A BN parcel job keeps its file in an imported tag or in the record of its
+/// download. A report empties only the drive that was handed in: a second copy
+/// still breaks. A destroyed download can be taken again.
+#[test]
+fn a_parcel_file_is_on_its_drive_until_that_drive_is_handed_in() {
+    let (mut w, _, _) = trip("MISSION_GET_SOFTWARE");
+    let drives = [(); 3].map(|_| {
+        let at = w.near_free(w.player, 1).unwrap();
+        let id = w.place_single_by_id(at, "usb_drive").unwrap();
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+        id
+    });
+    let [handed, copy, downloaded] = drives;
+    let kind = w.instance(handed).unwrap().kind;
+    for drive in [handed, copy] {
+        w.items.native_tags.insert(drive, vec![(7, kind, kind)]);
+    }
+    w.record_parcel(7, None, &[handed]);
+    w.record_parcel(8, Some(downloaded), &[]);
+    assert!(!w.has_recording(handed));
+    assert_eq!(
+        destroy_on_scanner(&mut w, copy),
+        crate::SampleError::Destroyed
+    );
+    assert!(w.has_recording(downloaded));
+    assert_eq!(
+        destroy_on_scanner(&mut w, downloaded),
+        crate::SampleError::Destroyed
+    );
+    assert!(!w.has_recording(downloaded));
+}
+
 /// Check each real field contact. No one can agree from a parked zone.
 /// The original giver applies the reward counters only after a report.
 #[test]
@@ -619,3 +704,64 @@ mod roof_permission;
 
 mod identities;
 mod start_sites;
+
+/// A blast can destroy the drive with the downloaded file. The mission then
+/// forgets the download, so that the console writes a new drive and the
+/// mission can still be handed in, also after a save.
+#[test]
+fn a_destroyed_drive_can_be_downloaded_again() {
+    let (mut w, b, initial) = trip("MISSION_GET_SOFTWARE");
+    solve(&mut w);
+    let Some(FieldProgress::Terminal {
+        download: Some(file),
+    }) = w.field_progress(1).cloned()
+    else {
+        panic!()
+    };
+    let drop = Action::Drop {
+        id: file.drive,
+        count: 1,
+        position: w.player,
+    };
+    assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+    let mut queue = Default::default();
+    let mut rng = crate::random::Random(1);
+    for _ in 0..50 {
+        w.blast_items(w.player, 3000, w.elapsed_moves, &mut rng, &mut queue);
+    }
+    assert!(w.instance(file.drive).is_none());
+    assert_eq!(w.field_progress(1), None);
+    let mut w = restore(&w, &b, &initial);
+    let other = w.near_free(w.player, 1).unwrap();
+    let blank = w.place_single_by_id(other, "usb_drive").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(blank)),
+        Outcome::PickedUp(_)
+    ));
+    // The survivor still stands at the console.
+    w.interact_field().unwrap();
+    assert!(w.quest_ready(1));
+}
+
+/// A blast can also destroy the drive of a mission that is already done. BN
+/// changes nothing for a finished mission, so its record stays: the save check
+/// refuses a delivery whose download is gone. An open mission forgets it.
+#[test]
+fn only_an_open_native_mission_forgets_a_destroyed_drive() {
+    let (mut w, _, _) = trip("MISSION_GET_SOFTWARE");
+    let log = json!([
+        {"when": 0, "event": {"downloaded": {"at": [0, 0, 0], "drive": 5}}},
+        {"when": 0, "event": {"delivered": [5]}}
+    ]);
+    for (status, kept) in [(QuestStatus::Completed, 2), (QuestStatus::Active, 1)] {
+        let state = &mut w.community.as_mut().unwrap().state;
+        let quest = state.npcs.iter_mut().flat_map(|n| n.quests_mut()).next();
+        let quest = quest.unwrap();
+        (quest.status, quest.native_uid) = (status, Some(7));
+        let log = serde_json::from_value(log.clone()).unwrap();
+        state.native_actions.insert(7, log);
+        w.forget_destroyed_file(5);
+        let state = &w.community.as_ref().unwrap().state;
+        assert_eq!(state.native_actions[&7].len(), kept);
+    }
+}

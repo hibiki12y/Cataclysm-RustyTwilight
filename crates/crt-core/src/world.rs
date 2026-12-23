@@ -59,6 +59,7 @@ mod perks;
 mod ranged;
 mod recreation;
 mod rules;
+mod save_fault;
 mod senses;
 mod settlement;
 mod sleep;
@@ -85,6 +86,7 @@ mod zones;
 pub use exports::*;
 
 use anyhow::{ensure, Context, Result};
+pub(crate) use console::TERMINAL_TEXTS;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
 
@@ -314,6 +316,9 @@ pub struct Monster<'a> {
     /// Set on every creature born in play, from a death or another cause.
     /// Rebuilt from the source population, independent of the current zone and slot.
     offspring: Option<lifecycle::Offspring>,
+    /// It grew from a species without a date of offspring into one with a
+    /// date. A load replays the growth, so this is not saved.
+    matured: bool,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,
@@ -350,6 +355,8 @@ pub struct World<'a> {
     cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     features: features::Features,
+    /// The screen of the last terminal command. Never saved.
+    terminal_page: Option<Box<console::TerminalPage>>,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
     lua_stats: Option<movement::LuaStats>,
@@ -407,10 +414,15 @@ pub struct World<'a> {
     mutations: Option<mutations::Mutations>,
     running: bool,
     stopped_running: bool,
+    /// The square of the last look around a corner, until the next action.
+    peeked: Option<Point>,
     pub distance: Distance,
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
     airborne: Option<usize>,
+    /// The start of the action whose time the mood ledger has not counted
+    /// yet. Only set while the clock of that action runs.
+    ledger_clock: Option<u64>,
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
@@ -427,7 +439,9 @@ pub struct World<'a> {
     dangerous_pickups: bool,
     charger: Option<Point>,
     items: items::Items,
-    last_pickups: Vec<(Item, u16)>,
+    last_pickups: Vec<(Item, u32)>,
+    /// See [`World::haul_report`].
+    haul_report: Option<HaulReport>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -460,6 +474,7 @@ impl<'a> World<'a> {
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
+            terminal_page: None,
             community: None,
             fleet: None,
             lua_stats: None,
@@ -516,9 +531,11 @@ impl<'a> World<'a> {
             mutations: None,
             running: false,
             stopped_running: false,
+            peeked: None,
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
+            ledger_clock: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
             hp: PLAYER_MAX_HP,
@@ -536,6 +553,7 @@ impl<'a> World<'a> {
             charger: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
+            haul_report: None,
             own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
@@ -739,13 +757,18 @@ impl<'a> World<'a> {
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
         }
+        if let Some(training) = &mut self.training {
+            training.gains.clear();
+        }
         if let Some(life) = &mut self.lifecycle {
             life.clear_flames();
         }
         if let Some(state) = &mut self.ranged {
             state.report = None;
+            state.toll = None;
             state.gun_event = None;
         }
+        self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
         self.rising = None;
@@ -757,10 +780,13 @@ impl<'a> World<'a> {
         self.blocked_damage = 0;
         self.last_hit = None;
         self.last_pickups.clear();
+        self.haul_report = None;
         self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;
         self.stopped_running = false;
+        self.features.broken_weapon = None;
+        self.peeked = None;
     }
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
@@ -799,8 +825,10 @@ impl<'a> World<'a> {
         // speed shown in its preview and use new injuries on the next action.
         let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
+        let mut silent = false;
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
             && matches!(action, Action::Step(_) | Action::Wait);
+        let mut haul_from = None;
         let result = match action {
             Action::Step(_) if self.knocked_down() => {
                 self.try_stand();
@@ -844,7 +872,7 @@ impl<'a> World<'a> {
             }
             Action::Pickup(id) => self.pickup(id),
             Action::Consume(id) => {
-                cost = 250;
+                cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id) {
                     Ok(item) => Outcome::Consumed(item),
                     Err(reason) => return reason,
@@ -920,14 +948,35 @@ impl<'a> World<'a> {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
                 };
-                if self.boarded_vehicle().is_some() || self.vehicle_at(target).is_some() {
+                // A vehicle square is shut to walkers without vehicle doors.
+                // From a seat the doors can be worked, nothing else.
+                let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
+                let car = self.vehicle_at(target).is_some();
+                if self.boarded_vehicle().is_some() && (!doors || matches!(action, Action::Step(_)))
+                    || car && !doors
+                    || matches!(action, Action::Step(_)) && self.vehicle_wall(self.player, target)
+                {
                     return Outcome::Blocked;
                 }
                 let npc = self.npc_at(target);
-                if npc.is_some() && !matches!(action, Action::Step(_)) {
+                if car && !matches!(action, Action::Step(_)) {
+                    // Opening does not ask who stands there. Nothing reaches
+                    // the ground below a vehicle.
+                    let open = matches!(action, Action::Open(_));
+                    if !self.use_vehicle_door(self.player, target, open) {
+                        return Outcome::Blocked;
+                    }
+                    silent = true;
+                    if open {
+                        cost = vehicles::OPEN_MOVES;
+                        Outcome::Opened
+                    } else {
+                        cost = vehicles::CLOSE_MOVES;
+                        Outcome::Closed
+                    }
+                } else if npc.is_some() && !matches!(action, Action::Step(_)) {
                     return Outcome::Blocked;
-                }
-                if npc.is_some_and(|n| n.hostile) {
+                } else if npc.is_some_and(|n| n.hostile) {
                     if !self.mount_powered() {
                         return Outcome::Blocked;
                     }
@@ -958,8 +1007,22 @@ impl<'a> World<'a> {
                         );
                         return Outcome::Blocked;
                     }
-                    let step = self.map.step_cost(self.player, target, self.distance);
+                    let step = if doors {
+                        self.walk_cost(self.player, target)
+                    } else {
+                        self.map.step_cost(self.player, target, self.distance)
+                    };
+                    // A walk into a closed door or curtain opens it first.
+                    let ahead = car && self.door_ahead(self.player, target);
                     match (action, step) {
+                        (Action::Step(_), _) if ahead => {
+                            if !self.use_vehicle_door(self.player, target, true) {
+                                return Outcome::Blocked;
+                            }
+                            silent = true;
+                            cost = vehicles::OPEN_MOVES;
+                            Outcome::Opened
+                        }
                         (Action::Step(_), Some(moves)) => {
                             if self.grabbed()
                                 || !self.can_ride_to(target)
@@ -971,10 +1034,12 @@ impl<'a> World<'a> {
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
+                            haul_from = self.haul_step(target);
                             self.arrive(target);
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }
+                        _ if car => return Outcome::Blocked,
                         (Action::Close(_), _) if self.map.change_door(target, false) => {
                             Outcome::Closed
                         }
@@ -1022,13 +1087,17 @@ impl<'a> World<'a> {
         }
         #[cfg(feature = "lua")]
         self.lua_after_item(action, result, previous_gear);
+        // BN's vehicle doors make no noise that anything hears.
         self.advance_action_clock(
-            result,
+            if silent { Outcome::Waited } else { result },
             cost,
             elapsed,
             load,
             matches!(action, Action::Reach(_)),
         );
+        if let Some(old) = haul_from {
+            self.follow_haul(old);
+        }
         result
     }
 
@@ -1045,6 +1114,7 @@ impl<'a> World<'a> {
         reach: bool,
     ) {
         let start = self.elapsed_moves;
+        self.ledger_clock = Some(start);
         self.tend_fuses();
         // ACT_STASH cannot be put on the backlog. Continuing the activity
         // temporarily takes its cursor out while the world clock advances.
@@ -1080,12 +1150,7 @@ impl<'a> World<'a> {
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
-            if self.combat_enabled() && self.last_target.is_some() {
-                self.contact_retaliation();
-            }
-            if reach || !self.force_unarmed() {
-                self.wear_after_strike();
-            }
+            self.after_blow(reach, reach || !self.force_unarmed());
         }
         if self.hp > 0
             && (!self.zombies.is_empty()
@@ -1135,6 +1200,8 @@ impl<'a> World<'a> {
         if self.hp == 0 {
             self.cancel_pursuits();
         }
+        // After everything that can still kill a resident in this step.
+        self.settle_residents();
         self.observe();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.
@@ -1158,21 +1225,29 @@ impl<'a> World<'a> {
         if reach < 2 || (self.weapon_attacks_enabled() && self.boarded_vehicle().is_some()) {
             return None;
         }
+        let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
         let mut pos = self.player;
         for _ in 0..reach {
+            let previous = pos;
             pos = pos.neighbor(direction)?;
-            if self.vehicle_at(pos).is_some()
-                || (self.weapon_attacks_enabled() && self.npc_at(pos).is_some())
-            {
+            let car = self.vehicle_at(pos).is_some();
+            let blocked = if doors {
+                self.vehicle_wall(previous, pos) || self.vehicle_obstacle(pos)
+            } else {
+                car
+            };
+            if blocked || (self.weapon_attacks_enabled() && self.npc_at(pos).is_some()) {
                 return None;
             }
             let cell = self.map.at(pos)?;
-            cell.move_cost()?;
+            if !car {
+                cell.move_cost()?;
+            }
             if let Some(index) = self.zombies.iter().position(|z| z.position == pos) {
                 return Some(index);
             }
             // Like Map::sees, opacity hides squares beyond this one, not its occupant.
-            if !cell.transparent() {
+            if !cell.transparent() || self.vehicle_opaque(pos) && doors {
                 return None;
             }
         }

@@ -95,7 +95,7 @@ fn inspect(game: &mut Session<'_>, target: Point, expected: &str) {
 /// The mapgen copy of the shelter contact must not be another Carlos.
 #[test]
 fn farm_delivery_keeps_the_cabin_and_opens_the_smithy_beyond_it() {
-    let mut game = opening(CampaignRules::default(), false);
+    let mut game = opening(CampaignRules::pinned(), false);
     game.replay("aeddva").unwrap();
     east(&mut game);
     assert_eq!(game.mission.region_name(), "cabin_isherwood");
@@ -117,7 +117,7 @@ fn farm_delivery_keeps_the_cabin_and_opens_the_smithy_beyond_it() {
 /// inspect the three direct placements and a nested workbench from next door.
 #[test]
 fn farm_stone_delivery_allows_real_inspection_inside_and_outside() {
-    let mut game = opening(CampaignRules::default(), true);
+    let mut game = opening(CampaignRules::pinned(), true);
     game.replay("aeddva").unwrap();
     east(&mut game);
     assert_eq!(game.mission.region_name(), "rural_outbuilding");

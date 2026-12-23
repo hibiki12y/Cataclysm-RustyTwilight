@@ -10,7 +10,7 @@ use crate::{
     catalog::{Cover, Energy, FlightTags, Tire},
     random::Random,
     world::{settlement::smash::Layer, vehicles::PartShot, World},
-    Bash, DamageType, Definition, FieldKind, Point,
+    Bash, DamageReport, DamageType, Definition, FieldKind, Point,
 };
 
 /// What a shot struck.
@@ -193,12 +193,26 @@ impl Reach {
     }
 }
 
-/// What a body let through, for the next square.
+/// What a body let through, for the next square. Both numbers are taken
+/// after the grade of the hit.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::world) struct Passed {
-    /// The grade of the hit.
-    pub scale: f32,
+    /// The damage that arrived at the armor.
+    pub before: u32,
+    /// What the armor let through, not cut to the health.
     pub passed: u32,
+}
+
+impl Passed {
+    pub fn of(rows: &[DamageReport]) -> Self {
+        Self {
+            before: rows.iter().map(|row| u32::from(row.raw)).sum(),
+            passed: rows
+                .iter()
+                .map(|row| u32::from(row.raw.saturating_sub(row.blocked)))
+                .sum(),
+        }
+    }
 }
 
 /// What one square did to a shot.

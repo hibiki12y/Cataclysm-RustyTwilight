@@ -24,6 +24,33 @@ impl StartingItem {
 }
 
 impl Inventory<'_> {
+    /// One component of an unfinished construction. BN takes water for one
+    /// straight from a source, so it can be loose and poisoned. Return the
+    /// strength beside the item, which keeps none.
+    pub(in crate::world::bn_save) fn component(
+        &mut self,
+        raw: &serde_json::Value,
+    ) -> Result<(StartingItem, Option<u8>)> {
+        let loose = raw["typeid"].as_str().and_then(|id| {
+            let def = self.data.item_definition(id)?;
+            (def.liquid && def.count_by_charges && raw.get("contents").is_none())
+                .then(|| crate::world::items::max_water_poison(id))
+        });
+        let poison = loose.and_then(|limit| {
+            let n = u8::try_from(raw.get("poison")?.as_u64()?).ok()?;
+            (1..=limit).contains(&n).then_some(n)
+        });
+        let Some(poison) = poison else {
+            return Ok((self.item(raw, None, 0)?, None));
+        };
+        let mut clean = raw.clone();
+        clean
+            .as_object_mut()
+            .context("invalid BN item")?
+            .remove("poison");
+        Ok((self.item(&clean, None, 0)?, Some(poison)))
+    }
+
     pub(super) fn read_food(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         let def = row.def;
         let food = self.data.food_stats(row.kind);

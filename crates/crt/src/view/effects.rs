@@ -33,12 +33,22 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("badpoison", &[("심한 중독", "Badly Poisoned")]),
+    ("blind", &[("실명", "Blind")]),
     ("blisters", &[("물집", "Blisters")]),
     ("cig", &[("니코틴", "Nicotine")]),
     ("cocaine_high", &[("코카인 도취", "High")]),
     ("command_buff", &[("고양", "Empowered")]),
+    ("corroding", &[("부식", "Corroding")]),
     ("datura", &[("다투라 중독", "Experiencing Datura")]),
     ("dazed", &[("멍함", "Dazed")]),
+    (
+        "deaf",
+        &[
+            ("청력 저하", "Impaired hearing"),
+            ("이명", "Ringing ears"),
+            ("청력 상실", "Deaf"),
+        ],
+    ),
     (
         "drunk",
         &[

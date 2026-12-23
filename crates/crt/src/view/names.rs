@@ -2,17 +2,18 @@
 
 mod korean;
 
+use crt_core::ToolStop;
 use std::fmt;
 
-use crt_core::{Item, ItemInstance, World};
+use crt_core::{Item, ItemDefinition, ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
     screen::{turns, unprintable},
-    View,
+    Language, View,
 };
-use crate::mission::Mission;
+use crate::{mission::Mission, translate::Text};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -65,9 +66,42 @@ fn written(text: &str) -> Option<String> {
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
 pub(crate) fn label(world: &World, id: u64) -> Option<String> {
-    let item = world.item_state(id).and_then(|s| s.label());
+    let state = world.item_state(id);
+    // BN names an unfinished item before it looks for a label.
+    if state.is_some_and(|s| s.craft.is_some()) {
+        return None;
+    }
+    let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
+}
+
+impl Language {
+    /// The files of the language, then the built-in Korean names, then English.
+    pub(super) fn item_name(self, def: &ItemDefinition) -> &str {
+        if def.id == "generic_folded_vehicle" {
+            return self.text("접은 차량", "folded vehicle");
+        }
+        let text = Text {
+            context: def.name_context.as_deref(),
+            one: &def.name,
+        };
+        // BN asks the plural getter for the quantity 1.
+        let translated = self.find(&text, Some(1)).map(|name| {
+            let end = name.char_indices().nth(LETTERS);
+            &name[..end.map_or(name.len(), |(at, _)| at)]
+        });
+        if let Some(name) =
+            translated.filter(|name| !name.trim().is_empty() && !name.chars().any(unprintable))
+        {
+            return name;
+        }
+        let built_in = self
+            .korean()
+            .then(|| korean::ITEMS.iter().find(|(id, _)| *id == def.id))
+            .flatten();
+        built_in.map_or(&def.name, |&(_, name)| name)
+    }
 }
 
 /// One entry in the report of a pickup.
@@ -77,7 +111,7 @@ pub(super) struct Pickup {
     pub own: bool,
     pub symbol: char,
     pub name: ItemName,
-    pub count: u16,
+    pub count: u32,
 }
 
 impl View {
@@ -94,18 +128,18 @@ impl View {
             let mut left = count;
             named.retain(|it| {
                 let name = self.instance_name(game, *it);
-                if it.kind != kind || it.count > left || name == plain {
+                if it.kind != kind || u32::from(it.count) > left || name == plain {
                     return true;
                 }
-                left -= it.count;
+                left -= u32::from(it.count);
                 match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
-                    Some(same) => same.count += it.count,
+                    Some(same) => same.count += u32::from(it.count),
                     None => all.push(Pickup {
                         kind,
                         own: true,
                         symbol,
                         name,
-                        count: it.count,
+                        count: u32::from(it.count),
                     }),
                 }
                 false
@@ -133,6 +167,16 @@ impl View {
         }
     }
 
+    /// The name below a list and in the lists of a vehicle. They give the id
+    /// of a type, but a lit explosive has its name there as in the pack.
+    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+        if game.world.fuse_burning(it.id) {
+            return self.instance_name(game, it).to_string();
+        }
+        let id = game.world.item_id(it.kind);
+        self.own_name(&game.world, it.id, id).to_string()
+    }
+
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }
@@ -141,17 +185,48 @@ impl View {
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
+        let unfinished = || {
+            let craft = state?.craft.as_deref()?;
+            Some(self.language.unfinished_name(world, craft))
+        };
         let mut item = ItemName {
-            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id)
+                .or_else(unfinished)
+                .unwrap_or_else(|| plain.to_owned()),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        if let Some(adjective) = self.burnt(world, id) {
+            item.name.insert_str(0, adjective);
+        }
+        if world.gun_accurized(id) {
+            item.tail
+                .push_str(self.language.text(" 정밀 조정됨", " accurized"));
+        }
+        if world.gun_faulty(id) {
+            item.name
+                .insert_str(0, self.language.text("고장난 ", "faulty "));
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');
         }
         item
+    }
+
+    /// BN `item::tname`: what fire has done to an item, before its name.
+    fn burnt(&self, world: &World, id: u64) -> Option<&'static str> {
+        let burnt = world.burnt(id);
+        if burnt == 0 {
+            return None;
+        }
+        let volume = world.instance(id).map_or(0, |it| world.dimensions(it).1);
+        Some(if volume >= 1000 && u64::from(burnt) * 125 >= volume {
+            self.language.text("심하게 탄 ", "badly burnt ")
+        } else {
+            self.language.text("탄 ", "burnt ")
+        })
     }
 
     /// The note on an item, to stand behind its name.
@@ -162,8 +237,42 @@ impl View {
         })
     }
 
+    /// The conjured items that vanished and the tools that went out after
+    /// `turn`. Empty without such news.
+    pub(super) fn ended(&self, game: &Mission, turn: u64) -> String {
+        let news = [self.faded(game, turn), self.stopped(game, turn)];
+        news.into_iter().flatten().collect()
+    }
+
+    /// The carried tools that went out after `turn`, the last one first.
+    fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
+        let news = game
+            .world
+            .stopped_tools()
+            .iter()
+            .filter(|it| it.turn > turn);
+        let mut news: Vec<_> = news.collect();
+        let last = news.pop()?;
+        let data = game.world.map().catalog();
+        let name = data
+            .item_kind(&last.item)
+            .map_or(last.item.as_str(), |kind| self.item(game, kind).1);
+        let more = match news.len() {
+            0 => String::new(),
+            n => format!(" +{n}"),
+        };
+        let (ko, en) = match last.cause {
+            ToolStop::Empty => ("방전", "ran out"),
+            ToolStop::Water => ("물에 꺼짐", "doused"),
+            ToolStop::Rain => ("비에 꺼짐", "rained out"),
+            ToolStop::Wind => ("바람에 꺼짐", "blown out"),
+        };
+        let cause = self.language.text(ko, en);
+        Some(format!("  {}{more} {cause}", fit_name(name, 16)))
+    }
+
     /// Name the conjured items that vanished from the pack after `turn`.
-    pub(super) fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
+    fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
         let gone = game.world.faded_items().iter().filter(|it| it.0 > turn);
         let mut kinds: Vec<_> = gone.map(|it| self.item(game, it.1).1).collect();
         let name = fit_name(kinds.pop()?, 16);

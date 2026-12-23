@@ -8,10 +8,16 @@ pub struct ButcheryReport {
     pub moves: u32,
     pub completed: bool,
     pub produced: Vec<u64>,
+    /// An unskilled cut left nothing but a mess.
+    pub ruined: bool,
+    /// The work weighed on the survivor's mind.
+    pub mourned: bool,
+    /// Harvest entries that came to nothing.
+    pub failed: Vec<String>,
 }
 
 impl World<'_> {
-    fn reachable_body(&self, slot: usize) -> Result<&Corpse> {
+    pub(in crate::world) fn reachable_body(&self, slot: usize) -> Result<&Corpse> {
         self.corpses()
             .find(|c| {
                 c.slot == slot
@@ -38,9 +44,9 @@ impl World<'_> {
             self.hp > 0 && !self.reachable_body(slot)?.pulped,
             "cannot pulp this corpse"
         );
+        let yields = self.yields_enabled();
         let body = self.body_mut(slot)?.as_mut().expect("body");
-        body.pulped = true;
-        body.revive_at = None;
+        body.smash(yields);
         self.reset_aim();
         self.advance_time(self.elapsed_cost(self.attack_cost()))
     }
@@ -53,7 +59,11 @@ impl World<'_> {
         survival: u8,
         recipes: &RecipeCatalog,
     ) -> Result<ButcheryReport> {
+        ensure!(!self.butchery_methods_enabled(), "choose a way to butcher");
         ensure!(self.hp > 0 && survival <= 10, "invalid butcher");
+        if self.yields_enabled() {
+            return self.butcher_by_mass(slot, survival, recipes);
+        }
         let body = self.reachable_body(slot)?.clone();
         let data = self.map.catalog();
         let def = data
@@ -141,6 +151,9 @@ impl World<'_> {
             moves,
             completed,
             produced,
+            ruined: false,
+            mourned: false,
+            failed: Vec::new(),
         })
     }
 }

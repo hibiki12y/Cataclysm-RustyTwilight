@@ -21,6 +21,9 @@ pub(in crate::world::community) struct Drill {
     turns_left: u8,
     dropped: Vec<u64>,
     angry: bool,
+    /// The resident dies in the pass of the drill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    doomed: bool,
 }
 
 pub(in crate::world::community) const DRILL: Feature = Feature {
@@ -50,6 +53,9 @@ pub(in crate::world::community) const DRILL: Feature = Feature {
         let elapsed = w.elapsed_moves - start;
         if let Some(drill) = &mut w.npc_mut(id).features.drill {
             drill.lasted += elapsed;
+            if drill.doomed {
+                w.hurt_npc(id, u16::MAX);
+            }
         }
     },
     busy: |_, npc| {
@@ -75,6 +81,7 @@ fn begin_drill(w: &mut World<'_>, id: u32) {
         turns_left: 4,
         dropped: Vec::new(),
         angry: false,
+        doomed: false,
     });
 }
 
@@ -97,7 +104,14 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             {"type":"MONSTER","id":"raider","hp":30,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
                 "melee_dice":2,"melee_dice_sides":1,"flags":["SEES"]},
             {"type":"MONSTER","id":"bomb","hp":1,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
-                "size":"TINY","flags":["SEES"],"death_function":["EXPLODE"]}
+                "size":"TINY","flags":["SEES"],"death_function":["EXPLODE"]},
+            {"type":"effect_type","id":"wrapped","name":["Wrapped"],"rating":"good","int_dur_factor":"6 h","max_intensity":16},
+            {"type":"effect_type","id":"marked"},
+            {"type":"effect_type","id":"rotting","name":["Rot","Deep rot"],"rating":"bad","permanent":true,"int_dur_factor":"8 h","max_intensity":3},
+            {"type":"effect_type","id":"brief","max_duration":30},
+            {"type":"bionic","id":"cell","name":"cell","description":"made up"},
+            {"type":"mutation","id":"HORNED","name":"Horned","points":1,"description":"made up"},
+            {"type":"mutation","id":"WEB_WALKER","name":"Web Walker","points":1,"description":"made up"}
         ]);
         let people = json!([
             {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
@@ -132,18 +146,18 @@ fn floor() -> World<'static> {
     World::new(spec.build(&data().0).unwrap(), at(0, 1)).unwrap()
 }
 
-fn empty_camp() -> World<'static> {
+pub(in crate::world::community) fn empty_camp() -> World<'static> {
     let mut w = floor();
     w.enable_community(&data().1).unwrap();
     w
 }
 
-fn bytes(w: &World<'_>) -> String {
+pub(in crate::world::community) fn bytes(w: &World<'_>) -> String {
     serde_json::to_string(&w.snapshot().unwrap()).unwrap()
 }
 
 /// A game with the rules of this release and one companion who has two rations.
-fn new_game() -> World<'static> {
+pub(in crate::world::community) fn new_game() -> World<'static> {
     let mut w = empty_camp();
     w.enable_wave(Wave::CURRENT).unwrap();
     // Without any vehicle, but saved gear counts as cargo.
@@ -163,13 +177,21 @@ fn new_game() -> World<'static> {
     w
 }
 
-fn load(mut start: World<'static>, save: &str) -> Result<World<'static>> {
+pub(in crate::world::community) fn load(
+    mut start: World<'static>,
+    save: &str,
+) -> Result<World<'static>> {
     start.restore_snapshot(&serde_json::from_str(save)?, |_| unreachable!())?;
     Ok(start)
 }
 
 /// Load a save after one edit and return the reason why it was refused.
-fn refusal(start: World<'static>, save: &World<'_>, path: &str, value: Value) -> String {
+pub(in crate::world::community) fn refusal(
+    start: World<'static>,
+    save: &World<'_>,
+    path: &str,
+    value: Value,
+) -> String {
     let mut save: Value = serde_json::from_str(&bytes(save)).unwrap();
     let npc = save.pointer_mut("/community/npcs/0").unwrap();
     let (parent, key) = path.rsplit_once('/').unwrap();
@@ -499,4 +521,27 @@ fn an_earlier_game_has_no_state_of_a_later_wave() {
     begin_drill(&mut w, 1);
     let error = load(start(), &bytes(&w)).unwrap_err().to_string();
     assert_eq!(error, "resident state drill needs the rules of wave 1");
+}
+
+/// The job pass runs before the features that come after it in the list. One
+/// of them can still kill, as the drill does here, so the clock must end the
+/// talk and the jobs of the dead at its end. Without that the save is refused.
+/// How: a resident with an accepted job dies in the drill, then save and load.
+#[test]
+fn a_death_after_the_job_pass_fails_the_job() {
+    let mut w = floor();
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    w.enable_community(&data().1).unwrap();
+    let id = w.spawn_npc("clerk", at(1, 1)).unwrap();
+    let initial = w.clone();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    begin_drill(&mut w, id);
+    w.npc_mut(id).features.drill.as_mut().unwrap().doomed = true;
+    w.advance_time(100).unwrap();
+    assert!(!w.npc(id).unwrap().alive());
+    let job = w.npc(id).unwrap().quest.as_ref().unwrap();
+    assert_eq!(job.status, QuestStatus::Failed);
+    let mut next = initial;
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
 }

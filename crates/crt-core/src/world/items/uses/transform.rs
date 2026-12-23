@@ -7,8 +7,9 @@
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     crafting::{Quality, Requirements},
+    world::items::active::{cannot_run, is_tool, ToolEffect},
     world::items::{ammunition::Load, Item},
-    Transform,
+    SetTransform, SetTransformed, Transform, UseRule,
 };
 
 impl<'a> World<'a> {
@@ -19,6 +20,7 @@ impl<'a> World<'a> {
         let to = data.item_kind(&rule.target)?;
         let (old, new) = (self.item_definition(from)?, self.item_definition(to)?);
         let running = rule.active || rule.set_timer || rule.countdown > 0;
+        let running = running && !self.active_tools_enabled();
         let counted = [(from, old), (to, new)].into_iter().any(|(kind, def)| {
             def.count_by_charges || def.battery.is_some() || data.food_stats(kind).is_some()
         });
@@ -41,6 +43,123 @@ impl<'a> World<'a> {
         (!running && !counted && loaded && known && !stuck).then_some(to)
     }
 
+    /// Why the new type cannot be left running, if the use would do that.
+    pub(super) fn refused_effect(&self, to: Item, rule: &Transform) -> Option<ToolEffect> {
+        if !self.active_tools_enabled() {
+            return None;
+        }
+        if rule.set_timer || rule.countdown > 0 {
+            return Some(ToolEffect::Timer);
+        }
+        let def = self.item_definition(to).filter(|_| rule.active)?;
+        if !is_tool(def) {
+            return None;
+        }
+        cannot_run(def)
+    }
+
+    /// The main piece changes, and then every worn part that waits for it.
+    pub(super) fn set_transform(
+        &self,
+        id: u64,
+        rule: &SetTransform,
+    ) -> Option<Result<Used<'a>, UseDenial>> {
+        let from = self.items.batch(id)?.1.kind;
+        self.transform_target(from, &rule.change)?;
+        let level = self.power(id).map_or(0, |(_, level)| level);
+        if rule.set_charges > 0 && level < rule.set_charges {
+            return Some(Err(UseDenial::Empty));
+        }
+        let mut used = match self.transform(id, &rule.change)? {
+            Ok(used) => used,
+            denied => return Some(denied),
+        };
+        let parts: Vec<_> = used.world.worn_armor_ids().collect();
+        for part in parts.into_iter().filter(|&part| part != id) {
+            if used.world.tool_running(part) != rule.turn_off {
+                continue;
+            }
+            let Some(change) = used.world.part_change(part, Some(&rule.flag)) else {
+                continue;
+            };
+            if let Some(next) = used.world.linked(part, &change.change) {
+                used.world = next;
+                used.report.moves += change.change.moves;
+            }
+        }
+        Some(Ok(used))
+    }
+
+    pub(super) fn set_transformed(
+        &self,
+        id: u64,
+        rule: &SetTransformed,
+    ) -> Option<Result<Used<'a>, UseDenial>> {
+        let from = self.items.batch(id)?.1.kind;
+        self.transform_target(from, &rule.change)?;
+        if rule.restricted {
+            return Some(Err(UseDenial::MainPiece));
+        }
+        self.transform(id, &rule.change)
+    }
+
+    /// The set_transformed action of an item, if it is a part with `flag`.
+    fn part_change(&self, id: u64, flag: Option<&str>) -> Option<SetTransformed> {
+        let kind = self.items.batch(id)?.1.kind;
+        let def = self.item_definition(kind)?;
+        if flag.is_some_and(|flag| !def.flags.contains(flag)) {
+            return None;
+        }
+        def.uses.values().find_map(|a| match &a.rule {
+            UseRule::SetTransformed(rule) => Some((**rule).clone()),
+            _ => None,
+        })
+    }
+
+    /// BN bypass: the change of a part without the checks of the menu. None
+    /// if the part refuses, which leaves it as it was.
+    fn linked(&self, id: u64, rule: &Transform) -> Option<World<'a>> {
+        let from = self.items.batch(id)?.1.kind;
+        let to = self.transform_target(from, rule)?;
+        if self.refused_effect(to, rule).is_some() {
+            return None;
+        }
+        self.transformed(id, to, rule, true).ok()
+    }
+
+    /// item::on_wear: a restricted part that is put on follows its main piece.
+    pub(in crate::world) fn put_on(&mut self, id: u64) {
+        if !self.active_tools_enabled() {
+            return;
+        }
+        let Some(rule) = self.part_change(id, None).filter(|r| r.restricted) else {
+            return;
+        };
+        let running = self.tool_running(id);
+        let differs = self.worn_armor_ids().any(|other| {
+            let def = self
+                .items
+                .batch(other)
+                .and_then(|(_, b)| self.item_definition(b.kind));
+            def.is_some_and(|d| d.flags.contains(&rule.dependencies))
+                && self.tool_running(other) != running
+        });
+        if let Some(next) = differs.then(|| self.linked(id, &rule.change)).flatten() {
+            *self = next;
+        }
+    }
+
+    /// item::on_takeoff: a running part switches off.
+    pub(in crate::world) fn took_off(&mut self, id: u64) {
+        if !self.active_tools_enabled() || !self.tool_running(id) {
+            return;
+        }
+        let rule = self.part_change(id, None);
+        if let Some(next) = rule.and_then(|r| self.linked(id, &r.change)) {
+            *self = next;
+        }
+    }
+
     pub(super) fn transform(
         &self,
         id: u64,
@@ -48,7 +167,10 @@ impl<'a> World<'a> {
     ) -> Option<Result<Used<'a>, UseDenial>> {
         let from = self.items.batch(id)?.1.kind;
         let to = self.transform_target(from, rule)?;
-        Some(self.transformed(id, to, rule).map(|world| Used {
+        if let Some(effect) = self.refused_effect(to, rule) {
+            return Some(Err(UseDenial::Unsupported(effect)));
+        }
+        Some(self.transformed(id, to, rule, false).map(|world| Used {
             world,
             report: UseReport {
                 before: from,
@@ -59,22 +181,29 @@ impl<'a> World<'a> {
     }
 
     /// The checks of Character::invoke_item and iuse_transform in the order
-    /// of BN, then the change itself.
-    fn transformed(&self, id: u64, to: Item, rule: &Transform) -> Result<World<'a>, UseDenial> {
+    /// of BN, then the change itself. A `linked` change of a set part skips
+    /// what only the menu asks.
+    fn transformed(
+        &self,
+        id: u64,
+        to: Item,
+        rule: &Transform,
+        linked: bool,
+    ) -> Result<World<'a>, UseDenial> {
         let from = self.items.batch(id).expect("carried item").1.kind;
         let def = self.item_definition(from).expect("item with actions");
         let power = self.power(id);
         let level = power.map_or(0, |(_, level)| level);
         let powered = def.tool_capacity > 0 || !def.tool_cells.is_empty();
-        if powered && level < def.charges_per_use {
+        if !linked && powered && level < def.charges_per_use {
             return Err(UseDenial::NeedsCharges(def.charges_per_use));
         }
         let underwater = self.oxygen().is_some();
-        if rule.need_dry && underwater {
+        if !linked && rule.need_dry && underwater {
             return Err(UseDenial::Underwater);
         }
         let missing = self.missing_tools(rule);
-        if !missing.is_empty() {
+        if !linked && !missing.is_empty() {
             return Err(UseDenial::Tools(missing));
         }
         let worn = self.worn_armor_ids().any(|it| it == id);
@@ -107,7 +236,14 @@ impl<'a> World<'a> {
                 return Err(UseDenial::Empty);
             }
         }
+        let was = self.items.native.get(id).and_then(|s| s.running);
+        let was = was.map(|used| (used, def.power_draw));
         next.convert(id, to, rule).ok_or(UseDenial::KeepsState)?;
+        if next.active_tools_enabled() {
+            let holder = power.map(|(holder, _)| holder);
+            next.switch_tool(id, rule.active, holder, was)
+                .ok_or(UseDenial::Empty)?;
+        }
         if worn {
             next.dress_again().ok_or(UseDenial::Equipped)?;
         }
@@ -123,7 +259,9 @@ impl<'a> World<'a> {
         next.check_item(id).map_err(|_| UseDenial::KeepsState)?;
         let (before, after) = (self.load(), next.load());
         // BN drops things until the rest fits. Here the player decides.
+        // Switching a running tool off must always work.
         if self.limited_inventory()
+            && (rule.active || was.is_none())
             && after.volume_ml > after.storage_ml
             && after.volume_ml - after.storage_ml
                 > before.volume_ml.saturating_sub(before.storage_ml)
@@ -183,12 +321,16 @@ impl<'a> World<'a> {
                 self.issue_gun_mods(id, to, 1).ok()?;
             }
         }
+        let limit = self.quantity_limit();
         let old = self.items.quantities.get_mut(&from).expect("live item");
         old.total -= 1;
         old.carried -= 1;
-        let new = self.items.quantities.entry(to).or_default();
-        new.total = new.total.checked_add(1)?;
-        new.carried += 1;
+        self.items.add_total(to, 1, limit)?;
+        self.items
+            .quantities
+            .get_mut(&to)
+            .expect("reserved kind")
+            .carried += 1;
         // A half finished repair was work on the old type.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.forget(id);
@@ -198,7 +340,7 @@ impl<'a> World<'a> {
 
     /// Put the clothes on again in their order after one of them changed. None
     /// if the new type cannot be worn or covers what another garment covers.
-    fn dress_again(&mut self) -> Option<()> {
+    pub(in crate::world) fn dress_again(&mut self) -> Option<()> {
         let ids: Vec<_> = self.worn_armor_ids().collect();
         let shield = self.shield_instance().zip(self.shield_side());
         self.items.worn = Default::default();

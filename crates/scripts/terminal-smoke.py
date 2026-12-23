@@ -872,7 +872,8 @@ def robot_pulses(press, tr, save, before, *, name):
         raise RuntimeError(f"missing shortened alliance countdown\n{page}")
     if f"^ {tool} " in page:
         raise RuntimeError("spent pulse still has a fuse")
-    if emp and ("EMP (53,52)" not in page or "grenade_emp" not in page):
+    grenade = tr("EMP 수류탄", "EMP grenade")
+    if emp and ("EMP (53,52)" not in page or grenade not in page):
         raise RuntimeError(f"missing EMP impact report\n{page}")
 
 

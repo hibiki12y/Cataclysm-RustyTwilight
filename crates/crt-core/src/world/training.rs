@@ -1,6 +1,8 @@
 //! Connect paid actions and the world clock to character progression.
 use super::{ailments::SavedAilments, Outcome, World, MOVES_PER_TURN};
-use crate::character::{CharacterProfile, Ledger, MoodRules, MoraleGain, Training};
+use crate::character::{
+    CharacterProfile, Ledger, MoodRules, MoraleGain, Predator, SkillGain, Training,
+};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -35,10 +37,32 @@ impl World<'_> {
         if self.lua_session.as_ref().is_some_and(|s| s.no_practice) {
             return 0;
         }
+        let new_rule = self.in_wave(super::gates::COMBAT_WEAPON_PRACTICE);
+        let predator = new_rule.then(|| {
+            let has = |flag| self.mutations().any(|m| m.traits.flags.contains(flag));
+            Predator {
+                two: has("PRED2"),
+                three: has("PRED3"),
+                four: has("PRED4"),
+            }
+        });
         let Some(training) = &mut self.training else {
             return 0;
         };
-        let earned = training.gain(skill, amount, cap);
+        // A further skill would make a save that cannot be read again.
+        if new_rule && training.skills.len() >= 4096 && !training.skills.contains_key(skill) {
+            return 0;
+        }
+        let level = training.level(skill);
+        let earned = training.gain_as(skill, amount, cap, predator);
+        let now = training.level(skill);
+        if new_rule && now > level {
+            training.gains.push(SkillGain {
+                skill: skill.to_owned(),
+                level: now,
+                trivial: now > cap,
+            });
+        }
         if skill == "melee" {
             self.survivor.as_mut().expect("training survivor").melee = training.level("melee");
         }
@@ -156,6 +180,7 @@ impl World<'_> {
         let base = self.rpg_attribute(base, 3);
         (i32::from(base)
             + self.implant_stat("PER")
+            + self.relic_stat("PERCEPTION", base)
             + self.native_bonus(|e| e.perception)
             + self.spell_bonus(|r| r.perception))
         .clamp(1, self.stat_limit(20).into()) as u8
@@ -168,6 +193,7 @@ impl World<'_> {
     }
 
     pub(super) fn advance_training(&mut self, start: u64, result: Outcome) {
+        self.ledger_clock = None;
         if self.training.is_none() || self.hp == 0 {
             return;
         }
@@ -198,12 +224,15 @@ impl World<'_> {
         training.advance_ledger(now - last_taste, turn - last_turn);
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {
-                let points = match result {
-                    Outcome::Missed => 4,
-                    Outcome::Hit => 12,
-                    _ => 20,
-                };
-                self.practice("melee", points, 10);
+                // Combat practice has its lessons in the blow itself.
+                if !self.combat_practice_enabled() {
+                    let points = match result {
+                        Outcome::Missed => 4,
+                        Outcome::Hit => 12,
+                        _ => 20,
+                    };
+                    self.practice("melee", points, 10);
+                }
                 if result == Outcome::Killed {
                     self.adjust_morale(3);
                 }
@@ -242,5 +271,60 @@ impl World<'_> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        character::CharacterProfile, Calendar, Catalog, Dose, MapSpec, Point, Survivor, Wave,
+    };
+
+    /// A dose can begin after the clock of an action has moved and before
+    /// the mood ledger counts that time. The ledger must not lose the time
+    /// twice. Light a cigarette at that moment, count the action and compare
+    /// the seconds left with those of a dose outside of any action.
+    #[test]
+    fn a_dose_during_an_action_keeps_its_whole_mood() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        let profile = CharacterProfile::valley(Survivor::new(&data), 0);
+        w.enable_training(&profile).unwrap();
+        let start = w.elapsed_moves;
+        w.elapsed_moves += 100 * u64::from(MOVES_PER_TURN);
+        let smoke = |w: &mut World<'_>| {
+            w.take_dose(Dose {
+                id: "cig",
+                seconds: 1000,
+                part: None,
+                intensity: 1,
+            })
+            .unwrap();
+        };
+        let left = |w: &World<'_>| {
+            let saved = serde_json::to_value(&w.training).unwrap();
+            saved["ledger"]["drugs"][0]["seconds"].as_u64().unwrap()
+        };
+        let mut between = w.clone();
+        smoke(&mut between);
+        w.ledger_clock = Some(start);
+        smoke(&mut w);
+        w.advance_training(start, Outcome::Waited);
+        assert_eq!(left(&w), left(&between));
     }
 }

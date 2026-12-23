@@ -151,7 +151,7 @@ fn rubble(w: &World<'_>, at: Point) -> bool {
     cell.furniture.is_some_and(|f| f.id == "f_rubble")
 }
 
-fn amount(w: &World<'_>, at: Point, id: &str) -> u16 {
+fn amount(w: &World<'_>, at: Point, id: &str) -> u32 {
     let items = w.items_at(at).iter();
     items
         .filter(|(kind, _)| w.item_id(*kind) == id)
@@ -380,7 +380,7 @@ fn building_work_never_opens_the_floor_above() {
             look(w, UPPER, floors);
             for at in [WALL, FLOOR] {
                 assert_eq!(terrain(w, UPPER, at), "t_flat_roof", "{visited}");
-                assert_eq!(amount(w, at, "anvil"), u16::from(visited));
+                assert_eq!(amount(w, at, "anvil"), u32::from(visited));
             }
         }
         assert_eq!(saved(&copy), saved(&w));
@@ -522,10 +522,10 @@ fn a_floor_of_earth_breaks_through_the_ceiling_below() {
             assert_eq!(terrain(&w, GROUND, FLOOR), below);
             let open = above == "t_open_air";
             assert_eq!(rubble(&w, FLOOR), !open);
-            assert_eq!(amount(&w, FLOOR, "anvil"), u16::from(!open));
+            assert_eq!(amount(&w, FLOOR, "anvil"), u32::from(!open));
             let mut w = resume(&w, in_ground_floor(EMPTY), floors);
             look(&mut w, GROUND, floors);
-            assert_eq!(amount(&w, FLOOR, "anvil"), u16::from(open));
+            assert_eq!(amount(&w, FLOOR, "anvil"), u32::from(open));
         }
         assert!(fallen > 0, "{above}");
     }

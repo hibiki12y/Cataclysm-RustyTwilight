@@ -24,6 +24,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
     ("Some combat effects were shortened to their CRT limits.", "일부 전투 효과의 시간을 CRT 한도로 줄였습니다."),
     ("Unsupported temporary effects were omitted.", "지원하지 않는 일시 효과는 제외했습니다."),
+    ("Some effects are kept without their behaviour.", "일부 효과는 동작 없이 남겨 두었습니다."),
     ("Corrosion intensity follows the remaining CRT timer.", "부식의 세기는 CRT의 남은 시간을 따릅니다."),
     // Learning and the body
     ("Spell experience limited to the maximum level.", "주문 경험치를 최고 레벨로 제한했습니다."),
@@ -41,7 +42,16 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unknown BN lesson subject was omitted.", "알 수 없는 BN 수업 과목은 제외했습니다."),
     ("An unsupported BN lesson or a lesson without an imported teacher was omitted.", "지원하지 않는 BN 수업이나 가르칠 사람을 가져오지 않은 수업은 제외했습니다."),
     ("An unsupported BN spell study activity was omitted.", "지원하지 않는 BN 주문 학습 작업은 제외했습니다."),
+    ("The BN activity in progress was omitted: {}.", "진행 중이던 BN 작업은 제외했습니다: {}."),
+    ("The BN activity planned at a destination was omitted: {}.", "도착한 뒤 시작할 BN 작업은 제외했습니다: {}."),
+    ("A suspended BN activity was omitted: {}.", "멈춰 둔 BN 작업은 제외했습니다: {}."),
+    ("Suspended BN activity {} was omitted: {}.", "멈춰 둔 BN 작업 {}번은 제외했습니다: {}."),
+    ("Further suspended BN activities were omitted: {}.", "그 밖에 멈춰 둔 BN 작업도 제외했습니다: {}개."),
     // Items
+    ("Some plants cannot grow in CRT.", "CRT에서 자랄 수 없는 식물이 있습니다."),
+    ("Poison of planted mushrooms does not pass to their harvest.", "심어 둔 버섯의 독은 수확물에 옮지 않습니다."),
+    ("Items buried with a planted crop were omitted.", "심어 둔 작물과 함께 묻힌 물품은 제외했습니다."),
+    ("Plants without a seed were removed.", "씨앗이 없는 식물은 없앴습니다."),
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
     ("Installed magazine wear was omitted.", "장착한 탄창의 마모는 제외했습니다."),
     ("Unavailable BN firing mode was reset.", "쓸 수 없는 BN 발사 방식을 초기화했습니다."),
@@ -57,16 +67,22 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
     ("Variables saved on a liquid were omitted.", "액체에 저장된 변수는 제외했습니다."),
     ("Variables saved on a digital file were omitted.", "디지털 파일에 저장된 변수는 제외했습니다."),
+    ("A folded vehicle stays an item and cannot be unfolded.", "접은 차량은 물품으로 남으며 펼칠 수 없습니다."),
     ("Oversized item variables were omitted.", "너무 큰 물품 변수는 제외했습니다."),
     ("Item variables beyond the limit for one save were omitted.", "저장 하나의 한도를 넘는 물품 변수는 제외했습니다."),
     ("A robot item name CRT cannot show was omitted.", "CRT가 표시할 수 없는 로봇 물품의 이름은 제외했습니다."),
     ("Liquid container wear was omitted.", "액체 용기의 마모는 제외했습니다."),
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
+    ("Unknown gun faults were omitted.", "알 수 없는 총기 결함은 제외했습니다."),
     // The map
+    ("Unfinished construction {} can only be taken down.", "짓다 만 시설 {}은(는) 철거만 할 수 있습니다."),
+    ("Unfinished constructions of an old BN version can only be taken down.", "옛 BN 버전의 짓다 만 시설은 철거만 할 수 있습니다."),
     ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사와 이미 알아낸 함정은 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),
     ("Only the first {} connected BN areas were imported.", "연결된 BN 구역 중 처음 {}곳만 가져왔습니다."),
+    ("Liquid beyond 65535 charges in one vessel was omitted.", "한 용기에 담긴 액체는 65535회분까지만 가져왔습니다."),
+    ("An endless BN stack was imported as a finite one.", "BN의 무한 묶음은 유한한 수량으로 가져왔습니다."),
     ("Stairs without a saved destination are blocked.", "저장된 도착지가 없는 계단은 막혀 있습니다."),
     ("Stairs without a matching return in the same overmap tile are blocked.", "같은 오버맵 칸에 돌아오는 계단이 없는 계단은 막혀 있습니다."),
     ("Unsupported field types were omitted.", "지원하지 않는 필드는 제외했습니다."),
@@ -88,6 +104,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Some firearm timers were shortened to the current weapon limits.", "일부 총기 타이머를 현재 무기의 한도로 줄였습니다."),
     ("Some monster attack timers were shortened to the current attack period.", "일부 몬스터의 공격 타이머를 현재 공격 주기로 줄였습니다."),
     ("Unsupported monster attack timers were omitted.", "지원하지 않는 몬스터의 공격 타이머는 제외했습니다."),
+    ("Timers of monster attacks without a CRT rule are kept as a record only.", "CRT에 규칙이 없는 몬스터 공격의 타이머는 기록으로만 보관합니다."),
     ("Unknown robot ammunition was omitted.", "알 수 없는 로봇 탄약은 제외했습니다."),
     ("An unsupported BN milking or shearing activity was omitted.", "지원하지 않는 BN 젖 짜기나 털 깎기 작업은 제외했습니다."),
     ("An unsupported BN pet training activity was omitted.", "지원하지 않는 BN 반려동물 훈련 작업은 제외했습니다."),
@@ -109,6 +126,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.", "저장된 차량의 소유자를 표시합니다. 절도와 세력의 불이익은 계산하지 않습니다."),
     ("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.", "차량의 방향은 가장 가까운 45도 단위로 맞춥니다. 조명은 꺼진 채 시작하고 운전자가 없는 차량은 주차합니다."),
     ("Vehicle cables to the stationary grid are inactive.", "고정 전력망에 이은 차량 케이블은 작동하지 않습니다."),
+    ("Portals and links to other grids are kept as records only. They do not work.", "포털과 원격 전력망 연결은 기록으로만 보관합니다. 작동하지 않습니다."),
+    ("A grid connector without its saved vehicle was left disconnected.", "저장된 차량을 찾지 못한 전력망 연결기는 끊긴 채로 두었습니다."),
+    ("Some grid devices use the values of the current data.", "일부 전력 장치는 현재 데이터의 값을 씁니다."),
     ("A BN cable without a saved connection is inactive.", "저장된 연결이 없는 BN 케이블은 작동하지 않습니다."),
     ("A power cable beyond this BN area was left disconnected.", "이 BN 구역을 벗어나는 전력 케이블은 끊긴 채로 두었습니다."),
     ("An unmatched BN power cable was left disconnected.", "짝이 없는 BN 전력 케이블은 끊긴 채로 두었습니다."),
@@ -144,16 +164,121 @@ const REASONS: &[(&str, &str)] = &[
     ("changed objective or reward", "목표나 보상이 바뀜"),
 ];
 
+/// What a survivor was doing in BN: the `verb` of each `activity_type`.
+const ACTIVITIES: &[(&str, &str)] = &[
+    ("unnamed activity", "이름 없는 작업"),
+    ("scanning reading material", "읽을거리 스캔"),
+    ("reloading", "재장전"),
+    ("finding a mount", "탈것 동물 찾기"),
+    ("reading", "독서"),
+    ("constructing", "건설"),
+    ("mining", "채굴"),
+    ("tidying up", "정돈"),
+    ("deconstructing a vehicle", "차량 해체"),
+    ("repairing a vehicle", "차량 수리"),
+    ("chopping logs", "통나무 켜기"),
+    ("butchering", "도축"),
+    ("dissecting", "해부"),
+    ("chopping trees", "벌목"),
+    ("fishing", "낚시"),
+    ("playing", "놀이"),
+    ("waiting", "기다리기"),
+    ("washing", "씻기"),
+    ("crafting", "제작"),
+    ("disassembly", "분해"),
+    ("field dressing", "내장 제거"),
+    ("bleeding", "피 빼기"),
+    ("skinning", "가죽 벗기기"),
+    ("quartering", "사등분"),
+    ("dismembering", "토막 내기"),
+    ("salvaging", "재료 회수"),
+    ("foraging", "채집"),
+    ("interacting with the vehicle", "차량 작업"),
+    ("training", "훈련"),
+    ("socializing", "대화"),
+    ("using first aid", "응급 처치"),
+    ("burrowing", "굴 파기"),
+    ("smashing", "시체 짓이기기"),
+    ("charging", "충전"),
+    ("heating", "데우기"),
+    ("de-stressing", "긴장 풀기"),
+    ("cutting tissues", "조직 절개"),
+    ("dropping", "내려놓기"),
+    ("stashing", "보관"),
+    ("picking up", "줍기"),
+    ("moving items", "물품 옮기기"),
+    ("driving", "운전"),
+    ("traveling", "이동"),
+    ("sorting out the loot", "전리품 정리"),
+    ("fetching components", "재료 가져오기"),
+    ("farming", "농사"),
+    ("fertilizing plots", "밭에 비료 주기"),
+    ("interacting with inventory", "소지품 정리"),
+    ("fiddling with your clothes", "옷차림 정리"),
+    ("lighting the fire", "불 피우기"),
+    ("working the winch", "권양기 돌리기"),
+    ("filling the container", "용기 채우기"),
+    ("milking an animal", "젖 짜기"),
+    ("shearing an animal", "털 깎기"),
+    ("hotwiring the vehicle", "차량 점화선 직결"),
+    ("aiming", "조준"),
+    ("using the ATM", "ATM 사용"),
+    ("trying to start the vehicle", "차량 시동"),
+    ("welding", "용접"),
+    ("cracking", "금고 열기"),
+    ("picking lock", "자물쇠 따기"),
+    ("repairing", "물품 수리"),
+    ("mending", "고장 수리"),
+    ("modifying gun", "총기 개조"),
+    ("modifying tool", "공구 개조"),
+    ("interacting with the NPC", "NPC와 볼일 보기"),
+    ("catching breath", "숨 고르기"),
+    ("clearing that rubble", "잔해 치우기"),
+    ("meditating", "명상"),
+    ("cutting the metal", "금속 자르기"),
+    ("cutting the wire", "철망 자르기"),
+    ("prying nails", "못 뽑기"),
+    ("chopping down a tree", "나무 베기"),
+    ("chopping a log", "통나무 자르기"),
+    ("cutting planks", "널빤지 만들기"),
+    ("drilling", "착암기 작업"),
+    ("churning earth", "땅 갈기"),
+    ("planting seeds", "씨 뿌리기"),
+    ("digging", "땅파기"),
+    ("filling", "구덩이 메우기"),
+    ("shaving", "면도"),
+    ("cutting your hair", "머리 자르기"),
+    ("playing with your pet", "반려동물과 놀기"),
+    ("training your pet", "반려동물 훈련"),
+    ("trying to fall asleep", "잠 청하기"),
+    ("being operated on", "수술 받기"),
+    ("programming override", "로봇 제어 변경"),
+    ("putting on items", "착용"),
+    ("communing with the trees", "나무와 교감"),
+    ("eating", "식사"),
+    ("consuming", "음식 먹기"),
+    ("casting", "주문 시전"),
+    ("studying", "주문 학습"),
+    ("drinking", "마시기"),
+    ("using drugs", "약 복용"),
+    ("using the mind splicer", "마인드 스플라이서 사용"),
+    ("hacking", "해킹"),
+    ("throwing", "투척"),
+    ("enchanting", "마법 부여"),
+    ("assisting", "작업 돕기"),
+];
+
 /// The parts of `text` that stand in the places of `{}`.
 fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
-    let mut pieces = pattern.split("{}");
+    let mut pieces = pattern.split("{}").peekable();
     let mut rest = text.strip_prefix(pieces.next()?)?;
     let mut parts = vec![];
-    for piece in pieces {
-        let end = if piece.is_empty() {
-            rest.len()
-        } else {
+    while let Some(piece) = pieces.next() {
+        let end = if pieces.peek().is_some() {
             rest.find(piece)?
+        } else {
+            // The value itself may contain the end of the sentence.
+            rest.strip_suffix(piece)?.len()
         };
         parts.push(&rest[..end]);
         rest = &rest[end + piece.len()..];
@@ -164,19 +289,25 @@ fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<&'a str>> {
 /// A warning of an import in the language of the player. An unknown text
 /// stays as it is: the player must not miss it.
 pub(crate) fn import_warning(warning: &str, language: Language) -> Cow<'_, str> {
-    if language == Language::En {
+    if !language.korean() {
         return warning.into();
     }
     let found = WARNINGS
         .iter()
         .chain(RETIRED)
-        .find_map(|(en, ko)| Some((ko, parts(en, warning)?)));
-    let Some((ko, parts)) = found else {
+        .find_map(|(en, ko)| Some((en, ko, parts(en, warning)?)));
+    let Some((en, ko, parts)) = found else {
         return warning.into();
     };
+    // A value is a name only in its own sentence; an item id is not one.
+    let names = match *en {
+        en if en.contains("BN activity ") => ACTIVITIES,
+        en if en.starts_with("BN missions ") => REASONS,
+        _ => &[],
+    };
     let korean = |part: &str| {
-        let reason = REASONS.iter().find(|(en, _)| *en == part);
-        reason.map_or(part.to_owned(), |(_, ko)| (*ko).to_owned())
+        let name = names.iter().find(|(en, _)| *en == part);
+        name.map_or(part.to_owned(), |(_, ko)| (*ko).to_owned())
     };
     let text = parts.into_iter().fold((*ko).to_owned(), |text, part| {
         text.replacen("{}", &korean(part), 1)
@@ -307,10 +438,59 @@ mod tests {
                 "Health was limited to the CRT integer range.",
                 "건강 수치를 CRT 정수 범위로 맞췄습니다.",
             ),
+            (
+                "The BN activity in progress was omitted: crafting.",
+                "진행 중이던 BN 작업은 제외했습니다: 제작.",
+            ),
+            (
+                "The BN activity planned at a destination was omitted: farming.",
+                "도착한 뒤 시작할 BN 작업은 제외했습니다: 농사.",
+            ),
+            (
+                "Suspended BN activity 2 was omitted: butchering.",
+                "멈춰 둔 BN 작업 2번은 제외했습니다: 도축.",
+            ),
+            (
+                "Further suspended BN activities were omitted: 76.",
+                "그 밖에 멈춰 둔 BN 작업도 제외했습니다: 76개.",
+            ),
+            (
+                "A suspended BN activity was omitted: ACT_MOD.V2.",
+                "멈춰 둔 BN 작업은 제외했습니다: ACT_MOD.V2.",
+            ),
+            (
+                "A suspended BN activity was omitted: expired deadline.",
+                "멈춰 둔 BN 작업은 제외했습니다: expired deadline.",
+            ),
+            (
+                "mining: nested solid items separated",
+                "mining: 안에 든 고체 물품을 꺼내 따로 두었습니다",
+            ),
             ("Something new.", "Something new."),
         ] {
             assert_eq!(import_warning(warning, Language::Ko), expected);
             assert_eq!(import_warning(warning, Language::En), warning);
         }
+    }
+
+    /// A new or renamed activity of BN would reach a Korean player in
+    /// English. Compare the table with the verbs of the shipped data.
+    #[test]
+    fn every_bn_activity_has_a_korean_name() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/player_activities.json");
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let verbs: BTreeSet<_> = records
+            .iter()
+            .filter(|r| r["type"] == "activity_type")
+            .filter(|r| r["id"] != "ACT_NULL" && r["id"] != "ACT_MIGRATION_CANCEL")
+            .map(|r| r["verb"].as_str().unwrap())
+            .chain(["unnamed activity"])
+            .collect();
+        assert_eq!(verbs.len(), 100);
+        assert_eq!(ACTIVITIES.len(), 100);
+        assert_eq!(verbs, ACTIVITIES.iter().map(|(en, _)| *en).collect());
+        assert!(ACTIVITIES.iter().all(|(_, ko)| hangul(ko)));
     }
 }

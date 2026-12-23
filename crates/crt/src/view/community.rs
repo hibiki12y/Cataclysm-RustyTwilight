@@ -1,7 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 mod orders;
-mod topics;
+pub(crate) mod topics;
 mod trade;
 
 use super::{
@@ -11,10 +11,10 @@ use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHin
 use crate::mission::Mission;
 use crt_core::{
     community::{
-        Duty, Goal, NativeObjective, Npc, Objective, PersonGoal, QuestStatus, TrainingBlock,
-        TrainingOffer, TrainingRoute,
+        Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
+        ResidentEffect, TrainingBlock, TrainingOffer, TrainingRoute,
     },
-    Point, World,
+    BodyPart, Point, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -406,6 +406,79 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
     lines
 }
 
+/// The worst hurt body part of a resident and how many others are hurt.
+fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
+    let hurt: Vec<_> = parts.iter().filter(|(_, p)| p.hp < p.max).collect();
+    // The lowest share of health comes first, the first part of a tie.
+    let (part, pool) = *hurt.iter().min_by(|(_, a), (_, b)| {
+        (u32::from(a.hp) * u32::from(b.max)).cmp(&(u32::from(b.hp) * u32::from(a.max)))
+    })?;
+    let mut note = format!(
+        "{} {} {}/{}",
+        lang.text("부상", "Hurt"),
+        lang.body_part(part),
+        pool.hp,
+        pool.max
+    );
+    if pool.broken {
+        note.push_str(lang.text(" 부러짐", " broken"));
+    }
+    if hurt.len() > 1 {
+        note.push_str(&format!(" +{}", hurt.len() - 1));
+    }
+    Some((if pool.broken { DANGER } else { AMBER }, note))
+}
+
+/// A body part of a BN effect. `None` for the whole body.
+fn part_name(lang: Language, part: &str) -> Option<&'static str> {
+    Some(match part {
+        "mouth" => lang.text("입", "Mouth"),
+        "hand_l" => lang.text("왼손", "L hand"),
+        "hand_r" => lang.text("오른손", "R hand"),
+        "foot_l" => lang.text("왼발", "L foot"),
+        "foot_r" => lang.text("오른발", "R foot"),
+        id => lang.body_part(BodyPart::from_id(id)?),
+    })
+}
+
+/// Every effect that BN shows: up to two as far as they fit, then the number of
+/// the others. Rated ones come first. Level and body part follow the name as in
+/// BN `effect::disp_name`. The names are BN text, which is not translated.
+fn effects_note(lang: Language, effects: &[ResidentEffect<'_>], width: usize) -> Option<String> {
+    let mut shown: Vec<_> = effects.iter().filter(|e| e.name.is_some()).collect();
+    shown.sort_by_key(|e| !e.rated);
+    let named: Vec<_> = shown
+        .iter()
+        .filter_map(|e| {
+            let mut name = e.name?.to_owned();
+            if e.single_name && e.level > 1 {
+                name.push_str(&format!(" [{}]", e.level));
+            }
+            if let Some(part) = part_name(lang, e.part) {
+                name.push_str(&format!(" ({part})"));
+            }
+            Some(name)
+        })
+        .collect();
+    if named.is_empty() {
+        return None;
+    }
+    let label = lang.text("효과", "Effects");
+    let others = |count: usize| match named.len() - count {
+        0 => String::new(),
+        left => format!(", +{left}"),
+    };
+    let note = |count: usize| format!("{label} {}{}", named[..count].join(", "), others(count));
+    if named.len() > 1 && note(2).width() <= width {
+        return Some(note(2));
+    }
+    // A long name is cut, so that the number of the others stays.
+    let rest = others(1);
+    let space = width.saturating_sub(label.width() + 1 + rest.width());
+    let first = fit_name(&named[0], space);
+    Some(format!("{label} {first}{rest}"))
+}
+
 impl View {
     pub(super) fn visible_npc(&self, game: &Mission, p: Point, visible: bool) -> Option<bool> {
         if !visible || p == game.world.player() {
@@ -434,6 +507,10 @@ impl View {
             let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
             notes.push((AMBER, note));
         }
+        let parts = npc.profile().and_then(|p| p.parts.as_ref());
+        notes.extend(parts.and_then(|p| hurt_note(lang, p)));
+        let effects = effects_note(lang, &world.resident_effects(npc.id), width);
+        notes.extend(effects.map(|note| (PALE, note)));
         let changes = world.mission_rewards();
         if let Some(status) = changes.and_then(|r| r.residents.get(&npc.id)) {
             if status.infection {
@@ -1044,10 +1121,17 @@ impl View {
         };
         let controls = self.paint(
             AMBER,
-            line(tr(
-                "J/K 이동   [ ] 사람 변경   . 실행",
-                "J/K scroll   [ ] switch survivor   . confirm",
-            )),
+            line(if menu.only_greets(world, npc) {
+                tr(
+                    "J/K 이동   [ ] 사람 변경",
+                    "J/K scroll   [ ] switch survivor",
+                )
+            } else {
+                tr(
+                    "J/K 이동   [ ] 사람 변경   . 실행",
+                    "J/K scroll   [ ] switch survivor   . confirm",
+                )
+            }),
         );
         if !world.npc_in_reach(npc) {
             let mut lines = vec![
@@ -1909,6 +1993,8 @@ impl View {
             } else {
                 None
             };
+            let talk = || tr(". 대화하기", ". Talk");
+            let prompt = prompt.or_else(|| menu.can_converse(&session.mission, npc).then(talk));
             if let Some(hint) = prompt {
                 lines.push(line(hint));
             }
@@ -1923,10 +2009,14 @@ impl View {
         if menu.blocked {
             lines.push(self.paint(
                 DANGER,
-                line(tr(
-                    "조건을 충족하지 못했습니다.",
-                    "Requirements are not met.",
-                )),
+                line(if menu.only_greets(world, npc) {
+                    tr(
+                        "이 말이 전부입니다. 의뢰·명령·거래를 고르세요.",
+                        "That is all. Pick a job, order or trade.",
+                    )
+                } else {
+                    tr("조건을 충족하지 못했습니다.", "Requirements are not met.")
+                }),
             ));
         }
         let mut shortcuts = Vec::new();
@@ -2043,5 +2133,124 @@ mod tests {
         assert_eq!(wrap("t:", two, 8, 2), ["t: #1 #2"]);
         assert_eq!(wrap("t:", two, 7, 2), ["t: #1", "  #2"]);
         assert_eq!(wrap("t:", two, 7, 1), ["t: +2"]);
+    }
+
+    /// The talk screen names the worst hurt part of a resident, in both
+    /// languages and within a narrow screen. A whole resident gets no note.
+    #[test]
+    fn a_hurt_part_is_noted_with_the_number_of_the_others() {
+        use crt_core::community::ResidentPart;
+        let part = |hp, broken| ResidentPart {
+            hp,
+            max: 84,
+            broken,
+        };
+        let parts = |arm, broken| {
+            Parts::new([
+                part(43, false),
+                part(84, false),
+                part(arm, broken),
+                part(84, false),
+                part(12, false),
+                part(84, false),
+            ])
+        };
+        for (lang, broken, plain) in [
+            (
+                Language::Ko,
+                "부상 왼팔 0/84 부러짐 +2",
+                "부상 왼다리 12/84 +1",
+            ),
+            (
+                Language::En,
+                "Hurt L arm 0/84 broken +2",
+                "Hurt L leg 12/84 +1",
+            ),
+        ] {
+            let note = hurt_note(lang, &parts(0, true)).unwrap();
+            assert_eq!(note, (DANGER, broken.to_owned()));
+            assert!(note.1.width() <= 54);
+            let note = hurt_note(lang, &parts(84, false)).unwrap();
+            assert_eq!(note, (AMBER, plain.to_owned()));
+        }
+        let whole = Parts::new([part(84, false); 6]);
+        assert_eq!(hurt_note(Language::En, &whole), None);
+    }
+
+    fn effect<'a>(
+        name: Option<&'a str>,
+        level: u16,
+        part: &'a str,
+        single_name: bool,
+        rated: bool,
+    ) -> ResidentEffect<'a> {
+        ResidentEffect {
+            id: "x",
+            part,
+            seconds: None,
+            level,
+            name,
+            single_name,
+            rated,
+        }
+    }
+
+    /// Every effect with a BN name appears or is counted: two by name, the rated
+    /// ones first, then a count. A level is shown when one name serves all.
+    #[test]
+    fn effects_are_noted_by_name_and_level() {
+        let effects = [
+            effect(Some("Following"), 1, "num_bp", true, false),
+            effect(Some("Bandaged"), 4, "num_bp", true, true),
+            effect(None, 2, "num_bp", true, true),
+            effect(Some("Deep Bite"), 2, "num_bp", false, true),
+            effect(Some("Infected"), 1, "num_bp", true, true),
+        ];
+        for (lang, expected) in [
+            (Language::Ko, "효과 Bandaged [4], Deep Bite, +2"),
+            (Language::En, "Effects Bandaged [4], Deep Bite, +2"),
+        ] {
+            let note = effects_note(lang, &effects, 54).unwrap();
+            assert_eq!(note, expected);
+            assert!(note.width() <= 54);
+        }
+    }
+
+    /// BN rates no frostbite and no drunkenness, and shows both on the screen of
+    /// an NPC. So the note of CRT must name them too.
+    #[test]
+    fn an_effect_without_a_rating_is_noted() {
+        let effects = [
+            effect(Some("Frostbite"), 2, "num_bp", false, false),
+            effect(Some("Trashed"), 3, "num_bp", false, false),
+        ];
+        assert_eq!(
+            effects_note(Language::En, &effects, 54).unwrap(),
+            "Effects Frostbite, Trashed"
+        );
+        assert_eq!(effects_note(Language::En, &[], 54), None);
+    }
+
+    /// The same effect on two limbs is told apart by the limb, as BN does. A
+    /// narrow screen keeps the number of the effects that do not fit.
+    #[test]
+    fn an_effect_is_noted_with_its_body_part() {
+        let effects = [
+            effect(Some("Bleeding"), 1, "arm_l", false, true),
+            effect(Some("Bleeding"), 1, "leg_r", false, true),
+        ];
+        for (lang, expected) in [
+            (Language::Ko, "효과 Bleeding (왼팔), Bleeding (오른다리)"),
+            (Language::En, "Effects Bleeding (L arm), Bleeding (R leg)"),
+        ] {
+            let note = effects_note(lang, &effects, 54).unwrap();
+            assert_eq!(note, expected);
+            assert!(note.width() <= 54);
+        }
+        let narrow = effects_note(Language::En, &effects, 24).unwrap();
+        assert!(narrow.ends_with(", +1"), "{narrow}");
+        assert!(narrow.width() <= 24, "{narrow}");
+        assert_eq!(part_name(Language::En, "hand_l"), Some("L hand"));
+        assert_eq!(part_name(Language::En, "num_bp"), None);
     }
 }

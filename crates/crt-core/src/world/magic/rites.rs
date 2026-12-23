@@ -6,7 +6,8 @@
 //! that plays one belongs in a module below this one.
 use super::{chain::Staged, Point, Spell, SpellEffect, SpellHit, SpellPreview, SpellReport, World};
 use crate::{
-    CombatCondition, DamageReport, DamageType, DamageUnit, MonsterAttitude, Outcome, SpellShape,
+    BodyPart, CombatCondition, DamageReport, DamageType, DamageUnit, MonsterAttitude, Outcome,
+    SpellShape,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -272,7 +273,7 @@ impl<'a> World<'a> {
             kind: hit.kind,
             raw: hit.raw,
             blocked: 0,
-            dealt: ((f64::from(hit.raw) * hit.severity) as u16).min(n.hp),
+            dealt: ((f64::from(hit.raw) * hit.severity) as u16).min(n.part_hp(BodyPart::Torso)),
         };
         self.hurt_npc(id, damage.dealt);
         let killed = !self.npc(id).expect("struck survivor").alive();

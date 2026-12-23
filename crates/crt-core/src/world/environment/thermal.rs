@@ -51,6 +51,21 @@ impl ThermalPart {
             region => region.covered(stats, shield),
         }
     }
+    /// The percentage of a garment that already touches this region. A
+    /// single-value garment has one for every region, a mask included.
+    pub(super) fn cover(self, stats: crate::ArmorStats) -> u8 {
+        if !stats.is_split() {
+            return stats.coverage;
+        }
+        match self {
+            HandL => stats.coverage_hand(Side::Left),
+            HandR => stats.coverage_hand(Side::Right),
+            FootL => stats.coverage_foot(Side::Left),
+            FootR => stats.coverage_foot(Side::Right),
+            Mouth => stats.coverage_mouth(),
+            region => stats.coverage_on(region.main()),
+        }
+    }
     pub(super) fn main(self) -> BodyPart {
         match self {
             Torso => BodyPart::Torso,
@@ -238,7 +253,9 @@ impl World<'_> {
                     {
                         true
                     }
-                    Mouth => self.respirator(item).is_some(),
+                    Mouth => {
+                        self.respirator(item).is_some() || stats.is_split() && stats.covers_mouth()
+                    }
                     region => region.covered(stats, self.shield_side()),
                 };
                 if !worn {
@@ -250,7 +267,7 @@ impl World<'_> {
                     .saturating_add(i32::from(def.warmth) * dry / 10_000)
                     .clamp(-1000, 1000);
                 layer.waterproof |= def.flags.contains("WATERPROOF");
-                let cover = stats.coverage.saturating_sub(100 - def.wind_resist);
+                let cover = part.part.cover(stats).saturating_sub(100 - def.wind_resist);
                 layer.wind_resist =
                     100 - (u16::from(100 - layer.wind_resist) * u16::from(100 - cover) / 100) as u8;
             }
@@ -298,7 +315,7 @@ impl World<'_> {
             0
         };
         let cell = self.map.at(self.player).expect("player terrain");
-        let shallow = self.boarded_vehicle().is_none() && cell.terrain.flags.contains("SWIMMABLE");
+        let shallow = !self.in_vehicle() && cell.terrain.flags.contains("SWIMMABLE");
         let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
         let (fire, offset, local_heat) = if self.hazard_fields_enabled() {
             let (fire, fahrenheit) = self.field_temperature(true);
