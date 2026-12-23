@@ -409,6 +409,58 @@ fn native_stash_keeps_processing_after_a_late_capacity_change() {
     }
 }
 
+/// Fire can burn what the stash has already dropped on the tile of the dog
+/// while the queue is still running. Such a save must load again: the test
+/// lights that tile, waits two turns and reloads with the queue pending.
+#[test]
+fn native_stash_reloads_after_fire_burns_a_delivered_item() {
+    let f = files();
+    edit_native(&f, "test.sav", |j| {
+        let mut previous = vec![json!({"typeid":"bandages","charges":2})];
+        previous.extend(vec![json!({"typeid":"rope_6"}); 8]);
+        j["active_monsters"][0]["inv"] = Value::Array(previous);
+        let p = &mut j["player"];
+        p["moves"] = json!(-2);
+        p["inv"][2] = json!({"typeid":"chocolate","charges":3,"id":ROCK+3});
+        p["activity"]["actor"]["actor_data"]["items"] = json!([
+            [ROCK + 3, 2, 108],
+            [ROCK, 1, 112],
+            [AMMO, 7, 101],
+            [ROPE, 1, 118]
+        ]);
+    });
+    let s = f.load().unwrap();
+    let burning = || {
+        let mut w = game(&s);
+        w.enable_environment(s.calendar(), 9).unwrap();
+        w
+    };
+    let reload = |w: &World<'_>| {
+        let mut next = burning();
+        next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(state(&next), state(w));
+        next
+    };
+    let mut w = burning();
+    let at = w.monsters()[0].position;
+    assert_eq!(w.continue_pet_stash(1).unwrap().dropped, 1);
+    let chocolate = |w: &World<'_>| {
+        w.instances()
+            .any(|it| it.position == Some(at) && w.item_id(it.kind) == "chocolate")
+    };
+    assert!(chocolate(&w));
+    w.add_field(at, crt_core::FieldKind::Fire, 2).unwrap();
+    w.continue_pet_stash(2).unwrap();
+    assert!(!chocolate(&w));
+    assert!(w.pet_stash_activity().is_some());
+    let mut loaded = reload(&w);
+    let rest = w.continue_pet_stash(u32::MAX).unwrap();
+    assert_eq!(loaded.continue_pet_stash(u32::MAX).unwrap(), rest);
+    assert_eq!(state(&loaded), state(&w));
+    reload(&loaded);
+}
+
 /// The original ammunition pack still contains 43 rounds after the split.
 /// Check the delivered seven as well, both in the bag and on a full bag's tile.
 #[test]
