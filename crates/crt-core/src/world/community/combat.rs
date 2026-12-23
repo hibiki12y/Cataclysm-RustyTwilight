@@ -1163,3 +1163,6 @@ impl World<'_> {
         false
     }
 }
+
+#[cfg(test)]
+mod tests;
