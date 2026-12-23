@@ -38,7 +38,9 @@ use crate::{
     Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
-pub use construction::BuildReport;
+pub use construction::{
+    BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned,
+};
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Taint};
 pub use grid::GridPower;
@@ -87,6 +89,9 @@ struct Site {
     /// What happened to the unfinished constructions of the BN save.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     works: BTreeMap<u32, sites::Work>,
+    /// Signs of mapgen that went with a furniture that was taken apart.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    erased: BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -147,6 +152,7 @@ impl Settlement {
         site.check_fixture(i)?;
         site.set_tile(map, at, cell);
         site.changes.remove(&i);
+        site.erased.remove(&i);
         site.reset_overhead(map, i);
         Ok(())
     }
@@ -180,6 +186,7 @@ impl Settlement {
             }
         }
         site.update_fixture(i, old, cell);
+        site.erased.remove(&i);
         Ok(())
     }
 
@@ -308,6 +315,9 @@ impl<'a> World<'a> {
         }
         if self.in_wave(gates::B_PARTIAL_CONSTRUCTION) {
             rules = data.unfinished_hash(rules)?;
+        }
+        if self.takedowns_open() {
+            rules = data.takedown_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,

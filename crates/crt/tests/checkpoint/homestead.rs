@@ -192,7 +192,7 @@ fn seven_days_from_planting_to_a_saved_harvest() {
 #[test]
 fn previous_workbench_and_construction_queries_use_distinct_rules() {
     let crt = Sandbox::pinned("");
-    assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 549);
+    assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 591);
     let plan = crt.replay(&["--construction-info", "constr_chair"]);
     assert_eq!(plan["duration_moves"], 180_000);
     assert_eq!(plan["skills"]["fabrication"], 2);

@@ -58,9 +58,9 @@ enum Blow {
 
 /// One square of one visited floor.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct Spot {
-    zone: String,
-    at: Point,
+pub(super) struct Spot {
+    pub(super) zone: String,
+    pub(super) at: Point,
 }
 
 enum Victim {
@@ -437,7 +437,7 @@ impl<'a> World<'a> {
         aligned.then_some(other)
     }
 
-    fn cell_at(&self, spot: &Spot) -> Option<Cell<'a>> {
+    pub(super) fn cell_at(&self, spot: &Spot) -> Option<Cell<'a>> {
         self.zone_map(&spot.zone)?.resident(spot.at)
     }
 
@@ -683,7 +683,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn clear_away(&mut self, spot: &Spot, cell: Cell<'a>) {
+    pub(super) fn clear_away(&mut self, spot: &Spot, cell: Cell<'a>) {
         let stands = self
             .cell_at(spot)
             .is_some_and(|old| same_furniture(old, cell));
@@ -743,7 +743,7 @@ impl<'a> World<'a> {
         self.collapse
     }
 
-    fn actors(&self, zone: &str) -> &[Monster<'a>] {
+    pub(super) fn actors(&self, zone: &str) -> &[Monster<'a>] {
         if zone == self.active_zone() {
             &self.zombies
         } else {
@@ -811,7 +811,7 @@ impl<'a> World<'a> {
 
     /// The first floor on the way down from a hole over this square, and how
     /// many storeys that is, as in BN `map::drop_items`.
-    fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
+    pub(super) fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
         let (mut spot, mut storeys) = (lower.clone(), 1);
         while self.level_of(&spot.zone) != 0
             && self
@@ -856,7 +856,7 @@ impl<'a> World<'a> {
     /// Mission creatures and those about to follow the survivor stay. So does
     /// one that has lived on after the floor below came to a halt, because
     /// its timers would lie in the future there.
-    fn can_drop(&self, m: &Monster<'_>, zone: &str, landing: &Spot) -> bool {
+    pub(super) fn can_drop(&self, m: &Monster<'_>, zone: &str, landing: &Spot) -> bool {
         self.advanced_tactics_enabled()
             && self.lifecycle.is_some()
             && !self.has_pursuits()
@@ -871,7 +871,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `monster::impact` after a fall.
-    fn drop_monster(
+    pub(super) fn drop_monster(
         &mut self,
         i: usize,
         upper: &Spot,
@@ -922,7 +922,7 @@ impl<'a> World<'a> {
         Some(())
     }
 
-    fn deal(&mut self, hurts: Vec<Hurt>) {
+    pub(super) fn deal(&mut self, hurts: Vec<Hurt>) {
         for Hurt {
             zone,
             victim,

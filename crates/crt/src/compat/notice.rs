@@ -5,7 +5,7 @@ use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
     Ability, AbilityOutOfRange, ImportLimit, LimitExceeded, OptionFault, OptionMisfit, SaveFault,
-    Wanted,
+    TakedownBlock, Wanted,
 };
 
 use super::world_mods::CORE;
@@ -52,11 +52,22 @@ impl fmt::Display for Notice {
 
 impl std::error::Error for Notice {}
 
+/// A construction that BN has and CRT cannot run yet.
+pub(crate) fn excluded_text(id: &str, language: Language) -> String {
+    match language {
+        Language::Ko => format!("아직 지원하지 않는 건설입니다: {id}"),
+        Language::En => format!("Not supported yet: {id}"),
+    }
+}
+
 /// Explain an error that stops the program in the language of the player.
 /// Causes that only a mod author can use stay below it as they are.
 pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Error {
     if language == Language::En {
         return error;
+    }
+    if let Some(block) = error.downcast_ref::<TakedownBlock>() {
+        return anyhow!(crate::view::takedown_block_text(*block, language));
     }
     if let Some(misfit) = error.downcast_ref::<OptionMisfit>() {
         return anyhow!(unusable_option(misfit));

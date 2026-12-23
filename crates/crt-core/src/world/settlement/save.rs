@@ -4,7 +4,7 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{growable, point, Settlement, Site, Tile, World, SECOND};
+use super::{growable, overhead::Overhead, point, Settlement, Site, Tile, World, SECOND};
 use crate::{Cell, Map};
 
 /// Compare the saved crops with those of the fresh world from the import. A
@@ -113,6 +113,7 @@ impl<'a> World<'a> {
         self.check_site_works(id, map)?;
         let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
+        let takedowns = self.takedowns_open();
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -143,6 +144,21 @@ impl<'a> World<'a> {
             map.rebuild_tile(p, tile);
         }
         site.restore_overhead(map, collapses)?;
+        ensure!(
+            takedowns || site.erased.is_empty(),
+            "erased sign before its rules"
+        );
+        for &i in &site.erased {
+            ensure!(
+                i < len && map.erase_sign(point(map, i)),
+                "invalid erased sign"
+            );
+        }
+        if takedowns {
+            for (&i, overhead) in &site.overhead {
+                map.open_sky(point(map, i), *overhead == Overhead::Open);
+            }
+        }
         for (&i, crop) in &site.crops {
             ensure!(
                 i < len && crop.expected(map, s.calendar, now) == Some(crop.stage),

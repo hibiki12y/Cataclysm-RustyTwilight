@@ -171,6 +171,7 @@ pub use super::settlement::Reclaimed;
 pub use super::settlement::SiteReport;
 pub use super::settlement::WirePlan;
 pub use super::settlement::{Before, Taint};
+pub use super::settlement::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use super::snapshot::WorldSnapshot;
 pub use super::start_site::StartSite;
 pub use super::survivor::Ability;

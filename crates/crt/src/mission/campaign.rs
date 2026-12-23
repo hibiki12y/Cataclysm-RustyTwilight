@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{
     Frontier, LevelCoord, RegionCoord, RegionKind, SiteStairs, SiteStart, Vertical,
 };
-use crt_core::{Catalog, Direction, Map, MapLibrary, Outcome, Point, World, MOVES_PER_TURN};
+use crt_core::{Catalog, Cell, Direction, Map, MapLibrary, Outcome, Point, World, MOVES_PER_TURN};
 
 use super::{Mission, Phase};
 use crt_core::overmap::Building;
@@ -513,17 +513,24 @@ impl Mission<'_> {
     pub(crate) fn check_passages(&self, next: &World, p: Point) -> Result<()> {
         let old = self.world.map().at(p).context("missing site")?;
         let new = next.map().at(p).context("missing result")?;
+        self.check_stairs(old, new)?;
+        self.check_access(next.map().standing_cost(p).is_some(), new, p)
+    }
+
+    pub(crate) fn check_stairs(&self, old: Cell<'_>, new: Cell<'_>) -> Result<()> {
         for dir in [Vertical::Down, Vertical::Up] {
             ensure!(
                 !dir.available(old) || dir.available(new),
                 "work would block the stairs"
             );
         }
+        Ok(())
+    }
+
+    /// The entrances and the landing of the active floor after the work.
+    pub(crate) fn check_access(&self, passable: bool, new: Cell<'_>, p: Point) -> Result<()> {
         if SIDES.into_iter().any(|d| self.region_exit(d) == Some(p)) {
-            ensure!(
-                next.map().standing_cost(p).is_some(),
-                "work would block the entrance"
-            );
+            ensure!(passable, "work would block the entrance");
         }
         if let Some(stairs) = self.campaign.as_ref().and_then(Campaign::stairs) {
             if self.world.active_zone() == "valley" && p == stairs.down {

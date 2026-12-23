@@ -19,6 +19,7 @@ mod flames;
 pub(crate) mod graphical;
 mod hands;
 mod homestead;
+pub(crate) use homestead::takedown_block_text;
 mod inventory;
 mod items;
 mod layers;

@@ -109,6 +109,13 @@ impl Items {
 }
 
 impl Ground {
+    fn empty() -> Self {
+        Self {
+            batches: BTreeMap::new(),
+            stacks: HashMap::new(),
+        }
+    }
+
     pub(in crate::world) fn parked_kind(&self, id: u64) -> Option<Item> {
         let (&first, batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some(batch.kind)
@@ -187,6 +194,31 @@ type Piles<'g> = (
 );
 
 impl World<'_> {
+    /// Run `place` with a visited floor as the active map and ground, so that
+    /// every rule of item placement holds there too.
+    pub(in crate::world) fn on_floor<T>(
+        &mut self,
+        zone: &str,
+        place: impl FnOnce(&mut Self) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        if zone == self.active_zone() {
+            return place(self);
+        }
+        let mut floor = self.zones.parked.remove(zone).context("visited floor")?;
+        let parked = std::sync::Arc::make_mut(&mut floor);
+        std::mem::swap(&mut self.map, &mut parked.map);
+        let ground = std::mem::replace(&mut parked.ground, Ground::empty());
+        let active = self.items.change_ground(ground);
+        let name = self.zones.active.replace(zone.to_owned());
+        let result = place(self);
+        self.zones.active = name;
+        let parked = std::sync::Arc::make_mut(&mut floor);
+        parked.ground = self.items.change_ground(active);
+        std::mem::swap(&mut self.map, &mut parked.map);
+        self.zones.parked.insert(zone.to_owned(), floor);
+        result
+    }
+
     /// Everything on a square falls to a square of another visited map. The
     /// items keep their ids, contents, age and wear.
     pub(in crate::world) fn drop_ground(

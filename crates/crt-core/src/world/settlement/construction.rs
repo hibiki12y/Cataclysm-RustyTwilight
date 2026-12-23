@@ -2,6 +2,7 @@
 //! the same physical components and tool charges as crafting.
 
 mod deconstruct;
+pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 mod levels;
 mod ramps;
 mod special;
@@ -25,6 +26,8 @@ pub struct BuildReport {
     pub completed: bool,
     /// Pieces and charges of by-products that were placed.
     pub leftovers: u32,
+    /// What a completed take-apart job did. `None` for a building.
+    pub takedown: Option<Takedowned>,
 }
 
 /// When in a job the conditions of BN are asked.
@@ -281,6 +284,9 @@ impl<'a> World<'a> {
         skills: &BTreeMap<String, u8>,
         recipes: &RecipeCatalog,
     ) -> Result<BuildReport> {
+        if let Some(plan) = self.takedown_plan(id) {
+            return self.takedown_preview(p, plan, skills, recipes);
+        }
         let stage = self.build_stage(p, id);
         let (plan, _) = self.blueprint(p, id, skills, stage)?;
         let needs = recipes.resolve(&plan.requirements)?;
@@ -292,6 +298,7 @@ impl<'a> World<'a> {
             consumed,
             completed: false,
             leftovers: 0,
+            takedown: None,
         })
     }
 
@@ -304,6 +311,9 @@ impl<'a> World<'a> {
     ) -> Result<BuildReport> {
         if self.mobility_enabled() {
             return self.construct_for(p, id, skills, recipes, u32::MAX);
+        }
+        if let Some(plan) = self.takedown_plan(id) {
+            return self.take_apart_at_once(p, plan, skills, recipes);
         }
         if self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
             // The same order as with mobility: nothing is spent before the
@@ -329,6 +339,7 @@ impl<'a> World<'a> {
             consumed,
             completed,
             leftovers,
+            takedown: None,
         })
     }
 
@@ -352,6 +363,7 @@ impl<'a> World<'a> {
             consumed: Consumption::default(),
             completed: false,
             leftovers: 0,
+            takedown: None,
         };
         // BN ends a job only at full progress. Time stops short when the
         // survivor passes out, for one.

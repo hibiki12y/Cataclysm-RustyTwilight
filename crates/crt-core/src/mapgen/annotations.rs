@@ -273,6 +273,26 @@ impl Map<'_> {
             .map(|entry| &entry.note)
     }
 
+    /// Forget the sign of a square, whether its furniture still shows it or
+    /// not, and tell whether there was one.
+    pub(crate) fn erase_sign(&mut self, at: Point) -> bool {
+        let sign = |a: &Annotation| a.position == at && matches!(a.note, Note::Sign(_));
+        let found = self.annotations.0.iter().any(sign);
+        if found {
+            Arc::make_mut(&mut self.annotations.0).retain(|a| !sign(a));
+        }
+        found
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_sign(&mut self, position: Point, text: &str) {
+        let note = Note::Sign(Writing {
+            source: text.into(),
+            seed: 0,
+        });
+        Arc::make_mut(&mut self.annotations.0).push(Annotation { position, note });
+    }
+
     pub fn sign_at(&self, at: Point) -> Option<&Writing> {
         self.notes_at(at).find_map(|note| match note {
             Note::Sign(text) => Some(text),

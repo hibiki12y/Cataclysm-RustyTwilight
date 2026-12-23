@@ -5,6 +5,8 @@
 mod building;
 #[path = "../community.rs"]
 mod community;
+#[path = "../deconstruct.rs"]
+mod deconstruct;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
 #[path = "../settlement.rs"]

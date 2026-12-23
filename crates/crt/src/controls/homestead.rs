@@ -1,7 +1,9 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+mod takedown;
 mod work;
+pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{gates, Construction, Direction, ItemInstance, Point};
@@ -123,6 +125,8 @@ pub struct HomesteadReport {
     /// Set when an unfinished construction of BN was taken down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaimed: Option<crt_core::Reclaimed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takedown: Option<TakedownNote>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -190,35 +194,6 @@ impl HomesteadMenu {
         neighbor(game, self.destination?)
     }
 
-    pub fn plans<'a>(&self, game: &'a Mission) -> Vec<&'a Construction> {
-        let mut rows: Vec<_> = game
-            .world
-            .map()
-            .catalog()
-            .constructions()
-            .filter(|plan| {
-                self.filter.is_empty()
-                    || [
-                        Some(&plan.id),
-                        plan.post_terrain.as_ref(),
-                        plan.post_furniture.as_ref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .any(|id| id.to_ascii_lowercase().contains(&self.filter))
-            })
-            .collect();
-        if !self.filter.is_empty() {
-            if let Some(i) = rows
-                .iter()
-                .position(|row| row.id.eq_ignore_ascii_case(&self.filter))
-            {
-                rows[..=i].rotate_right(1);
-            }
-        }
-        rows
-    }
-
     pub fn seeds(&self, game: &Mission) -> Vec<ItemInstance> {
         game.world
             .instances()
@@ -263,7 +238,7 @@ impl HomesteadMenu {
 
     fn row_count(&self, game: &Mission) -> usize {
         match self.input {
-            HomesteadInput::Build => self.plans(game).len(),
+            HomesteadInput::Build => self.rows(game).len(),
             HomesteadInput::Wire => 6,
             HomesteadInput::Sow => self.seeds(game).len(),
             HomesteadInput::Fill => self.vessels(game).len(),
@@ -276,19 +251,22 @@ impl HomesteadMenu {
         if self.input != HomesteadInput::Build {
             return 0;
         }
-        let plans = self.plans(game);
-        let Some(plan) = plans.get(self.index) else {
+        let rows = self.rows(game);
+        let Some(row) = rows.get(self.index) else {
             return 0;
         };
         let Some(req) = game
             .recipes()
-            .and_then(|recipes| recipes.resolve(&plan.requirements).ok())
+            .and_then(|recipes| recipes.resolve(row.requirements()).ok())
         else {
             return 0;
         };
-        super::CraftMenu::requirement_count(&req)
-            + plan.skills.len()
-            + Self::condition_count(game, plan)
+        let needs = super::CraftMenu::requirement_count(&req) + row.skills().len();
+        match row {
+            // A take-apart row lists its pieces before its requirements.
+            BuildRow::Takedown(_) => needs + usize::from(needs > 0),
+            BuildRow::Build(plan) => needs + Self::condition_count(game, plan),
+        }
     }
 
     /// The detail rows that newer games add after the materials: diggable
@@ -352,18 +330,9 @@ impl HomesteadMenu {
         }
         match self.input {
             HomesteadInput::Build => {
-                let plan = *self
-                    .plans(game)
-                    .get(self.index)
-                    .context("no matching construction")?;
-                let number = game
-                    .world
-                    .map()
-                    .catalog()
-                    .constructions()
-                    .position(|p| p.id == plan.id)
-                    .context("unknown construction")?
-                    + 1;
+                let rows = self.rows(game);
+                let row = rows.get(self.index).context("no matching construction")?;
+                let number = takedown::number(game, row.id())? + 1;
                 key.push_str(&format!("*{number}"));
             }
             HomesteadInput::Sow
@@ -412,27 +381,30 @@ impl<'a> Mission<'a> {
         let mut harvested = 0;
         let mut winch = None;
         let mut leftovers = 0;
+        let mut takedown = None;
         let completed = match menu.input {
             Inspect => bail!("choose a task"),
             Build => {
-                let plan = *menu
-                    .plans(self)
-                    .get(menu.index)
-                    .context("no matching construction")?;
+                let rows = menu.rows(self);
+                let plan = *rows.get(menu.index).context("no matching construction")?;
+                if plan.takedown() && self.levels_enabled() {
+                    self.check_takedown_passages(target)?;
+                }
                 let recipes = self.recipes().context("missing recipes")?;
-                let report = if next.mobility_enabled() {
+                let done = if next.mobility_enabled() {
                     next.construct_for(
                         target,
-                        &plan.id,
+                        plan.id(),
                         &training.skills,
                         recipes,
                         600 * crt_core::MOVES_PER_TURN,
                     )?
                 } else {
-                    next.construct(target, &plan.id, &training.skills, recipes)?
+                    next.construct(target, plan.id(), &training.skills, recipes)?
                 };
-                leftovers = report.leftovers;
-                report.completed
+                leftovers = done.leftovers;
+                takedown = done.takedown.map(|d| TakedownNote::new(&d));
+                done.completed
             }
             Till => {
                 next.till(target)?;
@@ -552,6 +524,7 @@ impl<'a> Mission<'a> {
                 leftovers,
                 winch,
                 reclaimed: None,
+                takedown,
             },
         )
     }
@@ -587,6 +560,7 @@ impl<'a> Mission<'a> {
                 leftovers,
                 winch: None,
                 reclaimed,
+                takedown: None,
             },
         )
     }
@@ -653,9 +627,9 @@ impl Session<'_> {
                 details["wire"] = json!(game.world.wire_plan(menu.index));
             }
             HomesteadInput::Build => {
-                let plans = menu.plans(game);
+                let plans = menu.rows(game);
                 details["matches"] = json!(plans.len());
-                details["plan"] = json!(plans.get(menu.index).map(|p| &p.id));
+                details["plan"] = json!(plans.get(menu.index).map(|p| p.id()));
             }
             HomesteadInput::Deploy => {
                 let rows = menu.deployments(game);
@@ -789,12 +763,7 @@ impl Session<'_> {
                         .into_iter()
                         .find(|&d| world.player().neighbor(d) == Some(job.target))
                         .context("invalid work site")?;
-                    let index = world
-                        .map()
-                        .catalog()
-                        .constructions()
-                        .position(|p| p.id == job.blueprint)
-                        .context("unknown blueprint")?;
+                    let index = takedown::number(&self.mission, &job.blueprint)?;
                     let resume = HomesteadMenu {
                         input: Build,
                         target,
@@ -862,6 +831,9 @@ impl Session<'_> {
                         menu.select(menu.input);
                     }
                     menu.target = direction;
+                    if menu.input == Build && menu.number.is_none() {
+                        menu.start_on_takedown(&self.mission);
+                    }
                 }
             }
             'j' | 'k' => {
@@ -895,6 +867,9 @@ impl Session<'_> {
                     .find(|input| input.key() == key && input.available(&self.mission))
                     .context("choose a task or close with |")?;
                 menu.select(input);
+                if input == Build {
+                    menu.start_on_takedown(&self.mission);
+                }
             }
         }
         Ok(())

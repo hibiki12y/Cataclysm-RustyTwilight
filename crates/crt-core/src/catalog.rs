@@ -13,6 +13,8 @@ mod clothing_mods;
 mod combat;
 mod construction;
 pub use construction::BuildRules;
+mod deconstruct;
+pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
 mod cutting;
@@ -309,6 +311,7 @@ pub struct Catalog {
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
@@ -782,11 +785,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key)
-        || matches!(
-            key,
-            "deconstruct" | "harvest_by_season" | "oxytorch" | "pry"
-        )
+    described(key) || matches!(key, "harvest_by_season" | "oxytorch" | "pry")
 }
 
 #[derive(Default, Deserialize)]
@@ -1222,8 +1221,14 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
-        let builds =
-            construction::resolve_builds(optional::inherit(self.builds, optional::fill_missing)?)?;
+        let rows = optional::inherit(self.builds, optional::fill_missing)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut takedown = deconstruct::Takedowns::default();
+        for (_, row) in &rows {
+            takedown.read_plan(row)?;
+        }
+        let builds = construction::resolve_builds(rows)?;
         let mut catalog = Catalog {
             source: None,
             files: None,
@@ -1269,6 +1274,7 @@ impl Sources {
             options,
             climate: self.climate,
             builds,
+            takedown,
             gates: self.gates,
             harvests: self.harvests,
             arts: self.arts,
@@ -1287,6 +1293,7 @@ impl Sources {
         catalog.item_groups.migrate(&self.migrations);
         construction::migrate_byproducts(&mut catalog.builds, &self.migrations);
         catalog.item_groups.validate(&catalog)?;
+        catalog.read_takedown_blocks(self.mission_only, &self.migrations)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }
