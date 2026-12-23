@@ -1397,22 +1397,35 @@ fn a_human_body_asks_before_the_knife() {
                     "{screen}"
                 )
             });
+            // B opens the list of ways to butcher and changes nothing.
             let before = state(&s.mission.world);
-            assert!(s.key('b').is_err());
+            s.key('b').unwrap();
+            assert!(s.panel().is_some());
+            assert!(s.key('.').is_err());
             assert_eq!(before, state(&s.mission.world));
-            screens(&s, |lang, screen| {
-                let question = lang.text(
-                    "사람의 시체입니다. 그래도 훼손하려면 Y",
-                    "Human remains. Press Y to desecrate them.",
-                );
-                assert!(screen.contains(question), "{screen}");
-            });
+            for language in [Language::Ko, Language::En] {
+                for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                    let screen = sized_frame(&s, language, cols, rows);
+                    let question = language.text("사람의 시체입니다.", "Would you dare");
+                    assert!(screen.contains(question), "{screen}");
+                }
+            }
             s.key('y').unwrap();
+            let w = &s.mission.world;
+            assert_eq!(w.corpses().count(), 0);
+            let meat = |it: &crt_core::ItemInstance| w.item_id(it.kind) == "human_flesh";
+            assert!(w.instances().any(|it| meat(&it)));
+            // The work tells its own result and writes no report.
+            assert!(s.mission.campaign.as_ref().unwrap().tactics_report.is_none());
+            let mut replay = Session::new(initial);
+            replay.replay(s.commands()).unwrap();
+            assert_eq!(state(&s.mission.world), state(&replay.mission.world));
+            continue;
         }
         assert_eq!(s.mission.world.corpses().count(), 0);
         let report = s.mission.campaign.as_ref().unwrap().tactics_report.unwrap();
         assert!(report.complete && report.products > 0);
-        assert_eq!(s.commands().contains('y'), wave != old);
+        assert!(!s.commands().contains('y'));
         let w = &s.mission.world;
         assert!(report.valid(w));
         let mut forged = report;
@@ -1420,7 +1433,7 @@ fn a_human_body_asks_before_the_knife() {
         assert!(!forged.valid(w));
         let mut empty = report;
         empty.products = 0;
-        assert_eq!(empty.valid(w), wave != old);
+        assert!(!empty.valid(w));
         let mut replay = Session::new(initial);
         replay.replay(s.commands()).unwrap();
         assert_eq!(state(&s.mission.world), state(&replay.mission.world));
