@@ -97,6 +97,9 @@ pub(in crate::world) struct Record {
     load: Option<(String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loose: Option<u16>,
+    /// Solid items inside, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contents: Vec<Record>,
 }
 
 /// Track ranges, never allocate by id. A long game may have very few live
@@ -174,6 +177,7 @@ impl World<'_> {
                     .flatten()
                     .map(|part| &part.batch),
             )
+            .chain(self.items.nested.batches().map(|(_, b)| b))
         {
             add(batch.kind);
             if self.gun_mods_enabled() {
@@ -263,7 +267,7 @@ impl World<'_> {
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
             }
-            if self.tracks_seals() {
+            if self.tracks_seals() || !self.items.nested.is_empty() {
                 hash.record(&definition.map(|d| {
                     (
                         d.preserves,
@@ -411,6 +415,16 @@ impl World<'_> {
                 .get(&holder)
                 .map(|load| (self.item_id(load.ammo).to_owned(), load.rounds)),
             loose: self.items.portions.get(&id).copied(),
+            contents: self
+                .items
+                .nested
+                .children(id)
+                .iter()
+                .map(|&child| {
+                    let batch = *self.items.nested.get(child).expect("listed child");
+                    self.save_record((child, batch))
+                })
+                .collect(),
         }
     }
 
@@ -649,6 +663,76 @@ impl World<'_> {
     }
 
     fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
+        let batch = self.restore_outer(rec, ids)?;
+        self.restore_contents(rec, batch, 0, ids)?;
+        Ok(batch)
+    }
+
+    /// The items inside `rec`, which is at `level`. Only the shape is checked,
+    /// because BN writes overfull containers, contents in items without a
+    /// container slot, buckets, sealed packages and digital media.
+    fn restore_contents(
+        &mut self,
+        rec: &Record,
+        parent: Batch,
+        level: usize,
+        ids: &mut Ids,
+    ) -> Result<()> {
+        if rec.contents.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            self.in_wave(crate::gates::ITEMS_NESTED_STORAGE_CORE),
+            "items inside items need the rules of wave {}",
+            crate::gates::ITEMS_NESTED_STORAGE_CORE
+        );
+        let id = rec.object.id;
+        ensure!(
+            level + 1 < super::nesting::MAX_LEVEL,
+            "items are nested too deep"
+        );
+        ensure!(
+            parent.units() == 1
+                && parent.contents.is_none()
+                && !self
+                    .item_definition(parent.kind)
+                    .is_some_and(|d| d.count_by_charges),
+            "invalid item with contents"
+        );
+        for child in &rec.contents {
+            let batch = self.restore_outer(child, ids)?;
+            let loose = self
+                .item_definition(batch.kind)
+                .is_some_and(|d| d.liquid && d.count_by_charges);
+            ensure!(
+                batch.position.is_none() && batch.units() == 1 && !loose,
+                "invalid item inside another"
+            );
+            ensure!(
+                child
+                    .object
+                    .native
+                    .as_ref()
+                    .map_or(true, |s| s.fuse.is_none()),
+                "a lit explosive cannot be inside another item"
+            );
+            ensure!(
+                !self.tool_running(child.object.id),
+                "a running tool cannot be inside another item"
+            );
+            // A nested item is not in the pocket.
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("restored item")
+                .carried -= batch.count;
+            self.items.nested.insert(id, child.object.id, batch);
+            self.restore_contents(child, batch, level + 1, ids)?;
+        }
+        Ok(())
+    }
+
+    fn restore_outer(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
         let batch = self.restore_object(&rec.object, ids, false)?;
         let id = rec.object.id;
         let data = self.map.catalog();

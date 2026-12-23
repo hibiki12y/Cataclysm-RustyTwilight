@@ -55,6 +55,7 @@ pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
+pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
@@ -203,6 +204,8 @@ pub(super) struct Items {
     pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
+    /// Solid items inside other items.
+    nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
     pub(super) last_id: u64,
     /// Cached totals for rendering each visible square.
@@ -365,27 +368,50 @@ impl Items {
         }
         if empty {
             self.batches.remove(&first);
-            self.portions.remove(&first);
-            for id in std::iter::once(first)
-                .chain(self.ammo.installed.get(&first).map(|m| m.id))
-                .chain(
-                    self.ammo
-                        .mods
-                        .get(&first)
-                        .into_iter()
-                        .flatten()
-                        .map(|m| m.id),
-                )
-            {
-                self.provenance.remove(&id);
-                self.alterations.remove(&id);
-                self.robot_items.remove(&id);
-                self.native.remove(id);
-                if let Some(w) = self.workshop.as_mut() {
-                    w.forget(id);
-                }
+            self.end_nested(first);
+            self.forget(first);
+        }
+    }
+
+    /// Remove every per-id record of an item that has ended.
+    fn forget(&mut self, first: u64) {
+        self.portions.remove(&first);
+        for id in std::iter::once(first)
+            .chain(self.ammo.installed.get(&first).map(|m| m.id))
+            .chain(
+                self.ammo
+                    .mods
+                    .get(&first)
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m.id),
+            )
+        {
+            self.provenance.remove(&id);
+            self.alterations.remove(&id);
+            self.robot_items.remove(&id);
+            self.native.remove(id);
+            if let Some(w) = self.workshop.as_mut() {
+                w.forget(id);
             }
-            self.ammo.discard(first, &mut self.quantities);
+        }
+        self.ammo.discard(first, &mut self.quantities);
+    }
+
+    /// Remove a nested item, but not its children.
+    fn end_one_nested(&mut self, id: u64) {
+        let batch = self.nested.remove(id);
+        self.forget(id);
+        self.quantities
+            .get_mut(&batch.kind)
+            .expect("nested item")
+            .total -= batch.count;
+    }
+
+    /// The contents of an item that ends go with it.
+    fn end_nested(&mut self, id: u64) {
+        for child in self.nested.descendants(id).into_iter().rev() {
+            self.end_one_nested(child);
         }
     }
 }
@@ -746,7 +772,9 @@ impl World<'_> {
     }
 
     pub(super) fn conjured_kind(&self, id: u64) -> Option<Item> {
-        self.instance(id).map(|it| it.kind).or_else(|| {
+        let here = self.instance(id).map(|it| it.kind);
+        let inside = self.items.nested.get(id).map(|b| b.kind);
+        here.or(inside).or_else(|| {
             self.zones
                 .parked
                 .values()
@@ -789,6 +817,12 @@ impl World<'_> {
             self.invalidate_visibility();
             return;
         }
+        if self.is_nested(id) {
+            self.items.end_nested(id);
+            self.items.end_one_nested(id);
+            self.invalidate_visibility();
+            return;
+        }
         if let Some(zone) = self
             .zones
             .parked
@@ -814,6 +848,7 @@ impl World<'_> {
                 .get_mut(&batch.kind)
                 .expect("item quantity")
                 .total -= 1;
+            self.items.end_nested(id);
             self.items.portions.remove(&id);
             self.items.native.remove(id);
         }
@@ -847,7 +882,7 @@ impl World<'_> {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
                     .rev()
-                    .find(|&id| self.caged_cat(id).is_none())
+                    .find(|&id| self.caged_cat(id).is_none() && !self.holds_solids(id))
                     .map(|id| (first, last, id))
             })
         else {

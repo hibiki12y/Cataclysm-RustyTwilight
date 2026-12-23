@@ -191,6 +191,16 @@ impl World<'_> {
 impl World<'_> {
     pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::HashSet<u64>> {
         let mut ids = std::collections::HashSet::new();
+        // A package is never inside another item, and nothing is inside it:
+        // unfolding would not find the one and would consume the other.
+        ensure!(
+            !self
+                .items
+                .nested
+                .batches()
+                .any(|(_, b)| self.item_id(b.kind) == "generic_folded_vehicle"),
+            "invalid vehicle package"
+        );
         let parked = self
             .zones
             .parked
@@ -205,7 +215,7 @@ impl World<'_> {
         {
             if self.item_id(batch.kind) == "generic_folded_vehicle" {
                 ensure!(
-                    batch.count == 1 && batch.contents.is_none(),
+                    batch.count == 1 && batch.contents.is_none() && !self.holds_solids(id),
                     "invalid vehicle package"
                 );
                 ensure!(ids.insert(id), "duplicate vehicle package");

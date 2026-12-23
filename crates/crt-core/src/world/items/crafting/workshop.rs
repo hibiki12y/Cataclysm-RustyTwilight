@@ -292,25 +292,14 @@ impl World<'_> {
 
     pub(in crate::world) fn validate_work_site(&self) -> Result<()> {
         if let Some(j) = self.items.workshop.as_ref().and_then(|s| s.job.as_ref()) {
-            let kind = self
-                .items
-                .batch(j.item)
-                .map(|(_, b)| b.kind)
-                .or_else(|| self.items.cargo.get(&j.item).map(|b| b.kind))
-                .or_else(|| {
-                    self.items
-                        .ammo
-                        .installed
-                        .values()
-                        .find(|mag| mag.id == j.item)
-                        .map(|mag| mag.batch.kind)
-                })
-                .or_else(|| {
-                    self.zones
-                        .parked
-                        .values()
-                        .find_map(|z| z.ground.parked_kind(j.item))
-                });
+            let kind = self.kind_anywhere(j.item).or_else(|| {
+                self.items
+                    .ammo
+                    .installed
+                    .values()
+                    .find(|mag| mag.id == j.item)
+                    .map(|mag| mag.batch.kind)
+            });
             if let ItemWork::Maintain(method) = j.action {
                 ensure!(
                     self.items
@@ -387,7 +376,7 @@ impl World<'_> {
     // BN unloads tools and cells before dismantling. Until a suitable
     // destination exists, leave the charged object and its contents intact.
     fn unloaded_for_work(&self, id: u64) -> bool {
-        self.contents(id).is_none()
+        !self.holds_items(id)
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -804,6 +793,7 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
             self.items.isolate(id);
+            self.spill_at_item(id);
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

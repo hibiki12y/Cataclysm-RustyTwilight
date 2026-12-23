@@ -282,12 +282,16 @@ fn the_level_follows_the_time_that_is_left() {
         row("deaf", 12, "num_bp", 250, 3),
     ]);
     let mut world = start(&save);
-    let levels =
-        |world: &World<'_>| -> Vec<u16> {
-            let deaf = world.deafness().map(|d| d.level);
-            deaf.into_iter().chain(world.dormant_effects().map(|e| e.intensity)).collect()
-        };
-    assert_eq!(listed(&world), [entry("disinfected", "torso", 2, Some(21_600))]);
+    let levels = |world: &World<'_>| -> Vec<u16> {
+        let deaf = world.deafness().map(|d| d.level);
+        deaf.into_iter()
+            .chain(world.dormant_effects().map(|e| e.intensity))
+            .collect()
+    };
+    assert_eq!(
+        listed(&world),
+        [entry("disinfected", "torso", 2, Some(21_600))]
+    );
     assert_eq!(levels(&world), [3, 2]);
     world.advance_time(SECOND).unwrap();
     assert_eq!(levels(&world), [3, 1]);

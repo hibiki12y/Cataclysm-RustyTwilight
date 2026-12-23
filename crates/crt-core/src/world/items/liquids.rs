@@ -100,13 +100,17 @@ impl World<'_> {
     /// The first real withdrawal breaks a BN factory seal. Preserve the
     /// physical id, the nested liquid and the time it had already aged.
     pub(super) fn open_vessel(&mut self, id: u64) {
-        if !self.tracks_seals() {
+        // A package with solids breaks its seal whatever the liquid rules are.
+        let solids = self.holds_solids(id);
+        if !solids && !self.tracks_seals() {
             return;
         }
-        let Some((_, batch)) = self.items.batch(id) else {
+        let nested = self.is_nested(id);
+        let outer = self.items.batch(id).map(|(_, batch)| batch);
+        let Some(batch) = outer.or_else(|| self.items.nested.get(id).copied()) else {
             return;
         };
-        if batch.contents.is_none() {
+        if batch.contents.is_none() && !solids {
             return;
         }
         let Some(def) = self.item_definition(batch.kind) else {
@@ -126,7 +130,7 @@ impl World<'_> {
             .get_mut(&batch.kind)
             .expect("existing vessel");
         q.total -= 1;
-        if batch.position.is_none() {
+        if batch.position.is_none() && !nested {
             q.carried -= 1;
         }
         let q = self.items.quantities.entry(opened).or_default();
@@ -134,12 +138,17 @@ impl World<'_> {
         if let Some(at) = batch.position {
             self.items.remove_ground(at, batch.kind, 1);
             self.items.add_ground(at, opened, 1);
-        } else {
+        } else if !nested {
             q.carried += 1;
         }
-        let vessel = self.items.isolate(id);
+        let vessel = if nested {
+            self.items.nested.get_mut(id).expect("nested vessel")
+        } else {
+            self.items.isolate(id)
+        };
         vessel.kind = opened;
-        if preserved {
+        // Only the age of a liquid is kept behind the seal.
+        if preserved && batch.contents.is_some() {
             vessel.born_at += i128::from(self.elapsed_moves);
         }
     }
@@ -163,6 +172,7 @@ impl World<'_> {
             .ok_or(Outcome::IncompatibleLiquid)?;
         if !slot.seals
             || !slot.watertight
+            || self.holds_solids(container)
             || self.contents(container).is_some_and(|s| s.kind != liquid)
         {
             return Err(Outcome::IncompatibleLiquid);
@@ -273,7 +283,7 @@ impl World<'_> {
             .context("missing sealed drink")?;
         ensure!(
             host.position.is_some()
-                && self.contents(container).is_none()
+                && !self.holds_items(container)
                 && !def.count_by_charges
                 && (if opened {
                     def.opened_package && def.unseals_into.is_none()

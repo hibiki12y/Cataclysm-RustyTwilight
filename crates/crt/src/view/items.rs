@@ -131,6 +131,9 @@ impl View {
         let world = &game.world;
         let kind = world.instance(id)?.kind;
         let capacity = world.item_definition(kind)?.container.as_ref()?.capacity_ml;
+        if let Some(label) = super::containers::solids_label(self.language, world, id) {
+            return Some(label);
+        }
         let Some(stack) = world.contents(id) else {
             return Some(format!(
                 "{}   0/{capacity}ml",

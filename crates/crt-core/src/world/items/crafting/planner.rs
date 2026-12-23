@@ -356,7 +356,7 @@ impl World<'_> {
                     && self.caged_cat(id).is_none()
                     && self.conjured_seconds(id).is_none()
                     && !loaded
-                    && placed.contents.is_none()
+                    && !self.holds_items(id)
                     && !spoiled
                     && !self.needs_container(placed.kind);
                 let fuel = self

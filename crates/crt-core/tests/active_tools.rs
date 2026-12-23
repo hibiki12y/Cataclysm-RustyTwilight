@@ -2,8 +2,8 @@
 //! their light. The numbers are those of the BN files.
 
 use crt_core::{
-    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, ToolEffect, ToolStop, UseDenial,
-    Wave, World,
+    Action, Calendar, Catalog, MapSpec, NestDenial, Outcome, Point, Survivor, ToolEffect, ToolStop,
+    UseDenial, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -775,4 +775,61 @@ fn a_fixed_lamp_shines_from_open_cargo() {
     w.vehicle_action(1, crt_core::vehicles::VehicleAction::Store(lamp))
         .unwrap();
     assert!(w.light_at(far) > dark, "{} {dark}", w.light_at(far));
+}
+
+/// A lamp that shone inside a container would neither burn its cell nor give
+/// light, so a player switches it off first, and no save holds one there. Put
+/// a running lamp into a sack, then the same lamp when it is off, and move
+/// the record of the running lamp into the sack by hand.
+#[test]
+fn a_running_lamp_stays_out_of_a_container() {
+    let fresh = indoors();
+    let mut w = fresh.clone();
+    let sack = give(&mut w, "bag_canvas");
+    let (lamp, _) = flashlight(&mut w, 100);
+    use_it(&mut w, lamp, "transform");
+    assert_eq!(w.put_in_preview(lamp, sack), Err(NestDenial::Running));
+    assert!(w.put_in(lamp, sack).is_err());
+
+    let mut forged = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let inner = take_record(&mut forged, lamp).expect("lamp");
+    find_record(&mut forged, sack).expect("sack")["contents"] = json!([inner]);
+    let error = fresh
+        .clone()
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("running tool cannot be inside"), "{text}");
+
+    use_it(&mut w, lamp, "transform");
+    w.put_in(lamp, sack).unwrap();
+    let w = reload(&w, fresh);
+    assert_eq!(w.nested(sack).map(|it| it.id).collect::<Vec<_>>(), [lamp]);
+}
+
+/// The record of the item `id` anywhere in a save.
+fn find_record(value: &mut Value, id: u64) -> Option<&mut Value> {
+    if value["object"]["id"] == json!(id) {
+        return Some(value);
+    }
+    match value {
+        Value::Array(list) => list.iter_mut().find_map(|v| find_record(v, id)),
+        Value::Object(map) => map.values_mut().find_map(|v| find_record(v, id)),
+        _ => None,
+    }
+}
+
+/// Take the record of the item `id` out of its list.
+fn take_record(value: &mut Value, id: u64) -> Option<Value> {
+    match value {
+        Value::Array(list) => {
+            let at = list.iter().position(|v| v["object"]["id"] == json!(id));
+            match at {
+                Some(at) => Some(list.remove(at)),
+                None => list.iter_mut().find_map(|v| take_record(v, id)),
+            }
+        }
+        Value::Object(map) => map.values_mut().find_map(|v| take_record(v, id)),
+        _ => None,
+    }
 }

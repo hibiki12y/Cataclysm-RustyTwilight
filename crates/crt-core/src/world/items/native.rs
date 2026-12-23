@@ -171,10 +171,13 @@ impl World<'_> {
     /// on every floor, like those of this game.
     pub(in crate::world) fn end_imported_conjurations(&mut self) {
         let turn = self.elapsed_moves / SECOND;
-        let ended: Vec<_> = self
+        let mut ended: Vec<_> = self
             .imported_conjurations()
             .filter(|&(_, last)| last <= turn)
             .collect();
+        // In the order of their turns, as short steps meet them. On one turn
+        // the contents go before the item that holds them.
+        ended.sort_by_key(|&(id, last)| (last, std::cmp::Reverse(self.items.nested.level(id))));
         for (id, last) in ended {
             self.fade_item(id, last);
         }
@@ -190,13 +193,16 @@ impl World<'_> {
     /// Remove a conjured item whose time ended on `turn`. As in BN, only the
     /// one who carries it notices.
     pub(in crate::world) fn fade_item(&mut self, id: u64, turn: u64) {
-        let carried = self.instance(id).filter(|it| it.position.is_none());
+        let carried = self
+            .instance(self.items.nested.root(id))
+            .filter(|it| it.position.is_none())
+            .and_then(|_| self.kind_anywhere(id));
         self.dismiss_item(id);
-        let Some(item) = carried.filter(|_| self.in_wave(1)) else {
+        let Some(kind) = carried.filter(|_| self.in_wave(1)) else {
             return;
         };
         let mut faded = std::mem::take(&mut self.faded);
-        faded.push((turn, item.kind));
+        faded.push((turn, kind));
         // One long step and many short ones must leave the same record.
         faded.sort_by_key(|&(turn, kind)| (turn, self.item_id(kind)));
         let old = faded.len().saturating_sub(FADED_LIMIT);
@@ -217,6 +223,7 @@ impl World<'_> {
             .instance(id)
             .or_else(|| self.cargo_item(id))
             .map(|item| item.kind)
+            .or_else(|| self.items.nested.get(id).map(|b| b.kind))
             .or_else(|| {
                 let ammo = &self.items.ammo;
                 let mut parts = ammo.installed.values().chain(ammo.mods.values().flatten());

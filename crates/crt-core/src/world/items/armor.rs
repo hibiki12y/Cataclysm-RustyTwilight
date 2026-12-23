@@ -135,6 +135,7 @@ impl World<'_> {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
         self.items.worn.remove(id);
         self.eject_tool_cell(id);
+        self.spill_at_item(id);
         self.items.consume_one(id);
     }
 
