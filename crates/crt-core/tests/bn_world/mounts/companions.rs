@@ -92,6 +92,40 @@ fn partial_milking_keeps_the_remaining_milk_and_the_selected_vessel() {
     assert_eq!(milk.charges + copy.livestock(East).unwrap().charges, 7);
 }
 
+/// Fire can burn the bottle that was chosen for the milk while the work
+/// goes on. The test lights the tile of that bottle, then stops in the middle
+/// of the work or runs to its end. The job must lose the choice, the save must
+/// load, and the milk must still go into the other bottle.
+#[test]
+fn milking_goes_on_after_fire_burns_the_chosen_vessel() {
+    let mut raw = pen("mon_sheep", json!([{"typeid":"bottle_plastic"}]));
+    raw["active_monsters"][0]["ammo"] = json!({"milk_raw":3});
+    let s = native(raw).unwrap();
+    for turns in [10, u32::MAX] {
+        let mut w = game(&s);
+        let spare = w.livestock(East).unwrap().vessels[0].id;
+        let at = w.player().neighbor(crt_core::Direction::North).unwrap();
+        w.place_item_by_id(at, "bottle_plastic", 1).unwrap();
+        let chosen = ids(&w, "bottle_plastic")
+            .into_iter()
+            .find(|&id| id != spare)
+            .unwrap();
+        w.add_field(at, crt_core::FieldKind::Fire, 1).unwrap();
+        w.start_animal_work(East, AnimalProduct::Milk, Some(chosen))
+            .unwrap();
+        let report = w.continue_animal_work(turns).unwrap();
+        assert!(w.instance(chosen).is_none());
+        assert!(!report.finished && !report.interrupted);
+        assert_eq!(report.vessel, None);
+        assert_eq!(w.animal_work().unwrap().vessel, None);
+        let mut w = resume(&s, &w);
+        w.select_milk_vessel(spare).unwrap();
+        assert!(w.continue_animal_work(u32::MAX).unwrap().finished);
+        assert!(w.contents(spare).is_some());
+        resume(&s, &w);
+    }
+}
+
 /// A strict one-day boundary and a well-fed odd yield catch inclusive
 /// comparisons and truncation. Check the transition on both sides of a save.
 #[test]

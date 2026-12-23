@@ -98,12 +98,14 @@ impl World<'_> {
     /// Native ACT_MILK chooses a destination at completion. Never infer a
     /// different physical bottle after a player has explicitly chosen one.
     pub fn animal_work_vessels(&self) -> Vec<MilkVessel> {
-        let Some(job) = self
-            .animal_work
-            .filter(|j| j.product == AnimalProduct::Milk)
-        else {
+        self.animal_work
+            .map_or_else(Vec::new, |job| self.job_vessels(job))
+    }
+
+    fn job_vessels(&self, job: Work) -> Vec<MilkVessel> {
+        if job.product != AnimalProduct::Milk {
             return vec![];
-        };
+        }
         job.partner(self)
             .ok()
             .and_then(|i| self.zombies[i].definition?.milk_source())
@@ -202,6 +204,15 @@ impl World<'_> {
                 break;
             }
             turns -= slice;
+        }
+        // Fire can consume the chosen vessel during the work. BN chooses it
+        // only at the end, so the job goes on without one.
+        if self.burns_fuel()
+            && job
+                .vessel
+                .is_some_and(|id| self.job_vessels(job).iter().all(|v| v.id != id))
+        {
+            job.vessel = None;
         }
         let mut result = AnimalWorkReport {
             product: job.product,
