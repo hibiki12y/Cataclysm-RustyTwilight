@@ -124,8 +124,13 @@ fn named(order: &Order) -> Option<(usize, u64, bool)> {
 impl World<'_> {
     /// Whether bodies are butchered in BN's six ways here.
     pub fn butchery_methods_enabled(&self) -> bool {
+        self.yields_enabled() && self.butchery_data()
+    }
+
+    /// The release and the data have the methods. A new population asks
+    /// this before its lifecycle exists.
+    pub(super) fn butchery_data(&self) -> bool {
         self.in_wave(gates::ITEMS_BUTCHERY_METHODS)
-            && self.yields_enabled()
             // Without the activity of BN there is no speed for the work.
             && self
                 .map
@@ -614,7 +619,7 @@ impl World<'_> {
             "no such body"
         );
         ensure!(
-            notes.tired < 1_000_000 && (work.worked >= 100 || notes.tired == 0),
+            notes.tired < cuts::TURN && (work.worked >= 100 || notes.tired == 0),
             "impossible effort"
         );
         let size = def.size_rank();
@@ -623,12 +628,9 @@ impl World<'_> {
             "impossible time of butchery"
         );
         // Only this very work could change the time of a body that is there.
-        let lies = (work.zone == self.active_zone())
-            .then(|| {
-                self.corpses()
-                    .find(|c| c.slot == slot && c.died_at == died && c.monster == notes.species)
-            })
-            .flatten();
+        let lies = self
+            .corpses_of(&work.zone)
+            .find(|c| c.slot == slot && c.died_at == died && c.monster == notes.species);
         ensure!(
             lies.map_or(true, |c| raw_moves(size, method, &c.carved) == work.total),
             "the time does not fit the body"

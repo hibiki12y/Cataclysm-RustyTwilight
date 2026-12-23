@@ -188,16 +188,17 @@ impl Carved {
 
     /// Whether work after the start can lead from `before` to this.
     pub(in crate::world::lifecycle) fn follows(&self, before: &Self, now: u64) -> bool {
+        // A quarter takes no dressing, and its hide is counted on its own.
+        if before.quarters.is_some() {
+            return self.quarters.is_some_and(|q| q.left == 1)
+                && self.dressed == before.dressed
+                && self.skinned == before.skinned;
+        }
         let dressing = match before.dressed {
             Some(_) => self.dressed == before.dressed,
             None => self.dressed.map_or(true, |d| d.at <= now),
         };
-        dressing
-            && (self.skinned || !before.skinned)
-            && match before.quarters {
-                Some(_) => self.quarters.is_some_and(|q| q.left == 1),
-                None => true,
-            }
+        dressing && (self.skinned || !before.skinned)
     }
 
     /// Restore: a state that work at or before `now` can have left.
@@ -321,16 +322,21 @@ pub(super) fn share(
     }
 }
 
-/// Millionths of a second of world time that no stamina was paid for yet.
+/// The parts of one turn in [`Tired`]. They are so small that the parts lost
+/// by rounding never add up to one move of the longest work.
+pub(super) const TURN: u32 = 1_000_000_000;
+
+/// Billionths of a second of world time that no stamina was paid for yet.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Tired(pub u32);
 
 impl Tired {
     /// `work` moves at `rate`. Returns the full turns to pay now.
     pub fn add(&mut self, work: u32, rate: u32) -> u32 {
-        let time = u64::from(self.0) + u64::from(work) * 1_000_000 / u64::from(rate.max(1));
-        self.0 = (time % 1_000_000) as u32;
-        u32::try_from(time / 1_000_000).unwrap_or(u32::MAX)
+        let turn = u64::from(TURN);
+        let time = u64::from(self.0) + u64::from(work) * turn / u64::from(rate.max(1));
+        self.0 = (time % turn) as u32;
+        u32::try_from(time / turn).unwrap_or(u32::MAX)
     }
 }
 
@@ -373,6 +379,25 @@ mod tests {
         );
         assert_eq!(possible_moves(0, Quarter).count(), 0);
         assert!(possible_moves(2, Full).any(|n| n == 45_000));
+    }
+
+    /// What: the change that a load allows for a quarter of a BN save. Why: a
+    /// quarter can be skinned, but no job dresses it. How: an imported
+    /// quarter against what each cut would make of it.
+    #[test]
+    fn an_imported_quarter_takes_no_dressing() {
+        let mut before = Carved::default();
+        before.quarter();
+        assert!(before.use_quarter() && before.use_quarter() && before.use_quarter());
+        let mut flayed = before.clone();
+        flayed.skin();
+        assert!(flayed.follows(&before, 100));
+        let mut dressed = before.clone();
+        dressed.dress(50, true);
+        assert!(!dressed.follows(&before, 100));
+        let mut skinned = before.clone();
+        skinned.skinned = true;
+        assert!(!skinned.follows(&before, 100));
     }
 
     fn left(share: Share) -> Option<i32> {
@@ -454,6 +479,8 @@ mod tests {
             (45_000, 242, 186),
             (11_250, 100, 113),
             (11_250, 130, 87),
+            // A huge body: 10800 payments, each rounded down.
+            (1_080_000, 293, 3_687),
         ] {
             let mut tired = Tired::default();
             let mut paid = 0;

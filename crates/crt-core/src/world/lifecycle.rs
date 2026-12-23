@@ -492,7 +492,7 @@ impl World<'_> {
             .then(|| self.map.catalog().yield_hash())
             .transpose()?;
         let mut start = Population::new(0);
-        let cuts = yields && self.in_wave(crate::world::gates::ITEMS_BUTCHERY_METHODS);
+        let cuts = yields && self.butchery_data();
         start.bodies = self.adopt_bodies(seed, yields, cuts);
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
@@ -587,9 +587,13 @@ impl World<'_> {
     }
 
     pub fn corpses(&self) -> impl Iterator<Item = &Corpse> {
+        self.corpses_of(self.active_zone())
+    }
+
+    fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
         self.lifecycle
             .as_ref()
-            .and_then(|s| s.zones.get(self.active_zone()))
+            .and_then(|s| s.zones.get(zone))
             .into_iter()
             .flat_map(|p| {
                 let own = p.changed.values().map(|life| &life.remains);
@@ -754,7 +758,7 @@ impl World<'_> {
         let population = s.zones.entry(self.active_zone().into()).or_insert_with(|| {
             let mut new = Population::new(now);
             let yields = s.yield_rules.is_some();
-            let cuts = yields && self.in_wave(crate::world::gates::ITEMS_BUTCHERY_METHODS);
+            let cuts = yields && self.butchery_data();
             new.bodies = self.adopt_bodies(s.seed, yields, cuts);
             new
         });
