@@ -2,6 +2,7 @@
 //! explain it in the language of the player and to say what to do about it.
 
 use std::fmt;
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Misfit {
@@ -30,6 +31,32 @@ pub struct MissingMod {
     /// The mod that depends on it, or None if the list itself names it.
     pub needed_by: Option<String>,
 }
+
+/// The context of an error in a file of a mod. The causes below it say what
+/// is wrong with the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokenFile {
+    pub mod_id: String,
+    pub file: PathBuf,
+}
+
+impl fmt::Display for BrokenFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "mod {}: {}", self.mod_id, self.file.display())
+    }
+}
+
+/// The approved scripts are not the ones that the game was saved with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptsChanged;
+
+impl fmt::Display for ScriptsChanged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Lua source fingerprint mismatch")
+    }
+}
+
+impl std::error::Error for ScriptsChanged {}
 
 impl fmt::Display for Misfit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

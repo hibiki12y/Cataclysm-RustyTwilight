@@ -1,13 +1,18 @@
 //! What a player reads about mods and imports outside of the game screen.
-use std::path::Path;
+use std::{fmt, path::Path};
 
 use anyhow::anyhow;
-use crt_core::mods::{Misfit, MissingMod, ModPlan};
+use crt_core::{
+    mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
+    OptionFault, OptionMisfit, Wanted,
+};
 
 use super::world_mods::CORE;
 use crate::view::Language;
 
-/// A line about the mods, in both languages.
+/// A line for the player, in both languages. Where the language is not known,
+/// it can be an error, and `translate` finds it again.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
     pub ko: String,
     pub en: String,
@@ -36,6 +41,67 @@ impl Notice {
             en: format!("{}. {}", self.en, next.en),
         }
     }
+}
+
+impl fmt::Display for Notice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.en)
+    }
+}
+
+impl std::error::Error for Notice {}
+
+/// Explain an error that stops the program in the language of the player.
+/// Causes that only a mod author can use stay below it as they are.
+pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Error {
+    if language == Language::En {
+        return error;
+    }
+    if let Some(misfit) = error.downcast_ref::<OptionMisfit>() {
+        return anyhow!(unusable_option(misfit));
+    }
+    let text = if let Some(broken) = error.downcast_ref::<BrokenFile>() {
+        let (id, file) = (&broken.mod_id, broken.file.display());
+        format!("모드 {id}의 {file}을(를) 읽을 수 없습니다")
+    } else if error.is::<ScriptsChanged>() {
+        "저장한 뒤에 모드의 스크립트가 바뀌었습니다. 저장할 때와 같은 모드 파일이 필요합니다".into()
+    } else if let Some(notice) = error.downcast_ref::<Notice>() {
+        notice.ko.clone()
+    } else {
+        return error;
+    };
+    if error.is::<Notice>() && error.chain().count() == 1 {
+        anyhow!(text)
+    } else {
+        error.context(text)
+    }
+}
+
+/// The Korean text for an option that stops the load.
+fn unusable_option(misfit: &OptionMisfit) -> String {
+    let source = match &misfit.mod_id {
+        Some(id) => format!("모드 {id}"),
+        None => "BN 데이터".into(),
+    };
+    let reason = match misfit.fault {
+        OptionFault::Twice => "같은 모드에 두 번 있습니다. 하나만 남기세요".into(),
+        OptionFault::Stype(stype) => format!("stype이 맞지 않습니다. 필요한 stype: {stype}"),
+        OptionFault::Value(wanted) => {
+            let wanted = match wanted {
+                Wanted::Bool => "true 또는 false".into(),
+                Wanted::Whole { min: None, max } => format!("{max} 이하의 정수"),
+                Wanted::Whole {
+                    min: Some(min),
+                    max,
+                } => format!("{min}부터 {max}까지의 정수"),
+                Wanted::AtLeastZero => "0 이상의 수".into(),
+                Wanted::AboveZero => "0보다 큰 수".into(),
+            };
+            format!("값을 쓸 수 없습니다. 필요한 값: {wanted}")
+        }
+    };
+    let (name, file, entry) = (&misfit.name, misfit.file.display(), misfit.entry);
+    format!("{source}의 옵션 {name}: {reason} ({file}, {entry}번째 항목)")
 }
 
 /// Scripts stay off until the player names their mods in --lua-mods. The core

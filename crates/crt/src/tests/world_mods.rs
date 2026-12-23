@@ -357,6 +357,26 @@ fn refusals_come_in_both_languages() {
     }
 }
 
+/// The ids of --mods are read before a later --lang, so their refusal is kept
+/// in both languages until the end of the program. Translate a repeated, an
+/// invalid and an absent id and check that each text names what is wrong.
+#[test]
+fn a_malformed_mod_id_is_refused_in_both_languages() {
+    for (arg, word) in [
+        (Some("fix,fix"), "fix"),
+        (Some("fix,-x"), "\"-x\""),
+        (Some("fix,"), "\"\""),
+        (None, "--mods"),
+    ] {
+        let [ko, en] = [Language::Ko, Language::En].map(|language| {
+            let refused = compat::ids("--mods", arg.map(Into::into)).unwrap_err();
+            format!("{:#}", compat::translate(refused.into(), language))
+        });
+        assert!(hangul(&ko) && !hangul(&en), "{ko}\n{en}");
+        assert!(ko.contains(word) && en.contains(word), "{ko}\n{en}");
+    }
+}
+
 /// --mods-dir replaces the standard directory. The first refusal must say so,
 /// because a directory with only the missing mod lacks the core. The second
 /// one must not blame the world for that: it names the directory that is not

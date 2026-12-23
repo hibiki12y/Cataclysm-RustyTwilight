@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::super::{
     items::{assigned, tags},
-    positive, string_set, weapon,
+    positive, string_set, weapon, OptionFault, Wanted,
 };
 use super::{
     damage, AmmoStats, DamageType, DamageUnit, ExplosionStats, GunStats, Item, ItemDefinition,
@@ -52,37 +52,35 @@ impl Rules {
                     (minimum, number(info, "time_reduction_per_level", 0)?),
                 );
             }
-        } else if record["name"] == "DISPERSION_PER_GUN_DAMAGE" {
-            ensure!(
-                self.wear_dispersion.is_none(),
-                "duplicate EXTERNAL_OPTION DISPERSION_PER_GUN_DAMAGE"
-            );
-            ensure!(
-                record["stype"] == "int",
-                "DISPERSION_PER_GUN_DAMAGE expected stype int"
-            );
-            self.wear_dispersion = Some(
-                record["value"]
-                    .as_u64()
-                    .and_then(|n| i32::try_from(n).ok())
-                    .context(
-                        "DISPERSION_PER_GUN_DAMAGE expected a whole number of at least zero",
-                    )?,
-            );
-        } else if record["name"] == "GUN_DISPERSION_DIVIDER" {
-            ensure!(self.divider.is_none(), "duplicate GUN_DISPERSION_DIVIDER");
-            ensure!(
-                record["stype"] == "float",
-                "GUN_DISPERSION_DIVIDER expected stype float"
-            );
-            self.divider = Some(
-                record["value"]
-                    .as_f64()
-                    .filter(|n| *n > 0.0)
-                    .context("GUN_DISPERSION_DIVIDER expected positive value")?,
-            );
         }
         Ok(())
+    }
+
+    pub(in crate::catalog) fn option(
+        &mut self,
+        name: &str,
+        record: &Value,
+    ) -> Result<(), OptionFault> {
+        let (stype, value) = (&record["stype"], &record["value"]);
+        match name {
+            "DISPERSION_PER_GUN_DAMAGE" if stype != "int" => Err(OptionFault::Stype("int")),
+            "DISPERSION_PER_GUN_DAMAGE" => {
+                let wanted = Wanted::Whole {
+                    min: Some(0),
+                    max: i32::MAX.unsigned_abs(),
+                };
+                let n = value.as_u64().and_then(|n| i32::try_from(n).ok());
+                self.wear_dispersion = Some(n.ok_or(OptionFault::Value(wanted))?);
+                Ok(())
+            }
+            "GUN_DISPERSION_DIVIDER" if stype != "float" => Err(OptionFault::Stype("float")),
+            "GUN_DISPERSION_DIVIDER" => {
+                let n = value.as_f64().filter(|n| *n > 0.0);
+                self.divider = Some(n.ok_or(OptionFault::Value(Wanted::AboveZero))?);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn fire_time(&self, skill: &str) -> u32 {

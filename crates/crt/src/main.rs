@@ -19,6 +19,7 @@ mod view;
 
 use std::collections::hash_map::RandomState;
 use std::env;
+use std::ffi::OsString;
 use std::hash::BuildHasher;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -478,7 +479,23 @@ fn replay_file(path: &Path) -> Result<String> {
     Ok(text)
 }
 
+/// The arguments are read in order, but a refusal of an earlier one also has
+/// to use the language of a later --lang.
+fn spoken(args: impl Iterator<Item = OsString>) -> Language {
+    let args = args.collect::<Vec<_>>();
+    let named = args.windows(2).rev().find_map(|pair| {
+        let flag = pair[0].to_str().filter(|flag| *flag == "--lang");
+        flag.and_then(|_| Language::named(pair[1].to_str()?))
+    });
+    named.unwrap_or_default()
+}
+
 fn main() -> Result<()> {
+    let language = spoken(env::args_os());
+    run().map_err(|e| compat::translate(e, language))
+}
+
+fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     #[cfg(feature = "graphics")]
@@ -605,11 +622,11 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--lang") => {
-                language = match args.next().as_deref().and_then(|v| v.to_str()) {
-                    Some("en") => Language::En,
-                    Some("ko") => Language::Ko,
-                    _ => bail!("--lang requires ko or en"),
-                };
+                let name = args.next();
+                language = name
+                    .as_deref()
+                    .and_then(|v| Language::named(v.to_str()?))
+                    .context("--lang requires ko or en")?;
                 continue;
             }
             Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {

@@ -237,7 +237,13 @@ fn explicit_directories_are_checked_by_content() {
     fs::write(crt.dir.join("moved/addon/changed.json"), "[]").unwrap();
     let error = crt.run(&resume);
     assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("mod data fingerprint mismatch"));
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("mod data fingerprint mismatch"));
+    let reason = "Error: 저장한 뒤에 모드나 BN 데이터가 바뀌었습니다";
+    assert!(text.starts_with(reason), "{text}");
+    let error = crt.run(&[&["--lang", "en"], &resume[..]].concat());
+    let text = String::from_utf8_lossy(&error.stderr);
+    assert!(text.contains("changed after the game was saved"), "{text}");
 }
 
 /// A game that was started with --mods-dir needs the option again. The

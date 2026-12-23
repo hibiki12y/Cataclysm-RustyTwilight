@@ -241,6 +241,7 @@ impl Title {
                     match result {
                         Ok(Played(exit)) => return exit,
                         Err(e) => {
+                            let e = crate::compat::translate(e, window.client.language);
                             self.confirm_overwrite = false;
                             eprintln!("{e:#}");
                             self.error = Some(e.to_string());

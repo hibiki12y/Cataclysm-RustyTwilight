@@ -14,7 +14,7 @@ pub(crate) use lua::events::{
 pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
-pub use misfit::{Misfit, MissingMod};
+pub use misfit::{BrokenFile, Misfit, MissingMod, ScriptsChanged};
 
 use super::{collect_files, read_data_file};
 use anyhow::{ensure, Context, Result};

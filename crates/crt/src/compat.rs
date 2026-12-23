@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{checkpoint::Checkpoint, mission::Mission, print_ids, view::Language};
-use notice::{silent_scripts, Notice, Origin, Searched};
+use notice::{silent_scripts, Origin, Searched};
+pub(crate) use notice::{translate, Notice};
 pub(crate) use warnings::import_warning;
 use world_mods::WorldMods;
 
@@ -80,28 +81,39 @@ impl Compatibility {
     }
 }
 
-fn validate_ids(ids: &[String]) -> Result<()> {
+fn validate_ids(ids: &[String]) -> Result<(), Notice> {
     let mut seen = BTreeSet::new();
     for id in ids {
-        ensure!(
-            !id.is_empty()
-                && id.len() <= 256
-                && !id.starts_with('-')
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'+')),
-            "invalid mod id {id:?}"
-        );
-        ensure!(seen.insert(id), "duplicate mod id {id}");
+        let valid = !id.is_empty()
+            && id.len() <= 256
+            && !id.starts_with('-')
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'+'));
+        if !valid {
+            return Err(Notice {
+                ko: format!("모드 ID {id:?}은(는) 쓸 수 없습니다"),
+                en: format!("invalid mod id {id:?}"),
+            });
+        }
+        if !seen.insert(id) {
+            return Err(Notice {
+                ko: format!("모드 ID {id}이(가) 두 번 있습니다"),
+                en: format!("duplicate mod id {id}"),
+            });
+        }
     }
     Ok(())
 }
 
-pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>> {
+pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>, Notice> {
     let value = arg
         .and_then(|v| v.into_string().ok())
         .filter(|v| !v.starts_with("--"))
-        .with_context(|| format!("{flag} requires a mod id"))?;
+        .ok_or_else(|| Notice {
+            ko: format!("{flag} 뒤에 모드 ID가 필요합니다"),
+            en: format!("{flag} requires a mod id"),
+        })?;
     let ids = value.split(',').map(str::to_owned).collect::<Vec<_>>();
     validate_ids(&ids)?;
     Ok(ids)
@@ -156,7 +168,13 @@ impl Options {
     }
 
     pub fn describe(&self, data_dir: &Path, id: Option<&str>, language: Language) -> Result<()> {
-        ensure!(self.mods.is_none(), "choose a mod query or --mods");
+        if self.mods.is_some() {
+            return Err(Notice::new(
+                "모드 조회와 --mods는 함께 쓸 수 없습니다",
+                "choose a mod query or --mods",
+            )
+            .refusal(language));
+        }
         let directory = self.directory(data_dir)?;
         let index = self.index(&directory, language)?;
         if let Some(id) = id {
@@ -249,7 +267,8 @@ impl Options {
                     let searched = self.searched(&directory, Origin::World);
                     searched.explain(&e).refusal(language)
                 })?;
-                validate_ids(&plan.ids().map(str::to_owned).collect::<Vec<_>>())?;
+                validate_ids(&plan.ids().map(str::to_owned).collect::<Vec<_>>())
+                    .map_err(|e| e.refusal(language))?;
                 check_approval(&plan, approved, language)?;
                 notices.extend(world.applied(&index, &plan));
                 notices.extend(silent_scripts(&plan, approved, false));
@@ -369,11 +388,14 @@ pub fn start_maps(
 }
 
 pub fn check_core(data: &Catalog, data_dir: &Path) -> Result<()> {
-    ensure!(
-        data.source() == Some(data_dir.canonicalize()?.as_path()),
-        "the mod core does not match --data-dir"
-    );
-    Ok(())
+    if data.source() == Some(data_dir.canonicalize()?.as_path()) {
+        return Ok(());
+    }
+    Err(Notice::new(
+        "기본 모드의 데이터가 --data-dir와 다릅니다",
+        "the mod core does not match --data-dir",
+    )
+    .into())
 }
 
 impl Compatibility {
@@ -454,10 +476,14 @@ pub fn activate(
     approved: &[String],
 ) -> Result<()> {
     let mods = setup.as_mut().and_then(|c| c.mods.as_mut());
-    ensure!(
-        mods.as_ref().map(|m| m.hash) == data.mod_hash(),
-        "mod data fingerprint mismatch"
-    );
+    if mods.as_ref().map(|m| m.hash) != data.mod_hash() {
+        return Err(Notice::new(
+            "저장한 뒤에 모드나 BN 데이터가 바뀌었습니다. 저장할 때와 같은 파일이 필요합니다",
+            "the mods or the BN data changed after the game was saved and need the same files again \
+             (mod data fingerprint mismatch)",
+        )
+        .into());
+    }
     ensure!(
         mods.as_ref().map_or(&[][..], |m| m.lua_ids.as_slice()) == approved,
         "restore requires the same explicit --lua-mods selection"
