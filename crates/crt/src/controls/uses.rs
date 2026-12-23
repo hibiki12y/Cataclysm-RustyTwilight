@@ -412,7 +412,10 @@ mod tests {
             vec![
                 language.text("소독", "Disinf.").to_owned(),
                 language
-                    .text("다른 치료품: 물품 사용 목록", "Other remedies: use item list")
+                    .text(
+                        "다른 치료품: 물품 사용 목록",
+                        "Other remedies: use item list",
+                    )
                     .to_owned(),
             ]
         });

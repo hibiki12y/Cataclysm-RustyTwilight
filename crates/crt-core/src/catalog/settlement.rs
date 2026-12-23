@@ -221,10 +221,9 @@ pub struct SiteRules {
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
         if let Some(tools) = &s.crafting_pseudo_item {
-            let list = tools.as_array().map_or_else(
-                || std::slice::from_ref(tools),
-                Vec::as_slice,
-            );
+            let list = tools
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(tools), Vec::as_slice);
             self.pseudo_tools = list
                 .iter()
                 .filter_map(|id| id.as_str().map(str::to_owned))

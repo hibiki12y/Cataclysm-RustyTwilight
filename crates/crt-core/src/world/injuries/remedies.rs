@@ -7,11 +7,11 @@ use super::super::disease::WoundCare;
 use super::super::work::{
     Ask, Choice, Interruption, Job, Order, Pace, Plan, Target, Words, Worker,
 };
-use crate::fingerprint::Fingerprint;
 use super::{rounded, Injuries, PartHealth, HOUR};
+use crate::fingerprint::Fingerprint;
 use crate::{
-    gates, random::Random, BodyPart, Cauterize, Dose, DressingRules, Heal, Item, UseAction,
-    Point, UseDenial, UseReport, UseRule, World, MOVES_PER_TURN,
+    gates, random::Random, BodyPart, Cauterize, Dose, DressingRules, Heal, Item, Point, UseAction,
+    UseDenial, UseReport, UseRule, World, MOVES_PER_TURN,
 };
 
 /// BN's `sort_order` of the parts. It is only the order of a traversal; the
@@ -239,8 +239,7 @@ impl Injuries {
             // hurtall(1) for each point: no dressing is spoilt, one pain each.
             for _ in 0..roll(rolls, amount) {
                 for part in CARE_ORDER {
-                    lost = lost
-                        .saturating_add(self.parts[part.main_index()].lose_hp(part, 1));
+                    lost = lost.saturating_add(self.parts[part.main_index()].lose_hp(part, 1));
                 }
                 if !care.painless {
                     self.pain = self.pain.saturating_add(1);
@@ -567,7 +566,10 @@ impl<'a> World<'a> {
 
     /// `Action::Treat` in a game with these rules: the bandages of the use
     /// menu by another door.
-    pub(super) fn treat_remedy(&mut self, requested: Option<BodyPart>) -> Result<u32, crate::Outcome> {
+    pub(super) fn treat_remedy(
+        &mut self,
+        requested: Option<BodyPart>,
+    ) -> Result<u32, crate::Outcome> {
         use crate::Outcome;
         if self.injuries.is_none() {
             return Err(Outcome::Blocked);
@@ -609,7 +611,11 @@ impl<'a> World<'a> {
             if !bionic.flags.contains("BIONIC_TOOLS") {
                 continue;
             }
-            let Some(kind) = bionic.fake_item.as_deref().and_then(|id| data.item_kind(id)) else {
+            let Some(kind) = bionic
+                .fake_item
+                .as_deref()
+                .and_then(|id| data.item_kind(id))
+            else {
                 continue;
             };
             let uses = self.uses_of(kind).into_iter().flatten();
@@ -622,24 +628,16 @@ impl<'a> World<'a> {
     }
 
     /// The numbers that a resumed game of these rules must find again.
-    pub(in crate::world) fn record_treatment_rules(
-        &self,
-        hash: &mut Fingerprint,
-    ) -> Result<()> {
+    pub(in crate::world) fn record_treatment_rules(&self, hash: &mut Fingerprint) -> Result<()> {
         let data = self.map.catalog();
         hash.record(&("BN treatment", data.dressing_rules()))?;
         for def in data.item_definitions() {
             if let Some(splint) = def.splint {
                 hash.record(&("splint", &def.id, splint))?;
             }
-            for (_, action) in &def.uses {
+            for action in def.uses.values() {
                 if matches!(action.rule, UseRule::Cauterize(_)) {
-                    hash.record(&(
-                        &def.id,
-                        &action.rule,
-                        def.charges_per_use,
-                        &def.tool_cells,
-                    ))?;
+                    hash.record(&(&def.id, &action.rule, def.charges_per_use, &def.tool_cells))?;
                 }
             }
         }
@@ -844,24 +842,22 @@ impl<'a> World<'a> {
             .filter_map(|id| data.item_kind(id))
             .filter_map(|kind| {
                 let mut uses = self.uses_of(kind)?.values();
-                Some((kind, uses.find(|a| matches!(a.rule, UseRule::Cauterize(_)))?))
+                Some((
+                    kind,
+                    uses.find(|a| matches!(a.rule, UseRule::Cauterize(_)))?,
+                ))
             })
             .collect()
     }
 
     /// The charges of a furniture tool are the whole kJ of its grid.
-    fn furniture_denial(
-        &self,
-        at: Point,
-        kind: Item,
-        action: &UseAction,
-    ) -> Result<(), UseDenial> {
+    fn furniture_denial(&self, at: Point, kind: Item, action: &UseAction) -> Result<(), UseDenial> {
         let UseRule::Cauterize(rule) = action.rule else {
             return Err(UseDenial::NoPartHelped);
         };
         let needed = self.item_definition(kind).map_or(0, |d| d.charges_per_use);
         let stored = self.grid_at(at).map_or(0, |g| g.stored_kj);
-        if u64::from(needed) > u64::try_from(stored).unwrap_or(0) {
+        if u64::from(needed) > stored {
             return Err(UseDenial::NeedsCharges(needed));
         }
         self.may_cauterize(action, rule)
@@ -871,7 +867,12 @@ impl<'a> World<'a> {
         &self,
         order: &Order,
     ) -> Result<(Point, Item, &'a UseAction, Option<BodyPart>), Words> {
-        let gone = || Words::new("지질 도구가 없습니다.", "There is nothing to cauterize with.");
+        let gone = || {
+            Words::new(
+                "지질 도구가 없습니다.",
+                "There is nothing to cauterize with.",
+            )
+        };
         let (Worker::Survivor, Target::Square(at)) = (order.worker, &order.target) else {
             return Err(gone());
         };
@@ -968,7 +969,7 @@ pub(in crate::world) const CAUTERIZE_AT: Job = Job {
             let used = world.item_definition(kind).map_or(0, |d| d.charges_per_use);
             let cost = rule.cost.unwrap_or(used);
             let stored = world.grid_at(at).map_or(0, |g| g.stored_kj);
-            let cost = u64::from(cost).min(u64::try_from(stored).unwrap_or(0));
+            let cost = u64::from(cost).min(stored);
             if cost > 0 {
                 world.draw_at(at, cost as u32);
             }

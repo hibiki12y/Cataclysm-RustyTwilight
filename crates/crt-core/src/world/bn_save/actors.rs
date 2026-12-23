@@ -288,7 +288,9 @@ impl Actors {
                         data.injury_rules()
                             .treatment()
                             .context("missing BN dressing rules")?;
-                        let health = player.body.get(BodyPart::from_id(bp).map_or(bp, |p| p.main().id()));
+                        let health = player
+                            .body
+                            .get(BodyPart::from_id(bp).map_or(bp, |p| p.main().id()));
                         let raw = health.and_then(|h| {
                             if disinfect {
                                 h.damage_disinfected
@@ -424,8 +426,7 @@ impl Actors {
         for wound in &self.wounds {
             ensure!(
                 save.in_wave(gates::SM_TREATMENT)
-                    || wound.damage == 0
-                        && !matches!(wound.kind, Kind::Disinfected | Kind::Broken),
+                    || wound.damage == 0 && !matches!(wound.kind, Kind::Disinfected | Kind::Broken),
                 "BN treatment state needs newer rules"
             );
             let (bit, cap) = match wound.kind {

@@ -233,15 +233,18 @@ impl<'a> World<'a> {
             if !l.allowed_items.is_disjoint(&def.flags) {
                 return false;
             }
-            let covered = l.restricts_gear.iter().any(|part| match (part.as_str(), armor) {
-                ("hand_l", Some(armor)) => armor.covers_hand(Side::Left, None),
-                ("hand_r", Some(armor)) => armor.covers_hand(Side::Right, None),
-                ("mouth", _) => self.respirator(kind).is_some(),
-                ("arm_l" | "arm_r", None) => splint.is_some_and(|s| s.arm),
-                ("leg_l" | "leg_r", None) => splint.is_some_and(|s| !s.arm),
-                (id, armor) => BodyPart::from_id(id)
-                    .is_some_and(|part| armor.is_some_and(|a| a.covers(part))),
-            });
+            let covered = l
+                .restricts_gear
+                .iter()
+                .any(|part| match (part.as_str(), armor) {
+                    ("hand_l", Some(armor)) => armor.covers_hand(Side::Left, None),
+                    ("hand_r", Some(armor)) => armor.covers_hand(Side::Right, None),
+                    ("mouth", _) => self.respirator(kind).is_some(),
+                    ("arm_l" | "arm_r", None) => splint.is_some_and(|s| s.arm),
+                    ("leg_l" | "leg_r", None) => splint.is_some_and(|s| !s.arm),
+                    (id, armor) => BodyPart::from_id(id)
+                        .is_some_and(|part| armor.is_some_and(|a| a.covers(part))),
+                });
             if !covered {
                 return false;
             }

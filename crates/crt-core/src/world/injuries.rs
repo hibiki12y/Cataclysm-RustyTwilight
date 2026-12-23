@@ -13,9 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::disease::WoundCare;
 use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
-use crate::{
-    random::Random, BandageTreatment, BodyPart, DamageType, DressingRules, InjuryRules,
-};
+use crate::{random::Random, BandageTreatment, BodyPart, DamageType, DressingRules, InjuryRules};
 
 const HOUR: u32 = 3600;
 const DAY: u32 = 24 * HOUR;
@@ -318,12 +316,9 @@ impl Injuries {
 
     pub(super) fn has_effects(&self) -> bool {
         self.pain > 0
-            || self
-                .parts
-                .iter()
-                .any(|p| {
-                    p.bleeding > 0 || p.wound_seconds > 0 || p.bandaged || p.disinfected_seconds > 0
-                })
+            || self.parts.iter().any(|p| {
+                p.bleeding > 0 || p.wound_seconds > 0 || p.bandaged || p.disinfected_seconds > 0
+            })
     }
 
     fn vital_health(&self) -> u16 {
@@ -336,6 +331,7 @@ impl Injuries {
 
     /// Creature::deal_damage calculates wounds and pain for each damage type
     /// separately. Character::apply_damage removes HP and damages medicine once.
+    #[allow(clippy::too_many_arguments)]
     fn hit(
         &mut self,
         part: BodyPart,
@@ -1151,8 +1147,7 @@ impl Injuries {
                 let treatment = rules
                     .treatment()
                     .context("dressing without treatment rules")?;
-                let longest =
-                    care.map_or(treatment.duration_seconds, |c| c.max_seconds(false));
+                let longest = care.map_or(treatment.duration_seconds, |c| c.max_seconds(false));
                 ensure!(
                     state.bandage_seconds <= longest,
                     "invalid dressing duration"

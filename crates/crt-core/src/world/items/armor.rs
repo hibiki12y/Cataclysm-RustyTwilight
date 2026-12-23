@@ -39,8 +39,7 @@ impl Worn {
 
     /// Everything that is worn.
     pub(in crate::world) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.armor()
-            .chain(self.splints.iter().map(|&(id, _)| id))
+        self.armor().chain(self.splints.iter().map(|&(id, _)| id))
     }
 
     /// The worn armor, without the splints.

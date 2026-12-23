@@ -85,8 +85,8 @@ mod zones;
 
 pub use exports::*;
 
-use injuries::splints::SPLINT_OFF_MOVES;
 use anyhow::{ensure, Context, Result};
+use injuries::splints::SPLINT_OFF_MOVES;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
 

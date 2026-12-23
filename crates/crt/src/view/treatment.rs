@@ -220,10 +220,7 @@ impl View {
                     heal.bandage.at(world.skill("firstaid"))
                 )),
             ));
-            lines.push(self.paint(
-                MINT,
-                line(&self.dressing_line(world, recommended)),
-            ));
+            lines.push(self.paint(MINT, line(&self.dressing_line(world, recommended))));
             lines.push(line(tr(
                 "다른 치료품: 물품 사용 목록",
                 "Other remedies: use item list",
@@ -351,9 +348,8 @@ impl View {
             .catalog()
             .dressing_rules()
             .rate_x100(part, bandage, disinfect);
-        let clock = |left: u32| {
-            format!("{:02}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60)
-        };
+        let clock =
+            |left: u32| format!("{:02}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60);
         let mut text = self.language.body_part(part).to_owned();
         for (label, left) in [
             (tr("붕대", "Wrap"), bandage),

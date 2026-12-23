@@ -22,7 +22,9 @@ use anyhow::{bail, ensure, Context, Result};
 
 use super::{Item, World};
 use crate::Leavings;
-use crate::{fingerprint::Fingerprint, gates, BodyPart, CareReport, UseAction, UseActions, UseRule};
+use crate::{
+    fingerprint::Fingerprint, gates, BodyPart, CareReport, UseAction, UseActions, UseRule,
+};
 
 /// One action type of BN that has a rule here.
 struct Rule {

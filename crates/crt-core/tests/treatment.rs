@@ -3,8 +3,8 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
-    Action, BodyPart, BodyPart::*, Catalog, Item, MapSpec, Outcome, Point, Survivor, UseDenial, Wave,
-    World,
+    Action, BodyPart, BodyPart::*, Catalog, Item, MapSpec, Outcome, Point, Survivor, UseDenial,
+    Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -65,7 +65,10 @@ fn wounded(w: &World<'_>, part: BodyPart, fields: Value) -> World<'static> {
 
 fn carry(w: &mut World<'_>, id: &str) -> u64 {
     let item = w.place_single_by_id(Point { x: 1, y: 0 }, id).unwrap();
-    assert!(matches!(w.apply(Action::Pickup(item)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(item)),
+        Outcome::PickedUp(_)
+    ));
     item
 }
 
@@ -90,7 +93,11 @@ fn part(w: &World<'_>, part: BodyPart) -> Value {
 #[test]
 fn bandages_dress_the_wound_with_their_own_numbers() {
     let w = new_patient();
-    let mut w = wounded(&w, ArmL, json!({"hp": 30, "bleeding": 3, "bleed_seconds": 100}));
+    let mut w = wounded(
+        &w,
+        ArmL,
+        json!({"hp": 30, "bleeding": 3, "bleed_seconds": 100}),
+    );
     let pack = carry(&mut w, "bandages");
     let charges = w.count(Item::Bandage);
     let (slot, denial) = row(&w, pack);
@@ -188,7 +195,10 @@ fn cauterizing_burns_the_wound_shut() {
     let report = w.use_item(iron, slot).unwrap();
     assert_eq!(report.care.unwrap().part, LegL);
     let leg = part(&w, LegL);
-    assert_eq!((leg["hp"].as_u64(), leg["bleeding"].as_u64()), (Some(82), Some(0)));
+    assert_eq!(
+        (leg["hp"].as_u64(), leg["bleeding"].as_u64()),
+        (Some(82), Some(0))
+    );
     assert_eq!(w.injuries().unwrap().pain(), 16);
     assert_eq!(w.battery(cell).unwrap().charges, 4);
     assert_eq!(row(&w, iron).1, Some(UseDenial::NoWound));
@@ -273,7 +283,10 @@ fn an_older_campaign_is_unchanged() {
     let pack = carry(&mut w, "bandages");
     let iron = carry(&mut w, "soldering_iron");
     let splint = carry(&mut w, "arm_splint");
-    assert!(w.item_uses().iter().all(|u| u.item != pack && u.item != iron));
+    assert!(w
+        .item_uses()
+        .iter()
+        .all(|u| u.item != pack && u.item != iron));
     assert_eq!(w.apply(Action::ToggleInstance(splint)), Outcome::Blocked);
     w.advance_time(86_400 * 100).unwrap();
     assert_eq!(part(&w, ArmL)["hp"], 50);

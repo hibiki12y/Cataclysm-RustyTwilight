@@ -1139,11 +1139,7 @@ impl World<'_> {
         let rules = *next.map.catalog().injury_rules();
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
-        next.hp = injuries.restore_health(
-            survivor.strength,
-            &rules,
-            care.as_ref(),
-        )?;
+        next.hp = injuries.restore_health(survivor.strength, &rules, care.as_ref())?;
         let needs = next.needs.as_mut().expect("enabled");
         needs.stored_kcal = save.stored_kcal;
         needs.stomach_kcal = save.stomach_kcal;

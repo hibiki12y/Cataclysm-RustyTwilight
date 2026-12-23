@@ -158,10 +158,7 @@ impl Heal {
         let leaves = value.get("used_up_item").map(Leavings::read).transpose()?;
         Ok(Self {
             moves,
-            bandage: Strength::dressing(
-                bandage,
-                number("bandages_scaling", 0.25 * bandage)?,
-            ),
+            bandage: Strength::dressing(bandage, number("bandages_scaling", 0.25 * bandage)?),
             disinfect: Strength::dressing(
                 disinfect,
                 number("disinfectant_scaling", 0.25 * disinfect)?,

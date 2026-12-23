@@ -350,10 +350,16 @@ fn remedy(care: CareReport) -> Message {
             None => {}
         }
         if care.bite == Some(true) {
-            say("물린 상처를 씻었습니다.".into(), "You clean the bite.".into());
+            say(
+                "물린 상처를 씻었습니다.".into(),
+                "You clean the bite.".into(),
+            );
         }
         if care.infection == Some(true) {
-            say("감염을 치료했습니다.".into(), "You cure the infection.".into());
+            say(
+                "감염을 치료했습니다.".into(),
+                "You cure the infection.".into(),
+            );
         }
         if care.bandage > 0 {
             say(
