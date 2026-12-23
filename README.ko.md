@@ -282,7 +282,7 @@ cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236
 물에 빠지면 하중과 수영 실력에 따라 가라앉을 수 있습니다. 산소가 다 떨어지기 전에 짐을 줄이고 **_S**로 수면에 오르세요.
 
 한 번에 최대 10분씩 건설합니다. **|>**로 이어가고 **|-**로 포기합니다. 제작은 **+>**와 **+X**를 사용합니다.
-피격이나 근처의 위협으로 중단되면 같은 자리에서 필요한 재료와 공구를 다시 확인하세요. 재료는 완성할 때 사용합니다.
+피격이나 근처의 위협으로 중단되면 같은 자리에서 필요한 재료와 공구를 다시 확인하세요. 건설 재료는 완성할 때 사용합니다. 제작 재료는 시작할 때 작업에 들어갑니다.
 
 ```sh
 cargo run --quiet --locked -- --campaign --replay '_c_6' --save movement-v030.json
@@ -1438,7 +1438,7 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 
 ## 목장 차고에서 문 열고 닫기
 
-자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 남쪽 도로를 따라 동쪽으로 가다가 북쪽으로 올라가면 (89, 182)에 감독관이 있습니다. 감독관이 내준 166번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
+자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 남쪽 도로를 따라 동쪽으로 가다가 북쪽으로 올라가면 (89, 182)에 감독관이 있습니다. 감독관이 내준 198번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
 cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json

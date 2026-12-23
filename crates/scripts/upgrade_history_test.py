@@ -6,6 +6,7 @@ python3 come first in PATH: cargo writes an empty client, and python3 records
 the arguments that upgrade-smoke.py would get.
 """
 
+import importlib.util
 import os
 import subprocess
 import tempfile
@@ -13,6 +14,14 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().with_name("upgrade-history.sh")
+
+
+def upgrade_smoke():
+    path = SCRIPT.with_name("upgrade-smoke.py")
+    spec = importlib.util.spec_from_file_location("upgrade_smoke", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 CARGO = """#!/usr/bin/env bash
 while (($#)); do
     if [[ $1 == --manifest-path ]]; then cp "$2" "$RECORD/manifest"; fi
@@ -119,6 +128,20 @@ class UpgradeHistory(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.run_script(*args).returncode, 2)
                 self.assertFalse((self.root / "manifest").exists())
+
+    def test_allows_only_the_new_spell_count_of_0_208(self):
+        """The smoke test expects 184 spells where 0.208.0 reported 180.
+
+        It rewrites the old report before the comparison. Another number or
+        another release must stay as it is, so that the comparison fails.
+        """
+        recount = upgrade_smoke().recount_spells
+        for release, old, expected in ((208, 180, 184), (208, 179, 179), (207, 180, 180)):
+            with self.subTest(release=release, old=old):
+                report = {"powers": {"magic": {"arcana": {"supported": old}}}}
+                counted = recount(report, release)["powers"]["magic"]["arcana"]
+                self.assertEqual(counted, {"supported": expected})
+        self.assertEqual(recount({"hp": 1}, 208), {"hp": 1})
 
 
 if __name__ == "__main__":
