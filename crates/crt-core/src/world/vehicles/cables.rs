@@ -1,8 +1,6 @@
 //! Each POWER_TRANSFER part in BN has a matching remote endpoint. CRT
 //! keeps a single physical spool in the cargo registry for the pair.
-use super::{
-    towing, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES,
-};
+use super::{towing, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES};
 use crate::{
     catalog::duration, fingerprint::Fingerprint, world::gates, Outcome, Point, MOVES_PER_TURN,
 };
@@ -318,9 +316,8 @@ impl World<'_> {
     /// the one that will pull.
     fn tow_options(&self, v: &Vehicle) -> Vec<CableOption> {
         let mut result = Vec::new();
-        let beside = |at: Point| {
-            self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1
-        };
+        let beside =
+            |at: Point| self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1;
         if let Some(line) = self.vehicle_tows().iter().find(|t| t.involves(v.id)) {
             let other = if line.tower == v.id {
                 line.towed

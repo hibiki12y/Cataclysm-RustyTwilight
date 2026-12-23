@@ -271,7 +271,8 @@ fn breaking_a_hook_drops_the_one_cable() {
     let towed = w.vehicle(2).unwrap();
     let part = towed.parts.iter().position(|p| p.part == CABLE).unwrap();
     let at = hook(towed);
-    w.damage_vehicle_part(2, part, DamageType::Bash, 200).unwrap();
+    w.damage_vehicle_part(2, part, DamageType::Bash, 200)
+        .unwrap();
     assert!(w.vehicle_tows().is_empty());
     assert_eq!(hooks(&w), 0);
     assert_eq!(w.vehicle(2).unwrap().parts[part].hp, 0);
@@ -404,7 +405,10 @@ fn an_earlier_campaign_has_no_towing() {
     assert!(!w.is_vehicle_cable(item));
     assert!(w.vehicle_cable_options(1).is_empty());
     let text = state(&w).to_string();
-    assert!(!text.contains("\"tows\"") && !text.contains("tow_hook"), "{text}");
+    assert!(
+        !text.contains("\"tows\"") && !text.contains("tow_hook"),
+        "{text}"
+    );
     resume(&w, || game(64, p(10, 8), &[], false));
 }
 

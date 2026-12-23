@@ -304,12 +304,10 @@ impl World<'_> {
                 };
                 for p in at.line_to(end) {
                     // The two do not block each other: they move as one.
-                    let partner = self
-                        .vehicle_at(p)
-                        .filter(|o| {
-                            o.id != leaving.id
-                                && (o.id == v.id || towed.as_ref().is_some_and(|t| o.id == t.id))
-                        });
+                    let partner = self.vehicle_at(p).filter(|o| {
+                        o.id != leaving.id
+                            && (o.id == v.id || towed.as_ref().is_some_and(|t| o.id == t.id))
+                    });
                     let square = match partner {
                         Some(_) => self.rolling_cost(leaving, &self.map, p),
                         None => self.open_square(leaving, p),

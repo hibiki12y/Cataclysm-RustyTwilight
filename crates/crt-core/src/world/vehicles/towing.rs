@@ -32,7 +32,11 @@ pub(super) const ROW: System = System {
     ],
     check: Some(|case| {
         // A working hook without its line would be a cable out of nothing.
-        let linked = case.saved.tows().iter().any(|t| t.involves(case.vehicle.id));
+        let linked = case
+            .saved
+            .tows()
+            .iter()
+            .any(|t| t.involves(case.vehicle.id));
         anyhow::ensure!(
             linked
                 || !case
@@ -146,7 +150,11 @@ impl Vehicle {
     fn pulled_by(&self) -> Option<Pull> {
         let (index, _) = self.tow_hook()?;
         let xs = || self.parts.iter().map(|p| p.offset[0]);
-        Some(pull_end(self.parts[index].offset[0], xs().min()?, xs().max()?))
+        Some(pull_end(
+            self.parts[index].offset[0],
+            xs().min()?,
+            xs().max()?,
+        ))
     }
 }
 
