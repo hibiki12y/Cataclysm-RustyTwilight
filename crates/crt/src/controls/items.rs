@@ -719,7 +719,8 @@ impl Session<'_> {
             {
                 let id = selected()?.id;
                 ensure!(
-                    world.shield_instance() == Some(id),
+                    world.shield_instance() == Some(id)
+                        || world.splints().iter().any(|&(worn, _)| worn == id),
                     "select the shield you are wearing"
                 );
                 let side = if key == '[' { Side::Left } else { Side::Right };

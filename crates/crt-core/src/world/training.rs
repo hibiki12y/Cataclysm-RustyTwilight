@@ -253,7 +253,8 @@ impl World<'_> {
             Outcome::Thrown => {
                 self.practice("throw", 8, 10);
             }
-            Outcome::Bandaged => {
+            // A remedy practises by itself, and BN gives no morale for it.
+            Outcome::Bandaged if self.dressing_care().is_none() => {
                 self.practice("firstaid", 20, 8);
                 self.adjust_morale(1);
             }

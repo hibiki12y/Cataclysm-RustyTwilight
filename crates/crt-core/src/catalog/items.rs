@@ -198,6 +198,9 @@ pub struct ItemDefinition {
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
+    /// Bound by the treatment rules, outside the legacy item checksum.
+    #[serde(skip)]
+    pub splint: Option<super::Splint>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -1162,6 +1165,9 @@ impl ItemCatalog {
                 }
             }
             ("ARMOR", _) => {
+                if def.flags.contains("SPLINT") {
+                    def.splint = super::Splint::read(&loaded.slot);
+                }
                 if let Some(stats) = ArmorStats::read(item, def, &loaded.slot)? {
                     self.armor.insert(item, stats);
                 } else if let Some(stats) = ArmorStats::garment(def, &loaded.slot)? {

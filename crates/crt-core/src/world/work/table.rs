@@ -17,4 +17,5 @@ pub(super) const JOBS: &[&Job] = &[
     &crate::world::lifecycle::butchery::SKIN,
     &crate::world::lifecycle::butchery::QUARTER,
     &crate::world::lifecycle::butchery::DISMEMBER,
+    &super::super::injuries::remedies::CAUTERIZE_AT,
 ];

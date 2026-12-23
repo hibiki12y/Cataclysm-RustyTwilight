@@ -45,6 +45,8 @@ pub enum UseRule {
     Instrument(Box<Instrument>),
     SetTransform(Box<SetTransform>),
     SetTransformed(Box<SetTransformed>),
+    Heal(Box<crate::Heal>),
+    Cauterize(crate::Cauterize),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -151,6 +153,27 @@ pub(super) fn apply(record: &Value, uses: &mut UseActions) {
     for (key, action) in list.iter().filter_map(read) {
         uses.entry(key).or_insert(action);
     }
+    add_cauterize(uses);
+}
+
+/// BN's item factory gives every HOTPLATE item a `cauterize` action without
+/// flame. The odd key keeps the places of the other actions, which old
+/// histories name.
+const HOTPLATE_CAUTERIZE: &str = "~cauterize";
+
+fn add_cauterize(uses: &mut UseActions) {
+    uses.remove(HOTPLATE_CAUTERIZE);
+    if uses.contains_key("HOTPLATE") && !uses.contains_key("cauterize") {
+        let action = UseAction {
+            action: "cauterize".to_owned(),
+            label: None,
+            rule: UseRule::Cauterize(crate::Cauterize {
+                cost: None,
+                flame: false,
+            }),
+        };
+        uses.insert(HOTPLATE_CAUTERIZE.to_owned(), action);
+    }
 }
 
 fn read(value: &Value) -> Option<(String, UseAction)> {
@@ -194,6 +217,8 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
             restricted: field(value, "restricted")?.unwrap_or(true),
             dependencies: field(value, "dependencies")?.unwrap_or_default(),
         })),
+        "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
+        "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
         _ => UseRule::Untyped,
     })
 }
@@ -431,6 +456,7 @@ mod tests {
         let data = Catalog::load(&root).unwrap();
         let mut transforms = 0;
         let (mut drugs, mut practices, mut instruments) = (0, 0, 0);
+        let (mut heals, mut burns, mut hot_plates) = (0, 0, 0);
         for id in data.item_ids() {
             let def = data.item_definition(id).unwrap();
             for name in &def.use_actions {
@@ -451,6 +477,24 @@ mod tests {
                     UseRule::SetTransformed(rule) => {
                         assert!(data.item_kind(&rule.change.target).is_some(), "{id}");
                     }
+                    // No heal item of BN cures an infection or gives HP at once.
+                    UseRule::Heal(heal) => {
+                        heals += 1;
+                        assert_eq!(heal.infect.ppm, 0, "{id}");
+                        for level in 0..=10 {
+                            for now in [heal.head, heal.torso, heal.limb] {
+                                assert_eq!(now.at(level), 0, "{id}");
+                            }
+                        }
+                    }
+                    UseRule::Cauterize(rule) => {
+                        assert_eq!((rule.flame, rule.cost), (false, None), "{id}");
+                        if key == "~cauterize" {
+                            hot_plates += 1;
+                        } else {
+                            burns += 1;
+                        }
+                    }
                     UseRule::Untyped => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
@@ -458,6 +502,7 @@ mod tests {
         }
         assert!(transforms > 250, "{transforms}");
         assert_eq!((drugs, practices, instruments), (60, 24, 15));
+        assert_eq!((heals, burns, hot_plates), (17, 7, 15));
         let of = |id: &str| &data.item_definition(id).unwrap().uses;
         assert_eq!(rule(of("roller_shoes_off"), "transform").moves, 500);
         assert_eq!(keys(of("compbow")), ["loosen_limbs", "transform"]);
@@ -465,6 +510,76 @@ mod tests {
         assert_eq!(needs, BTreeMap::from([("SCREW_FINE".to_owned(), 1)]));
         assert!(data.transforms_into("compbow_low", "compbow_high", false));
         assert!(!data.transforms_into("compbow", "baton", false));
+    }
+
+    /// What: each heal item keeps its own chances, levels and time. Why: the
+    /// levels grow with first aid from the item's own power. How: read three
+    /// real items.
+    #[test]
+    fn heal_items_keep_their_own_numbers() {
+        let of = |id: &str| {
+            let data = crate::catalog::checkout::data();
+            let uses = &data.item_definition(id).unwrap().uses;
+            let found = uses.values().find_map(|a| match &a.rule {
+                UseRule::Heal(heal) => Some(heal.clone()),
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let levels = |s: crate::Strength| [s.at(0), s.at(3), s.at(10)];
+        assert_eq!(levels(of("bandages").bandage), [4, 7, 14]);
+        assert_eq!(levels(of("disinfectant").disinfect), [4, 7, 14]);
+        assert_eq!(levels(of("disinfectant_makeshift").disinfect), [3, 5, 10]);
+        assert_eq!(of("bandages").bleed.ppm, 900_000);
+        assert_eq!(of("disinfectant").bite.ppm, 950_000);
+        assert_eq!(of("disinfectant").bandage.at(10), 0);
+        // Every heal item of BN: moves, both levels and both chances.
+        for (id, moves, bandage, disinfect, bleed, bite) in [
+            ("rag", 200, 0, 0, 500000, 0),
+            ("bandages", 300, 4, 0, 900000, 0),
+            ("bandages_makeshift", 300, 2, 0, 750000, 0),
+            ("bandages_makeshift_bleached", 300, 3, 0, 750000, 0),
+            ("bandages_makeshift_boiled", 300, 3, 0, 750000, 0),
+            ("bfipowder", 100, 0, 4, 0, 950000),
+            ("chem_hydrogen_peroxide", 100, 0, 4, 0, 950000),
+            ("cotton_ball", 300, 2, 0, 500000, 0),
+            ("disinfectant", 100, 0, 4, 0, 950000),
+            ("disinfectant_makeshift", 100, 0, 3, 0, 800000),
+            ("medical_gauze", 200, 4, 0, 500000, 0),
+            ("quikclot", 100, 0, 0, 990000, 0),
+            ("saline", 200, 0, 0, 0, 500000),
+            ("thyme_oil", 100, 0, 3, 0, 800000),
+            ("disinrag", 200, 0, 2, 0, 500000),
+            ("disincotton_ball", 200, 0, 1, 0, 500000),
+            ("cattail_jelly", 100, 0, 3, 0, 800000),
+        ] {
+            let heal = of(id);
+            let found = (heal.moves, heal.bandage.at(0), heal.disinfect.at(0));
+            assert_eq!(found, (moves, bandage, disinfect), "{id}");
+            assert_eq!((heal.bleed.ppm, heal.bite.ppm), (bleed, bite), "{id}");
+        }
+    }
+
+    /// What: a heal action with a wrong value is a data error, and the item
+    /// still loads. Why: BN refuses it while loading. How: one bad field each.
+    #[test]
+    fn a_wrong_heal_value_is_invalid() {
+        for (field, value) in [
+            ("move_cost", json!(null)),
+            ("bleed", json!("much")),
+            ("bleed", json!(-1)),
+            ("used_up_item", json!(5)),
+            ("long_action", json!(true)),
+        ] {
+            let mut action = json!({"type": "heal", "move_cost": 100});
+            action[field] = value;
+            let uses = uses(
+                json!([row("tool", json!({ "use_action": action }))]),
+                "tool",
+            );
+            let kept = &uses["heal"].rule;
+            assert!(matches!(kept, UseRule::Invalid(_)), "{field}: {kept:?}");
+        }
     }
 
     fn parameters(id: &str, key: &str) -> UseRule {

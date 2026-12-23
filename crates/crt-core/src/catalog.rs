@@ -79,7 +79,10 @@ pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
-pub use injury::{BandageTreatment, InjuryRules};
+pub use injury::{
+    BandageTreatment, Cauterize, Chance, DressingRules, Heal, InjuryRules, Leavings, Splint,
+    Strength,
+};
 pub(crate) use items::RobotUse;
 pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
@@ -302,6 +305,7 @@ pub struct Catalog {
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
+    dressings: DressingRules,
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
@@ -556,6 +560,25 @@ impl Catalog {
     /// Only missions with individual health pools include these rules in checkpoints.
     pub fn injury_rules(&self) -> &InjuryRules {
         &self.injuries
+    }
+
+    /// The effects `bandaged` and `disinfected`.
+    pub fn dressing_rules(&self) -> &DressingRules {
+        &self.dressings
+    }
+
+    /// Whether the item is a splint, and for which limbs.
+    pub fn splint(&self, item: Item) -> Option<Splint> {
+        self.definition_for_item(item)?.splint
+    }
+
+    /// The furniture with a `use_furn_fake_item` tool, in id order.
+    pub(crate) fn furniture_pseudo_tools(&self) -> impl Iterator<Item = (&str, &[String])> + '_ {
+        self.furniture
+            .entries
+            .iter()
+            .filter(|(_, f)| f.site.examine.as_deref() == Some("use_furn_fake_item"))
+            .map(|(id, f)| (id.as_str(), f.site.pseudo_tools.as_slice()))
     }
 
     /// Every EXTERNAL_OPTION of the core data and the active mods.
@@ -1278,6 +1301,7 @@ impl Sources {
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
             monsters,
+            dressings: injuries.dressings(),
             injuries: injuries.rules,
             status: self.status,
             effect_kinds: self.effect_kinds,
