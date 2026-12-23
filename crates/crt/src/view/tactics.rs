@@ -6,7 +6,7 @@ use crate::{
     controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
     mission::Mission,
 };
-use crt_core::SpecialAttack;
+use crt_core::{Combatant, SpecialAttack};
 use unicode_width::UnicodeWidthStr;
 
 /// Reserve space for each condition before paging the choices. A category
@@ -472,7 +472,9 @@ impl View {
                     });
                     choices.push(format!(
                         "({},{}) {state}{age}   {}",
-                        c.position.x, c.position.y, c.monster
+                        c.position.x,
+                        c.position.y,
+                        self.actor(game, &Combatant::Monster(c.monster.clone()))
                     ));
                 }
                 let best = game.recipes().and_then(|r| {

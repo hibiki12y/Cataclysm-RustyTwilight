@@ -275,7 +275,8 @@ fn escape_pulp_and_butcher_use_the_selected_body() {
         s.replay("@c").unwrap();
         screens(&s, |lang, screen| {
             assert!(
-                screen.contains(lang.text("시체", "Corpses")) && screen.contains("mon_zombie"),
+                screen.contains(lang.text("시체", "Corpses"))
+                    && screen.contains(lang.text("좀비", "Zombie")),
                 "{screen}"
             )
         });
