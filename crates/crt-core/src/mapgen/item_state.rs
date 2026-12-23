@@ -255,7 +255,7 @@ impl Source {
 }
 
 impl Loot {
-    fn resolve(&self, data: &Catalog, rng: &mut Random) -> Result<FoundPiece> {
+    pub(super) fn resolve(&self, data: &Catalog, rng: &mut Random) -> Result<FoundPiece> {
         resolve(data, FoundPiece::new(&self.id), &self.layers, rng)
     }
 }

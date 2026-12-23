@@ -224,6 +224,9 @@ pub struct ItemDefinition {
     pub(crate) gun_durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) max_damage: u32,
+    /// The item has BN faults that it can get.
+    #[serde(skip)]
+    pub(crate) faults: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     /// An inherited fd_milk spill turns a pour into a field on ordinary ground.
@@ -1293,6 +1296,7 @@ impl Loaded {
         if let Some(value) = record.get("rigid") {
             self.rigid = Some(value.as_bool().context("invalid rigid")?);
         }
+        tags(&record, "faults", &mut def.faults)?;
         if let Some(material) = record.get("material") {
             self.materials = string_set(material).context("invalid material")?;
         }

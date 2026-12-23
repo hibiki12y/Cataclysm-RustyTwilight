@@ -87,7 +87,7 @@ impl View {
                 Some(format!(
                     "{}  {}  #{}",
                     tr("차량", "Vehicle"),
-                    v.prototype,
+                    self.language.vehicle_name(v),
                     v.id
                 ))
             } else if let Some(trap) = world.known_trap(pos) {

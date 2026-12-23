@@ -366,6 +366,60 @@ impl World<'_> {
         Some(into)
     }
 
+    /// mapgen_constructor::add_item_or_charges with overflow, for the drop of a tile that is
+    /// about to change. The item lies on `origin`, which still has its old tile. BN then tries
+    /// the 5x5 around it row by row from the north-west, without a test of a path, and stays in
+    /// the 24x24 tile. `keeps` is
+    /// false when the broken square will stay a wall, where CRT allows no stack.
+    pub(in crate::world) fn settle_rubble(&mut self, origin: Point, ids: &[u64], keeps: bool) {
+        let Some(first) = ids.first().and_then(|&id| self.instance(id)) else {
+            return;
+        };
+        let liquid = self.item_definition(first.kind).is_some_and(|d| d.liquid);
+        let fits = |w: &Self, p: Point, ring: bool| {
+            w.map.at(p).is_some_and(|c| {
+                (!ring || c.terrain.cost > 0) && w.accepts(c, p, ids, liquid, ring)
+            })
+        };
+        let ring = || {
+            (-OVERFLOW_RADIUS..=OVERFLOW_RADIUS)
+                .flat_map(|dy| (-OVERFLOW_RADIUS..=OVERFLOW_RADIUS).map(move |dx| (dx, dy)))
+                .filter(|&d| d != (0, 0))
+                .filter_map(|(dx, dy)| offset(origin, dx, dy))
+                .filter(|p| (p.x / 24, p.y / 24) == (origin.x / 24, origin.y / 24))
+        };
+        let target = if keeps && fits(self, origin, false) {
+            Some(origin)
+        } else {
+            ring().find(|&p| p != self.player && fits(self, p, true))
+        };
+        let Some(at) = target else {
+            for &id in ids {
+                self.dismiss_item(id);
+            }
+            return;
+        };
+        if let [id] = ids {
+            if self.merge_rounds(at, *id).is_some() {
+                return;
+            }
+        }
+        if at != origin {
+            self.move_ground(origin, at, ids);
+        }
+    }
+
+    fn move_ground(&mut self, origin: Point, at: Point, ids: &[u64]) {
+        for &id in ids {
+            let batch = self.items.isolate(id);
+            let (kind, count) = (batch.kind, batch.count);
+            batch.position = Some(at);
+            self.items.remove_ground(origin, kind, count);
+            self.items.add_ground(at, kind, count);
+        }
+        self.invalidate_visibility();
+    }
+
     /// Settle items that were just put on `origin` as one BN item. With
     /// `spawn`, map::spawn_an_item may first destroy it there.
     pub(in crate::world) fn settle_overflowing(
@@ -414,14 +468,7 @@ impl World<'_> {
             }
         }
         if at != origin {
-            for &id in ids {
-                let batch = self.items.isolate(id);
-                let (kind, count) = (batch.kind, batch.count);
-                batch.position = Some(at);
-                self.items.remove_ground(origin, kind, count);
-                self.items.add_ground(at, kind, count);
-            }
-            self.invalidate_visibility();
+            self.move_ground(origin, at, ids);
         }
         ItemDrop::Placed {
             at,
