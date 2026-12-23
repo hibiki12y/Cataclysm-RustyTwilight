@@ -152,10 +152,6 @@ fn content(game: &Session, language: Language) -> Option<ListPanel> {
         };
         list = filtered(&menu);
     }
-    // Enter confirms the chosen row. Without one it would do nothing.
-    if row == NO_ROW && !list.rows.is_empty() {
-        list.actions.retain(|item| item.key != Some('.'));
-    }
     Some(list)
 }
 
@@ -188,8 +184,8 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         row,
         action,
     };
-    // Enter confirms a row. Without one it would do nothing.
-    if list.rows.is_empty() {
+    // Enter confirms the chosen row. Without one it would do nothing.
+    if selected.is_none() {
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
