@@ -64,12 +64,13 @@ pub struct BrokenPart {
     pub liquid: Option<TankLiquid>,
 }
 
-/// A blow from outside at one chosen part.
+/// A blow from outside: aimed at one chosen part, or with no kind a crash
+/// that everything on the mount of that part takes in full.
 #[derive(Clone, Copy, Debug)]
 struct Aim {
     vehicle: u32,
     part: usize,
-    kind: DamageType,
+    kind: Option<DamageType>,
     amount: u16,
 }
 
@@ -221,18 +222,33 @@ impl World<'_> {
             .filter(|v| v.folded_item.is_none())
             .context("unknown vehicle")?;
         ensure!(part < source.parts.len(), "unknown vehicle part");
-        let aim = Aim {
+        Ok(self.blow_from_outside(Aim {
             vehicle,
             part,
-            kind,
+            kind: Some(kind),
             amount,
-        };
+        }))
+    }
+
+    /// Crash into the mount of an existing part from outside, as a closing
+    /// gate, a falling roof or a flung body does. It stops the vehicle. Like
+    /// an aimed blow it waits while a vehicle action is under way.
+    pub(super) fn crash_mount(&mut self, vehicle: u32, part: usize, amount: u16) {
+        self.blow_from_outside(Aim {
+            vehicle,
+            part,
+            kind: None,
+            amount,
+        });
+    }
+
+    fn blow_from_outside(&mut self, aim: Aim) -> Vec<BrokenPart> {
         if let Some(held) = &mut self.breakage().held {
             held.push(aim);
-            return Ok(vec![]);
+            return vec![];
         }
         self.land(aim);
-        Ok(self.settle_broken_parts())
+        self.settle_broken_parts()
     }
 
     fn land(&mut self, aim: Aim) {
@@ -244,6 +260,25 @@ impl World<'_> {
         } = aim;
         let mut v = self.vehicle(vehicle).expect("checked").clone();
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        match kind {
+            Some(kind) => self.pierce_mount(&mut v, &data, part, kind, amount),
+            None => self.crash_vehicle(&mut v, &data, part, amount),
+        }
+        *self.vehicle_mut(vehicle) = v;
+        self.reconcile_vehicle_power();
+        self.refresh_vehicle_sight();
+        self.refresh_senses();
+    }
+
+    /// What an aimed blow does to the mount of `part`.
+    fn pierce_mount(
+        &mut self,
+        v: &mut Vehicle,
+        data: &VehicleCatalog,
+        part: usize,
+        kind: DamageType,
+        amount: u16,
+    ) {
         let def = |p: &super::VehiclePart| &data.parts()[&p.part];
         let hit = def(&v.parts[part]);
         let offset = v.parts[part].offset;
@@ -257,20 +292,16 @@ impl World<'_> {
             if !exposed {
                 rest = amount.saturating_sub(def(&v.parts[armor]).resist(kind));
             }
-            self.strike_part(&mut v, &data, armor, Blow::new(kind, amount, 0));
+            self.strike_part(v, data, armor, Blow::new(kind, amount, 0));
         }
-        self.strike_part(&mut v, &data, part, Blow::new(kind, rest, 0));
+        self.strike_part(v, data, part, Blow::new(kind, rest, 0));
         let items = self.map.catalog();
-        v.limit_charge(&data, items);
-        let driven = v.source(&data, 2).is_some()
-            && v.seat(&data) == Some(self.player)
-            && (!self.vehicle_hazards_enabled() || v.speed.abs() <= v.rolling_limit(&data, items));
+        v.limit_charge(data, items);
+        let driven = v.source(data, 2).is_some()
+            && v.seat(data) == Some(self.player)
+            && (!self.vehicle_hazards_enabled() || v.speed.abs() <= v.rolling_limit(data, items));
         if v.engine_on && !driven {
-            v.halt(&data, items);
+            v.halt(data, items);
         }
-        *self.vehicle_mut(vehicle) = v;
-        self.reconcile_vehicle_power();
-        self.refresh_vehicle_sight();
-        self.refresh_senses();
     }
 }

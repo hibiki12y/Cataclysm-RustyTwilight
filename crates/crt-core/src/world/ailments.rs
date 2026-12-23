@@ -155,6 +155,15 @@ pub(super) struct SavedAilments {
     rules: u64,
 }
 
+impl SavedAilments {
+    /// Each effect of the save with the time that one of its doses lasts.
+    pub(super) fn doses(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.spans
+            .iter()
+            .map(|span| (span.id.as_str(), span.seconds))
+    }
+}
+
 impl Schedule {
     fn new(turn: u64) -> Self {
         Self {
@@ -383,6 +392,7 @@ impl World<'_> {
             ..Span::new(id, part, second, (seconds, intensity))
         });
         self.adopt_schedule(next);
+        self.follow_moods(rule.dosing.removes.iter().map(String::as_str).chain([id]));
         if left.is_some() {
             return Ok(DoseOutcome::Extended);
         }
@@ -414,8 +424,35 @@ impl World<'_> {
         }
         if ended {
             self.adopt_schedule(next);
+            self.follow_moods([id]);
         }
         Ok(ended)
+    }
+
+    /// The mood of a drug is part of the mood ledger, and its clock is here.
+    /// Tell the ledger what is left of each of these effects.
+    fn follow_moods<'i>(&mut self, ids: impl IntoIterator<Item = &'i str>) {
+        let data = self.map.catalog();
+        let now = self.elapsed_moves / SECOND;
+        let (Some(schedule), Some(training)) = (&self.native_modifiers, &mut self.training) else {
+            return;
+        };
+        for id in ids {
+            let (Some(mood), Some(rule)) = (data.effect_mood(id), data.effect_rule(id)) else {
+                continue;
+            };
+            let live = schedule
+                .rows
+                .iter()
+                .filter(|row| row.id == id && row.cut.is_none() && row.end() > now)
+                .max_by_key(|row| row.end())
+                .map(|row| {
+                    let age = now.saturating_sub(row.start);
+                    let level = row.level(rule, schedule.turn + row.start, age);
+                    ((row.end() - now) as u32, level.max(1))
+                });
+            training.follow_drug(id, mood, live);
+        }
     }
 
     fn schedule_for_change(&self) -> Schedule {

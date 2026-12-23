@@ -85,23 +85,26 @@ impl World<'_> {
     /// Whether a save can find the origin of every body on this square again
     /// after it has fallen to another map. The targets, gifts and guards of
     /// a job stay on record where they died, and so does a parent whose
-    /// offspring is counted from its body.
+    /// offspring is counted from its body. A body from a BN save stays on
+    /// record where BN left it.
     pub(in crate::world) fn bodies_can_fall(&self, zone: &str, at: Point) -> bool {
         let Some(life) = &self.lifecycle else {
             return true;
         };
         let source = &life.zones[zone];
-        source.bodies_at(at).all(|slot| {
-            let (home, original, _) = origin(&source.visitors, zone, slot, 0);
-            let ordinary = || original < VISITOR || life.zones[home].birthday(original).is_some();
-            let wanted = || {
-                let job = self.zone_map(home).and_then(|m| m.assignment.as_ref());
-                job.is_some_and(|job| job.targets.contains(&original))
-            };
-            self.advanced_tactics_enabled()
-                && !source.is_parent(slot)
-                && (home == hordes::ORIGIN || ordinary() && !wanted())
-        })
+        !source.imported_body_at(at)
+            && source.bodies_at(at).all(|slot| {
+                let (home, original, _) = origin(&source.visitors, zone, slot, 0);
+                let ordinary =
+                    || original < VISITOR || life.zones[home].birthday(original).is_some();
+                let wanted = || {
+                    let job = self.zone_map(home).and_then(|m| m.assignment.as_ref());
+                    job.is_some_and(|job| job.targets.contains(&original))
+                };
+                self.advanced_tactics_enabled()
+                    && !source.is_parent(slot)
+                    && (home == hordes::ORIGIN || ordinary() && !wanted())
+            })
     }
 
     /// The bodies on a square fall with the other things that lie there.

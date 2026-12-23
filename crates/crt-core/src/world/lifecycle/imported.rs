@@ -140,6 +140,12 @@ impl Population {
             .get(slot.checked_sub(SlotRange::Bodies.start())?)
     }
 
+    /// Whether a body from the BN save still lies on this square.
+    pub(super) fn imported_body_at(&self, at: Point) -> bool {
+        let mut remains = self.bodies.iter().filter_map(|b| b.remains.as_ref());
+        remains.any(|body| body.position == at)
+    }
+
     pub(super) fn imported_remains(&mut self, slot: usize) -> Option<&mut Option<Corpse>> {
         let index = slot.checked_sub(SlotRange::Bodies.start())?;
         Some(&mut self.bodies.get_mut(index)?.remains)

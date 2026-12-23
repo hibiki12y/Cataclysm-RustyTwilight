@@ -9,9 +9,9 @@
 //! | survivor | `resolve_impact` in `combat/armor.rs` |
 //! | monster | `resolve_creature_damage` in `combat/mounted.rs`, or `damage_monster` for the survivor's own blows, which earn the kill |
 //! | resident | `hit_resident` in `community/turns.rs` |
-//! | vehicle | `hit_vehicle` below |
+//! | vehicle | `damage_vehicle_part` in `vehicles/damage.rs`, through `hit_vehicle` below |
 use super::{AttackReport, Combatant, DamageReport, Impact};
-use crate::{Point, World};
+use crate::{DamageType, Point, World};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::world) enum Target {
@@ -140,8 +140,13 @@ impl World<'_> {
         }
     }
 
-    /// Break the struck mount the way a closing gate does and report what the
-    /// part itself lost.
+    /// A shot is an aimed blow at the struck part, so armor on the mount takes
+    /// it. As in BN `map::shoot` it burns with any heat and stabs otherwise.
+    /// The report says what the part itself lost.
+    ///
+    /// No attacker aims at a vehicle yet. The change that adds the first one
+    /// binds its games to the BN field `damage_reduction`, which holds the
+    /// resistance to these two kinds.
     pub(super) fn hit_vehicle(
         &mut self,
         id: u32,
@@ -156,9 +161,14 @@ impl World<'_> {
             vehicle.parts.get(part).map_or(0, |p| p.hp)
         };
         let before = health(self);
-        let at = self.target_square(Target::Vehicle { id, part });
-        if let Some(at) = at.filter(|_| force > 0) {
-            self.gate_impact(at, force);
+        let kind = if impact.units.iter().any(|u| u.kind == DamageType::Heat) {
+            DamageType::Heat
+        } else {
+            DamageType::Stab
+        };
+        if force > 0 && self.target_square(Target::Vehicle { id, part }).is_some() {
+            self.damage_vehicle_part(id, part, kind, force)
+                .expect("struck part");
         }
         report.cap_damage(before.saturating_sub(health(self)));
         self.record_blow(report);
@@ -278,18 +288,26 @@ mod tests {
     }
 
     /// Fire at a resident and at a car until each is hit. The report names
-    /// the target and the health it lost. A game saved after the hit opens
+    /// the target and the health it lost. The shot is aimed at one part of
+    /// the car, so no other part of it loses health. A game saved after the hit opens
     /// and the next shot has the same result. A changed name is refused.
     #[test]
     fn a_shot_hurts_a_resident_or_a_car_and_its_report_survives_a_save() {
         let begin = || range(NOON, Some(Wave::CURRENT));
         let resident = Target::Resident(1);
-        // The first square of the car on the way to its middle.
+        // The first square of the car on the way to its middle. The frame
+        // there shrugs off a 9 mm bullet, as in BN, so aim at the door on it.
         let mut way = at(4, 10).line_to(at(10, 17));
-        let car = way.find_map(|p| begin().target_at(p)).unwrap();
-        let Target::Vehicle { id: 1, part } = car else {
-            panic!("{car:?}")
+        let frame = way.find_map(|p| begin().target_at(p)).unwrap();
+        let Target::Vehicle { id: 1, part } = frame else {
+            panic!("{frame:?}")
         };
+        let parts = begin().vehicle(1).unwrap().parts.clone();
+        let part = parts
+            .iter()
+            .position(|p| p.offset == parts[part].offset && p.part.starts_with("door"))
+            .expect("a door on the frame");
+        let car = Target::Vehicle { id: 1, part };
         let health = |w: &World<'_>, target| match target {
             Target::Resident(id) => w.npc(id).unwrap().hp,
             _ => w.vehicle(1).unwrap().parts[part].hp,
@@ -307,6 +325,12 @@ mod tests {
             let dealt: u16 = hit.damage.iter().map(|row| row.dealt).sum();
             assert!(dealt > 0);
             assert_eq!(full - health(&w, target), dealt);
+            if target == car {
+                let lost = |(a, b): &(&_, &_)| a != b;
+                let (old, new) = (begin(), &w);
+                let parts = |w: &World<'_>| w.vehicle(1).unwrap().parts.clone();
+                assert_eq!(parts(&old).iter().zip(&parts(new)).filter(lost).count(), 1);
+            }
             assert_eq!(hit.damage[0].kind, DamageType::Bullet);
             assert_eq!(hit.part.is_some(), target == resident);
             assert_eq!(
