@@ -454,8 +454,8 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en).to_owned();
         [
             tr(
-                " 방향키·클릭 커서 이동   Enter 선택   Esc 취소",
-                " Arrows or click move   Enter choose   Esc cancel",
+                " 방향키 커서 이동   Enter 선택   Esc 취소",
+                " Arrows move   Enter choose   Esc cancel",
             ),
             tr(
                 " 고르는 동안 시간은 멈춥니다.   P 저장   Q 종료",

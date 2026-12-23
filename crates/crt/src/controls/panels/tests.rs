@@ -453,6 +453,11 @@ fn squares_and_areas_are_chosen_on_the_map() {
     for frame in frames(&typed) {
         assert!(frame.contains('@') && frame.contains('X'), "{frame}");
         assert!(frame.contains('•') && frame.contains(&hint), "{frame}");
+        // The terminal has no mouse, so its hint must not offer a click.
+        assert!(
+            !frame.contains("click") && !frame.contains("클릭"),
+            "{frame}"
+        );
     }
     let marks = Snapshot::new(&typed, Status::default(), Language::Ko)
         .scene
