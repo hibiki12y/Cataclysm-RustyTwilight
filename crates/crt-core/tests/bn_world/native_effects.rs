@@ -95,7 +95,6 @@ fn effects_without_behaviour_keep_their_four_values() {
             entry("grabbed", "arm_l", 2, Some(40)),
             entry("hallu", "num_bp", 1, Some(30)),
             entry("lying_down", "num_bp", 1, Some(1)),
-            entry("sleep_deprived", "num_bp", 3, None),
             entry("took_flumed", "num_bp", 1, Some(600)),
         ]
     );
@@ -139,7 +138,6 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
             entry("disinfected", "torso", 1, Some(3500)),
-            entry("sleep_deprived", "num_bp", 3, None),
             entry("took_flumed", "num_bp", 1, Some(500)),
         ]
     );
@@ -210,4 +208,140 @@ fn earlier_imports_have_no_list_and_damaged_ones_are_refused() {
         .unwrap()
         .insert(0, first);
     assert!(refused(twice));
+}
+
+fn save_with(rows: Vec<(String, Value)>) -> BnSave {
+    let effects: serde_json::Map<String, Value> = rows.into_iter().collect();
+    let mut raw = captured();
+    raw["player"]["effects"] = effects.into();
+    BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap()
+}
+
+/// BN builds these effects each turn from the thirst, the radiation, the body
+/// temperature and other values. CRT keeps no entry that would stay for ever.
+/// Only the ones from the temperature, which CRT does not import, are
+/// reported as omitted.
+#[test]
+fn effects_that_bn_builds_from_values_get_no_entry() {
+    let from_values = [
+        "pkill", "happy", "sad", "irradiated", "stim", "depressants", "stim_overdose",
+        "thirsty", "sleep_deprived",
+    ];
+    let save = save_with(from_values.iter().map(|id| row(id, 12, "num_bp", 12, 1)).collect());
+    assert!(listed(&start(&save)).is_empty());
+    assert!(!save.warnings().contains(OMITTED) && !save.warnings().contains(KEPT));
+    for id in ["cold", "hot", "hot_speed", "frostbite", "frostbite_recovery"] {
+        let save = save_with(vec![row(id, 0, "torso", 1, 1)]);
+        assert!(listed(&start(&save)).is_empty(), "{id}");
+        assert!(save.warnings().contains(OMITTED), "{id}");
+    }
+}
+
+/// The amount of mutagen in the body is only the duration of this effect, so
+/// it must survive the import. BN gives it no name and shows nothing.
+#[test]
+fn the_accumulated_mutagen_is_kept_but_hidden() {
+    let save = save_with(vec![row("accumulated_mutagen", 12, "num_bp", 345_600, 2)]);
+    let mut world = start(&save);
+    world.advance_time(10 * SECOND).unwrap();
+    assert_eq!(listed(&world), [entry("accumulated_mutagen", "num_bp", 2, None)]);
+    assert!(world.dormant_effects().all(|e| e.hidden));
+    let stored = serde_json::to_value(&save).unwrap();
+    assert_eq!(stored["actors"]["dormant"][0]["seconds"], 345_600);
+}
+
+/// BN computes the level of some effects from the time that is left: one for
+/// every six hours of disinfectant and one for every 100 seconds of deafness.
+/// Pass a level border, also across a save.
+#[test]
+fn the_level_follows_the_time_that_is_left() {
+    let save = save_with(vec![
+        row("disinfected", 0, "torso", 21_600, 2),
+        row("deaf", 12, "num_bp", 250, 3),
+    ]);
+    let mut world = start(&save);
+    let levels = |world: &World<'_>| -> Vec<u16> {
+        world.dormant_effects().map(|e| e.intensity).collect()
+    };
+    assert_eq!(levels(&world), [3, 2]);
+    world.advance_time(SECOND).unwrap();
+    assert_eq!(levels(&world), [3, 1]);
+    world.advance_time(89 * SECOND).unwrap();
+    let names: Vec<_> = world.dormant_effects().map(|e| e.name).collect();
+    assert_eq!(levels(&world), [2, 1]);
+    let stored = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(levels(&resumed), [2, 1]);
+    assert_eq!(resumed.dormant_effects().map(|e| e.name).collect::<Vec<_>>(), names);
+}
+
+/// CRT can start a painkiller in play, so an imported one is a row of the
+/// effect store and not an entry without behaviour. A further pill then makes
+/// it longer, as in BN, instead of starting a second effect.
+#[test]
+fn an_imported_painkiller_is_extended_by_the_next_dose() {
+    let save = save_with(vec![row("pkill1", 12, "num_bp", 100, 1)]);
+    assert!(!save.warnings().contains(KEPT) && !save.warnings().contains(OMITTED));
+    let mut world = start(&save);
+    assert!(listed(&world).is_empty());
+    assert_eq!(world.native_modifiers().filter(|m| m.id == "pkill1").count(), 1);
+    let dose = crt_core::Dose {
+        id: "pkill1",
+        seconds: 100,
+        ..Default::default()
+    };
+    assert_eq!(world.take_dose(dose).unwrap(), crt_core::DoseOutcome::Extended);
+    assert_eq!(world.native_modifiers().filter(|m| m.id == "pkill1").count(), 1);
+    let stored = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(serde_json::to_vec(&resumed.snapshot().unwrap()).unwrap(), stored);
+}
+
+/// BN drops an effect that no effect type has, for example from a removed mod.
+/// Buffs of martial arts have their types from the styles.
+#[test]
+fn an_unknown_effect_is_omitted() {
+    let save = save_with(vec![row("no_such_effect", 12, "num_bp", 100, 1)]);
+    assert!(listed(&start(&save)).is_empty());
+    assert!(save.warnings().contains(OMITTED) && !save.warnings().contains(KEPT));
+    let save = save_with(vec![row("mabuff:some_buff", 12, "num_bp", 100, 1)]);
+    assert_eq!(listed(&start(&save)).len(), 1);
+}
+
+/// A save holds only what play changed, so it must not load on an import that
+/// has other entries without behaviour: another time, level or none at all.
+#[test]
+fn a_save_refuses_an_import_with_other_entries() {
+    let hallu = |seconds, intensity| save_with(vec![row("hallu", 12, "num_bp", seconds, intensity)]);
+    let stored = serde_json::to_vec(&start(&hallu(30, 1)).snapshot().unwrap()).unwrap();
+    for other in [hallu(31, 1), hallu(30, 2), save_with(vec![])] {
+        assert!(start(&other)
+            .restore_snapshot(&serde_json::from_slice(&stored).unwrap(), |_| unreachable!())
+            .is_err());
+    }
+}
+
+/// Change a checkpoint so that it names an entry that no import writes: an
+/// effect that BN builds itself, a permanent type as timed, a timed modifier
+/// and an unknown id. Each one is refused.
+#[test]
+fn entries_that_no_import_writes_are_refused() {
+    let current = serde_json::to_value(save_with(vec![row("hallu", 12, "num_bp", 30, 1)])).unwrap();
+    for id in ["thirsty", "cold", "beartrap", "cig", "no_such_effect"] {
+        let mut forged = current.clone();
+        forged["actors"]["dormant"][0]["id"] = id.into();
+        let Ok(save) = serde_json::from_value::<BnSave>(forged) else {
+            continue;
+        };
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut world = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        assert!(world.import_bn_save(&save).is_err(), "{id}");
+    }
 }

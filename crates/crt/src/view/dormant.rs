@@ -24,6 +24,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         .mission
         .world
         .dormant_effects()
+        .filter(|effect| !effect.hidden)
         .map(|effect| {
             let part = match effect.part {
                 "num_bp" => tr("전신", "Whole body"),
@@ -86,6 +87,7 @@ mod tests {
         let mut game = game(json!({
             "grabbed": {"4": row("grabbed", "arm_l", 40, 2)},
             "beartrap": {"8": row("beartrap", "leg_l", 1, 1)},
+            "attention": {"12": row("attention", "num_bp", 30, 1)},
             "hallu": {"12": row("hallu", "num_bp", 30, 1)},
         }));
         game.open_panel("dormant-effects").unwrap();
@@ -101,6 +103,8 @@ mod tests {
                     assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
                 }
                 let packed: String = frame.split_whitespace().collect();
+                // BN gives hallucinations no name and shows nothing.
+                assert!(!packed.contains("hallu"), "{frame}");
                 for (ko, en) in [
                     ("동작 없는 효과", "Dormant effects"),
                     ("Grabbed", "Grabbed"),
@@ -109,7 +113,7 @@ mod tests {
                     ("40s", "40s"),
                     ("Stuck in beartrap", "Stuck in beartrap"),
                     ("영구", "Permanent"),
-                    ("hallu", "hallu"),
+                    ("Being Watched", "Being Watched"),
                     ("전신", "Whole body"),
                     (
                         "아직 동작이 없습니다. 시간만 흐릅니다.",
@@ -121,6 +125,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// BN shows no effect whose level has no name, so a survivor who only has
+    /// such effects has no list.
+    #[test]
+    fn hidden_effects_open_no_list() {
+        let game = game(json!({"hallu": {"12": {"eff_type": "hallu", "bp": "num_bp",
+            "duration": 30, "intensity": 1}}}));
+        assert!(game.lists().all(|list| list.id != "dormant-effects"));
     }
 
     /// A survivor without such effects has no list at all, so an earlier game

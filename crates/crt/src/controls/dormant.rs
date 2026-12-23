@@ -14,7 +14,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     label: ("동작 없는 효과", "Dormant effects"),
     available: |game| {
         let mission = &game.mission;
-        !mission.phase.finished() && mission.world.dormant_effects().next().is_some()
+        !mission.phase.finished() && mission.world.dormant_effects().any(|e| !e.hidden)
     },
     open: |_| Step::Free,
     content: list,

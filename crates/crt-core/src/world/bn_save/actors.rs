@@ -331,7 +331,11 @@ impl Actors {
                             return Ok(());
                         }
                     }
-                    if keep_dormant && Dormant::plain_id(id) {
+                    if keep_dormant
+                        && Dormant::plain_id(id)
+                        && Dormant::defined(data, id)
+                        && !Dormant::thermal(id)
+                    {
                         // The mood ledger already plays a drug with a mood.
                         if !mood && !Dormant::derived(id) {
                             let kind = data.effect_type(id);
@@ -342,8 +346,12 @@ impl Actors {
                                 seconds,
                                 permanent: permanent || kind.is_some_and(|k| k.permanent),
                             });
-                            warnings
-                                .insert("Some effects are kept without their behaviour.".into());
+                            // Play can start some of these, so CRT acts on them.
+                            if permanent || data.effect_rule(id).is_none() {
+                                warnings.insert(
+                                    "Some effects are kept without their behaviour.".into(),
+                                );
+                            }
                         }
                     } else {
                         warnings.insert("Unsupported temporary effects were omitted.".into());
@@ -452,7 +460,7 @@ impl Actors {
         if let Some(start) = &self.modifiers {
             start.apply(world)?;
         }
-        world.keep_dormant(&self.dormant);
+        world.keep_dormant(&self.dormant)?;
         if let Some(initial) = self.effects.and_then(|e| e.illness) {
             world.enable_disease_progression()?;
             let needs = world.needs.as_mut().expect("enabled");
