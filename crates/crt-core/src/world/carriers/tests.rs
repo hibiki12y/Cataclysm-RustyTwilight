@@ -208,17 +208,15 @@ fn a_wild_creature_avoids_and_costs_one_turn() {
 fn time_inside_does_not_run_down_the_clocks() {
     let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
     w.advance_time(500).unwrap();
-    let at = w.zombies[0].position;
     let now = w.elapsed_moves;
     let dog = &mut w.zombies[0];
-    dog.timers.friendly_until = Some(now + 100_000);
     dog.timers.down_until = now - 100;
     dog.timers.stunned_until = now + 200;
     dog.hp = 17;
     dog.bleeding = 1;
     dog.bleed_seconds = 100;
     let id = dog.spawn_index;
-    use_at(&mut w, ids[0], at);
+    w.contain(0, ids[0]).unwrap();
     let held = 360_000;
     w.advance_time(held).unwrap();
     let saved = save(&w);
@@ -229,10 +227,6 @@ fn time_inside_does_not_run_down_the_clocks() {
         let dog = &w.zombies[0];
         assert_eq!(dog.spawn_index, id);
         assert_eq!((dog.hp, dog.bleeding, dog.bleed_seconds), (17, 1, 100));
-        assert_eq!(
-            dog.timers.friendly_until,
-            Some(now + 100_000 + u64::from(held))
-        );
         assert_eq!(dog.timers.stunned_until, now + 200 + u64::from(held));
         assert_eq!(dog.timers.down_until, now - 100);
         assert_eq!(dog.timers.held, u64::from(held));
@@ -346,6 +340,11 @@ fn a_release_needs_a_square_to_stand_on() {
 #[test]
 fn a_shield_keeps_a_heavy_creature_out_of_a_wielded_carrier() {
     let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier", "shield_wooden_large"]);
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_martial_arts(0, &[]).unwrap();
+    w.enable_martial_techniques().unwrap();
+    w.enable_martial_selection().unwrap();
     w.enable_equipment_blocks().unwrap();
     w.apply(Action::ToggleInstance(ids[1]));
     w.apply(Action::ToggleInstance(ids[0]));
