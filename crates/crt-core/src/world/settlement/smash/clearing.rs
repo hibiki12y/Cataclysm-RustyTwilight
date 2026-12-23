@@ -41,20 +41,8 @@ impl World<'_> {
 
     /// BN `bash_items`: glass breaks in half of the cases. What it held is lost.
     fn shatter_at(&mut self, p: Point, rolls: &mut Random) {
-        let ids: Vec<u64> = self
-            .instances()
-            .filter(|it| it.position == Some(p) && !it.equipped)
-            .map(|it| it.id)
-            .collect();
-        for id in ids {
-            let shatters = self
-                .instance(id)
-                .and_then(|it| self.item_definition(it.kind))
-                .is_some_and(|d| {
-                    d.flags.contains("SHATTERS")
-                        || d.materials.len() == 1 && d.materials.contains("glass")
-                });
-            if shatters && rolls.below(2) == 0 {
+        for id in self.glass_at(p) {
+            if rolls.below(2) == 0 {
                 self.dismiss_item(id);
             }
         }

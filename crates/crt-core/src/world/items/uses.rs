@@ -20,11 +20,11 @@ mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 
-use super::{Item, World};
+use super::{has_flag, Item, World};
 use crate::{
     fingerprint::Fingerprint,
     world::{gates, items::active::ToolEffect},
-    BodyPart, CareReport, Leavings, UseAction, UseActions, UseRule,
+    BodyPart, CareReport, Leavings, Point, UseAction, UseActions, UseRule,
 };
 
 /// One action type of BN that has a rule here.
@@ -371,6 +371,33 @@ impl<'a> World<'a> {
                 Some((cell, level.or_else(|| self.gas_level(cell))?))
             })
             .max_by_key(|&(cell, level)| (level, std::cmp::Reverse(cell)))
+    }
+
+    /// BN `bash_items` on an item on `at` that shatters: its liquid and its
+    /// contents stay on the square. Poison in the liquid is lost.
+    pub(in crate::world) fn shatter(&mut self, id: u64, at: Point) {
+        self.open_vessel(id);
+        let liquid = self
+            .items
+            .batch(id)
+            .and_then(|(_, batch)| Some((batch.contents?, batch.born_at, batch.rot_delta)));
+        let gone = self
+            .map
+            .at(at)
+            .is_some_and(|c| has_flag(c, "DESTROY_ITEM") || has_flag(c, "SWIMMABLE"));
+        self.spill(id, at);
+        self.dismiss_item(id);
+        if let Some((liquid, born_at, rot_delta)) = liquid.filter(|_| !gone) {
+            // A liquid that cannot lie loose is gone with its vessel.
+            let packs = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
+            // BN moves the content itself, so it keeps what warmth and cold
+            // did to its age.
+            for id in packs.into_iter().flatten() {
+                if let Some(batch) = self.items.batches.get_mut(&id) {
+                    batch.rot_delta = rot_delta;
+                }
+            }
+        }
     }
 
     /// Take charges that [`World::power`] has found.

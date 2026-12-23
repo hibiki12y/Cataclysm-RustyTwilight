@@ -43,4 +43,7 @@ pub(super) const JOBS: &[&Job] = &[
     &forage::VESSEL_TAKE,
     &forage::UNTAP,
     &forage::FERTILIZE,
+    &logging::CHOP_TREE,
+    &logging::CHOP_LOGS,
+    &logging::CHOP_PLANKS,
 ];
