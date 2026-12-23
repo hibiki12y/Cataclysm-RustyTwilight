@@ -282,6 +282,69 @@ class Lanes(unittest.TestCase):
         self.assertIn("RELEASES", after(rules, '"0.209.0", 2', '"0.209.0", 1'))
         self.assertIn("old.json", after(checkout / "crates/crt-core/tests/fixtures/old.json", "{}", "[]"))
 
+    def test_the_guard_on_the_real_trunk(self):
+        """The guard must know the forms that the real code uses, and stay quiet about what is there. Take the sources of crt-port/trunk, change them as a package would and ask the guard."""
+        archive = subprocess.run(["git", "-C", str(HERE.parents[2]), "archive", "crt-port/trunk", "crates"], capture_output=True)
+        if archive.returncode:
+            self.skipTest("no branch crt-port/trunk here")
+        copy = HOME / "trunk-sources"
+        copy.mkdir()
+        subprocess.run(["tar", "-x", "-C", str(copy)], input=archive.stdout, check=True)
+        sh("git", "init", "-q", cwd=copy)
+        sh("git", "add", "-f", ".", cwd=copy)
+        sh("git", "commit", "-qm", "trunk", cwd=copy)
+        base = sh("git", "rev-parse", "HEAD", cwd=copy)
+
+        def found(package=True):
+            sh("git", "add", "-A", cwd=copy)
+            sh("git", "commit", "-qm", "try", cwd=copy)
+            errors = lane.guard(copy, base, package)[0]
+            sh("git", "reset", "-q", "--hard", base, cwd=copy)
+            return [re.search(r"new use of (.*?)\. A new", e)[1] for e in errors]
+
+        for path in (copy / "crates").rglob("*.rs"):
+            if path != copy / lane.GATES:
+                path.write_text(path.read_text() + "// touched\n")
+        self.assertEqual(found(), [], "what is there")
+        gate = re.findall(r"const (\w+): u16 = OPEN;", (copy / lane.GATES).read_text())[0]
+        core = copy / "crates/crt-core/src"
+
+        def added(file, old, new, package=True):
+            text = (core / file).read_text()
+            self.assertIn(old, text, file)
+            (core / file).write_text(text.replace(old, new, 1))
+            return found(package)
+
+        rows = 'const PLAYED: &[(&str, u16)] = &[("pkill1", 2), '
+        slot = "slots! {\n"
+        impl = "struct New;\nimpl Slot for New {\n    fn wave(&self) -> u16 {\n        VALUE\n    }\n}\n" + slot
+        rule = "struct R {\n    wave: u16,\n}\nfn new_rule(w: &World<'_>) -> bool {\n    ASK\n}\n"
+        for value, shown in (("3", "3"), ("super::community::talk::WAVE", "super::community::talk::WAVE")):
+            self.assertEqual(added("world/actor_state.rs", slot, impl.replace("VALUE", value)), [f"fn wave {shown}"])
+        self.assertEqual(added("world/actor_state.rs", slot, impl.replace("VALUE", f"super::gates::{gate}")), [])
+        self.assertEqual(added("catalog/status.rs", rows, rows + '("weed_high", 3), '), ['PLAYED ("weed_high", 3)'])
+        self.assertEqual(added("catalog/status.rs", rows, rows + '("weed_high", FIRST_DOSE), '), ["FIRST_DOSE", 'PLAYED ("weed_high", FIRST_DOSE)'])
+        self.assertEqual(added("catalog/status.rs", rows, rows + f'("weed_high", gates::{gate}), '), [])
+        for file, ask, shown in (("world/community/talk.rs", "w.in_wave(WAVE)", "in_wave(WAVE)"), ("world/ailments.rs", "w.in_wave(WAVE)", "in_wave(WAVE)"),
+                                 ("world/community/talk.rs", "R { wave: WAVE }.wave > 0", "wave: WAVE"),
+                                 ("world/settlement.rs", "w.in_wave(smash::WAVE)", "in_wave(smash::WAVE)"), ("world/ailments.rs", "w.in_wave(3u16)", "in_wave(3)"),
+                                 ("world/ailments.rs", "R { wave: 3u16 }.wave > 0", "wave: 3"), ("world/ailments.rs", "w.in_wave(\n        3,\n    )", "in_wave(3)")):
+            with self.subTest(ask, file=file):
+                text = (core / file).read_text()
+                (core / file).write_text(text + rule.replace("ASK", ask))
+                self.assertEqual(found(), [shown])
+        for ask in (f"w.in_wave(crate::world::gates::{gate})", "R { wave: gates::OPEN }.wave > 0"):
+            (core / "world/ailments.rs").write_text((core / "world/ailments.rs").read_text() + rule.replace("ASK", ask))
+            self.assertEqual(found(), [] if "OPEN" not in ask else ["gates::OPEN"])
+        own = f"const WAVE: u16 = crate::world::gates::{gate};\n" + rule.replace("ASK", "w.in_wave(WAVE)")
+        (core / "world/new_rule.rs").write_text(own)
+        self.assertEqual(found(), [], "a constant that takes its number from the gates")
+        tests = "#[cfg(test)]\nmod more_tests {\n    fn t(w: &World<'_>) -> bool {\n        w.in_wave(1)\n    }\n}\n"
+        (core / "world/new_rule.rs").write_text(tests)
+        self.assertEqual(found(), [], "test code")
+        (core / "world/new_rule.rs").write_text(tests + rule.replace("ASK", "w.in_wave(1)"))
+        self.assertEqual(found(), ["in_wave(1)"], "code after a test module")
+
     def test_errors_come_first(self):
         """An agent reads at most 8 KB. The first errors of a long log and its end must both be there."""
         log = HOME / "long.log"

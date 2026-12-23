@@ -19,7 +19,7 @@ log [STEP [REGEX]]    the end of a log, or its lines that match
 A call lasts at most about four minutes. The work itself goes on, and "more" shows the rest. The last line of the output is
 DONE code=N, RUNNING N s or WAITING position N.
 """
-import contextlib, ctypes, fcntl, json, os, pathlib, re, shutil, signal, subprocess, sys, time
+import collections, contextlib, ctypes, fcntl, functools, json, os, pathlib, re, shutil, signal, subprocess, sys, time
 
 sys.dont_write_bytecode = True
 import flow, jobs
@@ -232,11 +232,52 @@ TABLE = re.compile(r"const RELEASES: &\[\(&str, u16\)\] = &\[(.*?)\];", re.S)
 gates_of = lambda text: {m[2]: m[4] for m in GATE.finditer(text or "")}
 releases_of = lambda text: ROW.findall(m[1]) if (m := TABLE.search(text or "")) else []
 
+# Where code names a wave: a number, or a constant in any path.
+NUMBER = r"\d+(?:_?u16)?"
+VALUE = rf"({NUMBER}|(?:\w+::)*[A-Z][A-Z0-9_]+)(?![\w:(])"
+POSITIONS = (("{0}({1})", rf"\b(in_wave|reaches)\(\s*{VALUE}"),
+             ("wave: {0}", rf"(?:\bwave:|\.wave\s*=(?!=))\s*{VALUE}"),
+             ("fn wave {0}", rf"\bfn\s+wave\s*\([^)]*\)\s*->\s*u16\s*\{{\s*{VALUE}\s*\}}"),
+             ("{0}", r"(?<!const )\b(FIRST_DOSE)\b"))  # the wave of every imported effect
+PLAYED = re.compile(r"\bconst\s+PLAYED\b[^=]*=\s*&?\[(.*?)\];", re.S)  # catalog/status.rs: rows (id, wave)
+TEST_MODULE = re.compile(r"^([ \t]*)#\[cfg\(test\)\]\s*?\n\1(?:pub(?:\([^)]*\))? )?mod \w+ \{\n.*?^\1\}", re.M | re.S)
+
+
+def wave_uses(text, gates, number, package, asked):
+    """{use: count} of the places in one file that name a wave otherwise than through gates.rs, outside its test modules.
+
+    number says whether a number is wrong here, asked whether the code asks a wave with a constant of this name."""
+    text = TEST_MODULE.sub("", re.sub(r"//.*", "", text))
+
+    def wrong(value):
+        if value[0].isdigit():
+            n = int(re.match(r"\d+", value)[0])
+            return str(n) if number(n) else None
+        *path, name = value.split("::")
+        gated = "gates" in path or not path and (name in gates or re.search(rf"\bconst\s+{name}\s*:\s*u16\s*=\s*(?:\w+::)*gates::\w+\s*;", text))
+        return None if gated or not package else value  # a train brings the end of wave 2 with its own constants
+
+    found = collections.Counter()
+    for form, pattern in POSITIONS:
+        for m in re.finditer(pattern, text):
+            *head, value = m.groups()
+            value = value if form == "{0}" and package else None if form == "{0}" else wrong(value)
+            if value:
+                found[form.format(*head, value)] += 1
+    for body in PLAYED.findall(text):
+        for row, value in re.findall(rf'\(\s*("[^"]*")\s*,\s*{VALUE}', body):
+            if value := wrong(value):
+                found[f"PLAYED ({row}, {value})"] += 1
+    for name, value in re.findall(rf"\bconst\s+(\w+)\s*:\s*u16\s*=\s*({NUMBER})\s*;", text):
+        if (value := wrong(value)) and asked(name):
+            found[f"const {name}: u16 = {value}"] += 1
+    return found
+
 
 def guard(lane, base, package=True):
     """What a change must not do to the rules of released games. Returns the errors and the changed save fixtures.
 
-    A train (package=False) also brings the end of wave 2, which writes its wave as a number."""
+    A train (package=False) also brings the end of wave 2, which writes its wave as a number and with its own constants."""
     base = git(lane, "merge-base", base, "HEAD")
     taken = git(lane, "merge-base", MAIN, "HEAD", ok=True)
     if taken and git(lane, "merge-base", "--is-ancestor", base, taken, ok=True) is not None:
@@ -252,31 +293,33 @@ def guard(lane, base, package=True):
     before, after = releases_of(old[1]), releases_of(new[1])
     if after[:len(before)] != before:
         errors.append(f"{RULES}: a released row of RELEASES changed")
-    uses, file = {}, ""
-    # Rules must not name a wave by number, in a call, a table row or a constant: the open wave moves on with the next release.
-    number = lambda n: package or int(n) >= int(wave or 0)
+    # Rules must not name a wave by number or by an old constant, in a call, a table row or a constant: the open wave moves on with the next release.
+    number = lambda n: package or n >= int(wave or 0)
 
-    def constant(name):
+    @functools.cache
+    def asked(name):
         """Whether the code asks a wave with this constant."""
         return git(lane, "grep", "-qE", rf"((in_wave|reaches)\(|\bwave:\s*)(\w+::)*{name}\b", "HEAD", "--", "crates", ok=True) is not None
-    for line in git(lane, "diff", "-U0", "--no-renames", base, "HEAD", "--", "crates").splitlines():
-        if line.startswith(("--- ", "+++ ")):
-            file = line[6:] if line[4:] != "/dev/null" else file
-        elif line[:1] in "+-" and file.endswith(".rs") and file != GATES:
-            sign = 1 if line[0] == "+" else -1
-            found = []
-            if "/tests" not in file:
-                found += [f"{call}({n})" for call, n in re.findall(r"\b(in_wave|reaches)\(\s*(\d+)", line) if number(n)]
-                found += [f"wave: {n}" for n in re.findall(r"\bwave:\s*(\d+)\b", line) if number(n)]
-                found += [f"const {name}: u16 = {n}" for name, n in re.findall(r"\bconst\s+(\w+)\s*:\s*u16\s*=\s*(\d+)\s*;", line) if number(n) and constant(name)]
-            found += ["gates::OPEN"] if re.search(r"\bgates::(\{[^}]*)?\bOPEN\b", line) else []
-            found += [f"gate {n}" for n in set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", line)) if package and n != "OPEN" and was.get(n, "OPEN") != "OPEN"]
-            for use in found:
-                n, where = uses.get(use, (0, file))
-                uses[use] = n + sign, file if sign > 0 else where
-    for use, (n, where) in uses.items():
-        if n > 0:  # a line that only moved is removed elsewhere
-            errors.append(f"{where}: new use of {use}. A new rule asks in_wave(gates::ITS_NAME) with a gate that is OPEN"
+
+    def uses_in(ref, file):
+        text = git(lane, "show", f"{ref}:{file}", ok=True) or ""
+        found = wave_uses(text, was, number, package, asked) if "/tests" not in file else collections.Counter()
+        found["gates::OPEN"] += len(re.findall(r"\bgates::(?:\{[^}]*)?\bOPEN\b", text))
+        if package:
+            found.update(f"gate {n}" for n in re.findall(r"\b[A-Z][A-Z0-9_]+\b", text) if n != "OPEN" and was.get(n, "OPEN") != "OPEN")
+        return found
+
+    # Whole files are compared, so that a call over several lines counts and code that only moved does not.
+    uses, where = collections.Counter(), {}
+    for file in names(lane, "diff", "-z", "--name-only", "--no-renames", base, "HEAD", "--", "crates"):
+        if file.endswith(".rs") and file != GATES:
+            before, after = uses_in(base, file), uses_in("HEAD", file)
+            uses.update(after)
+            uses.subtract(before)
+            where |= {use: file for use in after if after[use] > before[use]}
+    for use, n in uses.items():
+        if n > 0:
+            errors.append(f"{where[use]}: new use of {use}. A new rule asks in_wave(gates::ITS_NAME) with a gate that is OPEN"
                           + (f"; {use[5:]} belongs to a released wave, so add a new gate" if use.startswith("gate ") else ""))
     fixtures = [f for f in names(lane, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=MD", base, "HEAD", "--", "crates") if "/fixtures/" in f]
     return errors, fixtures
