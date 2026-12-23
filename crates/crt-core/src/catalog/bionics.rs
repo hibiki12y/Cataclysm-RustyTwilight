@@ -29,6 +29,9 @@ fn seals<'de, D: Deserializer<'de>>(data: D) -> Result<Vec<(String, u16)>, D::Er
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Bionic {
+    /// `FLASH_PROTECTION`. Only the rules of bombs fingerprint it.
+    #[serde(skip)]
+    pub(crate) flash: Vec<super::FlashRow>,
     pub id: String,
     pub flags: BTreeSet<String>,
     pub occupied_bodyparts: Vec<(String, u16)>,
@@ -239,6 +242,7 @@ impl Implants {
         b.remote_j = joules(&row["remote_fuel_draw"])?;
         let food_enchantments = &row["bio_enchantments"];
         b.food_poison_immune = super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
+        b.flash = super::flash_rows(food_enchantments);
         b.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
         b.activation_j = joules(&row["act_cost"])?;

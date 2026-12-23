@@ -17,6 +17,8 @@ mod combat_effects;
 mod combat_rules;
 #[path = "../conditions.rs"]
 mod conditions;
+#[path = "../flash_and_gas.rs"]
+mod flash_and_gas;
 #[path = "../guard_order.rs"]
 mod guard_order;
 #[path = "../hand_armor.rs"]

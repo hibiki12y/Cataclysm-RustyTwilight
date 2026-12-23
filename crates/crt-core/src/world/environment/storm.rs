@@ -125,7 +125,7 @@ impl World<'_> {
         }
     }
 
-    fn wears(&self, flag: &str) -> bool {
+    pub(in crate::world) fn wears(&self, flag: &str) -> bool {
         self.worn_armor_ids()
             .filter_map(|id| self.instance(id))
             .any(|it| self.item_has_flag(it.kind, flag))
