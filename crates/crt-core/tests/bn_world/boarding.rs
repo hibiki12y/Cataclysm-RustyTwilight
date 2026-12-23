@@ -458,8 +458,9 @@ fn a_native_resident_keeps_their_saved_dexterity() {
     ] {
         let files = source(vehicle(), true, true);
         let path = files.0.join("o.-1.-1");
-        let mut overmap: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (_, json) = text.split_once('\n').unwrap();
+        let mut overmap: Value = serde_json::from_str(json).unwrap();
         if let Some(dexterity) = saved {
             overmap["npcs"][0]["dex_max"] = json!(dexterity);
         }
