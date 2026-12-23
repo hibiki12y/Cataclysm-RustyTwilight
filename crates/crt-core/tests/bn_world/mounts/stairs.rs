@@ -408,3 +408,24 @@ fn mounted_stairs_check_hostile_residents_before_confirmation() {
         }
     }
 }
+
+/// What: a level change on a mount. Why: BN sends `avatar_moves` with the
+/// mount after a change of level. How: ride a dog down a stair.
+#[test]
+fn a_mounted_level_change_is_one_move_with_the_mount() {
+    let s = column("mon_dog", "t_stairs_down", "t_ladder_up")
+        .load()
+        .unwrap();
+    let mut w = game(&s);
+    w.travel_native(Down).unwrap();
+    let moves: Vec<_> = w
+        .statistics()
+        .unwrap()
+        .rows()
+        .filter_map(|(event, n)| match event {
+            crt_core::Happening::Move { mount, z, .. } => Some((mount.clone(), *z, n)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves, [("mon_dog".to_owned(), -1, 1)]);
+}

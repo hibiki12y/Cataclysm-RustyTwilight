@@ -745,7 +745,14 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            // BN redirects every melee attack of a mech pilot, counters
+            // included, to the mech (`melee.cpp:1547`).
+            let credit = if self.piloting_mech() {
+                crate::world::death::KillCredit::Shared
+            } else {
+                crate::world::death::KillCredit::Survivor
+            };
+            self.damage_monster_as(index, &mut report, credit, &mut blasts)
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;

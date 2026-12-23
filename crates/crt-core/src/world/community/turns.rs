@@ -148,8 +148,12 @@ impl World<'_> {
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
-            let name = self.npc(id).expect("hostile NPC").name.clone();
-            self.happened(crate::Happening::KillPerson { name });
+            // A mech strikes for its pilot, and BN's event needs a
+            // character as the killer (`npc.cpp:2821`).
+            if !self.piloting_mech() {
+                let name = self.npc(id).expect("hostile NPC").name.clone();
+                self.happened(crate::Happening::KillPerson { name });
+            }
             self.notify_npc_killed();
             Outcome::Killed
         }

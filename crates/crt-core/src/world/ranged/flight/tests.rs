@@ -145,26 +145,42 @@ fn wide_world(data: &Catalog) -> World<'_> {
     World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap()
 }
 
-/// What: which hits BN counts as a shot to the head. Why: the statistics
-/// count them. How: contacts of one shell with a miss distance on each side of
-/// a tenth, for a bullet and for a pellet.
+/// What: which projectiles BN counts as a shot to the head. Why: the
+/// statistics count them. A shot or pellet counts within a tenth of its
+/// final miss, struck or not (`ranged.cpp:1460`); a hit counts after the
+/// dodge; a throw also needs a creature (`:1981`). How: trace single
+/// projectiles with a chosen miss.
 #[test]
-fn a_headshot_is_a_hit_within_a_tenth() {
-    let contact = |result, missed| super::Contact {
-        actor: Target::Monster(0),
-        result,
-        size: 500,
-        error: 0,
-        total: 0.0,
-        grade: None,
-        missed,
+fn a_headshot_follows_bn_miss_after_the_dodge() {
+    let data = data();
+    // A pellet or an exact shot at an empty square.
+    let w = world(&data, &[]);
+    let flight = |w: &World<'_>, target: u16, end: u16, error: f64| {
+        let to = (i32::from(end), 0);
+        let line = super::Line {
+            aim: to,
+            end: to,
+            error,
+        };
+        let by = Marksman::survivor(16, 0, true, true);
+        let target = Point { x: target, y: 0 };
+        w.flight(target, &line, true, 1000, Some(&by), &mut Random(3))
     };
-    let near = contact(HitResult::Hit, Some(0.1));
-    let far = contact(HitResult::Hit, Some(0.11));
-    let way = contact(HitResult::Hit, None);
-    let dodged = contact(HitResult::Dodge, Some(0.0));
-    assert!(super::headshot(std::slice::from_ref(&near), false));
-    assert!(!super::headshot(std::slice::from_ref(&far), false));
-    assert!(super::headshot(std::slice::from_ref(&far), true));
-    assert!(!super::headshot(&[way, dodged], true));
+    let empty = flight(&w, 3, 3, 0.0);
+    assert!(empty.shot_to_head() && !empty.throw_to_head());
+    assert!(!flight(&w, 3, 3, 0.02).shot_to_head());
+    // A pellet strikes the one who stands on its own square.
+    let w = world(&data, &[(3, "plain")]);
+    let other = flight(&w, 5, 3, 0.0);
+    assert!(other.shot_to_head() && other.throw_to_head());
+    // A miss of a tenth of the target or less, then more.
+    assert!(flight(&w, 3, 3, 0.04).throw_to_head());
+    assert!(!flight(&w, 3, 3, 0.2).shot_to_head());
+    // A partial dodge takes the head away from a hit.
+    let mut dodged = flight(&w, 3, 3, 0.0);
+    dodged.contacts[0].goodhit = 0.25;
+    assert!(!dodged.shot_to_head() && !dodged.throw_to_head());
+    // A full dodge leaves the miss of the aim.
+    dodged.contacts[0].result = HitResult::Dodge;
+    assert!(dodged.shot_to_head() && !dodged.throw_to_head());
 }

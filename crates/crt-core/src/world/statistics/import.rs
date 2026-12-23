@@ -162,7 +162,9 @@ fn happening(kind: &str, fields: Data) -> Option<Happening> {
             monster: text("victim_type")?,
         },
         "character_takes_damage" => Happening::Hurt { amount: amount()? },
-        "character_heals_damage" => Happening::Healed { amount: amount()? },
+        "character_heals_damage" => Happening::Healed {
+            amount: number(fields, "damage")?,
+        },
         "character_gets_headshot" => Happening::Headshot,
         "character_wakes_up" => Happening::WokeUp,
         "gains_skill_level" => Happening::SkillLevel {

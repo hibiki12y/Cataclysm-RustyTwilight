@@ -218,7 +218,9 @@ impl World<'_> {
                 let units = creature_damage(Some(def), bash, disarmed);
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            // The mech is the killer, not its pilot.
+            let credit = crate::world::death::KillCredit::Shared;
+            self.damage_monster_as(index, &mut report, credit, &mut blasts)
         };
         if result == Outcome::Blocked {
             self.combat = before;

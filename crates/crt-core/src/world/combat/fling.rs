@@ -156,7 +156,9 @@ impl World<'_> {
                 let hit = impact_roll(&mut self.combat_state().rolls, force, 6);
                 self.fling_impact(index, p, hit, &mut report);
                 self.fling_impact(other, p, hit, &mut collision);
-                through = match self.damage_monster(other, &mut collision, blasts) {
+                // Only a mech flings, and BN's impacts have no source.
+                let credit = crate::world::death::KillCredit::Shared;
+                through = match self.damage_monster_as(other, &mut collision, credit, blasts) {
                     Outcome::Blocked => return Outcome::Blocked,
                     Outcome::Killed => {
                         index = self.monster_index(slot).expect("moving target");
@@ -259,7 +261,8 @@ impl World<'_> {
             path,
             landing,
         });
-        let outcome = self.damage_monster(index, &mut report, blasts);
+        let credit = crate::world::death::KillCredit::Shared;
+        let outcome = self.damage_monster_as(index, &mut report, credit, blasts);
         self.record_fling(report, secondary);
         if lands && outcome == Outcome::Hit {
             let slot = self.zombies[index].spawn_index;

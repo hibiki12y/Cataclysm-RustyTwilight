@@ -461,7 +461,7 @@ impl World<'_> {
                 }
             }
             "boobytrap" | "landmine" => {
-                self.blast_at(
+                self.trap_blast(
                     p,
                     ExplosionStats {
                         damage: 40,
@@ -473,6 +473,7 @@ impl World<'_> {
                         fragment_armor_percent: 300,
                     },
                     now,
+                    Some(self.player),
                 );
             }
             _ => {}

@@ -214,3 +214,23 @@ fn damaged_entries_give_one_warning_and_no_row() {
     let (stats, _) = run(&json!({}));
     assert_eq!(lines(&stats), []);
 }
+
+/// What: a healing row with a negative amount. Why: BN `Character::heal`
+/// sends `min(dam, max - hp)`, which is below zero for a part above its
+/// maximum. How: import one next to a normal row.
+#[test]
+fn a_negative_healing_row_is_kept() {
+    let root = save(json!({"character_heals_damage": [hurt("1", "-3", 2), hurt("1", "5", 1)]}));
+    let (stats, warnings) = run(&root);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        lines(&stats),
+        [
+            (Happening::Healed { amount: -3 }, 2),
+            (Happening::Healed { amount: 5 }, 1)
+        ]
+    );
+    let text = serde_json::to_string(&stats).unwrap();
+    assert_eq!(serde_json::from_str::<Statistics>(&text).unwrap(), stats);
+    stats.check().unwrap();
+}

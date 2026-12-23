@@ -28,8 +28,8 @@ impl World<'_> {
         match event {
             // A change of nothing adds to no total, and BN counts nothing for
             // a dead survivor.
-            Happening::Hurt { amount } | Happening::Healed { amount }
-                if amount == 0 || self.hp == 0 => {}
+            Happening::Hurt { amount } if amount == 0 || self.hp == 0 => {}
+            Happening::Healed { amount } if amount == 0 || self.hp == 0 => {}
             event => self
                 .features
                 .statistics

@@ -466,9 +466,13 @@ impl World<'_> {
                 let index = index.expect("found above");
                 let outcome = if matches!(
                     source,
-                    Source::Survivor | Source::Item(KillCredit::Survivor)
+                    Source::Survivor | Source::Nobody | Source::Item(KillCredit::Survivor)
                 ) {
-                    self.damage_monster(index, &mut hit, queue)
+                    let credit = match source {
+                        Source::Nobody => KillCredit::Shared,
+                        _ => KillCredit::Survivor,
+                    };
+                    self.damage_monster_as(index, &mut hit, credit, queue)
                 } else {
                     let damage = hit.impact_damage();
                     hit.cap_damage(self.zombies[index].hp);
@@ -483,9 +487,20 @@ impl World<'_> {
                 // `hurt_npc` takes the health of the torso.
                 let health = self.npc(id).map_or(0, |n| n.part_hp(BodyPart::Torso));
                 let lost = hit.cap_damage(health);
+                let name = self.npc(id).filter(|n| n.alive()).map(|n| n.name.clone());
                 self.hurt_npc(id, lost);
                 self.release_dead_riders();
-                !self.npc(id).is_some_and(|n| n.alive())
+                let dead = !self.npc(id).is_some_and(|n| n.alive());
+                // BN gives the blast of the survivor's charge its emitter.
+                let by_survivor = matches!(
+                    source,
+                    Source::Survivor | Source::Item(KillCredit::Survivor)
+                );
+                if let Some(name) = name.filter(|_| dead && by_survivor) {
+                    self.happened(crate::Happening::KillPerson { name });
+                    self.notify_npc_killed();
+                }
+                dead
             }
         };
         match victims.open.entry(creature) {

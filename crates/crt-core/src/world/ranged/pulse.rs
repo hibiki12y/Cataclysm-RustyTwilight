@@ -170,7 +170,9 @@ impl World<'_> {
             dealt: damage,
         });
         let mut blasts = Default::default();
-        let outcome = self.damage_monster(index, &mut report, &mut blasts);
+        // BN `emp_blast` damages without a source.
+        let credit = crate::world::death::KillCredit::Shared;
+        let outcome = self.damage_monster_as(index, &mut report, credit, &mut blasts);
         if outcome == Outcome::Blocked {
             return false;
         }

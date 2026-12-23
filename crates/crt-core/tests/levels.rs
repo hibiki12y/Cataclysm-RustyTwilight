@@ -346,3 +346,28 @@ fn layered_valley_seed_sweep() {
         }
     }
 }
+
+/// What: moves over stairs. Why: BN counts a move after every change of
+/// level, and no ordinary step. How: climb two floors of the radio tower by
+/// its stairs and come down one.
+#[test]
+fn each_flight_of_stairs_is_one_move() {
+    let (_, maps) = checkout();
+    let mut w = valley(42, Up);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let plan = Frontier::new(42);
+    for dir in [Up, Up, Down] {
+        plan.travel_vertical(&mut w, maps, dir).unwrap();
+    }
+    let moves: Vec<_> = w
+        .statistics()
+        .unwrap()
+        .rows()
+        .filter_map(|(event, n)| match event {
+            crt_core::Happening::Move { z, .. } => Some((*z, n)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves.iter().map(|&(_, n)| n).sum::<u64>(), 3);
+    assert_eq!(moves.iter().map(|&(z, _)| z).max(), Some(2));
+}

@@ -207,3 +207,171 @@ fn a_save_cannot_lose_what_the_start_had() {
     let changed: Value = serde_json::from_str(&text.replace("woke_up", "headshot")).unwrap();
     assert!(load(start(), &changed).is_err());
 }
+
+fn zombie_at(w: &mut World<'_>, x: u16, id: &str) -> usize {
+    w.spawn_monster(Point { x, y: 0 }, id).unwrap();
+    let index = w.zombies.len() - 1;
+    w.zombies[index].hp = 1;
+    index
+}
+
+fn own_kills(w: &World<'_>) -> (u32, u64) {
+    (w.kills(), value(w, "num_avatar_kills"))
+}
+
+/// A yard with combat and a resident who stands next to the survivor.
+fn with_resident(data: &Catalog) -> (World<'_>, u32) {
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let id = w
+        .spawn_npc("NPC_evac_shelter_survivor", Point { x: 1, y: 0 })
+        .unwrap();
+    (w, id)
+}
+
+/// What: a companion, a tamed dog and a summoned creature that kill. Why: BN
+/// records a kill for the character who is the killer, and none of these is
+/// the avatar. How: put each one next to a monster with one hit point and let
+/// its own attack code run.
+#[test]
+fn the_attacks_of_allies_are_not_the_survivor_kills() {
+    let data = checkout();
+
+    let (mut w, id) = with_resident(data);
+    w.npc_mut(id).duty = crate::community::Duty::Follow;
+    zombie_at(&mut w, 2, "mon_zombie");
+    for _ in 0..30 {
+        w.apply(Action::Wait);
+    }
+    assert_eq!(own_kills(&w), (1, 0), "companion");
+
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.spawn_monster(Point { x: 1, y: 0 }, "mon_dog").unwrap();
+    w.zombies[0].set_allegiance(crate::world::mounts::Allegiance {
+        friendly: true,
+        pet: Some(1),
+        paid_until: None,
+    });
+    zombie_at(&mut w, 2, "mon_zombie");
+    for _ in 0..30 {
+        if w.kills() == 0 {
+            w.zombies[0].credit = 1000;
+            let now = w.elapsed_moves;
+            w.advance_ally(0, now);
+        }
+    }
+    assert_eq!(own_kills(&w), (1, 0), "tamed dog");
+
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.spawn_monster(Point { x: 1, y: 0 }, "mon_dog").unwrap();
+    w.zombies[0].summon = Some(crate::world::magic::Summon::ally_for_test());
+    zombie_at(&mut w, 2, "mon_zombie");
+    for _ in 0..30 {
+        w.advance_summons(0);
+    }
+    assert_eq!(own_kills(&w), (1, 0), "summon");
+}
+
+/// What: deaths by a trap or vehicle blast, an EMP and corroding. Why: BN
+/// gives them no source, so no kill event follows. The survivor's own charge
+/// still counts. How: let each kill a monster or a resident with little
+/// health.
+#[test]
+fn deaths_without_a_source_are_not_the_survivor_kills() {
+    let data = checkout();
+    let pressure = crate::ExplosionStats::pressure(200, 3);
+    let far = Point { x: 4, y: 0 };
+
+    let mut w = yard(data, ".........", 0, Wave::CURRENT);
+    zombie_at(&mut w, 4, "mon_zombie");
+    w.trap_blast(far, pressure, 0, None);
+    assert_eq!(own_kills(&w), (1, 0), "trap");
+    zombie_at(&mut w, 4, "mon_zombie");
+    w.blast_at(far, pressure, 0);
+    assert_eq!(own_kills(&w), (2, 1), "charge");
+
+    for (by_charge, people) in [(false, 0), (true, 1)] {
+        let (mut w, id) = with_resident(data);
+        let at = Point { x: 1, y: 0 };
+        for _ in 0..20 {
+            if w.npc(id).unwrap().alive() {
+                if by_charge {
+                    w.blast_at(at, pressure, 0);
+                } else {
+                    w.trap_blast(at, pressure, 0, None);
+                }
+            }
+        }
+        assert!(!w.npc(id).unwrap().alive());
+        assert_eq!(w.statistics().unwrap().people().count(), people);
+    }
+
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    zombie_at(&mut w, 3, "mon_eyebot");
+    let radii = crate::PulseRadii {
+        emp: Some(3),
+        ..Default::default()
+    };
+    for _ in 0..50 {
+        w.apply_pulses(Point { x: 3, y: 0 }, radii, 0);
+    }
+    assert_eq!(own_kills(&w), (1, 0), "emp");
+
+    let mut w = yard(data, ".....", 0, Wave::CURRENT);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_magic(12, &[]).unwrap();
+    let index = zombie_at(&mut w, 3, "mon_zombie");
+    w.zombies[index]
+        .spell_effects
+        .push(crate::world::magic::SpellStatus {
+            spell: "spell_trap_tripwire_acid".into(),
+            level: 0,
+            seconds: 4000,
+            intensity: 1,
+        });
+    for _ in 0..4000 {
+        w.tick_monster_spells();
+    }
+    assert_eq!(own_kills(&w), (1, 0), "corroding");
+}
+
+/// What: a resident who dies of a thrown stone, and the stone to the head.
+/// Why: BN records `character_kills_character` for every person whom the
+/// survivor kills, and a headshot for a throw that strikes within a tenth.
+/// How: throw stones at a resident next to the survivor until one dies.
+#[test]
+fn a_thrown_stone_kills_a_person_and_can_hit_the_head() {
+    let data = checkout();
+    let (mut w, id) = with_resident(data);
+    w.enable_ranged().unwrap();
+    w.seed_combat(42);
+    let rock = data.item_kind("rock").unwrap();
+    for _ in 0..200 {
+        if !w.npc(id).unwrap().alive() {
+            break;
+        }
+        w.place_item(w.player(), rock, 1).unwrap();
+        let stone = w
+            .instances()
+            .find(|i| i.kind == rock && i.position == Some(w.player()))
+            .unwrap()
+            .id;
+        w.apply(Action::Pickup(stone));
+        let at = w.npc(id).unwrap().position;
+        w.apply(Action::Throw {
+            id: stone,
+            target: at,
+        });
+    }
+    assert!(!w.npc(id).unwrap().alive());
+    let name = w.npc(id).unwrap().name.clone();
+    let people: Vec<_> = w.statistics().unwrap().people().collect();
+    assert_eq!(people, [(name.as_str(), 1)]);
+    assert!(value(&w, "avatar_num_headshots") > 0);
+}

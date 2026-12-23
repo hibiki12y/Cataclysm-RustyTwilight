@@ -60,9 +60,10 @@ pub enum Happening {
     Hurt {
         amount: u32,
     },
-    /// Hit points that were really gained.
+    /// Hit points that were really gained. A save of BN can hold a loss: its
+    /// `Character::heal` sends one for a part above its maximum.
     Healed {
-        amount: u32,
+        amount: i64,
     },
     Headshot,
     WokeUp,
@@ -101,7 +102,8 @@ impl Happening {
             Self::Kill { monster: name }
             | Self::KillPerson { name }
             | Self::Threshold { category: name } => valid_name(name),
-            Self::Hurt { amount } | Self::Healed { amount } => *amount > 0,
+            Self::Hurt { amount } => *amount > 0,
+            Self::Healed { amount } => *amount != 0,
             Self::SkillLevel { skill, level } => {
                 valid_name(skill) && (1..=MAX_LEVEL).contains(level)
             }

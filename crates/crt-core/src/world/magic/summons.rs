@@ -285,3 +285,19 @@ impl<'a> World<'a> {
         }
     }
 }
+
+#[cfg(test)]
+impl Summon {
+    /// A friendly creature that stays, for tests outside of the spells.
+    pub(in crate::world) fn ally_for_test() -> Self {
+        Self {
+            friendly: true,
+            fungus: None,
+            spell: String::new(),
+            hatch: None,
+            level: 0,
+            cast_at: 0,
+            until: u64::MAX,
+        }
+    }
+}

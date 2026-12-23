@@ -34,6 +34,9 @@ struct Blast {
 
 enum Source {
     Survivor,
+    /// A trap or a vehicle. It plays as `Survivor`, but BN gives the blast no
+    /// source, so its dead are not the survivor's kills.
+    Nobody,
     /// An item that a blast set off. BN credits whoever lit it.
     Item(KillCredit),
     Monster {
@@ -243,15 +246,18 @@ impl World<'_> {
     /// A round that explodes where it lands.
     pub(super) fn fired_blast(&mut self, center: Point, stats: ExplosionStats, fiery: bool) {
         let frame = Frame::at(self.player);
-        self.blast_framed_fiery(center, stats, self.elapsed_moves, frame, fiery);
+        let source = Source::Survivor;
+        self.blast_framed_fiery(center, stats, self.elapsed_moves, frame, fiery, source);
     }
 
+    /// A blast of a charge that the survivor set off.
     pub(in crate::world) fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
-        self.blast_with_rider(center, stats, now, Some(self.player));
+        let frame = Frame::at(self.player);
+        self.blast_framed_fiery(center, stats, now, frame, false, Source::Survivor);
     }
     /// While a vehicle spans a gate the driver can still be on the other
     /// side. Use the actual seat relative to the wheel at detonation.
-    pub(in crate::world) fn blast_with_rider(
+    pub(in crate::world) fn trap_blast(
         &mut self,
         center: Point,
         stats: ExplosionStats,
@@ -273,7 +279,7 @@ impl World<'_> {
         now: u64,
         frame: Frame,
     ) {
-        self.blast_framed_fiery(center, stats, now, frame, false);
+        self.blast_framed_fiery(center, stats, now, frame, false, Source::Nobody);
     }
 
     fn blast_framed_fiery(
@@ -283,12 +289,13 @@ impl World<'_> {
         now: u64,
         frame: Frame,
         fiery: bool,
+        source: Source,
     ) {
         let mut queue = BlastQueue::default();
         let blast = Blast {
             center,
             stats,
-            source: Source::Survivor,
+            source,
             fiery,
         };
         self.apply_blast(blast, now, frame, &mut queue);
@@ -308,7 +315,7 @@ impl World<'_> {
         // The loudness of a death follows its own pressure. Tools and shells
         // keep the volume earlier campaigns were played with.
         let volume = match source {
-            Source::Survivor | Source::Item(_) => 150,
+            Source::Survivor | Source::Nobody | Source::Item(_) => 150,
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         };
         self.noise(center, volume, now);
@@ -397,6 +404,10 @@ impl World<'_> {
             if !report.damage.is_empty() {
                 let outcome = match source {
                     Source::Survivor => self.damage_monster(index, &mut report, queue),
+                    Source::Nobody => {
+                        let credit = KillCredit::Shared;
+                        self.damage_monster_as(index, &mut report, credit, queue)
+                    }
                     // Only the rules that damage surroundings set off items.
                     Source::Item(_) | Source::Monster { .. } => {
                         let damage = report.impact_damage();
@@ -441,7 +452,9 @@ impl World<'_> {
                         (base * 3 / 4, base * 5 / 4, 40)
                     };
                     let rolls = match &mut source {
-                        Source::Survivor | Source::Item(_) => &mut self.ranged_state().rolls,
+                        Source::Survivor | Source::Nobody | Source::Item(_) => {
+                            &mut self.ranged_state().rolls
+                        }
                         Source::Monster { rolls, .. } => rolls,
                     };
                     let damage = low + rolls.below(u64::from(high - low) + 1) as u32;
