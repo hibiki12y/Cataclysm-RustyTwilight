@@ -276,10 +276,18 @@ impl MonsterTraits {
 
 impl Catalog {
     /// Species, traits and declared attacks. Not part of any older hash.
+    /// Declared guns are left out: the gun rules have a hash of their own,
+    /// which binds only the campaigns that fire them.
     pub(crate) fn monster_traits_hash(&self) -> Result<u64> {
         let mut rules = Fingerprint::new();
         for d in self.monster_definitions().chain(self.later_monsters()) {
-            rules.record(&(&d.id, &d.traits, &d.tactics.declared))?;
+            let attacks: Vec<_> = d
+                .tactics
+                .declared
+                .values()
+                .filter(|a| a.actor.as_deref() != Some("gun"))
+                .collect();
+            rules.record(&(&d.id, &d.traits, attacks))?;
         }
         Ok(rules.finish())
     }
