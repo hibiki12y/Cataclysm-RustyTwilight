@@ -103,26 +103,25 @@ impl World<'_> {
                 GunModKit::Gunsmith => ("large_repairkit", 25, 3),
             };
             let carried = || self.instances().filter(|it| it.position.is_none());
-            let kit = carried()
-                .find(|it| self.item_id(it.kind) == tool)
-                .ok_or(missing)?;
+            let kits = || carried().filter(|it| self.item_id(it.kind) == tool);
+            kits().next().ok_or(missing)?;
             // The BN kits take a medium cell. CRT imports these detachable
-            // cells as separate physical objects. Prefer integral tool power
-            // on data sets that provide a charged tool instead.
-            let source = if self.tool_charges(kit.id).is_some_and(|c| c >= charges) {
-                kit.id
-            } else {
-                let loose = || {
-                    let cell = carried().find(|it| {
-                        self.item_id(it.kind) == "medium_battery_cell"
-                            && self.battery(it.id).is_some_and(|b| b.charges >= charges)
-                    });
-                    cell.map(|it| it.id)
-                };
-                self.inner_cell(kit.id, charges)
-                    .or_else(loose)
-                    .ok_or(missing)?
+            // cells as separate physical objects. A kit with its own power
+            // goes first, and any carried kit serves, as the BN player picks.
+            let own = kits().find_map(|kit| {
+                let integral = self.tool_charges(kit.id).is_some_and(|c| c >= charges);
+                integral
+                    .then_some(kit.id)
+                    .or_else(|| self.inner_cell(kit.id, charges))
+            });
+            let loose = || {
+                let cell = carried().find(|it| {
+                    self.item_id(it.kind) == "medium_battery_cell"
+                        && self.battery(it.id).is_some_and(|b| b.charges >= charges)
+                });
+                cell.map(|it| it.id)
             };
+            let source = own.or_else(loose).ok_or(missing)?;
             odds.source = Some(source);
             odds.charges = charges;
             odds.success = odds.success.saturating_mul(scale).min(100);
