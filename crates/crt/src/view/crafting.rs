@@ -63,7 +63,7 @@ impl Language {
                 "Your morale is too low to craft this.",
             ),
             "the work is too large for this place" => self.text(
-                "너무 크거나 무겁습니다. 작업대나 적은 수량이 필요합니다.",
+                "너무 크거나 무거워 작업대나 적은 수량이 필요합니다.",
                 "Too large here. Use a workbench or a smaller batch.",
             ),
             _ => self.text(
@@ -536,5 +536,34 @@ impl View {
             )));
         }
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The menu indents a refusal by two columns and cuts it after 52 more at
+    /// the smallest screen. Each reason must fit there in both languages.
+    #[test]
+    fn every_refusal_fits_the_smallest_screen() {
+        let reasons = [
+            "not enough liquid storage",
+            "cannot carry liquid product",
+            "liquid product requires two hands",
+            "return to the crafting site",
+            "missing accessible materials, charged tools or required qualities",
+            "no place for products",
+            "too dark to craft",
+            "morale is too low to craft",
+            "the work is too large for this place",
+            "anything else",
+        ];
+        for language in [Language::Ko, Language::En] {
+            for reason in reasons {
+                let text = language.craft_problem(reason);
+                assert!(text.width() <= 52, "{} {text}", text.width());
+            }
+        }
     }
 }
