@@ -111,7 +111,8 @@ def promised_gib(room):
         rows = [line.split() for line in (room / "promised").read_text().splitlines()]
     except OSError:
         return 0
-    return sum(float(gib) for at, gib in rows if 0 <= time.time() - float(at) < 60)
+    # It wrote 7 GiB for each start. Measured: most test builds take 3 to 5 GiB, and after some seconds MemAvailable shows a part of it.
+    return sum(min(float(gib), 4) for at, gib in rows if 0 <= time.time() - float(at) < 30)
 
 
 def sample(cfg):
