@@ -62,8 +62,9 @@ pub(super) struct Span {
         skip_serializing_if = "Option::is_none"
     )]
     cut: Option<u64>,
-    /// Its aftereffect is already a span of its own.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Its aftereffect is already a span of its own, or a longer dose brings
+    /// it. Such a span is over, so a save never has one.
+    #[serde(skip)]
     settled: bool,
 }
 
@@ -100,12 +101,6 @@ impl Span {
 
     fn active(&self, second: u64, lingers: bool) -> bool {
         self.start <= second && second < self.gone(lingers)
-    }
-
-    /// One unbroken exposure is enough of a record, however many doses it had.
-    fn join(&mut self, next: &Self) {
-        self.seconds = (next.gone(true) - 1 - self.start).min(i32::MAX as u64) as u32;
-        self.cut = None;
     }
 
     fn cut(&mut self, second: u64) {
@@ -371,6 +366,8 @@ impl World<'_> {
         {
             return Ok(DoseOutcome::Blocked);
         }
+        // What already drives the old dose out takes the new one with it.
+        let expelled = prior.and_then(|i| next.rows[i].cut);
         let left = prior.map(|i| {
             let row = &mut next.rows[i];
             let level = row.level(rule, turn + row.start, second - row.start);
@@ -381,8 +378,10 @@ impl World<'_> {
         });
         next.expel(rule, second);
         let (seconds, intensity) = rule.dose(left, dose.seconds, dose.intensity);
-        next.rows
-            .push(Span::new(id, part, second, (seconds, intensity)));
+        next.rows.push(Span {
+            cut: expelled,
+            ..Span::new(id, part, second, (seconds, intensity))
+        });
         self.adopt_schedule(next);
         if left.is_some() {
             return Ok(DoseOutcome::Extended);
@@ -437,7 +436,8 @@ impl World<'_> {
     }
 
     /// Whether fungicide or a spell cleared the span away. Those treatments
-    /// record when they worked. A later contact starts a new span.
+    /// record when they worked. A later contact starts a new span. Only the
+    /// first fungicide needs this, a later one ends the spans like any effect.
     fn treated(&self, span: &Span, second: u64) -> bool {
         self.cleared_modifier_at(&span.id, second)
             && !(span.start > 0 && self.cleared_modifier_at(&span.id, span.start - 1))
@@ -450,46 +450,60 @@ impl World<'_> {
         second + u64::from(just_now)
     }
 
-    /// Forget effects that are over. Fungal checks still ask about old spores
-    /// and about the poison that a treatment cleared, so those stay.
+    /// The body parts that spores covered in an earlier second. `cleared` is
+    /// the second of the first fungicide, which ended all spores before it.
+    pub(super) fn spores_at(&self, second: u64, cleared: Option<u64>) -> usize {
+        self.native_modifiers.as_ref().map_or(0, |schedule| {
+            schedule
+                .spans
+                .iter()
+                .filter(|span| {
+                    span.id == "spores"
+                        && span.active(second, schedule.lingers)
+                        && cleared.map_or(true, |at| second < at || at < span.start)
+                })
+                .count()
+        })
+    }
+
+    /// Forget effects that are over.
     pub(super) fn retire_ailments(&mut self) {
         let now = self.elapsed_moves / SECOND;
         let Some(old) = self.native_modifiers.as_deref().filter(|s| s.played) else {
             return;
         };
-        let data = self.map.catalog();
-        let over = |row: &Span| row.gone(old.lingers) <= now;
-        if !old.spans.iter().any(over) {
-            return;
+        if old.spans.iter().any(|span| span.gone(old.lingers) <= now) {
+            let mut next = self.remaining(old);
+            next.compile(self.map.catalog());
+            self.native_modifiers =
+                (next.rules.is_some() || !next.rows.is_empty()).then(|| Arc::new(next));
         }
-        let mut next = old.clone();
-        next.settle(data, now);
-        let mut rows: Vec<Span> = Vec::new();
-        for row in std::mem::take(&mut next.rows) {
-            // Early removal delays an aftereffect by one more second.
-            if !over(&row) || next.aftereffect(data, &row).is_some() {
-                rows.push(row);
-            } else if self.witness(&row) {
-                let before = rows
-                    .iter_mut()
-                    .find(|r| r.is(&row.id, &row.part) && r.gone(true) == row.start);
-                match before {
-                    Some(before) if row.id == "spores" => before.join(&row),
-                    _ => rows.push(row),
-                }
-            }
-        }
-        next.rows = rows;
-        next.compile(data);
-        self.native_modifiers =
-            (next.rules.is_some() || !next.rows.is_empty()).then(|| Arc::new(next));
     }
 
-    /// Whether a fungal record can refer to this span.
+    /// The schedule without effects that are over. The fungal record refers to
+    /// spores that infected the survivor and to what a treatment cleared, so
+    /// those stay.
+    fn remaining(&self, schedule: &Schedule) -> Schedule {
+        let now = self.elapsed_moves / SECOND;
+        let data = self.map.catalog();
+        let mut next = schedule.clone();
+        next.settle(data, now);
+        let mut rows = std::mem::take(&mut next.rows);
+        rows.retain(|row| {
+            // Early removal delays an aftereffect by one more second.
+            row.gone(next.lingers) > now
+                || next.aftereffect(data, row).is_some()
+                || self.witness(row)
+        });
+        next.rows = rows;
+        next
+    }
+
+    /// Whether a fungal record refers to this span.
     fn witness(&self, span: &Span) -> bool {
         self.fungal_infections_enabled()
             && match span.id.as_str() {
-                "spores" => span.gone(true) > span.start,
+                "spores" => self.records_spores_in(span.start..span.gone(true)),
                 "poison" | "badpoison" => {
                     let last = span.gone(true).saturating_sub(1);
                     span.start <= last && self.treated(span, last)
@@ -502,9 +516,14 @@ impl World<'_> {
         let Some(played) = self.native_modifiers.as_deref().filter(|s| s.played) else {
             return Ok(None);
         };
+        // A dose can follow effects that ended since the last second passed.
+        let left = self.remaining(played);
+        if left.rules.is_none() && left.rows.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(SavedAilments {
-            spans: played.rows.clone(),
-            rules: played.fingerprint(self.map.catalog())?,
+            rules: left.fingerprint(self.map.catalog())?,
+            spans: left.rows,
         }))
     }
 
@@ -537,18 +556,16 @@ impl World<'_> {
                     && (!rule.dosing.main_part || main_part(&span.part) == span.part)
                     && (1..=rule.max_intensity).contains(&span.intensity)
                     && span.seconds <= i32::MAX as u32
-                    && (rule.max_duration == 0
-                        || span.seconds <= rule.max_duration
-                        || span.id == "spores" && span.gone(true) <= now)
+                    && (rule.max_duration == 0 || span.seconds <= rule.max_duration)
                     && span.start <= latest
                     && span
                         .cut
-                        .map_or(true, |cut| (span.start..=latest + 1).contains(&cut))
-                    && (!span.settled || rule.after.is_some()),
+                        .map_or(true, |cut| (span.start..=latest + 1).contains(&cut)),
                 "invalid timed effect"
             );
+            // After an early removal its aftereffect is one second away.
             ensure!(
-                clearable || self.hp == 0 || span.gone(true) >= now,
+                clearable || span.gone(true) > now || rule.after.is_some() && span.cut == Some(now),
                 "a timed effect outlived its time"
             );
             ensure!(

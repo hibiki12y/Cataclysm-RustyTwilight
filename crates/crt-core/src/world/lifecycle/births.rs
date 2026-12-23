@@ -118,6 +118,7 @@ pub(in crate::world) struct BirthCause {
 
 /// Every cause of a permanent birth without a record of its own.
 static BIRTHS: &[&BirthCause] = &[
+    &super::spores::AGAIN,
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -179,7 +180,6 @@ impl Birth {
 }
 
 /// The creature to add. The caller has chosen the square.
-#[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
 pub(in crate::world) struct Newborn<'b> {
     pub(in crate::world) kind: &'b str,
     pub(in crate::world) maker: Option<&'b str>,
@@ -208,7 +208,6 @@ impl<'a> World<'a> {
     /// Add a permanent creature and its record. An error leaves both out.
     /// The new creature shifts later ones in the list, so look actors up by
     /// their number afterwards. It earns no moves for the time before now.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
     pub(in crate::world) fn give_birth(
         &mut self,
         cause: &BirthCause,

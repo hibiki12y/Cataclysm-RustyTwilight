@@ -57,6 +57,9 @@ pub(crate) const IDS: &[&str] = &[
 /// import never reads this list, so a BN save brings what it always brought.
 /// A row needs no other rule: its stat and symptom fields say all it does.
 const PLAYED: &[(&str, u16)] = &[("pkill1", 2), ("pkill2", 2), ("pkill3", 2), ("pkill_l", 2)];
+/// BN derives this effect from the painkiller of a character each turn. It is
+/// neither taken nor saved.
+const RELIEF: &str = "pkill";
 /// The wave in which play could first start the imported effects as well.
 const FIRST_DOSE: u16 = 2;
 const STATS: [&str; 5] = ["str_mod", "dex_mod", "per_mod", "int_mod", "speed_mod"];
@@ -173,10 +176,11 @@ impl ModifierRule {
             return Ok(());
         };
         let played = PLAYED.iter().find(|row| row.0 == id).map(|row| row.1);
-        let Some(wave) = played.or_else(|| IDS.contains(&id).then_some(FIRST_DOSE)) else {
+        let known = id == RELIEF || IDS.contains(&id);
+        let Some(wave) = played.or_else(|| known.then_some(FIRST_DOSE)) else {
             return Ok(());
         };
-        if raw["permanent"] == true {
+        if raw["permanent"] == true && id != RELIEF {
             table.remove(id);
             return Ok(());
         }
@@ -272,7 +276,15 @@ impl Catalog {
 
     /// The rule of any effect the survivor can have.
     pub(crate) fn effect_rule(&self, id: &str) -> Option<&ModifierRule> {
-        self.status.get(id)
+        self.status.get(id).filter(|_| id != RELIEF)
+    }
+
+    /// The effect of a painkiller value with its level, which numbs the
+    /// survivor a little.
+    pub(crate) fn relief(&self, painkiller: u16) -> Option<(&str, &ModifierRule, u16)> {
+        let rule = self.status.get(RELIEF).filter(|_| painkiller > 0)?;
+        let (_, level) = rule.dose(None, painkiller.into(), 1);
+        Some((RELIEF, rule, level))
     }
 }
 

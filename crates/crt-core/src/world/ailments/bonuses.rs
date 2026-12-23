@@ -1,6 +1,6 @@
 //! What the timed effects do to the attributes and the speed. Every reader
 //! asks here, so an imported effect and one from play count alike.
-use super::{Schedule, Span, World, SECOND, WHOLE_BODY};
+use super::{Schedule, Span, World, SECOND, WAVE, WHOLE_BODY};
 use crate::ModifierRule;
 use serde::Serialize;
 
@@ -100,6 +100,29 @@ impl World<'_> {
                 .any(|id| self.native_modifier_active_at(id, second))
     }
 
+    /// Painkillers slow the survivor down. This follows from the painkiller
+    /// value alone, so it has no timer and is not a row of the effect list.
+    fn relief_modifier(&self) -> Option<NativeModifier<'_>> {
+        let state = self
+            .needs()
+            .filter(|_| self.in_wave(WAVE))?
+            .effect_symptoms?;
+        let (id, rule, intensity) = self.map.catalog().relief(state.painkiller)?;
+        let [strength, dexterity, perception, intelligence, speed] = rule.values(intensity, false);
+        Some(NativeModifier {
+            id,
+            part: WHOLE_BODY,
+            remaining_moves: 0,
+            intensity,
+            resisted: false,
+            strength,
+            dexterity,
+            perception,
+            intelligence,
+            speed,
+        })
+    }
+
     pub(in crate::world) fn native_bonus(
         &self,
         attribute: impl Fn(NativeModifier<'_>) -> i32,
@@ -109,6 +132,7 @@ impl World<'_> {
                 self.inhaled_modifiers_at(self.elapsed_moves)
                     .map(|(_, e)| e),
             )
+            .chain(self.relief_modifier())
             .map(attribute)
             .map(i64::from)
             .sum::<i64>()

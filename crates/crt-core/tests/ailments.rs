@@ -7,6 +7,9 @@ use crt_core::{
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
 
+#[path = "common/older.rs"]
+mod older;
+
 const SECOND: u32 = 100;
 const MINUTE: u32 = 60;
 /// The turn at which most of the BN cases start. No periodic change of ten
@@ -452,6 +455,24 @@ fn a_jet_injector_drives_poison_out_and_keeps_it_away() {
     assert_eq!(total(&world), [-3, -2, -2, 0, -10]);
 }
 
+/// In BN an injector drives poison out one second after both are there, no
+/// matter which dose came last. Take poison, the injector and more poison in
+/// one second. The longer poison must leave as the first one would have.
+#[test]
+fn a_jet_injector_also_drives_out_a_second_dose() {
+    let start = rested(START);
+    let mut world = start.clone();
+    let poison = |world: &mut World<'_>| give_part(world, "badpoison", 600, 0, Some("torso"));
+    poison(&mut world);
+    give(&mut world, "jetinjector", 40, 0);
+    assert_eq!(poison(&mut world), DoseOutcome::Extended);
+    assert_eq!(left_on(&world, "badpoison", "torso"), Some((1200, 1)));
+    let mut world = reload(&start, &world);
+    wait(&mut world, 1);
+    assert_eq!(left_on(&world, "badpoison", "torso"), None);
+    assert_eq!(total(&world), [-1, -2, -2, -1, 0]);
+}
+
 /// The importer reads the same rules: an injector and a poison in one save
 /// part after one second, and an effect in its last second still acts.
 #[test]
@@ -580,6 +601,48 @@ fn painkillers_work_in_a_new_campaign() {
     assert_eq!(painkiller(&world), 0);
 }
 
+/// In BN every ten points of painkiller cost one point of speed. Raise the
+/// value with a strong drug and compare. It is no effect of its own, so nobody
+/// can take it, the list does not show it, and an older game ignores it.
+#[test]
+fn painkillers_slow_the_survivor_down() {
+    let start = campaign(Wave::CURRENT);
+    let mut world = start.clone();
+    let healthy = world.speed();
+    give(&mut world, "pkill3", 900, 0);
+    let mut penalties = std::collections::BTreeSet::new();
+    for _ in 0..9 {
+        wait(&mut world, 100);
+        let penalty = u32::from(painkiller(&world) / 10);
+        assert_eq!(world.speed(), healthy - penalty);
+        penalties.insert(penalty);
+        world = reload(&start, &world);
+    }
+    assert!(penalties.contains(&0) && penalties.contains(&6));
+    wait(&mut world, 1);
+    assert_eq!(world.native_modifiers().count(), 0);
+    let dose = Dose {
+        id: "pkill",
+        seconds: 60,
+        ..Dose::default()
+    };
+    assert!(world.take_dose(dose).is_err());
+
+    let mut raw = character(START, &[]);
+    raw["player"]["pkill"] = json!(64);
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let mut older = serde_json::to_value(&save).unwrap();
+    older::rewind(&mut older, "0.208.0");
+    let mut speeds = Vec::new();
+    for save in [save, serde_json::from_value(older).unwrap()] {
+        let mut world = blank();
+        world.import_bn_save(&save).unwrap();
+        assert_eq!(painkiller(&world), 64);
+        speeds.push(world.speed());
+    }
+    assert_eq!(speeds, [94, 100]);
+}
+
 /// BN moves health toward its target with fractions of a point. Import the
 /// decimals of a measured save, and check the numbers of the next stages.
 #[test]
@@ -679,22 +742,25 @@ fn damaged_effects_are_refused() {
     give_part(&mut world, "poison", 600, 0, Some("torso"));
     let good = saved(&world);
     reload(&start, &world);
+    let drunk = &good["ailments"]["spans"][0];
+    let twice = json!([drunk, drunk, good["ailments"]["spans"][1]]);
     for (path, value) in [
         ("/ailments/rules", json!(1)),
         ("/ailments/spans", json!([])),
         ("/ailments", Value::Null),
-        ("/ailments/spans/1/id", json!("fungus")),
-        ("/ailments/spans/1/part", json!("tail")),
-        ("/ailments/spans/2/part", json!("hand_l")),
-        ("/ailments/spans/1/start", json!(62)),
-        ("/ailments/spans/1/seconds", json!(4_000_000_000_u32)),
-        ("/ailments/spans/1/intensity", json!(0)),
-        ("/ailments/spans/1/intensity", json!(6)),
-        ("/ailments/spans/1/settled", json!(true)),
-        ("/ailments/spans/0/cut", json!(61)),
+        ("/ailments/spans", twice),
+        ("/ailments/spans/0/id", json!("fungus")),
+        ("/ailments/spans/0/part", json!("tail")),
+        ("/ailments/spans/1/part", json!("hand_l")),
+        ("/ailments/spans/0/start", json!(62)),
+        ("/ailments/spans/0/seconds", json!(4_000_000_000_u32)),
+        ("/ailments/spans/0/intensity", json!(0)),
+        ("/ailments/spans/0/intensity", json!(6)),
+        ("/ailments/spans/0/settled", json!(true)),
+        ("/ailments/spans/0/cut", json!(60)),
         ("/ailments/spans/0/cut", json!(100)),
-        ("/ailments/spans/1/cut", Value::Null),
-        ("/ailments/spans/1/seconds", json!("long")),
+        ("/ailments/spans/0/cut", Value::Null),
+        ("/ailments/spans/0/seconds", json!("long")),
         ("/native_modifiers", json!(7)),
     ] {
         let mut bad = good.clone();
@@ -705,5 +771,52 @@ fn damaged_effects_are_refused() {
             Err(_) => parent[key] = value.clone(),
         }
         assert!(restore(&start, &bad).is_err(), "{path} = {value}");
+    }
+}
+
+/// An import keeps its effects in the list until play changes one. Let the
+/// imported ones run out long before the first dose, then save at once. Only
+/// the new effect may be in that save, or it could not be loaded.
+#[test]
+fn the_first_dose_long_after_an_import_can_be_saved_at_once() {
+    let mut raw = character(START, &[]);
+    raw["player"]["effects"] = json!({
+        "adrenaline": {"12": {
+            "eff_type": "adrenaline", "bp": 12, "duration": 10, "intensity": 1
+        }},
+        "glare": {"12": {"eff_type": "glare", "bp": 12, "duration": 20, "intensity": 1}}
+    });
+    let start = import(&raw);
+    let mut world = start.clone();
+    wait(&mut world, 500);
+    give(&mut world, "drunk", 600, 0);
+    let state = saved(&reload(&start, &world));
+    assert_eq!(state["ailments"]["spans"].as_array().unwrap().len(), 1);
+}
+
+/// Every rush that a save holds still brings its comedown. Play marks a rush
+/// whose comedown something else brings, for example a longer dose, but such a
+/// rush is over and stays out of the save. Edits must not cancel a comedown.
+#[test]
+fn a_comedown_cannot_be_edited_away() {
+    let start = campaign(Wave::CURRENT);
+    let mut world = start.clone();
+    give(&mut world, "adrenaline", 100, 0);
+    wait(&mut world, 10);
+    give(&mut world, "adrenaline", 100, 0);
+    let good = saved(&reload(&start, &world));
+    let spans = good["ailments"]["spans"].as_array().unwrap();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        spans[0],
+        json!({"id": "adrenaline", "part": "num_bp", "start": 10, "seconds": 190, "intensity": 1})
+    );
+    for value in [true, false] {
+        let mut bad = good.clone();
+        bad["ailments"]["spans"][0]["settled"] = json!(value);
+        assert!(
+            serde_json::from_value::<crt_core::WorldSnapshot>(bad).is_err(),
+            "{value}"
+        );
     }
 }
