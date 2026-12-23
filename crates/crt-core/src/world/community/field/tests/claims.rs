@@ -16,6 +16,14 @@ fn rules(w: &mut World<'_>, save: Option<&BnSave>, seed: u64) {
 }
 
 fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
+    hunter(seed, kills, |n| {
+        n["op_of_u"]["anger"] = json!(anger);
+        n["personality"]["aggression"] = json!(aggression);
+    })
+}
+
+/// A hunt from a save of BN. `change` edits the record of its giver.
+fn hunter(seed: u64, kills: u32, change: impl FnOnce(&mut serde_json::Value)) -> World<'static> {
     let player = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2404,2400,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_mission":7,
         "active_missions":[7],"skills":{"speech":2}},"active_monsters":[],
@@ -23,12 +31,14 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
     let master = json!({"next_mission_id":8,"active_missions":[{"uid":7,"type_id":ZOMBIES,
         "npc_id":2,"player_id":1,"status":"in_progress","value":250000,"deadline":0,"monster_species":"ZOMBIE",
         "monster_kill_goal":100,"kill_count_to_reach":116,"target":[109,103,0],"follow_up":TRACKER}]});
-    let region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[{"id":2,
+    let mut npc = json!({"id":2,
         "name":"Neighbor","abs_pos":[2403,2400,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
         "attitude":1,"str_max":9,"int_max":8,"per_max":8,"skills":{"speech":2},
-        "op_of_u":{"trust":5,"value":0,"fear":0,"anger":anger,"owed":97},
-        "personality":{"aggression":aggression},"inv":[],"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
-        "missions_assigned":[7],"mission_selected":7},"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+        "op_of_u":{"trust":5,"value":0,"fear":0,"anger":0,"owed":97},
+        "personality":{"aggression":0},"inv":[],"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
+        "missions_assigned":[7],"mission_selected":7},"body":{"torso":{"hp_cur":83,"hp_max":87}}});
+    change(&mut npc);
+    let region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[npc]});
     imported(&fixture(player, master, region), seed)
 }
 

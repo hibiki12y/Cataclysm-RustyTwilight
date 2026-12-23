@@ -153,3 +153,38 @@ fn the_hardest_urgent_offer_comes_up_first() {
     let line = line.mission_line(crate::community::MissionTopic::Describe);
     assert_eq!(view.line, line.unwrap());
 }
+
+/// An insulted resident trusts the player less and bears a grudge. Both count
+/// for a false report, and the talk must show the same chance that then
+/// decides it, also in a game that is loaded between the two talks.
+#[test]
+fn an_insult_changes_the_chance_of_a_later_lie() {
+    let lie = |w: &World<'_>| {
+        let view = w.conversation(1).unwrap();
+        assert_eq!(view.topic, "TALK_MISSION_INQUIRE");
+        let mut trials = view.replies.iter().filter_map(|r| r.trial);
+        trials.find(|(kind, _)| *kind == TalkTrial::Lie).unwrap().1
+    };
+    let start = hunter(1, 99, |n| {
+        n["chatbin"]["first_topic"] = json!("TALK_REFUGEE_BEGGAR_1");
+    });
+    let mut w = start.clone();
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    let before = lie(&w);
+    answer(&mut w, 1, "Not yet.");
+    answer(&mut w, 1, "Get away from me.");
+    let mut w = resume(&start, &w);
+    w.interact_npc(1, NpcAction::Open).unwrap();
+    let shown = lie(&w);
+    assert!(shown < before);
+    for talk in [true, false] {
+        let mut w = w.clone();
+        let report = if talk {
+            answer(&mut w, 1, "I killed it.")
+        } else {
+            w.interact_npc(1, NpcAction::ClaimVictory).unwrap()
+        };
+        assert_eq!(report.claim.unwrap().chance, shown);
+        resume(&start, &w);
+    }
+}

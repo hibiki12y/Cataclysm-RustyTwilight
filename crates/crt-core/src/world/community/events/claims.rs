@@ -1,7 +1,7 @@
 //! The inquiry trial changes the issuer's decision, never the kill evidence.
 use super::super::{
-    data::effects, Community, FieldProgress, NativeReport, NativeTarget, NpcReport, QuestEvidence,
-    State,
+    data::effects, talk::TalkOpinion, Community, FieldProgress, NativeReport, NativeTarget,
+    NpcReport, QuestEvidence, State,
 };
 use super::{
     EventState, Fingerprint, Goal, MissionOpinion, Npc, Objective, Phase, Quest, QuestStatus, World,
@@ -152,6 +152,9 @@ pub(in crate::world::community) struct Input {
     kills: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target: Option<Target>,
+    /// What earlier conversations did to the resident's opinion.
+    #[serde(default, skip_serializing_if = "super::super::is_zero")]
+    talk: TalkOpinion,
 }
 
 /// If the next offer replaces the assignment, the living actor and its
@@ -261,7 +264,8 @@ impl EventState {
         let paid = self.payments.as_ref().and_then(|p| p.opinions.get(&n.id));
         let trust = i64::from(base.map_or(0, |o| o.trust))
             + i64::from(standing.map_or(0, |o| o.trust))
-            + i64::from(paid.map_or(0, |o| o.trust));
+            + i64::from(paid.map_or(0, |o| o.trust))
+            + i64::from(input.talk.trust);
         // NPCs without a saved personality use the neutral aggression baseline.
         let aggression = match &class.instructor {
             super::tuition::Instructor::Saved(record) => record.aggression,
@@ -272,6 +276,7 @@ impl EventState {
             + base.map_or(0, |o| angry(o.anger, o.fear))
             + standing.map_or(0, |o| angry(o.anger, o.fear))
             + paid.map_or(0, |o| angry(o.anger, o.fear))
+            + angry(input.talk.anger, input.talk.fear)
             + angry(trial.penalty.anger, trial.penalty.fear);
         let talk = |i: u8, p: u8, s: u8| i64::from(i) + i64::from(p) + 3 * i64::from(s);
         let score = i64::from(trial.difficulty)
@@ -322,6 +327,13 @@ impl EventState {
 }
 
 impl State {
+    /// Whether an opinion of a conversation decided about a false report.
+    pub(in crate::world::community) fn claims_after_talk(&self) -> bool {
+        let history = self.events.iter().flat_map(|e| &e.history);
+        history
+            .filter_map(|step| step.claim)
+            .any(|input| input.talk != TalkOpinion::default())
+    }
     pub(in crate::world::community) fn claimed_target(
         &self,
         id: u32,
@@ -424,6 +436,7 @@ impl World<'_> {
                 }),
                 _ => None,
             },
+            talk: n.talk_opinion(),
         };
         let record = c
             .state

@@ -104,11 +104,11 @@ struct Past {
 /// What a resident thinks of the player because of these conversations.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct TalkOpinion {
-    trust: i32,
-    fear: i32,
-    value: i32,
-    anger: i32,
+pub(super) struct TalkOpinion {
+    pub trust: i32,
+    pub fear: i32,
+    pub value: i32,
+    pub anger: i32,
 }
 
 /// What a resident thinks of the player for all reasons together. Four sums
@@ -261,6 +261,10 @@ pub(super) const TALK: Feature = Feature {
         ensure!(
             case.world.in_wave(WAVE) || case.saved.lent(case.npc.id) == 0,
             "a loan needs the rules of wave {WAVE}"
+        );
+        ensure!(
+            case.world.in_wave(WAVE) || !case.saved.claims_after_talk(),
+            "an opinion of a talk needs the rules of wave {WAVE}"
         );
         Ok(())
     }),
@@ -1097,6 +1101,13 @@ impl CommunityCatalog {
     /// The BN names of the conditions and effects that lock a reply.
     pub fn unsupported_talk(&self) -> (BTreeSet<&str>, BTreeSet<&str>) {
         self.0.topics.unsupported()
+    }
+}
+
+impl Npc {
+    pub(super) fn talk_opinion(&self) -> TalkOpinion {
+        let talk = self.features.talk.as_ref();
+        talk.map_or_else(TalkOpinion::default, |talk| talk.opinion)
     }
 }
 

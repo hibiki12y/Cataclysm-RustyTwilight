@@ -194,6 +194,8 @@ impl Trial {
         if let Some(o) = w.volunteer_opinions().and_then(|v| v.get(&npc.id)) {
             add(o.trust, o.value, o.anger);
         }
+        let o = npc.talk_opinion();
+        add(o.trust, o.value, o.anger);
         score.clamp(0, 100) as u8
     }
 }
