@@ -27,6 +27,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
         &mut Inventory {
             data: catalog(),
             native_world: true,
+            cataclysm: 0,
             turn: TURN,
             warnings: &mut Default::default(),
             remaining,

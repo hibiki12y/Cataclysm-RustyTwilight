@@ -228,6 +228,7 @@ mod tests {
         let inventory = Inventory {
             turn: 0,
             native_world: true,
+            cataclysm: 0,
             data: &data,
             warnings: &mut warnings,
             remaining: 0,

@@ -12,6 +12,7 @@ pub use deployment::{DeployedRobot, RobotDeployment};
 mod fungus;
 mod harvest;
 pub(super) use fungus::Conversion;
+mod imported;
 mod migration;
 pub use migration::HordeSighting;
 mod native;
@@ -111,6 +112,9 @@ struct Population {
     /// Every other permanent creature that appeared during play.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     births: Vec<births::Birth>,
+    /// Bodies that a BN save left here. Nobody in this game died for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bodies: Vec<imported::Body>,
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
@@ -263,6 +267,7 @@ impl Population {
             deployments: Vec::new(),
             broods: Vec::new(),
             births: Vec::new(),
+            bodies: Vec::new(),
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
         }
@@ -356,6 +361,8 @@ impl World<'_> {
                 && self.lifecycle.is_none(),
             "monster lifecycle requires a new world"
         );
+        let mut start = Population::new(0);
+        start.bodies = self.adopt_bodies(seed);
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
             native_evolution: None,
@@ -366,7 +373,7 @@ impl World<'_> {
             flames: Vec::new(),
             fungus: None,
             seed,
-            zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
+            zones: BTreeMap::from([(self.active_zone().into(), start)]),
             pursuits: BTreeMap::new(),
             hordes: None,
         });
@@ -452,8 +459,11 @@ impl World<'_> {
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
             .into_iter()
-            .flat_map(|p| p.changed.values())
-            .filter_map(|life| life.remains.as_ref())
+            .flat_map(|p| {
+                let own = p.changed.values().map(|life| &life.remains);
+                own.chain(p.bodies.iter().map(|body| &body.remains))
+            })
+            .flatten()
     }
 
     /// Whether a creature died at `died` and its body was one of `monster`
@@ -466,11 +476,11 @@ impl World<'_> {
         monster: &str,
     ) -> bool {
         let data = self.map.catalog();
-        self.lifecycle
-            .as_ref()
-            .and_then(|s| s.zones.get(zone))
-            .and_then(|p| p.changed.get(&slot))
-            .is_some_and(|f| {
+        let Some(p) = self.lifecycle.as_ref().and_then(|s| s.zones.get(zone)) else {
+            return false;
+        };
+        p.imported_body(slot, (died, seen), monster)
+            || p.changed.get(&slot).is_some_and(|f| {
                 f.revivals > 0
                     || (f.dead
                         && f.remains.as_ref().map_or(true, |body| {
@@ -591,10 +601,11 @@ impl World<'_> {
             return;
         };
         let now = self.elapsed_moves;
-        let population = s
-            .zones
-            .entry(self.active_zone().into())
-            .or_insert_with(|| Population::new(now));
+        let population = s.zones.entry(self.active_zone().into()).or_insert_with(|| {
+            let mut new = Population::new(now);
+            new.bodies = self.adopt_bodies(s.seed);
+            new
+        });
         population.revive(self, now);
         let aged = |born| start.saturating_sub(born) / DAY != now.saturating_sub(born) / DAY;
         if reenter
@@ -611,6 +622,7 @@ impl World<'_> {
         }
         let native = s.native_evolution.filter(|c| c.factor > 0);
         self.lifecycle = Some(s);
+        self.raise_imported();
         let Some(clock) = native else {
             return;
         };

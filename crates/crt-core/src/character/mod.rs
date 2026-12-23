@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{catalog::optional, mapgen::ItemGroups, Calendar, Catalog, Survivor};
-pub use gear::{NativeItemState, RobotItemState, StartingItem};
+pub use gear::{CorpseState, NativeItemState, RobotItemState, StartingItem};
 pub use select::{Attributes, CharacterOptions, Points};
 
 const KINDS: &[&str] = &[

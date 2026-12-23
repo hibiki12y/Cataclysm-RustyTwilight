@@ -6,6 +6,7 @@
 //! rule and one line in [`BIRTHS`] or [`BODIES`].
 
 use super::{
+    imported,
     offspring::{Offspring, Side},
     Fate, Monster, Population, World, DAY, MOVES_PER_TURN, REVIVAL,
 };
@@ -42,10 +43,13 @@ pub(in crate::world) enum SlotRange {
     Guards,
     /// Temporary creatures outside the population.
     Summons,
+    /// Bodies from a BN save. A body has the number of its creature, and
+    /// here the creature is not known. One that rises is a birth.
+    Bodies,
 }
 
 /// The first number of each range. It ends where the next one starts.
-const RANGES: [(SlotRange, usize); 12] = [
+const RANGES: [(SlotRange, usize); 13] = [
     // A native area has at most 120x120 ordinary spawns.
     (SlotRange::Map, 0),
     (SlotRange::Packs, 1 << 20),
@@ -61,6 +65,7 @@ const RANGES: [(SlotRange, usize); 12] = [
     (SlotRange::Gifts, 1 << 28),
     (SlotRange::Guards, 1 << 29),
     (SlotRange::Summons, 1 << 30),
+    (SlotRange::Bodies, 1 << 31),
 ];
 
 const _: () = {
@@ -94,7 +99,7 @@ impl SlotRange {
     pub(super) fn check(slot: usize, actor: &Monster<'_>) -> Result<()> {
         let range = Self::of(slot);
         ensure!(
-            range != Self::Summons
+            !matches!(range, Self::Summons | Self::Bodies)
                 && actor.offspring.is_some() == matches!(range, Self::Births | Self::Offspring)
                 && actor.deployed.is_some() == (range == Self::Robots)
                 && actor.mission_pet.is_some() == (range == Self::Gifts),
@@ -118,6 +123,10 @@ pub(in crate::world) struct BirthCause {
 
 /// Every cause of a permanent birth without a record of its own.
 static BIRTHS: &[&BirthCause] = &[
+    &imported::RISEN[0],
+    &imported::RISEN[1],
+    &imported::RISEN[2],
+    &imported::RISEN[3],
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -126,7 +135,7 @@ static BIRTHS: &[&BirthCause] = &[
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Birth {
     pub(super) at: u64,
-    cause: Cow<'static, str>,
+    pub(super) cause: Cow<'static, str>,
     pub(in crate::world) kind: String,
     /// Species of the creature that made this one. A species stays true
     /// when the maker has grown up, left the map or was only summoned.
@@ -137,7 +146,7 @@ pub(in crate::world) struct Birth {
     )]
     pub(in crate::world) maker: Option<String>,
     pub(in crate::world) side: Side,
-    position: Point,
+    pub(super) position: Point,
 }
 
 impl Birth {
@@ -179,7 +188,6 @@ impl Birth {
 }
 
 /// The creature to add. The caller has chosen the square.
-#[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
 pub(in crate::world) struct Newborn<'b> {
     pub(in crate::world) kind: &'b str,
     pub(in crate::world) maker: Option<&'b str>,
@@ -208,7 +216,6 @@ impl<'a> World<'a> {
     /// Add a permanent creature and its record. An error leaves both out.
     /// The new creature shifts later ones in the list, so look actors up by
     /// their number afterwards. It earns no moves for the time before now.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
     pub(in crate::world) fn give_birth(
         &mut self,
         cause: &BirthCause,
@@ -302,6 +309,7 @@ impl<'a> World<'a> {
         let body = self
             .corpses()
             .find(|c| c.slot == slot && !c.pulped)
+            .filter(|c| SlotRange::of(c.slot) != SlotRange::Bodies)
             .context("no whole body")?;
         let (at, died_at) = (body.position, body.died_at);
         let def = self
@@ -348,7 +356,7 @@ impl<'a> World<'a> {
             .context("no whole body")
             .and_then(|fate| {
                 fate.turn(data, rules, now, cause)?;
-                self.clear_rotted(life.seed, zone, fate);
+                self.clear_rotted(life.seed, zone, &mut fate.remains, |n| n);
                 Ok(())
             });
         self.lifecycle = Some(life);
@@ -884,6 +892,7 @@ mod tests {
             (SlotRange::Gifts, 268_435_456),
             (SlotRange::Guards, 536_870_912),
             (SlotRange::Summons, 1_073_741_824),
+            (SlotRange::Bodies, 2_147_483_648),
         ] {
             assert_eq!(range.start(), first);
             assert_eq!(SlotRange::of(first), range);
@@ -904,7 +913,12 @@ mod tests {
             assert!(SlotRange::check(range.start(), own).is_ok(), "{range:?}");
             assert!(SlotRange::check(range.start(), other).is_err(), "{range:?}");
         }
-        for range in [SlotRange::Robots, SlotRange::Gifts, SlotRange::Summons] {
+        for range in [
+            SlotRange::Robots,
+            SlotRange::Gifts,
+            SlotRange::Summons,
+            SlotRange::Bodies,
+        ] {
             assert!(SlotRange::check(range.start(), kit).is_err(), "{range:?}");
         }
         assert_eq!(slot, SlotRange::Births.start());
