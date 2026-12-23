@@ -100,7 +100,10 @@ fn data() -> &'static Catalog {
         let rows = json!([
             {"type":"terrain","id":"ground","name":"ground","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
             {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
-            {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"}
+            {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
+            {"type":"mutation","id":"INATTENTIVE","name":{"str":"Inattentive"},"points":-1,"description":"x"},
+            {"type":"MONSTER","id":"hunter","name":"hunter","hp":80,"speed":100,"aggression":100,"morale":100,"vision_day":18,"melee_dice":1,"melee_dice_sides":2,"flags":["SEES"]},
+            {"type":"MONSTER","id":"grazer","name":"grazer","hp":80,"speed":100,"aggression":-99,"morale":100,"vision_day":18,"melee_dice":1,"melee_dice_sides":2,"flags":["SEES"]}
         ]);
         Catalog::from_json(&rows.to_string()).unwrap()
     })
@@ -173,4 +176,21 @@ fn a_refused_peek_changes_nothing() {
         let after = serde_json::to_value(world.snapshot().unwrap()).unwrap();
         assert_eq!(before, after);
     }
+}
+
+/// Creatures are listed hostile first and then by distance. An inattentive
+/// survivor gets the order by distance alone, as BN does.
+#[test]
+fn hostile_creatures_come_first_unless_inattentive() {
+    let order = |traits: &[&str]| {
+        let mut world = room(Wave::CURRENT);
+        world.enable_mutations(traits).unwrap();
+        world.spawn_monster(at(2, 3), "grazer").unwrap();
+        world.spawn_monster(at(2, 1), "hunter").unwrap();
+        let gaze = world.gaze();
+        let seen = world.creatures_in_view(&gaze);
+        seen.iter().map(|s| s.distance).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&[]), [3, 1]);
+    assert_eq!(order(&["INATTENTIVE"]), [1, 3]);
 }
