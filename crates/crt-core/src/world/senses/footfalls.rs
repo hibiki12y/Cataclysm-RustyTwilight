@@ -124,7 +124,7 @@ impl World<'_> {
             || self.in_wave(gates::COMBAT_MONSTER_GAIT)
                 && steps.len() <= MAX_NOISES
                 && steps.iter().all(|s| {
-                    s.heard > 0 && s.at <= now && s.mark.is_none_or(|p| map.at(p).is_some())
+                    s.heard > 0 && s.at <= now && s.mark.map_or(true, |p| map.at(p).is_some())
                 })
     }
 }

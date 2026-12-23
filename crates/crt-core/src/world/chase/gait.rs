@@ -150,10 +150,10 @@ impl<'a> World<'a> {
             && self
                 .senses
                 .as_ref()
-                .is_none_or(|s| !s.calendar.at(now).is_night)
-            && self.weather().is_none_or(|w| {
-                !self.map.catalog().climate.sunless(&w.id)
-            })
+                .map_or(true, |s| !s.calendar.at(now).is_night)
+            && self
+                .weather()
+                .map_or(true, |w| !self.map.catalog().climate.sunless(&w.id))
     }
 
     /// monster::will_move_to without the other creatures. None if the square
@@ -367,7 +367,7 @@ impl<'a> World<'a> {
                 .timers
                 .state
                 .route
-                .get_or_insert_default()
+                .get_or_insert_with(Default::default)
                 .asked = true;
         }
     }
@@ -532,7 +532,7 @@ impl<'a> World<'a> {
                 .timers
                 .state
                 .route
-                .get_or_insert_default();
+                .get_or_insert_with(Default::default);
             if route.goal != on_map {
                 route.goal = on_map;
                 route.asked = true;
@@ -551,7 +551,7 @@ impl<'a> World<'a> {
                 .timers
                 .state
                 .route
-                .get_or_insert_default();
+                .get_or_insert_with(Default::default);
             route.asked = false;
             route.squares = way.clone().unwrap_or_default();
             if way.is_some() {
@@ -1037,7 +1037,7 @@ impl Map<'_> {
 
     /// Whether no floor covers `p`: the test of BN's can_climb_over.
     fn open_above(&self, p: Point) -> bool {
-        if self.at(p).is_none_or(|c| c.terrain.roof.is_some()) {
+        if self.at(p).map_or(true, |c| c.terrain.roof.is_some()) {
             return false;
         }
         match self.overhead_at(p) {

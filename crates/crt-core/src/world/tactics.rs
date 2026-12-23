@@ -702,12 +702,9 @@ impl<'a> World<'a> {
             return None;
         }
         if def.flags.contains("GROUP_BASH") {
-            let Some(away) = crate::Direction::ALL
+            let away = crate::Direction::ALL
                 .into_iter()
-                .find(|&dir| p.neighbor(dir) == Some(from))
-            else {
-                return None;
-            };
+                .find(|&dir| p.neighbor(dir) == Some(from))?;
             let mut previous = from;
             for n in 2..=5 {
                 let Some(next) = previous.neighbor(away) else {
