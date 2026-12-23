@@ -1052,7 +1052,12 @@ impl World<'_> {
     }
 
     /// Callers validate reach for a drop or the flight path for a throw.
-    pub(super) fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+    pub(super) fn place_carried_and_leave(
+        &mut self,
+        id: u64,
+        count: u16,
+        position: Point,
+    ) -> Outcome {
         let worn = self.worn_armor_ids().any(|it| it == id);
         // BN item::on_takeoff switches a part off while the survivor still has
         // it. A worn garment is one item, so placing it cannot fail after this.

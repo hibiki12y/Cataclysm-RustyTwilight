@@ -19,8 +19,7 @@ fn check_crops(fresh: &Settlement, saved: &Settlement, fertilizer: bool) -> Resu
             let imported = crop.fertilizer == Some(Fertilizer::Imported);
             let token = match (crop.before, first) {
                 (Some(_), Some(first)) => {
-                    first.fertilizer == crop.fertilizer
-                        || first.fertilizer.is_none() && !imported
+                    first.fertilizer == crop.fertilizer || first.fertilizer.is_none() && !imported
                 }
                 _ => !imported,
             };

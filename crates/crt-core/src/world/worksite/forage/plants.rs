@@ -275,8 +275,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         for spawn in data.forage_loot(group, self.player, &mut work.rolls)? {
             let kind = data.item_kind(&spawn.id);
-            let Some(kind) = kind.filter(|_| data.spawn_enabled(SpawnKind::Item, &spawn.id))
-            else {
+            let Some(kind) = kind.filter(|_| data.spawn_enabled(SpawnKind::Item, &spawn.id)) else {
                 continue;
             };
             let count = u16::try_from(spawn.count).context("too many foraged items")?;

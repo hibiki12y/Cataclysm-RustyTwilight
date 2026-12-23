@@ -346,7 +346,9 @@ fn restore_refuses_a_forged_token() {
     assert_ne!(forged, text);
     let mut copy = farm().0;
     let snapshot = serde_json::from_str(&forged).unwrap();
-    let why = copy.restore_snapshot(&snapshot, |_| Ok(bare('.'))).unwrap_err();
+    let why = copy
+        .restore_snapshot(&snapshot, |_| Ok(bare('.')))
+        .unwrap_err();
     assert!(format!("{why:#}").contains("fertilizer"), "{why:#}");
 }
 
@@ -359,7 +361,10 @@ fn roots_need_a_digging_tool() {
     let lines = offers(&w);
     assert_eq!(lines[1].2, Err("You have no tool to dig with.".into()));
     give(&mut w, "shovel");
-    assert_eq!(offers(&w)[1], ("forage_hickory_root", String::new(), Ok(2100)));
+    assert_eq!(
+        offers(&w)[1],
+        ("forage_hickory_root", String::new(), Ok(2100))
+    );
     finish(&mut w, "forage_hickory_root", "");
     assert_eq!(terrain(&w), "t_tree_hickory_dead");
     assert!((1..=3).contains(&count(&w, "hickory_root", Some(HERE))));
@@ -459,7 +464,11 @@ fn a_filter_mask_keeps_the_poppy_away() {
                 if mask {
                     let id = give(&mut w, "mask_gas");
                     let worn = w.apply(Action::ToggleInstance(id));
-                    assert!(matches!(worn, Outcome::Worn(_)), "{worn:?} {:?}", w.instance(id));
+                    assert!(
+                        matches!(worn, Outcome::Worn(_)),
+                        "{worn:?} {:?}",
+                        w.instance(id)
+                    );
                 }
                 w.advance_time(n * 600 + 100).unwrap();
                 let report = finish(&mut w, "forage_poppy", "");

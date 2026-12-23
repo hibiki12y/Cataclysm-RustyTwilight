@@ -252,7 +252,10 @@ pub(in crate::world::worksite) const FERTILIZE: Job = Job {
         }
         world.fertilize_crop(at)?;
         Ok(Finish {
-            said: vec![words("작물에 비료를 주었습니다.", "You fertilize the plant.")],
+            said: vec![words(
+                "작물에 비료를 주었습니다.",
+                "You fertilize the plant.",
+            )],
             next: None,
         })
     },
@@ -278,10 +281,16 @@ impl World<'_> {
     fn diggable_hickory(&self, order: &Order) -> Result<(), Words> {
         self.flora_square(order, &HICKORIES)?;
         if !self.carried_quality("DIG") {
-            return Err(words("땅 파는 도구가 없습니다.", "You have no tool to dig with."));
+            return Err(words(
+                "땅 파는 도구가 없습니다.",
+                "You have no tool to dig with.",
+            ));
         }
         if self.map.catalog().terrain("t_tree_hickory_dead").is_none() {
-            return Err(words("뿌리를 캘 수 없습니다.", "Its root cannot be dug up."));
+            return Err(words(
+                "뿌리를 캘 수 없습니다.",
+                "Its root cannot be dug up.",
+            ));
         }
         Ok(())
     }

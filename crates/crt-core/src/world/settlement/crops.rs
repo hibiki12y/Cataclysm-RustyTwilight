@@ -451,8 +451,8 @@ impl World<'_> {
             taint,
             fertilized,
         } = plant;
-        let fertilizer = (fertilized && self.in_wave(gates::W_FORAGE))
-            .then_some(Fertilizer::Imported);
+        let fertilizer =
+            (fertilized && self.in_wave(gates::W_FORAGE)).then_some(Fertilizer::Imported);
         let (map, site) = self.floor_parts(zone)?;
         let stage = map
             .at(at)

@@ -45,10 +45,7 @@ impl Yield {
     fn pair(value: &Value, or: i32) -> [i32; 2] {
         let number = |v: &Value| v.as_f64().map(|n| (n * UNIT).round() as i32);
         let both = match value.as_array() {
-            Some(pair) => (
-                pair.first().and_then(number),
-                pair.get(1).and_then(number),
-            ),
+            Some(pair) => (pair.first().and_then(number), pair.get(1).and_then(number)),
             None => (number(value), number(value)),
         };
         let (a, b) = (both.0.unwrap_or(or), both.1.unwrap_or(or));
@@ -56,7 +53,7 @@ impl Yield {
     }
 
     fn read(v: &Value) -> Option<Self> {
-        Some(Self {
+        v.is_object().then_some(Self {
             drop: v["drop"].as_str().unwrap_or("null").to_owned(),
             base: Self::pair(&v["base_num"], 1000),
             scale: Self::pair(&v["scale_num"], 0),
@@ -65,7 +62,6 @@ impl Yield {
                 .map_or(1000, |n| u32::try_from(n.max(1)).unwrap_or(u32::MAX)),
             no_auto_pickup: v["no_auto_pickup"].as_bool().unwrap_or(false),
         })
-        .filter(|_| v.is_object())
     }
 
     /// The number of items for a survival level and a die from 0 to below 1:
@@ -114,9 +110,10 @@ impl Catalog {
         hash.record(&("forage", site))?;
         for table in [&self.terrain, &self.furniture] {
             for (name, entry) in &table.entries {
-                let examine = entry.site.examine.as_deref().filter(|action| {
-                    PICKING.contains(action) || OTHER_ACTIONS.contains(action)
-                });
+                let examine =
+                    entry.site.examine.as_deref().filter(|action| {
+                        PICKING.contains(action) || OTHER_ACTIONS.contains(action)
+                    });
                 if examine.is_some() || !entry.site.harvest.is_empty() {
                     hash.record(&(name, examine, &entry.site.harvest))?;
                 }
@@ -187,7 +184,8 @@ mod tests {
     #[test]
     fn the_shipped_lists() {
         let data = crate::catalog::checkout::data();
-        let drops = |list: &[Yield]| -> Vec<String> { list.iter().map(|y| y.drop.clone()).collect() };
+        let drops =
+            |list: &[Yield]| -> Vec<String> { list.iter().map(|y| y.drop.clone()).collect() };
         let apple = &data.terrain("t_tree_apple").unwrap().site.harvest.0;
         assert_eq!(drops(&apple[2]), ["apple", "stick_long"]);
         assert!(apple[2][1].no_auto_pickup && !apple[2][0].no_auto_pickup);

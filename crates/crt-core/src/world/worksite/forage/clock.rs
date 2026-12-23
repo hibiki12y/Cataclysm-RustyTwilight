@@ -152,7 +152,9 @@ mod tests {
         assert_eq!(count(0., 120.), 224);
         assert_eq!(sap_charges(0, DAY, 14), 21);
         // One wait and many short ones give the same.
-        let split: u64 = (0..1000).map(|i| sap_charges(i * 86, (i + 1) * 86, 30)).sum();
+        let split: u64 = (0..1000)
+            .map(|i| sap_charges(i * 86, (i + 1) * 86, 30))
+            .sum();
         assert_eq!(split, sap_charges(0, 86_000, 30));
     }
 }

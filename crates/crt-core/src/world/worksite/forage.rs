@@ -91,10 +91,7 @@ impl Found {
         ] {
             if !list.is_empty() {
                 let list = listed(list);
-                said.push(Words::new(
-                    format!("{ko}: {list}"),
-                    format!("{en}: {list}"),
-                ));
+                said.push(Words::new(format!("{ko}: {list}"), format!("{en}: {list}")));
             }
         }
         said
@@ -195,19 +192,14 @@ impl<'a> World<'a> {
             .any(|i| i.position.is_none() && serves(self.item_id(i.kind)))
             || self
                 .installed_bionics()
-                .filter(|(b, _)| {
-                    !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id)
-                })
+                .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
                 .filter_map(|(b, _)| b.fake_item.as_deref())
                 .any(serves)
     }
 
     /// The items that lie on a square, the oldest first.
     fn lying_on(&self, p: Point) -> Vec<ItemInstance> {
-        let mut items: Vec<_> = self
-            .instances()
-            .filter(|i| i.position == Some(p))
-            .collect();
+        let mut items: Vec<_> = self.instances().filter(|i| i.position == Some(p)).collect();
         items.sort_by_key(|i| i.id);
         items
     }

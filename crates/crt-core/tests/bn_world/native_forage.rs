@@ -99,7 +99,10 @@ fn reloaded(save: &BnSave, w: &World<'_>) -> World<'static> {
     let mut copy = start_grove(save);
     copy.restore_snapshot(&snapshot, |_| unreachable!())
         .unwrap();
-    assert_eq!(serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(), bytes);
+    assert_eq!(
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+        bytes
+    );
     copy
 }
 
@@ -165,7 +168,10 @@ fn imported_fertilizer_counts_once() {
     assert_eq!(crop.fertilizer, Some(Fertilizer::Imported));
     let mut w = reloaded(&save, &w);
     let offers = w.work_offers(Worker::Survivor, &Target::Square(BED));
-    let line = offers.iter().find(|o| o.job.id == "crop_fertilize").unwrap();
+    let line = offers
+        .iter()
+        .find(|o| o.job.id == "crop_fertilize")
+        .unwrap();
     let why = line.plan.as_ref().unwrap_err();
     assert_eq!(why.en, "This plant has already been fertilized.");
     let order = line.order.clone();
