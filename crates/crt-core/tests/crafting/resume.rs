@@ -23,6 +23,12 @@ fn pack() -> &'static Catalog {
             {"type":"COMESTIBLE","id":"apple","comestible_type":"FOOD","weight":"100 g","volume":"100 ml",
                 "spoils_in":"4 hours","calories":20},
             {"type":"GENERIC","id":"box","weight":"1 g","volume":"1 ml"},
+            {"type":"COMESTIBLE","id":"pills","comestible_type":"MED","weight":"1 g","volume":"100 ml","charges":3,
+                "stack_size":3},
+            {"type":"recipe","result":"box","id_suffix":"oiled","time":"1 m","tools":[[["glue",-1]]],
+                "components":[[["plank",4]]]},
+            {"type":"recipe","result":"box","id_suffix":"shared","time":"1 m",
+                "tools":[[["lamp",40]],[["lamp",40],["torch",20]]],"components":[[["plank",4]]]},
             {"type":"CONTAINER","id":"jar","weight":"10 g","volume":"500 ml","contains":"500 ml","seals":true,"watertight":true},
             {"type":"COMESTIBLE","id":"juice","comestible_type":"DRINK","phase":"liquid","weight":"1 g","volume":"100 ml",
                 "charges":1,"spoils_in":"4 hours","calories":5},
@@ -37,6 +43,8 @@ fn pack() -> &'static Catalog {
             {"type":"recipe","result":"box","id_suffix":"instant","components":[[["plank",4]]]},
             {"type":"recipe","result":"box","id_suffix":"twice","time":"1 m",
                 "components":[[["plank",2],["saw",1]],[["plank",3]]]},
+            {"type":"recipe","result":"box","id_suffix":"drink","time":"1 m",
+                "components":[[["plank",4]],[["juice",1]]]},
             {"type":"recipe","result":"box","id_suffix":"apple","time":"1 m","components":[[["apple",1]]]}
         ]);
         let dir = std::env::temp_dir().join(format!("crt-resume-{}", std::process::id()));
@@ -618,6 +626,133 @@ fn what_a_job_cannot_hold_stays_an_item() {
         refused(&mut w, id);
         w.take_apart(id).unwrap();
         assert_eq!(loose(&w, "plank"), planks);
+    }
+}
+
+/// What: a kept stack that the recipe only wants present can be saved. Why:
+/// BN asks nothing of a kept stack with a count of 0 or more, also when the
+/// recipe has a negative count. How: continue for a while and load.
+#[test]
+fn a_kept_stack_of_a_present_tool_can_be_saved() {
+    for count in [0, 20] {
+        let mut w = room();
+        let mut state = craft("box_oiled", 5_000_000);
+        (state.tools, state.prepaid) = (vec![tool("glue", count)], true);
+        let id = item(&mut w, state);
+        assert!(!resume(&mut w, id, 100).completed);
+        let mut w = reload(&w);
+        let report = w.craft_for(recipes(), "box_oiled", 1, 6_000).unwrap();
+        assert!(report.completed);
+    }
+}
+
+/// What: one kept tool stands for every group that lists it. Why: BN selects a
+/// new tool only for a group without a kept one. How: two groups share the
+/// lamp, with one and with two selections of it.
+#[test]
+fn one_kept_tool_serves_two_groups() {
+    for (tools, left) in [
+        (vec![tool("lamp", 40)], 30),
+        (vec![tool("lamp", 40), tool("lamp", 40)], 10),
+    ] {
+        let mut w = room();
+        let mut state = craft("box_shared", 5_000_000);
+        state.tools = tools;
+        let id = item(&mut w, state);
+        let lamp = charged(&mut w, "lamp", 50);
+        assert!(resume(&mut w, id, 6_000).completed);
+        assert_eq!(w.tool_charges(lamp), Some(left));
+    }
+}
+
+/// What: taking an item with a drink apart gives a save that loads, with and
+/// without a stored rot. Why: without one the importer already dates the drink
+/// to now. How: one hour passes, then take apart and reload.
+#[test]
+fn a_fresh_drink_in_a_part_can_be_saved() {
+    for rot in [None, Some(3_600)] {
+        let mut w = room();
+        let mut state = craft("box_instant", 0);
+        state.parts.push(StartingItem {
+            container: Some("jar".into()),
+            charges: Some(1),
+            rot_seconds: rot,
+            ..part("juice", 1)
+        });
+        let id = item(&mut w, state);
+        w.advance_time(3_600 * 100).unwrap();
+        w.take_apart(id).unwrap();
+        let w = reload(&w);
+        let found = w.instances().find(|it| w.item_id(it.kind) == "jar");
+        let age = w.food(found.unwrap().id).unwrap().age_seconds;
+        assert_eq!(age, u64::from(rot.unwrap_or(0)));
+    }
+}
+
+/// What: a loose liquid is warned about and lost, a liquid in a container is
+/// neither. Why: acceptance 2, a rule of CRT. How: take apart and abandon.
+#[test]
+fn only_a_loose_liquid_is_lost() {
+    let spills = |w: &World<'_>| w.unfinished_items(recipes())[0].spills;
+    let state = |vessel: Option<&str>| {
+        let mut state = craft("box_instant", 0);
+        state.parts.push(StartingItem {
+            container: vessel.map(Into::into),
+            charges: Some(1),
+            rot_seconds: Some(0),
+            ..part("juice", 1)
+        });
+        state
+    };
+    let mut w = room();
+    item(&mut w, state(Some("jar")));
+    assert!(!spills(&w));
+    let mut w = room();
+    let id = item(&mut w, state(None));
+    assert!(spills(&w));
+    w.take_apart(id).unwrap();
+    assert_eq!((loose(&w, "plank"), loose(&w, "juice")), (4, 0));
+    assert!(w.instances().all(|it| w.contents(it.id).is_none()));
+    // The same for a job that is abandoned.
+    let mut w = room();
+    let mut state = craft("box_either", 0);
+    state.needed.insert("juice".into(), 1);
+    state.parts.push(StartingItem {
+        charges: Some(1),
+        rot_seconds: Some(0),
+        ..part("juice", 1)
+    });
+    state.recipe = "box_drink".into();
+    let id = item(&mut w, state);
+    assert!(!resume(&mut w, id, 100).completed);
+    w.cancel_craft().unwrap();
+    assert_eq!((loose(&w, "plank"), loose(&w, "juice")), (4, 0));
+    assert!(w.instances().all(|it| w.contents(it.id).is_none()));
+}
+
+/// What: each stack rounds its volume up on its own. Why: item::volume of a
+/// craft adds the volumes of its parts. How: two stacks of one charge in packs
+/// of three, in two rows and in one, then a stack above the limit of one part.
+#[test]
+fn every_stack_rounds_its_own_volume() {
+    let copies = StartingItem {
+        charges: Some(1),
+        ..part("pills", 2)
+    };
+    for (parts, volume) in [
+        (vec![stack("pills", 1), stack("pills", 1)], 68),
+        (vec![copies], 68),
+        (vec![stack("pills", 72_001)], 2_400_034),
+    ] {
+        let mut w = room();
+        let before = w.load();
+        let kind = pack().item_kind("craft").unwrap();
+        let id = w.give_starting_item(kind).unwrap();
+        let mut state = craft("box", 0);
+        state.parts = parts;
+        w.update_item_state(id, |s| s.craft = Some(Box::new(state)))
+            .unwrap();
+        assert_eq!(w.load().volume_ml - before.volume_ml, volume);
     }
 }
 

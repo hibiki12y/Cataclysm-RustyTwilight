@@ -42,6 +42,9 @@ pub struct CachedTool {
 const MAX_TEXT: usize = 256;
 const MAX_TOOLS: usize = 128;
 const MAX_COPIES: u64 = u16::MAX as u64;
+/// Charges of all rows together, far above what a recipe of BN needs. It
+/// bounds the number of stacks that a job makes of them.
+const MAX_CHARGES: u64 = 1 << 30;
 
 impl UnfinishedCraft {
     /// `item_counter` of a finished craft.
@@ -53,7 +56,7 @@ impl UnfinishedCraft {
     }
 
     pub(crate) fn valid(&self) -> bool {
-        let mut copies = 0;
+        let (mut copies, mut charges) = (0, 0);
         !self.recipe.is_empty()
             && self.recipe.len() <= MAX_TEXT
             && self.batch > 0
@@ -65,39 +68,47 @@ impl UnfinishedCraft {
             && self
                 .parts
                 .iter()
-                .all(|part| Self::valid_part(part, &mut copies))
+                .all(|part| Self::valid_part(part, &mut copies, &mut charges))
     }
 
     /// A part, with everything inside it, holds no other craft.
-    fn valid_part(part: &StartingItem, copies: &mut u64) -> bool {
+    fn valid_part(part: &StartingItem, copies: &mut u64, charges: &mut u64) -> bool {
         *copies = copies.saturating_add(u64::from(part.count));
+        let held = u64::from(part.count) * u64::from(part.charges.unwrap_or(0));
+        *charges = charges.saturating_add(held);
         part.count > 0
             && *copies <= MAX_COPIES
+            && *charges <= MAX_CHARGES
             && part.native.as_ref().map_or(true, Self::valid_state)
             && part
                 .contents
                 .iter()
                 .chain(&part.gun_mods)
-                .all(|inner| Self::valid_part(inner, copies))
+                .all(|inner| Self::valid_part(inner, copies, charges))
     }
 
     fn valid_state(state: &NativeItemState) -> bool {
-        state.craft.is_none() && state.magazine.as_deref().map_or(true, Self::valid_state)
+        // The part becomes an item again, so it needs a state that an item
+        // may have.
+        state.craft.is_none() && state.valid()
     }
 
     /// The text of the ids and the variables, for the size limit of a state.
+    /// Every copy of a row gets its own variables.
     pub(crate) fn text_bytes(&self) -> usize {
         fn part(it: &StartingItem) -> usize {
             let vars = it.native.iter().flat_map(|s| &s.vars);
-            it.id.len()
-                + vars.map(|(k, v)| k.len() + v.len()).sum::<usize>()
-                + it.contents
-                    .iter()
-                    .chain(&it.gun_mods)
-                    .map(part)
-                    .sum::<usize>()
+            let vars: usize = vars.map(|(k, v)| k.len() + v.len()).sum();
+            let inner = it.contents.iter().chain(&it.gun_mods).map(part);
+            inner.fold(
+                it.id
+                    .len()
+                    .saturating_add(vars.saturating_mul(it.count as usize)),
+                usize::saturating_add,
+            )
         }
-        self.recipe.len() + self.parts.iter().map(part).sum::<usize>()
+        let parts = self.parts.iter().map(part);
+        parts.fold(self.recipe.len(), usize::saturating_add)
     }
 }
 
@@ -137,6 +148,37 @@ mod tests {
             c.needed.insert("plank".into(), 0);
         }));
         assert!(!changed(|c| c.parts.push(StartingItem::default())));
+        let row = |count, charges, native| StartingItem {
+            id: "glue".into(),
+            count,
+            charges,
+            native,
+            ..Default::default()
+        };
+        let with = |part: StartingItem| {
+            let mut it = craft();
+            it.parts = vec![part];
+            it
+        };
+        assert!(with(row(1, Some(72_000), None)).valid());
+        assert!(!with(row(65_535, Some(u32::MAX), None)).valid());
+        // States that no item may have.
+        let fuse = NativeItemState {
+            fuse: Some(0),
+            ..Default::default()
+        };
+        assert!(!with(row(1, None, Some(fuse))).valid());
+        let unnamed = NativeItemState {
+            vars: [(String::new(), "x".into())].into(),
+            ..Default::default()
+        };
+        assert!(!with(row(1, None, Some(unnamed))).valid());
+        // Each copy counts its variables.
+        let long = NativeItemState {
+            vars: [("note".into(), "x".repeat(100))].into(),
+            ..Default::default()
+        };
+        assert!(with(row(1_000, None, Some(long))).text_bytes() > 100_000);
     }
 
     /// What: no part may hide a second craft. Why: the parts come back as

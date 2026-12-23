@@ -204,14 +204,7 @@ impl World<'_> {
         in_reach
             .filter_map(|it| {
                 let craft = self.item_state(it.id)?.craft.as_deref()?;
-                let data = self.map().catalog();
-                let spills = craft.parts.iter().any(|part| {
-                    let mut names = Vec::new();
-                    row_names(part, &mut names);
-                    names
-                        .iter()
-                        .any(|n| data.item_definition(n).is_some_and(|d| d.liquid))
-                });
+                let spills = craft.parts.iter().any(|row| self.is_loose_liquid(row));
                 let mut entry = UnfinishedItem {
                     id: it.id,
                     recipe: craft.recipe.clone(),
@@ -286,8 +279,7 @@ impl World<'_> {
         let place = next.product_square()?;
         let mut ids = Vec::new();
         for row in &parts {
-            let data = next.map().catalog();
-            if data.item_definition(&row.id).is_some_and(|d| d.liquid) && row.container.is_none() {
+            if next.is_loose_liquid(row) {
                 continue;
             }
             match Part::from_gear(&next, row) {
@@ -303,13 +295,21 @@ impl World<'_> {
         Ok(())
     }
 
+    /// A liquid without a container, which is lost when it comes out.
+    fn is_loose_liquid(&self, row: &StartingItem) -> bool {
+        let data = self.map().catalog();
+        row.container.is_none() && data.item_definition(&row.id).is_some_and(|d| d.liquid)
+    }
+
     /// A row that a job cannot hold keeps what is inside it.
     fn place_part_row(&mut self, place: crate::Point, row: &StartingItem) -> Result<()> {
         let ids = self.place_bn_stack(place, std::slice::from_ref(row))?;
         if self.needs.is_none() {
             return Ok(());
         }
-        // The importer counts rot from turn zero, but BN froze it until now.
+        // BN froze the rot until now. The importer counts a stored rot from
+        // turn zero, so its birth is at or before zero. Without one the birth
+        // is zero or already the present.
         let now = i128::from(self.elapsed_moves);
         for id in ids {
             let Some((_, batch)) = self.items.batch(id) else {
@@ -326,8 +326,15 @@ impl World<'_> {
                 && self
                     .item_definition(batch.kind)
                     .is_some_and(|d| d.preserves && d.unseals_into.is_some());
-            if spoils && !sealed {
-                self.items.isolate(id).born_at += now;
+            if sealed {
+                // Sealed food does not age, and a load wants no later birth.
+                let item = self.items.isolate(id);
+                item.born_at = item.born_at.min(0);
+            } else if spoils {
+                let item = self.items.isolate(id);
+                if item.born_at <= 0 {
+                    item.born_at += now;
+                }
             }
         }
         Ok(())
@@ -426,34 +433,46 @@ impl World<'_> {
         let mut spent = BTreeSet::new();
         let mut due = Vec::new();
         for (i, group) in recipe.requirements.tools.iter().enumerate() {
-            let kept = craft.tools.iter().enumerate().find_map(|(n, tool)| {
-                let option = group.iter().find(|o| o.id == tool.id && !used[n])?;
-                Some((n, tool, option))
-            });
-            if let Some((n, tool, option)) = kept {
-                used[n] = true;
+            // The selections of this group that BN would keep, with what each
+            // still pays and whether it is used up like a component.
+            let mut kept = Vec::new();
+            for (n, tool) in craft.tools.iter().enumerate() {
+                let Some(option) = group.iter().find(|o| o.id == tool.id) else {
+                    continue;
+                };
                 let pay = if craft.prepaid { 0 } else { owed(tool.count) };
                 let counted = tool.count >= 0 && self.counted_by_charges(&tool.id);
+                let need = with(option, if pay == 0 { -1 } else { pay });
+                // A paid stack may be used up.
+                if counted && pay == 0 || self.can_supply(recipes, &demand(need.clone(), counted)) {
+                    kept.push((n, pay, counted, need));
+                }
+            }
+            if let Some((n, pay, counted, need)) = kept.iter().find(|k| !used[k.0]).cloned() {
+                used[n] = true;
                 if counted && pay == 0 {
                     spent.insert(i);
-                    continue;
+                } else if pay > 0 {
+                    let (ordinary, counted) = if counted {
+                        (Vec::new(), vec![need])
+                    } else {
+                        (vec![need], Vec::new())
+                    };
+                    due.push(Due {
+                        group: i,
+                        ordinary,
+                        counted,
+                    });
                 }
-                let need = with(option, if pay == 0 { -1 } else { pay });
-                if self.can_supply(recipes, &demand(need.clone(), counted)) {
-                    if pay > 0 {
-                        let (ordinary, counted) = if counted {
-                            (Vec::new(), vec![need])
-                        } else {
-                            (vec![need], Vec::new())
-                        };
-                        due.push(Due {
-                            group: i,
-                            ordinary,
-                            counted,
-                        });
-                    }
-                    continue;
+                continue;
+            }
+            // BN selects a new tool only for a group without any kept one. A
+            // selection that another group has pays there alone.
+            if let Some(&(_, _, counted, _)) = kept.first() {
+                if counted {
+                    spent.insert(i);
                 }
+                continue;
             }
             // A new tool. It pays its own count, also in a prepaid craft.
             let mut fresh = Due {
@@ -559,31 +578,35 @@ impl World<'_> {
         Some(craft.parts.iter().fold((0, 0), sum))
     }
 
-    /// Mass and volume of all copies of a row. What is inside an item adds
-    /// only its mass.
+    /// Mass and volume of all copies of a row. BN rounds the volume of each
+    /// stack on its own. What is inside an item adds only its mass, but the
+    /// parts of a gun change both, as on a loose gun.
     fn row_size(&self, row: &StartingItem) -> (u64, u64) {
         let data = self.map().catalog();
-        let copies = u64::from(row.count);
-        let stacked = data.item_definition(&row.id).filter(|d| d.count_by_charges);
-        let (mut mass, mut volume) = match (stacked, data.item_definition(&row.id)) {
-            (Some(def), _) => {
-                // All copies of a stack share the sum of their charges.
+        let mut mods = Vec::new();
+        let (mut mass, mut volume) = match data.item_definition(&row.id) {
+            Some(def) if def.count_by_charges => {
                 let each = row.charges.unwrap_or(u32::from(def.default_charges.max(1)));
-                let mut left = u64::from(each).saturating_mul(copies);
-                let (mut mass, mut volume) = (0u64, 0u64);
-                while left > 0 {
-                    let n = left.min(u64::from(u16::MAX)) as u16;
-                    mass = mass.saturating_add(def.weight_for(n));
-                    volume = volume.saturating_add(def.volume_for(n));
-                    left -= u64::from(n);
-                }
-                (mass, volume)
+                let size = def.volume_ml.max(0) as u128 * u128::from(each);
+                let size = size.div_ceil(u128::from(def.stack_size.max(1)));
+                (
+                    def.weight_for(1).saturating_mul(u64::from(each)),
+                    u64::try_from(size).unwrap_or(u64::MAX),
+                )
             }
-            (None, Some(def)) => {
+            Some(def) => {
                 let charges = def.default_charges.max(1);
-                (def.weight_for(charges), def.volume_for(charges))
+                let base = (def.weight_for(charges), def.volume_for(charges));
+                let gun = data
+                    .item_kind(&row.id)
+                    .filter(|&kind| self.gun_mods_enabled() && data.gun_stats(kind).is_some());
+                gun.map_or(base, |kind| {
+                    let fitted = row.gun_mods.iter().filter_map(|m| data.item_kind(&m.id));
+                    mods.extend(fitted.filter(|&m| data.gun_mod_stats(m).is_some()));
+                    data.fitted_dimensions(kind, &mods, base)
+                })
             }
-            (None, None) => (0, 0),
+            None => (0, 0),
         };
         if let Some(vessel) = &row.container {
             let (m, v) = data
@@ -592,14 +615,13 @@ impl World<'_> {
             mass = mass.saturating_add(m);
             volume = v;
         }
-        for inner in row.contents.iter().chain(&row.gun_mods) {
+        // The fitted parts of a gun are already counted.
+        let loose = row.gun_mods.iter().filter(|_| mods.is_empty());
+        for inner in row.contents.iter().chain(loose) {
             mass = mass.saturating_add(self.row_size(inner).0);
         }
-        if stacked.is_none() {
-            mass = mass.saturating_mul(copies);
-            volume = volume.saturating_mul(copies);
-        }
-        (mass, volume)
+        let copies = u64::from(row.count);
+        (mass.saturating_mul(copies), volume.saturating_mul(copies))
     }
 
     /// Only the item `craft` can hold work, and only under the gate.

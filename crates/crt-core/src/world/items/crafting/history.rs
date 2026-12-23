@@ -91,6 +91,20 @@ impl Part {
         part.age_seconds = (spoils && world.ingredient_age_enabled())
             .then(|| u64::from(gear.rot_seconds.unwrap_or(0)));
         part.own = OwnState::of_gear(gear);
+        if !def.count_by_charges {
+            part.damage = gear.damage.unwrap_or(0).min(world.damage_limit(kind));
+            part.charges = gear.charges.and_then(|n| match def.battery {
+                Some(cell) => Some(n.min(cell.capacity)),
+                None => (def.tool_capacity > 0).then(|| n.min(def.tool_capacity)),
+            });
+            part.alterations = gear
+                .alterations
+                .filter(|&a| world.valid_alterations(kind, part.damage, a));
+        }
+        // Before the copies, so that a refused state is not copied first.
+        if let Some(own) = &part.own {
+            own.validate(world, kind, part.charges).ok()?;
+        }
         let mut parts = Vec::new();
         if def.count_by_charges {
             let each = gear
@@ -106,19 +120,8 @@ impl Part {
                 left -= count;
             }
         } else {
-            part.damage = gear.damage.unwrap_or(0).min(world.damage_limit(kind));
-            part.charges = gear.charges.and_then(|n| match def.battery {
-                Some(cell) => Some(n.min(cell.capacity)),
-                None => (def.tool_capacity > 0).then(|| n.min(def.tool_capacity)),
-            });
-            part.alterations = gear
-                .alterations
-                .filter(|&a| world.valid_alterations(kind, part.damage, a));
             let copies = u16::try_from(gear.count).ok()?;
-            parts.resize(usize::from(copies), part.clone());
-        }
-        if let Some(own) = &part.own {
-            own.validate(world, kind, part.charges).ok()?;
+            parts.resize(usize::from(copies), part);
         }
         Some(parts)
     }

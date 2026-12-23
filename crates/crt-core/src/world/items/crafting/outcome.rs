@@ -659,9 +659,9 @@ impl World<'_> {
         ensure!(
             held.spent_tools.iter().all(|&i| {
                 job.imported.is_some()
-                    && tools.get(i).is_some_and(|group| {
-                        group.iter().any(|t| t.count > 0 && self.is_stack(&t.id))
-                    })
+                    && tools
+                        .get(i)
+                        .is_some_and(|group| group.iter().any(|t| self.is_stack(&t.id)))
             }),
             "invalid paid tools of a craft"
         );
