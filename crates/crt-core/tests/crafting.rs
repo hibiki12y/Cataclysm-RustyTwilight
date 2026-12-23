@@ -553,3 +553,6 @@ mod learning;
 
 #[path = "crafting/resume.rs"]
 mod resume;
+
+#[path = "crafting/salvage.rs"]
+mod salvage;

@@ -194,7 +194,8 @@ pub struct ItemDefinition {
     /// A built-in battery reservoir is separate from a replaceable cell.
     #[serde(skip)]
     pub(crate) battery_powered: bool,
-    /// The ammo types that a tool burns or draws, for tools of furniture.
+    /// The ammo types that a tool burns or draws. Their charges are loose
+    /// things that BN can take out. Other charges belong to the tool itself.
     #[serde(skip)]
     pub(crate) tool_ammo: BTreeSet<String>,
     #[serde(skip)]

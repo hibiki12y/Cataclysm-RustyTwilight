@@ -6,7 +6,7 @@ mod history;
 mod imported;
 mod outcome;
 mod own_state;
-mod salvage;
+pub(super) mod salvage;
 mod speed;
 mod workshop;
 pub(in crate::world) use fixtures::Reach;

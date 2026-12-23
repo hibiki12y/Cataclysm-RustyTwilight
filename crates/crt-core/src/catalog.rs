@@ -297,6 +297,7 @@ pub struct Catalog {
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     activities: std::sync::OnceLock<activity::Activities>,
     loot: std::sync::OnceLock<crate::LootCatalog>,
+    salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
@@ -491,6 +492,18 @@ impl Catalog {
         }
         let catalog = self.optional("vehicle", crate::vehicles::VehicleCatalog::load_layers)?;
         Ok(self.vehicles.get_or_init(|| catalog))
+    }
+
+    /// What each material gives when an item is cut.
+    pub(crate) fn salvage_catalog(&self) -> Result<&crate::crafting::salvage::SalvageCatalog> {
+        if let Some(rules) = self.salvage.get() {
+            return Ok(rules);
+        }
+        let rules = self.optional(
+            "salvage",
+            crate::crafting::salvage::SalvageCatalog::load_layers,
+        )?;
+        Ok(self.salvage.get_or_init(|| rules))
     }
 
     /// The kinds of loot zones and what decides where an item belongs.
@@ -1303,6 +1316,7 @@ impl Sources {
             vehicles: Default::default(),
             activities: Default::default(),
             loot: Default::default(),
+            salvage: Default::default(),
             monster_guns: Default::default(),
             descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,

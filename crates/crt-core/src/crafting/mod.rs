@@ -11,7 +11,7 @@ pub use learning::{Guide, Lesson, Recall};
 mod maintenance;
 pub use maintenance::{Fault, FaultMethod, GunMaintenance, GunService};
 mod recipe;
-mod salvage;
+pub(crate) mod salvage;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{
