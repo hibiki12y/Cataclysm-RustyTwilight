@@ -44,15 +44,32 @@ fn healing_in_view_is_named_with_its_amount() {
     }
 }
 
+/// A noon game on open ground with one imported monster beside the survivor.
+/// The pen of the other test has a roof, which keeps the sun off.
+fn open_ground(name: &str, monster: &str, hp: u16) -> Session<'static> {
+    let (data, _) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-{name}-{}", std::process::id()));
+    let maps = dir.join("maps/0.0.0");
+    std::fs::create_dir_all(&maps).unwrap();
+    let path = dir.join("test.sav");
+    let save = json!({"turn":43200,"player":{
+        "name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[]},
+        "active_monsters":[{"typeid":monster,"pos_abs":[3,2,0],"hp":hp,"speed":1}]
+    });
+    std::fs::write(&path, format!("# version 30\n{save}")).unwrap();
+    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_dirt",144]]}]);
+    std::fs::write(maps.join("0.0.0.map"), map.to_string()).unwrap();
+    let input = crt_core::BnSave::load_world(&path, data);
+    std::fs::remove_dir_all(dir).unwrap();
+    imported_campaign(input.unwrap(), Start::default())
+}
+
 /// BN tells why a monster in view loses health in the sun. A darkman stands in
 /// the open by day; the screen names it in both languages, also after a reload.
 #[test]
 fn a_monster_burning_in_the_sun_is_named() {
-    let mut s = pen_with("sunburn", Start::default(), |raw| {
-        raw["active_monsters"] = json!([
-            {"typeid":"mon_darkman","pos_abs":[3,2,0],"speed":1}
-        ]);
-    });
+    let mut s = open_ground("sunburn", "mon_darkman", 400);
     let hp = s.mission.world.monsters()[0].hp;
     s.key('.').unwrap();
     assert!(s.mission.world.monsters()[0].hp < hp);
