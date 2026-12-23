@@ -382,10 +382,7 @@ impl World<'_> {
             return 0.0;
         };
         tiles::sunlight(from, to, |turn| {
-            let Some(moves) = u64::try_from(turn)
-                .ok()
-                .and_then(|t| t.checked_mul(SECOND))
-            else {
+            let Some(moves) = u64::try_from(turn).ok().and_then(|t| t.checked_mul(SECOND)) else {
                 return 0.0;
             };
             let modifier = self.environment.as_ref().map_or(0.0, |e| {
@@ -396,13 +393,7 @@ impl World<'_> {
     }
 
     /// The wind that a turbine on this square sees.
-    fn wind_at(
-        &self,
-        map: &Map<'_>,
-        p: Point,
-        node: Node,
-        weather: Option<&Weather>,
-    ) -> Wind {
+    fn wind_at(&self, map: &Map<'_>, p: Point, node: Node, weather: Option<&Weather>) -> Wind {
         let blocked = weather.is_some_and(|w| {
             let upwind = crate::Direction::ALL[((usize::from(w.wind_degrees) + 22) / 45) % 8];
             p.neighbor(upwind)
@@ -511,8 +502,8 @@ impl World<'_> {
                         circuit.transfer(self.settlement.as_mut().expect("grid"), kj, true);
                     }
                     TileState::Charger { power } => {
-                        let limit = tiles::charger_kj(power, now - span.last)
-                            .min(circuit.power.stored_kj);
+                        let limit =
+                            tiles::charger_kj(power, now - span.last).min(circuit.power.stored_kj);
                         let used = self.charge_ground_cells(&zone, p, limit);
                         circuit.transfer(self.settlement.as_mut().expect("grid"), used, false);
                     }
@@ -528,8 +519,7 @@ impl World<'_> {
                         }
                     }
                     TileState::Watcher { min_power, next } => {
-                        if next.is_some()
-                            && circuit.power.stored_kj as i64 >= i64::from(min_power)
+                        if next.is_some() && circuit.power.stored_kj as i64 >= i64::from(min_power)
                         {
                             switches.push((zone, i, next));
                         }
@@ -618,7 +608,10 @@ impl World<'_> {
                     Device::Solar { watts } if modern => {
                         c.panels.push(*watts);
                         let light = if sun > 0.0 {
-                            (sun + weather.as_ref().map_or(0.0, |w| f32::from(w.light_modifier))).max(0.0)
+                            (sun + weather
+                                .as_ref()
+                                .map_or(0.0, |w| f32::from(w.light_modifier)))
+                            .max(0.0)
                         } else {
                             0.0
                         };

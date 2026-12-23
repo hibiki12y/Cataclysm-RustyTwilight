@@ -197,12 +197,7 @@ fn target(object: &Value) -> Result<Option<Target>> {
 
 fn saved_state(kind: &str, o: &Value) -> Result<Option<TileState>> {
     let flag = |key: &str| o[key] == true;
-    let text = |key: &str| {
-        o[key]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
+    let text = |key: &str| o[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     // A negative power of a source or a charger moves nothing.
     let power = || number(o, "power", 0).map(|n| n.max(0) as u32);
     Ok(Some(match kind {
@@ -317,9 +312,7 @@ impl super::Nearby {
             )?;
             let state = if kind == Some(raw.kind.as_str()) {
                 if raw.kind == "battery" {
-                    conditions
-                        .batteries
-                        .push(bank(raw.position, &raw.object)?);
+                    conditions.batteries.push(bank(raw.position, &raw.object)?);
                     continue;
                 }
                 let state = saved_state(&raw.kind, &raw.object)?;
@@ -343,9 +336,7 @@ impl super::Nearby {
                 // A battery of the definition starts empty.
                 rules.and_then(defined)
             } else if raw.kind == "battery" {
-                conditions
-                    .batteries
-                    .push(bank(raw.position, &raw.object)?);
+                conditions.batteries.push(bank(raw.position, &raw.object)?);
                 continue;
             } else {
                 let state = saved_state(&raw.kind, &raw.object)?.filter(TileState::is_link);
@@ -366,9 +357,8 @@ impl super::Nearby {
                 );
             }
             if matches!(state, TileState::Connector { .. }) {
-                inv.warnings.insert(
-                    "Grid connectors are kept as records only. They do not work.".into(),
-                );
+                inv.warnings
+                    .insert("Grid connectors are kept as records only. They do not work.".into());
             }
             conditions.devices.push(ActiveTile {
                 position: raw.position,

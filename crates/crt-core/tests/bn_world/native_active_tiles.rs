@@ -195,7 +195,10 @@ fn catch_up_follows_the_order_of_the_squares() {
         &import(NOON, 30, &[battery(0), lamp(last), solar(last)], data()),
         data(),
     );
-    assert_eq!((stored(&dark), furniture(&dark, 63)), (48, Some("f_floor_lamp")));
+    assert_eq!(
+        (stored(&dark), furniture(&dark, 63)),
+        (48, Some("f_floor_lamp"))
+    );
     let lit = still(
         &import(NOON, 30, &[battery(0), solar(last), lamp(last)], data()),
         data(),
@@ -214,10 +217,7 @@ fn catch_up_follows_the_order_of_the_squares() {
             json!(["charge_watcher", {"last_updated": NOON, "min_power": 5,
                 "transform": {"id": "f_floor_lamp_on", "msg": ""}}]),
         );
-        let w = still(
-            &import(NOON, 30, &[battery(bank), watcher], data()),
-            data(),
-        );
+        let w = still(&import(NOON, 30, &[battery(bank), watcher], data()), data());
         assert_eq!(furniture(&w, 63), Some(expected));
         assert_eq!(stored(&w), u64::from(bank));
     }
@@ -244,7 +244,12 @@ fn another_saved_type_follows_the_submap_version() {
 #[test]
 fn countdowns_continue_from_the_saved_rest() {
     let noon = i64::from(NOON);
-    for (ticks, last, left) in [(4, noon - 1, 3), (-1, noon - 1, 4), (8, noon - 1, 7), (4, noon + 100, 104)] {
+    for (ticks, last, left) in [
+        (4, noon - 1, 3),
+        (-1, noon - 1, 4),
+        (8, noon - 1, 7),
+        (4, noon + 100, 104),
+    ] {
         let save = import(NOON, 30, &[pad(last, ticks)], jumping());
         let mut w = still(&save, jumping());
         w.advance_time((left - 1) * 100).unwrap();
@@ -289,7 +294,11 @@ fn caught_up_state_cannot_be_forged() {
         resume(&save, jumping(), &original).unwrap();
         for end in [u64::from(later), 60] {
             let mut altered = original.clone();
-            let timer = altered.pointer_mut(timers).unwrap().as_object_mut().unwrap();
+            let timer = altered
+                .pointer_mut(timers)
+                .unwrap()
+                .as_object_mut()
+                .unwrap();
             *timer.values_mut().next().unwrap() = json!(end);
             assert!(resume(&save, jumping(), &altered).is_err(), "{end}");
         }
