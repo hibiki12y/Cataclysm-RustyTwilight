@@ -1769,7 +1769,8 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     let fruit = find("apple");
     let jar = find("jar_glass_sealed");
     assert_eq!(fruit["food"]["freshness"], "rotten");
-    assert!(fruit["food"]["consume_moves"].is_null());
+    // A rotten meal is possible after a question.
+    assert_eq!(fruit["food"]["consume_moves"], 250);
     assert_eq!(find("aspirin")["pack_charges"], 7);
     assert_eq!(jar["food"]["preserved"], true);
     assert_eq!(jar["food"]["age_seconds"], 25200);
@@ -1781,7 +1782,7 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         "--load",
         SAVE,
         "--replay",
-        &format!(";{id}!"),
+        &format!(";{id}!."),
         "--save",
         "opened.json",
     ]);
@@ -2542,7 +2543,7 @@ fn parasites_resume_mixed_treatment_without_the_bn_source() {
     };
     let (pills, apple) = (item("antiparasitic"), item("apple"));
     let first = format!(".;{pills}");
-    let second = format!("!;{apple}!");
+    let second = format!("!;{apple}!.");
     let start = run(&first, "pending.json");
     let direct = run(&format!("{first}{second}"), "expected.json");
     fs::remove_file(crt.dir.join(path)).unwrap();

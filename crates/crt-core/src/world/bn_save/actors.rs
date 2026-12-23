@@ -185,6 +185,13 @@ pub(super) struct Actors {
     /// Effects without any behaviour, from the rules of B_SURVIVOR_EFFECTS.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dormant: Vec<Dormant>,
+    /// The meals of the last days, from the release of the diet rules on.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    meals: Option<crate::world::consumption::history::History>,
 }
 
 impl Actors {
@@ -208,6 +215,12 @@ impl Actors {
             pet_play_morale: None,
             ledger: Ledger::default(),
             dormant: Vec::new(),
+            meals: crate::world::consumption::history::History::read(
+                &player.consumption_history,
+                turn,
+                data,
+                warnings,
+            )?,
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -401,6 +414,10 @@ impl Actors {
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        ensure!(
+            self.meals.is_none() || save.in_wave(crate::world::gates::SM_DIET),
+            "a food record needs the diet rules"
+        );
         if let Some(start) = &self.modifiers {
             ensure!(
                 save.includes_disease_progression(),
@@ -523,6 +540,12 @@ impl Actors {
                 state.cough_suppress_seconds = imported.cough_suppress_seconds;
                 n.parasites = state.any();
             }
+        }
+        if world.in_wave(crate::world::gates::SM_DIET) {
+            if let Some(meals) = &self.meals {
+                meals.check_import(save.turn, world.map.catalog())?;
+            }
+            world.features.diet = self.meals.clone().map(Box::new);
         }
         world.native_pet_morale = self.pet_play_morale;
         world.enable_training(save.profile())?;

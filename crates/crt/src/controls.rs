@@ -536,6 +536,11 @@ impl<'a> Session<'a> {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}"));
             }
+            // `!` opens the question and the key that follows answers it.
+            Action::ConsumeAnyway(id) => {
+                let list = if mode == Mode::Carried { ';' } else { ',' };
+                self.commands.push_str(&format!("{list}{id}!"));
+            }
             Action::Sleep(_) => self.commands.push_str("~z"),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
@@ -675,6 +680,7 @@ impl<'a> Session<'a> {
                 }
                 Action::Sleep(_)
                 | Action::Consume(_)
+                | Action::ConsumeAnyway(_)
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::Throw { .. }

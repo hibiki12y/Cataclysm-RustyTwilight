@@ -78,6 +78,7 @@ pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
+pub(crate) use food::DietTraits;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{
     BandageTreatment, Cauterize, Chance, DressingRules, Heal, InjuryRules, Leavings, Splint,

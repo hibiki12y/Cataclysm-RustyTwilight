@@ -3563,6 +3563,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     value["effective_kcal"] = food.stats.effective_kcal().into();
                     value["remaining_seconds"] = json!(food.remaining_seconds());
                     value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    if let Some(meal) = game.world.meal_preview(it.id) {
+                        value["meal"] = json!(meal);
+                    }
                     if let Some(medicine) = game.world.medicine(food.kind) {
                         value["medicine"] = json!(medicine);
                         if let Some(next) = game.world.after_consuming(it.id) {

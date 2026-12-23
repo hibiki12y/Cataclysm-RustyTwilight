@@ -532,7 +532,7 @@ impl PowersMenu {
                         } else {
                             ensure!(
                                 matches!(
-                                    next.apply(Action::Consume(item.id)),
+                                    next.apply(Action::ConsumeAnyway(item.id)),
                                     Outcome::Consumed(_)
                                 ),
                                 "cannot consume this dose"

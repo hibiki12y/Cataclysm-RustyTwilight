@@ -19,6 +19,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 사기 항목은 제외했습니다."),
     ("The hands-free combat preference is not imported.", "맨손 전투 우선 설정은 가져오지 않습니다."),
     ("Unknown martial arts were omitted.", "알 수 없는 무술은 제외했습니다."),
+    ("Meals of unknown types were left out of the food record.", "알 수 없는 음식은 식사 기록에서 제외했습니다."),
     ("Unavailable martial style was deselected.", "쓸 수 없는 무술의 선택을 해제했습니다."),
     ("Some timed effects have additional behavior outside the supported modifier and symptom rules.", "일부 시한 효과에는 CRT가 아직 지원하지 않는 작용이 더 있습니다."),
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
@@ -383,6 +384,7 @@ mod tests {
         let mut sources: Vec<_> = [
             "bn_save.rs",
             "loot_zones/import.rs",
+            "consumption/history.rs",
             "../character/training/ledger.rs",
         ]
         .map(|file| fs::read_to_string(core.join(file)).unwrap())

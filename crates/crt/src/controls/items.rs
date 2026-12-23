@@ -60,6 +60,9 @@ pub struct ItemMenu {
     /// The selected robot is waiting for a deployment direction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deploying: bool,
+    /// The selected food has warnings and waits for the answer to eat it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_meal: bool,
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
@@ -74,6 +77,14 @@ pub struct ItemMenu {
     pub callback_key: Option<char>,
 }
 
+/// Whether `!` must ask first: the meal can be eaten and has warnings.
+fn asks_before_eating(world: &World, id: u64) -> bool {
+    world.consume_cost(id).is_some()
+        && world
+            .meal_preview(id)
+            .is_some_and(|meal| !meal.warnings.is_empty())
+}
+
 impl ItemMenu {
     /// Left is a direction only after entering a prompt. Selecting an
     /// item and pressing Left must never activate it.
@@ -85,8 +96,13 @@ impl ItemMenu {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        !(self.deploying && self.maintenance.is_some())
-            && (self.maintenance.is_none() && !self.deploying
+        let prompts = [
+            self.deploying,
+            self.confirm_meal,
+            self.maintenance.is_some(),
+        ];
+        prompts.into_iter().filter(|&open| open).count() <= 1
+            && (!prompts.contains(&true)
                 || (!self.gun_mods
                     && self.id.is_some()
                     && !self.typing_id
@@ -140,6 +156,11 @@ impl ItemMenu {
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
+        if self.confirm_meal {
+            return self.id.is_some_and(|id| {
+                self.index(&self.rows(world, mode)).is_some() && asks_before_eating(world, id)
+            });
+        }
         if self.deploying {
             return self.id.is_some_and(|id| {
                 self.index(&self.rows(world, mode)).is_some()
@@ -183,6 +204,7 @@ impl ItemMenu {
         let key = self.callback_key?;
         if self.gun_mods
             || self.deploying
+            || self.confirm_meal
             || self.maintenance.is_some()
             || !mode.item_list()
             || self.pour_from.is_some()
@@ -473,6 +495,15 @@ impl Session<'_> {
                 .map(|i| rows[i])
                 .context("no matching item in this list")
         };
+        if self.menu.confirm_meal {
+            // Only Enter eats. A second `!` must not.
+            if key == '.' {
+                self.act(key, Action::ConsumeAnyway(selected()?.id));
+            } else {
+                self.menu.confirm_meal = false;
+            }
+            return Ok(());
+        }
         if self.menu.deploying {
             let direction = direction_for_key(key).context("expected a robot direction")?;
             return self.place_robot(selected()?.id, Some(direction));
@@ -676,7 +707,15 @@ impl Session<'_> {
                 self.announce(notice);
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
-                self.act(key, Action::Consume(selected()?.id));
+                let id = selected()?.id;
+                if asks_before_eating(world, id) {
+                    self.menu.id = Some(id);
+                    self.menu.typing_id = false;
+                    self.menu.count = None;
+                    self.menu.confirm_meal = true;
+                } else {
+                    self.act(key, Action::Consume(id));
+                }
             }
             ('@', None) if carried && world.ranged_enabled() => {
                 return self.begin_aim(Some(selected()?.id));

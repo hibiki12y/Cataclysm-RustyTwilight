@@ -25,4 +25,5 @@ subsystems! {
     terminals: super::console::Terminals,
     broken_weapon: super::items::Breakage,
     haul: super::items::Haul,
+    diet: super::consumption::history::History,
 }
