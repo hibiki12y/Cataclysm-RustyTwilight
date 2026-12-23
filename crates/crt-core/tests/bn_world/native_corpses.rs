@@ -810,6 +810,50 @@ fn native_corpses_keep_the_cuts_of_this_game() {
     assert!(cut.carved().is_dressed());
 }
 
+/// Data without BN's butchery activities has no methods, so an imported body
+/// keeps its marks as before them. How: a dressed deer with the shipped data
+/// less ACT_BUTCHER_FULL.
+#[test]
+fn native_corpses_stay_uncut_without_the_activity() {
+    fn link_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                link_tree(&entry.path(), &target);
+            } else if fs::hard_link(entry.path(), &target).is_err() {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let lacking = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bn-no-full-butchery");
+        let _ = fs::remove_dir_all(&root);
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        link_tree(&shipped, &root);
+        let file = root.join("player_activities.json");
+        let rows: Vec<Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let rest: Vec<Value> = rows
+            .into_iter()
+            .filter(|row| row["id"] != "ACT_BUTCHER_FULL")
+            .collect();
+        // A new file, so that the shipped one is not written through.
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, Value::from(rest).to_string()).unwrap();
+        Catalog::load(&root).unwrap()
+    });
+    let marks = json!({"rot":4000,"item_tags":["FIELD_DRESS"]});
+    let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, marks))]);
+    CATALOG.with(|c| c.set(Some(lacking)));
+    let save = files.load().unwrap();
+    let w = play(&save);
+    CATALOG.with(|c| c.set(None));
+    assert!(w.yields_enabled() && !w.butchery_methods_enabled());
+    assert!(corpse(&w, 1, 0).unwrap().carved().is_empty());
+}
+
 /// Pulping an imported body brings it to the most damage, and the save of
 /// that game loads again.
 #[test]

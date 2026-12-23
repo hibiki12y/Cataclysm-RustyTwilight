@@ -6,16 +6,71 @@ use crt_core::{
     Action, Catalog, Corpse, Direction, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
+use std::{cell::Cell, fs, path::Path, sync::OnceLock};
 
 const SECOND: u64 = 100;
 const HOUR: u64 = 3600 * SECOND;
 const ALL: u32 = u32::MAX;
 
+thread_local! {
+    /// One test needs a species that BN does not ship.
+    static CATALOG: Cell<Option<&'static Catalog>> = const { Cell::new(None) };
+}
+
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
+    CATALOG
+        .with(Cell::get)
+        .unwrap_or_else(|| DATA.get_or_init(|| Catalog::load(&shipped()).unwrap()))
+}
+
+/// The catalog of this thread, until the value is dropped.
+struct With;
+
+impl With {
+    fn new(data: &'static Catalog) -> Self {
+        CATALOG.with(|c| c.set(Some(data)));
+        Self
+    }
+}
+
+impl Drop for With {
+    fn drop(&mut self) {
+        CATALOG.with(|c| c.set(None));
+    }
+}
+
+fn shipped() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")
+}
+
+fn link_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            link_tree(&entry.path(), &target);
+        } else if kind.is_file() && fs::hard_link(entry.path(), &target).is_err() {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// The shipped data and a zombie dog that has organs, so that it can be
+/// dressed and still rises.
+fn data_with_reviver() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("butchery-reviver");
+        let _ = fs::remove_dir_all(&root);
+        link_tree(&shipped(), &root);
+        let dog = json!([{"id":"mon_test_reviver","type":"MONSTER",
+            "copy-from":"mon_zombie_dog","name":{"str":"reviver"},
+            "harvest":"mammal_small_fur"}]);
+        fs::write(root.join("test_reviver.json"), dog.to_string()).unwrap();
+        Catalog::load(&root).unwrap()
     })
 }
 
@@ -522,4 +577,106 @@ fn an_earlier_campaign_has_no_methods() {
         .work_offers(Worker::Survivor, &Target::Corpse(slot))
         .is_empty());
     assert!(!save(&w).to_string().contains("carved"));
+}
+
+/// What: claws as the only tool. Why: acceptance line 1 names them, and they
+/// give no BUTCHER level and no speed. How: a survivor with claws and no item
+/// cuts a medium body from the start to the end.
+#[test]
+fn claws_alone_butcher_a_body() {
+    let mut w = world(&PLAIN, &[]);
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_mutations(&["CLAWS"]).unwrap();
+    w.enable_mutation_progression().unwrap();
+    let slot = kill(&mut w, "mon_ant_fungus");
+    assert_eq!(finish(&mut w, slot, "butcher_quick"), 45_000);
+    assert_eq!(w.corpses().count(), 0);
+}
+
+/// What: a folded bionic blade as the only tool. Why: BN's two questions at
+/// the start count every installed implant, on or off. How: bionic claws that
+/// are never switched on start and finish a cut.
+#[test]
+fn retracted_bionic_claws_butcher_a_body() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let implants = DATA.get_or_init(|| {
+        let mut data = Catalog::load(&shipped()).unwrap();
+        data.enable_implant_rules();
+        data
+    });
+    let _catalog = With::new(implants);
+    let mut w = world(&PLAIN, &[]);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_surgery(&["bio_power_storage", "bio_claws"], 100_000, 8)
+        .unwrap();
+    let slot = kill(&mut w, "mon_ant_fungus");
+    assert!(!w.bionic_active("bio_claws"));
+    let plan = offer(&w, slot, "butcher_quick").plan.unwrap();
+    assert_eq!(plan.moves, 45_000);
+    finish(&mut w, slot, "butcher_quick");
+    assert_eq!(w.corpses().count(), 0);
+}
+
+/// What: the time of a paused job whose body is on another floor. Why: a save
+/// must not shorten the work. How: pause a quick cut, leave the zone, and load
+/// the save with the time of a quarter.
+#[test]
+fn a_paused_cut_on_another_floor_keeps_its_time() {
+    let (mut w, slot) = with_body(&PLAIN, &["honey_scraper"], "mon_ant_fungus");
+    start(&mut w, slot, "butcher_quick", 10_000).unwrap();
+    w.enter_zone("far", Some(empty(YARD))).unwrap();
+    let saved = save(&w);
+    let make = |saved| load(&PLAIN, &["honey_scraper"], "mon_ant_fungus", saved);
+    assert_eq!(save(&make(saved.clone()).unwrap()), saved);
+    let text = saved.to_string();
+    let forged = text.replace("\"total\":45000", "\"total\":11250");
+    assert_ne!(forged, text);
+    assert!(make(serde_json::from_str(&forged).unwrap()).is_err());
+}
+
+/// What: dressing and skinning stop a revival. Why: acceptance line 4, BN's
+/// `can_revive`. How: a dog that rises after six hours is dressed well,
+/// dressed badly or skinned, saved, loaded and left for eight hours; the one
+/// that nobody touches rises.
+#[test]
+fn a_dressed_or_skinned_body_never_rises() {
+    let _catalog = With::new(data_with_reviver());
+    let dog = "mon_test_reviver";
+    let tools: &[&str] = &["knife_butcher"];
+    let wait = |w: &mut World<'_>| w.advance_time((8 * HOUR) as u32).unwrap();
+
+    let (mut w, slot) = with_body(&PLAIN, tools, dog);
+    assert!(body(&w, slot).revive_at.is_some());
+    wait(&mut w);
+    assert_eq!(w.monsters().len(), 1, "an untouched body rises");
+
+    let cut = |job: &str, survival, dexterity, botched: bool| {
+        (0..60).any(|seed| {
+            let hands = Hands {
+                survival,
+                dexterity,
+                seed,
+                ..PLAIN
+            };
+            let (mut w, slot) = with_body(&hands, tools, dog);
+            finish(&mut w, slot, job);
+            let Some(cut) = w.corpses().find(|c| c.slot == slot).cloned() else {
+                return false;
+            };
+            if cut.carved().badly_dressed() != botched {
+                return false;
+            }
+            assert!(cut.revive_at.is_none() && !cut.can_rise(), "{job}");
+            let mut loaded = load(&hands, tools, dog, save(&w)).unwrap();
+            assert_eq!(save(&loaded), save(&w));
+            wait(&mut loaded);
+            assert!(loaded.monsters().is_empty(), "{job}");
+            true
+        })
+    };
+    assert!(cut("field_dress", 5, 8, false), "no clean dressing");
+    assert!(cut("field_dress", 0, 4, true), "no bad dressing");
+    assert!(cut("skin_body", 0, 8, false), "no skinning");
 }

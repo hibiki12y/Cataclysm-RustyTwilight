@@ -1880,6 +1880,8 @@ mod tests {
             let saved = parse(&bytes)?;
             let mut state = serde_json::to_value(&saved.state)?;
             if let Some(forged) = forged {
+                // A save holds one report, so the message of the work goes.
+                state.as_object_mut().unwrap().remove("message");
                 state["tactics_report"] = forged;
             }
             let state: state::MissionState = serde_json::from_value(state)?;
@@ -1890,7 +1892,8 @@ mod tests {
         assert_eq!(load(None).unwrap(), None);
         let forged = serde_json::json!({"action":"butcher","moves":100,
             "complete":true,"products":1,"mourned":true});
-        assert!(load(Some(forged)).is_err());
+        let why = load(Some(forged)).unwrap_err().to_string();
+        assert_eq!(why, "invalid tactics report");
     }
 
     /// Kill the prisoner, collect the loot and wait past the former 64 KiB limit.
