@@ -500,18 +500,8 @@ impl World<'_> {
             );
         }
         if obj.damage > 0 {
-            let max = self
-                .weapon_durability(kind)
-                .map_or(0, |d| d.max_damage)
-                .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
-                .max(self.additional_damage_limit(kind))
-                .max(
-                    self.item_definition(kind)
-                        .and_then(|d| d.pet_armor.as_ref())
-                        .map_or(0, |a| a.max_damage),
-                );
             ensure!(
-                obj.damage <= max && batch.units() == 1,
+                obj.damage <= self.damage_limit(kind) && batch.units() == 1,
                 "invalid item damage"
             );
         }

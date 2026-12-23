@@ -78,6 +78,7 @@ impl Part {
     }
 
     /// Check the parts of one component group, which all have one kind.
+    /// `depth` counts the crafts around the histories of these parts.
     pub(super) fn validate_group(
         group: &[Self],
         w: &World,
@@ -92,6 +93,12 @@ impl Part {
         let def = data
             .definition_for_item(kind)
             .context("invalid saved component")?;
+        // Before wave 2 a part with other wear cannot enter a reversible craft.
+        let max_damage = if w.in_wave(2) {
+            w.damage_limit(kind)
+        } else {
+            w.repair_limit(kind)
+        };
         let lifetime = data
             .food_stats(kind)
             .map(|s| s.spoils_seconds)
@@ -116,7 +123,7 @@ impl Part {
                             && part.prior.is_none()
                     } else {
                         part.count == 1
-                            && part.damage <= w.repair_limit(kind)
+                            && part.damage <= max_damage
                             && match (part.charges, def.battery) {
                                 (Some(n), Some(b)) => n <= b.capacity,
                                 (Some(n), None) => def.tool_capacity > 0 && n <= def.tool_capacity,
@@ -133,7 +140,7 @@ impl Part {
                 );
             }
             if let Some(prior) = &part.prior {
-                prior.validate(w, recipes, &part.kind, depth + 1)?;
+                prior.validate(w, recipes, &part.kind, depth)?;
             }
         }
         Ok(())
@@ -171,7 +178,7 @@ impl History {
                     && o.recoverable == first.recoverable),
                 "invalid crafted quantity or alternative"
             );
-            Part::validate_group(group, w, recipes, depth)?;
+            Part::validate_group(group, w, recipes, depth + 1)?;
         }
         Ok(())
     }

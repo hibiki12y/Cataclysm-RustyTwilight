@@ -176,7 +176,7 @@ fn parasites_cough_pauses_work_and_suppression_expires_after_the_turn() {
         assert_eq!(w.instance(apple).is_some(), release == "0.208.0");
         assert_eq!(state(&w).last_cough_turn, 1);
         assert_eq!(w.needs().unwrap().thirst, 31);
-        w.cancel_craft().unwrap();
+        w.cancel_craft().unwrap().unwrap();
         pack(&w, "apple");
     }
     let mut suppressed = start(patient(&["bloodworms", "cough_suppress"]), 89);

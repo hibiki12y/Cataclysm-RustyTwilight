@@ -5,7 +5,8 @@ use super::*;
 use crt_core::{
     character::CharacterProfile,
     crafting::{CraftOutcome, CraftReport, CraftStop, WorkPlace},
-    Calendar, Survivor, Wave,
+    vehicles::{VehicleAction, VehicleCatalog},
+    Calendar, Direction, Survivor, Wave,
 };
 use serde_json::Value;
 
@@ -19,6 +20,8 @@ struct Room {
     furniture: Option<&'static str>,
     hour: u8,
     floor: &'static str,
+    /// `.` is the floor, `x` a slab that holds no items.
+    rows: &'static str,
 }
 
 impl Default for Room {
@@ -30,6 +33,7 @@ impl Default for Room {
             furniture: None,
             hour: 12,
             floor: "t_floor",
+            rows: ".T..",
         }
     }
 }
@@ -40,6 +44,10 @@ fn pack() -> &'static Catalog {
         let rows = json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
             {"type":"terrain","id":"t_cellar","name":"cellar","symbol":".","move_cost":2,"roof":"t_floor","flags":["TRANSPARENT","FLAT"]},
+            {"type":"terrain","id":"t_slab","name":"slab","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT","NOITEM"]},
+            {"type":"vehicle_part","id":"counter","item":"plank","durability":40,"flags":["WORKBENCH"],
+                "workbench":{"multiplier":1.5,"mass":"200 kg","volume":"75L"}},
+            {"type":"GENERIC","id":"glow","weight":"1 g","volume":"1 ml","flags":["LIGHT_6"]},
             {"type":"furniture","id":"f_table","name":"table","symbol":"T","move_cost_mod":2,"flags":["TRANSPARENT"],
                 "workbench":{"multiplier":1.25,"mass":"200 kg","volume":"75L"}},
             {"type":"GENERIC","id":"plank","weight":"1 g","volume":"1 ml"},
@@ -84,11 +92,11 @@ impl Room {
     /// furniture on that same square.
     fn empty(&self) -> World<'static> {
         let data = pack();
-        let mut spec = json!({"rows":[".T.."],"fill_ter":self.floor});
+        let mut spec = json!({"rows":[self.rows],"fill_ter":self.floor});
         if let Some(id) = self.furniture {
             spec["furniture"] = json!({ "T": id });
         } else {
-            spec["terrain"] = json!({ "T": self.floor });
+            spec["terrain"] = json!({ "T": self.floor, "x": "t_slab" });
         }
         let spec: MapSpec = serde_json::from_value(spec).unwrap();
         let mut w = World::new(spec.build(data).unwrap(), pos(0)).unwrap();
@@ -426,6 +434,80 @@ fn the_workplace_changes_the_speed() {
     assert_eq!(bytes(&w), before);
 }
 
+/// A vehicle counter works like a table, both beside the survivor and under
+/// the hands, and carries the same load. A broken counter is no bench. The
+/// speed also changes the time of a real job.
+#[test]
+fn a_vehicle_bench_works_like_furniture() {
+    let cars = VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"counter","item":"plank","durability":40,"flags":["WORKBENCH","BOARDABLE","CONTROLS"]},
+            {"type":"vehicle","id":"van","parts":[{"x":0,"y":0,"part":"counter"}]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let garage = || {
+        let mut w = Room::default().empty();
+        w.enable_vehicles(&cars, Calendar::new(0, 12, 30).unwrap())
+            .unwrap();
+        w
+    };
+    let bench = |w: &World<'_>, id: &str| {
+        let speed = w.craft_speed(recipes(), id, 1).unwrap();
+        (speed.place, speed.bench)
+    };
+    let mut w = garage();
+    assert_eq!(bench(&w, "box_easy"), (WorkPlace::Hands, 1.));
+    w.spawn_vehicle("van", pos(1), Direction::East, 0).unwrap();
+    w.place_item_by_id(pos(1), "plank", 4).unwrap();
+    assert_eq!(bench(&w, "box_easy"), (WorkPlace::Bench, 1.5));
+    let (place, speed) = bench(&w, "box_heavy");
+    assert_eq!(place, WorkPlace::Bench);
+    assert!((speed - 1.5 * (1. - 0.75 * 200. / 800.)).abs() < 1e-5);
+
+    let mut inside = w.clone();
+    inside.vehicle_action(1, VehicleAction::Board).unwrap();
+    assert_eq!(inside.player(), pos(1));
+    assert_eq!(bench(&inside, "box_easy"), (WorkPlace::Bench, 1.5));
+
+    let mut state = save(&w);
+    state["vehicles"]["vehicles"][0]["parts"][0]["hp"] = json!(0);
+    let mut broken = garage();
+    broken
+        .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bench(&broken, "box_easy"), (WorkPlace::Hands, 1.));
+
+    let report = w.craft(recipes(), "box_easy", 1).unwrap();
+    assert_eq!((report.moves, report.completed), (TOTAL * 2 / 3, true));
+}
+
+/// A light in the pack can be held close to the work. The same light on the
+/// floor beside a survivor in a dark cellar helps less.
+#[test]
+fn a_carried_light_helps_more_than_one_on_the_floor() {
+    let light = |carried: bool| {
+        let mut w = Room {
+            hour: 0,
+            floor: "t_cellar",
+            ..Room::default()
+        }
+        .empty();
+        w.enable_passive_lights().unwrap();
+        if carried {
+            w.give_starting_item(pack().item_kind("glow").unwrap())
+                .unwrap();
+        } else {
+            w.place_item_by_id(pos(1), "glow", 1).unwrap();
+        }
+        w.craft_speed(recipes(), "box_easy", 1).unwrap().light
+    };
+    assert_eq!(light(true), 1.);
+    let floor = light(false);
+    assert!((0.8..1.).contains(&floor), "{floor}");
+}
+
 /// Under the night sky fine work goes on at half speed. In a dark cellar it
 /// is refused without spending anything, and simple work only slows down.
 /// Bad morale slows the work too, and stops it below a fifth of the speed.
@@ -501,11 +583,45 @@ fn abandoned_work_returns_its_solid_ingredients() {
     assert!(w.craft_spills());
     assert!(w.contents(jar).is_none());
     let mut w = reload(&room, &w);
-    assert_eq!(w.cancel_craft().unwrap().worked, 300);
+    assert_eq!(w.cancel_craft().unwrap().unwrap().worked, 300);
     assert!(w.current_craft().is_none() && !w.craft_spills());
     assert_eq!((loose(&w, "plank"), held(&w, "plank")), (1, 0));
     assert!(w.contents(jar).is_none());
-    assert!(w.cancel_craft().is_none());
+    assert!(w.cancel_craft().unwrap().is_none());
+    reload(&room, &w);
+}
+
+/// The place of the work lost its room for items while the survivor was
+/// away. The ingredients then land beside the survivor. If there is no room
+/// either, the request is refused and the job keeps everything.
+#[test]
+fn abandoned_work_never_drops_its_ingredients_into_nothing() {
+    let room = Room {
+        rows: "..xx",
+        ..Room::default()
+    };
+    let mut w = room.empty();
+    w.place_item_by_id(pos(1), "plank", 4).unwrap();
+    w.craft_for(recipes(), "box_easy", 1, 300).unwrap();
+    let mut state = save(&w);
+    state["inventory"]["craft"]["origin"] = json!(pos(3));
+    let mut w = room.empty();
+    w.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let mut far = w.clone();
+    for _ in 0..3 {
+        far.apply(Action::Step(Direction::East));
+    }
+    assert_eq!(far.player(), pos(3));
+    let before = bytes(&far);
+    let error = far.cancel_craft().unwrap_err().to_string();
+    assert_eq!(error, "no place for products");
+    assert_eq!(bytes(&far), before);
+    assert_eq!(held(&far, "plank"), 4);
+
+    w.cancel_craft().unwrap().unwrap();
+    assert_eq!((loose(&w, "plank"), held(&w, "plank")), (4, 0));
     reload(&room, &w);
 }
 

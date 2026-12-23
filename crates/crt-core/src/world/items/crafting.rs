@@ -180,13 +180,18 @@ impl World<'_> {
     }
 
     /// Discard partial progress. Before wave 2 no inputs were spent yet.
-    /// From wave 2 the solid ingredients come back out of the work.
-    pub fn cancel_craft(&mut self) -> Option<CraftActivity> {
-        let job = self.items.craft.take()?;
-        if let Some(held) = self.items.unfinished.take() {
-            self.release_parts(&job, held);
+    /// From wave 2 the solid ingredients come back out of the work. Without
+    /// room for all of them the request fails and the work stays as it is.
+    pub fn cancel_craft(&mut self) -> Result<Option<CraftActivity>> {
+        let mut next = self.clone();
+        let Some(job) = next.items.craft.take() else {
+            return Ok(None);
+        };
+        if let Some(held) = next.items.unfinished.take() {
+            next.release_parts(&job, held)?;
         }
-        Some(job)
+        *self = next;
+        Ok(Some(job))
     }
 
     /// Work for at most budget moves. On a partial step, leave the original
@@ -263,7 +268,13 @@ impl World<'_> {
         let consumption = self.check_requirements(recipes, &recipe.requirements, batch)?;
         let history = self.component_history(recipes, recipe, batch, &consumption)?;
         let rot = self.oldest_ingredient(&consumption);
-        let fitted = self.craft_fits(recipe, &consumption);
+        let fitted = self.craft_fits(
+            recipe,
+            consumption.components.iter().map(|used| {
+                let altered = self.items.alterations.get(&used.id).copied();
+                (used.kind.as_str(), altered)
+            }),
+        );
         self.apply_consumption(&consumption);
         let mut report = CraftReport {
             recipe: id.to_owned(),

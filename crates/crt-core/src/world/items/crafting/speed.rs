@@ -179,33 +179,24 @@ impl World<'_> {
     /// character_funcs::fine_detail_vision_mod: one is perfect, eleven is
     /// blind, and work slows down above four.
     fn fine_vision(&self) -> f32 {
-        let bile = self.bile_blinded() && !self.has_mutation("PER_SLIME_OK");
-        if bile
-            || self.conjured_blindness()
-            || self.native_blind_moves() > 0
-            || self.parasite_blind()
-            || self.bionic_active("bio_blindfold")
-        {
+        let sight = self.sight();
+        // Slime people have enough eyes around the bile.
+        let blind = if self.has_mutation("PER_SLIME_OK") {
+            self.eyes_fail()
+        } else {
+            sight.blinded
+        };
+        if blind || self.bionic_active("bio_blindfold") {
             return 11.;
         }
-        let own = self
-            .implant_light()
-            .max(self.mutation_light())
-            .max(self.conjured_light())
-            .max(self.goo_light());
-        let night = if self.has_spell_effect("dark_sight") {
-            60.
-        } else {
-            self.vision_bonus()
-        };
-        let own = LIT - f32::from(own) - 2.;
+        let own = LIT - f32::from(sight.own) - 2.;
         let least = if self.sheltered(self.player) {
             UNLIT
         } else {
             NIGHT
         };
         let light = f32::from(self.light_at(self.player)).max(least);
-        let ambient = LIT - light - night / 2. + 1.;
+        let ambient = LIT - light - sight.night / 2. + 1.;
         own.max(1.).min(ambient.max(1.))
     }
 

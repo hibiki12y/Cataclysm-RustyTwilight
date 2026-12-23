@@ -202,9 +202,7 @@ impl Senses {
         vehicles: Option<&VehicleSight>,
         sight: &Sight,
     ) -> u8 {
-        let Sight {
-            player, implant, ..
-        } = *sight;
+        let Sight { player, own, .. } = *sight;
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
@@ -213,11 +211,7 @@ impl Senses {
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
         }
-        let lamp = if self.light_on {
-            implant.max(LAMP)
-        } else {
-            implant
-        };
+        let lamp = if self.light_on { own.max(LAMP) } else { own };
         if lamp > 0
             && d <= 12
             && self.unobstructed(map, player, p)
@@ -273,17 +267,28 @@ impl Senses {
     }
 }
 
-struct Sight {
+pub(super) struct Sight {
     passive: passive::Sources,
-    blinded: bool,
+    pub(super) blinded: bool,
     player: Point,
-    implant: u16,
+    /// Light of the body and of what the survivor carries, without the lamp.
+    pub(super) own: u16,
     shell: bool,
-    night: f32,
+    /// Bonus of the eyes in the dark.
+    pub(super) night: f32,
 }
 
 impl World<'_> {
-    fn sight(&self) -> Sight {
+    /// Blind for a reason other than bile in the eyes.
+    pub(super) fn eyes_fail(&self) -> bool {
+        self.conjured_blindness() || self.native_blind_moves() > 0 || self.parasite_blind()
+    }
+
+    fn blinded(&self) -> bool {
+        self.bile_blinded() || self.eyes_fail()
+    }
+
+    pub(super) fn sight(&self) -> Sight {
         let mut passive = self
             .senses
             .as_ref()
@@ -291,12 +296,9 @@ impl World<'_> {
             .map_or_else(passive::Sources::default, |lights| lights.sources(self));
         passive.ground.extend(self.glowing_residents());
         Sight {
-            blinded: self.bile_blinded()
-                || self.conjured_blindness()
-                || self.native_blind_moves() > 0
-                || self.parasite_blind(),
+            blinded: self.blinded(),
             player: self.player,
-            implant: self
+            own: self
                 .implant_light()
                 .max(self.mutation_light())
                 .max(self.conjured_light())
@@ -453,11 +455,7 @@ impl World<'_> {
         }
         self.senses.as_ref().map_or_else(
             || {
-                (!(self.bile_blinded()
-                    || self.conjured_blindness()
-                    || self.native_blind_moves() > 0
-                    || self.parasite_blind())
-                    || distance(self.player, p) <= 1)
+                (!self.blinded() || distance(self.player, p) <= 1)
                     && self.sees(self.player, p)
                     && self
                         .environment

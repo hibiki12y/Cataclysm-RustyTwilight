@@ -308,6 +308,7 @@ impl World<'_> {
             Some(held) => self.refill(recipes, recipe, batch, held)?,
             None => self.take_ingredients(recipes, recipe, batch, &job)?,
         };
+        self.check_parts(recipes, recipe, batch, &held)?;
         self.items.craft = None;
         let work = Work {
             recipe,
@@ -539,48 +540,35 @@ impl World<'_> {
                 batch: work.batch,
                 destination: self.product_square()?,
                 rot: self.oldest_part(work.held.parts()),
-                fitted: self.parts_fit(work.recipe, &work.held),
+                fitted: self.craft_fits(
+                    work.recipe,
+                    work.held
+                        .parts()
+                        .map(|part| (part.kind.as_str(), part.alterations)),
+                ),
                 history: self.divide_parts(recipes, work.recipe, work.batch, &parts)?,
             },
             report,
         )
     }
 
-    /// craft_fits for parts that are no longer in the inventory.
-    fn parts_fit(&self, recipe: &Recipe, held: &Unfinished) -> bool {
-        self.tailoring_enabled()
-            && (!recipe.flags.contains("NO_RESIZE")
-                || held
-                    .parts()
-                    .rev()
-                    .find_map(|part| {
-                        let def = self.map().catalog().item_definition(&part.kind)?;
-                        def.flags.contains("VARSIZE").then(|| {
-                            def.flags.contains("FIT") || part.alterations.is_some_and(|a| a.fitted)
-                        })
-                    })
-                    .unwrap_or(true))
-    }
-
-    /// Take the work apart. Solid ingredients stay at its place, liquids are
-    /// gone. Work in another zone is left behind with everything in it.
-    pub(super) fn release_parts(&mut self, job: &CraftActivity, held: Unfinished) {
+    /// Take the work apart. Solid ingredients stay at its place, or beside
+    /// the survivor when that place has no room. Liquids are gone. Work in
+    /// another zone is left behind with everything in it.
+    pub(super) fn release_parts(&mut self, job: &CraftActivity, held: Unfinished) -> Result<()> {
         if job.zone != self.active_zone() {
-            return;
+            return Ok(());
         }
-        let mut next = self.clone();
-        let Some(place) = next.drop_square(job.origin) else {
-            return;
+        let place = match self.drop_square(job.origin) {
+            Some(place) => place,
+            None => self.product_square()?,
         };
-        let released = held
-            .groups
-            .into_iter()
-            .flat_map(|g| g.parts)
-            .filter(|part| !self.is_liquid(&part.kind))
-            .try_for_each(|part| part.drop_part(&mut next, place, &mut Vec::new()));
-        if released.is_ok() {
-            *self = next;
+        for part in held.groups.into_iter().flat_map(|g| g.parts) {
+            if !self.is_liquid(&part.kind) {
+                part.drop_part(self, place, &mut Vec::new())?;
+            }
         }
+        Ok(())
     }
 
     fn drop_square(&self, origin: Point) -> Option<Point> {
@@ -630,9 +618,23 @@ impl World<'_> {
                 && (options.is_empty() || held.parts().next().is_some()),
             "invalid progress of a craft"
         );
-        for (group, options) in held.groups.iter().zip(options) {
+        self.check_parts(recipes, recipe, job.batch, held)?;
+        self.items.unfinished = Some(held.clone());
+        Ok(())
+    }
+
+    /// The parts that a job of this recipe can hold. A start and a load use
+    /// the same check, so a job that began can always be loaded again.
+    fn check_parts(
+        &self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+        held: &Unfinished,
+    ) -> Result<()> {
+        for (group, options) in held.groups.iter().zip(&recipe.requirements.components) {
             let choice = options.get(group.choice).context("unknown component")?;
-            let needed = u64::from(choice.count.unsigned_abs()) * u64::from(job.batch);
+            let needed = u64::from(choice.count.unsigned_abs()) * u64::from(batch);
             let count: u64 = group.parts.iter().map(|p| u64::from(p.count)).sum();
             ensure!(
                 count <= needed
@@ -646,7 +648,6 @@ impl World<'_> {
                 Part::validate_group(&group.parts, self, recipes, 0)?;
             }
         }
-        self.items.unfinished = Some(held.clone());
         Ok(())
     }
 }
