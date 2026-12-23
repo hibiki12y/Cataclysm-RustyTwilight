@@ -353,17 +353,110 @@ fn nested_contents_cells_serve_every_powered_rule() {
     assert_eq!(state(&next), state(&w));
 }
 
-/// A gunsmith's repair kit pays an installation from its own medium cell, and
-/// a fuller loose cell stays untouched.
+/// BN adds the charges of all tools of one type. Two soldering irons serve one
+/// recipe: the charged cell may be in either of them, or both hold a part.
 #[test]
-fn nested_contents_cell_of_a_repair_kit_pays_an_installation() {
+fn nested_contents_cells_of_two_tools_add_up() {
+    let needs = Requirements {
+        components: vec![],
+        tools: vec![vec![Component {
+            id: "soldering_iron".into(),
+            count: 5,
+            recoverable: true,
+        }]],
+        qualities: vec![],
+    };
+    let recipes = data().recipe_catalog().unwrap();
+    for [first, second] in [[7, 0], [0, 7], [3, 3]] {
+        let iron = |charges: u32| {
+            if charges == 0 {
+                json!({"typeid":"soldering_iron"})
+            } else {
+                holding("soldering_iron", json!([cell("light_battery_cell", charges)]))
+            }
+        };
+        let save = source(json!([iron(first), iron(second)]), filler());
+        let mut w = layered(&save);
+        let left = |w: &World| {
+            let cells = all(w, "soldering_iron")
+                .into_iter()
+                .flat_map(|id| children(w, id));
+            cells.map(|id| w.battery(id).unwrap().charges).sum::<u32>()
+        };
+        w.consume_requirements(recipes, &needs, 1).unwrap();
+        assert_eq!(left(&w), first + second - 5, "{first} {second}");
+        resume(&save, &w);
+    }
+}
+
+/// What a deeper level had to separate leaves every holder that cannot keep
+/// it. A lit grenade and a liquid without a vessel, two or three levels down,
+/// stay outside all of them. The world loads again and the fuse burns.
+#[test]
+fn nested_contents_separate_from_every_outer_holder() {
+    let grenade = json!({"typeid":"grenade_act","active":true,"charges":3});
+    let tea = counted("dandelion_tea", 1);
+    for (tree, loose) in [
+        (
+            holding("bag_canvas", json!([holding("box_small", json!([grenade]))])),
+            "grenade_act",
+        ),
+        (
+            holding(
+                "bag_canvas",
+                json!([holding("box_small", json!([holding("bag_plastic", json!([grenade]))]))]),
+            ),
+            "grenade_act",
+        ),
+        (
+            holding("bag_canvas", json!([holding("sheath", json!([tea]))])),
+            "dandelion_tea",
+        ),
+    ] {
+        for (pack, ground) in [(json!([tree]), filler()), (json!([]), json!([tree]))] {
+            let save = source(pack, ground);
+            assert!(separated(&save), "{loose}");
+            let mut w = resume(&save, &layered(&save));
+            let bag = one(&w, "bag_canvas");
+            let found = one(&w, loose);
+            assert!(w.nested(bag).all(|n| n.id != found), "{loose}");
+            assert!(w.nested(bag).next().is_some(), "{loose}");
+            w.advance_time(100).unwrap();
+            resume(&save, &w);
+        }
+    }
+}
+
+/// Of two repair kits of one type the one with a full cell pays, also when the
+/// other one comes first.
+#[test]
+fn nested_contents_second_repair_kit_pays() {
+    let kit = |charges| {
+        holding(
+            "small_repairkit",
+            json!([cell("medium_battery_cell", charges)]),
+        )
+    };
+    let (mut w, kits) = gunsmith(json!([kit(1), kit(100)]));
+    let part = one(&w, "retool_hc_223");
+    let own = children(&w, kits[1])[0];
+    let firearm = crt_core::GunModKit::Firearm;
+    let odds = w.gun_mod_odds(part, Some(firearm)).unwrap();
+    assert_eq!((odds.source, odds.charges), (Some(own), 100));
+    w.apply(Action::InstallWithKit(part, firearm));
+    assert_eq!(w.battery(own).unwrap().charges, 0);
+}
+
+/// A survivor with a carbine, a part for it and these items, and the repair
+/// kits among them.
+fn gunsmith(extra: Value) -> (World<'static>, Vec<u64>) {
+    let mut inv = vec![json!({"typeid":"retool_hc_223"})];
+    inv.extend(extra.as_array().unwrap().iter().cloned());
     let player = json!({"turn":90062,"player":{"name":"Range","abs_pos":[-20,60,1],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
         "skills":{"rifle":{"level":4},"mechanics":{"level":2}},
         "worn":[{"typeid":"backpack"}],"weapon":{"typeid":"handmade_carbine"},
-        "inv":[{"typeid":"retool_hc_223"},
-            holding("small_repairkit", json!([cell("medium_battery_cell", 100)])),
-            cell("medium_battery_cell", 200)]}});
+        "inv":inv}});
     let save = BnSave::parse(&format!("# version 30\n{player}"), data()).unwrap();
     let spec: crt_core::MapSpec =
         serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
@@ -371,7 +464,20 @@ fn nested_contents_cell_of_a_repair_kit_pays_an_installation() {
     w.import_bn_save(&save).unwrap();
     w.prepare_gun_mods().unwrap();
     w.prepare_advanced_gun_mods().unwrap();
-    let kit = one(&w, "small_repairkit");
+    let mut kits = all(&w, "small_repairkit");
+    kits.sort_unstable();
+    (w, kits)
+}
+
+/// A gunsmith's repair kit pays an installation from its own medium cell, and
+/// a fuller loose cell stays untouched.
+#[test]
+fn nested_contents_cell_of_a_repair_kit_pays_an_installation() {
+    let (mut w, kits) = gunsmith(json!([
+        holding("small_repairkit", json!([cell("medium_battery_cell", 100)])),
+        cell("medium_battery_cell", 200)
+    ]));
+    let kit = kits[0];
     let (own, loose) = (children(&w, kit)[0], one(&w, "medium_battery_cell"));
     let part = one(&w, "retool_hc_223");
     let firearm = crt_core::GunModKit::Firearm;
