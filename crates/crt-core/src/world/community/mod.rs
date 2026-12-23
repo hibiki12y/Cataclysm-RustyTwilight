@@ -306,6 +306,14 @@ impl Npc {
             .context("too much credit")?;
         Ok(())
     }
+    /// Pay with the credit first. The player owes the rest.
+    fn borrow(&mut self, amount: u32) -> Result<()> {
+        let paid = amount.min(self.credit);
+        self.credit -= paid;
+        let debt = self.debt.checked_add(amount - paid);
+        self.debt = debt.context("too much debt")?;
+        Ok(())
+    }
     pub fn alive(&self) -> bool {
         self.hp > 0
     }

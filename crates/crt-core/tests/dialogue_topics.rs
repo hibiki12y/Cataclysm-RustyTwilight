@@ -68,6 +68,9 @@ impl Setup<'_> {
         profile.skills.insert("speech".into(), self.speech);
         w.set_survivor(profile.survivor(data())).unwrap();
         w.enable_training(&profile).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_martial_arts(0, &[]).unwrap();
         w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
         w.enable_community(self.rules).unwrap();
         assert_eq!(w.spawn_npc(self.npc, p(1)).unwrap(), ID);
@@ -77,6 +80,7 @@ impl Setup<'_> {
         w.enable_mission_standing(5).unwrap();
         w.enable_teacher_skills(5).unwrap();
         w.enable_mission_training().unwrap();
+        w.enable_style_training().unwrap();
         w.enable_private_training().unwrap();
         w
     }
@@ -100,6 +104,13 @@ fn state(w: &World<'_>) -> Value {
     serde_json::to_value(w.snapshot().unwrap()).unwrap()
 }
 
+/// Without this reply of BN a campaign has no paid lessons, and then its
+/// history does not check trades either.
+fn lesson() -> Value {
+    json!({"text":"Teach me?","topic":"TALK_TRAIN","condition":{"and":["mission_has_generic_rewards",
+        {"or":["npc_train_skills","npc_train_styles"]}]}})
+}
+
 /// One resident with the given talk topics, beside a follower's faction.
 fn camp(topics: Value) -> CommunityCatalog {
     let mut rows = vec![
@@ -113,6 +124,7 @@ fn camp(topics: Value) -> CommunityCatalog {
                    "describe":"I need help.","offer":"Bring me a rock.","accepted":"Thanks.",
                    "rejected":"Pity.","advice":"Look around.","inquire":"Any luck?",
                    "success":"A fine rock.","success_lie":"No rock.","failure":"Oh."}}),
+        json!({"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[lesson()]}),
     ];
     rows.extend(topics.as_array().unwrap().iter().cloned());
     CommunityCatalog::from_json(&Value::Array(rows).to_string()).unwrap()
@@ -457,8 +469,8 @@ fn trade_effects_need_credit_and_goods() {
     // next sale settles.
     let report = say(&mut w, "gift");
     assert_eq!((report.credit, report.received.len()), (0, 1));
-    let owed = state(&w)["community"]["npcs"][0]["features"]["talk"]["owed"].clone();
-    assert!(owed.as_u64().unwrap() > 0, "{owed}");
+    let owed = w.npc(ID).unwrap().debt;
+    assert!(owed > 0);
     let mut w = setup.resume(&w);
     let report = say(&mut w, "trade");
     assert_eq!(report.talk.unwrap().menu, Some(TalkMenu::Trade));
@@ -466,40 +478,100 @@ fn trade_effects_need_credit_and_goods() {
     let price = w.npc_sell_price(ID, rock).unwrap();
     let report = w.interact_npc(ID, NpcAction::Sell(rock)).unwrap();
     assert_eq!(
-        u64::from(report.credit),
-        u64::from(price).saturating_sub(owed.as_u64().unwrap())
+        (report.credit, w.npc(ID).unwrap().debt),
+        (price.saturating_sub(owed), owed.saturating_sub(price))
     );
     setup.resume(&w);
 }
 
+/// A debt has to come from borrowed equipment in the history of the save. The
+/// test changes the debt or the loan and expects a refusal. A mission that is
+/// paid with credit pays the debt back.
+#[test]
+fn a_debt_is_explained_by_a_loan() {
+    let rules = camp(json!([
+        topic(json!([{"text":"gift","topic":"TALK_GUIDE","effect":"give_equipment"}])),
+        {"type":"talk_topic","id":"TALK_MISSION_INQUIRE",
+         "responses":[{"text":"back","topic":"TALK_NONE"}]}
+    ]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let honest = state(&w);
+    say(&mut w, "gift");
+    let debt = w.npc(ID).unwrap().debt;
+    assert!(debt > 0);
+    let good = state(&w);
+    setup.load(&good).unwrap();
+
+    let mut bad = honest;
+    bad["community"]["npcs"][0]["debt"] = json!(debt);
+    assert!(setup.load(&bad).is_err(), "never lent anything");
+    for wrong in [0, debt - 1, debt + 1, 4_000_000_000] {
+        let mut bad = good.clone();
+        bad["community"]["npcs"][0]["debt"] = json!(wrong);
+        assert!(setup.load(&bad).is_err(), "{wrong} instead of {debt}");
+    }
+    let mut bad = good.clone();
+    let history = &mut bad["community"]["events"]["history"];
+    assert_eq!(history[0]["phase"], json!({"loan": debt}));
+    history.as_array_mut().unwrap().clear();
+    assert!(setup.load(&bad).is_err(), "a debt without its loan");
+
+    give(&mut w, "rock");
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    let skills = Default::default();
+    w.interact_npc(ID, NpcAction::Complete { skills }).unwrap();
+    let guide = w.npc(ID).unwrap();
+    assert_eq!(guide.balance(), 14400 - i64::from(debt));
+    setup.resume(&w);
+}
+
 /// Delivering everything of one kind: one reply for each carried item of the
-/// list, its name in the text, and the price of all of them.
+/// list, its name in the text, and the price of all of them. The mill pays in
+/// its own money together with the open credit, and the rest stays credit.
 #[test]
 fn repeated_replies_deliver_all_of_one_item() {
     let rules = camp(json!([
+        {"type":"faction","id":"mill","name":"mill","likes_u":0,"respects_u":0,"power":5,
+         "currency":"FMCNote"},
+        {"type":"npc","id":"miller","name_suffix":"Miller","class":"helper","faction":"mill",
+         "chat":"TALK_GUIDE"},
         {"type":"talk_topic","id":"TALK_GUIDE","dynamic_line":"What is it?",
          "repeat_responses":{"for_item":["rock","jerky","stick"],
             "response":{"text":"Take <topic_item>.","topic":"TALK_PRICE"}},
-         "responses":[{"text":"Bye.","topic":"TALK_DONE"}]},
+         "responses":[{"text":"Bye.","topic":"TALK_DONE"},
+            {"text":"Four dollars.","topic":"TALK_GUIDE","opinion":{"owed":400}}]},
         {"type":"talk_topic","id":"TALK_PRICE","dynamic_line":"<topic_item_your_total_price> for it.",
          "responses":[{"text":"Deal.","topic":"TALK_DONE","effect":"u_bulk_trade_accept"}]}
     ]));
-    let setup = Setup::new(&rules, "guide");
+    let setup = Setup::new(&rules, "miller");
     let mut w = setup.start();
     give(&mut w, "jerky");
     give(&mut w, "jerky");
     open(&mut w);
     let name = &data().item_definition("jerky").unwrap().name;
-    assert_eq!(texts(&w), [format!("Take {name}."), "Bye.".to_owned()]);
-    say(&mut w, &format!("Take {name}."));
+    let take = format!("Take {name}.");
+    assert_eq!(texts(&w), [&take, "Bye.", "Four dollars."]);
+    assert_eq!(say(&mut w, "Four dollars.").credit, 400);
+    say(&mut w, &take);
     let mut w = setup.resume(&w);
-    let line = talk(&w).line;
-    let credit = say(&mut w, "Deal.").credit;
-    assert_eq!(
-        line,
-        format!("${}.{:02} for it.", credit / 100, credit % 100)
-    );
-    assert!(credit > 0 && w.instances().next().is_none());
+    assert_eq!(talk(&w).line, "$5.00 for it.");
+    let report = say(&mut w, "Deal.");
+    // A note is worth 2.50 dollars.
+    assert_eq!(report.credit, 150);
+    let left: Vec<_> = w.instances().map(|it| w.item_id(it.kind)).collect();
+    assert_eq!((left, report.received.len()), (vec!["FMCNote"; 3], 3));
+    setup.resume(&w);
+
+    // The camp has no money of its own and takes it as a present.
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    give(&mut w, "jerky");
+    open(&mut w);
+    say(&mut w, &take);
+    assert_eq!(say(&mut w, "Deal.").credit, 0);
+    assert!(w.instances().next().is_none());
     setup.resume(&w);
 }
 
@@ -521,7 +593,7 @@ fn a_mission_runs_through_its_topics() {
                 {"text":"Not yet.","topic":"TALK_NONE","condition":"mission_incomplete"},
                 {"text":"Here it is!","topic":"TALK_MISSION_SUCCESS","effect":"mission_success",
                  "condition":{"and":["mission_complete",{"mission_goal":"MGOAL_FIND_ITEM"}]}}]}),
-            json!({"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[
+            json!({"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[lesson(),
                 {"text":"No payment.","topic":"TALK_NONE","condition":"mission_has_generic_rewards",
                  "effect":"clear_mission","mission_opinion":{"trust":4,"value":3},
                  "opinion":{"fear":-1,"anger":-1}},
@@ -713,6 +785,14 @@ fn changed_conversations_do_not_load() {
         ("effects", json!({"told":1})),
         ("hostile", json!(true)),
         ("mood", json!(1)),
+        ("vars", json!({"npctalk_var_a_b_c":"yes"})),
+        ("effects", json!({"NOT_AN_EFFECT":null})),
+        ("traits", json!(["NOT_A_TRAIT"])),
+        (
+            "before",
+            json!({"player":{"vars":{"npctalk_var_a_b_c":null}}}),
+        ),
+        ("before", json!({"resident":{"effects":{"told":true}}})),
     ] {
         let mut bad = good.clone();
         bad["community"]["npcs"][0]["features"]["talk"][key] = value.clone();
@@ -756,6 +836,202 @@ fn earlier_games_keep_their_greetings_and_saves() {
     let mut new = Setup::new(&rules, "guide").start();
     new.interact_npc(ID, NpcAction::Follow).unwrap();
     assert_eq!(new.talk_npc(ID).unwrap().greeting, "Friend!");
+}
+
+/// What a resident does along with a line shows only in the next line, as in
+/// BN. The guide notes the first meeting, counts it once and is glad for a
+/// while. The test reads the first visit, saves in the middle of it, comes
+/// back to the topic and then starts a second conversation.
+#[test]
+fn a_first_meeting_is_noted_after_its_line() {
+    let met = json!({"u_has_var":"met","type":"a","context":"b","value":"yes"});
+    let visits =
+        |n: u8| json!({"npc_compare_var":"n","type":"a","context":"b","op":"==","value":n});
+    let rules = camp(json!([
+        {"type":"talk_topic","id":"TALK_GUIDE",
+         "dynamic_line":{"u_has_var":"met","type":"a","context":"b","value":"yes",
+                         "yes":"You again.","no":"Who are you?"},
+         "speaker_effect":[
+            {"effect":{"u_add_var":"met","type":"a","context":"b","value":"yes"}},
+            {"effect":{"npc_adjust_var":"n","type":"a","context":"b","adjustment":1},
+             "sentinel":"counted","condition":met},
+            {"effect":{"npc_add_effect":"glad","duration":300}},
+            {"effect":{"npc_add_effect":"never"},"condition":{"not":met}}],
+         "responses":[
+            {"text":"I'm new.","topic":"TALK_NEW","condition":{"not":met}},
+            {"text":"It's me.","topic":"TALK_NEW","condition":met},
+            {"text":"Glad?","topic":"TALK_NEW","condition":{"npc_has_effect":"glad"}},
+            {"text":"Zero.","topic":"TALK_NEW","condition":visits(0)},
+            {"text":"One.","topic":"TALK_NEW","condition":visits(1)},
+            {"text":"A rock!","topic":"TALK_NEW","condition":{"u_has_item":"rock"}},
+            {"truefalsetext":{"condition":met,"true":"Bye, friend.","false":"Bye, stranger."},
+             "topic":"TALK_DONE"}]},
+        {"type":"talk_topic","id":"TALK_NEW","dynamic_line":"Welcome.",
+         "responses":[{"text":"back","topic":"TALK_NONE"}]}
+    ]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    assert_eq!(w.talk_npc(ID).unwrap().greeting, "Who are you?");
+    assert_eq!(open(&mut w).line, "Who are you?");
+    // BN words a reply after the effects, so only this text knows them.
+    assert_eq!(texts(&w), ["I'm new.", "Zero.", "Bye, friend."]);
+    let mut w = setup.resume(&w);
+    assert_eq!(talk(&w).line, "Who are you?");
+    assert_eq!(w.talk_npc(ID).unwrap().greeting, "Who are you?");
+    // Everything else on screen still follows the game.
+    give(&mut w, "rock");
+    assert_eq!(texts(&w), ["I'm new.", "Zero.", "A rock!", "Bye, friend."]);
+    say(&mut w, "I'm new.");
+    assert_eq!(talk(&w).line, "Welcome.");
+    say(&mut w, "back");
+    let again = ["It's me.", "Glad?", "One.", "A rock!", "Bye, friend."];
+    for _ in 0..2 {
+        assert_eq!(talk(&w).line, "You again.");
+        assert_eq!(texts(&w), again);
+        w.interact_npc(ID, NpcAction::Leave).unwrap();
+        w = setup.resume(&w);
+        open(&mut w);
+    }
+    let kept = &state(&w)["community"]["npcs"][0]["features"]["talk"];
+    assert_eq!(kept["vars"], json!({"npctalk_var_a_b_n":"1"}));
+    assert!(kept["effects"].get("never").is_none());
+    let memory = &state(&w)["community"]["talk"]["vars"];
+    assert_eq!(memory["npctalk_var_sentinel_TALK_GUIDE_counted"], "yes");
+}
+
+/// The first and the second visit to people of the checkout who note the
+/// first one. The words come from the data of BN.
+#[test]
+fn people_of_the_checkout_greet_a_stranger_first() {
+    let setup = Setup::new(residents(), "refugee_VanessaToby");
+    let mut w = setup.start();
+    let hello = "Oh, great.  Another new mouth to feed?  Just what we need.  Well, I'm Vanessa.";
+    assert_eq!(open(&mut w).line, hello);
+    let nice = "I'm not a new mouth to feed, but nice to meet you too.";
+    assert_eq!(texts(&w), [nice, "Yeah, no.  I'm going."]);
+    say(&mut w, nice);
+    assert_eq!(talk(&w).topic, "TALK_REFUGEE_Vanessa_1_firstmeet");
+    w.interact_npc(ID, NpcAction::Leave).unwrap();
+    assert_eq!(open(&mut w).line, "Oh, you're back.");
+    assert_eq!(
+        texts(&w),
+        ["Hi, Vanessa.  What's up?", "Yeah, no.  I'm going."]
+    );
+
+    for npc in [
+        "cyborg_rescued",
+        "SEER_Brigitte_LaCroix",
+        "NPC_lumbermill_merchant",
+        "NPC_scrap_trader",
+    ] {
+        let setup = Setup::new(residents(), npc);
+        let mut w = setup.start();
+        let stranger = w.talk_npc(ID).unwrap().greeting;
+        assert_eq!(open(&mut w).line, stranger, "{npc}");
+        w.interact_npc(ID, NpcAction::Leave).unwrap();
+        assert_ne!(open(&mut w).line, stranger, "{npc}");
+    }
+}
+
+/// An imported save of BN can hold any opinion. The largest and the smallest
+/// numbers must load, show a chance between 0 and 100 and allow a reply.
+#[test]
+fn extreme_opinions_still_give_a_chance() {
+    let mods = json!([
+        ["TRUST", i32::MAX],
+        ["FEAR", i32::MAX],
+        ["VALUE", i32::MIN],
+        ["ANGER", i32::MIN]
+    ]);
+    let end = json!({"topic":"TALK_GUIDE","opinion":{"trust":1,"fear":1,"value":-1,"anger":-1}});
+    let reply = |kind: &str, mods: &Value| {
+        json!({"text":format!("{kind} {}", mods.is_null()),"success":end,"failure":end,
+               "trial":{"type":kind,"difficulty":i32::MAX,"mod":mods}})
+    };
+    let kinds = ["LIE", "PERSUADE", "INTIMIDATE"];
+    let mut replies: Vec<_> = kinds.iter().map(|kind| reply(kind, &Value::Null)).collect();
+    replies.extend(kinds.iter().map(|kind| reply(kind, &mods)));
+    replies.push(json!({"text":"debt","topic":"TALK_GUIDE",
+        "effect":{"u_add_debt":[["TRUST",i32::MAX],["FEAR",i32::MAX],["TOTAL",i32::MAX]]}}));
+    let rules = camp(json!([topic(Value::Array(replies))]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    let good = state(&w);
+    for n in [i32::MIN, i32::MAX] {
+        let mut saved = good.clone();
+        saved["community"]["npcs"][0]["features"]["talk"]["opinion"] =
+            json!({"trust":n,"fear":n,"value":n,"anger":n.saturating_neg()});
+        let mut w = setup.load(&saved).unwrap();
+        let view = talk(&w);
+        let chances: Vec<_> = view.replies.iter().filter_map(|r| r.trial).collect();
+        assert_eq!(chances.len(), 6);
+        let sure = if n > 0 { 100 } else { 0 };
+        assert!(chances[..3].iter().all(|c| c.1 == sure), "{chances:?}");
+        assert!(try_say(&mut w, "debt").is_err());
+        w.interact_npc(ID, NpcAction::Reply(0)).unwrap();
+        setup.resume(&w);
+    }
+}
+
+/// The history of a save has one entry at a time. A reply that would need two
+/// is locked. When the next topic brings the second one, the resident keeps it
+/// for later, and the save still loads.
+#[test]
+fn one_moment_books_one_step() {
+    for act in ["follow", "assign_mission"] {
+        let rules = camp(json!([
+            topic(json!([
+                {"text":"both","topic":"TALK_DONE","effect":act,"opinion":{"owed":5}},
+                {"text":"first","topic":"TALK_PAY","effect":act}])),
+            {"type":"talk_topic","id":"TALK_PAY","dynamic_line":"Here.",
+             "speaker_effect":{"effect":{"u_sell_item":"rock","count":1,"cost":100}},
+             "responses":[{"text":"again","topic":"TALK_PAY"}]}
+        ]));
+        let setup = Setup::new(&rules, "guide");
+        let mut w = setup.start();
+        give(&mut w, "rock");
+        open(&mut w);
+        let combined = TalkLock::Unsupported("combined effects".into());
+        assert_eq!(lock(&w, "both"), Some(combined), "{act}");
+        assert_eq!(say(&mut w, "first").credit, 0, "{act}");
+        let mut w = setup.resume(&w);
+        assert_eq!(say(&mut w, "again").credit, 100, "{act}");
+        setup.resume(&w);
+    }
+}
+
+/// The value of the mission a reply is about buys favor, also for a reply
+/// that does not end the mission. Without a mission it buys nothing.
+#[test]
+fn a_mission_opinion_counts_for_any_reply() {
+    let rules = camp(json!([
+        topic(json!([{"text":"brag","topic":"TALK_GUIDE",
+            "mission_opinion":{"trust":4,"value":3,"anger":-6},"opinion":{"fear":-1}}])),
+        {"type":"talk_topic","id":"TALK_MISSION_INQUIRE",
+         "responses":[{"text":"back","topic":"TALK_NONE"}]}
+    ]));
+    let setup = Setup::new(&rules, "guide");
+    let mut w = setup.start();
+    open(&mut w);
+    say(&mut w, "brag");
+    // The root of 144 dollars is 12.
+    let opinion =
+        |w: &World<'_>| state(w)["community"]["npcs"][0]["features"]["talk"]["opinion"].clone();
+    let once = json!({"trust":3,"fear":-1,"value":4,"anger":-2});
+    assert_eq!(opinion(&w), once);
+    let mut w = setup.resume(&w);
+    give(&mut w, "rock");
+    w.interact_npc(ID, NpcAction::Accept).unwrap();
+    let skills = Default::default();
+    w.interact_npc(ID, NpcAction::Complete { skills }).unwrap();
+    open(&mut w);
+    say(&mut w, "brag");
+    assert_eq!(
+        opinion(&w),
+        json!({"trust":3,"fear":-2,"value":4,"anger":-2})
+    );
+    setup.resume(&w);
 }
 
 /// Speak with every peaceful resident of the checkout. Each must have a line

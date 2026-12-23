@@ -70,9 +70,9 @@ pub(super) struct Talk {
     quest: Option<usize>,
     #[serde(skip_serializing_if = "super::is_zero")]
     opinion: TalkOpinion,
-    /// What the player owes for borrowed equipment, in cents.
+    /// The line and the replies on screen follow from this.
     #[serde(skip_serializing_if = "super::is_zero")]
-    owed: u32,
+    before: Before,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     vars: Values,
     /// When each effect ends. One without an end stays.
@@ -94,6 +94,28 @@ struct Open {
     item: Option<String>,
 }
 
+/// What the resident changed right after the line on screen, as it was when
+/// they said it. Somebody whom the player meets first notes the meeting then,
+/// but the line and the replies are still those for a stranger.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Before {
+    #[serde(skip_serializing_if = "super::is_zero")]
+    player: Past,
+    #[serde(skip_serializing_if = "super::is_zero")]
+    resident: Past,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Past {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    vars: BTreeMap<String, Option<String>>,
+    /// Whether each effect was there.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    effects: BTreeMap<String, bool>,
+}
+
 /// What a resident thinks of the player because of these conversations.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +124,16 @@ struct TalkOpinion {
     fear: i32,
     value: i32,
     anger: i32,
+}
+
+/// What a resident thinks of the player for all reasons together. Four sums
+/// of saved numbers always fit, and so does what is computed from them.
+#[derive(Clone, Copy, Debug, Default)]
+struct Regard {
+    trust: i64,
+    fear: i64,
+    value: i64,
+    anger: i64,
 }
 
 /// What the player takes from one conversation to the next.
@@ -176,6 +208,35 @@ impl fmt::Display for TalkLock {
     }
 }
 
+impl Past {
+    fn between(old: &(Values, Effects), new: &(Values, Effects)) -> Self {
+        let keys: BTreeSet<_> = old.0.keys().chain(new.0.keys()).collect();
+        let vars = keys
+            .into_iter()
+            .filter(|&key| old.0.get(key) != new.0.get(key));
+        let ids: BTreeSet<_> = old.1.keys().chain(new.1.keys()).collect();
+        let had = |id| old.1.contains_key(id);
+        let effects = ids
+            .into_iter()
+            .filter(|&id| had(id) != new.1.contains_key(id));
+        Self {
+            vars: vars
+                .map(|key| (key.clone(), old.0.get(key).cloned()))
+                .collect(),
+            effects: effects.map(|id| (id.clone(), had(id))).collect(),
+        }
+    }
+}
+
+impl TalkOpinion {
+    fn add(&mut self, by: topics::Opinion) {
+        self.trust = self.trust.saturating_add(by.trust);
+        self.fear = self.fear.saturating_add(by.fear);
+        self.value = self.value.saturating_add(by.value);
+        self.anger = self.anger.saturating_add(by.anger);
+    }
+}
+
 /// How a step of a conversation went.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct TalkStep {
@@ -206,6 +267,10 @@ pub(super) const TALK: Feature = Feature {
             "invalid conversation with {}",
             case.npc.name
         );
+        ensure!(
+            case.world.in_wave(WAVE) || case.saved.lent(case.npc.id) == 0,
+            "a loan needs the rules of wave {WAVE}"
+        );
         Ok(())
     }),
     hostile: |npc| npc.features.talk.as_ref()?.hostile.then_some(true),
@@ -228,15 +293,40 @@ impl Case<'_, '_> {
             && talk.first.as_deref().map_or(true, known)
             && talk.quest.map_or(true, |i| i < npc.quests().count())
             && (talk.open.is_empty() || talk.met && npc.alive() && !npc.hostile)
-            && sound_values(&talk.vars, topics)
-            && sound_effects(&talk.effects, w.elapsed_moves)
+            && sound_values(&talk.vars, Who::Resident, topics)
+            && sound_effects(&talk.effects, Who::Resident, topics, w.elapsed_moves)
+            && talk.traits.iter().all(|id| topics.teaches(id))
+            && self.sound_past(talk)
+    }
+
+    /// Only the topic on screen can have changed something just now.
+    fn sound_past(&self, talk: &Talk) -> bool {
+        let topic = talk.open.last();
+        let topic = topic.and_then(|open| self.data().0.topics.get(&open.topic));
+        let sides = [
+            (Who::Player, &talk.before.player),
+            (Who::Resident, &talk.before.resident),
+        ];
+        sides.into_iter().all(|(who, past)| {
+            let opens = |test: &dyn Fn(&topics::Opener) -> bool| {
+                topic.is_some_and(|topic| topic.openers.iter().any(test))
+            };
+            past.vars.keys().all(|key| opens(&|o| o.writes(who, key)))
+                && past.effects.keys().all(|id| opens(&|o| o.affects(who, id)))
+        })
     }
 
     fn sound_memory(&self) -> bool {
+        let topics = &self.data().0.topics;
         self.saved.talk.as_ref().map_or(true, |memory| {
             self.world.in_wave(WAVE)
-                && sound_values(&memory.vars, &self.data().0.topics)
-                && sound_effects(&memory.effects, self.world.elapsed_moves)
+                && sound_values(&memory.vars, Who::Player, topics)
+                && sound_effects(
+                    &memory.effects,
+                    Who::Player,
+                    topics,
+                    self.world.elapsed_moves,
+                )
         })
     }
 
@@ -245,15 +335,16 @@ impl Case<'_, '_> {
     }
 }
 
-fn sound_values(vars: &Values, topics: &Topics) -> bool {
+/// Only a topic can have left these behind.
+fn sound_values(vars: &Values, who: Who, topics: &Topics) -> bool {
     vars.keys()
-        .all(|key| key.starts_with("npctalk_var_") && !topics.keeps(key))
+        .all(|key| topics.writes(who, key) && !topics.keeps(key))
 }
 
-fn sound_effects(effects: &Effects, now: u64) -> bool {
+fn sound_effects(effects: &Effects, who: Who, topics: &Topics, now: u64) -> bool {
     effects
-        .values()
-        .all(|until| until.map_or(true, |until| until > now))
+        .iter()
+        .all(|(id, until)| topics.affects(who, id) && until.map_or(true, |until| until > now))
 }
 
 /// A companion on the road or in a camp.
@@ -318,6 +409,8 @@ struct Scene<'w, 'd> {
     /// The roll of the open topic. Before a conversation everybody shows the
     /// first variant of a text.
     roll: Option<u64>,
+    /// Set while finding out what the open topic says and offers.
+    before: Option<&'w Before>,
     traits: OnceCell<BTreeSet<String>>,
     ready: OnceCell<bool>,
 }
@@ -377,6 +470,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     fn variable(&self, who: Who, key: &str) -> Option<&'w str> {
+        if let Some(past) = self.past(who).and_then(|past| past.vars.get(key)) {
+            return past.as_deref();
+        }
         let w = self.world;
         let kept = w.mission_variables().and_then(|vars| match who {
             Who::Player => vars.player.get(key),
@@ -387,6 +483,13 @@ impl<'w, 'd> Scene<'w, 'd> {
             Who::Resident => self.talk()?.vars.get(key),
         };
         kept.or_else(own).map(String::as_str)
+    }
+
+    fn past(&self, who: Who) -> Option<&'w Past> {
+        self.before.map(|before| match who {
+            Who::Player => &before.player,
+            Who::Resident => &before.resident,
+        })
     }
 
     /// The same person at every visit, without a place in the save.
@@ -457,16 +560,19 @@ impl<'w, 'd> Scene<'w, 'd> {
         })
     }
 
-    fn opinion(&self) -> TalkOpinion {
+    fn regard(&self) -> Regard {
         let w = self.world;
         let id = &self.npc.id;
-        let mut sum = self.talk().map_or_else(TalkOpinion::default, |t| t.opinion);
+        let mut sum = Regard::default();
         let mut add = |trust: i32, fear: i32, value: i32, anger: i32| {
-            sum.trust = sum.trust.saturating_add(trust);
-            sum.fear = sum.fear.saturating_add(fear);
-            sum.value = sum.value.saturating_add(value);
-            sum.anger = sum.anger.saturating_add(anger);
+            sum.trust += i64::from(trust);
+            sum.fear += i64::from(fear);
+            sum.value += i64::from(value);
+            sum.anger += i64::from(anger);
         };
+        if let Some(o) = self.talk().map(|talk| talk.opinion) {
+            add(o.trust, o.fear, o.value, o.anger);
+        }
         if let Some(o) = &self.npc.native_contact {
             add(o.trust, o.fear, o.value, o.anger);
         }
@@ -480,9 +586,9 @@ impl<'w, 'd> Scene<'w, 'd> {
     }
 
     /// Only an imported resident has a temper. The others are even-handed.
-    fn aggression(&self) -> i32 {
+    fn aggression(&self) -> i64 {
         match self.instructor() {
-            Some(Instructor::Saved(record)) => i32::from(record.aggression),
+            Some(Instructor::Saved(record)) => i64::from(record.aggression),
             _ => 0,
         }
     }
@@ -493,14 +599,23 @@ impl<'w, 'd> Scene<'w, 'd> {
         Some(&data.classes().get(class)?.instructor)
     }
 
-    fn factor(&self, factor: Factor) -> i32 {
-        let opinion = self.opinion();
+    /// The factors with their weights, without a total. The data and an old
+    /// save of BN may hold any number.
+    fn weigh(&self, factors: &[(Factor, i32)]) -> i64 {
+        let parts = factors.iter().filter(|(f, _)| *f != Factor::Total);
+        parts.fold(0, |sum: i64, &(factor, by)| {
+            sum.saturating_add(self.factor(factor).saturating_mul(by.into()))
+        })
+    }
+
+    fn factor(&self, factor: Factor) -> i64 {
+        let regard = self.regard();
         match factor {
-            Factor::Anger => opinion.anger,
-            Factor::Fear => opinion.fear,
-            Factor::Trust => opinion.trust,
-            Factor::Value => opinion.value,
-            Factor::PosFear => opinion.fear.max(0),
+            Factor::Anger => regard.anger,
+            Factor::Fear => regard.fear,
+            Factor::Trust => regard.trust,
+            Factor::Value => regard.value,
+            Factor::PosFear => regard.fear.max(0),
             Factor::Aggression => self.aggression(),
             Factor::Missions => {
                 let w = self.world;
@@ -509,9 +624,9 @@ impl<'w, 'd> Scene<'w, 'd> {
                     .quests()
                     .filter(|q| q.status == QuestStatus::Active);
                 let values = quests.filter_map(|q| Some(w.mission_definition(&q.id)?.value));
-                (values.map(u64::from).sum::<u64>() / 1000).min(1000) as i32
+                (values.map(u64::from).sum::<u64>() / 1000).min(1000) as i64
             }
-            Factor::Intimidation => self.world.force(),
+            Factor::Intimidation => self.world.force().into(),
             Factor::Altruism
             | Factor::Bravery
             | Factor::Collector
@@ -539,29 +654,26 @@ impl<'w, 'd> Scene<'w, 'd> {
     fn chance(&self, reply: &Reply) -> Option<(Option<TalkTrial>, u8)> {
         let trial = reply.trial.as_ref()?;
         let w = self.world;
-        let opinion = self.opinion();
-        let (kind, base) = match &trial.kind {
-            TrialKind::Condition(when) => (None, if self.surely(when) { 100 } else { 0 }),
+        let regard = self.regard();
+        let (kind, score, liking) = match &trial.kind {
+            TrialKind::Condition(when) => (None, if self.surely(when) { 100 } else { 0 }, 0),
             TrialKind::Lie => (
                 Some(TalkTrial::Lie),
-                w.eloquence() - self.speech() + opinion.trust * 3 + w.mission_lie_modifier(),
+                w.eloquence() - self.speech() + w.mission_lie_modifier(),
+                regard.trust * 3,
             ),
             TrialKind::Persuade => (
                 Some(TalkTrial::Persuade),
-                w.eloquence() - self.speech() / 2
-                    + opinion.trust * 2
-                    + opinion.value
-                    + w.social_bonus(super::Approach::Persuade),
+                w.eloquence() - self.speech() / 2 + w.social_bonus(super::Approach::Persuade),
+                regard.trust * 2 + regard.value,
             ),
             TrialKind::Intimidate => (
                 Some(TalkTrial::Intimidate),
                 w.force() - 2 * i32::from(self.npc.strength)
-                    + opinion.fear * 2
                     + w.social_bonus(super::Approach::Intimidate),
+                regard.fear * 2,
             ),
         };
-        let extra = trial.modifiers.iter();
-        let extra: i32 = extra.map(|&(factor, by)| self.factor(factor) * by).sum();
         let sure = self.surely(&Condition::Trait {
             who: Who::Player,
             any: vec!["DEBUG_MIND_CONTROL".to_owned()],
@@ -569,7 +681,8 @@ impl<'w, 'd> Scene<'w, 'd> {
         let chance = if sure {
             100
         } else {
-            base + trial.difficulty + extra
+            let base = i64::from(score) + i64::from(trial.difficulty) + liking;
+            base.saturating_add(self.weigh(&trial.modifiers))
         };
         Some((kind, chance.clamp(0, 100) as u8))
     }
@@ -777,6 +890,8 @@ impl<'w, 'd> Scene<'w, 'd> {
     ) -> Choice<'w> {
         let scene = Scene {
             item: item.as_deref().or(self.item),
+            // BN words and rolls a reply after the resident has acted.
+            before: None,
             traits: self.traits.clone(),
             ready: self.ready.clone(),
             ..*self
@@ -948,15 +1063,15 @@ impl<'w, 'd> Scene<'w, 'd> {
     /// What a stranger without a topic makes of the player, as in
     /// pick_talk_topic with an even temper.
     fn mood(&self) -> &'static str {
-        let opinion = self.opinion();
+        let regard = self.regard();
         let aggression = self.aggression();
-        if aggression - opinion.fear > 0 && aggression > 0 {
+        if aggression > regard.fear.max(0) {
             "TALK_STRANGER_AGGRESSIVE"
-        } else if opinion.fear > 0 {
+        } else if regard.fear > 0 {
             "TALK_STRANGER_SCARED"
-        } else if opinion.fear * 2 > opinion.trust {
+        } else if regard.fear * 2 > regard.trust {
             "TALK_STRANGER_WARY"
-        } else if opinion.trust - opinion.fear > 0 {
+        } else if regard.trust > regard.fear {
             "TALK_STRANGER_FRIENDLY"
         } else {
             "TALK_STRANGER_NEUTRAL"
@@ -1001,6 +1116,7 @@ impl<'d> World<'d> {
             quest: talk.and_then(|t| t.quest),
             item: open.and_then(|open| open.item.as_deref()),
             roll: open.map(|open| open.roll),
+            before: None,
             traits: OnceCell::new(),
             ready: OnceCell::new(),
         };
@@ -1008,10 +1124,18 @@ impl<'d> World<'d> {
         Some(scene)
     }
 
+    /// The scene as it was when the resident spoke. What they did after that
+    /// decides about the next line, not about this one and its replies.
+    fn spoken_scene(&self, id: u32) -> Option<Scene<'_, 'd>> {
+        let mut scene = self.scene(id)?;
+        scene.before = scene.talk().map(|talk| &talk.before);
+        Some(scene)
+    }
+
     /// The open conversation with a resident, if there is one.
     pub fn conversation(&self, id: u32) -> Option<TalkView> {
         let open = self.npc(id)?.features.talk.as_ref()?.open.last()?;
-        Some(self.scene(id)?.view(open))
+        Some(self.spoken_scene(id)?.view(open))
     }
 
     /// Whether the player has ever talked with this resident.
@@ -1026,7 +1150,7 @@ impl<'d> World<'d> {
         if !self.in_wave(WAVE) {
             return None;
         }
-        let mut scene = self.scene(id)?;
+        let mut scene = self.spoken_scene(id)?;
         let line = if let Some(open) = scene.talk().and_then(|t| t.open.last()) {
             scene.say(&open.topic)
         } else {
@@ -1118,7 +1242,7 @@ impl<'d> World<'d> {
         let (topic, scene) = self
             .npc(id)
             .and_then(|n| n.features.talk.as_ref()?.open.last())
-            .zip(self.scene(id))
+            .zip(self.spoken_scene(id))
             .context("no open conversation")?;
         let mut choices = scene.choices(&topic.topic);
         ensure!(index < choices.len(), "no such reply");
@@ -1131,7 +1255,9 @@ impl<'d> World<'d> {
         let quest = choice.quest.or(scene.quest);
         self.talk_mut(id).quest = quest;
         if reply.boasts() {
-            return self.boast(id, report).map(|()| true);
+            self.boast(id, report)?;
+            self.run_openers(id, report)?;
+            return Ok(true);
         }
         let success = chance.map_or(true, |chance| self.try_talk(chance));
         if chance.is_some() {
@@ -1151,9 +1277,7 @@ impl<'d> World<'d> {
         } else {
             self.follow_topic(id, &out.next, item);
         }
-        if self.conversing(id) {
-            busy |= self.run_openers(id, report)?;
-        }
+        busy |= self.run_openers(id, report)?;
         Ok(busy)
     }
 
@@ -1185,9 +1309,9 @@ impl<'d> World<'d> {
             self.talk_mut(id).open.clear();
             return;
         }
-        let opinion = scene.opinion();
+        let regard = scene.regard();
         let angered = scene.talk().is_some_and(|t| t.opinion.anger > 0)
-            && opinion.anger >= 20 + opinion.fear - scene.aggression();
+            && regard.anger >= 20 + regard.fear - scene.aggression();
         if angered || self.npc(id).is_some_and(|n| n.hostile) {
             self.npc_mut(id).hostile = true;
             let talk = self.talk_mut(id);
@@ -1223,7 +1347,7 @@ impl<'d> World<'d> {
         open.push(Open { topic, roll, item });
     }
 
-    /// What the resident does on their own when a topic comes up.
+    /// What the resident does on their own right after the line of a topic.
     fn run_openers(&mut self, id: u32, report: &mut NpcReport) -> Result<bool> {
         let data = self
             .community
@@ -1238,6 +1362,11 @@ impl<'d> World<'d> {
             return Ok(false);
         };
         let (topic, item) = (open.topic.clone(), open.item.clone());
+        let sides = [Who::Player, Who::Resident];
+        let old = sides.map(|who| {
+            let vars = self.talk_variables(id, who).clone();
+            (vars, self.talk_effects(id, who).clone())
+        });
         let mut acted = false;
         for opener in data
             .0
@@ -1248,7 +1377,10 @@ impl<'d> World<'d> {
         {
             let runs = self.scene(id).is_some_and(|s| s.opens(opener) == Ok(true));
             // The first topic of a talk cannot be refused, only its deed can.
+            // The history has room for one entry at a time. A second one
+            // waits until the topic comes up again.
             if !runs
+                || opener.act.steps() > 0 && self.just_booked()
                 || self
                     .outcome_lock(id, &opener.act, item.as_deref())
                     .is_some()
@@ -1262,6 +1394,12 @@ impl<'d> World<'d> {
             }
             acted |= opener.act.acts();
         }
+        let new = sides.map(|who| {
+            let vars = self.talk_variables(id, who).clone();
+            (vars, self.talk_effects(id, who).clone())
+        });
+        let [player, resident] = [0, 1].map(|i| Past::between(&old[i], &new[i]));
+        self.talk_mut(id).before = Before { player, resident };
         self.turn_hostile(id);
         Ok(acted)
     }
@@ -1290,8 +1428,9 @@ impl<'d> World<'d> {
     /// Leave nothing in the save when there is nothing to remember.
     fn trim_talk(&mut self, id: u32) {
         let talk = &mut self.npc_mut(id).features.talk;
-        if let Some(open) = talk.as_mut().filter(|talk| talk.open.is_empty()) {
-            open.quest = None;
+        if let Some(talk) = talk.as_mut().filter(|talk| talk.open.is_empty()) {
+            talk.quest = None;
+            talk.before = Before::default();
         }
         if talk.as_ref().is_some_and(|talk| *talk == Talk::default()) {
             *talk = None;

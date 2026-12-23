@@ -11,9 +11,10 @@
 //! - A save is trusted only as far as it explains itself. A feature that makes
 //!   somebody hostile or changes what they carry repeats that from its state.
 //! - Credit, debt and missions are not explained here: `events/restore.rs`
-//!   replays them in order, and `save.rs` lets a debt only shrink. A feature
-//!   that pays somebody uses `record_trade`. One that lends or that adds
-//!   missions must extend both files.
+//!   replays them in order, and `save.rs` lets a debt only grow by the loans
+//!   in the history. A feature that pays somebody uses `record_trade`, and one
+//!   that lends uses `record_loan`. One that adds missions must extend both
+//!   files.
 use super::{Npc, NpcGear, State, World, FEATURES};
 use anyhow::{ensure, Context, Result};
 

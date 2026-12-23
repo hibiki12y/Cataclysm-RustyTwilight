@@ -436,9 +436,12 @@ impl Scene<'_, '_> {
             Who::Player => w.talk_memory().map(|m| &m.effects),
             Who::Resident => self.talk().map(|t| &t.effects),
         };
-        let active = own
-            .and_then(|effects| effects.get(id))
-            .is_some_and(|until| until.map_or(true, |until| until > now));
+        let active = || {
+            own.and_then(|effects| effects.get(id))
+                .is_some_and(|until| until.map_or(true, |until| until > now))
+        };
+        let past = self.past(who).and_then(|past| past.effects.get(id));
+        let active = past.copied().unwrap_or_else(active);
         active
             || match who {
                 Who::Player => {

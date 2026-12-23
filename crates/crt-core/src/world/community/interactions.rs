@@ -506,7 +506,8 @@ impl World<'_> {
                 );
                 let count = n.stock.entry(name).or_default();
                 *count = count.checked_add(1).context("shop stack full")?;
-                self.settle(id, i64::from(price), false)?;
+                n.earn(price)?;
+                self.record_trade(id, i64::from(price));
             }
             NpcAction::Buy(name) => {
                 let supply = name == "microcentrifuge" && self.negotiation(id).is_some();

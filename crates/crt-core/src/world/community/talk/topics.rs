@@ -4,7 +4,10 @@
 //! A record never fails to load. A condition or effect that CRT does not know
 //! stays in the topic under its BN name, and the reply that needs it is locked.
 use super::super::data::{effects, text};
-use super::{conditions::Condition, effects::Effect};
+use super::{
+    conditions::{Condition, Who},
+    effects::Effect,
+};
 use crate::random::Random;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +25,8 @@ pub(in crate::world::community) struct Topics {
     kept: BTreeSet<String>,
     /// Whether a mission is urgent, and how hard it is.
     missions: BTreeMap<String, (bool, i32)>,
+    /// The item that a faction pays with.
+    money: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -50,7 +55,7 @@ pub(super) enum Line {
     },
 }
 
-/// What a resident does before the player answers.
+/// What a resident does after the line, before the player answers.
 #[derive(Clone, Debug)]
 pub(super) struct Opener {
     pub when: Condition,
@@ -99,7 +104,7 @@ pub(super) struct Outcome {
     pub next: String,
     pub effects: Vec<Effect>,
     pub opinion: Opinion,
-    /// Divisors of the favor that the value of the selected mission buys.
+    /// The value of the selected mission buys favor, divided by each of these.
     pub favor: Opinion,
 }
 
@@ -183,6 +188,12 @@ impl Topics {
                     let urgency = (row["urgent"] == true, number(&row["difficulty"]));
                     topics.missions.insert(text(&row["id"]).to_owned(), urgency);
                     topics.keep(row);
+                }
+                "faction" => {
+                    if let Some(item) = row["currency"].as_str() {
+                        let id = text(&row["id"]).to_owned();
+                        topics.money.insert(id, item.to_owned());
+                    }
                 }
                 _ => topics.people.read(row),
             }
@@ -287,6 +298,35 @@ impl Topics {
         self.kept.contains(key)
     }
 
+    pub(super) fn money(&self, faction: &str) -> Option<&str> {
+        self.money.get(faction).map(String::as_str)
+    }
+
+    /// Everything that a reply or a resident can do.
+    fn deeds(&self) -> impl Iterator<Item = &Effect> {
+        self.topics.values().flat_map(|topic| {
+            let repeats = topic.repeats.iter().map(|r| &r.reply);
+            let replies = topic.replies.iter().chain(repeats);
+            let ends = replies.flat_map(|reply| [&reply.success, &reply.failure]);
+            let openers = topic.openers.iter().map(|opener| &opener.act);
+            ends.chain(openers).flat_map(|out| &out.effects)
+        })
+    }
+
+    pub(super) fn writes(&self, who: Who, key: &str) -> bool {
+        let mut openers = self.topics.values().flat_map(|topic| &topic.openers);
+        self.deeds().any(|deed| deed.writes(who, key)) || openers.any(|o| o.writes(who, key))
+    }
+
+    pub(super) fn affects(&self, who: Who, id: &str) -> bool {
+        self.deeds().any(|deed| deed.affects(who, id))
+    }
+
+    pub(super) fn teaches(&self, id: &str) -> bool {
+        self.deeds()
+            .any(|deed| matches!(deed, Effect::Learn(name) if name == id))
+    }
+
     /// The names of the conditions and effects that lock a reply.
     pub(in crate::world::community) fn unsupported(&self) -> (BTreeSet<&str>, BTreeSet<&str>) {
         let (mut conditions, mut acts) = (BTreeSet::new(), BTreeSet::new());
@@ -312,6 +352,17 @@ impl Topics {
 
     pub(in crate::world::community) fn len(&self) -> usize {
         self.topics.len()
+    }
+}
+
+impl Opener {
+    pub fn writes(&self, who: Who, key: &str) -> bool {
+        who == Who::Player && self.once.as_deref() == Some(key)
+            || self.act.effects.iter().any(|deed| deed.writes(who, key))
+    }
+
+    pub fn affects(&self, who: Who, id: &str) -> bool {
+        self.act.effects.iter().any(|deed| deed.affects(who, id))
     }
 }
 

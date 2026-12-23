@@ -1,10 +1,12 @@
 //! What a reply or a resident's own line does. Missions, company and trade go
 //! through the actions the game already has, so their history stays the only
 //! record of them. The rest changes the conversation's own state.
-use super::super::{Gift, NpcAction, NpcReport, QuestStatus, World, MAX_STOCK};
+use super::super::{
+    events::standing::cash_to_favor, Gift, NpcAction, NpcReport, QuestStatus, World, MAX_STOCK,
+};
 use super::{
     conditions::{variable, Who},
-    topics::{number, Factor, Outcome},
+    topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
 use crate::MOVES_PER_TURN;
@@ -40,7 +42,8 @@ pub(super) enum Effect {
         /// The resident keeps it.
         kept: bool,
     },
-    /// All that is carried of the topic's item, for its full price.
+    /// All that is carried of the topic's item, for its full price in the
+    /// money of the faction. One without money takes it as a present.
     SellAll,
     Standing(i16),
     Credit(Vec<(Factor, i32)>),
@@ -154,6 +157,16 @@ impl Effect {
         variable(row, key)
     }
 
+    pub fn writes(&self, who: Who, key: &str) -> bool {
+        matches!(self, Self::Set(side, name, _) | Self::Forget(side, name)
+            | Self::Adjust(side, name, _) if *side == who && name == key)
+    }
+
+    pub fn affects(&self, who: Who, id: &str) -> bool {
+        matches!(self, Self::Affect(side, name, _) | Self::Cure(side, name)
+            if *side == who && name == id)
+    }
+
     /// Steps that the mission history or the trade history records. A reply
     /// can take only one of each moment.
     fn booked(&self) -> bool {
@@ -188,6 +201,14 @@ fn lasts(value: &Value) -> Option<Option<u32>> {
     }
 }
 
+impl Outcome {
+    /// How many entries of the history this needs.
+    pub fn steps(&self) -> usize {
+        let paid = self.opinion.owed != 0 || self.effects.iter().any(Effect::paid);
+        self.effects.iter().filter(|e| e.booked()).count() + usize::from(paid)
+    }
+}
+
 impl World<'_> {
     /// Why the player cannot get this outcome now.
     pub(super) fn outcome_lock(
@@ -201,11 +222,10 @@ impl World<'_> {
         if let Some(name) = out.unsupported().next() {
             return Some(TalkLock::Unsupported(name.to_owned()));
         }
-        let steps = out.effects.iter().filter(|e| e.booked()).count();
-        if steps + usize::from(out.effects.iter().any(Effect::paid)) > 1 {
+        if out.steps() > 1 {
             return Some(TalkLock::Unsupported("combined effects".to_owned()));
         }
-        let mut wallet = i64::from(npc.credit);
+        let mut wallet = npc.balance();
         out.effects.iter().find_map(|effect| match effect {
             Effect::Set(_, key, _) | Effect::Forget(_, key) | Effect::Adjust(_, key, _)
                 if topics.keeps(key) =>
@@ -240,6 +260,9 @@ impl World<'_> {
                 })
             }
             Effect::Equipment if npc.stock.is_empty() => Some(TalkLock::NothingToGive),
+            Effect::Equipment if !self.keeps_accounts() => {
+                Some(TalkLock::Unsupported("give_equipment".to_owned()))
+            }
             Effect::Follow | Effect::Guard if self.is_vehicle_passenger(id) => {
                 Some(TalkLock::Unsupported("leave the vehicle first".to_owned()))
             }
@@ -261,6 +284,7 @@ impl World<'_> {
         // The history of a report already holds the opinion of its reply.
         let books = out.effects.iter().any(|e| matches!(e, Effect::Clear))
             && self.selected_quest(id).is_some();
+        let favor = self.mission_favor(id, &out.favor).filter(|_| !books);
         let mut change = i64::from(out.opinion.owed);
         let mut lends = false;
         for effect in &out.effects {
@@ -271,12 +295,53 @@ impl World<'_> {
         self.settle(id, change, lends)?;
         if !books {
             let opinion = &mut self.talk_mut(id).opinion;
-            opinion.trust = opinion.trust.saturating_add(out.opinion.trust);
-            opinion.fear = opinion.fear.saturating_add(out.opinion.fear);
-            opinion.value = opinion.value.saturating_add(out.opinion.value);
-            opinion.anger = opinion.anger.saturating_add(out.opinion.anger);
+            opinion.add(out.opinion);
+            opinion.add(favor.unwrap_or_default());
         }
         Ok(())
+    }
+
+    /// What the mission of the talk is worth to the resident. Asked before the
+    /// reply takes effect, because that can settle the mission.
+    fn mission_favor(&mut self, id: u32, shares: &Opinion) -> Option<Opinion> {
+        if *shares == Opinion::default() {
+            return None;
+        }
+        let scene = self.scene(id)?;
+        let value = self.mission_definition(&scene.quest()?.1.id)?.value;
+        let points = cash_to_favor(value, &mut self.talk_memory_mut().rng);
+        let share = |by| if by == 0 { 0 } else { points / by };
+        Some(Opinion {
+            trust: share(shares.trust),
+            fear: share(shares.fear),
+            value: share(shares.value),
+            anger: share(shares.anger),
+            owed: 0,
+        })
+    }
+
+    /// Pay for a delivery in the money of the resident's faction. It also
+    /// settles the open balance, and only what is left over stays there.
+    /// Returns what the delivery itself adds to the balance.
+    fn pay_delivery(&mut self, id: u32, price: i64, report: &mut NpcReport) -> Result<i64> {
+        let n = self.npc(id).context("unknown NPC")?;
+        let topics = &self.community.as_ref().expect("enabled").data.0.topics;
+        let Some(money) = topics.money(&n.faction).map(str::to_owned) else {
+            return Ok(0);
+        };
+        let (total, pack) = (price.saturating_add(n.balance()), self.pack_size(&money));
+        let value = self.trade_base(&money).map_or(0, i64::from);
+        let most = i64::from(u16::MAX / pack);
+        let packs = total.checked_div(value).unwrap_or(0).clamp(0, most);
+        if packs > 0 {
+            let gift = Gift {
+                item: money,
+                count: packs as u16 * pack,
+                container: None,
+            };
+            self.pay_gifts(&[gift], report)?;
+        }
+        Ok(price - packs * value)
     }
 
     fn apply_effect(
@@ -364,9 +429,10 @@ impl World<'_> {
                 let name = item.context("no item in this topic")?;
                 let count = self.bulk(name);
                 ensure!(count > 0, "nothing left to sell");
-                *change += self.bulk_price(name, count) as i64;
+                let price = i64::try_from(self.bulk_price(name, count))?;
                 self.hand_in(name, count)?;
                 self.stock_goods(id, name, count);
+                *change += self.pay_delivery(id, price, report)?;
             }
             Effect::Standing(points) => {
                 let c = self.community.as_mut().expect("enabled");
@@ -379,11 +445,11 @@ impl World<'_> {
             }
             Effect::Credit(parts) => {
                 let scene = self.scene(id).context("no conversation")?;
-                let factors = parts.iter().filter(|(f, _)| *f != Factor::Total);
-                let sum: i32 = factors.map(|&(f, by)| scene.factor(f) * by).sum();
                 let times = parts.iter().filter(|(f, _)| *f == Factor::Total);
-                let total = times.fold(i64::from(sum), |n, &(_, by)| n * i64::from(by));
-                *change += total;
+                let total = times.fold(scene.weigh(parts), |n, &(_, by)| {
+                    n.saturating_mul(by.into())
+                });
+                *change = change.saturating_add(total);
             }
             Effect::Equipment => {
                 let count = self.npc(id).map_or(0, |n| n.stock.len());
@@ -447,43 +513,24 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Pay a change of the balance with a resident: the player's own debt from
-    /// borrowed equipment first, then trade credit. `lends` allows new debt.
-    pub(in crate::world::community) fn settle(
-        &mut self,
-        id: u32,
-        change: i64,
-        lends: bool,
-    ) -> Result<()> {
+    /// Change the balance with a resident. Only equipment can be had on loan.
+    fn settle(&mut self, id: u32, change: i64, lends: bool) -> Result<()> {
         if change == 0 {
             return Ok(());
         }
-        let owed = self
-            .npc(id)
-            .and_then(|n| n.features.talk.as_ref())
-            .map_or(0, |t| t.owed);
         let amount = u32::try_from(change.unsigned_abs()).context("too much credit")?;
-        let credit = self.npc(id).context("unknown NPC")?.credit;
-        let traded = if change > 0 {
-            let repaid = amount.min(owed);
-            if repaid > 0 {
-                self.talk_mut(id).owed = owed - repaid;
-            }
-            self.npc_mut(id).earn(amount - repaid)?;
-            i64::from(amount - repaid)
+        let n = self.npc_mut(id);
+        if change > 0 {
+            n.earn(amount)?;
+        } else if lends {
+            n.borrow(amount)?;
+            self.record_loan(id, amount);
+            return Ok(());
         } else {
-            let paid = amount.min(credit);
-            self.npc_mut(id).credit -= paid;
-            if paid < amount {
-                ensure!(lends, "insufficient trade credit");
-                self.talk_mut(id).owed =
-                    owed.checked_add(amount - paid).context("too much debt")?;
-            }
-            -i64::from(paid)
-        };
-        if traded != 0 {
-            self.record_trade(id, traded);
+            let left = n.credit.checked_sub(amount);
+            n.credit = left.context("insufficient trade credit")?;
         }
+        self.record_trade(id, change);
         Ok(())
     }
 

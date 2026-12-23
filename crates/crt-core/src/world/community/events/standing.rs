@@ -32,7 +32,7 @@ pub(super) struct Standing {
     independent: BTreeSet<String>,
 }
 
-pub(super) fn cash_to_favor(cents: u32, rolls: &mut Random) -> i32 {
+pub(in crate::world::community) fn cash_to_favor(cents: u32, rolls: &mut Random) -> i32 {
     let scaled = (f64::from(cents) / 100.).sqrt();
     scaled as i32 + i32::from(rolls.uniform() < scaled.fract())
 }
