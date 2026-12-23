@@ -150,7 +150,7 @@ impl World<'_> {
         if rolls.below(101) > u64::from(odds.damage) {
             return Some(GunModFailure::Unchanged);
         }
-        Some(match self.damage_weapon(weapon) {
+        Some(match self.wear_weapon(weapon, false) {
             Some(true) => GunModFailure::Destroyed,
             Some(false) => GunModFailure::Damaged,
             None => GunModFailure::Unchanged,

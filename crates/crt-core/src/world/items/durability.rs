@@ -90,6 +90,12 @@ impl World<'_> {
     /// Apply a confirmed melee wear event without consuming another turn.
     /// Return true on destruction, false on damage, or None for an invalid target.
     pub fn damage_weapon(&mut self, id: u64) -> Option<bool> {
+        self.wear_weapon(id, true)
+    }
+
+    /// One damage step. `spill` is for melee wear: BN destroys the contents of
+    /// a gun that a failed gunmod installation breaks.
+    pub(super) fn wear_weapon(&mut self, id: u64, spill: bool) -> Option<bool> {
         let item = self.instance(id)?;
         let def = self.item_definition(item.kind)?;
         if self.hp == 0 || item.position.is_some() || def.flags.contains("UNBREAKABLE_MELEE") {
@@ -126,7 +132,9 @@ impl World<'_> {
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }
-        self.spill_broken_weapon(id);
+        if spill {
+            self.spill_broken_weapon(id);
+        }
         // Contents spill on breakage. CRT does not retain loose liquid on
         // the map, so the contained stack leaves play with its vessel.
         self.items.consume_one(id);

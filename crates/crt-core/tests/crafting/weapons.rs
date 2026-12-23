@@ -1,6 +1,6 @@
 //! Reinforced melee weapons and the parts of a broken fragile weapon.
 use super::*;
-use crt_core::{MapSpec, PartFate, Wave, WeaponWear, ZombieStats};
+use crt_core::{GunModFailure, MapSpec, PartFate, Wave, WeaponWear, ZombieStats};
 
 fn old_wave() -> Wave {
     Wave::of_release("0.209.0").unwrap()
@@ -652,6 +652,52 @@ fn a_broken_gun_drops_its_magazine_and_rounds() {
             }
             restore(&origin, &w);
         }
+    }
+}
+
+/// BN destroys a gun that a failed gunmod installation breaks, with all that
+/// is in it (gunmod_add_finish). Break a loaded Glock at its last damage step
+/// this way and check that no magazine or round is left, under both rules.
+#[test]
+fn a_failed_installation_destroys_the_magazine_with_the_gun() {
+    let (data, _) = data();
+    for wave in [Wave::CURRENT, old_wave()] {
+        let mut origin = gunsmith(wave);
+        // A glock switch adds firing modes.
+        origin.prepare_burst_fire().unwrap();
+        let mut profile = CharacterProfile::valley(origin.survivor().unwrap(), 15);
+        profile.skills.insert("pistol".into(), 2);
+        profile.skills.insert("mechanics".into(), 2);
+        origin.enable_training(&profile).unwrap();
+        let start = origin.clone();
+        let [gun, _, _, part] = ["glock_19", "glockmag", "9mm", "glockswitch"].map(|name| {
+            origin
+                .give_starting_item(data.item_kind(name).unwrap())
+                .unwrap()
+        });
+        origin.wield_starting_item(gun).unwrap();
+        origin.apply(Action::Reload);
+        assert!(origin.ranged_weapon(gun).unwrap().rounds > 0);
+        while origin
+            .weapon_condition(gun)
+            .is_some_and(|c| c.damage < c.max_damage)
+        {
+            assert_eq!(origin.damage_weapon(gun), Some(false));
+        }
+        let broken = (0..200).find_map(|seed| {
+            let mut w = origin.clone();
+            w.seed_combat(seed);
+            let outcome = w.apply(Action::InstallGunMod(part));
+            (outcome == Outcome::GunModFailed(GunModFailure::Destroyed)).then_some(w)
+        });
+        let w = broken.expect("a seed that breaks the gun");
+        assert!(w.instance(gun).is_none());
+        assert!(all_of(&w, "glockmag").is_empty());
+        assert!(w
+            .instances()
+            .filter(|i| i.position == Some(w.player()))
+            .all(|i| w.item_id(i.kind) != "9mm"));
+        restore(&start, &w);
     }
 }
 
