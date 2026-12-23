@@ -2,6 +2,8 @@
 //! is a signed turn and every division truncates toward zero, as in C++.
 //! Nothing here needs a world.
 
+use crate::Direction;
+
 /// The interval that one update covers, from the clock of the tile.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Span {
@@ -86,6 +88,23 @@ pub(super) fn wind_watts(rated: u32, wind: Wind) -> u64 {
     }
 }
 
+/// BN's `convert_wind_to_coord`: the neighbor whose obstacle stops the wind.
+/// Its sectors are uneven.
+pub(super) fn upwind(degrees: u16) -> Direction {
+    use Direction::*;
+    match degrees {
+        330.. => North,
+        301.. => NorthWest,
+        240.. => West,
+        211.. => SouthWest,
+        150.. => South,
+        121.. => SouthEast,
+        60.. => East,
+        31.. => NorthEast,
+        _ => North,
+    }
+}
+
 /// Each turbine is truncated by itself.
 pub(super) fn wind_kj(watts: u64, ticks: i64) -> u64 {
     let kj = i128::from(watts) * 300 * i128::from(ticks) / 1000;
@@ -167,6 +186,24 @@ mod tests {
         assert_eq!(wind(1.0, -1, false, false), 0);
         assert_eq!(wind_kj(u64::from(u32::MAX), i64::MAX), i32::MAX as u64);
         assert_eq!(wind_kj(603, -2), 0);
+    }
+
+    /// The obstacle of a turbine stands where BN looks for it, also at the
+    /// forecast directions where an even 45 degree rounding would differ.
+    #[test]
+    fn upwind_square_follows_the_sectors_of_bn() {
+        use Direction::*;
+        for (degrees, side) in [
+            (0, North),
+            (30, North),
+            (31, NorthEast),
+            (67, East),
+            (157, South),
+            (247, West),
+            (337, North),
+        ] {
+            assert_eq!(upwind(degrees), side, "{degrees}");
+        }
     }
 
     /// A countdown keeps its saved rest, also a longer one than its timer.

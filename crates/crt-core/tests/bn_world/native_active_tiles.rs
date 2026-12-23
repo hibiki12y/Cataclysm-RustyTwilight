@@ -223,6 +223,41 @@ fn catch_up_follows_the_order_of_the_squares() {
     }
 }
 
+/// What: a watcher without a next furniture removes its square. Why: BN
+/// queues the transform without asking whether there is one. How: a bank at
+/// and below the minimum.
+#[test]
+fn a_watcher_without_a_next_furniture_removes_itself() {
+    for (bank, expected) in [(4, Some("f_floor_lamp")), (5, None)] {
+        let watcher = (
+            "f_floor_lamp",
+            json!(["charge_watcher", {"last_updated": NOON, "min_power": 5,
+                "transform": {"id": "f_null", "msg": ""}}]),
+        );
+        let save = import(NOON, 30, &[battery(bank), watcher], data());
+        let w = still(&save, data());
+        assert_eq!(furniture(&w, 63), expected, "{bank}");
+        resume(&save, data(), &saved(&w)).unwrap();
+    }
+}
+
+/// What: a portal that BN makes from another saved type is kept and reported.
+/// Why: below submap version 30 BN replaces the tile with the definition of
+/// the furniture. How: a lamp's consumer saved on a portal.
+#[test]
+fn an_old_tile_on_a_portal_becomes_its_record() {
+    let tiles = [("t_dimensional_portal_linked", lamp(i64::from(NOON - 1)).1)];
+    let save = import(NOON, 29, &tiles, data());
+    let kept = serde_json::to_value(&save).unwrap();
+    let state = &kept["nearby"]["conditions"]["devices"][0]["state"];
+    assert_eq!(
+        (&state["type"], &state["load_radius"], &state["bionic_tap"]),
+        (&json!("portal"), &json!(2), &json!(true))
+    );
+    assert!(save.warnings().iter().any(|w| w.starts_with("Portals and")));
+    resume(&save, data(), &saved(&still(&save, data()))).unwrap();
+}
+
 /// What: a saved tile of another type than its furniture. Why: BN replaces it
 /// below submap version 30 and keeps it in version 30. How: a lamp's consumer
 /// saved on a panel, and a battery saved on a panel.
@@ -324,7 +359,8 @@ fn portals_and_grid_links_are_records_only() {
             "one_way": true, "load_radius": 2, "linkable_item_flag": "FLAG",
             "dynamic_special": "special", "target_dim_id": "other", "target_pos": [1, 2, -3]}]),
     );
-    let tiles = [battery(100), link([0, 0, 0]), portal];
+    // Each link points at the square of the other, so BN would pay upkeep.
+    let tiles = [battery(100), link([-8, -10, 0]), link([-9, -10, 0]), portal];
     let save = import(NOON, 30, &tiles, data());
     let warning = "Portals and links to other grids are kept as records only. They do not work.";
     assert_eq!(save.warnings().iter().filter(|w| *w == warning).count(), 1);
@@ -334,8 +370,11 @@ fn portals_and_grid_links_are_records_only() {
         json!([
             {"position": {"x": 63, "y": 62}, "last": NOON - 1, "state": {"type": "grid_link",
                 "linked": true, "paused": false,
-                "target": {"dimension": "", "position": [0, 0, 0]}}},
-            {"position": {"x": 64, "y": 62}, "last": NOON - 1, "state": {"type": "portal",
+                "target": {"dimension": "", "position": [-8, -10, 0]}}},
+            {"position": {"x": 64, "y": 62}, "last": NOON - 1, "state": {"type": "grid_link",
+                "linked": true, "paused": false,
+                "target": {"dimension": "", "position": [-9, -10, 0]}}},
+            {"position": {"x": 65, "y": 62}, "last": NOON - 1, "state": {"type": "portal",
                 "linked": true, "bionic_tap": true, "one_way": true, "load_radius": 2,
                 "item_flag": "FLAG", "special": "special",
                 "target": {"dimension": "other", "position": [1, 2, -3]}}},
@@ -538,7 +577,10 @@ fn a_grid_cable_powers_the_lights_of_an_empty_car() {
     assert_eq!(w.vehicle_network_charge_j(1), Some(100_000));
     // The grid has no entry, so it sees its banks alone.
     assert_eq!(w.grid().unwrap().available_kj(), 100);
+    let lamp = w.vehicle(1).unwrap().position([0, 0]).unwrap();
+    assert!(!w.vehicle_illuminates(lamp));
     w.vehicle_action(1, VehicleAction::ToggleLights).unwrap();
+    assert!(w.vehicle_illuminates(lamp));
     let watts = {
         let before = w.vehicle_network_charge_j(1).unwrap();
         w.advance_time(100).unwrap();
@@ -563,7 +605,28 @@ fn a_grid_cable_powers_the_lights_of_an_empty_car() {
     );
     assert_eq!(stored(&short), stored(&long));
     assert_eq!(charge(&short), charge(&long));
-    reload(&save, &long);
+    assert!(reload(&save, &long).vehicle_illuminates(lamp));
+}
+
+/// What: a car with an empty battery and a cooler that the grid feeds starts
+/// a campaign with the cooler on. Why: BN takes the draw from the grid and
+/// leaves the cooler on; the grid exists only after the vehicles. How: a
+/// minifridge on a grid cable, with a charged bank and with an empty one.
+#[test]
+fn a_cooler_runs_from_a_grid_cable() {
+    for (bank, running) in [(100, true), (0, false)] {
+        let mut fridge = car(0, 1);
+        fridge["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"minifridge",
+            "base":{"typeid":"minifridge"},"enabled":true,"mount_dx":0,"mount_dy":0}));
+        let save = parked(&[connector(&[]), battery(bank)], &[fridge]);
+        let w = living(&save);
+        let cooling = !w.vehicle(1).unwrap().cooling_parts.is_empty();
+        assert_eq!(cooling, running, "{bank}");
+        reload(&save, &w);
+    }
 }
 
 /// What: the player sees each grid cable and can unplug it. Why: the spool is
@@ -626,6 +689,28 @@ fn grid_cables_cannot_be_forged() {
             &serde_json::from_value(changed).unwrap(),
             |_| unreachable!(),
         );
+        assert!(result.is_err(), "accepted {pointer}");
+    }
+    // Later the cables may be fewer, but the car has not moved: a drive
+    // drops the cable first.
+    let mut on = w.clone();
+    on.advance_time(100).unwrap();
+    let good = saved(&reload(&save, &on));
+    let x = good["vehicles"]["vehicles"][0]["origin"]["x"]
+        .as_u64()
+        .unwrap();
+    for (pointer, value) in [
+        ("/vehicles/vehicles/0/origin/x", json!(x + 1)),
+        ("/vehicles/vehicles/0/facing", json!("South")),
+        ("/vehicles/cables/grid/0/rank", json!(1)),
+    ] {
+        let mut changed = good.clone();
+        match changed.pointer_mut(pointer) {
+            Some(slot) => *slot = value,
+            None => changed["vehicles"]["cables"]["grid"][0]["rank"] = value,
+        }
+        let snapshot = serde_json::from_value(changed).unwrap();
+        let result = linked(&save).restore_snapshot(&snapshot, |_| unreachable!());
         assert!(result.is_err(), "accepted {pointer}");
     }
     let mut old = serde_json::to_value(&save).unwrap();

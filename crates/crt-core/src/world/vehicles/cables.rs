@@ -173,8 +173,6 @@ impl VehicleCable {
 }
 
 impl State {
-    /// The first visit wins, including in a cycle. Preserve attachment order
-    /// within each depth, independent of hash iteration or the driver's id.
     /// The vehicle cables as the start of a walk that also visits grids.
     pub(super) fn car_links(&self) -> Links {
         Links::new(
@@ -184,6 +182,8 @@ impl State {
         )
     }
 
+    /// The first visit wins, including in a cycle. Preserve attachment order
+    /// within each depth, independent of hash iteration or the driver's id.
     pub(in crate::world) fn power_order(&self, id: u32) -> Vec<u32> {
         self.cable_order(id, self.vehicles.len())
     }

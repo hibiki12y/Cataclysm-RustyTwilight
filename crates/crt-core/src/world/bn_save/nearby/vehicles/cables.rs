@@ -196,7 +196,7 @@ impl Nearby {
         &self,
         world: &mut World<'_>,
         fleet: &mut [Vehicle],
-    ) -> Result<()> {
+    ) -> Result<GridCoolers> {
         for (i, car) in self.fleet.iter().enumerate() {
             for link in &car.cables {
                 let b = fleet
@@ -236,23 +236,29 @@ impl Nearby {
                 })?;
             }
         }
-        // A grid can feed a car with an empty battery. The catch-up of the
-        // grids then keeps or switches off its coolers.
+        // A grid can feed a car with an empty battery, but it exists only
+        // after the fleet. Its coolers are switched on then, and the catch-up
+        // of the grids keeps or switches them off.
+        let mut deferred = GridCoolers::new();
         let grids = self.fleet.iter().any(|car| !car.grid_cables.is_empty());
         if world.vehicle_refrigeration_enabled() {
             for (i, car) in self.fleet.iter().enumerate() {
-                if car.enabled_coolers().next().is_some()
-                    && car.battery_j == 0
-                    && (grids && !(car.cables.is_empty() && car.grid_cables.is_empty())
-                        || world.imported_cable_power(fleet, fleet[i].id))
-                {
+                if car.enabled_coolers().next().is_none() || car.battery_j != 0 {
+                    continue;
+                }
+                if world.imported_cable_power(fleet, fleet[i].id) {
                     fleet[i].cooling_parts.extend(car.enabled_coolers());
+                } else if grids && !(car.cables.is_empty() && car.grid_cables.is_empty()) {
+                    deferred.push((fleet[i].id, car.enabled_coolers().collect()));
                 }
             }
         }
-        Ok(())
+        Ok(deferred)
     }
 }
+
+/// Vehicles whose coolers can only run from a grid, with their parts.
+pub(in crate::world::bn_save::nearby) type GridCoolers = Vec<(u32, Vec<usize>)>;
 
 impl Parked {
     pub(in crate::world::bn_save) fn has_grid_cables(&self) -> bool {

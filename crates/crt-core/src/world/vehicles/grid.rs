@@ -4,6 +4,8 @@
 //! grid at its target square. A grid connector keeps the pivot squares of
 //! the vehicles that it feeds from and fills. Either can exist alone, so
 //! reachability is a walk over stores and not a set of components.
+#[cfg(test)]
+mod tests;
 use super::{refrigeration::Blackouts, Fleet, State, Vehicle, World};
 use crate::{catalog::Special, world::settlement::Circuits, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -516,6 +518,17 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The coolers that the import held back until the grid cables could be
+    /// followed. The caller reconciles the power afterwards.
+    pub(in crate::world) fn switch_on_grid_coolers(&mut self, coolers: Vec<(u32, Vec<usize>)>) {
+        for (id, parts) in coolers {
+            let vehicles = &mut self.fleet.as_mut().expect("enabled").state.vehicles;
+            if let Some(v) = vehicles.iter_mut().find(|v| v.id == id) {
+                v.cooling_parts.extend(parts);
+            }
+        }
+    }
+
     pub(in crate::world) fn import_grid_cable(&mut self, cable: GridCable) -> Result<()> {
         ensure!(
             self.vehicle_cables_enabled(),
@@ -595,8 +608,9 @@ impl<'a> World<'a> {
             "changed original grid cable"
         );
         // BN saves a car that has just started and not yet moved, so a cable
-        // can hang on a moving one. The next drive drops it.
-        let mut unused = fresh.iter().collect::<Vec<_>>();
+        // can hang on a moving one. Every drive drops the cable first, so a
+        // car that still holds one stands where the import put it.
+        let mut rest = fresh.iter();
         for c in &cables.grid {
             let v = c
                 .vehicle
@@ -604,11 +618,21 @@ impl<'a> World<'a> {
                 .and_then(|i| saved.vehicles.get(i as usize))
                 .filter(|v| v.folded_item.is_none())
                 .context("missing cable endpoint")?;
-            let original = unused.iter().position(|o| {
-                (o.vehicle, o.mount, o.target, o.item, &o.cable)
-                    == (c.vehicle, c.mount, c.target, c.item, &c.cable)
-            });
-            unused.swap_remove(original.context("unknown grid cable")?);
+            // The import order is kept, and a removed vehicle cable can only
+            // lower the rank.
+            let original = rest
+                .find(|o| {
+                    (o.vehicle, o.mount, o.target, o.item, &o.cable)
+                        == (c.vehicle, c.mount, c.target, c.item, &c.cable)
+                })
+                .context("unknown grid cable")?;
+            ensure!(
+                c.rank <= original.rank
+                    && self.vehicle(c.vehicle).is_some_and(|o| {
+                        (&o.zone, o.origin, o.facing) == (&v.zone, v.origin, v.facing)
+                    }),
+                "moved vehicle or changed order of a grid cable"
+            );
             let cars = saved
                 .cables
                 .iter()
@@ -652,7 +676,7 @@ impl<'a> World<'a> {
         let mut blackouts = Blackouts::new();
         let mut time = start;
         loop {
-            let elapsed = (time / (60 * second) + 1) * 60 * second;
+            let elapsed = (time / (60 * second) + 1).saturating_mul(60 * second);
             let next = calendar
                 .next_tick(time, 60)
                 .map_or(elapsed, |b| b.min(elapsed))

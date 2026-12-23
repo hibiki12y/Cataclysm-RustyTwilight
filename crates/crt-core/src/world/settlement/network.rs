@@ -291,23 +291,23 @@ impl Grids {
         Pool::over(fleet, &self.capacities, &mut self.rows)
     }
 
-    /// Joules beyond the own banks that a walk can reach, or take in.
-    fn beyond(&mut self, fleet: Option<&mut Fleet>, root: Node, charge: bool) -> u64 {
-        let Some((mut order, fleet)) = self.outside(root).zip(fleet) else {
+    /// Joules beyond the own banks that a walk can reach. The rest of a kJ
+    /// in the cable to this grid counts.
+    fn beyond(&mut self, fleet: Option<&mut Fleet>, root: Node) -> u64 {
+        let Some((order, fleet)) = self.outside(root).zip(fleet) else {
             return 0;
         };
-        order.retain(|s| s.0 != Store::Grid(root));
-        let pool = self.pool(fleet);
-        if charge {
-            pool.room(&order)
+        let banks = if order.iter().any(|s| s.0 == Store::Grid(root)) {
+            self.rows.stored(root).saturating_mul(1000)
         } else {
-            pool.reach(&order)
-        }
+            0
+        };
+        self.pool(fleet).reach(&order).saturating_sub(banks)
     }
 
     /// The most that a draw on this grid can get.
     fn payable(&mut self, fleet: Option<&mut Fleet>, root: Node) -> u64 {
-        self.rows.stored(root) + self.beyond(fleet, root, false) / 1000
+        self.rows.stored(root) + self.beyond(fleet, root) / 1000
     }
 
     /// What BN's `get_resource` reads: once a vehicle is found, the sum
@@ -328,15 +328,15 @@ impl Grids {
         amount: u64,
         charge: bool,
     ) -> u64 {
-        let Some(row) = self.rows.get_mut(&root) else {
-            return amount;
-        };
+        // A grid can have no device, only a connector.
+        let row = self.rows.entry(root).or_default();
         let mut left = row.shift(amount, charge);
         row.commit(settlement);
-        let Some((mut order, fleet)) = self.outside(root).zip(fleet).filter(|_| left > 0) else {
+        // The banks are now empty or full, so a step back to this grid
+        // moves only the rest of a kJ in its cable.
+        let Some((order, fleet)) = self.outside(root).zip(fleet).filter(|_| left > 0) else {
             return left;
         };
-        order.retain(|s| s.0 != Store::Grid(root));
         let mut pool = self.pool(fleet);
         if charge {
             let kj = left.min(pool.room(&order) / 1000);
@@ -522,7 +522,7 @@ impl World<'_> {
     /// The wind that a turbine on this square sees.
     fn wind_at(&self, map: &Map<'_>, p: Point, node: Node, weather: Option<&Weather>) -> Wind {
         let blocked = weather.is_some_and(|w| {
-            let upwind = crate::Direction::ALL[((usize::from(w.wind_degrees) + 22) / 45) % 8];
+            let upwind = tiles::upwind(w.wind_degrees);
             p.neighbor(upwind)
                 .and_then(|p| map.at(p))
                 .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"))
@@ -630,9 +630,13 @@ impl World<'_> {
                     }
                     TileState::Charger { power } => {
                         let paid = all.payable(self.fleet.as_mut(), root);
-                        let limit = tiles::charger_kj(power, now - span.last).min(paid);
-                        let used = self.charge_ground_cells(&zone, p, limit);
-                        self.grid_transfer(&mut all, root, used, false);
+                        let budget = tiles::charger_kj(power, now - span.last).min(paid);
+                        // BN spends the whole budget on the first cell that
+                        // needs charge, also when the cell is full before.
+                        if let Some(missing) = self.first_missing_charge(&zone, p) {
+                            self.charge_ground_cells(&zone, p, budget.min(missing));
+                            self.grid_transfer(&mut all, root, budget, false);
+                        }
                     }
                     TileState::Steady { power, every, next } => {
                         let amount = i64::from(power).saturating_mul(span.ticks(i64::from(every)));
@@ -644,7 +648,9 @@ impl World<'_> {
                     }
                     TileState::Watcher { min_power, next } => {
                         let there = all.available(self.fleet.as_mut(), root);
-                        if next.is_some() && there as i64 >= i64::from(min_power) {
+                        // BN also queues a missing transform, which removes
+                        // the furniture.
+                        if there as i64 >= i64::from(min_power) {
                             switches.push((zone, i, next));
                         }
                     }
@@ -902,7 +908,9 @@ impl World<'_> {
         loop {
             // Chargers count elapsed minutes. Under the active tile rule
             // everything else follows the minutes of the calendar.
-            let elapsed = (time / minute_moves + 1) * minute_moves;
+            let Some(elapsed) = (time / minute_moves + 1).checked_mul(minute_moves) else {
+                break;
+            };
             let boundary = modern.then(|| calendar.next_tick(time, 60)).flatten();
             time = boundary.map_or(elapsed, |b| b.min(elapsed));
             if time > end {

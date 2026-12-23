@@ -1955,6 +1955,13 @@ fn native_power_station_charges_only_ground_cells_on_its_own_square() {
         let save = files.load().unwrap();
         let w = layered(&save);
         assert_eq!(w.grid().unwrap().stored_kj, 776 - 61);
+        // BN gives all of it to the first cell. The others get nothing.
+        let mut levels = w
+            .instances()
+            .filter_map(|it| Some(w.battery(it.id)?.charges))
+            .collect::<Vec<_>>();
+        levels.sort_unstable();
+        assert!(levels.contains(&40) && !levels.contains(&99), "{levels:?}");
     }
     top[0]["active_furniture"][1][1]["last_updated"] = json!(123);
     files.map(&top);

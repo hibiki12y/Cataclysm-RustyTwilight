@@ -46,7 +46,7 @@ impl World<'_> {
         let Some(fleet) = &self.fleet else { return };
         let mut sight = VehicleSight::default();
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
-            let lit = v.lights_on && fleet.state.supplied(v);
+            let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
             for (part, def) in v.working(&fleet.data) {
                 let Some(at) = v.position(part.offset) else {

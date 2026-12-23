@@ -268,6 +268,7 @@ impl BnSave {
             .collect::<Vec<_>>();
         w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
+        let mut coolers = vec![];
         for (idx, area) in self.native_areas().enumerate() {
             let id = name(area.origin, start.origin);
             let begin = fleet.len();
@@ -276,7 +277,7 @@ impl BnSave {
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
-            area.materialize_cables(w, &mut fleet[begin..])?;
+            coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             if idx > 0 {
                 let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
                 // No arrival square is specified. Importing the zone neither
@@ -292,6 +293,8 @@ impl BnSave {
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet, start.boarding.as_ref())?;
         w.import_grid_entries();
+        let cooled = !coolers.is_empty();
+        w.switch_on_grid_coolers(coolers);
         if let Some(wiring) = &self.wiring {
             // Forest halves the wind of a turbine.
             let forest = self
@@ -312,6 +315,9 @@ impl BnSave {
                 })
                 .collect();
             w.enable_native_networks(wiring, forest)?;
+        }
+        if cooled {
+            w.reconcile_vehicle_power();
         }
         if self.includes_floors() {
             w.validate_native_floors()?;
