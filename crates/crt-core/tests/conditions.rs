@@ -335,10 +335,10 @@ fn a_blind_monster_loses_its_target_but_not_its_neighbor() {
     assert!(hurt(&w) > 0);
 }
 
-/// A tied or stunned monster neither attacks from the next square nor walks.
+/// A tied monster neither attacks from the next square nor walks.
 /// The control shows that the same zombie hurts within the same time.
 #[test]
-fn a_tied_or_stunned_monster_does_nothing() {
+fn a_tied_monster_does_nothing() {
     let mut control = with("mon_zombie", 1);
     wait(&mut control, 1_000);
     assert!(hurt(&control) > 0);
@@ -476,4 +476,22 @@ fn hearing_leads_a_blind_monster_but_not_a_deaf_one() {
         wait(&mut w, 200);
         assert_eq!(w.monsters()[0].position != p(9), moves, "deaf {deaf}");
     }
+}
+
+/// Without a sound a blind zombie still finds a survivor by smell. Three
+/// squares away it cannot see him, so it can only follow the scent.
+#[test]
+fn scent_leads_a_blind_monster() {
+    let mut w = yard(Wave::CURRENT);
+    w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
+    w.spawn_monster(p(3), "mon_zombie").unwrap();
+    w.afflict_monster(0, Blind, 1_800, 0).unwrap();
+    assert!(w.scent_at(p(3)) > 0);
+    for _ in 0..60 {
+        wait(&mut w, 100);
+        if hurt(&w) > 0 {
+            break;
+        }
+    }
+    assert!(hurt(&w) > 0, "{:?}", w.monsters()[0].position);
 }

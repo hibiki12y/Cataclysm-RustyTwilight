@@ -859,6 +859,22 @@ mod world_tests {
         assert_eq!(levels, [0, 0, -1, -1, -2, -2, -3, -6]);
     }
 
+    /// The stun of the specials holds a monster like a bond does: it neither
+    /// walks to the survivor nor strikes from the next square.
+    #[test]
+    fn a_stunned_monster_does_nothing() {
+        for x in [1, 3] {
+            let mut w = yard("mon_zombie");
+            w.zombies[0].position = Point { x, y: 0 };
+            w.zombies[0].timers.stunned_until = 1_000;
+            let hp = w.hp;
+            for _ in 0..9 {
+                w.advance_time(100).unwrap();
+                assert_eq!((w.zombies[0].position.x, w.hp), (x, hp));
+            }
+        }
+    }
+
     /// Paralysis loses a level at each full ten minutes of the calendar.
     #[test]
     fn paralysis_fades_on_the_ten_minute_clock() {
