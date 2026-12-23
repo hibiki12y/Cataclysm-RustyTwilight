@@ -732,7 +732,10 @@ fn an_earlier_campaign_keeps_its_rules_number() {
     let water = data.item_kind("water_clean").unwrap();
     w.place_liquid(bottle, water, 1).unwrap();
     w.apply(Pickup(bottle));
-    assert_eq!(save(&w)["item_rules"], json!(13_145_959_737_179_252_793_u64));
+    assert_eq!(
+        save(&w)["item_rules"],
+        json!(13_145_959_737_179_252_793_u64)
+    );
 }
 
 /// Acceptance 5: a container with solids is never used up as material or
