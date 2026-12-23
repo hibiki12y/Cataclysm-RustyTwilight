@@ -72,10 +72,10 @@ impl World<'_> {
         let Some(mut next) = self.map.at(p) else {
             return false;
         };
-        let bash = if let Some(bash) = cell.furniture.and_then(|f| f.site.bash.as_ref()) {
+        let bash = if let Some(bash) = cell.furniture.and_then(|f| self.bash_rule(&f.site)) {
             next.furniture = bash.furniture.as_deref().and_then(|id| data.furniture(id));
             bash
-        } else if let Some(bash) = cell.terrain.site.bash.as_ref() {
+        } else if let Some(bash) = self.bash_rule(&cell.terrain.site) {
             let id = bash.terrain.as_deref().filter(|&id| id != "t_null");
             let Some(terrain) = data.terrain(id.unwrap_or("t_dirt")) else {
                 return false;

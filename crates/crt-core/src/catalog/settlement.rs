@@ -243,6 +243,14 @@ pub struct SiteRules {
     pub device: Option<Device>,
     pub bash: Option<Bash>,
     pub transforms_into: Option<String>,
+    /// The `bash` block as BN inherits it, member by member.
+    #[serde(skip)]
+    bash_members: serde_json::Map<String, Value>,
+    /// The rule of those members, where it differs from `bash`, which takes
+    /// each block whole as released saves record it. Bound by
+    /// `Catalog::lock_hash`.
+    #[serde(skip)]
+    pub(crate) whole_bash: Option<Bash>,
     /// BN `examine_action`, which tells a job what it can do here. Bound by the
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
@@ -422,6 +430,11 @@ impl SiteRules {
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+            let members = bash.as_object().into_iter().flatten();
+            self.bash_members
+                .extend(members.map(|(key, v)| (key.clone(), v.clone())));
+            let whole = Bash::read(&Value::Object(self.bash_members.clone()));
+            self.whole_bash = whole.filter(|whole| self.bash.as_ref() != Some(whole));
         }
         if let Some(block) = &s.deconstruct {
             self.deconstruct = Some(block.clone());

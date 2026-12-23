@@ -329,11 +329,11 @@ impl<'a> World<'a> {
         mut cell: Cell<'a>,
         collapse: bool,
     ) -> Result<(Cell<'a>, &'a Bash)> {
-        if let Some(bash) = cell.furniture.and_then(|f| f.site.bash.as_ref()) {
+        if let Some(bash) = cell.furniture.and_then(|f| self.bash_rule(&f.site)) {
             cell.furniture = self.broken_furniture(bash)?;
             return Ok((cell, bash));
         }
-        let rule = cell.terrain.site.bash.as_ref();
+        let rule = self.bash_rule(&cell.terrain.site);
         let bash = rule.context("nothing to bash")?;
         ensure!(collapse || !bash.below, "nothing to bash");
         cell.terrain = match bash.terrain.as_deref().filter(|&id| id != "t_null") {

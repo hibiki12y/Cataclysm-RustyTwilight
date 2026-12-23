@@ -17,7 +17,7 @@ use crate::{
         },
         World,
     },
-    Cell, Point,
+    Bash, Cell, Point, SiteRules,
 };
 
 const FINGERPICK_BIONIC: &str = "bio_lockpick";
@@ -106,6 +106,17 @@ impl World<'_> {
                     .item_definition(batch.kind)
                     .is_some_and(|d| d.flags.contains("SAFECRACK"))
         })
+    }
+
+    /// The `bash` rule of a tile. BN inherits it member by member, so a house
+    /// window that writes only its items breaks as `t_window` does. The latch
+    /// shuts such a window from outside, and smashing it is the way in.
+    /// Earlier rules take each block whole.
+    pub(in crate::world) fn bash_rule<'s>(&self, site: &'s SiteRules) -> Option<&'s Bash> {
+        site.whole_bash
+            .as_ref()
+            .filter(|_| self.in_wave(gates::W_LOCKS))
+            .or(site.bash.as_ref())
     }
 
     /// Whether somebody at `from` can open or close `door`, as far as its

@@ -703,7 +703,7 @@ impl<'a> World<'a> {
         let Some(tile) = self.map.at(p) else {
             return false;
         };
-        let Some(bash) = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref() else {
+        let Some(bash) = self.bash_rule(&tile.furniture.unwrap_or(tile.terrain).site) else {
             return false;
         };
         if tile.move_cost().is_some() {
