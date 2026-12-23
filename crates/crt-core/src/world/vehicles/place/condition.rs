@@ -287,6 +287,32 @@ fn break_wheel(v: &mut Draft, data: &VehicleCatalog, wheels: &[usize], rolls: &m
     v.set_health(i, durability, 0);
 }
 
+/// The reactors of BN `init_state`: one in four starts switched on, and the
+/// fuel follows the rolls of a battery. A broken one holds nothing.
+pub(super) fn fill_reactors(
+    v: &mut Vehicle,
+    fuel_pct: i32,
+    data: &VehicleCatalog,
+    items: &Catalog,
+    rolls: &mut Random,
+) {
+    for part in &mut v.parts {
+        let def = &data.parts()[&part.part];
+        let room = super::super::generators::capacity(items, def);
+        let Some(fuel) = def.fuels.first().filter(|_| room > 0) else {
+            continue;
+        };
+        part.systems.generator.on = one_in(rolls, 4);
+        let charges = if part.hp == 0 {
+            0
+        } else {
+            battery_charge(room, fuel_pct, rolls)
+        };
+        part.fuel = Some(fuel.clone()).filter(|_| charges > 0);
+        part.charges = charges;
+    }
+}
+
 /// Whole kJ in one battery. BN reads a negative amount as a full one.
 fn battery_charge(capacity_kj: u32, pct: i32, rolls: &mut Random) -> u32 {
     let capacity = i64::from(capacity_kj);

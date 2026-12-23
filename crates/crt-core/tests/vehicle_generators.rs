@@ -4,7 +4,7 @@ use crt_core::{
     vehicles::{VehicleAction, VehicleCatalog},
     Calendar, Catalog,
     Direction::East,
-    MapSpec, Point, Survivor, Wave, Weather, World,
+    MapLibrary, MapSpec, Point, Survivor, Wave, Weather, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -492,4 +492,93 @@ fn spawned_fuel_and_saved_state_are_checked() {
     let mut bad = good.clone();
     bad["vehicles"]["vehicles"][0]["parts"][part]["charges"] = json!(10_001);
     assert!(load(bad, Wave::CURRENT, 42).is_err());
+}
+
+/// Two atomic cars that mapgen asks for, one by a symbol of the map and one
+/// by `place_vehicles`, each with half of its fuel.
+fn atomic_lot() -> (Catalog, MapLibrary) {
+    let item =
+        |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 L","weight":"1 kg"});
+    let mut rows = vec![".".repeat(24); 24];
+    rows[4].replace_range(4..5, "V");
+    let car = json!({"vehicle":"atomic","chance":100,"status":0,"fuel":50,"rotation":0});
+    let mut placed = car.clone();
+    placed["x"] = json!(18);
+    placed["y"] = json!(18);
+    let content = json!([
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,
+            "max_volume":"1000 L"},
+        {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2,
+            "max_volume":"1000 L"},
+        item("scrap"),
+        {"type":"TOOL","id":"core","name":"core","volume":"1 L","weight":"1 kg",
+            "max_charges":10000},
+        {"type":"vehicle_part","id":"frame","item":"scrap","location":"structure",
+            "durability":40},
+        {"type":"vehicle_part","id":"reactor","item":"core","location":"engine_block",
+            "durability":40,"epower":1000,"power":100,"fuel_type":"plut_cell",
+            "flags":["REACTOR"]},
+        {"type":"vehicle","id":"atomic","name":"atomic",
+            "parts":[{"x":0,"y":0,"parts":["frame","reactor"]}]},
+        {"type":"mapgen","method":"json","om_terrain":"lot","object":{"fill_ter":"floor",
+            "rows":rows,"vehicles":{"V":car},"place_vehicles":[placed]}},
+    ]);
+    let root = std::env::temp_dir().join(format!(
+        "crt-vehicle-generators-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("source.json"), content.to_string()).unwrap();
+    let loaded = Catalog::load_with_start_maps(&root).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    loaded
+}
+
+/// What: mapgen vehicles keep reactor fuel, and about one reactor in four
+/// starts switched on. Why: BN `init_state` fills every reactor; the liquid
+/// tank rules must not empty it. How: make the lot with liquid tanks on for
+/// many seeds, count the reactors and resume the last game.
+#[test]
+fn mapgen_fuels_reactors_and_switches_some_on() {
+    let (data, maps) = atomic_lot();
+    let lot = |seed: u64| {
+        let start = maps.build_start(&data, "lot", seed).unwrap();
+        World::from_sector(start, seed).unwrap()
+    };
+    let game = |seed: u64| {
+        let mut w = lot(seed);
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w.enable_tank_liquids().unwrap();
+        w
+    };
+    let mut on = [0; 2];
+    let mut fuels = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let mut w = game(seed);
+        w.populate_vehicle_sections(None, seed).unwrap();
+        let ids = w.vehicles().map(|v| v.id).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2, "{seed}");
+        for (i, id) in ids.into_iter().enumerate() {
+            let reactor = w.vehicle_reactors(id).remove(0);
+            assert!(
+                (4000..=6000).contains(&reactor.charges),
+                "{seed} {}",
+                reactor.charges
+            );
+            on[i] += u32::from(reactor.on);
+            fuels.insert(reactor.charges);
+        }
+        if seed == 39 {
+            let mut copy = game(seed);
+            copy.restore_snapshot(&w.snapshot().unwrap(), |_| Ok(lot(seed)))
+                .unwrap();
+            assert_eq!(state(&copy), state(&w));
+        }
+    }
+    // One in four of 40 for each way of placing, with room for chance.
+    assert!(on.iter().all(|n| (3..=20).contains(n)), "{on:?}");
+    assert!(fuels.len() > 10, "{fuels:?}");
 }

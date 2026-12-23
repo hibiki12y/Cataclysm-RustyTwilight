@@ -3,7 +3,7 @@
 
 use super::{
     super::{data::VehicleCatalog, Vehicle, FACINGS, MAX_PARTS, MAX_VEHICLES},
-    condition::{Condition, Draft},
+    condition::{fill_reactors, Condition, Draft},
     wreck,
 };
 use crate::{
@@ -18,6 +18,7 @@ use anyhow::Result;
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
+const REACTOR_STREAM: u64 = 0x7665_685f_7265_6163;
 const CART: &str = "shopping_cart";
 
 /// A `place_vehicles` entry of a section after the rolls of the section loop.
@@ -123,6 +124,11 @@ impl World<'_> {
                     let health = (u32::from(part.hp) * u32::from(request.wear) / 100).max(1);
                     v.set_health(i, durability, health);
                 }
+                if self.generators_enabled() {
+                    let stream = seed ^ REACTOR_STREAM ^ ((number as u64) << 32) ^ index as u64;
+                    let fuel = i32::from(request.fuel);
+                    fill_reactors(&mut v.vehicle, fuel, &data, items, &mut Random(stream));
+                }
                 let mut rolls =
                     Random(seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64);
                 self.settle_vehicle(v, &mut lot, &mut rolls);
@@ -176,6 +182,11 @@ impl World<'_> {
         let items = self.map.catalog();
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
+        if self.generators_enabled() {
+            // Its own stream, so that the rest of the vehicle stays as it was.
+            let mut rolls = Random(note.seed ^ REACTOR_STREAM);
+            fill_reactors(&mut v.vehicle, condition.fuel, &data, items, &mut rolls);
+        }
         if self.fleet.as_ref().expect("enabled").state.tank_liquids {
             let now = self.tank_turn();
             for part in &mut v.vehicle.parts {
@@ -233,14 +244,15 @@ impl World<'_> {
     }
 
     /// A model of a mod can name a fuel that its tank does not take. The liquid rules refuse
-    /// such a tank in a save, so it stays empty.
+    /// such a tank in a save, so it stays empty. A reactor is no tank and keeps its fuel.
     fn empty_wrong_tanks(&self, v: &mut Vehicle) {
         let Some(fleet) = self.fleet.as_ref().filter(|f| f.state.tank_liquids) else {
             return;
         };
         for part in &mut v.parts {
             let def = &fleet.data.parts()[&part.part];
-            if part.fuel.as_deref().is_some_and(|f| !def.accepts_liquid(f)) {
+            let wrong = |f| !def.accepts_liquid(f) && self.reactor_room(def, f).is_none();
+            if part.fuel.as_deref().is_some_and(wrong) {
                 part.charges = 0;
                 part.liquid = None;
             }
