@@ -25,10 +25,9 @@ fn data() -> &'static Catalog {
 }
 
 fn bare() -> World<'static> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":vec![".".repeat(24); 24],"fill_ter":"t_pavement"}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(24); 24],"fill_ter":"t_pavement"}))
+            .unwrap();
     let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
     w.set_manual_pickup(true);
     w
@@ -123,8 +122,11 @@ fn tree(w: &mut World) -> Tree {
     }
 }
 
-/// Every child of the sack with its parent, depth, count and dimensions.
-fn contents(w: &World, sack: u64) -> Vec<(u64, u64, u8, u16, (u64, u64))> {
+/// Id, parent, depth, count and dimensions of one nested item.
+type Row = (u64, u64, u8, u16, (u64, u64));
+
+/// Every child of the sack.
+fn contents(w: &World, sack: u64) -> Vec<Row> {
     w.nested(sack)
         .map(|n| {
             let size = w.nested_dimensions(n.id).unwrap();
@@ -133,7 +135,7 @@ fn contents(w: &World, sack: u64) -> Vec<(u64, u64, u8, u16, (u64, u64))> {
         .collect()
 }
 
-fn whole(w: &World, tree: &Tree) -> Vec<(u64, u64, u8, u16, (u64, u64))> {
+fn whole(w: &World, tree: &Tree) -> Vec<Row> {
     let found = contents(w, tree.sack);
     let [hammer, zipper, driver, bottle] = tree.inside;
     let ids: Vec<_> = found.iter().map(|row| row.0).collect();
@@ -168,7 +170,6 @@ fn a_dropped_sack_keeps_every_level() {
     w.apply(Action::Pickup(tree.sack));
     assert_eq!(w.instance(tree.sack).unwrap().position, None);
     assert_eq!(whole(&w, &tree), before);
-
 }
 
 /// One sack stays on a floor and one is carried into another region. After a
@@ -342,7 +343,13 @@ fn a_started_job_stays_loadable_with_its_item_in_a_sack() {
         let pillow = carry(&mut w, "pillow");
         let sack = carry(&mut w, "bag_canvas");
         let done = w
-            .item_work_for(recipes, pillow, ItemWork::Dismantle, 10, &Default::default())
+            .item_work_for(
+                recipes,
+                pillow,
+                ItemWork::Dismantle,
+                10,
+                &Default::default(),
+            )
             .unwrap();
         let left = done.remaining.expect("unfinished");
         w.put_in(pillow, sack).unwrap();
@@ -366,9 +373,7 @@ fn a_started_job_stays_loadable_with_its_item_in_a_sack() {
             w.vehicle_action(cart, Retrieve(sack)).unwrap();
         }
         w.take_out(pillow).unwrap();
-        let end = w
-            .item_work(recipes, pillow, ItemWork::Dismantle)
-            .unwrap();
+        let end = w.item_work(recipes, pillow, ItemWork::Dismantle).unwrap();
         assert_eq!(end.moves, left, "{place}");
         assert!(end.completed, "{place}");
     }

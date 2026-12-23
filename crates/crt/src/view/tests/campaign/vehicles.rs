@@ -560,9 +560,6 @@ fn a_loaded_sack_shows_how_much_it_holds() {
             .lines()
             .find(|row| row.contains(&format!("#{sack}  bag_canvas")));
         let row = row.unwrap_or_else(|| panic!("{screen}"));
-        assert!(
-            row.contains(lang.text("내용물 4개", "4 items")),
-            "{screen}"
-        );
+        assert!(row.contains(lang.text("내용물 4개", "4 items")), "{screen}");
     });
 }

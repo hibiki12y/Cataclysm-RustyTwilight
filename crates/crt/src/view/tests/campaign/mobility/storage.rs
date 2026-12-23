@@ -208,11 +208,8 @@ fn a_filled_sack_goes_into_the_pet_bag_whole() {
     let inside: Vec<_> = w.nested(sack).map(|n| (n.id, n.parent)).collect();
     let pet = &w.monsters()[0];
     let empty = w.pet_bag(pet).unwrap();
-    w.interact_pet_bag(
-        crt_core::Direction::East,
-        PetBagAction::Store(sack),
-    )
-    .unwrap();
+    w.interact_pet_bag(crt_core::Direction::East, PetBagAction::Store(sack))
+        .unwrap();
     let full = w.pet_bag(&w.monsters()[0]).unwrap();
     assert_eq!(full.volume_ml - empty.volume_ml, 1900);
     assert_eq!(full.weight_mg - empty.weight_mg, 1_654_000);

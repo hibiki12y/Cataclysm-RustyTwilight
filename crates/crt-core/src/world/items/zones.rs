@@ -410,8 +410,7 @@ mod tests {
         for case in 0..3 {
             let data = crate::catalog::checkout::data();
             let mut w = game();
-            w.enter_zone("below", Some(floor(data, "t_floor")))
-                .unwrap();
+            w.enter_zone("below", Some(floor(data, "t_floor"))).unwrap();
             w.enter_zone("valley", None).unwrap();
             let sack = put(&mut w, EAST, "bag_canvas");
             let meat = put(&mut w, EAST, "meat_cooked");
@@ -469,7 +468,11 @@ mod tests {
                     assert!(glass && w.kind_anywhere(hammer).is_none(), "{seed}");
                     ends[1] += 1;
                 }
-                assert!(w.items.batches.values().all(|b| b.kind != kind_of(&w, "hammer")));
+                assert!(w
+                    .items
+                    .batches
+                    .values()
+                    .all(|b| b.kind != kind_of(&w, "hammer")));
             }
         }
         assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");

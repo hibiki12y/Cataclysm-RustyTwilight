@@ -1,7 +1,7 @@
 //! Pet equipment gets its own screen so the leash and saddle controls
 //! remain reachable even on a 56-column terminal.
-use crate::view::vehicles::nested_mark;
 use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use crate::view::vehicles::nested_mark;
 use crt_core::PetBagAction;
 
 impl Language {
