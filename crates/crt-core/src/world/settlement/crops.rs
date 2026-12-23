@@ -551,4 +551,30 @@ mod tests {
             assert!(!grows(id), "{id}");
         }
     }
+
+    /// What: the rules of a campaign with planted crops bind the growth
+    /// chains and the seeds outside food.
+    /// Why: a changed chain would move saved plants to other furniture.
+    /// How: change each in a small catalog and compare the hashes.
+    #[test]
+    fn plant_rules_have_their_own_hash() {
+        let hashes = |next: &str, days: &str| {
+            let rows = serde_json::json!([
+                {"type":"furniture","id":"f_young","name":"young","symbol":"#",
+                 "move_cost_mod":0,"flags":["PLANT","GROWTH_MATURE"],
+                 "plant_data":{"transform":next}},
+                {"type":"GENERIC","id":"spore","name":"spore","symbol":",",
+                 "weight":"1 g","volume":"1 ml",
+                 "seed_data":{"plant_name":"x","fruit":"spore","grow":days}},
+            ]);
+            let data = Catalog::from_json(&rows.to_string()).unwrap();
+            let site = data.site_hash(Calendar::default()).unwrap();
+            (site, data.plant_hash(site).unwrap())
+        };
+        let base = hashes("f_null", "1 day");
+        for changed in [hashes("f_other", "1 day"), hashes("f_null", "2 days")] {
+            assert_eq!(changed.0, base.0);
+            assert_ne!(changed.1, base.1);
+        }
+    }
 }
