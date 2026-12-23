@@ -387,3 +387,46 @@ fn a_body_from_a_bn_save_keeps_its_floor() {
         assert_eq!(tile.terrain.id == "t_open_air", !body);
     }
 }
+
+/// A creature can be struck by debris and then fall through the floor that
+/// opens under it in the same collapse. It moves to the other map under a new
+/// number, and both wounds must still reach it. Crush a zombie on the upper
+/// floor, open that floor and compare the lost health with the two wounds.
+#[test]
+fn a_crushed_creature_keeps_the_wound_when_it_falls() {
+    let floor = |z: i32| {
+        let mut w = yard("t_floor", Wave::CURRENT);
+        w.map.native = Some(Arc::new(native([0, 0, z])));
+        w.map.set_elevation(z as i8);
+        w
+    };
+    let mut crushed = 0;
+    for seed in 1..=20 {
+        let mut w = floor(0);
+        w.set_survivor(Survivor::new(checkout())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(5).unwrap();
+        let mut above = World::new(floor(1).map, Point { x: 5, y: 5 }).unwrap();
+        above.spawn_monster(TARGET, "mon_zombie_hulk").unwrap();
+        w.enter_zone("above", Some(above)).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        let whole = w.actors("above")[0].hp;
+        let spot = |zone: &str| Spot {
+            zone: zone.into(),
+            at: TARGET,
+        };
+        let (mut rolls, mut hurts) = (Random(seed), Vec::new());
+        w.crush(&spot("above"), &mut rolls, &mut hurts);
+        let debris: u16 = hurts.iter().map(|h| h.damage).sum();
+        w.open_above(&spot("valley"), &mut rolls, &mut hurts);
+        assert!(w.actors("above").is_empty());
+        let total: u16 = hurts.iter().map(|h| h.damage).sum();
+        w.deal(hurts);
+        assert_eq!(whole - w.monsters()[0].hp, total);
+        crushed += u32::from(debris > 0);
+    }
+    assert!(crushed > 0);
+}
