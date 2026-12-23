@@ -15,7 +15,7 @@ use super::{
 use crate::{
     client::Command,
     controls::{
-        panels::{action_letter, SELECT},
+        panels::{action_letter, NO_ROW, SELECT},
         MapCursor, Mode, PanelDef, PanelMenu, Session,
     },
     mission::Mission,
@@ -132,10 +132,14 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// The chosen row, or the first one when that is gone.
+/// The chosen row, or the first one when that is gone. None after an action
+/// that took its own row away.
 pub(crate) fn selected(game: &Session) -> Option<u64> {
     let ids = visible(game);
     let row = game.panel()?.row;
+    if row == Some(NO_ROW) {
+        return None;
+    }
     row.filter(|id| ids.contains(id)).or(ids.first().copied())
 }
 

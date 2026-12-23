@@ -29,6 +29,10 @@ const FILTER: &str = "/";
 /// The action of [`Session::pick`] that moves the cursor to a row and
 /// decides nothing. It cannot be typed or recorded.
 pub(crate) const SELECT: char = ' ';
+/// The row of a menu whose chosen row left the list with its own action. No
+/// row is chosen until the player moves, so a second or held Enter does not
+/// act on another one.
+pub(crate) const NO_ROW: u64 = 0;
 
 /// One list. Row ids are physical or stored ids and start at 1. An action
 /// without a row, for example in an empty list, gets row 0.
@@ -386,7 +390,12 @@ impl Session<'_> {
             Step::Text { .. } | Step::Square { .. } | Step::Area { .. }
         );
         self.panel.row = chosen.or(self.panel.row.filter(|_| !pending));
+        let changed = step == Step::Changed;
         self.follow(step);
+        let gone = |row| !data::visible(self).contains(&row);
+        if changed && self.panel.row.is_some_and(gone) {
+            self.panel.row = Some(NO_ROW);
+        }
         Ok(())
     }
 
@@ -470,13 +479,16 @@ impl Session<'_> {
             }
             'k' | 'w' | 'j' | 's' => {
                 let ids = data::visible(self);
-                let row = self.panel.row;
-                let index = ids.iter().position(|&id| Some(id) == row).unwrap_or(0);
-                let next = if matches!(key, 'j' | 's') {
-                    (index + 1).min(ids.len().saturating_sub(1))
-                } else {
-                    index.saturating_sub(1)
-                };
+                let row = data::selected(self);
+                let index = ids.iter().position(|&id| Some(id) == row);
+                // Without a chosen row, the first move chooses the first one.
+                let next = index.map_or(0, |index| {
+                    if matches!(key, 'j' | 's') {
+                        (index + 1).min(ids.len().saturating_sub(1))
+                    } else {
+                        index.saturating_sub(1)
+                    }
+                });
                 self.panel.row = ids.get(next).copied();
             }
             key if action_letter(key) => {
