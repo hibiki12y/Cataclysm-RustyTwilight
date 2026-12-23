@@ -2,6 +2,7 @@
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod activities;
 mod actors;
+pub(super) use activities::omitted;
 pub(super) use actors::ContainedCat;
 mod boarding;
 mod consoles;
@@ -577,9 +578,8 @@ impl BnSave {
         save.missions = Some(journal);
         save.age_queued_spawns(data)?;
         save.warnings = warnings;
-        save.read_lesson(&body["player"]);
-        save.read_native_play(&body, data);
-        save.read_animal_work(&body["player"], data);
+        let jobs = activities::Jobs::new(&body, data, &mut save.warnings);
+        jobs.read(&mut save, activities::Stage::Records);
         save.read_rider_change(&body, data);
         save.loot_zones = LootZones::beside(path, data, &mut save.warnings)?;
         if let Some(lesson) = save.native_lesson() {
@@ -594,17 +594,13 @@ impl BnSave {
         }
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
-        save.read_native_stash(&body, &preview);
+        jobs.read(&mut save, activities::Stage::Map(&preview));
         // A live reading may coexist with an instructor in the backlog.
         // Reconstruct the initial character only once for both activities.
-        let current = &body["player"]["activity"];
-        let reading = current["type"] == "ACT_STUDY_SPELL";
-        if reading || save.native_lesson().is_some_and(|l| l.expert.is_some()) {
+        if jobs.need_survivor() || save.native_lesson().is_some_and(|l| l.expert.is_some()) {
             preview.import_bn_save(&save)?;
             save.check_spell_lesson(&preview);
-            if reading {
-                save.read_spell_study(&body["player"], &preview);
-            }
+            jobs.read(&mut save, activities::Stage::Survivor(&preview));
         }
         if let Some(warning) = clipped.filter(|_| !save.retained_practice_xp(&body["player"])) {
             save.warnings.insert(warning);

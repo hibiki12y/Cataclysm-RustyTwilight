@@ -233,7 +233,8 @@ fn native_stash_cancellation_never_requeues_completed_transfers() {
 }
 
 /// Invalid references, wrong floors and unmatched actors omit only the
-/// activity. A stale backlog entry is ignored without issuing a warning.
+/// activity. A stale backlog entry gives no stash warning; it is only named
+/// as a suspended activity.
 #[test]
 fn native_stash_import_rejects_ambiguous_ids_quantities_and_missing_partners() {
     for mode in 0..11 {
