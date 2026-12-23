@@ -184,6 +184,11 @@ impl World<'_> {
             // With vehicle doors one walks into a parked vehicle.
             let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
             let still = v.speed == 0 && !v.engine_on;
+            // The checks below look at all parts of a mount at once.
+            ensure!(
+                v.parts.iter().all(|p| data.parts().contains_key(&p.part)),
+                "unknown vehicle part"
+            );
             for p in &v.parts {
                 let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                 let at = v.position(p.offset).context("mount outside map")?;
@@ -219,7 +224,7 @@ impl World<'_> {
                         // aisle of that save, in every wave.
                         let original = actor.native.as_ref().is_some_and(|m| m.started_at(at));
                         ensure!(
-                            !original && stands()
+                            !original && still && stands()
                                 || parked
                                     && original
                                     && self.monster_origin_in(&v.zone, actor).0 == v.zone
@@ -232,7 +237,8 @@ impl World<'_> {
                     }
                     if at == player {
                         ensure!(
-                            active && (aboard || still && stands()),
+                            // Nobody rides into a vehicle.
+                            active && (aboard || still && !self.is_riding() && stands()),
                             "vehicle overlaps player"
                         );
                         // Only a seat or the controls make somebody aboard:

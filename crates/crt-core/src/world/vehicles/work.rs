@@ -237,9 +237,11 @@ impl World<'_> {
             return Ok(());
         }
         let data = &self.fleet.as_ref().expect("enabled").data;
+        // The same squares that the check of a save accepts.
         let free = |v: &Vehicle, at| {
-            v.mount_at(at)
-                .map_or(true, |offset| v.tread(data, offset).is_some())
+            v.mount_at(at).map_or(true, |offset| {
+                v.tread(data, offset).is_some() || v.left_behind_a_door(data, offset)
+            })
         };
         let shut = std::iter::once(self.player)
             .chain(
