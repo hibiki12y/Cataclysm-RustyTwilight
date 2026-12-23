@@ -257,3 +257,19 @@ fn melee_values_add_to_a_swing() {
     // The unarmed bash factor without skill is 0.8.
     assert_eq!(with, without + 40);
 }
+
+/// Checks: a speed factor counts from the speed that is left after the load,
+/// and the added value joins it before BN truncates once. Why: the order of
+/// `recalc_speed_bonus`. How: a charm that is too heavy to carry freely.
+#[test]
+fn a_speed_factor_counts_after_the_load_penalty() {
+    let data = catalog(json!([{"type":"GENERIC","id":"anchor","weight":"60 kg",
+        "relic_data":{"passive_effects":[{"values":[
+            {"value":"SPEED","add":3,"multiply":0.5}]}]}}]));
+    let mut w = beside(&data, Some(Wave::CURRENT), &["anchor"]);
+    take(&mut w);
+    let loaded = w.load().speed();
+    assert!(loaded < 100, "{loaded}");
+    let bonus = (3.0 + f64::from(loaded) * 0.5) as u32;
+    assert_eq!(w.speed(), loaded + bonus);
+}
