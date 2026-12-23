@@ -4,7 +4,7 @@ use std::{fmt, path::Path};
 use anyhow::anyhow;
 use crt_core::{
     mods::{BrokenFile, Misfit, MissingMod, ModPlan, ScriptsChanged},
-    OptionFault, OptionMisfit, Wanted,
+    Ability, AbilityOutOfRange, OptionFault, OptionMisfit, Wanted,
 };
 
 use super::world_mods::CORE;
@@ -60,6 +60,17 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
     if let Some(misfit) = error.downcast_ref::<OptionMisfit>() {
         return anyhow!(unusable_option(misfit));
     }
+    if let Some(refused) = error.downcast_ref::<AbilityOutOfRange>() {
+        // The file that was read stays in front of the reason.
+        let mut before = String::new();
+        for cause in error.chain() {
+            if cause.is::<AbilityOutOfRange>() {
+                break;
+            }
+            before = format!("{before}{cause}: ");
+        }
+        return anyhow!("{before}{}", ability_out_of_range(refused));
+    }
     let text = if let Some(broken) = error.downcast_ref::<BrokenFile>() {
         let (id, file) = (&broken.mod_id, broken.file.display());
         format!("모드 {id}의 {file}을(를) 읽을 수 없습니다")
@@ -75,6 +86,20 @@ pub(crate) fn translate(error: anyhow::Error, language: Language) -> anyhow::Err
     } else {
         error.context(text)
     }
+}
+
+/// The Korean text for an ability that no survivor can have.
+fn ability_out_of_range(refused: &AbilityOutOfRange) -> String {
+    let name = match refused.ability {
+        Ability::Strength => "힘",
+        Ability::Dexterity => "민첩",
+        Ability::Intelligence => "지능",
+        Ability::Perception => "지각",
+    };
+    let AbilityOutOfRange {
+        value, min, max, ..
+    } = refused;
+    format!("{name}은 {min}부터 {max}까지여야 합니다. 주어진 값: {value}")
 }
 
 /// The Korean text for an option that stops the load.

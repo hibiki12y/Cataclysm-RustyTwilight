@@ -164,13 +164,29 @@ impl View {
                 impact.push_str(&format!(" {}", self.language.body_part(part)));
             }
         } else {
+            let mut dealt = String::new();
             for row in &attack.damage {
-                text.push_str(&format!(
+                dealt.push_str(&format!(
                     "   {} {}",
                     self.language.damage_type(row.kind),
                     row.dealt
                 ));
             }
+            // Name both sides of a fight that the survivor takes no part in,
+            // or it reads like an attack of their own.
+            if attack.attacker != Combatant::Player {
+                if dealt.is_empty() {
+                    dealt = format!("   {}", self.language.hit_result(&attack.result));
+                }
+                let left = self.attacker(game, attack);
+                let right = self.actor(game, &attack.defender);
+                let taken = text.width() + dealt.width() + "    → ".width();
+                let room = usize::from(cols).saturating_sub(taken);
+                let left = fit_name(left, room - right.width().min(room / 2));
+                let right = fit_name(right, room.saturating_sub(left.width()));
+                text.push_str(&format!("   {left} → {right}"));
+            }
+            text.push_str(&dealt);
         }
         let warning = log.armor_damage.iter().any(|event| event.destroyed);
         let suffix = if warning {
@@ -268,6 +284,20 @@ impl View {
         id
     }
 
+    /// Who struck, as far as the survivor knows, or the blast or trap that did.
+    fn attacker<'a>(&self, game: &'a Mission, attack: &'a AttackReport) -> &'a str {
+        let tr = |ko, en| self.language.text(ko, en);
+        if attack.source == AttackSource::Blast && attack.attacker == Combatant::Player {
+            tr("폭발", "Blast")
+        } else if attack.source == AttackSource::Trap {
+            tr("함정", "Trap")
+        } else if attack.unseen_attacker {
+            tr("보이지 않는 공격자", "Unseen attacker")
+        } else {
+            self.actor(game, &attack.attacker)
+        }
+    }
+
     pub(super) fn combat_totals(&self, game: &Mission, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
@@ -310,17 +340,7 @@ impl View {
                 let result = self.language.hit_result(&attack.result);
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
-                let attacker = if attack.source == AttackSource::Blast
-                    && attack.attacker == Combatant::Player
-                {
-                    tr("폭발", "Blast")
-                } else if attack.source == AttackSource::Trap {
-                    tr("함정", "Trap")
-                } else if attack.unseen_attacker {
-                    tr("보이지 않는 공격자", "Unseen attacker")
-                } else {
-                    self.actor(game, &attack.attacker)
-                };
+                let attacker = self.attacker(game, attack);
                 let defender = self.actor(game, &attack.defender);
                 // Keep the arrow and both roles even when the attacker has
                 // a long translated name and the result includes a body part.

@@ -462,3 +462,63 @@ fn shield_wear_does_not_truncate_the_block_on_the_map() {
         }
     }
 }
+
+/// A follower hits a zombie while the survivor only waits. The line under the
+/// map must name both of them, or it reads like a blow of the survivor. Import
+/// the three side by side, press the wait key and read the narrow and the
+/// common screen in both languages.
+#[test]
+fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
+    use crate::mission::Start;
+    use crt_core::BnSave;
+    use serde_json::json;
+    use std::fs;
+
+    let (data, maps) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-follower-blow-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let path = dir.join("test.sav");
+    let native = json!({"turn":43200,"player":{"name":"Explorer","id":1,"abs_pos":[2,2,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
+        "active_monsters":[{"typeid":"mon_zombie","pos_abs":[4,3,0],"hp":80,"speed":100}]});
+    fs::write(&path, format!("# version 30\n{native}")).unwrap();
+    fs::write(
+        dir.join("maps/0.0.0/0.0.0.map"),
+        json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]).to_string(),
+    )
+    .unwrap();
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"name":"Neighbor","id":2,"abs_pos":[3,3,0],"my_fac":"no_faction",
+            "myclass":"NC_SCAVENGER","attitude":3,"str_max":9,"inv":[],
+            "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},
+            "body":{"torso":{"hp_cur":80,"hp_max":87}}}]});
+    fs::write(dir.join("o.0.0"), format!("# version 30\n{region}")).unwrap();
+    let save = BnSave::load_world(&path, data);
+    fs::remove_dir_all(dir).unwrap();
+    let save = save.unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.key('.').unwrap();
+    let report = game.mission.world.combat_report().unwrap();
+    let last = report.attacks.last().unwrap();
+    assert!(matches!(last.attacker, Combatant::Resident(_)), "{last:?}");
+    assert!(matches!(last.defender, Combatant::Monster(_)), "{last:?}");
+    for lang in [Language::Ko, Language::En] {
+        let sides = format!("Neighbor → {}", lang.text("좀비", "Zombie"));
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let map = sized_frame(&game, lang, cols, rows);
+            assert!(
+                map.lines().any(|line| {
+                    line.contains(lang.text("공격 횟수", "Attacks")) && line.contains(&sides)
+                }),
+                "{sides} missing in {map}"
+            );
+        }
+    }
+}

@@ -15,7 +15,7 @@ mod nearby;
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod progress;
-use super::{loot_zones::LootZones, World};
+use super::{loot_zones::LootZones, Ability, World};
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -181,10 +181,11 @@ struct Player {
     speed: Option<u16>,
     name: String,
     abs_pos: Option<[i32; 3]>,
-    str_max: u8,
-    dex_max: u8,
-    int_max: u8,
-    per_max: u8,
+    // Wider than an ability, so that a value out of range is refused by name.
+    str_max: i64,
+    dex_max: i64,
+    int_max: i64,
+    per_max: i64,
     profession: Option<String>,
     scenario: Option<String>,
     male: Option<bool>,
@@ -304,24 +305,14 @@ impl BnSave {
                 && !player.name.chars().any(char::is_control),
             "invalid BN player name"
         );
+        let ability =
+            |ability, value| super::survivor::check_ability(ability, value, &super::STATS);
         let stats = Attributes {
-            strength: player.str_max,
-            dexterity: player.dex_max,
-            intelligence: player.int_max,
-            perception: player.per_max,
+            strength: ability(Ability::Strength, player.str_max)?,
+            dexterity: ability(Ability::Dexterity, player.dex_max)?,
+            intelligence: ability(Ability::Intelligence, player.int_max)?,
+            perception: ability(Ability::Perception, player.per_max)?,
         };
-        ensure!(
-            [
-                stats.strength,
-                stats.dexterity,
-                stats.intelligence,
-                stats.perception
-            ]
-            .iter()
-            .all(|n| super::STATS.contains(n)),
-            "BN attributes must be in {:?}",
-            super::STATS
-        );
         let mut warnings = BTreeSet::from([
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
