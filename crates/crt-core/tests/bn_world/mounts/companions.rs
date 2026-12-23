@@ -374,6 +374,30 @@ fn battery_exchange_preserves_the_chosen_cell_and_all_charge_bits() {
     assert_eq!(ids(&resume(&s, &w), CELL).len(), 2);
 }
 
+/// A mech with a rider needs its battery, so the import cannot leave out one
+/// that a spell made. Load such a mech, wait past the end of the spell and take
+/// the battery out: it must still be there, as an ordinary item with its name.
+#[test]
+fn a_conjured_battery_stays_in_its_mech() {
+    let mut raw = frame("mon_mech_recon", 7);
+    let cell = &mut raw["active_monsters"][0]["battery_item"];
+    cell["item_tags"] = json!(["ETHEREAL_ITEM"]);
+    cell["item_vars"] = json!({"ethereal":"2","item_label":"Spark"});
+    let s = native(raw).unwrap();
+    assert!(s
+        .warnings()
+        .contains("The conjured battery of a mech stays for good."));
+    let mut w = game(&s);
+    assert!(w.piloting_mech());
+    w.advance_time(500).unwrap();
+    let mut w = resume(&s, &w);
+    w.dismount_animal(West).unwrap();
+    let id = w.change_mech_battery(East, MechAction::Remove).unwrap();
+    assert_eq!(w.conjured_seconds(id), None);
+    assert_eq!(w.item_state(id).unwrap().label(), Some("Spark"));
+    assert_eq!(ids(&w, CELL), [id]);
+}
+
 /// The native gun exists only while piloting. Alternate movement modes
 /// and save between them to check power, discharge clamping and dismount.
 #[test]

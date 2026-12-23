@@ -1,6 +1,9 @@
 //! Items that were running when BN saved, and the clocks they carry.
 use super::{Inventory, Row, Vars};
-use crate::{character::StartingItem, GasMask};
+use crate::{
+    character::{NativeItemState, StartingItem},
+    GasMask,
+};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -47,6 +50,19 @@ impl Inventory<'_> {
                 .insert("Conjured items in vehicles and with residents were omitted.".into());
         }
         whole.then(|| self.item(&raw, flag, 0)).transpose()
+    }
+
+    /// CRT keeps the battery of a mech like cargo. A mech with a rider needs
+    /// it, so the import keeps the battery instead of its count.
+    pub(in crate::world::bn_save) fn keep_mech_battery(&mut self, cell: &mut StartingItem) {
+        let Some(state) = cell.native.as_mut() else {
+            return;
+        };
+        if state.conjured.take().is_some() {
+            self.warnings
+                .insert("The conjured battery of a mech stays for good.".into());
+        }
+        cell.native = cell.native.take().and_then(NativeItemState::nonempty);
     }
 
     pub(super) fn read_timers(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
