@@ -1,0 +1,22 @@
+//! What whole subsystems of a game remember. A subsystem implements
+//! [`Subsystem`](subsystem::Subsystem) beside its own rules and adds one line
+//! at the end of the table below. The world, its save, its restore and its
+//! clock then need no further code. An unused subsystem is not written, so a
+//! game without any of this state saves as it did before the table existed.
+//!
+//! Branches that each add a line merge without a conflict, because Git keeps
+//! the lines of both. So keep an entry on one line, its `cfg` included, name
+//! the type by its path from `super::`, and put all other code in
+//! `subsystem.rs`. The macro writes the `serde` attributes. The order of the
+//! lines is the order of the steps in time and of the fields in a save. A
+//! released line never moves.
+
+#[macro_use]
+pub(super) mod subsystem;
+#[cfg(test)]
+mod tests;
+
+subsystems! {
+    #[cfg(test)] bell: tests::Bell,
+    #[cfg(test)] tally: tests::Tally,
+}

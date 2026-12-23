@@ -66,6 +66,8 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     wave: Option<super::rules::Wave>,
+    #[serde(default, skip_serializing_if = "super::features::Features::empty")]
+    features: super::features::Features,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -230,6 +232,7 @@ impl<'a> World<'a> {
     pub fn snapshot(&self) -> Result<WorldSnapshot> {
         self.validate_mount()?;
         self.validate_companion_clocks()?;
+        self.check_feature_waves()?;
         ensure!(
             self.robot_item_state_enabled() || !self.items.has_robot_items(),
             "robot item state requires the native robot item rules"
@@ -266,6 +269,7 @@ impl<'a> World<'a> {
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             wave: self.wave,
+            features: self.features.clone(),
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
@@ -435,6 +439,8 @@ impl<'a> World<'a> {
             "changed or disabled Lua scripts or stat bonuses"
         );
         let mut next = self.clone();
+        next.features = s.features.clone();
+        next.check_feature_waves()?;
         next.pet_feeding = s.pet_feeding;
         next.pet_play = s.pet_play;
         next.pet_training = s.pet_training;
@@ -618,6 +624,7 @@ impl<'a> World<'a> {
             "invalid saved stamina"
         );
         next.validate_mana()?;
+        next.validate_features()?;
         *self = next;
         Ok(())
     }

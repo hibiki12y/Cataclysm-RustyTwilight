@@ -15,6 +15,7 @@ mod dogs;
 mod drops;
 mod encounter;
 mod environment;
+mod features;
 mod injuries;
 mod items;
 mod lifecycle;
@@ -357,6 +358,7 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     wave: Option<rules::Wave>,
+    features: features::Features,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
     lua_stats: Option<movement::LuaStats>,
@@ -460,6 +462,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             wave: None,
+            features: Default::default(),
             community: None,
             fleet: None,
             lua_stats: None,
@@ -1105,6 +1108,7 @@ impl<'a> World<'a> {
             self.release_dead_riders();
         }
         self.finish_vehicle_turn(start);
+        self.advance_features(start);
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()
