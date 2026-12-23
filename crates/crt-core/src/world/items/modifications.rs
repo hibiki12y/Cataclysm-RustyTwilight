@@ -35,6 +35,22 @@ impl<'a> World<'a> {
         }
     }
 
+    /// The gun with all of `parts`. A sawn barrel or stock needs no mount
+    /// from the rules of metal cutting on. Before them every part needs one.
+    pub(in crate::world) fn assembled(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
+        let data = self.map.catalog();
+        let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
+            &[]
+        } else {
+            parts
+        };
+        data.gun_with_parts(weapon, parts, self.gun_mod_rules(), by_hand)
+    }
+
     /// Select the equipment rules before importing a profession or BN save.
     pub fn prepare_gun_mods(&mut self) -> Result<()> {
         ensure!(
@@ -101,9 +117,7 @@ impl<'a> World<'a> {
         }
         let parts = self.mod_kinds(id);
         let advanced = self.advanced_gun_mods_enabled();
-        let mut gun = data
-            .assembled_gun(kind, &parts, self.gun_mod_rules())
-            .ok()?;
+        let mut gun = self.assembled(kind, &parts).ok()?;
         if advanced {
             let level = self.weapon_condition(id).map_or(0, |w| w.level);
             if level > 0 {
@@ -172,8 +186,7 @@ impl<'a> World<'a> {
             }
             // Keep every dependent optic in the player's possession. Ask for
             // its removal first instead of silently detaching several IDs.
-            catalog
-                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
+            self.assembled(it.kind, &parts)
                 .map_err(|_| err(MountInUse))?;
             destination =
                 self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;

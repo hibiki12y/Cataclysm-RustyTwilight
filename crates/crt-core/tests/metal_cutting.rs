@@ -4,7 +4,8 @@
 use crt_core::{
     character::{CharacterProfile, StartingItem},
     work::{Offer, Target, Work, WorkEnd},
-    Action, BnSave, Calendar, Catalog, Direction, Item, MapSpec, Point, Survivor, Wave, World,
+    Action, BnSave, Calendar, Catalog, Direction, FieldKind, Item, MapSpec, Point, Survivor, Wave,
+    World,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -623,7 +624,8 @@ fn sawing_follows_bn_refusals() {
 }
 
 /// A BN save with a short barrel on a rifle without that mount loads, with
-/// BN's weight. CRT refused the whole save before.
+/// BN's weight. CRT refused the whole save before, and an import into an
+/// earlier campaign still does.
 #[test]
 fn a_bn_save_with_a_sawn_gun_loads() {
     let source = json!({"turn":90062,"player":{"name":"Range","abs_pos":[-20,60,1],
@@ -632,6 +634,12 @@ fn a_bn_save_with_a_sawn_gun_loads() {
         "weapon":{"typeid":"rifle_22","contents":{"items":[{"typeid":"barrel_small"}]}}}});
     let save = BnSave::parse(&format!("# version 30\n{source}"), data()).unwrap();
     let mut w = World::new(map("t_floor"), HERE).unwrap();
+    let mut old = w.clone();
+    old.enable_wave(Wave::of_release("0.209.0").unwrap())
+        .unwrap();
+    old.prepare_gun_mods().unwrap();
+    assert!(old.import_bn_save(&save).is_err());
+    w.enable_wave(Wave::CURRENT).unwrap();
     w.prepare_gun_mods().unwrap();
     w.import_bn_save(&save).unwrap();
     let gun = item(&w, "rifle_22");
@@ -730,7 +738,7 @@ fn a_bn_save_keeps_the_gas_of_a_tool() {
                 assert_eq!(w.running_charges(id), Some(58));
             }
             // CRT imports a lit lamp dark, with the tank beside it.
-            "oxylamp_on" => assert!(!w.tool_running(id) || w.running_charges(id) == Some(60)),
+            "oxylamp_on" => assert!(!w.tool_running(id)),
             _ => {}
         }
     }
@@ -894,4 +902,81 @@ fn an_edited_cut_is_refused() {
         assert!(w.clone().resume_work(bad, 100).is_err());
     }
     assert!(w.clone().resume_work(work, 100).is_ok());
+}
+
+/// A finished torch cut lights goods on the square that can burn, on one side
+/// of BN's coin, with a fire that is 10 minutes old. A square with goods that
+/// do not burn never catches fire. The waits before the cut change its dice,
+/// and both squares see the same dice.
+#[test]
+fn a_torch_cut_lights_goods_that_burn() {
+    let cut = |goods: &str, waits: u32| {
+        let mut w = campaign(
+            "f_rack",
+            Some(Wave::CURRENT),
+            &[
+                gear("oxy_torch"),
+                gear("goggles_welding"),
+                tank("weldtank", 240),
+            ],
+        );
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.place_item(AT, kind(goods), 1).unwrap();
+        for _ in 0..waits {
+            w.apply(Action::Wait);
+        }
+        assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
+        let fire = w.field_at(AT, FieldKind::Fire);
+        (fire, w.signed_field_age_at(AT, FieldKind::Fire))
+    };
+    let mut lit = std::collections::BTreeSet::new();
+    for waits in 0..12 {
+        let (fire, age) = cut("paper", waits);
+        if fire > 0 {
+            assert_eq!((fire, age), (1, Some(600)), "{waits}");
+        }
+        lit.insert(fire);
+        assert_eq!(cut("steel_chunk", waits).0, 0, "{waits}");
+    }
+    assert_eq!(lit.into_iter().collect::<Vec<_>>(), [0, 1]);
+}
+
+/// A slow worker spends two seconds of work in some turns. A saw that cannot
+/// pay both does not work at all, so that no command gives work for nothing.
+/// Pain, written into a save, slows the survivor to 73 moves of work a second:
+/// the third turn covers two seconds, and a forge takes 4 for each.
+#[test]
+fn a_slow_saw_does_not_work_without_charges() {
+    let battery = StartingItem {
+        charges: Some(12),
+        ..gear("heavy_battery_cell")
+    };
+    let w = campaign(
+        "t_chainfence_posts",
+        Some(Wave::CURRENT),
+        &[gear("forge"), battery],
+    );
+    let cell = item(&w, "heavy_battery_cell");
+    let mut state = saved(&w);
+    state["injuries"]["pain"] = json!(200);
+    let mut next = reload(&w, "t_chainfence_posts");
+    next.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| {
+        anyhow::bail!("one zone")
+    })
+    .unwrap();
+    let mut w = next;
+    assert_eq!(w.speed(), 70);
+    let mut end = start(&mut w, "hacksaw", 100).1;
+    for _ in 0..3 {
+        if end == WorkEnd::Spent {
+            end = w.continue_work(100).unwrap().end;
+        }
+    }
+    assert_eq!(end, WorkEnd::Stopped(ran_out()));
+    for _ in 0..3 {
+        let again = w.continue_work(100).unwrap();
+        assert_eq!((again.moves, again.end), (0, WorkEnd::Stopped(ran_out())));
+    }
+    assert_eq!(w.current_work().map(|work| work.worked), Some(200));
+    assert_eq!(w.battery(cell).unwrap().charges, 4);
 }

@@ -857,7 +857,7 @@ impl World<'_> {
             }
             self.items.ammo.mods.insert(id, mods);
         }
-        let configured = data.assembled_gun(batch.kind, &self.mod_kinds(id), self.gun_mod_rules());
+        let configured = self.assembled(batch.kind, &self.mod_kinds(id));
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
             "incompatible gun modifications"
