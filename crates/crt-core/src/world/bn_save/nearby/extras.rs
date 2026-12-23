@@ -219,7 +219,7 @@ impl BnSave {
             );
             left = left
                 .checked_sub(serde_json::to_string(extras)?.len())
-                .context("BN map records are too long")?;
+                .context("BN tile variables are too long")?;
         }
         Ok(())
     }
