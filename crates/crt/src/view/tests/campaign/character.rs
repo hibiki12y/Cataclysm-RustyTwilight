@@ -342,6 +342,19 @@ fn overview_lists_the_causes_of_the_mood() {
             assert!(screen.contains(language.text("% / Esc 닫기", "% / Esc back")));
         }
     }
+    // The smallest screen scrolls to the causes that had no place, and the
+    // simulation and the replay stay as they were.
+    let turns = game.mission.world.elapsed_moves();
+    for _ in 0..30 {
+        game.key('s').unwrap();
+    }
+    for (language, weakest) in [(Language::Ko, "면도함"), (Language::En, "Freshly Shaven")] {
+        let screen = sized_frame(&game, language, MIN_COLS, MIN_ROWS);
+        assert!(screen.contains("14–22/22  W/S"), "{screen}");
+        assert!(screen.contains(weakest), "{screen}");
+    }
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), turns);
     // A saved game shows the same page, and one of wave 1 has no causes.
     let bytes = crate::checkpoint::encode(data, &game).unwrap();
     let copy = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -369,6 +382,73 @@ fn overview_lists_the_causes_of_the_mood() {
             "{screen}"
         );
     });
+}
+
+/// A few causes get a whole row each when they need it, so that the words
+/// about a long item name stay. With more causes than that, the name of the
+/// item is cut and not the words. A meal or a book without its item, which
+/// only an unusual save has, is named "something" instead of a raw `%s`.
+#[test]
+fn causes_of_the_mood_keep_their_words() {
+    let (data, _) = populated_catalog();
+    let build = |rows: Vec<serde_json::Value>| {
+        let raw = serde_json::json!({"turn":43200,"player":{
+            "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "morale":rows
+        }});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let mut game = imported_campaign(save, Start::default());
+        game.key('%').unwrap();
+        game
+    };
+    let row = |kind: &str, item: Option<&str>, bonus: i32| {
+        let subtype = match item {
+            Some(id) => serde_json::json!({"subtype_type":"by_item","item_type":id}),
+            None => serde_json::json!({"subtype_type":"single"}),
+        };
+        serde_json::json!({"type":kind,"subtype":subtype,"bonus":bonus,
+            "duration":43200,"decay_start":21600,"age":0})
+    };
+    let book = row("morale_book", Some("textbook_firstaid"), -20);
+    let lost = row("morale_book", None, 9);
+    let name = |lang: Language| {
+        let kind = data
+            .item_kind("textbook_firstaid")
+            .expect("a book of the data");
+        let view = View {
+            language: lang,
+            color: false,
+        };
+        let game = build(Vec::new());
+        view.item(&game.mission, kind).1.to_owned()
+    };
+
+    let few = build(vec![book.clone(), lost]);
+    screens(&few, |lang, screen| {
+        let read = lang
+            .text(
+                format!("{} 읽음", name(lang)).as_str(),
+                format!("Read {}", name(lang)).as_str(),
+            )
+            .to_owned();
+        assert!(screen.contains(&read), "{read}\n{screen}");
+        assert!(
+            screen.contains(lang.text("무언가 읽음", "Read something")),
+            "{screen}"
+        );
+        assert!(!screen.contains("%s"), "{screen}");
+    });
+
+    let mut rows = vec![book];
+    let others = [
+        "chat", "music", "honey", "game", "shower", "bath", "support", "photos", "wet",
+    ];
+    rows.extend(others.map(|kind| row(&format!("morale_{kind}"), None, 3)));
+    let many = build(rows);
+    for (language, words) in [(Language::Ko, "… 읽음"), (Language::En, "-20 Read ")] {
+        let screen = sized_frame(&many, language, MIN_COLS, MIN_ROWS);
+        assert!(screen.contains(words), "{screen}");
+    }
 }
 
 /// Every type of the game data has a Korean text. It keeps the place of the

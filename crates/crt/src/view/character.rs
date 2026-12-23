@@ -1,5 +1,6 @@
-//! The first page describes the resolved survivor. The other two lists
-//! scroll by entries, so a resize can show more rows without losing the top one.
+//! The first page describes the resolved survivor. Its causes of the mood and
+//! the other two lists scroll by entries, so a resize can show more rows
+//! without losing the top one.
 
 use crt_core::character::{CharacterProfile, MoraleSource, MoraleSubject, Training};
 use crt_core::Catalog;
@@ -240,44 +241,74 @@ impl View {
         lines
     }
 
-    /// Two columns with the strongest reasons for the mood first. The last
-    /// place tells how many more there are.
-    fn morale_causes(&self, game: &Mission, width: usize, rows: usize) -> Vec<String> {
-        let mut sources = game
-            .training()
-            .map_or_else(Vec::new, Training::morale_sources);
-        sources.retain(|source| source.points != 0);
+    /// The causes of the mood, the strongest first. Two share a row, and a
+    /// long one takes a whole row if there are rows to spare. Otherwise all of
+    /// them stand in two columns, which scroll if there are too many.
+    fn morale_causes(&self, session: &Session, width: usize, rows: usize) -> Vec<String> {
+        let game = &session.mission;
+        let sources = session.mood_causes();
+        // A row is two spaces, a column, two spaces and a column.
+        let column = width.saturating_sub(2) / 2;
+        let full = 2 * column + 2;
+        let cell = |source: &MoraleSource, room: usize| {
+            let points = format!("{:>+4} ", source.points);
+            let name = self.morale_name(game, source, room.saturating_sub(points.width()));
+            let tone = if source.points > 0 { MINT } else { DANGER };
+            (tone, fit_name(&format!("{points}{name}"), room))
+        };
+        let pad = |text: &str| " ".repeat((column + 2).saturating_sub(text.width()));
+
+        let mut lines = Vec::new();
+        let mut half: Option<String> = None;
+        for source in &sources {
+            let (tone, text) = cell(source, full);
+            if text.width() > column {
+                lines.extend(half.take());
+                lines.push(format!("  {}", self.paint(tone, text)));
+            } else if let Some(mut row) = half.take() {
+                row.push_str(&self.paint(tone, text));
+                lines.push(row);
+            } else {
+                let gap = pad(&text);
+                half = Some(format!("  {}{gap}", self.paint(tone, text)));
+            }
+        }
+        lines.extend(half.map(|row| row.trim_end().to_owned()));
+        if lines.len() <= rows {
+            return lines;
+        }
+
         let places = 2 * rows;
-        let shown = if sources.len() > places {
+        let count = sources.len();
+        let shown = if count > places {
             places.saturating_sub(1)
         } else {
-            sources.len()
+            count
         };
-        let more = sources.len() - shown;
-        let column = (width - 2) / 2;
-        let mut cells: Vec<_> = sources[..shown]
+        let start = session.character_offset.min(count - shown);
+        let mut cells: Vec<_> = sources[start..start + shown]
             .iter()
-            .map(|source| {
-                let tone = if source.points > 0 { MINT } else { DANGER };
-                let name = self.morale_name(game, source);
-                (tone, format!("{:>+4} {name}", source.points))
-            })
+            .map(|source| cell(source, column))
             .collect();
-        if more > 0 {
-            let text = self.language.text("외", "and");
-            let end = self.language.text("개", " more");
-            cells.push((DIM, format!("     {text} {more}{end}")));
+        if count > shown {
+            let text = if start == 0 {
+                let more = count - shown;
+                let word = self.language.text("외", "and");
+                let end = self.language.text("개", " more");
+                format!("     {word} {more}{end}  W/S")
+            } else {
+                format!("     {}–{}/{count}  W/S", start + 1, start + shown)
+            };
+            cells.push((DIM, text));
         }
         cells
             .chunks(2)
             .map(|pair| {
                 let mut row = String::from("  ");
                 for (i, (tone, text)) in pair.iter().enumerate() {
-                    let text = fit_name(text, column);
-                    let gap = column + 2 - text.width();
                     row.push_str(&self.paint(*tone, text));
                     if i + 1 < pair.len() {
-                        row.push_str(&" ".repeat(gap));
+                        row.push_str(&pad(text));
                     }
                 }
                 row
@@ -285,17 +316,23 @@ impl View {
             .collect()
     }
 
-    fn morale_name(&self, game: &Mission, source: &MoraleSource) -> String {
+    /// The name of a cause in at most `room` columns. The name of an item is
+    /// cut first, so that the words about it stay.
+    fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
         let data = game.world.map().catalog();
         let name = self.language.morale(&source.kind, data);
+        if !name.contains("%s") {
+            return name.to_owned();
+        }
         let item = match &source.subject {
-            MoraleSubject::Item(id) => id,
-            _ => return name.to_owned(),
+            MoraleSubject::Item(id) => data
+                .item_kind(id)
+                .map_or(id.as_str(), |kind| self.item(game, kind).1),
+            // BN has no text for an entry that lost its item.
+            _ => self.language.text("무언가", "something"),
         };
-        let item = data
-            .item_kind(item)
-            .map_or(item.as_str(), |kind| self.item(game, kind).1);
-        name.replace("%s", item)
+        let words = name.width() - "%s".width();
+        name.replace("%s", &fit_name(item, room.saturating_sub(words)))
     }
 
     pub(super) fn character_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -376,7 +413,7 @@ impl View {
         if page == 0 {
             // Three frame rows, two headings, three footer rows and the eight
             // other lines of the page.
-            let causes = self.morale_causes(game, width, usize::from(rows).saturating_sub(16));
+            let causes = self.morale_causes(session, width, usize::from(rows).saturating_sub(16));
             lines.extend(self.character_overview(profile, training, causes, width));
         } else {
             let count = if page == 1 {

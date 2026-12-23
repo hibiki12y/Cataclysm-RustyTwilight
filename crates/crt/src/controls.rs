@@ -33,9 +33,13 @@ pub use items::{ItemMenu, PowerMode, Sort};
 pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
+use crt_core::character::{MoraleSource, Training};
 use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
 use crate::{client::Question, messages::Told, mission::Mission};
+
+/// The causes of the mood that two columns hold on the smallest screen.
+const MOOD_PLACES: usize = 10;
 
 /// Every list that the shared list screen can show. A new list is its own
 /// file, its `mod` line above and one entry here.
@@ -612,9 +616,28 @@ impl<'a> Session<'a> {
             }
             1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
-            _ => 0,
+            _ => {
+                // The overview scrolls only if the smallest screen cannot show
+                // every cause of the mood, and then until it shows the last one.
+                let count = self.mood_causes().len();
+                return if count > MOOD_PLACES {
+                    count - (MOOD_PLACES - 1)
+                } else {
+                    0
+                };
+            }
         }
         .saturating_sub(1)
+    }
+
+    /// The reasons for the mood that the character page lists.
+    pub(crate) fn mood_causes(&self) -> Vec<MoraleSource> {
+        let mut causes = self
+            .mission
+            .training()
+            .map_or_else(Vec::new, Training::morale_sources);
+        causes.retain(|cause| cause.points != 0);
+        causes
     }
 
     #[cfg(feature = "lua")]
