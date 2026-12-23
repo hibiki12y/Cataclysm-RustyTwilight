@@ -16,7 +16,10 @@ pub enum TransferPlace {
     Bag,
     Ground(Point),
     /// A cargo part, by its zero-based index in the vehicle.
-    Hold { vehicle: u32, part: usize },
+    Hold {
+        vehicle: u32,
+        part: usize,
+    },
 }
 
 /// What to move. A whole place leaves deployed equipment, a named item does not.
@@ -159,7 +162,9 @@ impl World<'_> {
                 .map(|it| it.id)
                 .collect(),
             TransferPlace::Ground(_) => Vec::new(),
-            TransferPlace::Hold { vehicle, part } if self.reachable_hold(vehicle, part).is_some() => {
+            TransferPlace::Hold { vehicle, part }
+                if self.reachable_hold(vehicle, part).is_some() =>
+            {
                 self.cargo_holds(vehicle)
                     .into_iter()
                     .find(|h| h.part == part)
@@ -169,8 +174,9 @@ impl World<'_> {
         };
         ids.retain(|&id| {
             self.stored_item(id).is_some_and(|it| {
-                self.item_definition(it.kind)
-                    .map_or(true, |def| !def.liquid && !def.flags.contains("HIDDEN_ITEM"))
+                self.item_definition(it.kind).map_or(true, |def| {
+                    !def.liquid && !def.flags.contains("HIDDEN_ITEM")
+                })
             })
         });
         ids.sort_unstable();

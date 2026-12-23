@@ -267,10 +267,7 @@ impl World<'_> {
     /// Whether a step onto this square picks up what lies there. The owner
     /// of the ground is a separate question.
     fn collects_at(&self, target: Point) -> bool {
-        !self.manual_pickup
-            && !self.is_riding()
-            && !self.hauling()
-            && self.can_access_items(target)
+        !self.manual_pickup && !self.is_riding() && !self.hauling() && self.can_access_items(target)
     }
 
     /// Deployed equipment of a mission is an item in CRT and furniture in BN.

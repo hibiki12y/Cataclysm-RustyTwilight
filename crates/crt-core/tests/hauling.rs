@@ -109,7 +109,10 @@ fn a_step_takes_the_pile_along_at_bn_prices() {
             .unwrap_or_else(|_| unreachable!());
         if let Some(weapon) = weapon {
             // The cudgel went down with the rest: pick it up and wield it.
-            assert_eq!(w.apply(Action::Pickup(weapon)), Outcome::PickedUp(w.instance(weapon).unwrap().kind));
+            assert_eq!(
+                w.apply(Action::Pickup(weapon)),
+                Outcome::PickedUp(w.instance(weapon).unwrap().kind)
+            );
             w.apply(Action::ToggleInstance(weapon));
             assert_eq!(w.weapon_instance(), Some(weapon));
         }
@@ -237,7 +240,9 @@ fn a_haul_survives_a_save() {
     let mut broken = save(&w);
     broken["features"]["haul"]["at"] = json!({"x":50,"y":50});
     let broken = serde_json::from_value(broken).unwrap();
-    assert!(start().restore_snapshot(&broken, |_| unreachable!()).is_err());
+    assert!(start()
+        .restore_snapshot(&broken, |_| unreachable!())
+        .is_err());
 }
 
 /// A change of map brings the items along once the landing is paid: 50 moves

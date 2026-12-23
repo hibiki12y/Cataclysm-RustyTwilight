@@ -179,7 +179,9 @@ impl World<'_> {
 
     pub(crate) fn stop_haul(&mut self) {
         if self.features.haul.take().is_some() {
-            self.haul_report.get_or_insert_with(Default::default).stopped = true;
+            self.haul_report
+                .get_or_insert_with(Default::default)
+                .stopped = true;
         }
     }
 
@@ -243,12 +245,7 @@ impl World<'_> {
 
     fn haul_cost(&self, id: u64) -> u32 {
         let weight = self.instance(id).map_or(0, |it| self.dimensions(it).0);
-        move_cost(
-            weight,
-            self.load().capacity_mg,
-            self.weapon().is_some(),
-            1,
-        )
+        move_cost(weight, self.load().capacity_mg, self.weapon().is_some(), 1)
     }
 
     /// Stop when the last step left nothing under the survivor to haul.
@@ -292,7 +289,12 @@ impl World<'_> {
     /// After a paid change of map: bring the items of the square left on the
     /// parked floor, one at a time, as the steps do.
     pub(in crate::world) fn follow_trail(&mut self) {
-        let Some(trail) = self.features.haul.as_mut().and_then(|haul| haul.from.take()) else {
+        let Some(trail) = self
+            .features
+            .haul
+            .as_mut()
+            .and_then(|haul| haul.from.take())
+        else {
             return;
         };
         if !self.hauling() || self.hp == 0 {

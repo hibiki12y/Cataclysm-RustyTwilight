@@ -57,10 +57,9 @@ fn cars() -> VehicleCatalog {
 /// A survivor of strength 8 (45 kg) at (10, 10) with an unlimited bag, two
 /// carts east and underfoot when `holds`, and no weight of pockets.
 fn world<'a>(data: &'a Catalog, wave: Option<Wave>, holds: &[Point]) -> World<'a> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":vec![".".repeat(20); 20],"fill_ter":"t_floor"}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(20); 20],"fill_ter":"t_floor"}))
+            .unwrap();
     let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
     w.distance = Distance::Circular;
     w.seed_combat(42);
@@ -243,10 +242,9 @@ fn what_has_no_room_stays_and_is_counted() {
     let data = things();
     let mut rows = vec![".".repeat(20); 20];
     rows[10].replace_range(11..12, "s");
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":rows,"fill_ter":"t_floor","furniture":{"s":"small"}}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor","furniture":{"s":"small"}}))
+            .unwrap();
     let mut w = World::new(spec.build(&data).unwrap(), HERE).unwrap();
     w.enable_wave(Wave::CURRENT).unwrap();
     for id in ["brick", "2x4", "2x4", "2x4"] {
@@ -266,10 +264,9 @@ fn a_pack_is_divided_to_fit() {
     let data = things();
     let mut rows = vec![".".repeat(20); 20];
     rows[10].replace_range(11..12, "t");
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":rows,"fill_ter":"t_floor","furniture":{"t":"tiny"}}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor","furniture":{"t":"tiny"}}))
+            .unwrap();
     let mut w = World::new(spec.build(&data).unwrap(), HERE).unwrap();
     w.enable_wave(Wave::CURRENT).unwrap();
     let nails = give(&mut w, "nail");
@@ -357,7 +354,10 @@ fn moved_items_survive_a_save() {
     give(&mut copy, "nail");
     copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
-    assert_eq!(serde_json::to_value(copy.snapshot().unwrap()).unwrap(), saved);
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        saved
+    );
     assert_eq!(held(&copy, 1), held(&w, 1));
 }
 

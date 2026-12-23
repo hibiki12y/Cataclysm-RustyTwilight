@@ -154,21 +154,13 @@ pub(crate) fn moved(world: &World, to: Place, report: TransferReport) -> Message
 /// The answer to the switch of the transfer list.
 pub(crate) fn hauled(world: &World, on: bool) -> Message {
     match (on, world.weapon().is_some()) {
-        (true, false) => Message::new(
-            Tone::Good,
-            "물품을 끌기 시작합니다.",
-            "You start hauling.",
-        ),
+        (true, false) => Message::new(Tone::Good, "물품을 끌기 시작합니다.", "You start hauling."),
         (true, true) => Message::new(
             Tone::Warn,
             "물품을 끌기 시작합니다. 손에 든 것이 있어 더 느립니다.",
             "You start hauling. Your hands are full, so it is slower.",
         ),
-        (false, _) => Message::new(
-            Tone::Good,
-            "물품 끌기를 멈췄습니다.",
-            "You stop hauling.",
-        ),
+        (false, _) => Message::new(Tone::Good, "물품 끌기를 멈췄습니다.", "You stop hauling."),
     }
 }
 

@@ -2,9 +2,7 @@
 //! reach, moved to another of these places, and the switch for hauling. The
 //! rules are `world::items::transfer` and `world::items::haul` of the core.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{
-    Point, TransferPlace as Place, TransferReport, TransferWhat as What, World,
-};
+use crt_core::{Point, TransferPlace as Place, TransferReport, TransferWhat as What, World};
 
 use super::{
     panels::{Deed, PanelDef, Step},
@@ -393,9 +391,10 @@ mod tests {
         let bag = place_row(&game.mission.world, Place::Bag);
         send(&mut table, choose(bag, 'h'), &mut game);
         assert!(game.mission.world.hauling());
-        check_frames(&game, |language| {
-            vec![language.text("끌기 켜짐", "hauling")]
-        });
+        check_frames(
+            &game,
+            |language| vec![language.text("끌기 켜짐", "hauling")],
+        );
         send(&mut table, json!({"cmd": "back"}), &mut game);
         let world = &game.mission.world;
         let (key, to) = [
