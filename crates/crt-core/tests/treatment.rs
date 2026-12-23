@@ -302,3 +302,93 @@ fn impossible_treatment_state_is_refused() {
     bad["injuries"]["mended"] = json!(64);
     assert!(load(&bad, Wave::CURRENT).is_err());
 }
+
+/// A BN survivor with a broken, splinted and disinfected right arm.
+fn bn_character(effects: Value, worn: Value, hp: u16, hp_max: u16, counter: i64) -> Value {
+    let mut body = serde_json::Map::new();
+    for name in ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r"] {
+        body.insert(name.into(), json!({"hp_cur": hp_max, "hp_max": hp_max}));
+    }
+    body["arm_r"] = json!({"hp_cur": hp, "hp_max": hp_max, "damage_disinfected": counter});
+    json!({"turn": 43_300, "player": {
+        "name": "Splint", "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+        "stamina": 8000, "body": body, "effects": effects, "worn": worn
+    }})
+}
+
+fn bn_effect(id: &str, seconds: i64, intensity: u16) -> Value {
+    json!({"5": {"eff_type": id, "bp": 5, "duration": seconds, "intensity": intensity,
+        "permanent": id == "disabled"}})
+}
+
+fn parse(raw: &Value) -> crt_core::BnSave {
+    crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap()
+}
+
+/// What: import keeps a broken limb, its splint and its disinfection. Why: an
+/// imported character goes on healing as in BN. How: BN's body pools are twice
+/// those of CRT, so HP and the counter are scaled; an older import is refused.
+#[test]
+fn an_imported_splint_and_disinfection_go_on() {
+    let effects = json!({
+        "disabled": bn_effect("disabled", 1, 1),
+        "disinfected": bn_effect("disinfected", 43_200, 3),
+    });
+    let worn = json!([{"typeid": "arm_splint", "item_vars": {"lateral": "2"}}]);
+    for (hp, hp_max, counter) in [(30, 84, 54), (60, 168, 108)] {
+        let raw = bn_character(effects.clone(), worn.clone(), hp, hp_max, counter);
+        let save = parse(&raw);
+        let mut w = blank();
+        w.import_bn_save(&save).unwrap();
+        let arm = part(&w, ArmR);
+        assert_eq!(
+            (&arm["hp"], &arm["fractured"], &arm["disinfected_seconds"]),
+            (&json!(30), &json!(true), &json!(43_200))
+        );
+        assert_eq!(arm["damage_disinfected"], 54);
+        assert!(w.splinted(ArmR));
+        let mut again = blank();
+        again.enable_wave(w.wave().unwrap()).unwrap();
+        let text = serde_json::to_value(&save).unwrap();
+        again
+            .import_bn_save(&serde_json::from_value(text.clone()).unwrap())
+            .unwrap();
+        assert_eq!(save_of_import(&again), save_of_import(&w));
+        let mut older = text;
+        super::ailments::older::rewind(&mut older, "0.209.0");
+        let older: crt_core::BnSave = serde_json::from_value(older).unwrap();
+        assert!(blank().import_bn_save(&older).is_err());
+    }
+}
+
+fn save_of_import(w: &World<'_>) -> Value {
+    save(w)
+}
+
+/// What: values that BN can write are accepted and cut to the limits of CRT.
+/// Why: an import never fails for them. How: huge and negative counters, a too
+/// long effect, a splint without a side and a broken limb at full HP.
+#[test]
+fn odd_bn_treatment_values_are_accepted() {
+    let broken = json!({"disabled": bn_effect("disabled", 0, 1)});
+    let worn = json!([{"typeid": "arm_splint"}]);
+    let import = |raw: Value| {
+        let mut w = blank();
+        w.import_bn_save(&parse(&raw)).unwrap();
+        w
+    };
+    let w = import(bn_character(broken.clone(), worn.clone(), 30, 84, 0));
+    assert_eq!(part(&w, ArmR)["fractured"], true);
+    assert!(w.splinted(ArmR), "the broken arm gets the splint");
+    let w = import(bn_character(broken, worn, 84, 84, 0));
+    assert_eq!(part(&w, ArmR)["fractured"], false);
+    let long = json!({"disinfected": bn_effect("disinfected", 400_000, 16)});
+    let w = import(bn_character(long.clone(), json!([]), 30, 84, 99_999));
+    assert_eq!(part(&w, ArmR)["disinfected_seconds"], 345_600);
+    assert_eq!(part(&w, ArmR)["damage_disinfected"], 84);
+    let w = import(bn_character(long, json!([]), 30, 84, -5));
+    assert!(part(&w, ArmR).get("damage_disinfected").is_none());
+    let gone = json!({"disinfected": bn_effect("disinfected", -21_600, 1)});
+    let w = import(bn_character(gone, json!([]), 30, 84, 54));
+    assert!(part(&w, ArmR).get("disinfected_seconds").is_none());
+}

@@ -23,6 +23,7 @@ mod progress;
 mod underwater;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};
+use crate::Side;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -262,6 +263,8 @@ struct MartialArts {
 struct Health {
     hp_cur: u16,
     hp_max: u16,
+    damage_bandaged: Option<i64>,
+    damage_disinfected: Option<i64>,
 }
 
 impl BnSave {
@@ -434,6 +437,7 @@ impl BnSave {
                 &mut cages,
             )?);
         }
+        place_splints(&mut items, data, &health, &player.effects);
         if items::any_corpse(&items) {
             warnings.insert("A carried corpse stays an object and does not rise.".into());
         }
@@ -1157,10 +1161,59 @@ impl World<'_> {
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }
+        if let Some(actors) = &save.actors {
+            actors.dressing_counters(&mut next, save);
+        }
         if !save.has_world() {
             next.tend_fuses();
         }
         *self = next;
         Ok(equipment)
+    }
+}
+
+/// BN stores the side of a worn splint in `lateral`. One without it goes to
+/// the broken limb that has no splint yet, the right one first.
+fn place_splints(
+    worn: &mut [StartingItem],
+    data: &Catalog,
+    health: &[(u16, u16); 6],
+    effects: &Value,
+) {
+    let disabled = |part: BodyPart| {
+        let index = actors::BODY.iter().position(|&id| id == part.id());
+        health[part.main_index()].0 == 0
+            || index.is_some_and(|i| effects["disabled"].get(i.to_string()).is_some())
+    };
+    let splint = |gear: &StartingItem| {
+        data.item_kind(&gear.id)
+            .and_then(|kind| data.splint(kind))
+            .filter(|_| !gear.flags.contains("no_auto_equip"))
+    };
+    let mut taken = Vec::new();
+    for gear in worn.iter() {
+        if let (Some(s), Some(side)) = (splint(gear), gear.shield_side) {
+            taken.push((s.arm, side));
+        }
+    }
+    for gear in worn.iter_mut() {
+        let Some(s) = splint(gear).filter(|_| gear.shield_side.is_none()) else {
+            continue;
+        };
+        let (right, left) = if s.arm {
+            (BodyPart::ArmR, BodyPart::ArmL)
+        } else {
+            (BodyPart::LegR, BodyPart::LegL)
+        };
+        let free = |side| !taken.contains(&(s.arm, side));
+        let side = if free(Side::Right) && disabled(right) {
+            Side::Right
+        } else if free(Side::Left) && (disabled(left) || !free(Side::Right)) {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        gear.shield_side = Some(side);
+        taken.push((s.arm, side));
     }
 }

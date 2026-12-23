@@ -1081,7 +1081,8 @@ impl Injuries {
         self.pain = pain;
         for (dst, (hp, max)) in self.parts.iter_mut().zip(health) {
             dst.hp = (u32::from(hp) * u32::from(dst.max_hp)).div_ceil(u32::from(max)) as u16;
-            dst.fractured = dst.hp == 0;
+            // An imported broken limb stays broken until its HP is full.
+            dst.fractured = dst.hp == 0 || (dst.fractured && dst.hp < dst.max_hp);
         }
     }
 
