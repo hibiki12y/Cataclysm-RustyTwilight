@@ -179,3 +179,42 @@ pub(super) fn assign(record: &Value, key: &str, current: &mut Vec<Impact>) -> Re
     *current = result;
     Ok(())
 }
+
+/// Amount, armor penetration and damage multiplier of the first damage unit
+/// of a projectile, before a gun and its round are combined. BN shows these.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ShotPart {
+    pub damage: f32,
+    pub penetration: f32,
+    pub factor: f32,
+}
+
+impl ShotPart {
+    fn of(impacts: &[Impact]) -> Self {
+        impacts.first().map_or(
+            Self {
+                factor: 1.0,
+                ..Self::default()
+            },
+            |unit| Self {
+                damage: unit.amount,
+                penetration: unit.penetration,
+                factor: unit.damage_multiplier,
+            },
+        )
+    }
+}
+
+impl super::GunStats {
+    /// The part of the gun in a shot.
+    pub(crate) fn shot_part(&self) -> ShotPart {
+        ShotPart::of(&self.projectile.damage)
+    }
+}
+
+impl super::AmmoStats {
+    /// The part of the round in a shot.
+    pub(crate) fn shot_part(&self) -> ShotPart {
+        ShotPart::of(&self.projectile.damage)
+    }
+}

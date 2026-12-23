@@ -1,1 +1,981 @@
-//! Planned for the package `ui-look`.
+//! What the survivor can look at: the squares around, the things in view, the
+//! peek around a corner and the figures of an item. Looking changes nothing.
+//! Only [`World::peek`] takes time.
+use anyhow::{bail, ensure, Result};
+
+use super::{community::Npc, items::has_flag, vehicles::Vehicle, World};
+use crate::{
+    DamageType, Direction, ItemDefinition, ItemInstance, MonsterAttitude, Point, Side,
+    SpecialAttack, Trap,
+};
+
+/// The moves that a look around a corner costs, `game::peek`.
+const PEEK_MOVES: u32 = 200;
+
+/// BN `rl_dist` with circular distances.
+pub fn distance(from: Point, to: Point) -> u16 {
+    let dx = u64::from(from.x.abs_diff(to.x));
+    let dy = u64::from(from.y.abs_diff(to.y));
+    let n = dx * dx + dy * dy;
+    let mut root = (n as f64).sqrt() as u64;
+    while root * root > n {
+        root -= 1;
+    }
+    while (root + 1) * (root + 1) <= n {
+        root += 1;
+    }
+    let up = u64::from(n > root * root + root);
+    u16::try_from(root + up).unwrap_or(u16::MAX)
+}
+
+/// BN `direction_from` on one floor. None for the same square.
+pub fn bearing(from: Point, to: Point) -> Option<Direction> {
+    use Direction::*;
+    let dx = i64::from(to.x) - i64::from(from.x);
+    let dy = i64::from(to.y) - i64::from(from.y);
+    let (a, b) = (dx.abs(), dy.abs());
+    if a == 0 && b == 0 {
+        return None;
+    }
+    let (east, south) = (dx > 0, dy > 0);
+    Some(if (a + b) * (a + b) < 2 * a.max(b) * a.max(b) {
+        match (a >= b, east, south) {
+            (true, true, _) => East,
+            (true, false, _) => West,
+            (false, _, true) => South,
+            (false, _, false) => North,
+        }
+    } else {
+        match (east, south) {
+            (true, true) => SouthEast,
+            (true, false) => NorthEast,
+            (false, true) => SouthWest,
+            (false, false) => NorthWest,
+        }
+    })
+}
+
+/// The place of a square in BN `closest_points_first`: the ring and the
+/// index in the ring. BN lists items in this order.
+fn spiral(from: Point, to: Point) -> (i32, i32) {
+    let dx = i32::from(to.x) - i32::from(from.x);
+    let dy = i32::from(to.y) - i32::from(from.y);
+    let r = dx.abs().max(dy.abs());
+    let index = if r == 0 {
+        0
+    } else if dx == r && dy > -r {
+        dy + r - 1
+    } else if dy == r {
+        2 * r + (r - 1 - dx)
+    } else if dx == -r {
+        4 * r + (r - 1 - dy)
+    } else {
+        6 * r + (dx + r - 1)
+    };
+    (r, index)
+}
+
+/// How hurt a monster looks. `Fine` is all that an inattentive survivor sees.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Condition {
+    Fine,
+    Uninjured,
+    Light,
+    Moderate,
+    Heavy,
+    Severe,
+    NearlyDead,
+}
+
+/// BN `hp_description`. Never `Fine`.
+pub fn condition(hp: u16, max: u16) -> Condition {
+    let (hp10, max) = (u32::from(hp) * 10, u32::from(max));
+    if u32::from(hp) >= max {
+        Condition::Uninjured
+    } else if hp10 >= max * 8 {
+        Condition::Light
+    } else if hp10 >= max * 6 {
+        Condition::Moderate
+    } else if hp10 >= max * 3 {
+        Condition::Heavy
+    } else if hp10 >= max {
+        Condition::Severe
+    } else {
+        Condition::NearlyDead
+    }
+}
+
+/// How fast a monster looks beside the survivor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Pace {
+    Immobile,
+    /// The survivor is inattentive.
+    Unknown,
+    MuchFaster,
+    Faster,
+    SlightlyFaster,
+    Equal,
+    SlightlySlower,
+    Slower,
+    MuchSlower,
+    Barely,
+}
+
+/// BN `speed_description`, in f32 at every step as BN does, because the
+/// limits depend on it. Never `Immobile` or `Unknown`.
+pub fn pace(speed: u32, leaps: bool, player_speed: u32, run_cost: u32) -> Pace {
+    let mut rating = speed as f32 / 100.0;
+    if leaps {
+        rating += 0.5;
+    }
+    let cost = if run_cost == 0 {
+        1.0f32
+    } else {
+        run_cost as f32
+    };
+    let tiles = player_speed as f32 / cost;
+    let ratio = if tiles == 0.0 { 2.0f32 } else { rating / tiles };
+    [
+        (1.40f32, Pace::MuchFaster),
+        (1.15, Pace::Faster),
+        (1.05, Pace::SlightlyFaster),
+        (0.90, Pace::Equal),
+        (0.80, Pace::SlightlySlower),
+        (0.60, Pace::Slower),
+        (0.30, Pace::MuchSlower),
+    ]
+    .into_iter()
+    .find(|&(limit, _)| ratio >= limit)
+    .map_or(Pace::Barely, |(_, pace)| pace)
+}
+
+/// The figures that a comparison shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FigureKind {
+    Volume,
+    Weight,
+    Bash,
+    Cut,
+    Pierce,
+    /// Another kind of damage of a special attack.
+    Hurt(DamageType),
+    MinReach,
+    MaxReach,
+    ToHit,
+    AttackMoves,
+    Stamina,
+    Storage,
+    Coverage,
+    Encumbrance,
+    Warmth,
+    GuardBash,
+    GuardCut,
+    GuardBullet,
+    GuardAcid,
+    GuardFire,
+    GuardEnvironment,
+    ShotGun,
+    ShotAmmo,
+    ShotTotal,
+    Pellets,
+    Range,
+    PierceGun,
+    PierceAmmo,
+    PierceTotal,
+    FactorGun,
+    FactorAmmo,
+    FactorTotal,
+    DispersionGun,
+    DispersionAmmo,
+    DispersionTotal,
+    SightDispersion,
+    Recoil,
+    Reload,
+    ReloadRound,
+}
+
+impl FigureKind {
+    pub fn lower_is_better(self) -> bool {
+        use FigureKind::*;
+        matches!(
+            self,
+            Volume
+                | Weight
+                | AttackMoves
+                | Stamina
+                | DispersionGun
+                | DispersionAmmo
+                | DispersionTotal
+                | SightDispersion
+                | Recoil
+                | Reload
+                | ReloadRound
+        )
+    }
+
+    /// BN writes these as plain text, which never gets a verdict.
+    pub fn plain(self) -> bool {
+        use FigureKind::*;
+        matches!(self, MinReach | MaxReach | Coverage | Encumbrance)
+    }
+
+    /// The name that BN compares by.
+    fn named(self) -> Self {
+        match self {
+            FigureKind::ReloadRound => FigureKind::Reload,
+            // BN gives the total factor the name of the total damage.
+            FigureKind::FactorTotal => FigureKind::ShotTotal,
+            other => other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Figure {
+    pub kind: FigureKind,
+    /// BN joins two spaces to the name, so it matches only another such one.
+    pub spaced: bool,
+    /// In the shown unit: kg, L or moves.
+    pub value: f64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Verdict {
+    Better,
+    Worse,
+    Equal,
+    /// The other item has no such figure.
+    Alone,
+    Plain,
+}
+
+/// BN `format_item_info`: against the first figure of the other item with the
+/// same name.
+pub fn verdict(figure: &Figure, other: &[Figure]) -> Verdict {
+    if figure.kind.plain() {
+        return Verdict::Plain;
+    }
+    let Some(them) = other
+        .iter()
+        .find(|them| them.kind.named() == figure.kind.named() && them.spaced == figure.spaced)
+    else {
+        return Verdict::Alone;
+    };
+    let (a, b) = (figure.value, them.value);
+    if a > b - 0.1 && a < b + 0.1 {
+        Verdict::Equal
+    } else if (a > b) != figure.kind.lower_is_better() {
+        Verdict::Better
+    } else {
+        Verdict::Worse
+    }
+}
+
+/// What the survivor sees now. After a peek the eyes are at the corner, and
+/// only there.
+pub struct Gaze<'w, 'a> {
+    real: &'w World<'a>,
+    corner: Option<Box<World<'a>>>,
+}
+
+impl<'w, 'a> Gaze<'w, 'a> {
+    fn eyes(&self) -> &World<'a> {
+        self.corner.as_deref().unwrap_or(self.real)
+    }
+
+    /// The square of the eyes. Distances and directions start here.
+    pub fn from(&self) -> Point {
+        self.eyes().player
+    }
+
+    pub fn sees(&self, p: Point) -> bool {
+        self.eyes().can_see(p)
+    }
+
+    /// Bile, another cause of blindness or an active blindfold.
+    pub fn blind(&self) -> bool {
+        let eyes = self.eyes();
+        eyes.bile_blinded() || eyes.eyes_fail() || eyes.bionic_active("bio_blindfold")
+    }
+
+    /// BN `map::could_see_items`: what a container or a sealed cover leaves to
+    /// see from the square of the eyes.
+    fn open_to_view(&self, p: Point) -> bool {
+        let from = self.from();
+        self.real.map.at(p).is_some_and(|cell| {
+            if !has_flag(cell, "CONTAINER") {
+                return true;
+            }
+            !has_flag(cell, "SEALED") && from.x.abs_diff(p.x) <= 1 && from.y.abs_diff(p.y) <= 1
+        })
+    }
+
+    pub fn sees_items(&self, p: Point) -> bool {
+        !self.blind() && self.sees(p) && self.open_to_view(p)
+    }
+
+    /// A blind survivor knows that something lies where items could be seen.
+    pub fn senses_items(&self, p: Point) -> bool {
+        self.blind() && !self.real.items_at(p).is_empty() && self.open_to_view(p)
+    }
+
+    /// The one place for creatures that hide on a square in sight.
+    pub fn sees_creature(&self, m: &crate::Monster<'a>) -> bool {
+        self.sees(m.position)
+    }
+
+    pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
+        self.eyes().known_trap(p)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Rank {
+    Hostile,
+    Neutral,
+    Friendly,
+}
+
+pub enum Subject<'w, 'a> {
+    Item(ItemInstance),
+    Monster(&'w crate::Monster<'a>),
+    Npc(&'w Npc),
+    Vehicle(&'w Vehicle),
+}
+
+/// One thing in view, with where it is from the eyes.
+pub struct Sighting<'w, 'a> {
+    /// The item, spawn index, resident or vehicle id.
+    pub id: u64,
+    pub what: Subject<'w, 'a>,
+    pub at: Point,
+    pub distance: u16,
+    pub bearing: Option<Direction>,
+    /// None with INATTENTIVE, and for items and vehicles.
+    pub rank: Option<Rank>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeekBlock {
+    Dead,
+    /// The campaign began before this rule.
+    Rules,
+    Shell,
+    Riding,
+    Outside,
+    NotAdjacent,
+    Blocked,
+}
+
+pub struct MonsterLook {
+    pub condition: Condition,
+    pub pace: Pace,
+    pub sees_you: bool,
+    /// None with INATTENTIVE.
+    pub attitude: Option<MonsterAttitude>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Wreckage {
+    Perfect,
+    LikeNew,
+    Dented,
+    Battered,
+    Wrecked,
+    Destroyed,
+}
+
+pub struct VehicleLook {
+    /// Squares per driving action.
+    pub speed: i8,
+    pub engine: bool,
+    pub wheels: Option<bool>,
+    pub state: Wreckage,
+    /// Used and whole cargo space.
+    pub cargo_ml: Option<(u64, u64)>,
+}
+
+/// Which items stand beside the carried ones in a comparison.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Beside {
+    /// The squares within 1 of the eyes.
+    Reach,
+    Square(Point),
+}
+
+impl<'a> World<'a> {
+    /// The square that the survivor looked around the corner at.
+    pub fn peeked(&self) -> Option<Point> {
+        self.peeked
+    }
+
+    /// Build this once for a picture or a question, never once per square.
+    pub fn gaze(&self) -> Gaze<'_, 'a> {
+        let corner = self.peeked.map(|at| {
+            let mut eyes = Box::new(self.clone());
+            eyes.player = at;
+            eyes.invalidate_visibility();
+            eyes
+        });
+        Gaze { real: self, corner }
+    }
+
+    fn has_trait(&self, id: &str) -> bool {
+        self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
+    }
+
+    /// BN `trait_ILLITERATE`: a sign is only marks.
+    pub fn illiterate(&self) -> bool {
+        self.has_trait("ILLITERATE")
+    }
+
+    /// Creatures in view: hostile first, then by distance. With INATTENTIVE by
+    /// distance only.
+    pub fn creatures_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
+        let from = gaze.from();
+        let ranked = !self.has_trait("INATTENTIVE");
+        let sighting = |id, what, at, rank| Sighting {
+            id,
+            what,
+            at,
+            distance: distance(from, at),
+            bearing: bearing(from, at),
+            rank: Some(rank).filter(|_| ranked),
+        };
+        let monsters = self
+            .monsters()
+            .iter()
+            .filter(|m| m.hp > 0 && m.position != from && gaze.sees_creature(m))
+            .map(|m| {
+                let rank = match m.attitude(from) {
+                    MonsterAttitude::Attack => Rank::Hostile,
+                    MonsterAttitude::Friend => Rank::Friendly,
+                    _ => Rank::Neutral,
+                };
+                let id = m.spawn_index as u64;
+                sighting(id, Subject::Monster(m), m.position, rank)
+            });
+        let residents = self
+            .npcs()
+            .filter(|n| n.alive() && n.zone == self.active_zone())
+            .filter(|n| n.position != from && gaze.sees(n.position))
+            .map(|n| {
+                let rank = if n.hostile {
+                    Rank::Hostile
+                } else {
+                    Rank::Friendly
+                };
+                sighting(u64::from(n.id), Subject::Npc(n), n.position, rank)
+            });
+        let mut seen: Vec<_> = monsters.chain(residents).collect();
+        seen.sort_by_key(|s| (s.rank, s.distance, s.at.y, s.at.x, s.id));
+        seen
+    }
+
+    /// Items in view in the order of BN's search around the eyes.
+    pub fn items_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
+        let from = gaze.from();
+        let mut shown = std::collections::HashMap::new();
+        let mut seen: Vec<_> = self
+            .instances()
+            .filter_map(|item| Some((item, item.position?)))
+            .filter(|&(_, at)| *shown.entry(at).or_insert_with(|| gaze.sees_items(at)))
+            .map(|(item, at)| Sighting {
+                id: item.id,
+                what: Subject::Item(item),
+                at,
+                distance: distance(from, at),
+                bearing: bearing(from, at),
+                rank: None,
+            })
+            .collect();
+        seen.sort_by_key(|s| (spiral(from, s.at), s.id));
+        seen
+    }
+
+    /// The vehicles of this map, each at its nearest part in view.
+    pub fn vehicles_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
+        if gaze.blind() {
+            return Vec::new();
+        }
+        let from = gaze.from();
+        let mut seen: Vec<_> = self
+            .vehicles()
+            .filter(|v| v.zone == self.active_zone() && v.folded_item.is_none())
+            .filter_map(|v| {
+                let at = v
+                    .parts
+                    .iter()
+                    .filter_map(|p| v.position(p.offset))
+                    .filter(|&p| gaze.sees(p))
+                    .min_by_key(|&p| (distance(from, p), p.y, p.x))?;
+                Some(Sighting {
+                    id: u64::from(v.id),
+                    what: Subject::Vehicle(v),
+                    at,
+                    distance: distance(from, at),
+                    bearing: bearing(from, at),
+                    rank: None,
+                })
+            })
+            .collect();
+        let name = |id: u64| {
+            u32::try_from(id)
+                .ok()
+                .and_then(|id| self.vehicle(id))
+                .map_or("", |v| v.prototype.as_str())
+        };
+        seen.sort_by_key(|s| (s.distance, name(s.id), s.id));
+        seen
+    }
+
+    pub fn monster_look(&self, gaze: &Gaze<'_, 'a>, m: &crate::Monster<'a>) -> MonsterLook {
+        let inattentive = self.has_trait("INATTENTIVE");
+        let leaps = m
+            .definition
+            .is_some_and(|d| d.tactics.attacks.contains_key(&SpecialAttack::Leap));
+        let pace = if m.has_monster_flag("IMMOBILE") {
+            Pace::Immobile
+        } else if inattentive {
+            Pace::Unknown
+        } else {
+            let speed = m.active_speed(self.map.catalog(), self.elapsed_moves);
+            let run = self.movement_cost(100, false, self.is_running());
+            pace(u32::from(speed), leaps, self.speed(), run)
+        };
+        MonsterLook {
+            condition: if inattentive {
+                Condition::Fine
+            } else {
+                condition(m.hp, m.max_hp())
+            },
+            pace,
+            sees_you: gaze.eyes().sees_survivor(m, self.elapsed_moves),
+            attitude: (!inattentive).then(|| m.attitude(gaze.from())),
+        }
+    }
+
+    pub fn vehicle_look(&self, id: u32) -> Option<VehicleLook> {
+        let v = self.vehicle(id)?;
+        let data = self.map.catalog().vehicle_catalog().ok()?;
+        let (mut lost, mut full) = (0u64, 0u64);
+        for part in &v.parts {
+            let durability = data.parts().get(&part.part)?.durability;
+            full += u64::from(durability);
+            lost += u64::from(durability.saturating_sub(part.hp));
+        }
+        let pct = (100 * lost).checked_div(full).unwrap_or(0);
+        let state = match pct {
+            _ if lost == 0 => Wreckage::Perfect,
+            0..=4 => Wreckage::LikeNew,
+            5..=32 => Wreckage::Dented,
+            33..=65 => Wreckage::Battered,
+            66..=99 => Wreckage::Wrecked,
+            _ => Wreckage::Destroyed,
+        };
+        Some(VehicleLook {
+            speed: v.speed,
+            engine: v.engine_on,
+            wheels: self.vehicle_speed_limit(id).map(|limit| limit != 0),
+            state,
+            cargo_ml: self.vehicle_storage(id).filter(|&(_, total)| total > 0),
+        })
+    }
+
+    /// BN `map::move_cost` with fields and vehicles. None is impassable.
+    pub fn look_cost(&self, p: Point) -> Option<u16> {
+        // `fd_foamcrete` is the one field of the data that is impassable.
+        if self
+            .fields_at(p)
+            .any(|(kind, _)| kind == crate::FieldKind::Foamcrete)
+        {
+            return None;
+        }
+        let ground = self.map.at(p)?.move_cost()?;
+        Some(match self.vehicle_at(p) {
+            Some(v) if self.vehicle_obstacle(p) => {
+                let _ = v;
+                return None;
+            }
+            Some(v) if self.vehicle_aisle(v, p) => 2,
+            Some(_) => 8,
+            None => ground,
+        })
+    }
+
+    /// BN `vehicle::allows_diagonal`: a turned vehicle can close the corner
+    /// between two squares of its own.
+    fn turned_edge(&self, a: Point, b: Point) -> bool {
+        if a.x == b.x || a.y == b.y {
+            return false;
+        }
+        let zone = self.active_zone();
+        self.vehicles()
+            .filter(|v| v.zone == zone && (v.occupies(a) || v.occupies(b)))
+            .any(|v| {
+                let mount = |p: Point| {
+                    let dx = p.x.abs_diff(v.origin.x);
+                    let dy = p.y.abs_diff(v.origin.y);
+                    let r = i16::try_from(dx.max(dy)).ok()?;
+                    (-r..=r)
+                        .flat_map(|x| (-r..=r).map(move |y| [x, y]))
+                        .filter(|[x, y]| x.abs().max(y.abs()) == r)
+                        .find(|&offset| v.position(offset) == Some(p))
+                };
+                let (Some([ax, ay]), Some([bx, by])) = (mount(a), mount(b)) else {
+                    return false;
+                };
+                let (dx, dy) = (bx - ax, by - ay);
+                if dx.abs() <= 1 && dy.abs() <= 1 {
+                    return false;
+                }
+                let between = if dx.abs() == 2 {
+                    [[ax + dx / 2, ay + dy], [ax + dx / 2, ay]]
+                } else {
+                    [[ax + dx, ay + dy / 2], [ax, ay + dy / 2]]
+                };
+                between.into_iter().all(|offset| {
+                    v.position(offset)
+                        .is_some_and(|p| self.vehicle_obstacle(p) && v.occupies(p))
+                })
+            })
+    }
+
+    /// Why the survivor cannot peek at `to`. None allows it.
+    pub fn peek_block(&self, to: Point) -> Option<PeekBlock> {
+        let here = self.player;
+        let (dx, dy) = (here.x.abs_diff(to.x), here.y.abs_diff(to.y));
+        Some(if self.hp == 0 {
+            PeekBlock::Dead
+        } else if !self.in_wave(super::gates::UI_LOOK) {
+            PeekBlock::Rules
+        } else if self.mutation_powered("SHELL2") {
+            PeekBlock::Shell
+        } else if self.is_riding() {
+            PeekBlock::Riding
+        } else if self.map.at(to).is_none() {
+            PeekBlock::Outside
+        } else if dx > 1 || dy > 1 || to == here {
+            PeekBlock::NotAdjacent
+        } else if self.look_cost(to).is_none() || self.turned_edge(here, to) {
+            PeekBlock::Blocked
+        } else {
+            return None;
+        })
+    }
+
+    /// Look around a corner: 200 moves, and then the eyes are at `to`.
+    pub fn peek(&mut self, to: Point) -> Result<()> {
+        if let Some(block) = self.peek_block(to) {
+            bail!("cannot peek: {block:?}");
+        }
+        self.peek_through(to)
+    }
+
+    /// A peek without the test of the square, for a peephole or a curtain.
+    /// The caller checks its door.
+    pub(super) fn peek_through(&mut self, to: Point) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.in_wave(super::gates::UI_LOOK)
+                && self.map.at(to).is_some()
+                && to != self.player
+                && self.player.x.abs_diff(to.x) <= 1
+                && self.player.y.abs_diff(to.y) <= 1,
+            "cannot peek there"
+        );
+        let mut next = self.clone();
+        let here = next.player;
+        let zone = next.active_zone().to_owned();
+        let start = next.elapsed_moves;
+        let cost = next.elapsed_cost(PEEK_MOVES);
+        next.reset_aim();
+        next.advance_time(cost)?;
+        let asleep = next.needs.as_ref().is_some_and(|n| n.sleeping);
+        let done = next.hp > 0
+            && next.player == here
+            && next.active_zone() == zone
+            && next.elapsed_moves - start == u64::from(cost)
+            && !next.passed_out()
+            && !asleep;
+        if done {
+            next.peeked = Some(to);
+            // What is seen from there enters the memory. `observe` does not
+            // know the blindfold.
+            if !next.bionic_active("bio_blindfold") {
+                next.player = to;
+                next.invalidate_visibility();
+                next.observe();
+                next.player = here;
+                next.invalidate_visibility();
+                next.observe();
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Items that a comparison offers: the carried ones by id, then those on
+    /// the squares beside them.
+    pub fn comparable_items(&self, gaze: &Gaze<'_, 'a>, beside: Beside) -> Vec<ItemInstance> {
+        let from = gaze.from();
+        let near = |p: Point| match beside {
+            Beside::Reach => p.x.abs_diff(from.x) <= 1 && p.y.abs_diff(from.y) <= 1,
+            Beside::Square(at) => p == at,
+        };
+        let open = |p: Point| {
+            self.map.at(p).is_some_and(|cell| {
+                !has_flag(cell, "SEALED") || has_flag(cell, "LIQUIDCONT")
+            })
+        };
+        let mut found: Vec<_> = self
+            .instances()
+            .filter(|item| item.position.is_none())
+            .collect();
+        found.sort_by_key(|item| item.id);
+        let mut ground: Vec<_> = self
+            .instances()
+            .filter(|item| {
+                item.position
+                    .is_some_and(|p| near(p) && open(p) && gaze.sees_items(p))
+            })
+            .collect();
+        ground.sort_by_key(|item| item.id);
+        found.extend(ground);
+        if !gaze.blind() {
+            let zone = self.active_zone();
+            for v in self.vehicles().filter(|v| v.zone == zone) {
+                for (n, &id) in v.cargo.iter().enumerate() {
+                    let part = v.cargo_parts.get(n).and_then(|&i| v.parts.get(i));
+                    let part = part.or_else(|| {
+                        let data = self.map.catalog().vehicle_catalog().ok()?;
+                        v.parts.iter().find(|p| {
+                            data.parts()
+                                .get(&p.part)
+                                .is_some_and(|d| d.flags.contains("CARGO"))
+                        })
+                    });
+                    let at = part.and_then(|p| v.position(p.offset));
+                    if at.is_some_and(|p| near(p) && gaze.sees(p)) {
+                        found.extend(self.cargo_item(id));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The figures of one physical item, carried, on the ground or in cargo.
+    pub fn figures(&self, id: u64) -> Vec<Figure> {
+        let Some(item) = self.instance(id).or_else(|| self.cargo_item(id)) else {
+            return Vec::new();
+        };
+        let cargo = self.instance(id).is_none();
+        let Some(def) = self.item_definition(item.kind) else {
+            return Vec::new();
+        };
+        let (weight_mg, volume_ml) = match self.cargo_dimensions(id) {
+            Some(size) if cargo => size,
+            _ => self.dimensions(item),
+        };
+        let mut figures = Vec::new();
+        let mut add = |kind, spaced, value: f64| {
+            figures.push(Figure {
+                kind,
+                spaced,
+                value,
+            })
+        };
+        add(FigureKind::Volume, false, volume_ml as f64 / 1000.0);
+        add(FigureKind::Weight, false, weight_mg as f64 / 1_000_000.0);
+        self.melee_figures(id, cargo, def, (weight_mg, volume_ml), &mut add);
+        if def.storage_ml > 0 {
+            add(
+                FigureKind::Storage,
+                false,
+                def.storage_ml.div_ceil(10) as f64 / 100.0,
+            );
+        }
+        if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
+            let fitted = self.armor_instance_stats(id).unwrap_or(stats);
+            add(FigureKind::Coverage, false, f64::from(fitted.coverage));
+            add(FigureKind::Encumbrance, false, f64::from(fitted.encumbrance));
+            add(FigureKind::Warmth, false, f64::from(def.warmth));
+            if let Some(profile) = self.armor_profile(item.kind) {
+                let damage = if cargo {
+                    self.cargo_damage(id)
+                } else {
+                    self.armor_damage(id)
+                }
+                .unwrap_or(0);
+                for (kind, hit) in [
+                    (FigureKind::GuardBash, DamageType::Bash),
+                    (FigureKind::GuardCut, DamageType::Cut),
+                    (FigureKind::GuardBullet, DamageType::Bullet),
+                    (FigureKind::GuardAcid, DamageType::Acid),
+                    (FigureKind::GuardFire, DamageType::Heat),
+                ] {
+                    add(kind, false, f64::from(profile.resistance(hit, damage)));
+                }
+                add(
+                    FigureKind::GuardEnvironment,
+                    false,
+                    f64::from(profile.environmental_protection(damage)),
+                );
+            }
+        }
+        if !cargo {
+            self.gun_figures(id, &mut add);
+        }
+        figures
+    }
+
+    /// BN `item.cpp`, the melee block: the `DEFAULT` attack alone, or every
+    /// attack of an item without one.
+    fn melee_figures(
+        &self,
+        id: u64,
+        cargo: bool,
+        def: &ItemDefinition,
+        (weight_mg, volume_ml): (u64, u64),
+        add: &mut impl FnMut(FigureKind, bool, f64),
+    ) {
+        let level = if cargo {
+            let max = self
+                .cargo_item(id)
+                .and_then(|i| self.weapon_durability(i.kind))
+                .map(|d| d.max_damage);
+            let damage = self.cargo_damage(id).unwrap_or(0);
+            max.map_or(0, |max| crate::catalog::damage_level(damage, max))
+        } else {
+            self.weapon_condition(id).map_or(0, |w| w.level)
+        };
+        let count = self.loose_rounds(id).map_or(1, u64::from).max(1);
+        // Both terms are truncated before they are added.
+        let moves = 65 + (volume_ml * 2 / 125 + weight_mg / 60_000) / count;
+        let (strength, skill) = self.survivor().map_or((8, 0), |s| (s.strength, s.melee));
+        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+        let deft = if self.has_trait("DEFT") { 50.0 } else { 0.0 };
+        let stamina = (((weight_mg / 16_000) as f32 + 2.0 * arms as f32 - deft + 50.0)
+            * ((30.0 - f32::from(skill)) / 30.0).max(0.667)
+            * (0.75 + 1.0 / (2.0 + f32::from(strength) * 0.25))) as i64;
+        let scaled = |raw: u16| f64::from(u32::from(raw) * u32::from(10 - level.min(4)) / 10);
+        let halved = |bash: f64| {
+            if def.flags.contains("REDUCED_BASHING") {
+                (bash / 2.0).trunc()
+            } else {
+                bash
+            }
+        };
+        // A gun takes for each kind the most of itself and its bayonet mods.
+        let fitted: Vec<_> = self
+            .gun_mods(id)
+            .filter_map(|(_, kind)| self.item_definition(kind))
+            .filter(|part| part.flags.contains("MELEE_GUNMOD"))
+            .collect();
+        let most = |kind: DamageType, own: f64| {
+            fitted.iter().fold(own, |most, part| {
+                most.max(f64::from(match kind {
+                    DamageType::Bash => u16::try_from(part.bashing).unwrap_or(0),
+                    k if k == part.edge_type() => u16::try_from(part.cutting).unwrap_or(0),
+                    _ => 0,
+                }))
+            })
+        };
+        let default = def.melee_attacks.get("DEFAULT");
+        if default.is_some() || def.melee_attacks.is_empty() {
+            let amount = |kind: DamageType| match default {
+                Some(attack) => scaled(attack.amount(kind, 0)),
+                None if kind == DamageType::Bash => scaled(u16::try_from(def.bashing).unwrap_or(0)),
+                None if kind == def.edge_type() => scaled(u16::try_from(def.cutting).unwrap_or(0)),
+                None => 0.0,
+            };
+            let bash = halved(most(DamageType::Bash, amount(DamageType::Bash)));
+            let cut = most(DamageType::Cut, amount(DamageType::Cut));
+            let pierce = most(DamageType::Stab, amount(DamageType::Stab));
+            if bash > 0.0 {
+                add(FigureKind::Bash, false, bash);
+            }
+            if cut > 0.0 {
+                add(FigureKind::Cut, true, cut);
+            }
+            if pierce > 0.0 {
+                add(FigureKind::Pierce, true, pierce);
+            }
+            if bash > 0.0 || cut > 0.0 || pierce > 0.0 {
+                let to_hit = default.map_or(def.to_hit, |a| a.to_hit);
+                add(FigureKind::ToHit, true, f64::from(to_hit));
+                add(FigureKind::AttackMoves, false, moves as f64);
+                add(FigureKind::Stamina, false, stamina as f64);
+            }
+            return;
+        }
+        for attack in def.melee_attacks.values() {
+            for unit in &attack.damage {
+                let raw = scaled(unit.amount);
+                let (kind, value) = match unit.kind {
+                    DamageType::Bash => (FigureKind::Bash, halved(raw)),
+                    DamageType::Cut => (FigureKind::Cut, raw),
+                    DamageType::Stab => (FigureKind::Pierce, raw),
+                    other => (FigureKind::Hurt(other), raw),
+                };
+                if value > 0.0 {
+                    add(kind, false, value);
+                }
+            }
+            if attack.min_range != 0 {
+                add(FigureKind::MinReach, false, f64::from(attack.min_range));
+            }
+            if let Some(max) = attack.max_range {
+                add(FigureKind::MaxReach, false, f64::from(max));
+            }
+            add(FigureKind::ToHit, false, f64::from(attack.to_hit));
+            add(FigureKind::AttackMoves, false, moves as f64);
+            add(FigureKind::Stamina, false, stamina as f64);
+        }
+    }
+
+    /// The ranged figures of a loaded gun.
+    fn gun_figures(&self, id: u64, add: &mut impl FnMut(FigureKind, bool, f64)) {
+        let (Some(shot), Some(gun)) = (self.loaded_shot(id), self.fitted_gun_stats(id)) else {
+            return;
+        };
+        let Some(round) = self
+            .ranged_weapon(id)
+            .and_then(|state| state.ammo)
+            .and_then(|ammo| self.map.catalog().ammo_stats(ammo))
+        else {
+            return;
+        };
+        use FigureKind::*;
+        let (a, b) = (gun.shot_part(), round.shot_part());
+        add(ShotGun, false, f64::from(a.damage));
+        add(ShotAmmo, false, f64::from(b.damage));
+        add(ShotTotal, false, f64::from(a.damage + b.damage));
+        if shot.pellets > 1 {
+            add(Pellets, false, f64::from(shot.pellets));
+        }
+        if shot.range > 0 {
+            add(Range, false, f64::from(shot.range));
+        }
+        add(PierceGun, false, f64::from(a.penetration));
+        add(PierceAmmo, false, f64::from(b.penetration));
+        add(PierceTotal, false, f64::from(a.penetration + b.penetration));
+        if a.factor != 1.0 || b.factor != 1.0 {
+            add(FactorGun, false, f64::from(a.factor));
+            add(FactorAmmo, false, f64::from(b.factor));
+            add(FactorTotal, false, f64::from(a.factor * b.factor));
+        }
+        let (bare, loaded) = (gun.gun_dispersion(None), gun.gun_dispersion(Some(round)));
+        add(DispersionGun, false, f64::from(bare));
+        add(DispersionAmmo, false, f64::from(loaded.saturating_sub(bare)));
+        add(DispersionTotal, false, f64::from(loaded));
+        add(SightDispersion, false, f64::from(gun.sight_dispersion));
+        if shot.recoil != 0 {
+            add(Recoil, false, f64::from(shot.recoil));
+        }
+        let kind = if gun.reload_one { ReloadRound } else { Reload };
+        add(kind, false, f64::from(gun.reload_time.max(25)));
+    }
+}
+
