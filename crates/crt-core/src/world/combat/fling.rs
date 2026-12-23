@@ -22,6 +22,14 @@ impl World<'_> {
         (twice_velocity / 2 * percent / 100 + bonus).min(u32::from(u16::MAX)) as u16
     }
 
+    /// The flung creature first, then everybody it ran into.
+    fn record_fling(&mut self, report: AttackReport, collisions: Vec<AttackReport>) {
+        self.combat_state().record(report);
+        for collision in collisions {
+            self.combat_state().record(collision);
+        }
+    }
+
     /// monster::impact applies sharp terrain before bash and uses half
     /// the bash armor. Only the landing tile, never a crossed tile, trips a trap.
     fn fling_impact(
@@ -80,7 +88,7 @@ impl World<'_> {
 
     /// Damage, terrain changes, death loot and the five-charge payment
     /// commit together. In particular, a full loot stack cannot duplicate a kill.
-    pub(super) fn hydraulic_strike(
+    pub(in crate::world) fn hydraulic_strike(
         &mut self,
         index: usize,
         velocity: u32,
@@ -186,7 +194,7 @@ impl World<'_> {
                     }
                     // What the cover carried can bury the creature.
                     let Some(alive) = self.monster_index(slot) else {
-                        self.combat_state().record(report);
+                        self.record_fling(report, secondary);
                         return Outcome::Killed;
                     };
                     index = alive;
@@ -238,7 +246,7 @@ impl World<'_> {
                     / 4;
                 let _ = self.bash_with_force(landing, strength);
                 let Some(alive) = self.monster_index(slot) else {
-                    self.combat_state().record(report);
+                    self.record_fling(report, secondary);
                     return Outcome::Killed;
                 };
                 index = alive;
@@ -252,10 +260,7 @@ impl World<'_> {
             landing,
         });
         let outcome = self.damage_monster(index, &mut report, blasts);
-        self.combat_state().record(report);
-        for collision in secondary {
-            self.combat_state().record(collision);
-        }
+        self.record_fling(report, secondary);
         if lands && outcome == Outcome::Hit {
             let slot = self.zombies[index].spawn_index;
             self.on_monster_trap(index, self.elapsed_moves);

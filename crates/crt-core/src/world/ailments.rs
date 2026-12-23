@@ -434,6 +434,8 @@ impl World<'_> {
     fn follow_moods<'i>(&mut self, ids: impl IntoIterator<Item = &'i str>) {
         let data = self.map.catalog();
         let now = self.elapsed_moves / SECOND;
+        // The ledger still subtracts the time of a running action.
+        let counted = self.ledger_clock.map_or(now, |start| start / SECOND);
         let (Some(schedule), Some(training)) = (&self.native_modifiers, &mut self.training) else {
             return;
         };
@@ -449,7 +451,7 @@ impl World<'_> {
                 .map(|row| {
                     let age = now.saturating_sub(row.start);
                     let level = row.level(rule, schedule.turn + row.start, age);
-                    ((row.end() - now) as u32, level.max(1))
+                    ((row.end() - counted) as u32, level.max(1))
                 });
             training.follow_drug(id, mood, live);
         }

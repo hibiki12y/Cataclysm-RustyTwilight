@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     character::{CorpseState, NativeItemState, StartingItem},
     map::NativeFloor,
+    world::combat::{AttackReport, Combatant},
     Calendar, Catalog, Direction, Map, Survivor, Wave,
 };
 
@@ -386,4 +387,89 @@ fn a_body_from_a_bn_save_keeps_its_floor() {
         let tile = above.zone_map("valley").unwrap().at(TARGET).unwrap();
         assert_eq!(tile.terrain.id == "t_open_air", !body);
     }
+}
+
+/// A creature can be struck by debris and then fall through the floor that
+/// opens under it in the same collapse. It moves to the other map under a new
+/// number, and both wounds must still reach it. Crush a zombie on the upper
+/// floor, open that floor and compare the lost health with the two wounds.
+#[test]
+fn a_crushed_creature_keeps_the_wound_when_it_falls() {
+    let floor = |z: i32| {
+        let mut w = yard("t_floor", Wave::CURRENT);
+        w.map.native = Some(Arc::new(native([0, 0, z])));
+        w.map.set_elevation(z as i8);
+        w
+    };
+    let mut crushed = 0;
+    for seed in 1..=20 {
+        let mut w = floor(0);
+        w.set_survivor(Survivor::new(checkout())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(5).unwrap();
+        let mut above = World::new(floor(1).map, Point { x: 5, y: 5 }).unwrap();
+        above.spawn_monster(TARGET, "mon_zombie_hulk").unwrap();
+        w.enter_zone("above", Some(above)).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        let whole = w.actors("above")[0].hp;
+        let spot = |zone: &str| Spot {
+            zone: zone.into(),
+            at: TARGET,
+        };
+        let (mut rolls, mut hurts) = (Random(seed), Vec::new());
+        w.crush(&spot("above"), &mut rolls, &mut hurts);
+        let debris: u16 = hurts.iter().map(|h| h.damage).sum();
+        w.open_above(&spot("valley"), &mut rolls, &mut hurts);
+        assert!(w.actors("above").is_empty());
+        let total: u16 = hurts.iter().map(|h| h.damage).sum();
+        w.deal(hurts);
+        assert_eq!(whole - w.monsters()[0].hp, total);
+        crushed += u32::from(debris > 0);
+    }
+    assert!(crushed > 0);
+}
+
+/// A thrown creature runs into a squirrel, breaks the wall behind it and is
+/// buried by what the wall carried. The flight ends there, and the log must
+/// still tell of the squirrel. Throw a hulk west with many dice until the
+/// debris kills it.
+#[test]
+fn a_buried_flight_still_reports_its_collisions() {
+    let squirrel = Combatant::Monster("mon_squirrel".into());
+    let mut buried = 0;
+    for rolls in 1..=300 {
+        let mut w = room(rolls);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.player = Point { x: 5, y: 1 };
+        let start = Point { x: 4, y: 1 };
+        w.spawn_monster(start, "mon_zombie_hulk").unwrap();
+        w.spawn_monster(BESIDE, "mon_squirrel").unwrap();
+        w.zombies[0].hp = 12;
+        w.zombies[1].hp = 1;
+        let report = AttackReport::new(
+            Combatant::Monster("mon_mech_lifter".into()),
+            Combatant::Monster("mon_zombie_hulk".into()),
+            0,
+            0,
+        );
+        w.hydraulic_strike(0, 400, report, Random(rolls));
+        let Some(report) = w.combat_report() else {
+            continue;
+        };
+        // A buried creature has no flight path to draw.
+        let cut = report.attacks[0].trajectory.is_none();
+        if cut && !w.monsters().iter().any(|m| m.kind.id() == "mon_squirrel") {
+            assert!(
+                report.attacks.iter().any(|a| a.defender == squirrel),
+                "{rolls}: {:?}",
+                report.attacks
+            );
+            buried += 1;
+        }
+    }
+    assert!(buried > 0);
 }

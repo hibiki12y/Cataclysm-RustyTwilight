@@ -191,6 +191,21 @@ fn a_search_waits_for_a_survivor_indoors() {
     assert!(!w.event_queued(Wanted));
 }
 
+/// A long wait must not skip past the arrival of an eyebot. Wait for the
+/// whole search in one call: it has to end in the second of the news.
+#[test]
+fn a_wait_ends_when_an_eyebot_comes_into_view() {
+    let mut w = Place::new(FIELD).world(data());
+    w.schedule_event(Wanted, SEARCH).unwrap();
+    w.advance_wait(SEARCH * SECOND).unwrap();
+    let report = w.timed_event_report().unwrap();
+    assert_eq!(w.elapsed_moves(), report.second * u64::from(SECOND));
+    // Old news does not end the next wait.
+    let then = w.elapsed_moves();
+    w.advance_wait(MINUTE).unwrap();
+    assert_eq!(w.elapsed_moves(), then + u64::from(MINUTE));
+}
+
 /// An eyebot that comes down out of sight is there, but nothing tells of it.
 #[test]
 fn an_unseen_eyebot_is_not_reported() {
