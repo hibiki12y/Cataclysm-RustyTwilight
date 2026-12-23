@@ -67,9 +67,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{
-    BodyPart, Cell, Direction, Item, Outcome, Point, Side, UseDenial, MOVES_PER_TURN,
-};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, UseDenial, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};

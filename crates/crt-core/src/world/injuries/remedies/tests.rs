@@ -1,26 +1,28 @@
 use super::*;
-use crate::world::work::{Work, WorkEnd};
 use crate::world::disease::WoundCare;
+use crate::world::work::{Work, WorkEnd};
 use crate::{Calendar, Catalog, MapSpec, Survivor, UseDenial, Wave};
 use serde_json::json;
 
 /// A bleeding survivor beside a grid soldering iron with an empty grid.
 fn bench() -> (World<'static>, Order) {
-    let data: &'static Catalog = Box::leak(Box::new(Catalog::from_json(
-        &json!([
-            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,
-                "flags":"TRANSPARENT"},
-            {"type":"furniture","id":"bench","name":"bench","move_cost_mod":0,"symbol":"=",
-                "required_str":5,"flags":"TRANSPARENT","examine_action":"use_furn_fake_item",
-                "crafting_pseudo_item":"iron","active":["battery",{"max_stored":100}]},
-            {"type":"furniture","id":"sun","name":"sun","move_cost_mod":0,"symbol":"s",
-                "required_str":5,"flags":"TRANSPARENT","active":["solar",{"power":80}]},
-            {"type":"TOOL","id":"iron","name":"iron","symbol":"i","charges_per_use":1,
-                "use_action":{"type":"cauterize","flame":false}}
-        ])
-        .to_string(),
-    )
-    .unwrap()));
+    let data: &'static Catalog = Box::leak(Box::new(
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,
+                    "flags":"TRANSPARENT"},
+                {"type":"furniture","id":"bench","name":"bench","move_cost_mod":0,"symbol":"=",
+                    "required_str":5,"flags":"TRANSPARENT","examine_action":"use_furn_fake_item",
+                    "crafting_pseudo_item":"iron","active":["battery",{"max_stored":100}]},
+                {"type":"furniture","id":"sun","name":"sun","move_cost_mod":0,"symbol":"s",
+                    "required_str":5,"flags":"TRANSPARENT","active":["solar",{"power":80}]},
+                {"type":"TOOL","id":"iron","name":"iron","symbol":"i","charges_per_use":1,
+                    "use_action":{"type":"cauterize","flame":false}}
+            ])
+            .to_string(),
+        )
+        .unwrap(),
+    ));
     let spec: MapSpec = serde_json::from_value(json!({
         "rows":[".BS"],"fill_ter":"floor","furniture":{"B":"bench","S":"sun"}
     }))
@@ -175,7 +177,7 @@ fn a_disinfection_in_its_last_second_heals() {
     let (mut world, _) = bench();
     let mut care = world.care().unwrap();
     care.factor = 100_000.;
-    let rules = world.map.catalog().injury_rules().clone();
+    let rules = *world.map.catalog().injury_rules();
     let health = world.injuries.as_mut().unwrap();
     let arm = &mut health.parts[BodyPart::ArmL.main_index()];
     (arm.hp, arm.disinfected_seconds) = (30, 1);

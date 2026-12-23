@@ -186,7 +186,10 @@ impl Injuries {
                 return lost;
             }
         }
-        let timed = self.parts.each_ref().map(|p| p.disinfected_seconds > 0);
+        let mut timed = [false; BodyPart::MAIN.len()];
+        for (left, part) in timed.iter_mut().zip(&self.parts) {
+            *left = part.disinfected_seconds > 0;
+        }
         for state in &mut self.parts {
             state.bandage_seconds = state.bandage_seconds.saturating_sub(1);
             state.disinfected_seconds = state.disinfected_seconds.saturating_sub(1);
@@ -631,10 +634,9 @@ impl<'a> World<'a> {
         let care = self.care()?;
         let state = self.injuries.as_ref()?.part(part);
         let bandage = state.bandaged.then_some(state.bandage_seconds);
-        let disinfect =
-            (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
+        let disinfect = (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
         let rate = care.rules.rate_x100(part, bandage, disinfect);
-        Some((f64::from(rate) * care.factor * care.mending_of(part, &state)).round() as u32)
+        Some((f64::from(rate) * care.factor * care.mending_of(part, state)).round() as u32)
     }
 
     /// The `heal` action of the bandages.
