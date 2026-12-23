@@ -1462,14 +1462,19 @@ fn run() -> Result<()> {
                 data.weapon_stats(item)
             };
             fields["weapon"] = serde_json::to_value(weapon)?;
+            let split = data.split_armor(item).filter(|_| combat);
             let stats = if combat {
                 data.combat_armor_stats(item)
+                    .or_else(|| split.map(|s| s.stats))
             } else {
                 data.armor_stats(item)
             };
             if let Some(armor) = stats {
                 fields["armor"] = armor_report(armor, None);
-                if let Some(profile) = data.armor_profile(item).filter(|_| combat) {
+                let profile = data
+                    .armor_profile(item)
+                    .or_else(|| split.map(|s| s.profile));
+                if let Some(profile) = profile.filter(|_| combat) {
                     armor_details(&mut fields["armor"], profile, 0);
                 }
             }
@@ -2142,11 +2147,28 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
                 covers.push(id);
             }
         }
+        let mut parts = stats.portion_groups().into_iter().flat_map(|g| g.0);
+        if parts.any(|p| p == crt_core::CoverPart::Mouth) {
+            covers.push("mouth");
+        }
     }
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "slot":slot, "covers":covers, "protection":stats.protection,
         "coverage":stats.coverage, "encumbrance":stats.encumbrance,
-    })
+    });
+    if stats.is_split() {
+        report["portions"] = stats
+            .portion_groups()
+            .into_iter()
+            .map(|(parts, coverage, encumbrance)| {
+                let covers: Vec<_> = parts.into_iter().map(crt_core::CoverPart::id).collect();
+                serde_json::json!({
+                    "covers":covers, "coverage":coverage, "encumbrance":encumbrance,
+                })
+            })
+            .collect();
+    }
+    report
 }
 
 fn gun_report(
@@ -2238,6 +2260,17 @@ fn report(game: &Mission) -> serde_json::Value {
     });
     if let Some(setup) = &game.compatibility {
         setup.report(game, &mut result);
+    }
+    let dormant: Vec<_> = game
+        .world
+        .dormant_effects()
+        .map(|e| {
+            json!({"id":e.id, "part":e.part, "intensity":e.intensity,
+                "seconds":e.remaining_seconds})
+        })
+        .collect();
+    if !dormant.is_empty() {
+        result["dormant_effects"] = dormant.into();
     }
     if game.encounter.is_none() && game.campaign.is_none() {
         result["remaining_moves"] = game.remaining().into();
@@ -2839,8 +2872,8 @@ fn report(game: &Mission) -> serde_json::Value {
                     result["tactics"]["possible_symptoms"] = json!(symptoms);
                 }
             }
-            if world.native_blind_moves() > 0 {
-                result["tactics"]["blind_moves"] = world.native_blind_moves().into();
+            if world.blind_moves() > 0 {
+                result["tactics"]["blind_moves"] = world.blind_moves().into();
             }
             if world.native_invisible_moves() > 0 {
                 result["tactics"]["invisible_moves"] = world.native_invisible_moves().into();
@@ -3219,6 +3252,13 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                     if m.burning_until() > world.elapsed_moves() {
                         actor["burning_moves"] = (m.burning_until() - world.elapsed_moves()).into();
+                    }
+                    let states = world.monster_conditions(m);
+                    if !states.is_empty() {
+                        actor["conditions"] = serde_json::json!(states);
+                    }
+                    if let Some(binding) = m.bound() {
+                        actor["tied"] = serde_json::json!(binding);
                     }
                     if m.sap_until() > world.elapsed_moves() {
                         actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();

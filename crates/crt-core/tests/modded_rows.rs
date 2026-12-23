@@ -27,6 +27,8 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         json!({"type":"TOOL","id":id,"name":id,"symbol":"/","weight":"1 kg","volume":"1 L",
             "turns_per_charge":turns})
     };
+    let draw = json!({"type":"TOOL","id":"draw","name":"draw","symbol":"/","weight":"1 kg",
+        "volume":"1 L","power_draw":"5 W"});
     let rows = json!([
         {"type":"morale_type","id":"copy","copy-from":"morale_food_good"},
         {"type":"morale_type","id":"mute"},
@@ -42,6 +44,7 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         {"type":"effect_type","id":"glum","morale":"copy","base_mods":{"morale":["low"]}},
         tool("less", json!(-1)),
         tool("half", json!(1.5)),
+        draw,
     ]);
     for (name, info, data) in [("core", core, base), ("odd", added, rows)] {
         let folder = dir.join(name).join("data");
@@ -60,7 +63,7 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
     assert_eq!((copy.text.as_str(), copy.permanent), ("Enjoyed %s", true));
     assert!(data.morale_type("mute").is_none());
     let report = data.tolerated_rows().join("\n");
-    assert_eq!(data.tolerated_rows().len(), 11, "{report}");
+    assert_eq!(data.tolerated_rows().len(), 12, "{report}");
     for named in [
         "missing morale type text",
         "f_zero",
@@ -73,6 +76,7 @@ fn a_mod_row_for_a_newer_rule_does_not_stop_the_load() {
         "non-numeric effect mood",
         "less: turns_per_charge",
         "half: turns_per_charge",
+        "draw: power_draw",
     ] {
         assert!(report.contains(named), "{named}: {report}");
     }

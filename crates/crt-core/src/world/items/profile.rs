@@ -785,9 +785,17 @@ impl Outfit {
             .filter(|c| c.wear)
             .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
             .collect();
-        armor.sort_by_key(|(it, _, _)| {
+        // CRT wears one garment per layer and part. Split items take only
+        // the places that are still free, so every garment that was worn
+        // before still is. `items-power-armor` can drop this when garments
+        // share a layer.
+        armor.sort_by_key(|(it, stats, _)| {
             let def = world.item_definition(it.kind).expect("gear");
-            Reverse((protect && def.flags.contains("GAS_PROOF"), def.storage_ml))
+            Reverse((
+                protect && def.flags.contains("GAS_PROOF"),
+                !stats.is_split(),
+                def.storage_ml,
+            ))
         });
         let mut load = world.load();
         for (it, stats, side) in armor {

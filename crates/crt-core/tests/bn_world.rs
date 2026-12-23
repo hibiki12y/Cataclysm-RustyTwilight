@@ -47,6 +47,8 @@ mod native_city;
 mod native_corpses;
 #[path = "bn_world/native_dogs.rs"]
 mod native_dogs;
+#[path = "bn_world/native_effects.rs"]
+mod native_effects;
 #[path = "bn_world/native_explosives.rs"]
 mod native_explosives;
 #[path = "bn_world/native_items.rs"]
@@ -2586,4 +2588,65 @@ fn native_attack_clocks_without_a_rule_are_kept() {
             .contains("invalid BN named attack revision"),
         "{error:#}"
     );
+}
+
+/// A BN save brings the timed states of its wild monsters. Build one zombie
+/// with each state and a net, then check what arrives: the times start at the
+/// turn of the save, a slime with no time left acts once more, and values
+/// that BN cannot write are refused. An earlier import cannot hold the states.
+#[test]
+fn imported_monster_states_start_at_the_turn_of_the_save() {
+    use crt_core::{Binding, MonsterCondition};
+    let row = |id: &str, duration: u32, intensity: u16| json!({"12":{"bp":"num_bp","eff_type":id,"duration":duration,"intensity":intensity}});
+    let files = Files::new();
+    let mut raw = json!([{
+        "typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,
+        "tied_item":{"typeid":"net","charges":1},"effects":{
+            "deaf": row("deaf", 60, 1),
+            "paralyzepoison": row("paralyzepoison", 90, 7),
+            "slimed": row("slimed", 0, 1),
+            "corroding": row("corroding", 12, 3),
+            "tied": row("tied", 1, 1),
+        }
+    }]);
+    actors(&files, raw.clone());
+    let save = files.load().unwrap();
+    assert!(!save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("monster effects")));
+    let w = tactical(&save);
+    let zombie = &w.monsters()[0];
+    assert_eq!(zombie.bound(), Some(Binding::Net));
+    let states: Vec<_> = w
+        .monster_conditions(zombie)
+        .into_iter()
+        .map(|c| (c.kind, c.level, c.remaining_moves))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (MonsterCondition::Deaf, 1, 6_000),
+            (MonsterCondition::Paralyzed, 7, 9_000),
+            (MonsterCondition::Slimed, 1, 0),
+            (MonsterCondition::Corroding, 3, 1_200),
+        ]
+    );
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.monsters(), w.monsters());
+    let normalized = serde_json::to_value(&save).unwrap();
+    let mut old = normalized.clone();
+    older::rewind(&mut old, "0.209.0");
+    assert!(serde_json::from_value::<BnSave>(old)
+        .unwrap()
+        .validate()
+        .is_err());
+    for (id, seconds, level) in [("paralyzepoison", 1_801, 1), ("corroding", 31, 1)] {
+        raw[0]["effects"][id] = row(id, seconds, level);
+        actors(&files, raw.clone());
+        assert!(files.load().is_err(), "{id}");
+        raw[0]["effects"].as_object_mut().unwrap().remove(id);
+    }
 }

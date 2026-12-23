@@ -1350,3 +1350,116 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
         assert!(page.contains("→ car"), "{page}");
     }
 }
+
+/// Put every timed state on a monster beside the survivor and read the threat
+/// page. Each name with its time must be there in full in both languages and
+/// on both screen sizes, and the list must keep the monster itself.
+#[test]
+fn monster_states_are_named_in_full_on_the_threat_page() {
+    use crt_core::MonsterCondition::{Blind, Corroding, Deaf, Paralyzed, Slimed};
+    let mut session = campaign(None);
+    let world = &mut session.mission.world;
+    let here = world.player();
+    let spot = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find(|&p| world.spawn_monster(p, "mon_zombie").is_ok())
+        .unwrap();
+    let slot = world
+        .monsters()
+        .iter()
+        // Nothing has died, so the list position is the spawn slot.
+        .position(|m| m.position == spot)
+        .unwrap();
+    for (kind, seconds, level) in [
+        (Blind, 1_800, 0),
+        (Deaf, 86_400, 0),
+        (Paralyzed, 1_800, 20),
+        (Slimed, 40, 0),
+        (Corroding, 30, 0),
+    ] {
+        world.afflict_monster(slot, kind, seconds, level).unwrap();
+    }
+    world.bind_monster(slot, crt_core::Binding::Net).unwrap();
+    session.key('@').unwrap();
+    shows(
+        &session,
+        &[
+            ("실명 1800.00s", "Blind 1800.00s"),
+            ("청력 상실 86400.00s", "Deaf 86400.00s"),
+            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
+            ("점액 범벅 40.00s", "Slimed 40.00s"),
+            ("부식 ×5 30.00s", "Corroding ×5 30.00s"),
+            ("묶임 (그물)", "Tied up (net)"),
+            ("HP", "HP"),
+        ],
+    );
+}
+
+/// The survivor's own states carry names too, on the summary and the Effects
+/// page.
+#[test]
+fn survivor_states_are_named_on_the_effects_page() {
+    let mut session = campaign(None);
+    for (id, seconds, intensity) in [
+        ("paralyzepoison", 1_800, 20),
+        ("deaf", 300, 0),
+        ("corroding", 30, 0),
+        ("teargas", 60, 1),
+        ("blind", 90, 0),
+    ] {
+        session
+            .mission
+            .world
+            .take_dose(crt_core::Dose {
+                id,
+                seconds,
+                intensity,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    session.key('@').unwrap();
+    shows(
+        &session,
+        &[
+            ("실명 91.00s", "Blind 91.00s"),
+            ("완전 마비 ×20 1800.00s", "Totally Paralyzed ×20 1800.00s"),
+        ],
+    );
+    session.key('e').unwrap();
+    for (row, ko, en) in [
+        (
+            "1",
+            "완전 마비 ×20  1800.00s",
+            "Totally Paralyzed ×20  1800.00s",
+        ),
+        ("2", "청력 상실 ×3  300.00s", "Deaf ×3  300.00s"),
+        ("3", "부식 ×5  30.00s", "Corroding ×5  30.00s"),
+        ("4", "최루 가스 ×1  60.00s", "Tear gas ×1  60.00s"),
+        ("5", "실명 ×1  90.00s", "Blind ×1  90.00s"),
+    ] {
+        // E starts the row number again.
+        session.replay(&format!("e{row}")).unwrap();
+        shows(&session, &[(ko, en)]);
+    }
+}
+
+/// Blindness has its own summary entry, so the Effects line of a survivor who
+/// is only blind gives the count without saying it again.
+#[test]
+fn blindness_alone_is_not_named_twice() {
+    let mut session = campaign(None);
+    session
+        .mission
+        .world
+        .take_dose(crt_core::Dose {
+            id: "blind",
+            seconds: 90,
+            ..Default::default()
+        })
+        .unwrap();
+    session.key('@').unwrap();
+    shows(&session, &[("실명 91.00s", "Blind 91.00s")]);
+    shows(&session, &[("E 상태 효과 1", "E Effects 1")]);
+}

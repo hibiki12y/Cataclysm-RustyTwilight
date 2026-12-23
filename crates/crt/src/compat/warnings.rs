@@ -25,6 +25,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Strong dressings were limited to the CRT treatment duration.", "붕대와 소독 효과의 시간을 CRT 치료 시간으로 줄였습니다."),
     ("Some combat effects were shortened to their CRT limits.", "일부 전투 효과의 시간을 CRT 한도로 줄였습니다."),
     ("Unsupported temporary effects were omitted.", "지원하지 않는 일시 효과는 제외했습니다."),
+    ("Some effects are kept without their behaviour.", "일부 효과는 동작 없이 남겨 두었습니다."),
     ("Corrosion intensity follows the remaining CRT timer.", "부식의 세기는 CRT의 남은 시간을 따릅니다."),
     // Learning and the body
     ("Spell experience limited to the maximum level.", "주문 경험치를 최고 레벨로 제한했습니다."),

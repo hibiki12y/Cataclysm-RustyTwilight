@@ -319,7 +319,7 @@ impl World<'_> {
                 };
                 let mut rolls = self.combat_state().armor;
                 let added = self.protect_layers(&mut unit, 100, &mut rolls, |armor, _| {
-                    armor.covers_foot(side)
+                    armor.covers_foot(side).then(|| armor.coverage_foot(side))
                 });
                 self.combat_state().armor = rolls;
                 added

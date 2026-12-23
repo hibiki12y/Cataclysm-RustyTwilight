@@ -48,6 +48,7 @@ mod settlement;
 mod stamina;
 pub(crate) mod status;
 pub use status::ModifierRule;
+mod effect_types;
 mod tactics;
 mod traps;
 mod vitamins;
@@ -61,6 +62,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mapgen::annotations::Snippets;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -76,10 +78,10 @@ pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
 pub use items::{
-    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SkillPractice,
-    Transform, UseAction, UseActions, UseRule,
+    BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
+    SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
+pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
@@ -101,6 +103,7 @@ pub use mutations::{
 };
 pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
+pub use protection::{CoverPart, SplitArmor};
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
@@ -270,6 +273,8 @@ pub struct Catalog {
     /// What `source` and `mod_files` held when this catalog was read.
     files: Option<optional::DataFiles>,
     pub(crate) late: Late,
+    /// Lab notes and recordings of terminals.
+    pub(crate) terminal_texts: Snippets,
     /// Shared with the map library that was read together with this catalog.
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
@@ -298,6 +303,7 @@ pub struct Catalog {
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
@@ -555,6 +561,10 @@ impl Catalog {
     /// The highest intensity of a field.
     pub fn field_levels(&self, kind: FieldKind) -> u8 {
         self.climate.fields[&kind].levels()
+    }
+
+    pub(crate) fn effect_type(&self, id: &str) -> Option<&effect_types::EffectType> {
+        self.effect_types.get(id)
     }
 
     /// Rows and members that only newer rules read and that could not be read.
@@ -853,6 +863,7 @@ struct Sources {
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     options: options::Loader,
     stamina: stamina::Options,
@@ -872,6 +883,7 @@ struct Sources {
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
+    terminal_texts: Snippets,
 }
 
 impl Sources {
@@ -1037,6 +1049,7 @@ impl Sources {
                 let row = serde_json::from_str(text)?;
                 EffectKind::load(&mut self.effect_kinds, &row);
                 ModifierRule::load(&mut self.status, &row, &mut self.tolerated)?;
+                effect_types::load(&mut self.effect_types, &row);
                 // Releases before wave 2 read neither of these two.
                 let mood = self.moods.add_effect(&row);
                 self.tolerate(mood, file, index);
@@ -1078,6 +1091,12 @@ impl Sources {
                 return Ok(());
             }
             "snippet" => {
+                if crate::world::TERMINAL_TEXTS
+                    .iter()
+                    .any(|c| text.contains(c))
+                {
+                    self.terminal_texts.add(&serde_json::from_str(text)?);
+                }
                 if let Some(maps) = &mut self.maps {
                     maps.add_snippets(text)?;
                 }
@@ -1214,6 +1233,7 @@ impl Sources {
             source: None,
             files: None,
             late: Late::default(),
+            terminal_texts: self.terminal_texts,
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
@@ -1242,6 +1262,7 @@ impl Sources {
             status: self.status,
             effect_kinds: self.effect_kinds,
             moods: self.moods,
+            effect_types: self.effect_types,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             relics: enchantments::resolve(&items.passives, &self.enchantments),

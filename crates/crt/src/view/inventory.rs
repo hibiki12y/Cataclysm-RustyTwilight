@@ -1,6 +1,8 @@
 //! The inventory is a paused view of the current mission, including supplies still needed.
 
-use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_MAX_HP};
+use crt_core::{
+    ArmorStats, BodyPart, CoverPart, Item, Outcome, Side, MOVES_PER_TURN, PLAYER_MAX_HP,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -67,6 +69,14 @@ impl View {
     pub(super) fn covered_parts(&self, armor: ArmorStats) -> String {
         use BodyPart::*;
         let lang = self.language;
+        if armor.is_split() {
+            let parts: Vec<_> = armor
+                .portion_groups()
+                .into_iter()
+                .flat_map(|group| group.0)
+                .collect();
+            return self.portion_parts(&parts);
+        }
         match (
             armor.covers_foot(crt_core::Side::Left),
             armor.covers_foot(crt_core::Side::Right),
@@ -97,6 +107,49 @@ impl View {
             }
         }
         labels.join("·")
+    }
+
+    /// Name the parts of one group of a split garment, pairs as one word.
+    pub(super) fn portion_parts(&self, parts: &[CoverPart]) -> String {
+        use BodyPart::*;
+        use CoverPart::{Body, Foot, Hand, Mouth};
+        let lang = self.language;
+        let name = |part| match part {
+            Body(part) => lang.body_part(part),
+            Mouth => lang.text("입", "Mouth"),
+            Hand(Side::Left) => lang.text("왼손", "L hand"),
+            Hand(Side::Right) => lang.text("오른손", "R hand"),
+            Foot(Side::Left) => lang.text("왼발", "L foot"),
+            Foot(Side::Right) => lang.text("오른발", "R foot"),
+        };
+        let pairs = [
+            (Body(ArmL), Body(ArmR), lang.text("양팔", "Arms")),
+            (Body(LegL), Body(LegR), lang.text("양다리", "Legs")),
+            (
+                Hand(Side::Left),
+                Hand(Side::Right),
+                lang.text("양손", "Hands"),
+            ),
+            (
+                Foot(Side::Left),
+                Foot(Side::Right),
+                lang.text("양발", "Feet"),
+            ),
+        ];
+        parts
+            .iter()
+            .filter_map(
+                |&part| match pairs.iter().find(|p| p.0 == part || p.1 == part) {
+                    Some(&(left, right, both))
+                        if parts.contains(&left) && parts.contains(&right) =>
+                    {
+                        (part == left).then_some(both)
+                    }
+                    _ => Some(name(part)),
+                },
+            )
+            .collect::<Vec<_>>()
+            .join("·")
     }
 
     pub(super) fn inventory(&self, game: &Mission, cols: u16, rows: u16) -> Vec<String> {
@@ -380,11 +433,12 @@ impl View {
                             format!("{}{}", tr("방", "AR"), armor.protection),
                         )
                     };
-                    let mut stats = format!(
-                        "{protection}  {} {}%",
-                        tr("피복률", "Cover"),
-                        armor.coverage
-                    );
+                    let cover = if armor.is_split() {
+                        tr("평균 피복률", "Avg cover")
+                    } else {
+                        tr("피복률", "Cover")
+                    };
+                    let mut stats = format!("{protection}  {cover} {}%", armor.coverage);
                     if world.survivor().is_some() {
                         stats.push_str(&format!("  {} {}", tr("부담", "Enc"), armor.encumbrance));
                     }

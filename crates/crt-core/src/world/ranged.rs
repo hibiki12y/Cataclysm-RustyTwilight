@@ -555,7 +555,7 @@ impl World<'_> {
             .find(|z| z.position == target && self.can_see(target))
             .and_then(|z| {
                 self.monster_definition(z.kind)
-                    .map(|d| z.trained_dodge(d.combat.dodge))
+                    .map(|d| self.monster_dodge(z, d.combat.dodge, self.elapsed_moves))
             })
             .unwrap_or(0.);
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);

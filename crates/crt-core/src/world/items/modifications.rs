@@ -153,7 +153,7 @@ impl<'a> World<'a> {
                 .filter(|it| {
                     it.position.is_none()
                         && !it.equipped
-                        && self.contents(id).is_none()
+                        && !self.holds_items(id)
                         && !self.items.portions.contains_key(&id)
                 })
                 .map(|it| it.kind)

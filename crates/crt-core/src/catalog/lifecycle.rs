@@ -1,7 +1,9 @@
 //! Growth and mass-based harvest entries from BN's monster and harvest tables.
 
+mod breeding;
 mod corpses;
 mod death;
+pub(crate) use breeding::Breeding;
 pub(crate) use death::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 
 use super::{Catalog, MonsterDefinition};
@@ -22,6 +24,9 @@ pub struct LifeCycle {
     pub weight_mg: u64,
     pub harvest: Option<String>,
     pub upgrade: Option<Upgrade>,
+    /// Bound by the breeding state of a game, outside the older fingerprints.
+    #[serde(skip)]
+    pub(crate) breeding: Breeding,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Upgrade {
@@ -41,6 +46,7 @@ impl Default for LifeCycle {
             materials: std::collections::BTreeSet::new(),
             harvest: None,
             upgrade: None,
+            breeding: Breeding::default(),
         }
     }
 }
@@ -53,6 +59,7 @@ impl LifeCycle {
         }
         super::items::tags(row, "material", &mut self.materials)?;
         super::items::tags(row, "death_function", &mut self.death_functions)?;
+        self.breeding.apply(row)?;
         if let Some(id) = row["harvest"].as_str() {
             self.harvest = Some(id.into());
         }

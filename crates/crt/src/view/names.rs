@@ -2,6 +2,7 @@
 
 mod korean;
 
+use crt_core::ToolStop;
 use std::fmt;
 
 use crt_core::{Item, ItemInstance, World};
@@ -162,8 +163,42 @@ impl View {
         })
     }
 
+    /// The conjured items that vanished and the tools that went out after
+    /// `turn`. Empty without such news.
+    pub(super) fn ended(&self, game: &Mission, turn: u64) -> String {
+        let news = [self.faded(game, turn), self.stopped(game, turn)];
+        news.into_iter().flatten().collect()
+    }
+
+    /// The carried tools that went out after `turn`, the last one first.
+    fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
+        let news = game
+            .world
+            .stopped_tools()
+            .iter()
+            .filter(|it| it.turn > turn);
+        let mut news: Vec<_> = news.collect();
+        let last = news.pop()?;
+        let data = game.world.map().catalog();
+        let name = data
+            .item_kind(&last.item)
+            .map_or(last.item.as_str(), |kind| self.item(game, kind).1);
+        let more = match news.len() {
+            0 => String::new(),
+            n => format!(" +{n}"),
+        };
+        let (ko, en) = match last.cause {
+            ToolStop::Empty => ("방전", "ran out"),
+            ToolStop::Water => ("물에 꺼짐", "doused"),
+            ToolStop::Rain => ("비에 꺼짐", "rained out"),
+            ToolStop::Wind => ("바람에 꺼짐", "blown out"),
+        };
+        let cause = self.language.text(ko, en);
+        Some(format!("  {}{more} {cause}", fit_name(name, 16)))
+    }
+
     /// Name the conjured items that vanished from the pack after `turn`.
-    pub(super) fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
+    fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
         let gone = game.world.faded_items().iter().filter(|it| it.0 > turn);
         let mut kinds: Vec<_> = gone.map(|it| self.item(game, it.1).1).collect();
         let name = fit_name(kinds.pop()?, 16);

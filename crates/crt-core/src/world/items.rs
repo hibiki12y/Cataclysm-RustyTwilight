@@ -1,6 +1,6 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
-mod active;
+pub(in crate::world) mod active;
 mod ammunition;
 mod armor;
 mod auto_pickup;
@@ -55,6 +55,7 @@ pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
+pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
@@ -203,6 +204,8 @@ pub(super) struct Items {
     pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
+    /// Solid items inside other items.
+    nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
     pub(super) last_id: u64,
     /// Cached totals for rendering each visible square.
@@ -365,27 +368,50 @@ impl Items {
         }
         if empty {
             self.batches.remove(&first);
-            self.portions.remove(&first);
-            for id in std::iter::once(first)
-                .chain(self.ammo.installed.get(&first).map(|m| m.id))
-                .chain(
-                    self.ammo
-                        .mods
-                        .get(&first)
-                        .into_iter()
-                        .flatten()
-                        .map(|m| m.id),
-                )
-            {
-                self.provenance.remove(&id);
-                self.alterations.remove(&id);
-                self.robot_items.remove(&id);
-                self.native.remove(id);
-                if let Some(w) = self.workshop.as_mut() {
-                    w.forget(id);
-                }
+            self.end_nested(first);
+            self.forget(first);
+        }
+    }
+
+    /// Remove every per-id record of an item that has ended.
+    fn forget(&mut self, first: u64) {
+        self.portions.remove(&first);
+        for id in std::iter::once(first)
+            .chain(self.ammo.installed.get(&first).map(|m| m.id))
+            .chain(
+                self.ammo
+                    .mods
+                    .get(&first)
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m.id),
+            )
+        {
+            self.provenance.remove(&id);
+            self.alterations.remove(&id);
+            self.robot_items.remove(&id);
+            self.native.remove(id);
+            if let Some(w) = self.workshop.as_mut() {
+                w.forget(id);
             }
-            self.ammo.discard(first, &mut self.quantities);
+        }
+        self.ammo.discard(first, &mut self.quantities);
+    }
+
+    /// Remove a nested item, but not its children.
+    fn end_one_nested(&mut self, id: u64) {
+        let batch = self.nested.remove(id);
+        self.forget(id);
+        self.quantities
+            .get_mut(&batch.kind)
+            .expect("nested item")
+            .total -= batch.count;
+    }
+
+    /// The contents of an item that ends go with it.
+    fn end_nested(&mut self, id: u64) {
+        for child in self.nested.descendants(id).into_iter().rev() {
+            self.end_one_nested(child);
         }
     }
 }
@@ -746,7 +772,9 @@ impl World<'_> {
     }
 
     pub(super) fn conjured_kind(&self, id: u64) -> Option<Item> {
-        self.instance(id).map(|it| it.kind).or_else(|| {
+        let here = self.instance(id).map(|it| it.kind);
+        let inside = self.items.nested.get(id).map(|b| b.kind);
+        here.or(inside).or_else(|| {
             self.zones
                 .parked
                 .values()
@@ -789,6 +817,12 @@ impl World<'_> {
             self.invalidate_visibility();
             return;
         }
+        if self.is_nested(id) {
+            self.items.end_nested(id);
+            self.items.end_one_nested(id);
+            self.invalidate_visibility();
+            return;
+        }
         if let Some(zone) = self
             .zones
             .parked
@@ -814,6 +848,7 @@ impl World<'_> {
                 .get_mut(&batch.kind)
                 .expect("item quantity")
                 .total -= 1;
+            self.items.end_nested(id);
             self.items.portions.remove(&id);
             self.items.native.remove(id);
         }
@@ -847,7 +882,7 @@ impl World<'_> {
                 let last = first + u64::from(b.units() - 1);
                 (first..=last)
                     .rev()
-                    .find(|&id| self.caged_cat(id).is_none())
+                    .find(|&id| self.caged_cat(id).is_none() && !self.holds_solids(id))
                     .map(|id| (first, last, id))
             })
         else {
@@ -918,7 +953,9 @@ impl World<'_> {
     }
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
-        match self.pickup_preview(id) {
+        let preview = self.pickup_preview(id);
+        let worn = matches!(preview, Outcome::Worn(_));
+        match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
             Outcome::Worn(kind) => {
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
@@ -928,6 +965,9 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        if worn {
+            self.put_on(id);
+        }
         self.last_pickups.push((item.kind, item.count));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
@@ -979,6 +1019,18 @@ impl World<'_> {
     pub(super) fn drop_item(&mut self, id: u64, count: u16, position: Point) -> Outcome {
         if !self.can_drop_at(position) {
             return Outcome::Blocked;
+        }
+        self.place_carried_and_leave(id, count, position)
+    }
+
+    /// Callers validate reach for a drop or the flight path for a throw.
+    fn place_carried_and_leave(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let worn = self.worn_armor_ids().any(|it| it == id);
+        // BN item::on_takeoff switches a part off while the survivor still has
+        // it. A worn garment is one item, so placing it cannot fail after this.
+        if worn {
+            self.items.worn.remove(id);
+            self.took_off(id);
         }
         self.place_carried(id, count, position)
     }
@@ -1129,10 +1181,20 @@ impl World<'_> {
             }
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
+                let before: Vec<_> = self.worn_armor_ids().collect();
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                for old in before {
+                    if !self.worn_armor_ids().any(|it| it == old) {
+                        self.took_off(old);
+                    }
+                }
+                self.put_on(id);
             }
             Outcome::Stowed(_) => self.items.equip_weapon(None),
-            Outcome::Removed(_) => self.items.worn.remove(id),
+            Outcome::Removed(_) => {
+                self.items.worn.remove(id);
+                self.took_off(id);
+            }
             _ => {}
         }
         outcome
@@ -1266,7 +1328,10 @@ impl World<'_> {
             }
         }
         if self.combat_enabled() {
-            self.map.catalog().combat_armor_stats(item)
+            self.map
+                .catalog()
+                .combat_armor_stats(item)
+                .or_else(|| self.split_armor(item).map(|split| split.stats))
         } else {
             self.map.catalog().armor_stats(item)
         }
@@ -1340,10 +1405,10 @@ impl World<'_> {
     /// A body change forces the garment off even if there is no pocket
     /// space. On a NOITEM tile keep it in hand luggage until it can be dropped.
     pub(super) fn push_off_armor(&mut self, id: u64) {
+        self.items.worn.remove(id);
+        self.took_off(id);
         if self.can_drop_at(self.player) {
             self.place_carried(id, 1, self.player);
-        } else {
-            self.items.worn.remove(id);
         }
     }
 }

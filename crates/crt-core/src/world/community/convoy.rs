@@ -301,16 +301,7 @@ impl World<'_> {
     }
 
     pub(super) fn mission_item_kind(&self, id: u64) -> Option<&str> {
-        self.instance(id)
-            .or_else(|| self.cargo_item(id))
-            .map(|it| it.kind)
-            .or_else(|| {
-                self.zones
-                    .parked
-                    .values()
-                    .find_map(|z| z.ground.parked_kind(id))
-            })
-            .map(|t| self.item_id(t))
+        self.kind_anywhere(id).map(|t| self.item_id(t))
     }
 
     pub fn convoy_status(&self) -> Option<ConvoyStatus<'_>> {

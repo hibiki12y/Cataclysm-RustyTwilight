@@ -43,6 +43,8 @@ pub enum UseRule {
     Practice(Box<SkillPractice>),
     /// `musical_instrument`. No rule yet.
     Instrument(Box<Instrument>),
+    SetTransform(Box<SetTransform>),
+    SetTransformed(Box<SetTransformed>),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -76,6 +78,61 @@ pub struct Transform {
     pub need_charges_message: Option<String>,
     #[serde(skip)]
     pub need_fire_message: Option<String>,
+}
+
+/// set_transform_iuse: the main piece of a set also switches its worn parts.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetTransform {
+    pub change: Transform,
+    /// The parts have this flag.
+    pub flag: String,
+    /// The action switches the set off.
+    pub turn_off: bool,
+    pub set_charges: u32,
+}
+
+/// set_transformed_iuse: a part of a set.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetTransformed {
+    pub change: Transform,
+    /// Only the main piece switches it.
+    pub restricted: bool,
+    /// Flag of the main pieces that a restricted part needs.
+    pub dependencies: String,
+}
+
+/// The effects of a running tool that no `use_action` or flag names: BN
+/// `drop_action`, `emits` and enchantments that work only while active. None
+/// if the record says nothing about them.
+pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>> {
+    use crate::ToolEffect;
+    let relic = record.get("relic_data");
+    // Whether an effect that needs the running item changes what it sees.
+    let sight = relic.and_then(|relic| {
+        let effects = relic["passive_effects"].as_array().into_iter().flatten();
+        let active = effects.filter(|e| {
+            let conditions = e.get("conditions").or_else(|| e.get("condition"));
+            conditions.is_some_and(|c| {
+                c.as_str() == Some("ACTIVE")
+                    || c.as_array()
+                        .is_some_and(|a| a.iter().any(|v| v == "ACTIVE"))
+            })
+        });
+        active.map(|e| e.get("special_vision").is_some()).max()
+    });
+    let emits = record["emits"].as_array().is_some_and(|a| !a.is_empty());
+    let dropped = record.get("drop_action").is_some();
+    let effect = if emits {
+        Some(ToolEffect::Heat)
+    } else if dropped {
+        Some(ToolEffect::Explosion)
+    } else {
+        sight.map(|sight| match sight {
+            true => ToolEffect::NightSight,
+            false => ToolEffect::Other,
+        })
+    };
+    (effect.is_some() || relic.is_some() || record.get("emits").is_some()).then_some(effect)
 }
 
 /// Apply one record to the inherited actions like set_use_methods_from_json.
@@ -125,6 +182,18 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "consume_drug" => UseRule::Drug(Box::new(DrugUse::read(value)?)),
         "train_skill" => UseRule::Practice(Box::new(SkillPractice::read(value)?)),
         "musical_instrument" => UseRule::Instrument(Box::new(Instrument::read(value)?)),
+        "set_transform" => UseRule::SetTransform(Box::new(SetTransform {
+            change: Transform::read(value)?,
+            flag: field(value, "flag")?.unwrap_or_default(),
+            turn_off: field(value, "turn_off")?.unwrap_or(false),
+            set_charges: u32::try_from(field::<i32>(value, "set_charges")?.unwrap_or(0))
+                .unwrap_or(0),
+        })),
+        "set_transformed" => UseRule::SetTransformed(Box::new(SetTransformed {
+            change: Transform::read(value)?,
+            restricted: field(value, "restricted")?.unwrap_or(true),
+            dependencies: field(value, "dependencies")?.unwrap_or_default(),
+        })),
         _ => UseRule::Untyped,
     })
 }
@@ -215,19 +284,27 @@ impl Transform {
 
 impl Catalog {
     /// Whether one or more transformations turn the type `from` into `to`.
-    pub(crate) fn transforms_into(&self, from: &str, to: &str) -> bool {
+    /// With `switched`, sets and the end of a tool's power count too.
+    pub(crate) fn transforms_into(&self, from: &str, to: &str, switched: bool) -> bool {
         let mut seen = BTreeSet::from([from]);
         let mut next = vec![from];
         while let Some(id) = next.pop() {
-            let uses = self.item_definition(id).into_iter().flat_map(|d| &d.uses);
-            for (_, action) in uses {
-                if let UseRule::Transform(rule) = &action.rule {
-                    if rule.target == to {
-                        return true;
-                    }
-                    if seen.insert(&rule.target) {
-                        next.push(&rule.target);
-                    }
+            let Some(def) = self.item_definition(id) else {
+                continue;
+            };
+            let targets = def.uses.values().filter_map(|a| match &a.rule {
+                UseRule::Transform(rule) => Some(&rule.target),
+                UseRule::SetTransform(rule) if switched => Some(&rule.change.target),
+                UseRule::SetTransformed(rule) if switched => Some(&rule.change.target),
+                _ => None,
+            });
+            let reverted = def.revert_to.iter().filter(|_| switched);
+            for target in targets.chain(reverted) {
+                if target == to {
+                    return true;
+                }
+                if seen.insert(target) {
+                    next.push(target);
                 }
             }
         }
@@ -368,6 +445,12 @@ mod tests {
                     UseRule::Drug(_) => drugs += 1,
                     UseRule::Practice(_) => practices += 1,
                     UseRule::Instrument(_) => instruments += 1,
+                    UseRule::SetTransform(rule) => {
+                        assert!(data.item_kind(&rule.change.target).is_some(), "{id}");
+                    }
+                    UseRule::SetTransformed(rule) => {
+                        assert!(data.item_kind(&rule.change.target).is_some(), "{id}");
+                    }
                     UseRule::Untyped => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
@@ -380,8 +463,8 @@ mod tests {
         assert_eq!(keys(of("compbow")), ["loosen_limbs", "transform"]);
         let needs = rule(of("compbow"), "loosen_limbs").qualities;
         assert_eq!(needs, BTreeMap::from([("SCREW_FINE".to_owned(), 1)]));
-        assert!(data.transforms_into("compbow_low", "compbow_high"));
-        assert!(!data.transforms_into("compbow", "baton"));
+        assert!(data.transforms_into("compbow_low", "compbow_high", false));
+        assert!(!data.transforms_into("compbow", "baton", false));
     }
 
     fn parameters(id: &str, key: &str) -> UseRule {

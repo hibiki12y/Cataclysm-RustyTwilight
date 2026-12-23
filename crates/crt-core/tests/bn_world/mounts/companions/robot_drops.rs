@@ -832,6 +832,34 @@ pub(super) fn extended_catalog(name: &str, extra: Value) -> &'static Catalog {
     Box::leak(Box::new(Catalog::load(&root).unwrap()))
 }
 
+/// BN keeps deafness away from a survivor who wears ear gear. No item of the
+/// base data that CRT can wear has the flags, so add two jackets that do.
+#[test]
+fn ear_gear_refuses_deafness() {
+    let jacket = |id: &str, flag: &str| {
+        json!({"type":"ARMOR","id":id,"copy-from":"jacket_leather",
+            "extend":{"flags":[flag]}})
+    };
+    let extra = json!([
+        jacket("test_ear_muffs", "DEAF"),
+        jacket("test_ear_plugs", "PARTIAL_DEAF"),
+    ]);
+    let data = extended_catalog("ear-gear", extra);
+    with_catalog(data, || {
+        for (worn, expected) in [
+            ("jacket_leather", crt_core::DoseOutcome::Started),
+            ("test_ear_muffs", crt_core::DoseOutcome::Immune),
+            ("test_ear_plugs", crt_core::DoseOutcome::Immune),
+        ] {
+            let mut raw = pen("mon_horse", json!([]));
+            raw["player"]["worn"] = json!([{"typeid":worn}]);
+            let s = native(raw).unwrap();
+            let mut w = game(&s);
+            assert_eq!(w.deafen(30).unwrap(), expected, "{worn}");
+        }
+    });
+}
+
 /// The shipped data with one more furniture, a plant pot of `volume`.
 fn shelf_catalog(name: &str, volume: Value) -> &'static Catalog {
     let shelf = json!([{"type":"furniture","id":"f_test_shelf","copy-from":"f_indoor_plant",

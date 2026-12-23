@@ -3,6 +3,7 @@
 
 pub(crate) mod symptoms;
 use super::Catalog;
+use crate::world::gates;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,7 +62,10 @@ const PLAYED: &[(&str, u16)] = &[
     ("pkill2", 2),
     ("pkill3", 2),
     ("pkill_l", 2),
-    ("hallu", crate::world::gates::SM_SLEEP),
+    ("hallu", gates::SM_SLEEP),
+    ("blind", gates::COMBAT_CONDITIONS),
+    ("deaf", gates::COMBAT_CONDITIONS),
+    ("corroding", gates::COMBAT_CONDITIONS),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.
@@ -95,6 +99,36 @@ pub struct ModifierRule {
     pub(crate) wave: u16,
     base: [[f64; 2]; 5],
     scaling: [[f64; 2]; 5],
+    // Only monster states read these, which have a fingerprint of their own.
+    #[serde(skip)]
+    fight: Fight,
+}
+
+/// `hit_mod` and `dodge_mod`, base and per level.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub(crate) struct Fight {
+    base: [f64; 2],
+    scaling: [f64; 2],
+}
+
+impl Fight {
+    fn load(raw: &Value) -> Result<Self> {
+        let read = |table: &str| -> Result<[f64; 2]> {
+            let mut values = [0.; 2];
+            for (value, name) in values.iter_mut().zip(["hit_mod", "dodge_mod"]) {
+                if let Some(column) = raw[table].get(name) {
+                    let amount = column[0].as_f64().context("non-numeric effect modifier")?;
+                    ensure!(amount.abs() <= 10_000., "excessive effect modifier");
+                    *value = amount;
+                }
+            }
+            Ok(values)
+        };
+        Ok(Self {
+            base: read("base_mods")?,
+            scaling: read("scaling_mods")?,
+        })
+    }
 }
 
 /// How an effect starts, grows and gets along with the others.
@@ -161,7 +195,7 @@ fn names(raw: &Value, key: &str) -> Result<Vec<String>> {
         .unwrap_or_default())
 }
 
-fn seconds(raw: &Value) -> Result<u32> {
+pub(super) fn seconds(raw: &Value) -> Result<u32> {
     let n = raw
         .as_i64()
         .or_else(|| super::duration(raw))
@@ -271,6 +305,7 @@ impl ModifierRule {
                 wave,
                 base: columns(&raw["base_mods"])?,
                 scaling: columns(&raw["scaling_mods"])?,
+                fight: Fight::load(raw)?,
             },
         );
         Ok(())
@@ -284,6 +319,16 @@ impl ModifierRule {
         std::array::from_fn(|index| {
             (self.base[index][column] + self.scaling[index][column] * count) as i32
         })
+    }
+
+    pub(crate) fn fight(&self) -> Fight {
+        self.fight
+    }
+
+    /// Hit and dodge, truncated as [`Self::values`].
+    pub(crate) fn fight_values(&self, intensity: u16) -> [i32; 2] {
+        let count = f64::from(intensity.clamp(1, self.max_intensity) - 1);
+        std::array::from_fn(|i| (self.fight.base[i] + self.fight.scaling[i] * count) as i32)
     }
 
     /// The seconds and the level after a dose. `prior` holds what is left of
