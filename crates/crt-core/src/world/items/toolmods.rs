@@ -18,6 +18,8 @@ use crate::{
 };
 
 const SCREW: &str = "SCREW";
+/// `itype::damage_max` in the units of the files, its largest value.
+const MOST_DAMAGE: u32 = 4000;
 /// BN's `ACT_TOOLMOD_ADD` costs 99 moves at the normal speed.
 const FIT_MOVES: u32 = 99;
 
@@ -519,9 +521,9 @@ impl<'a> World<'a> {
                 self.item_definition(kind)
                     .is_some_and(|d| d.tool_mod.is_some())
             });
-            let kind = found.with_context(|| format!("unknown tool modification {}", part.id))?;
+            found.with_context(|| format!("unknown tool modification {}", part.id))?;
             ensure!(
-                part.damage <= self.damage_limit(kind),
+                part.damage <= MOST_DAMAGE,
                 "invalid damage of a tool modification"
             );
         }

@@ -62,6 +62,21 @@ fn written(text: &str) -> Option<String> {
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
 
+/// BN's `+1` for the mods inside a tool, and `(UPS)` if one of them asks for
+/// that power.
+fn mods_tail(world: &World, id: u64) -> String {
+    let parts = world.toolmods(id);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let data = world.map().catalog();
+    let ups = parts.iter().any(|part| {
+        let def = data.item_definition(&part.id);
+        def.is_some_and(|def| def.flags.contains("USE_UPS"))
+    });
+    format!("+{}{}", parts.len(), if ups { " (UPS)" } else { "" })
+}
+
 /// The label of an item or of a switched-off robot. As in BN item::tname it
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
@@ -154,10 +169,11 @@ impl View {
         let state = world.item_state(id);
         let mut item = ItemName {
             name: label(world, id).unwrap_or_else(|| plain.to_owned()),
-            tail: world
-                .conjured_seconds(id)
-                .map_or_else(String::new, |n| format!(" ({n}s)")),
+            tail: mods_tail(world, id),
         };
+        if let Some(n) = world.conjured_seconds(id) {
+            item.tail.push_str(&format!(" ({n}s)"));
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');

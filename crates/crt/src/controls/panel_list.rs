@@ -9,6 +9,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &console::PANEL,
     &containers::CONTENTS,
     &containers::PUT_IN,
+    &toolmods::PANEL,
     &vehicles::DEVICE_LIST,
     &messages::PANEL,
     &mobility::actions::PANEL,

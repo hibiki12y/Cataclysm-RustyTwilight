@@ -54,11 +54,7 @@ impl View {
         }
         if game.character().is_some() {
             if let Some(charges) = world.tool_charges(it.id) {
-                let capacity = world
-                    .item_definition(it.kind)
-                    .expect("tool definition")
-                    .tool_capacity;
-                return format!("{charges}/{capacity}");
+                return format!("{charges}/{}", world.tool_capacity(it.id));
             }
         }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))

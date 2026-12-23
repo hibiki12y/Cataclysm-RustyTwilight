@@ -52,7 +52,7 @@ mod statistics;
 mod tactics;
 #[cfg(test)]
 mod tests;
-mod toolmods;
+pub(crate) mod toolmods;
 mod transfer;
 mod traps;
 mod treatment;
