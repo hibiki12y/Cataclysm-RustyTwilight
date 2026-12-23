@@ -2850,8 +2850,8 @@ fn report(game: &Mission) -> serde_json::Value {
                     result["tactics"]["possible_symptoms"] = json!(symptoms);
                 }
             }
-            if world.native_blind_moves() > 0 {
-                result["tactics"]["blind_moves"] = world.native_blind_moves().into();
+            if world.blind_moves() > 0 {
+                result["tactics"]["blind_moves"] = world.blind_moves().into();
             }
             if world.native_invisible_moves() > 0 {
                 result["tactics"]["invisible_moves"] = world.native_invisible_moves().into();
@@ -3230,6 +3230,13 @@ fn report(game: &Mission) -> serde_json::Value {
                     }
                     if m.burning_until() > world.elapsed_moves() {
                         actor["burning_moves"] = (m.burning_until() - world.elapsed_moves()).into();
+                    }
+                    let states = world.monster_conditions(m);
+                    if !states.is_empty() {
+                        actor["conditions"] = serde_json::json!(states);
+                    }
+                    if let Some(binding) = m.bound() {
+                        actor["tied"] = serde_json::json!(binding);
                     }
                     if m.sap_until() > world.elapsed_moves() {
                         actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();

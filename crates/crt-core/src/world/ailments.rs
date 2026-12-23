@@ -143,7 +143,7 @@ impl Span {
     }
 
     /// The level after `age` seconds. `start` is a calendar second.
-    fn level(&self, rule: &ModifierRule, start: u64, age: u64) -> u16 {
+    pub(super) fn level(&self, rule: &ModifierRule, start: u64, age: u64) -> u16 {
         let fading = Fading {
             intensity_period: rule.intensity_period,
             decay_tick: rule.decay_tick,
@@ -384,8 +384,7 @@ impl World<'_> {
         } else {
             part
         };
-        // Spores are the one timed effect that a mutation keeps away.
-        if id == "spores" && self.has_mutation("M_IMMUNE") {
+        if self.wards_off(id) {
             return Ok(DoseOutcome::Immune);
         }
         let mut next = self.schedule_for_change();
@@ -420,12 +419,18 @@ impl World<'_> {
             ((row.end() - second) as u32, level)
         });
         next.expel(rule, second);
-        let (seconds, intensity) = rule.dose(left, dose.seconds, dose.intensity);
+        // A burn of the old timer of the same part goes on in this span.
+        let carried = self.old_corrosion(id, part);
+        let added = dose.seconds.saturating_add(u32::from(carried));
+        let (seconds, intensity) = rule.dose(left, added, dose.intensity);
         next.rows.push(Span {
             cut: expelled,
             ..Span::new(id, part, second, (seconds, intensity))
         });
         self.adopt_schedule(next);
+        if carried > 0 {
+            self.clear_old_corrosion(part);
+        }
         self.follow_moods(rule.dosing.removes.iter().map(String::as_str).chain([id]));
         if left.is_some() {
             return Ok(DoseOutcome::Extended);

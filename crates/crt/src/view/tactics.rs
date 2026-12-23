@@ -109,6 +109,27 @@ impl Language {
             Glowing => self.text("빛나는 점액", "Glowing goo"),
         }
     }
+    fn monster_state(self, state: crt_core::ConditionView) -> String {
+        use crt_core::MonsterCondition::Deaf;
+        // Every level deafens a monster.
+        let level = if state.kind == Deaf { 3 } else { state.level };
+        let name = effects::name(self, state.kind.effect(), level);
+        let times = if state.level > 1 && state.kind != Deaf {
+            format!(" ×{}", state.level)
+        } else {
+            String::new()
+        };
+        format!("{name}{times} {}s", seconds(state.remaining_moves))
+    }
+    fn bond(self, binding: crt_core::Binding) -> String {
+        use crt_core::Binding::*;
+        let tied = self.text("묶임", "Tied up");
+        match binding {
+            Loose => tied.into(),
+            Net => format!("{tied} ({})", self.text("그물", "net")),
+            Bolas => format!("{tied} ({})", self.text("볼라", "bolas")),
+        }
+    }
     fn conditions(self, game: &Mission) -> Vec<String> {
         let mut conditions = game
             .world
@@ -119,7 +140,7 @@ impl Language {
             })
             .collect::<Vec<_>>();
         for (name, moves) in [
-            (self.text("실명", "Blind"), game.world.native_blind_moves()),
+            (self.text("실명", "Blind"), game.world.blind_moves()),
             (
                 self.text("투명화", "Invisible"),
                 game.world.native_invisible_moves(),
@@ -138,16 +159,19 @@ impl Language {
                 .into(),
             );
         }
-        let mut effects = game.world.native_modifiers();
-        if let Some(first) = effects.next() {
-            let count = effects.count() + 1;
-            conditions.push(format!(
-                "E {} {count}   {} ×{} {}s",
-                self.text("상태 효과", "Effects"),
-                effects::name(self, first.id, first.intensity),
-                first.intensity,
-                seconds(first.remaining_moves)
-            ));
+        let effects: Vec<_> = game.world.native_modifiers().collect();
+        // Blindness has its own entry above.
+        if !effects.is_empty() {
+            let mut line = format!("E {} {}", self.text("상태 효과", "Effects"), effects.len());
+            if let Some(first) = effects.iter().find(|e| e.id != "blind") {
+                line += &format!(
+                    "   {} ×{} {}s",
+                    effects::name(self, first.id, first.intensity),
+                    first.intensity,
+                    seconds(first.remaining_moves)
+                );
+            }
+            conditions.push(line);
         }
         conditions
     }
@@ -410,8 +434,25 @@ impl View {
                     ));
                     if i == menu.index {
                         let blind = m.native_blind_moves(world.elapsed_moves());
-                        if blind > 0 {
+                        let states = world.monster_conditions(m);
+                        let timed = states.iter().any(|s| {
+                            s.kind == crt_core::MonsterCondition::Blind && s.remaining_moves > blind
+                        });
+                        if blind > 0 && !timed {
                             details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
+                        }
+                        for state in states {
+                            // The longer of the two blindnesses is enough.
+                            if state.kind == crt_core::MonsterCondition::Blind
+                                && blind >= state.remaining_moves
+                                && blind > 0
+                            {
+                                continue;
+                            }
+                            details.push(self.language.monster_state(state));
+                        }
+                        if let Some(binding) = m.bound() {
+                            details.push(self.language.bond(binding));
                         }
                         if m.webbed() > 0 {
                             details.push(format!(

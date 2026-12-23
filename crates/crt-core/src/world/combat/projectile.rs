@@ -235,7 +235,7 @@ impl World<'_> {
                     return 0.0;
                 }
                 m.definition
-                    .map_or(0.0, |d| m.trained_dodge(d.combat.dodge))
+                    .map_or(0.0, |d| self.monster_dodge(m, d.combat.dodge, now).max(0.))
             }
             // Residents have no dodge value yet, in melee as well.
             Target::Resident(_) | Target::Vehicle { .. } => 0.0,

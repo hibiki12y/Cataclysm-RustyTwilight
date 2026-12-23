@@ -104,6 +104,7 @@ fn read_effects(
             // already been removed. Sap has a clock of its own, which ends
             // at zero.
             let last_turn = id == "onfire"
+                || !survivor && matches!(id.as_str(), "paralyzepoison" | "slimed" | "corroding")
                 || survivor && id != "sap" && crate::catalog::status::IDS.contains(&id.as_str());
             if row.duration > 0 || !row.permanent && last_turn {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");

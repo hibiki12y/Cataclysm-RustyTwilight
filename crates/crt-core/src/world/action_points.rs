@@ -61,7 +61,25 @@ impl World<'_> {
         } else {
             0
         };
-        let can_owe = push || debt <= initial.max(gun_cost).saturating_add(daze);
+        // A tied monster pays a special attack although it may owe for it,
+        // and it can be free again before the debt is paid.
+        let special_cost = if m.owes_for_special() {
+            self.monster_definition(m.kind)
+                .into_iter()
+                .flat_map(|d| {
+                    d.tactics.available_with_projectiles(
+                        self.advanced_tactics_enabled(),
+                        self.combat_effects_enabled(),
+                        self.native_companion_actions_enabled(),
+                    )
+                })
+                .map(|(_, timing)| u64::from(timing.cost) * SCALE)
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let can_owe = push || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

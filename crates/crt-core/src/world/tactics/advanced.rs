@@ -76,8 +76,10 @@ impl World<'_> {
             {
                 continue;
             }
+            let deaf = actor.deafened(now);
             packmates.push((i, d));
             if d.flags.contains("HEARS")
+                && !deaf
                 && heard(actor.position)
                     >= if d.flags.contains("GOODHEARING") {
                         20
@@ -95,7 +97,12 @@ impl World<'_> {
                 (p != source).then_some((source, now.saturating_add(RALLY)));
             for &(j, other) in &packmates {
                 let q = self.zombies[j].position;
-                if !informed[j] && distance(p, q) <= 6 && allies(d, other) && self.sees(p, q) {
+                if !informed[j]
+                    && !self.zombies[j].deafened(now)
+                    && distance(p, q) <= 6
+                    && allies(d, other)
+                    && self.sees(p, q)
+                {
                     informed[j] = true;
                     pending.push_back((j, other));
                 }
