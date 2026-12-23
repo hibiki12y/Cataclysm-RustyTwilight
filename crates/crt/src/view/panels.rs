@@ -348,22 +348,27 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let indent = |text: String| format!(" {text}");
     let chosen = list.rows.iter().position(|row| row.selected);
     let sizes = columns(&list.rows, width.saturating_sub(4));
-    // A chosen row that is cut is written out again, so that similar names
-    // can be told apart.
-    let full = chosen.map(|i| &list.rows[i].cells).filter(|cells| {
-        let mut both = cells.iter().zip(&sizes);
-        both.any(|(cell, &size)| cell.width() > size)
-    });
-    let full = full.map_or(Vec::new(), |cells| {
-        let written = cells.iter().filter(|cell| !cell.is_empty());
-        wrap(&written.cloned().collect::<Vec<_>>().join(" · "), width)
-    });
     let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
     // A break between parts of a detail leaves some of the spaces behind.
     detail
         .iter_mut()
         .for_each(|line| *line = line.trim().into());
     detail.retain(|line| !line.is_empty());
+    // A chosen row that is cut is written out again, so that similar names
+    // can be told apart, unless the lines of its detail show all that is cut.
+    let full = chosen.filter(|&i| {
+        let row = &list.rows[i];
+        let shown = detail.len() <= 3;
+        let mut both = row.cells.iter().zip(&sizes);
+        both.any(|(cell, &size)| cell.width() > size && !(shown && row.detail.contains(cell)))
+    });
+    let full = full.map_or(Vec::new(), |i| {
+        let cells = list.rows[i].cells.iter().filter(|cell| !cell.is_empty());
+        wrap(
+            &cells.map(String::as_str).collect::<Vec<_>>().join(" · "),
+            width,
+        )
+    });
     detail.truncate(3);
     let below: Vec<_> = if let Some(edit) = &list.edit {
         // The end of a long text is where the player types.
