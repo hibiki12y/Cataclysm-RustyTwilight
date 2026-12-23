@@ -102,7 +102,8 @@ impl Inventory<'_> {
             "invalid BN water contamination: {}",
             row.id
         );
-        let edible = def.kind == "COMESTIBLE" || food.is_some();
+        // Bandages and the like are not eaten and cannot hold the flags.
+        let edible = food.is_some();
         ensure!(
             water_limit == 0 || poison >= 0,
             "invalid BN water poison: {}",
