@@ -267,6 +267,10 @@ impl World<'_> {
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
             }
+            if let Some(split) = self.split_armor(kind) {
+                let cloth = definition.map(|d| (d.wet_loss, d.wind_resist));
+                hash.record(&("BN split armor", split.soft, cloth))?;
+            }
             if self.tracks_seals() || !self.items.nested.is_empty() {
                 hash.record(&definition.map(|d| {
                     (

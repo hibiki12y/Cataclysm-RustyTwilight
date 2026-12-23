@@ -309,7 +309,7 @@ impl World<'_> {
             penetration: 0,
         };
         self.protect_layers(&mut unit, 100, rng, |stats, shield| {
-            region.contact(stats, shield)
+            region.contact(stats, shield).then(|| region.cover(stats))
         });
         self.implant_protect(part, &mut unit, 100);
         self.shell_protect(part, &mut unit, 100);

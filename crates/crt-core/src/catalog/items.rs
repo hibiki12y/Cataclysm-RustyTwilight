@@ -361,6 +361,7 @@ pub(super) struct ItemCatalog {
     // Helmet respirators use the new campaign rules and their own fingerprint.
     filter_hoods: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
+    pub(super) split: BTreeMap<Item, super::SplitArmor>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
@@ -486,6 +487,9 @@ impl Catalog {
                 }
                 if let Some(profile) = extra.profiles.remove(&old) {
                     self.items.profiles.insert(key, profile);
+                }
+                if let Some(split) = extra.split.remove(&old) {
+                    self.items.split.insert(key, split);
                 }
             }
             if self.items.kinds.insert(def.id.clone(), key).is_none() {
@@ -906,6 +910,16 @@ impl Sources {
                         loaded.slot["environmental_protection_with_filter"].clone(),
                     )?;
                     catalog.filter_hoods.insert(item, (stats, profile, filter));
+                }
+                let split = super::SplitArmor::read(
+                    def,
+                    &loaded.slot,
+                    &cloth,
+                    loaded.max_damage.unwrap_or(4),
+                )
+                .with_context(|| format!("{}: {id}", loaded.location))?;
+                if let Some(split) = split {
+                    catalog.split.insert(item, split);
                 }
                 if armor.is_none() {
                     if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
@@ -1541,17 +1555,12 @@ impl Loaded {
                 self.slot[key] = n.into();
             }
         }
-        for key in [
-            "covers",
-            "use_action",
-            "resistance",
-            "armor_portion_data",
-            "consumed_slots",
-        ] {
+        for key in ["covers", "use_action", "resistance", "consumed_slots"] {
             if let Some(value) = record.get(key) {
                 self.slot[key] = value.clone();
             }
         }
+        super::protection::inherit(&mut self.slot, &record)?;
         Ok(())
     }
 }

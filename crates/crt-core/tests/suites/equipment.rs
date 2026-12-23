@@ -41,5 +41,7 @@ mod loot;
 mod nesting;
 #[path = "../relic_passives.rs"]
 mod relic_passives;
+#[path = "../split_armor.rs"]
+mod split_armor;
 #[path = "../transfer.rs"]
 mod transfer;

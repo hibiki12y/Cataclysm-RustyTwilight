@@ -81,8 +81,16 @@ impl World<'_> {
         let mut rolls = self.combat_state().armor;
         let added = self.protect_layers(unit, armor_percent, &mut rolls, |armor, shield| {
             hand.map_or_else(
-                || armor.covers_on(part, shield),
-                |side| armor.covers_hand(side, shield),
+                || {
+                    armor
+                        .covers_on(part, shield)
+                        .then(|| armor.coverage_on(part))
+                },
+                |side| {
+                    armor
+                        .covers_hand(side, shield)
+                        .then(|| armor.coverage_hand(side))
+                },
             )
         });
         self.combat_state().armor = rolls;
@@ -97,7 +105,7 @@ impl World<'_> {
         unit: &mut DamageUnit,
         armor_percent: u16,
         rolls: &mut Random,
-        covered: impl Fn(crate::ArmorStats, Option<Side>) -> bool,
+        covered: impl Fn(crate::ArmorStats, Option<Side>) -> Option<u8>,
     ) -> u16 {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
@@ -109,10 +117,8 @@ impl World<'_> {
             .filter_map(|id| {
                 let item = self.instance(id)?.kind;
                 let armor = self.armor_stats(item)?;
-                if !covered(armor, self.shield_side()) {
-                    return None;
-                }
-                Some((id, item, armor.coverage, self.armor_profile(item)?))
+                let coverage = covered(armor, self.shield_side())?;
+                Some((id, item, coverage, self.armor_profile(item)?))
             })
             .collect();
         layers.sort_by_key(|(_, _, _, profile)| profile.layer);
@@ -261,13 +267,11 @@ impl World<'_> {
         self.worn_armor_ids().any(|id| {
             let item = self.instance(id).expect("worn item").kind;
             self.armor_stats(item).is_some_and(|armor| {
-                armor.coverage >= 95
-                    && [Side::Left, Side::Right]
-                        .into_iter()
-                        .any(|side| armor.covers_hand(side, self.shield_side()))
-                    && self
-                        .item_definition(item)
-                        .is_some_and(|def| !def.conductive)
+                [Side::Left, Side::Right].into_iter().any(|side| {
+                    armor.covers_hand(side, self.shield_side()) && armor.coverage_hand(side) >= 95
+                }) && self
+                    .item_definition(item)
+                    .is_some_and(|def| !def.conductive)
             })
         })
     }
@@ -321,3 +325,6 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod split_tests;

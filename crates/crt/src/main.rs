@@ -1462,14 +1462,19 @@ fn run() -> Result<()> {
                 data.weapon_stats(item)
             };
             fields["weapon"] = serde_json::to_value(weapon)?;
+            let split = data.split_armor(item).filter(|_| combat);
             let stats = if combat {
                 data.combat_armor_stats(item)
+                    .or_else(|| split.map(|s| s.stats))
             } else {
                 data.armor_stats(item)
             };
             if let Some(armor) = stats {
                 fields["armor"] = armor_report(armor, None);
-                if let Some(profile) = data.armor_profile(item).filter(|_| combat) {
+                let profile = data
+                    .armor_profile(item)
+                    .or_else(|| split.map(|s| s.profile));
+                if let Some(profile) = profile.filter(|_| combat) {
                     armor_details(&mut fields["armor"], profile, 0);
                 }
             }
@@ -2142,11 +2147,28 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
                 covers.push(id);
             }
         }
+        let mut parts = stats.portion_groups().into_iter().flat_map(|g| g.0);
+        if parts.any(|p| p == crt_core::CoverPart::Mouth) {
+            covers.push("mouth");
+        }
     }
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "slot":slot, "covers":covers, "protection":stats.protection,
         "coverage":stats.coverage, "encumbrance":stats.encumbrance,
-    })
+    });
+    if stats.is_split() {
+        report["portions"] = stats
+            .portion_groups()
+            .into_iter()
+            .map(|(parts, coverage, encumbrance)| {
+                let covers: Vec<_> = parts.into_iter().map(crt_core::CoverPart::id).collect();
+                serde_json::json!({
+                    "covers":covers, "coverage":coverage, "encumbrance":encumbrance,
+                })
+            })
+            .collect();
+    }
+    report
 }
 
 fn gun_report(
