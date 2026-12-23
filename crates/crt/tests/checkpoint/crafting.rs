@@ -122,22 +122,35 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
     assert_eq!(meal, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
-/// Read a real chapter and disassemble the only copy. The acquired recipe
-/// must still be searchable when the book has been reduced to paper.
+/// Read real chapters and disassemble the only copy. BN teaches a cookbook's
+/// dishes by the level before each chapter, so the fourth chapter teaches
+/// them. A learned recipe must still be searchable when the book is paper.
 #[test]
 fn reading_teaches_a_recipe_that_outlives_the_book() {
     let crt = Sandbox::new("");
-    let unread = crt.replay(&["--campaign", "--replay", "+/liver_onion."]);
+    let unread = crt.replay(&["--campaign", "--replay", "+/mayonnaise."]);
     assert_eq!(unread["crafting"]["matches"], 0);
-    let read = crt.replay(&["--campaign", "--replay", ",56b", "--save", SAVE]);
-    assert_eq!(read["learned_recipes"], json!(["liver_onion"]));
-    assert_eq!(read["work_report"]["practice"], 40);
+    let chapters = ",56b,56b,56b,56b";
+    let read = crt.replay(&["--campaign", "--replay", chapters, "--save", SAVE]);
+    assert_eq!(
+        read["learned_recipes"],
+        json!([
+            "fried_tripe",
+            "grilled_sweetbread",
+            "humble_pie",
+            "jam_fruit",
+            "macaroni_helper",
+            "mayonnaise",
+            "stewed_tripe"
+        ])
+    );
+    assert_eq!(read["work_report"]["practice"], 39);
     let recovered = crt.replay(&["--load", SAVE, "--replay", ",56z", "--save", SAVE]);
     let first = recovered["work_report"]["produced"][0].as_u64().unwrap();
     assert_eq!(instance(&recovered, first)["id"], "paper");
-    assert_eq!(recovered["elapsed_moves"], 60_800);
-    let learned = crt.replay(&["--load", SAVE, "--replay", "+/liver_onion.", "--save", SAVE]);
-    assert_eq!(learned["crafting"]["recipe"], "liver_onion");
+    assert_eq!(recovered["elapsed_moves"], 240_800);
+    let learned = crt.replay(&["--load", SAVE, "--replay", "+/mayonnaise.", "--save", SAVE]);
+    assert_eq!(learned["crafting"]["recipe"], "mayonnaise");
     assert_eq!(learned, crt.replay(&["--load", SAVE, "--replay", ""]));
     crt.reject(&["--load", SAVE, "--replay", "+,56b"]);
 }

@@ -285,7 +285,16 @@ impl View {
                 ItemWork::Dismantle => {
                     let mut result =
                         format!("{} {}", work.produced.len(), tr("개 회수", "recovered"));
-                    if let Some(r) = &work.recovery {
+                    // A lesson takes the place of the losses, so both fit.
+                    if let Some(lesson) = work.lesson {
+                        use crt_core::crafting::Lesson;
+                        result.push_str("  ");
+                        result.push_str(match lesson {
+                            Lesson::Learned => tr("+1 제작법", "+1 recipe"),
+                            Lesson::Another => tr("하나 더 분해", "try again"),
+                            Lesson::Unskilled => tr("기술 부족", "low skill"),
+                        });
+                    } else if let Some(r) = &work.recovery {
                         let lost = r.lost_to_damage.saturating_add(r.lost_to_skill);
                         if lost > 0 {
                             result.push_str(&format!(" {lost} {}", tr("개 손실", "lost")));
@@ -313,8 +322,21 @@ impl View {
         };
         if report.completed {
             let time = seconds(u64::from(report.moves));
-            let label = tr("제작 완료", "Crafted");
-            let line = format!("{label}  {time}s  {product}  {}", note(report));
+            let line = match &report.recall {
+                Some(recall) if recall.learned => format!(
+                    "{}  {time}s  {}  {product}",
+                    tr("제작 완료", "Crafted"),
+                    tr("+1 제작법", "+1 recipe")
+                ),
+                recall => {
+                    let label = match recall {
+                        Some(_) => tr("책 보고 제작", "Crafted from book"),
+                        None => tr("제작 완료", "Crafted"),
+                    };
+                    format!("{label}  {time}s  {product}")
+                }
+            };
+            let line = format!("{line}  {}", note(report));
             return Some(fit_name(line.trim_end(), width));
         }
         let Some(job) = game.world.current_craft() else {
@@ -414,6 +436,13 @@ impl View {
         let fixed = if world.in_wave(2) { 18 } else { 17 };
         let page = usize::from(rows.saturating_sub(fixed)).max(1);
         let start = menu.index / page * page;
+        // The book that explains a recipe the survivor does not know.
+        let guide = |id: &str| {
+            let catalog = game.recipes()?;
+            (!game.knows_recipe(id))
+                .then(|| world.recipe_guide(catalog, id))
+                .flatten()
+        };
         for index in start..start + page {
             if let Some(recipe) = recipes.get(index) {
                 let name = self.language.product(game, recipe);
@@ -422,10 +451,11 @@ impl View {
                 } else {
                     (' ', PALE)
                 };
+                let mark = guide(&recipe.id).map_or("", |_| tr("[책] ", "[B] "));
                 lines.push(self.paint(
                     color,
                     line(&format!(
-                        "{pointer} {:>4}   {}   {name}",
+                        "{pointer} {:>4}   {mark}{}   {name}",
                         index + 1,
                         recipe.id
                     )),
@@ -465,6 +495,9 @@ impl View {
                     tr("난이도", "Difficulty"),
                     recipe.difficulty
                 );
+                if let Some(book) = guide(&recipe.id) {
+                    text.push_str(&format!("   {} {}", tr("책", "Book"), book.level));
+                }
                 let bonus = if speed.is_some() {
                     world.craft_dice(id)
                 } else {
@@ -490,7 +523,16 @@ impl View {
                     MINT,
                     line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
                 ),
-                Ok(_) => self.paint(MINT, line(tr("제작 가능", "Ready to craft"))),
+                Ok(_) => {
+                    let mut text = tr("제작 가능", "Ready to craft").to_owned();
+                    if let Some(guide) = guide(&recipe.id) {
+                        let name = data
+                            .item_definition(&guide.book)
+                            .map_or(guide.book.as_str(), |def| def.name.as_str());
+                        text.push_str(&format!("   {}: {name}", tr("책", "Book")));
+                    }
+                    self.paint(MINT, line(&text))
+                }
                 Err(error) => {
                     let reason = error.to_string();
                     let text = if !missing.is_empty() && reason.starts_with("missing accessible") {

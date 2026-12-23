@@ -2039,6 +2039,15 @@ fn run() -> Result<()> {
                         state["crafting"]["matches"] = serde_json::json!(rows.len());
                         state["crafting"]["recipe"] =
                             serde_json::json!(rows.get(session.crafting.index).map(|r| &r.id));
+                        let mission = &session.mission;
+                        if mission.world.recipe_learning() {
+                            let guide = rows
+                                .get(session.crafting.index)
+                                .filter(|r| !mission.knows_recipe(&r.id))
+                                .zip(mission.recipes())
+                                .and_then(|(r, all)| mission.world.recipe_guide(all, &r.id));
+                            state["crafting"]["book"] = serde_json::to_value(guide)?;
+                        }
                     }
                     if session.mode == Mode::Character {
                         state["character_page"] = (session.character_page + 1).into();
