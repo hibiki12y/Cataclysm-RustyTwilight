@@ -50,7 +50,7 @@ fn walk_to(s: &mut Session<'_>, dest: Point) {
 /// real movement, door and climb keys through two checkpoint round trips.
 #[test]
 fn lumbermill_reports_open_a_walkable_mill_and_a_reversible_roof_climb() {
-    let mut s = orders(CampaignRules::default(), NAILS);
+    let mut s = orders(CampaignRules::pinned(), NAILS);
     deliver(&mut s, "nail", 68);
     assert_eq!(s.mission.world.npc_quest(1).unwrap().id, BLANKETS);
     deliver(&mut s, "blanket", 6);
@@ -102,7 +102,7 @@ fn lumbermill_legacy_and_direct_writ_starts_leave_the_merchant_in_place() {
     for (rules, id) in [
         (CampaignRules::CampUpgrades, NAILS),
         (CampaignRules::CampUpgrades, BLANKETS),
-        (CampaignRules::default(), TRADE),
+        (CampaignRules::pinned(), TRADE),
     ] {
         let s = resume(&orders(rules, id));
         let route = &s.mission.campaign.as_ref().unwrap().field_route;

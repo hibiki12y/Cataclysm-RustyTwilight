@@ -525,6 +525,10 @@ mod tests {
     /// the reason away. A wait that reaches its goal has nothing to explain.
     #[test]
     fn an_early_end_names_its_reason() {
+        let start = |stamina| Start {
+            campaign_rules: crate::mission::CampaignRules::pinned(),
+            ..start(stamina)
+        };
         let told = |game: &Session, reason: Option<(&str, &str, u64)>| {
             each_screen(game, |language, frame| {
                 let head = language.text("대기 중단: ", "Wait stopped: ");
