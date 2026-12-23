@@ -693,3 +693,6 @@ pub(super) const ROW: System = System {
     broken,
     ..System::NONE
 };
+
+#[cfg(test)]
+mod tests;

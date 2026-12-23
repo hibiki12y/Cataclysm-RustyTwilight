@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crt_core::{
-    AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, ShotLine,
+    vehicles::TurretFault, AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, ShotLine,
     ShotStop, World,
 };
 use unicode_width::UnicodeWidthStr;
@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER};
 use crate::controls::AimCursor;
 use crate::mission::Mission;
+use crate::view::Language;
 
 pub(super) struct Sight {
     pub target: Point,
@@ -19,6 +20,77 @@ pub(super) struct Sight {
     preview: Result<RangedPreview, Outcome>,
     line: ShotLine,
     thrown: Option<u64>,
+    turret: Option<TurretSight>,
+}
+
+/// What the map cursor of the turret list is aiming.
+pub(crate) struct TurretAim {
+    pub target: Point,
+    /// The turrets that the confirmed square would use, or could.
+    pub turrets: Vec<crt_core::vehicles::TurretRef>,
+    pub group: bool,
+}
+
+/// The sight of a vehicle turret instead of the weapon in the hands.
+struct TurretSight {
+    turrets: usize,
+    group: bool,
+    /// Why the square cannot be fired at.
+    fault: Option<TurretFault>,
+    gun: Option<crt_core::vehicles::TurretView>,
+}
+
+/// The name of an item type that a turret mounts or fires.
+pub(crate) fn turret_name(language: Language, game: &Mission, kind: crt_core::Item) -> String {
+    let view = View {
+        language,
+        color: false,
+    };
+    view.item(game, kind).1.to_owned()
+}
+
+/// Why a turret refuses, in the words of the player.
+pub(crate) fn turret_fault(language: Language, fault: TurretFault, tanks: bool) -> String {
+    use TurretFault::*;
+    let (ko, en) = match fault {
+        NoPower { need_kj, .. } => {
+            return language
+                .text("전력이 부족합니다: {} kJ 필요", "Not enough power: needs {} kJ")
+                .replace("{}", &need_kj.to_string())
+        }
+        Broken => ("부서진 포탑입니다.", "The turret is broken."),
+        Unsupported => ("쏠 수 없는 포탑입니다.", "This turret does not work."),
+        NoAmmo if tanks => (
+            "탱크에 맞는 액체가 부족합니다.",
+            "Not enough liquid in the tanks.",
+        ),
+        NoAmmo => ("포탑에 탄약이 없습니다.", "The turret is out of ammo."),
+        OutOfRange => ("포탑 사거리 밖입니다.", "Out of the turret's range."),
+        NotAtControls => (
+            "운전석에 앉거나 포탑 칸에 서세요.",
+            "Sit at the controls or stand at the turret.",
+        ),
+        HandOnly => (
+            "포탑 칸에 서야 쏠 수 있습니다.",
+            "You must stand at this turret to fire it.",
+        ),
+        ArmedHands => ("손에 든 무기를 먼저 내리세요.", "Put away your weapon first."),
+        OutOfReach => ("포탑 옆에서 하세요.", "Stand next to the turret."),
+        NoMagazine => ("맞는 탄약이나 탄창이 없습니다.", "No fitting ammo or magazine."),
+        Full => ("이미 가득 찼습니다.", "It is already full."),
+        Empty => ("장전된 탄약이 없습니다.", "It is not loaded."),
+        TanksOnly => (
+            "이 포탑은 탱크의 액체를 씁니다.",
+            "This turret uses liquid from the tanks.",
+        ),
+        NoUnload => (
+            "이 포탑의 탄약은 뺄 수 없습니다.",
+            "This turret cannot be unloaded.",
+        ),
+        NoStorage => ("뺀 탄약을 둘 곳이 없습니다.", "No room for the rounds."),
+        Blocked => ("지금은 할 수 없습니다.", "You cannot do that now."),
+    };
+    language.text(ko, en).to_owned()
 }
 
 impl Sight {
@@ -36,6 +108,48 @@ impl Sight {
             preview,
             line,
             thrown,
+            turret: None,
+        }
+    }
+
+    /// The path, range and spread from the turret that the confirmed square
+    /// would use first. Nothing unseen is named.
+    pub fn turret(world: &World, aim: TurretAim) -> Self {
+        let TurretAim {
+            target,
+            turrets,
+            group,
+        } = aim;
+        let reaching = turrets
+            .iter()
+            .find(|&&at| world.turret_preview(at, target).is_ok());
+        let at = reaching.or(turrets.first()).copied();
+        let preview = at.map_or(Err(TurretFault::Unsupported), |at| {
+            world.turret_preview(at, target)
+        });
+        let path = at.map_or_else(Vec::new, |at| world.turret_path(at, target));
+        let stop = preview
+            .as_ref()
+            .ok()
+            .and_then(|p| p.blocked_at)
+            .filter(|&at| world.can_see(at))
+            .map(ShotStop::Obstacle);
+        Self {
+            target,
+            path: path.iter().copied().collect(),
+            line: ShotLine {
+                reach: path,
+                meets: None,
+                stop,
+            },
+            turret: Some(TurretSight {
+                turrets: turrets.len(),
+                group,
+                fault: preview.as_ref().err().copied(),
+                gun: at.and_then(|at| world.turret(at)),
+            }),
+            preview: preview.map_err(|_| Outcome::OutOfRange),
+            thrown: None,
         }
     }
 
@@ -545,6 +659,21 @@ impl View {
                     }
                 }
             }
+        } else if let Some(turret) = &sight.turret {
+            if turret.group {
+                rows.push(label(&format!(
+                    "{} {}",
+                    tr("포탑", "Turrets"),
+                    turret.turrets
+                )));
+            }
+            if let Some(gun) = &turret.gun {
+                rows.push(self.paint(PALE, label(&turret_name(self.language, game, gun.gun))));
+                if let Some(ammo) = gun.ammo {
+                    let name = turret_name(self.language, game, ammo);
+                    rows.push(label(&format!("{name} {}", gun.rounds)));
+                }
+            }
         } else if let Some(gun) = world.wielded_ranged() {
             let name = self.name_of(game, world.weapon_instance(), gun.weapon);
             rows.push(self.paint(PALE, name.fit(width)));
@@ -586,7 +715,7 @@ impl View {
                     tr("분산", "Dispersion"),
                     preview.dispersion
                 )));
-                if !throw {
+                if !throw && sight.turret.is_none() {
                     rows.push(if preview.aim_cost == 0 {
                         self.paint(MINT, tr("조준 완료", "Fully aimed"))
                     } else {
@@ -640,7 +769,13 @@ impl View {
                 });
             }
             Err(reason) => {
-                if *reason == Outcome::OutOfRange {
+                if let Some(gun) = sight.turret.as_ref().and_then(|t| t.gun.as_ref()) {
+                    rows.push(label(&format!(
+                        "{} {}",
+                        tr("최대 거리", "Max range"),
+                        gun.range
+                    )));
+                } else if *reason == Outcome::OutOfRange {
                     let range = match sight.thrown {
                         Some(id) => world.throw_range(id),
                         None => world.wielded_ranged().map(|gun| gun.range),
@@ -649,7 +784,7 @@ impl View {
                         rows.push(label(&format!("{} {range}", tr("최대 거리", "Max range"))));
                     }
                 }
-                if !throw {
+                if !throw && sight.turret.is_none() {
                     if let Some(raw) = world.reload_cost() {
                         rows.push(label(&format!(": {} {}s", tr("장전", "Reload"), time(raw))));
                     }
@@ -690,6 +825,20 @@ impl View {
 
     pub(super) fn aim_hint(&self, sight: &Sight) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        if let Some(turret) = &sight.turret {
+            if let Some(fault) = turret.fault {
+                let text = if turret.group && fault == TurretFault::OutOfRange {
+                    tr(
+                        "어느 포탑도 닿지 않음 · 조준 시간은 듦",
+                        "No turret reaches · aiming takes time",
+                    )
+                    .to_owned()
+                } else {
+                    turret_fault(self.language, fault, false)
+                };
+                return self.paint(DANGER, format!("  {text}"));
+            }
+        }
         match &sight.preview {
             Err(outcome) => self.paint(DANGER, format!("  {}", self.ranged_error(*outcome))),
             Ok(_) => self.paint(

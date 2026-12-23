@@ -1,6 +1,7 @@
 //! Vehicle turrets fired and loaded by the survivor, with the guns and rounds
 //! of BN and small made-up vehicles.
 use crt_core::{
+    DamageType,
     vehicles::{TurretFault, TurretPost, TurretRef, VehicleAction, VehicleCatalog, VehicleWork},
     Calendar, Catalog, Direction::East, MapSpec, Point, Survivor, Wave, World,
 };
@@ -369,4 +370,40 @@ fn removing_a_turret_returns_its_loaded_gun() {
     assert_eq!(w.instance(gun).map(|i| i.kind), data().item_kind("m249"));
     let load = w.ranged_weapon(gun).unwrap();
     assert_eq!(u64::from(load.rounds), rounds);
+}
+
+/// A broken turret drops nothing: BN leaves scraps, and the gun with its
+/// load is gone from the save.
+#[test]
+fn broken_turrets_lose_their_gun_and_ammunition() {
+    let mut w = loaded_m249();
+    let parts = |w: &World<'_>| save(w)["vehicles"]["vehicles"][0]["parts"].to_string();
+    assert!(parts(&w).contains("\"turret\""));
+    w.damage_vehicle_part(1, AT.part, DamageType::True, 999)
+        .unwrap();
+    assert!(!parts(&w).contains("\"turret\""));
+    assert_eq!(w.fire_turret(AT, p(20, 10)), Err(TurretFault::Broken));
+}
+
+/// A campaign from before this package has no turrets: nothing is listed,
+/// nothing fires and nothing new is saved.
+#[test]
+fn an_older_campaign_has_no_turrets() {
+    let map: MapSpec =
+        serde_json::from_value(json!({"fill_ter":"t_floor","rows":vec![".".repeat(80); 21]}))
+            .unwrap();
+    let mut w = World::new(map.build(data()).unwrap(), p(10, 9)).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_vehicles(&cars("m249", "turret_mount"), Calendar::default())
+        .unwrap();
+    w.spawn_vehicle("rig", SEAT, East, 100).unwrap();
+    assert!(!w.turrets_enabled());
+    assert!(w.vehicle_turrets(1).is_empty());
+    let saved = save(&w);
+    assert!(w.fire_turret(AT, p(20, 10)).is_err());
+    assert_eq!(save(&w), saved);
+    assert!(!saved.to_string().contains("\"turret\""));
 }

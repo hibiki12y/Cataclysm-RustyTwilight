@@ -11,6 +11,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &containers::CONTENTS,
     &containers::PUT_IN,
     &vehicles::DEVICE_LIST,
+    &turrets::PANEL,
     &messages::PANEL,
     &mobility::actions::PANEL,
     &zones::PANEL,
