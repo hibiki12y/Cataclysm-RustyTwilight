@@ -436,3 +436,96 @@ fn a_changed_running_state_does_not_load() {
         assert!(!matches!(loaded, Ok(Ok(()))), "{to}");
     }
 }
+
+/// A candle that lies in shallow water is out at once. Water reaches no
+/// candle that lies on dry ground.
+#[test]
+fn water_puts_out_a_candle_on_the_floor() {
+    static MAP: OnceLock<MapSpec> = OnceLock::new();
+    let spec = MAP.get_or_init(|| {
+        serde_json::from_value(json!({"rows":["..~."],"fill_ter":"t_floor",
+            "terrain":{"~":"t_water_sh"}}))
+        .unwrap()
+    });
+    let mut fresh = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+    fresh.enable_wave(Wave::CURRENT).unwrap();
+    fresh.set_survivor(Survivor::new(data())).unwrap();
+    fresh.enable_injuries().unwrap();
+    fresh.enable_combat().unwrap();
+    for (position, lit) in [(BESIDE, false), (Point { x: 0, y: 0 }, true)] {
+        let mut w = fresh.clone();
+        let candle = candle(&mut w);
+        let drop = Action::Drop {
+            id: candle,
+            count: 1,
+            position,
+        };
+        assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+        wait(&mut w, 2);
+        assert_eq!(name(&w, candle) == "candle_lit", lit, "{position:?}");
+        reload(&w, fresh.clone());
+    }
+}
+
+/// A lamp in a vehicle burns there and leaves its cell in the same hold, and
+/// the game loads again while it burns and after it.
+#[test]
+fn a_lamp_in_a_vehicle_keeps_its_cell_in_the_hold() {
+    let spec = || -> MapSpec {
+        serde_json::from_value(json!({"rows":vec![".".repeat(30);30],"fill_ter":"t_pavement"}))
+            .unwrap()
+    };
+    let calendar = Calendar::new(45, 0, 30).unwrap();
+    let start = || {
+        let map = spec().build(data()).unwrap();
+        let mut w = World::new(map, Point { x: 9, y: 9 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_environment(calendar, 42).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), calendar)
+            .unwrap();
+        w
+    };
+    let mut fresh = start();
+    fresh
+        .spawn_vehicle(
+            "ice_cream_cart",
+            Point { x: 10, y: 10 },
+            crt_core::Direction::East,
+            0,
+        )
+        .unwrap();
+    let mut w = fresh.clone();
+    let cell = w
+        .give_starting_item(data().item_kind("light_battery_cell").unwrap())
+        .unwrap();
+    w.set_initial_charge(cell, 2).unwrap();
+    let lamp = w
+        .give_starting_item(data().item_kind("flashlight").unwrap())
+        .unwrap();
+    use_it(&mut w, lamp, "transform");
+    w.vehicle_action(1, crt_core::vehicles::VehicleAction::Store(lamp))
+        .unwrap();
+    let load = |w: &World<'static>| {
+        let saved = w.snapshot().unwrap();
+        let mut copy = start();
+        copy.restore_snapshot(&saved, |_| Ok(start())).unwrap();
+        assert_eq!(
+            serde_json::to_string(&copy.snapshot().unwrap()).unwrap(),
+            serde_json::to_string(&saved).unwrap()
+        );
+    };
+    assert!(w.tool_running(lamp));
+    load(&w);
+    wait(&mut w, 100);
+    assert!(!w.tool_running(lamp));
+    let hold = &w.vehicle(1).unwrap().cargo;
+    assert!(hold.contains(&lamp) && hold.contains(&cell), "{hold:?}");
+    assert_eq!(
+        w.item_id(w.cargo_item(cell).unwrap().kind),
+        "light_battery_cell"
+    );
+    load(&w);
+}
