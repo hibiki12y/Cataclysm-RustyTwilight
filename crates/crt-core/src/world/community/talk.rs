@@ -24,34 +24,18 @@ mod conditions;
 mod effects;
 mod papers;
 mod topics;
+mod variables;
 use conditions::{Condition, Who};
 use effects::Effect;
 pub(super) use topics::Topics;
 use topics::{Factor, Line, Outcome, Reply, Switch, TrialKind, Wording, BACK, DONE};
+use variables::Values;
 
 /// The first wave with these conversations.
 pub(super) const WAVE: u16 = 2;
 /// Going round in circles forgets the oldest topics.
 const DEEPEST: usize = 64;
-/// Variables that CRT's own dialogues with Dave, the scavenger, the scientist
-/// and the food fan write. Mission definitions add theirs while loading.
-const KEPT: &[&str] = &[
-    "dialogue_foodperson_npc_failed_training",
-    "dialogue_foodperson_npc_foodpersons_sharing",
-    "dialogue_foodperson_npc_success_training",
-    "dialogue_intercom_completed_free_merchants_hub_delivery_1",
-    "dialogue_necropolis_npc_necro_gave_clearance",
-    "general_recruit_beggars_recruited",
-    "general_recruit_dave_happy",
-    "knowledge_flag_Uyen_teach",
-    "mission_Boris_mission_1_cleanup_asked",
-    "mission_Dave_Permission",
-    "mission_cleanup_promises_Boris_mission_1",
-    "mission_docmission_1_micro_got",
-];
-
 type Effects = BTreeMap<String, Option<u64>>;
-type Values = BTreeMap<String, String>;
 
 /// What talking left behind in one resident.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -138,13 +122,15 @@ struct Regard {
 }
 
 /// What the player takes from one conversation to the next.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct Memory {
-    rng: Random,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// Starts with the first roll.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rng: Option<Random>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     vars: Values,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     effects: Effects,
 }
 
@@ -265,6 +251,7 @@ pub(super) const TALK: Feature = Feature {
     wave: WAVE,
     check: Some(|case| {
         ensure!(case.sound_memory(), "invalid memory of conversations");
+        ensure!(case.sound_variables(), "invalid variables of conversations");
         let talk = case.npc.features.talk.as_ref();
         ensure!(
             talk.map_or(true, |talk| case.sound(talk)),
@@ -297,7 +284,6 @@ impl Case<'_, '_> {
             && talk.first.as_deref().map_or(true, known)
             && talk.quest.map_or(true, |i| i < npc.quests().count())
             && (talk.open.is_empty() || talk.met && npc.alive() && !npc.hostile)
-            && sound_values(&talk.vars, Who::Resident, topics)
             && sound_effects(&talk.effects, Who::Resident, topics, w.elapsed_moves)
             && talk.traits.iter().all(|id| topics.teaches(id))
             && self.sound_past(talk)
@@ -315,7 +301,11 @@ impl Case<'_, '_> {
             let opens = |test: &dyn Fn(&topics::Opener) -> bool| {
                 topic.is_some_and(|topic| topic.openers.iter().any(test))
             };
-            past.vars.keys().all(|key| opens(&|o| o.writes(who, key)))
+            let topics = &self.data().0.topics;
+            let changes = |o: &topics::Opener, key: &str| {
+                o.writes(who, key) || topics.keeps(key) && self.world.steps(&o.act) > 0
+            };
+            past.vars.keys().all(|key| opens(&|o| changes(o, key)))
                 && past.effects.keys().all(|id| opens(&|o| o.affects(who, id)))
         })
     }
@@ -324,7 +314,6 @@ impl Case<'_, '_> {
         let topics = &self.data().0.topics;
         self.saved.talk.as_ref().map_or(true, |memory| {
             self.world.in_wave(WAVE)
-                && sound_values(&memory.vars, Who::Player, topics)
                 && sound_effects(
                     &memory.effects,
                     Who::Player,
@@ -340,11 +329,6 @@ impl Case<'_, '_> {
 }
 
 /// Only a topic can have left these behind.
-fn sound_values(vars: &Values, who: Who, topics: &Topics) -> bool {
-    vars.keys()
-        .all(|key| topics.writes(who, key) && !topics.keeps(key))
-}
-
 fn sound_effects(effects: &Effects, who: Who, topics: &Topics, now: u64) -> bool {
     effects
         .iter()
@@ -485,16 +469,7 @@ impl<'w, 'd> Scene<'w, 'd> {
         if let Some(past) = self.past(who).and_then(|past| past.vars.get(key)) {
             return past.as_deref();
         }
-        let w = self.world;
-        let kept = w.mission_variables().and_then(|vars| match who {
-            Who::Player => vars.player.get(key),
-            Who::Resident => vars.residents.get(&self.npc.id)?.get(key),
-        });
-        let own = || match who {
-            Who::Player => w.talk_memory()?.vars.get(key),
-            Who::Resident => self.talk()?.vars.get(key),
-        };
-        kept.or_else(own).map(String::as_str)
+        self.world.talk_variable(self.npc.id, who, key)
     }
 
     fn past(&self, who: Who) -> Option<&'w Past> {
@@ -1338,7 +1313,7 @@ impl<'d> World<'d> {
     }
 
     fn try_talk(&mut self, chance: u8) -> bool {
-        let success = chance == 100 || self.talk_memory_mut().rng.below(100) < u64::from(chance);
+        let success = chance == 100 || self.talk_rolls().below(100) < u64::from(chance);
         let practice = u32::from(100 - chance) / if success { 10 } else { 7 };
         if practice > 0 {
             self.practice("speech", practice, 10);
@@ -1356,7 +1331,7 @@ impl<'d> World<'d> {
             if !speaks || matches!(next, DONE | BACK | "TALK_TRAIN") {
                 return None;
             }
-            self.talk_memory_mut().rng.next()
+            self.talk_rolls().next()
         };
         let mut scene = self.scene(id)?;
         (scene.roll, scene.item) = (Some(roll), item);
@@ -1400,7 +1375,7 @@ impl<'d> World<'d> {
     }
 
     fn push_topic(&mut self, id: u32, topic: String, item: Option<String>) {
-        let roll = self.talk_memory_mut().rng.next();
+        let roll = self.talk_rolls().next();
         let open = &mut self.talk_mut(id).open;
         // Asking the same again needs no second way back.
         if open.last().is_some_and(|last| last.topic == topic) {
@@ -1428,10 +1403,7 @@ impl<'d> World<'d> {
         };
         let (topic, item) = (open.topic.clone(), open.item.clone());
         let sides = [Who::Player, Who::Resident];
-        let old = sides.map(|who| {
-            let vars = self.talk_variables(id, who).clone();
-            (vars, self.talk_effects(id, who).clone())
-        });
+        let old = sides.map(|who| self.talk_state(id, who));
         let (mut acted, mut applied) = (false, false);
         for opener in data
             .0
@@ -1460,10 +1432,7 @@ impl<'d> World<'d> {
             acted |= opener.act.acts();
             applied = true;
         }
-        let new = sides.map(|who| {
-            let vars = self.talk_variables(id, who).clone();
-            (vars, self.talk_effects(id, who).clone())
-        });
+        let new = sides.map(|who| self.talk_state(id, who));
         let [player, resident] = [0, 1].map(|i| Past::between(&old[i], &new[i]));
         self.talk_mut(id).before = Before { player, resident };
         if applied {
@@ -1525,21 +1494,15 @@ impl<'d> World<'d> {
     }
 
     fn talk_memory_mut(&mut self) -> &mut Memory {
-        let seed = self.combat.0;
         let c = self.community.as_mut().expect("enabled");
-        let seed = c.teacher_seed.unwrap_or(seed) ^ 0x7461_6c6b_5f72_6e67;
-        c.state.talk.get_or_insert_with(|| Memory {
-            rng: Random(seed),
-            vars: BTreeMap::new(),
-            effects: BTreeMap::new(),
-        })
+        c.state.talk.get_or_insert_with(Memory::default)
     }
 
-    fn talk_variables(&mut self, id: u32, who: Who) -> &mut Values {
-        match who {
-            Who::Player => &mut self.talk_memory_mut().vars,
-            Who::Resident => &mut self.talk_mut(id).vars,
-        }
+    fn talk_rolls(&mut self) -> &mut Random {
+        let c = self.community.as_ref().expect("enabled");
+        let seed = c.teacher_seed.unwrap_or(self.combat.0) ^ 0x7461_6c6b_5f72_6e67;
+        let rng = &mut self.talk_memory_mut().rng;
+        rng.get_or_insert(Random(seed))
     }
 
     fn talk_effects(&mut self, id: u32, who: Who) -> &mut Effects {

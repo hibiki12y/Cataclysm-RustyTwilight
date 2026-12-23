@@ -320,7 +320,7 @@ impl World<'_> {
         }
         let scene = self.scene(id)?;
         let value = self.mission_definition(&scene.quest()?.1.id)?.value;
-        let points = cash_to_favor(value, &mut self.talk_memory_mut().rng);
+        let points = cash_to_favor(value, self.talk_rolls());
         let share = |by| if by == 0 { 0 } else { points / by };
         Some(Opinion {
             trust: share(shares.trust),
@@ -463,7 +463,7 @@ impl World<'_> {
             Effect::Equipment => {
                 let count = self.npc(id).map_or(0, |n| n.stock.len());
                 ensure!(count > 0, "nothing to give");
-                let pick = self.talk_memory_mut().rng.below(count as u64) as usize;
+                let pick = self.talk_rolls().below(count as u64) as usize;
                 let n = self.npc(id).expect("registered");
                 let name = n.stock.keys().nth(pick).expect("in stock").clone();
                 *change -= i64::from(self.npc_buy_price(id, &name).unwrap_or(0));

@@ -410,9 +410,12 @@ impl World<'_> {
         }
         c.state.events = Some(events);
         c.origin = Some(std::sync::Arc::new(origin));
+        self.hand_over_variables();
         Ok(())
     }
 
+    /// The variables that missions own. Without the conversations of BN these
+    /// are all there are, see [`World::dialogue_variables`].
     pub fn mission_variables(&self) -> Option<&MissionVariables> {
         Some(&self.community.as_ref()?.state.events.as_ref()?.variables)
     }

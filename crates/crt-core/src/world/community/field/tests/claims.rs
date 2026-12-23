@@ -39,6 +39,7 @@ mod packs;
 mod robots;
 mod talk;
 mod tracker;
+mod variables;
 
 fn fixture(
     player: serde_json::Value,

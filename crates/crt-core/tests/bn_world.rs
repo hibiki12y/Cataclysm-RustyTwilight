@@ -2209,8 +2209,10 @@ fn mission_events_keep_native_slots_and_award_a_local_followup_once() {
         skills: Default::default(),
     };
     assert_eq!(w.mission_variables().unwrap().player.len(), 1);
+    // No mission writes this one, so the conversations keep it.
+    assert!(w.mission_variables().unwrap().residents.is_empty());
     assert_eq!(
-        w.mission_variables().unwrap().residents[&1]["npctalk_var_dialogue_trade_local"],
+        w.dialogue_variables().unwrap().residents[&1]["npctalk_var_dialogue_trade_local"],
         "yes"
     );
     assert!(w.interact_npc(1, NpcAction::Accept).is_err());

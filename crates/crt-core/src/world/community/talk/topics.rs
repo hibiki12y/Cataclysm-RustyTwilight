@@ -189,7 +189,7 @@ struct Draw {
 impl Topics {
     pub(in crate::world::community) fn read(rows: &[Value]) -> Self {
         let mut topics = Self::default();
-        for key in super::KEPT {
+        for key in super::variables::KEPT {
             topics.kept.insert(format!("npctalk_var_{key}"));
         }
         for row in rows {
