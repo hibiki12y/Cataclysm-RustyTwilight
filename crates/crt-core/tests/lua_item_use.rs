@@ -1,7 +1,7 @@
 #![cfg(feature = "lua")]
 //! Exercise the bundled script with real physical items and cosmetic mutations.
 use crt_core::{
-    mods::ModIndex, Action, Catalog, Direction, MapSpec, Outcome, Point, Survivor, World,
+    mods::ModIndex, Action, BnSave, Catalog, Direction, MapSpec, Outcome, Point, Survivor, World,
 };
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
@@ -143,4 +143,67 @@ fn the_cutting_action_requires_an_enabled_survivor_mutation_set() {
         .enable_lua(&d.start_lua(&["change_hairstyle"]).unwrap())
         .is_err());
     assert_eq!(save(&w), before);
+}
+
+/// A BN import of a pack in which `tool` holds its cell. `rows` is the floor.
+fn imported(d: &'static Catalog, rows: serde_json::Value, pack: serde_json::Value) -> World<'static> {
+    let player = json!({"turn":90062,"player":{"name":"Owner","abs_pos":[-20,60,1],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
+        "traits":["hair_black","hair_long"],"worn":[{"typeid":"backpack"}],"inv":pack}});
+    let save = BnSave::parse(&format!("# version 30\n{player}"), d).unwrap();
+    let spec: MapSpec = serde_json::from_value(rows).unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w
+}
+
+/// The item `kind` in the pack, and the cell inside it.
+fn with_cell(w: &World, kind: &str) -> (u64, u64) {
+    let tool = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == kind)
+        .expect("tool")
+        .id;
+    let cell = w.nested(tool).next().expect("its cell").id;
+    (tool, cell)
+}
+
+fn holding(kind: &str, cell: &str, charges: u32) -> serde_json::Value {
+    json!({"typeid":kind,"contents":{"items":[{"typeid":cell,"contents":{"items":[
+        {"typeid":"battery","charges":charges}]}}]}})
+}
+
+/// A trimmer from a BN save keeps its cell inside, and a haircut spends that
+/// cell before a fuller loose one. Import such a pack, cut and load again.
+#[test]
+fn a_trimmer_runs_on_the_cell_inside_it() {
+    let start = || {
+        let pack = json!([
+            {"typeid":"survivor_hairtrimmer"},
+            holding("elec_hairtrimmer", "light_minus_battery_cell", 20),
+            {"typeid":"light_minus_battery_cell","contents":{"items":[
+                {"typeid":"battery","charges":30}]}}
+        ]);
+        let mut w = imported(data(), json!({"rows":["...."],"fill_ter":"t_floor"}), pack);
+        w.enable_lua(&data().start_lua(&["change_hairstyle"]).unwrap())
+            .unwrap();
+        w
+    };
+    let mut w = start();
+    let (trimmer, own) = with_cell(&w, "elec_hairtrimmer");
+    let loose = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "light_minus_battery_cell")
+        .unwrap()
+        .id;
+    let colors = w.lua_hair_menu(trimmer, Some(2)).unwrap();
+    let red = colors.options.iter().find(|(_, row)| row.0.ends_with("red"));
+    let red = *red.unwrap().0;
+    assert_eq!(w.lua_haircut(trimmer, 2, red).unwrap(), Some(true));
+    assert_eq!(w.battery(own).unwrap().charges, 10);
+    assert_eq!(w.battery(loose).unwrap().charges, 30);
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(save(&copy), save(&w));
 }
