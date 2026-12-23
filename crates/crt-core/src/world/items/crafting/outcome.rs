@@ -616,6 +616,10 @@ impl World<'_> {
             "invalid progress of a craft"
         );
         self.check_parts(recipes, recipe, job.batch, held)?;
+        ensure!(
+            held.parts().all(|part| part.sound_media(self)),
+            "invalid medium of an ingredient"
+        );
         self.items.unfinished = Some(held.clone());
         Ok(())
     }

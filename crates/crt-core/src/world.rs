@@ -1150,6 +1150,8 @@ impl<'a> World<'a> {
         if self.hp == 0 {
             self.cancel_pursuits();
         }
+        // After everything that can still kill a resident in this step.
+        self.settle_residents();
         self.observe();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.

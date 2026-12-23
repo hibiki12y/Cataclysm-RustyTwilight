@@ -52,6 +52,13 @@ impl Part {
             own: None,
         }
     }
+    /// Whether the records that this part and its own parts name are kept.
+    pub(super) fn sound_media(&self, w: &World) -> bool {
+        let own = self.own.as_ref().and_then(|own| own.medium_origin());
+        let mut prior = self.prior.iter().flat_map(|h| h.parts.iter().flatten());
+        own.map_or(true, |origin| w.keeps_records(origin)) && prior.all(|p| p.sound_media(w))
+    }
+
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
         let start = ids.len();
         world.make_aged_product(

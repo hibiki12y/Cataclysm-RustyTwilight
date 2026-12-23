@@ -201,6 +201,9 @@ pub(super) struct Items {
     /// Ordinary BN analysis files have no mission_id. Preserve the media
     /// and count from the import. The mission log owns subsequent removals.
     pub(super) analysis_files: Option<BTreeMap<u64, (Item, u16)>>,
+    /// A medium that came back from an abandoned craft under a new id, with
+    /// the id under which the import and the mission log know its files.
+    pub(super) moved_media: BTreeMap<u64, u64>,
     food_clock: Option<temperature::FoodClock>,
     /// A cowl may spend its last charge on activation. Rebuilt from the
     /// active flag and explicit zero charge when a checkpoint is opened.
