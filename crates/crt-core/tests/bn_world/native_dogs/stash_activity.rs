@@ -461,6 +461,72 @@ fn native_stash_reloads_after_fire_burns_a_delivered_item() {
     reload(&loaded);
 }
 
+/// Remove the floor record of item `id` from a saved world, or take one of
+/// its charges.
+fn edit_delivery(value: &mut Value, id: u64, gone: bool) {
+    match value {
+        Value::Array(rows) => {
+            if gone {
+                rows.retain(|row| row["object"]["id"] != json!(id));
+            }
+            rows.iter_mut().for_each(|row| edit_delivery(row, id, gone));
+        }
+        Value::Object(map) => {
+            // A record keeps the charges of a pack beside its object.
+            if !gone && map.get("object").is_some_and(|o| o["id"] == json!(id)) {
+                assert_eq!(map.insert("loose".into(), json!(1)), Some(json!(2)));
+            }
+            map.values_mut().for_each(|v| edit_delivery(v, id, gone));
+        }
+        _ => {}
+    }
+}
+
+/// Only fire excuses a delivery on the floor that no longer matches the
+/// queue. The test edits the save after the first delivery: the chocolate is
+/// gone or has one charge less. A game with the burning rule loads it, and a
+/// game of 0.209.0, where fire burns no item, refuses it.
+#[test]
+fn only_a_game_with_burning_fuel_accepts_a_changed_delivery() {
+    let f = files();
+    edit_native(&f, "test.sav", |j| {
+        let mut previous = vec![json!({"typeid":"bandages","charges":2})];
+        previous.extend(vec![json!({"typeid":"rope_6"}); 8]);
+        j["active_monsters"][0]["inv"] = Value::Array(previous);
+        let p = &mut j["player"];
+        p["moves"] = json!(-2);
+        p["inv"][2] = json!({"typeid":"chocolate","charges":3,"id":ROCK+3});
+        p["activity"]["actor"]["actor_data"]["items"] = json!([[ROCK + 3, 2, 108], [ROCK, 1, 112]]);
+    });
+    let new = f.load().unwrap();
+    let mut old = serde_json::to_value(&new).unwrap();
+    old["wave"] = json!(crt_core::Wave::of_release("0.209.0").unwrap());
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    for (s, accepted) in [(&new, true), (&old, false)] {
+        let mut w = game(s);
+        assert_eq!(w.continue_pet_stash(1).unwrap().dropped, 1);
+        let delivered = w
+            .instances()
+            .find(|it| it.position.is_some() && w.item_id(it.kind) == "chocolate")
+            .unwrap()
+            .id;
+        let saved = state(&w);
+        for gone in [true, false] {
+            let mut changed = saved.clone();
+            edit_delivery(&mut changed, delivered, gone);
+            let changed: WorldSnapshot = serde_json::from_value(changed).unwrap();
+            let loaded = game(s).restore_snapshot(&changed, |_| unreachable!());
+            match loaded {
+                Ok(()) => assert!(accepted, "gone: {gone}"),
+                Err(error) => {
+                    assert!(!accepted, "gone: {gone}: {error:#}");
+                    assert!(format!("{error:#}").contains("changed BN stash delivery"));
+                }
+            }
+        }
+    }
+}
+
 /// The original ammunition pack still contains 43 rounds after the split.
 /// Check the delivered seven as well, both in the bag and on a full bag's tile.
 #[test]
