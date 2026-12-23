@@ -1133,7 +1133,7 @@ mod tests {
                 monster("pusher", &["PUSH_MON", "SEES"]),
                 monster("steed", &[]),
             ]);
-            Catalog::from_json(&Value::from(rows).to_string()).unwrap()
+            Catalog::from_json(&rows.to_string()).unwrap()
         })
     }
 
