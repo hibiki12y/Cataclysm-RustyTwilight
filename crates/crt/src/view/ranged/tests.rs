@@ -1,7 +1,7 @@
 use super::result_text;
 use crate::{
-    mission::{Mission, Phase},
     controls::Session,
+    mission::{Mission, Phase},
     view::{Language, View, MIN_COLS, MIN_ROWS},
 };
 use crt_core::{
@@ -70,10 +70,7 @@ fn a_graded_shot_names_its_grade() {
 fn only_the_players_attack_counts_in_a_graded_campaign() {
     let log = [
         attack(Combatant::Player, HitResult::Miss),
-        attack(
-            Combatant::Monster("mon_turret".into()),
-            HitResult::Critical,
-        ),
+        attack(Combatant::Monster("mon_turret".into()), HitResult::Critical),
     ];
     assert_eq!(
         text(&log, true, false, false),
@@ -101,10 +98,9 @@ fn graded_lines_fit_the_narrow_screen() {
 }
 
 fn graded_mission(data: &Catalog, wave: Option<Wave>) -> Session<'_> {
-    let spec: MapSpec =
-        serde_json::from_value(serde_json::json!({"rows": vec![".".repeat(20); 6],
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({"rows": vec![".".repeat(20); 6],
             "fill_ter": "floor"}))
-        .unwrap();
+    .unwrap();
     let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
     if let Some(wave) = wave {
         world.enable_wave(wave).unwrap();

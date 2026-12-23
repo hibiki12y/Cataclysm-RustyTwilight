@@ -3,9 +3,10 @@
 //! penetration 2 against 9 armor deals 18 at factor 1.
 
 use crt_core::{
+    character::CharacterProfile,
     Action::{Aim, Pickup, Reload, Shoot, Throw, ToggleInstance},
-    character::CharacterProfile, AttackReport, AttackSource, Catalog, Combatant, HitResult, MapSpec,
-    Outcome, Point, Survivor, Wave, World, WorldSnapshot,
+    AttackReport, AttackSource, Catalog, Combatant, HitResult, MapSpec, Outcome, Point, Survivor,
+    Wave, World, WorldSnapshot,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -21,55 +22,79 @@ fn data() -> &'static Catalog {
 
 /// The fixture, with the effects of the `nogib` round given.
 fn catalog(effects: &[&str]) -> Catalog {
-        let mut rows = vec![
-            json!({"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"}),
-            json!({"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":4,
+    let mut rows = vec![
+        json!({"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"}),
+        json!({"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":4,
                 "skill":"pistol","bashing":2,"dispersion":18,"recoil":30,"range":14,"reload":80}),
-            json!({"type":"AMMO","id":"round","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,
+        json!({"type":"AMMO","id":"round","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,
                 "damage":{"damage_type":"bullet","amount":25,"armor_penetration":2},"recoil":120}),
-            json!({"type":"AMMO","id":"buck","copy-from":"round","shot":{"count":5,"half_angle":0}}),
-            json!({"type":"AMMO","id":"spread","copy-from":"round","shot":{"count":5,"half_angle":30}}),
-            json!({"type":"AMMO","id":"nogib","copy-from":"round","effects":effects,
+        json!({"type":"AMMO","id":"buck","copy-from":"round","shot":{"count":5,"half_angle":0}}),
+        json!({"type":"AMMO","id":"spread","copy-from":"round","shot":{"count":5,"half_angle":30}}),
+        json!({"type":"AMMO","id":"nogib","copy-from":"round","effects":effects,
                 "damage":{"damage_type":"bullet","amount":40,"armor_penetration":2}}),
-            json!({"type":"AMMO","id":"shot","copy-from":"round","effects":["SHOT"]}),
-            json!({"type":"GENERIC","id":"big","copy-from":"stone","volume":"750 ml"}),
-            json!({"type":"AMMO","id":"recover","copy-from":"round","dont_recover_one_in":2}),
-            json!({"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":7}),
-            json!({"type":"GENERIC","id":"snare","copy-from":"stone","flags":["NO_DAMAGE"]}),
-            json!({"type":"mutation","id":"NO_RANGED_CRIT","name":"x","points":0,
+        json!({"type":"AMMO","id":"shot","copy-from":"round","effects":["SHOT"]}),
+        json!({"type":"GENERIC","id":"big","copy-from":"stone","volume":"750 ml"}),
+        json!({"type":"AMMO","id":"recover","copy-from":"round","dont_recover_one_in":2}),
+        json!({"type":"GENERIC","id":"stone","weight":"500 g","volume":"250 ml","bashing":7}),
+        json!({"type":"GENERIC","id":"snare","copy-from":"stone","flags":["NO_DAMAGE"]}),
+        json!({"type":"mutation","id":"NO_RANGED_CRIT","name":"x","points":0,
                 "description":"x","valid":false}),
-        ];
-        let monster = |id: &str, volume: &str, hp: u16, armor: u16, flags: &[&str]| {
-            json!({"type":"MONSTER","id":id,"volume":volume,"hp":hp,"armor_bullet":armor,
+    ];
+    let monster = |id: &str, volume: &str, hp: u16, armor: u16, flags: &[&str]| {
+        json!({"type":"MONSTER","id":id,"volume":volume,"hp":hp,"armor_bullet":armor,
                 "speed":100,"flags":flags,"aggression":0,"melee_dice":1,"melee_dice_sides":1})
-        };
-        rows.push(monster("dummy", "62499 ml", 500, 9, &["IMMOBILE"]));
-        rows.push(monster("plain", "62499 ml", 500, 0, &["IMMOBILE"]));
-        rows.push(monster("small_prey", "62499 ml", 10, 0, &["IMMOBILE", "ANIMAL"]));
-        rows.push(monster("small_dummy", "62499 ml", 10, 0, &["IMMOBILE"]));
-        rows.push(monster("frail", "62499 ml", 120, 9, &["IMMOBILE"]));
-        rows.push(monster("huge", "1000 L", 500, 9, &["IMMOBILE"]));
-        rows.push(monster("headless", "1000 L", 500, 9, &["IMMOBILE", "NOHEAD"]));
-        rows.push(monster("small_head", "1000 L", 500, 9, &["IMMOBILE", "SMALL_HEAD"]));
-        rows.push(monster("digger", "62499 ml", 500, 9, &["IMMOBILE", "DIGS"]));
-        rows.push(monster("hard", "62499 ml", 500, 9, &["IMMOBILE", "HARDTOSHOOT"]));
-        for n in 1..=4 {
-            rows.push(monster(
-                &format!("resist{n}"),
-                "1000 L",
-                500,
-                9,
-                &["IMMOBILE", "NOHEAD", &format!("PROJECTILE_RESISTANT_{n}")],
-            ));
-        }
+    };
+    rows.push(monster("dummy", "62499 ml", 500, 9, &["IMMOBILE"]));
+    rows.push(monster("plain", "62499 ml", 500, 0, &["IMMOBILE"]));
+    rows.push(monster(
+        "small_prey",
+        "62499 ml",
+        10,
+        0,
+        &["IMMOBILE", "ANIMAL"],
+    ));
+    rows.push(monster("small_dummy", "62499 ml", 10, 0, &["IMMOBILE"]));
+    rows.push(monster("frail", "62499 ml", 120, 9, &["IMMOBILE"]));
+    rows.push(monster("huge", "1000 L", 500, 9, &["IMMOBILE"]));
+    rows.push(monster(
+        "headless",
+        "1000 L",
+        500,
+        9,
+        &["IMMOBILE", "NOHEAD"],
+    ));
+    rows.push(monster(
+        "small_head",
+        "1000 L",
+        500,
+        9,
+        &["IMMOBILE", "SMALL_HEAD"],
+    ));
+    rows.push(monster("digger", "62499 ml", 500, 9, &["IMMOBILE", "DIGS"]));
+    rows.push(monster(
+        "hard",
+        "62499 ml",
+        500,
+        9,
+        &["IMMOBILE", "HARDTOSHOOT"],
+    ));
+    for n in 1..=4 {
         rows.push(monster(
-            "resist_head",
+            &format!("resist{n}"),
             "1000 L",
             500,
             9,
-            &["IMMOBILE", "PROJECTILE_RESISTANT_4"],
+            &["IMMOBILE", "NOHEAD", &format!("PROJECTILE_RESISTANT_{n}")],
         ));
-        Catalog::from_json(&serde_json::to_string(&rows).unwrap()).unwrap()
+    }
+    rows.push(monster(
+        "resist_head",
+        "1000 L",
+        500,
+        9,
+        &["IMMOBILE", "PROJECTILE_RESISTANT_4"],
+    ));
+    Catalog::from_json(&serde_json::to_string(&rows).unwrap()).unwrap()
 }
 
 /// A new campaign. `wave` None is a campaign from before any wave.
@@ -147,9 +172,7 @@ impl Start {
 }
 
 fn take(w: &mut World<'_>, name: &str) -> u64 {
-    let id = w
-        .place_single_by_id(Point { x: 0, y: 1 }, name)
-        .unwrap();
+    let id = w.place_single_by_id(Point { x: 0, y: 1 }, name).unwrap();
     assert!(matches!(w.apply(Pickup(id)), Outcome::PickedUp(_)));
     id
 }
@@ -176,9 +199,7 @@ fn attacks(w: &World<'_>) -> Vec<AttackReport> {
         .map(|log| {
             log.attacks
                 .iter()
-                .filter(|a| {
-                    a.attacker == Combatant::Player && a.source == AttackSource::Projectile
-                })
+                .filter(|a| a.attacker == Combatant::Player && a.source == AttackSource::Projectile)
                 .cloned()
                 .collect()
         })
@@ -205,7 +226,11 @@ fn ready(at: &Start, monsters: &[(u16, &str)], ammo: &str, aim: u16) -> World<'s
 }
 
 /// The attacks of one shot at `aim` for each seed.
-fn volley(world: &World<'static>, seeds: u64, aim: u16) -> Vec<(World<'static>, Vec<AttackReport>)> {
+fn volley(
+    world: &World<'static>,
+    seeds: u64,
+    aim: u16,
+) -> Vec<(World<'static>, Vec<AttackReport>)> {
     (0..seeds)
         .map(|seed| {
             let mut w = world.clone();
@@ -257,7 +282,12 @@ fn a_missing_or_small_head_changes_where_a_shot_lands() {
 /// 1.1, 0.8, 0.5 and 0.2 of 18 (20, 14, 9, 4) but leaves the head at 2.0.
 #[test]
 fn projectile_resistance_lowers_only_torso_and_limbs() {
-    for (id, amount) in [("resist1", 20), ("resist2", 14), ("resist3", 9), ("resist4", 4)] {
+    for (id, amount) in [
+        ("resist1", 20),
+        ("resist2", 14),
+        ("resist3", 9),
+        ("resist4", 4),
+    ] {
         let world = ready(&skilled(), &[(1, id)], "round", 1);
         assert_eq!(amounts(&world, 60), [amount].into(), "{id}");
     }
@@ -307,7 +337,13 @@ fn thrown_items_are_graded_too() {
     for seed in 0..100 {
         let mut copy = w.clone();
         copy.seed_combat(seed);
-        assert_eq!(copy.apply(Throw { id: stone, target: p(1) }), Outcome::Thrown);
+        assert_eq!(
+            copy.apply(Throw {
+                id: stone,
+                target: p(1)
+            }),
+            Outcome::Thrown
+        );
         for a in attacks(&copy) {
             if a.result == HitResult::Critical {
                 seen.insert(dealt(&a));
@@ -355,7 +391,13 @@ fn a_tired_shooter_loses_the_narrow_spread() {
     for seed in 0..300 {
         let mut copy = w.clone();
         copy.seed_combat(seed);
-        assert_eq!(copy.apply(Throw { id: stone, target: p(1) }), Outcome::Thrown);
+        assert_eq!(
+            copy.apply(Throw {
+                id: stone,
+                target: p(1)
+            }),
+            Outcome::Thrown
+        );
         seen.extend(attacks(&copy).iter().map(dealt));
     }
     assert!(seen.len() >= 3, "{seen:?}");
@@ -410,8 +452,9 @@ fn each_pellet_is_graded_on_its_own_square() {
     let world = ready(&start(), &[(1, "dummy")], "buck", 1);
     let (w, log) = &volley(&world, 1, 1)[0];
     assert_eq!(log.len(), 5);
-    assert!(log.iter().all(|a| a.result == HitResult::Critical
-        && matches!(dealt(a), 23 | 27)));
+    assert!(log
+        .iter()
+        .all(|a| a.result == HitResult::Critical && matches!(dealt(a), 23 | 27)));
     assert_eq!(w.ranged_report().unwrap().pellets, 5);
 
     let mut w = start().fresh();
@@ -461,7 +504,10 @@ fn no_ranged_crit_limits_guns_only() {
     assert!((0..100).any(|seed| {
         let mut copy = w.clone();
         copy.seed_combat(seed);
-        copy.apply(Throw { id: stone, target: p(1) });
+        copy.apply(Throw {
+            id: stone,
+            target: p(1),
+        });
         attacks(&copy).iter().any(|a| dealt(a) == 14)
     }));
 }
@@ -474,9 +520,18 @@ fn a_no_damage_throw_deals_nothing() {
         let mut w = at.fresh();
         let net = take(&mut w, "snare");
         w.spawn_monster(p(1), "plain").unwrap();
-        assert_eq!(w.apply(Throw { id: net, target: p(1) }), Outcome::Thrown);
+        assert_eq!(
+            w.apply(Throw {
+                id: net,
+                target: p(1)
+            }),
+            Outcome::Thrown
+        );
         let log = attacks(&w);
-        assert!(matches!(log[0].result, HitResult::Hit | HitResult::Critical));
+        assert!(matches!(
+            log[0].result,
+            HitResult::Hit | HitResult::Critical
+        ));
         assert_eq!(log[0].damage.is_empty(), harmless);
         assert_eq!(w.monsters()[0].hp == 500, harmless);
     }
@@ -608,7 +663,10 @@ fn restore_refuses_impossible_grades() {
         (i64::from(i32::MAX), 0),
         (500, i64::from(i32::MAX)),
     ] {
-        assert!(resume(&at, &with(attack, dodge)).is_err(), "{attack} {dodge}");
+        assert!(
+            resume(&at, &with(attack, dodge)).is_err(),
+            "{attack} {dodge}"
+        );
     }
     assert!(resume(&at, &forge(&saved, |a| a["part"] = json!("torso"))).is_err());
     assert!(resume(&at, &set_grazed(&saved)).is_err());

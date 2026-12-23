@@ -6,9 +6,7 @@ use crate::{
 use serde_json::json;
 
 fn data() -> Catalog {
-    let monster = |id: &str, flags: &[&str], dodge: u16| {
-        json!({"type":"MONSTER","id":id,"hp":50,"speed":100,"volume":"62500 ml","flags":flags,"dodge":dodge})
-    };
+    let monster = |id: &str, flags: &[&str], dodge: u16| json!({"type":"MONSTER","id":id,"hp":50,"speed":100,"volume":"62500 ml","flags":flags,"dodge":dodge});
     Catalog::from_json(
         &serde_json::to_string(&[
             json!({"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".",
@@ -59,10 +57,7 @@ fn friends_and_diggers_are_passed_over_by_distance() {
     let mut w = world(&data, &[(1, "dodger"), (2, "quick"), (3, "worm")]);
     w.zombies[0].timers.friendly_until = Some(1000);
     w.zombies[1].timers.friendly_until = Some(1000);
-    assert_eq!(
-        w.zombies[0].attitude(w.player),
-        MonsterAttitude::Friend
-    );
+    assert_eq!(w.zombies[0].attitude(w.player), MonsterAttitude::Friend);
     let at = |x| Point { x, y: 0 };
     assert!(w.passes_over(0, at(1)));
     assert!(!w.passes_over(1, at(2)));
@@ -120,11 +115,15 @@ fn flight_grades_match_the_bn_capture() {
         (12, 600.0, [744, 208, 154, 207, 175]),
     ] {
         let mut w = wide_world(&data);
-        w.spawn_monster(Point { x: distance, y: 0 }, "plain").unwrap();
+        w.spawn_monster(Point { x: distance, y: 0 }, "plain")
+            .unwrap();
         let got = shares(&w, distance, dispersion, 0);
         for (got, bn) in got.into_iter().zip(counts) {
             let bn = f64::from(bn) / 50.0;
-            assert!((got - bn).abs() < 2.0, "{distance} {dispersion}: {got} {bn}");
+            assert!(
+                (got - bn).abs() < 2.0,
+                "{distance} {dispersion}: {got} {bn}"
+            );
         }
     }
     let mut w = wide_world(&data);
@@ -135,9 +134,8 @@ fn flight_grades_match_the_bn_capture() {
 }
 
 fn wide_world(data: &Catalog) -> World<'_> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows": vec![".".repeat(20); 3], "fill_ter":"floor"}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": vec![".".repeat(20); 3], "fill_ter":"floor"}))
+            .unwrap();
     World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap()
 }

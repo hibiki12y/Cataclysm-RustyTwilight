@@ -569,10 +569,7 @@ pub(super) fn validate_ranged(
                     a.attacker == Combatant::Player
                         && a.source == crate::AttackSource::Projectile
                         && a.spell.is_none()
-                        && matches!(
-                            a.result,
-                            crate::HitResult::Hit | crate::HitResult::Critical
-                        )
+                        && matches!(a.result, crate::HitResult::Hit | crate::HitResult::Critical)
                 })
                 .collect();
             ensure!(

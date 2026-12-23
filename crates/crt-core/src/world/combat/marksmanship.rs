@@ -16,7 +16,12 @@ impl Marksman {
     /// `attributes` is dexterity plus perception. `rested` means full stamina
     /// after paying for the shot: BN divides two integers. `crits` is false
     /// for the gun of someone with NO_RANGED_CRIT.
-    pub(in crate::world) fn survivor(attributes: u16, skill: u8, rested: bool, crits: bool) -> Self {
+    pub(in crate::world) fn survivor(
+        attributes: u16,
+        skill: u8,
+        rested: bool,
+        crits: bool,
+    ) -> Self {
         let stats = 0.05 * (f64::from(attributes) - 16.0);
         let trained = 0.15 * f64::from(skill);
         let condition = if rested { 1.0 } else { 0.0 };
@@ -126,12 +131,7 @@ pub(super) fn severity(error: f64) -> f64 {
 }
 
 /// The body part that a hit with this error lands on.
-pub(super) fn location(
-    error: f64,
-    variance: f64,
-    head: Option<f64>,
-    rng: &mut Random,
-) -> BodyPart {
+pub(super) fn location(error: f64, variance: f64, head: Option<f64>, rng: &mut Random) -> BodyPart {
     let hit = (error + rng.uniform() * (2.0 * variance) - variance).abs();
     if head.is_some_and(|zone| hit <= zone) {
         return BodyPart::Head;

@@ -49,10 +49,8 @@ fn only_skill_or_stats_exceed_the_accuracy_factor() {
     let mut rng = Random(1);
     for _ in 0..500 {
         let normal = grade(0.0, &plain, &flags(&[]), &mut rng);
-        assert_eq!(
-            normal.severity,
-            if normal.part.is_limb() { 1.25 } else { 1.5 }
-        );
+        let limb = !matches!(normal.part, BodyPart::Head | BodyPart::Torso);
+        assert_eq!(normal.severity, if limb { 1.25 } else { 1.5 });
         let strong = grade(0.0, &skilled, &flags(&[]), &mut rng);
         let cap = match strong.part {
             BodyPart::Head => 2.0,
@@ -60,16 +58,6 @@ fn only_skill_or_stats_exceed_the_accuracy_factor() {
             _ => 1.25,
         };
         assert_eq!(strong.severity, cap);
-    }
-}
-
-trait Limb {
-    fn is_limb(self) -> bool;
-}
-
-impl Limb for BodyPart {
-    fn is_limb(self) -> bool {
-        !matches!(self, BodyPart::Head | BodyPart::Torso)
     }
 }
 
@@ -229,14 +217,17 @@ fn monster_location_stream_is_unchanged() {
 fn shipped_data_keeps_its_heads_and_nogib_rounds() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let data = crate::Catalog::load(&root.join("data/json")).unwrap();
-    let headless = |d: &crate::MonsterDefinition| {
-        Build::from_flags(|f| d.flags.contains(f)).head.is_none()
-    };
+    let headless =
+        |d: &crate::MonsterDefinition| Build::from_flags(|f| d.flags.contains(f)).head.is_none();
     let all = data.monster_definitions();
     assert_eq!(all.len(), 631);
     assert_eq!(all.filter(|d| headless(d)).count(), 92);
     for (id, without) in [("mon_blob", true), ("mon_zombie", false)] {
-        assert_eq!(headless(data.monster_definition(id).unwrap()), without, "{id}");
+        assert_eq!(
+            headless(data.monster_definition(id).unwrap()),
+            without,
+            "{id}"
+        );
     }
     let ammo = root.join("data/mods/CRT_EXPANSION/items/crt_ammo.json");
     let rounds = crate::Catalog::from_json(&std::fs::read_to_string(ammo).unwrap()).unwrap();

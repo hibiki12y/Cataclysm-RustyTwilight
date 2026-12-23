@@ -819,7 +819,10 @@ impl World<'_> {
             Load {
                 intact: false,
                 no_damage: definition.is_some_and(|d| d.flags.contains("NO_DAMAGE")),
-                wide: self.thrown_dimensions(self.instance(id).expect("throwable item")).1 > 500,
+                wide: self
+                    .thrown_dimensions(self.instance(id).expect("throwable item"))
+                    .1
+                    > 500,
             }
         } else {
             Load::default()
