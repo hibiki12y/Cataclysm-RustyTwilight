@@ -31,7 +31,58 @@ fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit, reinforced: b
     }
 }
 
+/// One garment takes its resistance, less the penetration, off a damage unit.
+fn absorb(unit: &mut DamageUnit, resistance: u32, armor_percent: u16) {
+    let spent = resistance.min(u32::from(unit.penetration));
+    unit.mitigate(spent + ((resistance - spent) * u32::from(armor_percent)).div_ceil(100));
+}
+
 impl World<'_> {
+    /// Damage rows of a projectile after the garments of a resident over this
+    /// part, outermost first. Their garments take no wear yet.
+    pub(in crate::world) fn resident_armor(
+        &mut self,
+        id: u32,
+        part: BodyPart,
+        impact: &Impact<'_>,
+    ) -> Vec<DamageReport> {
+        let gear = self.npc(id).and_then(|n| n.gear.as_ref());
+        let mut layers: Vec<_> = gear
+            .into_iter()
+            .flat_map(|gear| &gear.worn)
+            .filter_map(|&worn| {
+                let item = self.cargo_item(worn)?.kind;
+                let armor = self.armor_stats(item)?;
+                armor.covers_on(part, None).then_some(())?;
+                let damage = self.cargo_damage(worn).unwrap_or(0);
+                Some((armor.coverage, damage, self.armor_profile(item)?))
+            })
+            .collect();
+        layers.sort_by_key(|(_, _, profile)| profile.layer);
+        let mut rows = Vec::with_capacity(impact.units.len());
+        for &source in impact.units {
+            let mut unit = source;
+            let percent = impact.shot.map_or(100, |s| s.armor_percent(unit.kind));
+            for &(coverage, damage, profile) in layers.iter().rev() {
+                if unit.amount == 0 {
+                    break;
+                }
+                if self.combat_state().armor.below(100) >= u64::from(coverage) {
+                    continue;
+                }
+                let resistance = u32::from(profile.resistance(unit.kind, damage));
+                absorb(&mut unit, resistance, percent);
+            }
+            rows.push(DamageReport::mitigated(
+                unit.kind,
+                source.amount,
+                unit.amount,
+                impact.scale,
+            ));
+        }
+        rows
+    }
+
     /// Apply the same creature defenses to a survivor's shot, a turret
     /// burst, or a melee hit on a mount. Subtract each resistance once.
     pub(in crate::world) fn monster_hit_units(
@@ -121,8 +172,7 @@ impl World<'_> {
             let damage = self.armor_damage(id).expect("worn armor");
             let incoming = *unit;
             let resistance = u32::from(profile.resistance(unit.kind, damage));
-            let spent = resistance.min(u32::from(unit.penetration));
-            unit.mitigate(spent + ((resistance - spent) * u32::from(armor_percent)).div_ceil(100));
+            absorb(unit, resistance, armor_percent);
             let reinforced = self.garment_reinforced(id);
             let increment = wear(rolls, profile, incoming, reinforced);
             if increment == 0 {

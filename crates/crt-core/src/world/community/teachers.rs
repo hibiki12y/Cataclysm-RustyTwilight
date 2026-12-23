@@ -208,7 +208,15 @@ impl super::Community {
         &self,
         npc: &super::Npc,
     ) -> Option<impl Iterator<Item = (&str, &str, u8)> + '_> {
-        let seed = self.teacher_seed?;
+        self.skill_levels(npc, self.teacher_seed?)
+    }
+
+    /// Every skill of a resident, also in a campaign without lessons.
+    pub(super) fn skill_levels(
+        &self,
+        npc: &super::Npc,
+        seed: u64,
+    ) -> Option<impl Iterator<Item = (&str, &str, u8)> + '_> {
         let class = &self.data.templates().get(&npc.template)?.class;
         let source = &self.data.classes().get(class)?.teacher;
         let mut rolls = Random(seed ^ 0x7465_6163_6865_7273 ^ u64::from(npc.id));

@@ -175,6 +175,8 @@ impl ResidentState {
         let mut state = Self {
             webbed: shared.webbed,
             web_walker,
+            // A plain int in BN. Temporary changes are kept apart.
+            dexterity: Some(n["dex_max"].as_f64().unwrap_or(8.0).clamp(0.0, 255.0) as u8),
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
             thirst: raw.thirst.max(-100),

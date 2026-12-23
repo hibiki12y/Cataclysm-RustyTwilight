@@ -3,8 +3,10 @@
 
 use super::{angle, Dispersion, RangedReport, MAX_RECOIL};
 use crate::{
-    random::Random, world::combat::Impact, AttackReport, AttackSource, Combatant, DamageUnit,
-    HitResult, Outcome, Point, ShotStats, Side, World,
+    random::Random,
+    world::combat::{stray_miss, wound, Impact, Target, WoundRules},
+    AttackReport, AttackSource, Combatant, DamageUnit, HitResult, Outcome, Point, ShotStats, Side,
+    World,
 };
 
 impl Dispersion {
@@ -63,22 +65,42 @@ struct Flight {
 }
 
 struct Contact {
-    actor: usize,
+    actor: Target,
     result: HitResult,
     size: i32,
     error: i32,
+    /// The same miss distance before rounding: location and severity of a
+    /// hit on a person have borders that thousandths would move.
+    total: f64,
+}
+
+/// A resident is a medium creature, half a square.
+fn resident_contact(id: u32, result: HitResult, miss: f64) -> Contact {
+    Contact {
+        actor: Target::Resident(id),
+        result,
+        size: 500,
+        error: (500.0 * miss) as i32,
+        total: miss,
+    }
 }
 
 /// Creature::deal_projectile_attack adds a partial dodge to the normalized
 /// miss distance. Fast projectiles ignore adjustments below one percent.
 pub(in crate::world) fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random) -> f64 {
-    if dodge == 0. {
+    dodge_share(f64::from(dodge) * 5.0, speed, rolls)
+}
+
+/// The same for an avoid roll that is already known. BN cuts the roll of a
+/// person to a whole number before this division.
+pub(in crate::world) fn dodge_share(avoid: f64, speed: u16, rolls: &mut Random) -> f64 {
+    if avoid == 0. {
         return 0.0;
     }
     let difficulty: u64 = (0..10)
         .map(|_| 1 + rolls.below(u64::from(speed.max(1))))
         .sum();
-    let adjustment = f64::from(dodge) * 5.0 / difficulty as f64;
+    let adjustment = avoid / difficulty as f64;
     if adjustment < 0.01 {
         0.0
     } else {
@@ -87,7 +109,7 @@ pub(in crate::world) fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random
 }
 
 impl World<'_> {
-    pub(super) fn obstacle(&self, p: Point) -> bool {
+    pub(in crate::world) fn obstacle(&self, p: Point) -> bool {
         self.vehicle_opaque(p) || self.map.at(p).and_then(|c| c.move_cost()).is_none()
     }
 
@@ -98,17 +120,23 @@ impl World<'_> {
             return Vec::new();
         }
         let mut path = Vec::new();
+        let mut before = self.player;
         for p in self.player.line_to(target) {
             path.push(p);
-            if self.obstacle(p) {
+            if self.obstacle(p) || self.vehicle_corner(before, p).is_some() {
                 break;
             }
+            before = p;
         }
         path
     }
 
-    pub(super) fn blocked_at(&self, target: Point) -> Option<Point> {
-        self.player.line_to(target).find(|&p| self.obstacle(p))
+    pub(in crate::world) fn blocked_at(&self, target: Point) -> Option<Point> {
+        let mut before = self.player;
+        self.player.line_to(target).find(|&p| {
+            let from = std::mem::replace(&mut before, p);
+            self.obstacle(p) || self.vehicle_corner(from, p).is_some()
+        })
     }
 
     pub(in crate::world) fn target_size(&self, index: usize, wide: bool) -> f64 {
@@ -158,10 +186,11 @@ impl World<'_> {
             landing: from,
             contacts: Vec::new(),
         };
+        let aim = self.aim_miss(target, error, wide);
         for point in self.projectile_path(end) {
             flight.path.push(point);
             flight.impact = point;
-            if self.obstacle(point) {
+            if self.obstacle(point) || self.vehicle_corner(flight.landing, point).is_some() {
                 return flight;
             }
             flight.landing = point;
@@ -183,11 +212,35 @@ impl World<'_> {
                     };
                 }
                 flight.contacts.push(Contact {
-                    actor: index,
+                    actor: Target::Monster(self.zombies[index].spawn_index),
                     result,
                     size: (1000.0 * size) as i32,
                     error: (1000.0 * offset) as i32,
+                    total: offset,
                 });
+                if result == HitResult::Hit {
+                    return flight;
+                }
+            } else if let Some(id) = self.resident_in_line(from, point, target) {
+                // The miss distance in parts of the size of a person.
+                let mut miss = if point == target {
+                    error / 0.5
+                } else {
+                    stray_miss(aim, 0.5, rolls.uniform())
+                };
+                let mut result = HitResult::Miss;
+                if miss < 1.0 {
+                    let avoid = (f64::from(self.resident_dodge(id)) * 5.0).trunc();
+                    miss += dodge_share(avoid, speed, rolls);
+                    result = if miss >= 1.0 {
+                        HitResult::Dodge
+                    } else {
+                        HitResult::Hit
+                    };
+                } else if point != target {
+                    continue;
+                }
+                flight.contacts.push(resident_contact(id, result, miss));
                 if result == HitResult::Hit {
                     return flight;
                 }
@@ -199,11 +252,16 @@ impl World<'_> {
         {
             if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
                 flight.contacts.push(Contact {
-                    actor: index,
+                    actor: Target::Monster(self.zombies[index].spawn_index),
                     result: HitResult::Miss,
                     size: (1000.0 * self.target_size(index, wide)) as i32,
                     error: (1000.0 * error) as i32,
+                    total: error,
                 });
+            } else if let Some(id) = self.resident_in_line(from, target, target) {
+                flight
+                    .contacts
+                    .push(resident_contact(id, HitResult::Miss, error / 0.5));
             }
         }
         flight
@@ -215,7 +273,14 @@ impl World<'_> {
         damage: &[DamageUnit],
         stats: Option<&ShotStats>,
     ) {
-        let index = contact.actor;
+        let slot = match contact.actor {
+            Target::Monster(slot) => slot,
+            Target::Resident(id) => return self.resident_projectile_hit(id, contact, damage, stats),
+            Target::Player | Target::Vehicle { .. } => return,
+        };
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
         let actor = &self.zombies[index];
         let mut report = AttackReport {
             technique: None,
@@ -256,8 +321,107 @@ impl World<'_> {
         blasts.resolve(self);
     }
 
+    /// A shot or throw of the survivor strikes a resident like a monster
+    /// strikes anybody: by location and severity, then armor.
+    fn resident_projectile_hit(
+        &mut self,
+        id: u32,
+        contact: &Contact,
+        damage: &[DamageUnit],
+        stats: Option<&ShotStats>,
+    ) {
+        let mut report = AttackReport {
+            technique: None,
+            trajectory: None,
+            aimed_mount: None,
+            weapon_attack: None,
+            spell: None,
+            block: None,
+            source: AttackSource::Projectile,
+            attacker: Combatant::Player,
+            unseen_attacker: false,
+            defender: Combatant::Resident(id),
+            result: contact.result,
+            part: None,
+            retaliation: false,
+            attack_roll: contact.size,
+            dodge_roll: contact.error,
+            damage: Vec::new(),
+        };
+        if contact.result != HitResult::Hit {
+            self.record_blow(report);
+            return;
+        }
+        let mut units = damage.to_vec();
+        let mut rolls = self.combat_state().rolls;
+        let rules = WoundRules {
+            flat: false,
+            critical: true,
+            no_crits: false,
+            cap_all_limbs: true,
+        };
+        let wound = wound(contact.total, rules, &mut units, &mut rolls);
+        self.combat_state().rolls = rolls;
+        report.part = Some(wound.part);
+        if wound.critical {
+            report.result = HitResult::Critical;
+        }
+        self.hit_resident(
+            id,
+            report,
+            Impact {
+                units: &units,
+                scale: wound.scale,
+                shot: stats,
+            },
+        );
+        if self.npc(id).is_some_and(|n| !n.alive()) {
+            self.notify_npc_killed();
+        }
+    }
+
+    /// The resident on `target` whom the survivor sees and aims at. A
+    /// passenger must be able to leave the car once angry.
+    fn aimed_resident(&self, target: Point) -> Result<Option<u32>, Outcome> {
+        if !self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE) || !self.can_see(target) {
+            return Ok(None);
+        }
+        let Some(id) = self.npc_at(target).map(|n| n.id) else {
+            return Ok(None);
+        };
+        let aboard = self
+            .boarded_vehicle()
+            .zip(self.npc(id))
+            .is_some_and(|(v, n)| v.occupies(n.position));
+        if aboard {
+            let mut trial = self.clone();
+            trial.anger(id);
+            if trial.release_hostile_riders().is_err() {
+                return Err(Outcome::Blocked);
+            }
+        }
+        Ok(Some(id))
+    }
+
+    /// BN makes the target of a confirmed shot angry, hit or not.
+    fn anger_aimed(&mut self, aimed: Option<u32>) {
+        if let Some(id) = aimed {
+            self.anger(id);
+        }
+    }
+
+    /// An angry passenger leaves the seat after the last round.
+    fn set_down_angry(&mut self, aimed: Option<u32>) {
+        if aimed.is_some() {
+            self.release_dead_riders();
+            // A clone proved before the shot that an exit is free.
+            let _ = self.release_hostile_riders();
+        }
+    }
+
     pub(super) fn fire(&mut self, target: Point) -> Result<(Outcome, u32), Outcome> {
         let mut shot = self.shot(target)?;
+        let aimed = self.aimed_resident(target)?;
         let mut event = crate::GunEvent {
             weapon: self.firing_weapon_id().expect("previewed gun"),
             ..Default::default()
@@ -283,6 +447,9 @@ impl World<'_> {
                     state.recoil
                 };
                 state.recoil = ((previous + f64::from(shot.stats.recoil)) / 2.0).min(MAX_RECOIL);
+                if event.fired == 0 {
+                    self.anger_aimed(aimed);
+                }
                 hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
                 event.fired += 1;
                 continue;
@@ -314,6 +481,9 @@ impl World<'_> {
             if self.piloting_mech() {
                 self.ranged_state().recoil /= 2.0;
             }
+            if event.fired == 0 {
+                self.anger_aimed(aimed);
+            }
             hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
             event.fired += 1;
         }
@@ -325,6 +495,9 @@ impl World<'_> {
             if event.failure.is_none() {
                 return Err(Outcome::NoAmmo);
             }
+            // BN accepts the target before the misfire.
+            self.anger_aimed(aimed);
+            self.set_down_angry(aimed);
             // BN still applies the attack time and post-trigger recoil.
             let state = self.ranged_state();
             state.aim = Some(target);
@@ -354,6 +527,7 @@ impl World<'_> {
                 .expect("fired projectile")
                 .burst = Some(burst);
         }
+        self.set_down_angry(aimed);
         Ok((Outcome::Fired, shot.preview.move_cost))
     }
 
@@ -411,6 +585,7 @@ impl World<'_> {
 
     pub(super) fn throw_item(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
         let preview = self.throw_preview(id, target)?;
+        let aimed = self.aimed_resident(target)?;
         let item = self.instance(id).expect("throwable item");
         let (weight, _) = self.thrown_dimensions(item);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -453,9 +628,21 @@ impl World<'_> {
             self.survivor.as_mut().expect("ranged survivor").stamina =
                 survivor.stamina.saturating_sub(stamina);
         }
+        self.anger_aimed(aimed);
+        // A thrown bolas tangles and does no damage (BN NO_DAMAGE).
+        let harmless = self
+            .item_definition(item.kind)
+            .is_some_and(|def| def.flags.contains("NO_DAMAGE"));
         for contact in &flight.contacts {
-            self.projectile_hit(contact, &damage, None);
+            let units: &[DamageUnit] =
+                if harmless && matches!(contact.actor, Target::Resident(_)) {
+                    &[]
+                } else {
+                    &damage
+                };
+            self.projectile_hit(contact, units, None);
         }
+        self.set_down_angry(aimed);
         let projectile = self.item_id(item.kind).to_owned();
         self.ranged_state().report = Some(RangedReport {
             target,

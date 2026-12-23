@@ -15,6 +15,7 @@ pub use super::carry::Load;
 pub use super::combat::ArmorDamage;
 pub use super::combat::AttackPath;
 pub use super::combat::AttackReport;
+pub use super::combat::{Meeting, ShotLine, ShotStop};
 pub use super::combat::AttackSource;
 pub use super::combat::CombatReport;
 pub use super::combat::Combatant;

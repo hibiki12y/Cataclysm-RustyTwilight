@@ -3,7 +3,10 @@
 
 use std::collections::HashSet;
 
-use crt_core::{AttackSource, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World};
+use crt_core::{
+    AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, ShotLine,
+    ShotStop, World,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER};
@@ -14,7 +17,7 @@ pub(super) struct Sight {
     pub target: Point,
     path: HashSet<Point>,
     preview: Result<RangedPreview, Outcome>,
-    intercept: Option<Point>,
+    line: ShotLine,
     thrown: Option<u64>,
 }
 
@@ -25,22 +28,13 @@ impl Sight {
             Some(id) => world.throw_preview(id, target),
             None => world.shot_preview(target),
         };
-        let path = world.projectile_path(target);
-        // A bystander may intercept the shot. Only warn about creatures
-        // the survivor can actually see.
-        let intercept = path.iter().copied().find(|&position| {
-            position != target
-                && world
-                    .monsters()
-                    .iter()
-                    .any(|monster| monster.position == position)
-                && world.can_see(position)
-        });
+        // The core names only what the survivor can see on the way.
+        let line = world.shot_line(target);
         Self {
             target,
-            path: path.into_iter().collect(),
+            path: line.reach.iter().copied().collect(),
             preview,
-            intercept,
+            line,
             thrown,
         }
     }
@@ -52,11 +46,11 @@ impl Sight {
             Some((AMBER, 'X'))
         } else if occupied {
             None
-        } else if self
-            .preview
-            .as_ref()
-            .is_ok_and(|p| p.blocked_at == Some(point))
-        {
+        } else if self.preview.as_ref().is_ok_and(|p| {
+            // Nothing is marked behind a closed corner, only its two walls.
+            p.blocked_at == Some(point) && self.path.contains(&point)
+                || matches!(self.line.stop, Some(ShotStop::Corner { walls, .. }) if walls.contains(&point))
+        }) {
             Some((DANGER, '×'))
         } else if self.path.contains(&point) {
             Some((WATER, '•'))
@@ -349,6 +343,11 @@ impl View {
             .flat_map(|log| &log.attacks);
         for attack in attacks.filter(|a| a.source == AttackSource::Projectile) {
             if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
+                if attack.attacker == Combatant::Player
+                    && matches!(attack.defender, Combatant::Resident(_))
+                {
+                    return tr("주민이 맞았습니다.", "You hit a resident.");
+                }
                 return if thrown {
                     tr("투척 명중", "Throw hit.")
                 } else {
@@ -636,33 +635,32 @@ impl View {
                     ". {action}{count} {}s",
                     time(preview.move_cost)
                 )));
-                rows.push(if let Some(point) = sight.intercept {
-                    self.paint(
-                        AMBER,
-                        label(&format!(
-                            "! {} {},{}",
-                            tr("사선에 생물", "In the way"),
-                            point.x,
-                            point.y
-                        )),
-                    )
-                } else if let Some(point) = preview
-                    .blocked_at
-                    .filter(|&point| !world.senses_enabled() || world.can_see(point))
-                {
-                    self.paint(
-                        DANGER,
-                        label(&format!(
-                            "× {} {},{}",
-                            tr("장애물", "Blocked"),
-                            point.x,
-                            point.y
-                        )),
-                    )
-                } else if world.senses_enabled() && sight.path.iter().any(|&p| !world.can_see(p)) {
-                    self.paint(AMBER, tr("사선 미확인", "Line uncertain"))
+                let at = |ko, en, point: Point| {
+                    label(&format!("{} {},{}", tr(ko, en), point.x, point.y))
+                };
+                rows.push(if let Some(meets) = sight.line.meets {
+                    let row = if meets.resident {
+                        at("! 사선에 주민", "! Resident", meets.at)
+                    } else {
+                        at("! 사선에 생물", "! In the way", meets.at)
+                    };
+                    self.paint(AMBER, row)
                 } else {
-                    self.paint(MINT, tr("사선 확보", "Clear line"))
+                    match sight.line.stop {
+                        Some(ShotStop::Corner { behind, .. }) => {
+                            self.paint(DANGER, at("× 차량 모서리", "× Car corner", behind))
+                        }
+                        Some(ShotStop::Obstacle(point)) => {
+                            self.paint(DANGER, at("× 장애물", "× Blocked", point))
+                        }
+                        stop if stop == Some(ShotStop::Hidden)
+                            || world.senses_enabled()
+                                && sight.path.iter().any(|&p| !world.can_see(p)) =>
+                        {
+                            self.paint(AMBER, tr("사선 미확인", "Line uncertain"))
+                        }
+                        _ => self.paint(MINT, tr("사선 확보", "Clear line")),
+                    }
                 });
             }
             Err(reason) => {
@@ -691,6 +689,14 @@ impl View {
             let (symbol, tint, name) = self.live_monster(game, monster);
             rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));
             rows.push(format!("HP {}", monster.hp));
+        } else if let Some(npc) = world.npc_at(target).filter(|_| world.can_see(target)) {
+            let (tint, name) = if npc.hostile {
+                (DANGER, npc.name.clone())
+            } else {
+                (AMBER, format!("! {}", npc.name))
+            };
+            rows.push(self.paint(tint, label(&name)));
+            rows.push(format!("HP {}", npc.hp));
         } else if target == world.player() {
             rows.push(self.paint(AMBER, tr("@ 생존자", "@ You")));
         } else if !world.can_see(target) {

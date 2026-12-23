@@ -247,6 +247,7 @@ pub use crate::world::RadiationProtection;
 pub use crate::world::RadiationReading;
 pub use crate::world::RangedPreview;
 pub use crate::world::RangedReport;
+pub use crate::world::{Meeting, ShotLine, ShotStop};
 pub use crate::world::RangedWeaponState;
 pub use crate::world::Rising;
 pub use crate::world::RobotAmmo;

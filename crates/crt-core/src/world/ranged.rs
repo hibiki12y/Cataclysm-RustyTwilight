@@ -557,6 +557,12 @@ impl World<'_> {
                 self.monster_definition(z.kind)
                     .map(|d| z.trained_dodge(d.combat.dodge))
             })
+            .or_else(|| {
+                // BN counts the dodge of a person as well.
+                let seen = self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE) && self.can_see(target);
+                let id = self.npc_at(target).filter(|_| seen)?.id;
+                Some(self.resident_dodge(id))
+            })
             .unwrap_or(0.);
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);
         let penalty = ((100.0 / dex).trunc() * dodge * if distance == 1 { 5. } else { 1. }) as u64;

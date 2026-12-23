@@ -9,7 +9,7 @@ use super::super::{
     combat::CombatState, items::snapshot::resolve, ranged::RangedState, ArmorDamage, AttackReport,
     CombatReport, Combatant, World,
 };
-use crate::{random::Random, ZombieKind, MOVES_PER_TURN};
+use crate::{gates::COMBAT_LINE_OF_FIRE, random::Random, ZombieKind, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,7 +136,20 @@ impl Combat {
                                             )))
                                         && attack.part.is_none()
                                         && attack.block.is_none(),
-                                Combatant::Resident(_) | Combatant::Vehicle(_) => false,
+                                // A resident on the way to the rider.
+                                Combatant::Resident(_) =>
+                                    world.in_wave(COMBAT_LINE_OF_FIRE)
+                                        && attack.source == crate::AttackSource::Projectile
+                                        && matches!(
+                                            attack.result,
+                                            crate::HitResult::Hit | crate::HitResult::Critical
+                                        )
+                                        && attack.part.is_some()
+                                        && attack.block.is_none()
+                                        && attack.trajectory.as_ref().is_some_and(|p| p
+                                            .aim
+                                            .is_some_and(|aim| aim != p.landing)),
+                                Combatant::Vehicle(_) => false,
                             },
                         "invalid mounted hit record"
                     );
@@ -208,7 +221,7 @@ impl Combat {
                     "invalid unseen attacker"
                 );
                 ensure!(
-                    possible_pair(attack),
+                    possible_pair(attack, world.in_wave(COMBAT_LINE_OF_FIRE)),
                     "invalid attack by or on a resident or vehicle"
                 );
             }
@@ -238,16 +251,24 @@ impl Combat {
 
 /// Whether a rule makes such an attack by or on a resident or a vehicle. A
 /// new kind of attack on them adds its form here. `validate_path` checks the
-/// details of a shot.
-fn possible_pair(attack: &AttackReport) -> bool {
+/// details of a shot. `lined` says that shots meet residents on their way.
+fn possible_pair(attack: &AttackReport, lined: bool) -> bool {
     use crate::{AttackSource, HitResult};
     use Combatant::{Monster, Player, Resident, Vehicle};
-    let plain = attack.spell.is_none()
+    let unadorned = attack.spell.is_none()
         && attack.block.is_none()
         && attack.technique.is_none()
         && attack.weapon_attack.is_none()
-        && attack.aimed_mount.is_none()
         && !attack.retaliation;
+    let plain = unadorned && attack.aimed_mount.is_none();
+    let struck = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+    // A shot or throw of the survivor keeps no path.
+    let survivor = lined
+        && plain
+        && attack.source == AttackSource::Projectile
+        && attack.trajectory.is_none()
+        && attack.part.is_some() == struck
+        && (struck || attack.damage.is_empty());
     let shot = plain && attack.source == AttackSource::Projectile && attack.trajectory.is_some();
     // The simple rules between people always hit, see AttackReport::landed.
     let blow = plain
@@ -259,8 +280,15 @@ fn possible_pair(attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => blow && attack.part.is_none(),
-        (Monster(_), Resident(_)) => shot || blow && attack.part.is_none(),
+        (Player, Resident(_)) => blow && attack.part.is_none() || survivor,
+        (Monster(_), Resident(_)) => {
+            shot || blow && attack.part.is_none()
+                // A shot at a rider, see the check of the mount.
+                || lined
+                    && unadorned
+                    && attack.source == AttackSource::Projectile
+                    && attack.trajectory.is_some()
+        }
         (Monster(_), Vehicle(_)) => shot && attack.part.is_none(),
         (Resident(_), Resident(_) | Vehicle(_)) | (Player, Vehicle(_)) | (Vehicle(_), _) => false,
     }
@@ -287,6 +315,10 @@ fn validate_path(
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
+                || world.traces_on_foot()
+                    && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
+                        .into_iter()
+                        .any(|kind| def.tactics.timing(kind, true, true).is_some())
         }) && attack.spell.is_none()
             && !attack.retaliation
             && attack.weapon_attack.is_none()

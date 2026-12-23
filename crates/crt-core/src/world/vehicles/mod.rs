@@ -267,6 +267,27 @@ impl Vehicle {
             .filter(|p| p.hp > 0)
             .map(|p| (p, &data.parts()[&p.part]))
     }
+    /// Whether walls of this vehicle close the diagonal step between these two
+    /// squares. BN blocks it when the walls sit on neighbouring mounts and one
+    /// end of the step belongs to the vehicle.
+    fn closes(
+        &self,
+        data: &VehicleCatalog,
+        walls: [Point; 2],
+        step: [Point; 2],
+    ) -> bool {
+        let mounts = |at: Point| {
+            self.working(data)
+                .filter(move |(p, d)| {
+                    d.flags.contains("OBSTACLE") && self.position(p.offset) == Some(at)
+                })
+                .map(|(p, _)| p.offset)
+        };
+        step.iter().any(|&p| self.occupies(p))
+            && mounts(walls[0]).any(|a| {
+                mounts(walls[1]).any(|b| a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1)
+            })
+    }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
             .filter(|(_, d)| d.flags.contains("BOARDABLE"))
@@ -370,6 +391,13 @@ impl World<'_> {
             aisle |= def.flags.contains("AISLE");
         }
         aisle
+    }
+    /// The walls of one vehicle close the step, see [`Vehicle::closes`].
+    pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
+        self.vehicle_at(walls[0]).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle.closes(data, walls, step)
+        })
     }
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
         self.vehicle_mount_flag(p, "OBSTACLE")

@@ -8,6 +8,7 @@ mod fling;
 mod ignition;
 mod knockback;
 mod line_of_fire;
+pub use line_of_fire::{Meeting, ShotLine, ShotStop};
 mod marksmanship;
 mod mounted;
 mod practice;
@@ -17,6 +18,8 @@ mod strikes;
 mod targets;
 mod venom;
 pub(in crate::world) use targets::Target;
+pub(in crate::world) use line_of_fire::stray_miss;
+pub(in crate::world) use projectile::{wound, WoundRules};
 
 use anyhow::{ensure, Result};
 use serde::Serialize;

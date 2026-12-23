@@ -101,6 +101,7 @@ const FEATURES: &[features::Feature] = &[
     save::WEBS,
     bile::BILE,
     talk::TALK,
+    aggression::GRUDGE,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -205,6 +206,8 @@ struct Features {
     bile: Option<bile::Bile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grudge: Option<aggression::Grudge>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,
@@ -414,6 +417,12 @@ impl World<'_> {
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
         for item in self.map.catalog().item_definitions() {
             fingerprint.record(&(&item.id, item.price_postapoc.unwrap_or(item.price)))?;
+        }
+        // What a resident dodges with is not part of the class record.
+        if self.in_wave(super::gates::COMBAT_LINE_OF_FIRE) {
+            for (id, class) in data.classes() {
+                fingerprint.record(&(id, &class.dexterity, &class.teacher))?;
+            }
         }
         self.community = Some(Community {
             data: data.clone(),

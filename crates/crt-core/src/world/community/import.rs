@@ -168,6 +168,13 @@ impl World<'_> {
                 styles.to_vec(),
             );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
+            if let Some(value) = state.and_then(|s| s.dexterity) {
+                ensure!(
+                    save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE),
+                    "resident dexterity needs newer rules"
+                );
+                class.dexterity = super::defense::Dexterity::Saved(value);
+            }
             ensure!(
                 rules.classes.insert(key.clone(), class).is_none()
                     && rules.factions.contains_key(&row.faction),
@@ -273,6 +280,9 @@ pub(in crate::world) struct ResidentState {
     pub health: i32,
     pub stimulant: i32,
     pub owed: i32,
+    /// BN `dex_max`. Earlier imports have none and roll it from the class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dexterity: Option<u8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
