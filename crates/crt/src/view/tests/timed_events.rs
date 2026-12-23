@@ -149,7 +149,8 @@ fn an_action_with_its_own_report_still_tells_of_the_eyebot() {
     for _ in 0..40 {
         let world = &mut game.mission.world;
         world.schedule_event(TimedEventKind::Wanted, 1800).unwrap();
-        for _ in 0..100 {
+        // A search ends with an eyebot or after its half hour.
+        for _ in 0..1800 {
             if !game.mission.world.event_queued(TimedEventKind::Wanted) {
                 break;
             }
