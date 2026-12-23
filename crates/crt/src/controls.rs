@@ -121,6 +121,11 @@ pub(crate) enum Notice {
     PetStashCancelled,
     AnimalWork(crt_core::AnimalWorkReport),
     AnimalWorkCancelled,
+    /// The survivor gave up a craft. `spilled`: its liquids are lost.
+    CraftAbandoned {
+        spilled: bool,
+    },
+    BuildAbandoned,
     MechBattery(crt_core::MechAction),
     RobotCard(crt_core::RobotCard),
     BotPayment(crt_core::BotPayment),

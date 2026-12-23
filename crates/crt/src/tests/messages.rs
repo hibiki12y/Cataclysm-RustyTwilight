@@ -574,10 +574,13 @@ fn a_setting_does_not_repeat_the_last_result() {
     assert!(game.mission.world.current_craft().is_some());
     game.replay("+x*m*").unwrap();
     assert!(game.mission.world.current_craft().is_none());
+    // Giving up the work is news of its own. The shout is not told again.
+    let told = [vec![("Work abandoned.".into(), 1)], told].concat();
     assert_eq!(texts(&game, Language::En), told);
     // A new shout is news again.
     game.replay("&").unwrap();
-    assert_eq!(texts(&game, Language::En)[0], ("You shouted.".into(), 2));
+    let shout = [("You shouted.".into(), 1)];
+    assert_eq!(texts(&game, Language::En), [shout.to_vec(), told].concat());
     assert_eq!(replayed(&game).history, game.history);
 }
 

@@ -63,7 +63,7 @@ impl Language {
                 "Your morale is too low to craft this.",
             ),
             "the work is too large for this place" => self.text(
-                "너무 크거나 무겁습니다. 작업대나 적은 수량이 필요합니다.",
+                "너무 크거나 무거워 작업대나 적은 수량이 필요합니다.",
                 "Too large here. Use a workbench or a smaller batch.",
             ),
             _ => self.text(
@@ -129,6 +129,18 @@ impl Language {
         }
     }
 
+    /// The outcome for a status line without much room.
+    fn short_outcome(self, outcome: &CraftOutcome) -> String {
+        match outcome.stop {
+            None => format!(
+                "{} −{}%",
+                self.text("실수", "Mistake"),
+                outcome.setback.div_ceil(100)
+            ),
+            Some(_) => self.craft_outcome(outcome),
+        }
+    }
+
     fn input_amount(self, component: &Component, batch: u16, tool: bool) -> String {
         let count = component.count;
         if count < 0 {
@@ -188,6 +200,19 @@ impl Language {
         }
         rows
     }
+}
+
+/// Columns that a long product name keeps in a short status line.
+const NAME_ROOM: usize = 16;
+
+/// The parts that say something, two spaces apart.
+fn spaced(parts: &[&str]) -> String {
+    let parts: Vec<_> = parts
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect();
+    parts.join("  ")
 }
 
 impl View {
@@ -294,17 +319,33 @@ impl View {
         }
         let Some(job) = game.world.current_craft() else {
             // Only work that a mistake ruined leaves a report without a job.
+            let kept = product.width().min(NAME_ROOM) + 2;
             return Some(note(report))
                 .filter(|line| !line.is_empty())
-                .map(|line| fit_name(&format!("{line}  {product}"), width));
+                .map(|line| {
+                    let line = fit_name(&line, width.saturating_sub(kept));
+                    fit_name(&format!("{line}  {product}"), width)
+                });
         };
         let left = seconds(u64::from(game.world.craft_remaining(job)));
         let text = match place {
-            Place::Screen(_) => format!(
-                "{}  {}  {left}s  {product}",
-                note(report),
-                tr("+> 계속", "+> resume")
-            ),
+            Place::Screen(_) => {
+                let resume = tr("+> 계속", "+> resume");
+                let time = format!("{left}s");
+                let full = spaced(&[&note(report), resume, &time, &product]);
+                if full.width() <= width {
+                    full
+                } else {
+                    // The name of the product stays: the time goes first,
+                    // then the words about the outcome get shorter.
+                    let outcome = report.outcome.as_ref();
+                    let short =
+                        outcome.map_or_else(String::new, |o| self.language.short_outcome(o));
+                    let kept = resume.width() + product.width().min(NAME_ROOM) + 4;
+                    let short = fit_name(&short, width.saturating_sub(kept));
+                    spaced(&[&short, resume, &product])
+                }
+            }
             Place::Log => format!(
                 "{}  {}  {product}  {left}s {}",
                 note(report),
@@ -536,5 +577,34 @@ impl View {
             )));
         }
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The menu indents a refusal by two columns and cuts it after 52 more at
+    /// the smallest screen. Each reason must fit there in both languages.
+    #[test]
+    fn every_refusal_fits_the_smallest_screen() {
+        let reasons = [
+            "not enough liquid storage",
+            "cannot carry liquid product",
+            "liquid product requires two hands",
+            "return to the crafting site",
+            "missing accessible materials, charged tools or required qualities",
+            "no place for products",
+            "too dark to craft",
+            "morale is too low to craft",
+            "the work is too large for this place",
+            "anything else",
+        ];
+        for language in [Language::Ko, Language::En] {
+            for reason in reasons {
+                let text = language.craft_problem(reason);
+                assert!(text.width() <= 52, "{} {text}", text.width());
+            }
+        }
     }
 }

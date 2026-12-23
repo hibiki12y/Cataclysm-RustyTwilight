@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::crafting::Recipe;
 use serde::{Deserialize, Serialize};
 
-use super::{Mode, Session};
+use super::{Mode, Notice, Session};
 use crate::{messages::Told, mission::Mission};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -219,9 +219,14 @@ impl Session<'_> {
                     self.record_craft("+>", Told::Result);
                 }
                 'x' => {
+                    let spilled = self.mission.world.craft_spills();
                     self.mission.world.cancel_craft()?;
                     self.mission.clear_work_reports();
                     self.record_craft("+x", Told::Setting);
+                    // Older games replay without the words.
+                    if self.mission.world.in_wave(2) {
+                        self.announce(Notice::CraftAbandoned { spilled });
+                    }
                 }
                 _ => bail!("resume with > or abandon with x"),
             }
