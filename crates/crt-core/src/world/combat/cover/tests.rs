@@ -70,6 +70,10 @@ fn data() -> &'static Catalog {
                 json!({"str_min":6,"str_max":40,"ranged":cover(6, 40, "100%"),
                     "items":[{"item":"nail","charges":[3,3]},{"item":"splinter","count":2}]})),
             furniture("f_table_flipped", json!(["TRANSPARENT"]), Value::Null),
+            // More charges than one stack can hold, so placing it fails.
+            json!({"type":"furniture","id":"f_hoard","name":"f_hoard","symbol":"f",
+                "move_cost_mod":-10,"required_str":-1,"flags":[],
+                "bash":{"str_min":6,"str_max":40,"items":[{"item":"nail","charges":[70000,70000]}]}}),
             item("splinter"),
             item("plate"),
             json!({"type":"AMMO","id":"nail","ammo_type":"nail","weight":"1 g","volume":"5 ml",
@@ -832,4 +836,13 @@ fn a_monster_round_wakes_the_alarm_of_a_window_on_its_way() {
         1,
         "{woken:?}"
     );
+}
+
+/// Checks a shot that breaks a tile whose items cannot be placed: the tile
+/// breaks, the items are lost, and the shot is told that it broke.
+#[test]
+fn a_shot_breaks_a_tile_whose_items_cannot_be_placed() {
+    let mut w = world("t_dirt", Some("f_hoard"));
+    assert!(w.shot_bash(AT, 100, &mut Random(1)));
+    assert!(w.map.at(AT).unwrap().furniture.is_none());
 }
