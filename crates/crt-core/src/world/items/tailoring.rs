@@ -107,6 +107,11 @@ impl World<'_> {
         let Some(def) = self.item_definition(kind) else {
             return false;
         };
+        // An accurized gun. BN needs no material for it, and any gun of a
+        // save may have negative damage.
+        if def.kind == "GUN" && self.gun_upkeep() {
+            return damage == 0 && a.reinforced && !a.fitted && a.size.is_none();
+        }
         let variable = def.flags.contains("VARSIZE")
             && !def.flags.contains("FIT")
             && (matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")

@@ -53,9 +53,14 @@ impl World<'_> {
             repair: None,
             recovery: None,
             remaining: None,
+            gun_repair: None,
         };
         let mut next = self.clone();
-        match action {
+        match result.action {
+            // A kit repairs or accurizes a firearm at once, as in BN.
+            ItemWork::Repair if next.gun_upkeep() && next.firearm(item) => {
+                next.repair_gun(&mut result)?
+            }
             ItemWork::Dismantle | ItemWork::Repair | ItemWork::Maintain(_)
                 if next.items.workshop.is_some() =>
             {

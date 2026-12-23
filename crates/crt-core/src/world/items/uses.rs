@@ -240,12 +240,20 @@ impl<'a> World<'a> {
     /// Charges in the tool itself, or in the best carried cell that fits it.
     /// CRT has no cell inside a tool.
     fn power(&self, id: u64) -> Option<(u64, u32)> {
+        let kind = self.items.batch(id)?.1.kind;
+        self.power_from(id, &self.item_definition(kind)?.tool_cells)
+    }
+
+    /// The same with the given cell types, for tools whose cells BN extends
+    /// by `reloads_like`.
+    pub(in crate::world) fn power_from(
+        &self,
+        id: u64,
+        cells: &std::collections::BTreeSet<String>,
+    ) -> Option<(u64, u32)> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
-        let cells = &self
-            .item_definition(self.items.batch(id)?.1.kind)?
-            .tool_cells;
         self.items
             .batches()
             .filter(|(_, b)| b.position.is_none() && cells.contains(self.item_id(b.kind)))

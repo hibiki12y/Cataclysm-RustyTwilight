@@ -3,14 +3,29 @@ use super::{Inventory, Row, Vars};
 use crate::{
     character::{RobotItemState, StartingItem},
     crafting::{Alterations, GarmentSize},
+    world::{gates, Wave},
     Catalog, Side,
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
+/// Whether an import has the rules of `items-gun-upkeep-repair`. A new
+/// import always plays the current wave.
+pub(super) fn upkeep() -> bool {
+    Wave::CURRENT.reaches(gates::ITEMS_GUN_UPKEEP_REPAIR)
+}
+
 impl Row<'_> {
     /// BN thousandths. Negative damage is a reinforcement.
     fn damage(&self) -> Result<i32> {
+        // Older saves have `damage` in whole steps, which wins over `damaged`.
+        if let Some(steps) = self.raw.get("damage").filter(|_| upkeep()) {
+            let steps: f64 =
+                serde_json::from_value(steps.clone()).context("invalid BN item damage")?;
+            let most = self.def.gun_durability.map_or(4, |d| d.max_damage);
+            let most = f64::from(most) * 1000.;
+            return Ok((steps * 1000.).clamp(-1000., most) as i32);
+        }
         self.raw
             .get("damaged")
             .or_else(|| self.raw.get("damage"))
@@ -32,7 +47,23 @@ impl Inventory<'_> {
     pub(super) fn read_wear(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         gear.alterations = alterations(row);
         let n = row.damage()?;
-        if n != 0 && row.robot_damage()?.is_none() {
+        let gun = upkeep() && row.def.kind == "GUN";
+        let bonus = row.raw.get("dispersion_bonus").and_then(Value::as_i64);
+        if gun && bonus.is_some_and(|b| b != 0) {
+            self.warnings
+                .insert("Unsupported item wear or reinforcement was omitted.".into());
+        }
+        if gun && n < 0 {
+            // An accurized gun. CRT has the one step that BN's kit gives.
+            if n != -1000 {
+                self.warnings
+                    .insert("Partial item wear was rounded to whole CRT increments.".into());
+            }
+            gear.alterations = Some(Alterations {
+                reinforced: true,
+                ..Default::default()
+            });
+        } else if n != 0 && row.robot_damage()?.is_none() {
             gear.damage = self.whole_damage(row, n)?;
         }
         Ok(())

@@ -46,7 +46,10 @@ impl OwnState {
         );
         if let Some(state) = &self.native {
             ensure!(
-                state.valid() && state.magazine.is_none() && state.conjured.is_none(),
+                state.valid()
+                    && w.valid_faults(kind, state)
+                    && state.magazine.is_none()
+                    && state.conjured.is_none(),
                 "invalid item state"
             );
         }
@@ -72,7 +75,7 @@ impl OwnState {
             .context("gun state without a gun")?;
         if let Some(condition) = self.gun_condition {
             ensure!(w.gun_reliability_enabled(), "unexpected gun condition");
-            condition.validate(gun.reliability)?;
+            condition.validate(gun.reliability, w.gun_upkeep())?;
         }
         if let Some(mode) = &self.fire_mode {
             ensure!(

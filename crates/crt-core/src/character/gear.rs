@@ -123,6 +123,9 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub corpse: Option<CorpseState>,
+    /// Faults of a gun or gunmod that `GunCondition` cannot hold.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub faults: std::collections::BTreeSet<String>,
 }
 
 impl NativeItemState {
@@ -160,7 +163,7 @@ impl NativeItemState {
             && self
                 .magazine
                 .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.valid())
+                .map_or(true, |m| m.magazine.is_none() && m.faults.is_empty() && m.valid())
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
     }
 }

@@ -691,14 +691,23 @@ impl BnSave {
                             && item.container.is_none()
                             && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
-                            && !a.reinforced
-                            && (a.fitted || a.size.is_some())
+                            // An accurized gun. The type is checked at the start.
+                            && (if a.reinforced {
+                                save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)
+                                    && !a.fitted
+                                    && a.size.is_none()
+                                    && item.damage.is_none()
+                            } else {
+                                a.fitted || a.size.is_some()
+                            })
                             && item.container.is_none())
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
                             && (s.corpse.is_none() || save.in_wave(2))
-                            && (s.magazine.is_none() || item.magazine.is_some()))
+                            && (s.magazine.is_none() || item.magazine.is_some())
+                            && (s.faults.is_empty()
+                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

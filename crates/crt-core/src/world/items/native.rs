@@ -229,7 +229,9 @@ impl World<'_> {
         ensure!(
             state
                 .as_ref()
-                .map_or(true, |s| s.valid() && s.magazine.is_none()),
+                .map_or(true, |s| s.valid()
+                    && s.magazine.is_none()
+                    && self.valid_faults(kind, s)),
             "invalid item state"
         );
         if self.instance(id).is_some() {

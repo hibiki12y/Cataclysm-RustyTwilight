@@ -393,11 +393,15 @@ impl Outfit {
             );
         }
         if let Some(a) = gear.alterations {
+            // An accurized gun of the save needs no garment sizing.
+            let accurized = a.reinforced
+                && world.gun_upkeep()
+                && data.definition_for_item(kind).is_some_and(|d| d.kind == "GUN")
+                && gear.damage.is_none();
             ensure!(
-                world.garment_sizing_enabled()
+                (accurized || world.garment_sizing_enabled() && !a.reinforced)
                     && gear.count == 1
                     && gear.container.is_none()
-                    && !a.reinforced
                     && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
                 "invalid native garment size or fit"
             );
@@ -467,6 +471,7 @@ impl Outfit {
                     .ok()
                     .context("condition without a gun")?
                     .reliability,
+                world.gun_upkeep(),
             )?;
         }
         if let Some(mode) = &gear.fire_mode {

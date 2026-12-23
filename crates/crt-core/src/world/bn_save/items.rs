@@ -164,6 +164,7 @@ impl Inventory<'_> {
             return Ok(gear);
         }
         self.read_wear(&row, &mut gear)?;
+        self.read_faults(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;
         self.read_food(&row, &mut gear)?;
@@ -347,6 +348,42 @@ impl Inventory<'_> {
         Ok(())
     }
 
+    /// The faults of a gun or gunmod that `GunCondition` does not hold, on
+    /// that item itself.
+    fn read_faults(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        if !wear::upkeep() || !matches!(row.def.kind.as_str(), "GUN" | "GUNMOD") {
+            return Ok(());
+        }
+        let Some(raw) = row.raw.get("faults") else {
+            return Ok(());
+        };
+        let mut faults = BTreeSet::<String>::deserialize(raw)?;
+        let recipes = self.data.recipe_catalog()?;
+        let found = faults.len();
+        faults.retain(|id| recipes.fault(id).is_some());
+        if faults.len() < found {
+            self.warnings
+                .insert("Unknown gun faults were omitted.".into());
+        }
+        if self.data.gun_stats(row.kind).is_some() {
+            let dirt: u16 = row.vars.number("dirt", "invalid BN gun dirt")?.unwrap_or(0);
+            if dirt > 0 && !faults.contains("fault_gun_blackpowder") {
+                faults.remove("fault_gun_dirt");
+            }
+            for field in [
+                "fault_gun_blackpowder",
+                "fault_gun_unlubricated",
+                "fault_gun_chamber_spent",
+            ] {
+                faults.remove(field);
+            }
+        }
+        if !faults.is_empty() {
+            gear.native.get_or_insert_with(Default::default).faults = faults;
+        }
+        Ok(())
+    }
+
     /// The selected firing mode, and what past shots left in the barrel.
     fn read_gun_settings(
         &mut self,
@@ -378,7 +415,7 @@ impl Inventory<'_> {
             spent: faults.contains("fault_gun_chamber_spent"),
         };
         if state != crate::GunCondition::default() {
-            state.validate(gun.reliability)?;
+            state.validate(gun.reliability, wear::upkeep())?;
             gear.gun_condition = Some(state);
         }
         Ok(())

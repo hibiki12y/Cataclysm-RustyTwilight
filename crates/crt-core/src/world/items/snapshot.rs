@@ -585,6 +585,7 @@ impl World<'_> {
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()
+                    && self.valid_faults(kind, state)
                     && state.magazine.is_none(),
                 "invalid item state"
             );
@@ -666,7 +667,8 @@ impl World<'_> {
                 self.gun_reliability_enabled() && batch.units() == 1,
                 "unexpected gun condition"
             );
-            state.validate(gun.context("condition without gun")?.reliability)?;
+            let gun = gun.context("condition without gun")?;
+            state.validate(gun.reliability, self.gun_upkeep())?;
             self.items.ammo.condition.insert(id, state);
         }
         if let Some(mode) = &rec.fire_mode {
