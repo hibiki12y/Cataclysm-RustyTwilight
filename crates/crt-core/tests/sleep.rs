@@ -3,7 +3,8 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
-    Action, Calendar, Catalog, Drowse, MapSpec, Outlook, Point, Survivor, Wake, Wave, World,
+    Action, Calendar, Catalog, Drowse, MapSpec, Outcome, Outlook, Point, Survivor, Wake, Wave,
+    World,
 };
 use serde_json::{json, Value};
 
@@ -354,6 +355,51 @@ fn no_more_questions_holds_for_the_next_attempt() {
         assert_eq!(world.elapsed_moves() - at, u64::from(HOUR));
     }
     assert_eq!(state(&copy), state(&w));
+}
+
+/// A purifier takes EATDEAD from an imported survivor who has no mutation
+/// progression. The larger calorie limit goes with it, and the game saved then
+/// opens again.
+#[test]
+fn a_purified_reserve_loads_again() {
+    let raw = json!({"turn":43200,"player":{"name":"Rat","str_max":10,"dex_max":10,
+        "int_max":8,"per_max":8,"stamina":8000,"stored_calories":20_000,
+        "traits":["POISRESIST"],"mutations":{"THRESH_RAT":{},"EATDEAD":{}},
+        "worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"flask_glass",
+            "contents":{"items":[{"typeid":"purifier","charges":1}]}}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let mut start = blank(None);
+    start.import_bn_save(&save).unwrap();
+    let mut w = start.clone();
+    assert_eq!(w.needs().unwrap().healthy_kcal, 20_125);
+    let flask = w
+        .instances()
+        .find(|it| w.contents(it.id).is_some())
+        .unwrap()
+        .id;
+    let drunk = w.apply(Action::Consume(flask));
+    assert!(matches!(drunk, Outcome::Consumed(_)), "{drunk:?}");
+    assert!(!w.has_mutation("EATDEAD"));
+    let n = w.needs().unwrap();
+    assert_eq!((n.healthy_kcal, n.stored_kcal), (17_500, 17_500));
+    let mut copy = start.clone();
+    let saved = serde_json::from_value(state(&w)).unwrap();
+    copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(state(&copy), state(&w));
+}
+
+/// Mutations may come after the needs, as in a new campaign. The calorie limit
+/// follows them then too.
+#[test]
+fn mutations_enabled_after_needs_set_the_limit() {
+    let mut w = blank(None);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_mutations(&["EATHEALTH"]).unwrap();
+    assert_eq!(w.needs().unwrap().healthy_kcal, 22_750);
 }
 
 /// An edited import is refused and not repaired: a calorie limit that the
