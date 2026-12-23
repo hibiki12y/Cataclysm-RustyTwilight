@@ -379,6 +379,42 @@ mod tests {
         assert!(hits > 2, "{hits} hits in thirty shots");
     }
 
+    /// A shot at a person is graded like one at a monster: critical below a
+    /// fifth of the size (100 of 500), where the older rule stops at a tenth.
+    /// The save opens, and a critical hit beyond the limit is refused.
+    #[test]
+    fn a_shot_at_a_resident_is_graded() {
+        let start = |seed| {
+            let mut w = field(Some(Wave::CURRENT), HOME, seed);
+            w.spawn_npc(BROKER, at(12, 10)).unwrap();
+            w
+        };
+        let mut between = 0;
+        for seed in 0..80 {
+            let mut w = armed(start(seed));
+            assert_eq!(w.apply(Action::Shoot(at(12, 10))), Outcome::Fired);
+            let Some(report) = on_resident(&w).pop() else {
+                continue;
+            };
+            let critical = report.result == HitResult::Critical;
+            if report.part.is_some() {
+                assert_eq!(critical, report.dodge_roll < 100, "{seed}");
+            }
+            if !critical || report.dodge_roll <= 50 {
+                continue;
+            }
+            between += 1;
+            let saved = save(&w);
+            assert_eq!(save(&load(start(seed), &saved).unwrap()), saved);
+            let mut forged = saved.clone();
+            let all = attacks(&w);
+            let shot = all.iter().position(|a| *a == report).unwrap();
+            forged["combat"]["report"]["attacks"][shot]["dodge_roll"] = json!(100);
+            assert!(load(start(seed), &forged).is_err());
+        }
+        assert!(between > 0);
+    }
+
     /// A thrown rock meets a resident on the way like a bullet, and a thrown
     /// bolas (NO_DAMAGE) hits without costing health.
     #[test]
