@@ -1,7 +1,7 @@
 //! Taking a chair apart through the public controls of a game.
 
 use crt_core::{
-    crafting::RecipeCatalog, Calendar, Catalog, MapSpec, Point, Wave, World,
+    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
@@ -22,6 +22,7 @@ fn bare(wave: Wave) -> World<'static> {
     }))
     .unwrap();
     let mut w = World::new(map.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
     w.enable_wave(wave).unwrap();
     w
 }
@@ -44,7 +45,7 @@ fn saved(w: &World<'_>) -> Value {
 }
 
 fn work(w: &mut World<'_>, budget: u32) -> crt_core::BuildReport {
-    let recipes = RecipeCatalog::default();
+    let recipes = data().recipe_catalog().unwrap();
     w.construct_for(CHAIR, PLAN, &BTreeMap::new(), &recipes, budget)
         .unwrap()
 }
@@ -103,7 +104,7 @@ fn an_earlier_campaign_refuses_the_job() {
             CHAIR,
             PLAN,
             &BTreeMap::new(),
-            &RecipeCatalog::default(),
+            &data().recipe_catalog().unwrap(),
             100,
         )
         .unwrap_err();
