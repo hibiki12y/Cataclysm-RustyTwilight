@@ -14,7 +14,9 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Stamina limited to CRT maximum.", "지구력을 CRT 최댓값으로 낮췄습니다."),
     ("Survival needs limited to CRT ranges.", "허기, 갈증과 피로를 CRT 범위로 맞췄습니다."),
     ("Focus limited to the CRT range.", "집중력을 CRT 범위로 맞췄습니다."),
-    ("Health was limited to the CRT integer range.", "건강 수치를 CRT 정수 범위로 맞췄습니다."),
+    ("Health was limited to the range of BN.", "건강 수치를 BN의 범위로 맞췄습니다."),
+    ("Mood entries of unknown types or about unknown items were omitted.", "종류를 알 수 없거나 알 수 없는 물품에 관한 사기 항목은 제외했습니다."),
+    ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 사기 항목은 제외했습니다."),
     ("The hands-free combat preference is not imported.", "맨손 전투 우선 설정은 가져오지 않습니다."),
     ("Unknown martial arts were omitted.", "알 수 없는 무술은 제외했습니다."),
     ("Unavailable martial style was deselected.", "쓸 수 없는 무술의 선택을 해제했습니다."),
@@ -48,6 +50,10 @@ const WARNINGS: &[(&str, &str)] = &[
     ("The conjured battery of a mech stays for good.", "소환한 기체 배터리는 사라지지 않고 계속 남습니다."),
     ("Loose active cables keep their charge but start disconnected.", "연결되지 않은 활성 케이블은 충전량을 유지하지만 끊긴 채 시작합니다."),
     ("Active tools and non-food item timers are not resumed.", "켜진 도구와 음식이 아닌 물품의 타이머는 이어지지 않습니다."),
+    ("Lit explosives keep their remaining fuse. It waits while the explosive is in a vehicle, with someone else or on another floor.", "불붙은 폭발물의 남은 시간은 유지합니다. 폭발물이 차량 안이나 다른 층에 있거나 다른 사람이 지닌 동안에는 시간이 멈춥니다."),
+    ("A lit {} will not go off, because this game has no rule for its gas, fire or flash. Its remaining fuse was dropped.", "불붙은 {}: 가스, 불이나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다."),
+    ("A carried corpse stays an object and does not rise.", "들고 있는 시체는 물품으로 남으며 되살아나지 않습니다."),
+    ("Corpses of unknown species stay without one.", "종을 알 수 없는 시체는 종이 없는 채로 남습니다."),
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),
     ("Variables saved on a liquid were omitted.", "액체에 저장된 변수는 제외했습니다."),
     ("Variables saved on a digital file were omitted.", "디지털 파일에 저장된 변수는 제외했습니다."),
@@ -67,6 +73,11 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Other active furniture restarts from its current tile definition.", "그 밖의 작동 중인 가구는 현재 타일의 정의대로 다시 시작합니다."),
     ("Some BN spawn points had no free tile within three squares.", "일부 BN 출현 지점은 세 칸 안에 빈 자리가 없습니다."),
     ("Power connections outside the imported submaps were cut.", "가져온 서브맵 밖으로 나가는 전력 연결은 끊었습니다."),
+    ("Zones of the unknown BN type {} were omitted.", "알 수 없는 BN 종류 {}의 구역은 제외했습니다."),
+    ("BN zones in another dimension were omitted.", "다른 차원에 있는 BN 구역은 제외했습니다."),
+    ("A BN vehicle zone outside its vehicle was omitted.", "차량 밖에 저장된 BN 차량 구역은 제외했습니다."),
+    ("The name of a BN zone was shortened.", "BN 구역의 이름을 줄였습니다."),
+    ("Unknown or repeated categories of a BN zone were omitted.", "BN 구역의 알 수 없거나 겹치는 분류는 제외했습니다."),
     ("One-sided BN power connections were disconnected.", "한쪽에만 있는 BN 전력 연결은 끊었습니다."),
     // Monsters and pets
     ("Negative moves of non-friendly monsters were omitted.", "우호적이지 않은 몬스터의 음수 이동력은 제외했습니다."),
@@ -111,6 +122,12 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Saved vehicle velocity {} cm/s converts to {} squares per second after rounding and land speed limits. Unsupported motion stops.", "저장된 차량 속도 {} cm/s는 반올림과 육상 속도 한도를 거쳐 초당 {}칸이 됩니다. 지원하지 않는 움직임은 멈춥니다."),
 ];
 
+/// Warnings of earlier releases, which their saves still show.
+const RETIRED: &[(&str, &str)] = &[(
+    "Health was limited to the CRT integer range.",
+    "건강 수치를 CRT 정수 범위로 맞췄습니다.",
+)];
+
 /// Why a mission is only a record.
 const REASONS: &[(&str, &str)] = &[
     (
@@ -152,6 +169,7 @@ pub(crate) fn import_warning(warning: &str, language: Language) -> Cow<'_, str> 
     }
     let found = WARNINGS
         .iter()
+        .chain(RETIRED)
         .find_map(|(en, ko)| Some((ko, parts(en, warning)?)));
     let Some((ko, parts)) = found else {
         return warning.into();
@@ -231,7 +249,13 @@ mod tests {
     #[test]
     fn every_import_warning_of_the_core_has_a_korean_text() {
         let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crt-core/src/world");
-        let mut sources = vec![fs::read_to_string(core.join("bn_save.rs")).unwrap()];
+        let mut sources: Vec<_> = [
+            "bn_save.rs",
+            "loot_zones/import.rs",
+            "../character/training/ledger.rs",
+        ]
+        .map(|file| fs::read_to_string(core.join(file)).unwrap())
+        .into();
         read(&core.join("bn_save"), &mut sources);
         let sentences: BTreeSet<_> = sources
             .iter()
@@ -264,7 +288,7 @@ mod tests {
     /// text that nobody translated must still reach the player.
     #[test]
     fn a_warning_keeps_its_values() {
-        for (en, ko) in WARNINGS {
+        for (en, ko) in WARNINGS.iter().chain(RETIRED) {
             assert!(hangul(ko) && !hangul(en), "{ko}");
             assert_eq!(en.matches("{}").count(), ko.matches("{}").count(), "{en}");
         }
@@ -278,6 +302,10 @@ mod tests {
             (
                 "Saved vehicle velocity -894 cm/s converts to 2 squares per second after rounding and land speed limits. Unsupported motion stops.",
                 "저장된 차량 속도 -894 cm/s는 반올림과 육상 속도 한도를 거쳐 초당 2칸이 됩니다. 지원하지 않는 움직임은 멈춥니다.",
+            ),
+            (
+                "Health was limited to the CRT integer range.",
+                "건강 수치를 CRT 정수 범위로 맞췄습니다.",
             ),
             ("Something new.", "Something new."),
         ] {
