@@ -17,9 +17,9 @@ CARGO = ("check", "check-ws", "clippy", "suite", "crate", "client", "release", "
 BN_GIB = 4          # one BN test process; these scripts start one for each job
 BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 # GiB of each kind before there are SAMPLES peaks of it (measured in wave 2 and in seeded lanes)
-FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 4.5, "crate": 5.5, "client": 4.6, "release": 4.5, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8}
+FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 4.5, "crate": 5.5, "client": 4.6, "release": 4.5, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8, "other:upgrade-history.sh": 3.5}
 YOUNG = 90  # seconds in which a command still has its peak before it
-OTHER, WIDE_WS = 5, 9.8  # everything else; the tests of the workspace with more than 16 jobs
+OTHER, WIDE_WS = 2.5, 9.8  # everything else: of 223 scripts of the agents, 98 of 100 took at most 2.4; the tests of the workspace with more than 16 jobs
 # GiB, GiB, GiB, jobs; command_limit: seconds after which a command is ended, because one that hangs keeps its share
 LIMITS = {"reserve": 30, "shed": 22, "shed_all": 15, "cpus": 64, "command_limit": 2 * 3600, "meminfo": "/proc/meminfo"}
 

@@ -80,7 +80,7 @@ class Pool(unittest.TestCase):
             with open(self.room / "peaks.jsonl", "a") as f:
                 f.write(json.dumps({"kind": "suite", "jobs": 4, "code": 0} | row) + "\n")
         self.assertEqual(jobs.booking(self.room, "suite", 4), 2, "runs with nothing to build do not lower it")
-        self.assertEqual([jobs.booking(self.room, *x) for x in (("ws", 16), ("ws", 32), ("bn", 1), ("bn", 4), ("other:x", 4))], [6.8, 9.8, 6.8, 16, 5])
+        self.assertEqual([jobs.booking(self.room, *x) for x in (("ws", 16), ("ws", 32), ("bn", 1), ("bn", 4), ("other:x", 4))], [6.8, 9.8, 6.8, 16, 2.5])
 
     def test_share(self):
         """A command starts only when the reserve stays free after its booking and after all that running commands may still take."""
@@ -103,6 +103,8 @@ class Pool(unittest.TestCase):
     def test_order(self):
         """40 commands wait. A train passes all, then age decides; small ones pass the first one, but only for 2 minutes."""
         self.show(31)
+        for n in (4, 8):
+            self.peaks("other:echo", n, *[5] * 6)  # big ones, for small ones may pass each other
         people = [self.start("sh", "-c", f"echo {i} >> {self.room}/order; sleep .1") for i in range(12)]
         for p in people:  # exact order needs exact times
             self.until(lambda: list(self.room.glob(f"wait-*-{p.pid}")))
