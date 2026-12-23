@@ -188,3 +188,39 @@ fn an_insult_changes_the_chance_of_a_later_lie() {
         resume(&start, &w);
     }
 }
+
+/// An ally greets the player by what they do, also when the order did not
+/// come from a talk. BN sets the first topic for allies only, so a stranger
+/// who is told to wait still says the same as before.
+#[test]
+fn an_ally_on_guard_greets_like_a_guard() {
+    let topic = |w: &World<'static>| {
+        let mut w = w.clone();
+        w.interact_npc(1, NpcAction::Open).unwrap();
+        w.conversation(1).unwrap().topic
+    };
+    for ally in [true, false] {
+        let start = neighbour(|n| {
+            n["chatbin"]["first_topic"] = json!("TALK_NPC_LUMBERMILL_LOGGER");
+            if ally {
+                n["my_fac"] = json!("your_followers");
+                n["faction_api_ver"] = json!(2);
+                n["attitude"] = json!(3);
+                n["chatbin"]["first_topic"] = json!("TALK_FRIEND");
+            }
+        });
+        let mut w = start.clone();
+        for (order, friend) in [
+            (NpcAction::Guard, "TALK_FRIEND_GUARD"),
+            (NpcAction::Follow, "TALK_FRIEND"),
+        ] {
+            w.interact_npc(1, order).unwrap();
+            w = resume(&start, &w);
+            if !ally {
+                assert_eq!(topic(&w), "TALK_NPC_LUMBERMILL_LOGGER");
+                break;
+            }
+            assert_eq!(topic(&w), friend);
+        }
+    }
+}

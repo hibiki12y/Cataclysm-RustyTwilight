@@ -77,8 +77,8 @@ impl Effect {
                 "mission_reward" => vec![Self::Reward, Self::Trade],
                 "start_trade" => vec![Self::Trade],
                 "follow" => vec![Self::Follow],
-                "assign_guard" => vec![Self::Guard, Self::First("TALK_FRIEND_GUARD")],
-                "stop_guard" => vec![Self::Follow, Self::First("TALK_FRIEND")],
+                "assign_guard" => vec![Self::Guard],
+                "stop_guard" => vec![Self::Follow],
                 "hostile" => vec![Self::Hostile],
                 "stranger_neutral" => vec![Self::First("TALK_STRANGER_NEUTRAL")],
                 "end_conversation" => vec![Self::First(super::topics::DONE)],
@@ -552,7 +552,7 @@ impl World<'_> {
 
     /// One name in the data of BN is misspelt. The resident then starts as
     /// before.
-    fn start_next(&mut self, id: u32, topic: &str) {
+    pub(super) fn start_next(&mut self, id: u32, topic: &str) {
         let data = &self.community.as_ref().expect("enabled").data;
         if topic == super::topics::DONE || super::known(&data.0.topics, topic) {
             self.talk_mut(id).first = Some(topic.to_owned());

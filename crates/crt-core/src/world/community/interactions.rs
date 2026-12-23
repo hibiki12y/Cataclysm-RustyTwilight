@@ -430,10 +430,17 @@ impl World<'_> {
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
                     "faction distrusts you"
                 );
+                let returns = self.is_ally(self.npc(id).expect("registered"));
                 self.change_company(id, Phase::Recruit);
                 self.npc_mut(id).duty = Duty::Follow;
+                if returns {
+                    self.greet_next(id, "TALK_FRIEND");
+                }
             }
             NpcAction::Guard => {
+                if self.is_ally(self.npc(id).expect("registered")) {
+                    self.greet_next(id, "TALK_FRIEND_GUARD");
+                }
                 self.change_company(id, Phase::StopEscort);
                 self.npc_mut(id).duty = Duty::Guard;
             }

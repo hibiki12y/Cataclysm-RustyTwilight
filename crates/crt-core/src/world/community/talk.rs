@@ -1218,7 +1218,7 @@ impl<'d> World<'d> {
 
     /// Somebody who joined the player or lives in a camp, as in npc::is_ally.
     /// Guard duty does not end that. An escort for one mission never joined.
-    fn is_ally(&self, npc: &Npc) -> bool {
+    pub(super) fn is_ally(&self, npc: &Npc) -> bool {
         let state = self.community.as_ref().map(|c| &c.state);
         npc.alive()
             && !npc.hostile
@@ -1501,6 +1501,14 @@ impl<'d> World<'d> {
         if self.conversing(id) {
             self.talk_mut(id).open.clear();
             self.trim_talk(id);
+        }
+    }
+
+    /// BN gives an ally another first topic with these orders. Somebody who
+    /// is told to wait or to come along without having joined keeps theirs.
+    pub(super) fn greet_next(&mut self, id: u32, topic: &str) {
+        if self.in_wave(WAVE) {
+            self.start_next(id, topic);
         }
     }
 
