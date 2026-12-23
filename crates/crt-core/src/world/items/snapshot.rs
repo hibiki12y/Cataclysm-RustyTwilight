@@ -608,6 +608,8 @@ impl World<'_> {
         // A death can place rounds or a detached, loaded magazine even
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
+        // A broken tile drops its loose rounds too, such as a few nails.
+        let covered = self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE);
         if rec.magazine.is_some() || rec.load.is_some() {
             let detached = rec.magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
@@ -619,7 +621,7 @@ impl World<'_> {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || covered)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data

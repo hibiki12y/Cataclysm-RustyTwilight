@@ -291,15 +291,13 @@ impl<'a> World<'a> {
                     && catalog.spawn_enabled(crate::SpawnKind::Item, &piece.id)
             })
             .map(|piece| {
-                // Only a stack counts its charges. Without any it is full.
+                // Only a stack takes the charges. Without any it is full.
                 let stack = catalog
                     .item_definition(&piece.id)
-                    .filter(|d| d.count_by_charges);
-                let count = stack.map_or(1, |d| {
-                    piece.charges.unwrap_or(u32::from(d.default_charges)).max(1)
-                });
+                    .is_some_and(|d| d.count_by_charges);
                 StartingItem {
-                    count,
+                    charges: piece.charges.filter(|_| stack).map(|n| n.max(1)),
+                    count: 1,
                     id: piece.id,
                     ..Default::default()
                 }

@@ -66,10 +66,12 @@ fn data() -> &'static Catalog {
                 json!({"str_min":12,"str_max":40,"ranged":cover(12, 40, "100%")})),
             furniture("f_bookcase", json!([]),
                 json!({"str_min":6,"str_max":40,"ranged":cover(6, 40, "100%"),
-                    "items":[{"item":"splinter","charges":[3,3]}]})),
+                    "items":[{"item":"nail","charges":[3,3]},{"item":"splinter","count":2}]})),
             furniture("f_table_flipped", json!(["TRANSPARENT"]), Value::Null),
             item("splinter"),
             item("plate"),
+            json!({"type":"AMMO","id":"nail","ammo_type":"nail","weight":"1 g","volume":"5 ml",
+                "count":100}),
         ];
         rows[8]["transforms_into"] = json!("f_table_flipped");
         Catalog::from_json(&Value::from(rows).to_string()).unwrap()
@@ -426,4 +428,31 @@ fn a_broken_part_stops_blocking_at_once() {
     assert_eq!(hp(&w, 0), 0);
     assert!(!w.vehicle_obstacle(AT) && !w.vehicle_opaque(AT));
     assert_eq!(shot.dam, 14.0);
+}
+
+/// Checks what a broken tile leaves: an entry with a count gives that many
+/// items, charges give one loose stack of that size, and a save without the
+/// shooting rules opens again with the few loose nails.
+#[test]
+fn a_broken_tile_drops_every_counted_item() {
+    let fresh = || world("t_dirt", Some("f_bookcase"));
+    let mut w = fresh();
+    shoot(&mut w, FAR, energy(55, 24, &[]), false, 1);
+    let of = |id: &str| {
+        let kind = data().item_kind(id).unwrap();
+        let here = w.instances().filter(|it| it.position == Some(AT));
+        here.filter(|it| it.kind == kind)
+            .map(|it| (it.id, it.count))
+            .collect::<Vec<_>>()
+    };
+    let splinters: u16 = of("splinter").iter().map(|&(_, n)| n).sum();
+    assert_eq!(splinters, 2);
+    let nails = of("nail");
+    assert_eq!(nails.len(), 1);
+    assert_eq!(w.loose_rounds(nails[0].0), Some(3));
+    let saved = w.snapshot().unwrap();
+    let mut resumed = fresh();
+    resumed
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap();
 }
