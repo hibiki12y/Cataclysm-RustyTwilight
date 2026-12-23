@@ -75,6 +75,42 @@ impl Language {
             Glowing => self.text("빛나는 점액", "Glowing goo"),
         }
     }
+    /// The name of a timed state that has one. BN names deafness by its level.
+    pub(super) fn effect_name(self, id: &str, level: u16) -> Option<&'static str> {
+        Some(match (id, level) {
+            ("blind", _) => self.text("실명", "Blind"),
+            ("deaf", 1) => self.text("청력 저하", "Impaired hearing"),
+            ("deaf", 2) => self.text("이명", "Ringing ears"),
+            ("deaf", _) => self.text("청력 상실", "Deaf"),
+            ("paralyzepoison", _) => self.text("마비 독", "Paralyzing poison"),
+            ("slimed", _) => self.text("점액 범벅", "Slimed"),
+            ("corroding", _) => self.text("부식", "Corroding"),
+            _ => return None,
+        })
+    }
+    fn monster_state(self, state: crt_core::ConditionView) -> String {
+        use crt_core::MonsterCondition::Deaf;
+        // Every level deafens a monster.
+        let level = if state.kind == Deaf { 3 } else { state.level };
+        let name = self
+            .effect_name(state.kind.effect(), level)
+            .expect("a named state");
+        let times = if state.level > 1 && state.kind != Deaf {
+            format!(" ×{}", state.level)
+        } else {
+            String::new()
+        };
+        format!("{name}{times} {}s", seconds(state.remaining_moves))
+    }
+    fn bond(self, binding: crt_core::Binding) -> String {
+        use crt_core::Binding::*;
+        let tied = self.text("묶임", "Tied up");
+        match binding {
+            Loose => tied.into(),
+            Net => format!("{tied} ({})", self.text("그물", "net")),
+            Bolas => format!("{tied} ({})", self.text("볼라", "bolas")),
+        }
+    }
     fn conditions(self, game: &Mission) -> Vec<String> {
         let mut conditions = game
             .world
@@ -85,7 +121,7 @@ impl Language {
             })
             .collect::<Vec<_>>();
         for (name, moves) in [
-            (self.text("실명", "Blind"), game.world.native_blind_moves()),
+            (self.text("실명", "Blind"), game.world.blind_moves()),
             (
                 self.text("투명화", "Invisible"),
                 game.world.native_invisible_moves(),
@@ -104,13 +140,16 @@ impl Language {
                 .into(),
             );
         }
-        let mut effects = game.world.native_modifiers();
-        if let Some(first) = effects.next() {
-            let count = effects.count() + 1;
+        let effects: Vec<_> = game.world.native_modifiers().collect();
+        // Blindness has its own entry above.
+        let shown = effects.iter().find(|e| e.id != "blind").or(effects.first());
+        if let Some(first) = shown {
+            let count = effects.len();
             conditions.push(format!(
                 "E {} {count}   {} ×{} {}s",
                 self.text("상태 효과", "Effects"),
-                first.id,
+                self.effect_name(first.id, first.intensity)
+                    .unwrap_or(first.id),
                 first.intensity,
                 seconds(first.remaining_moves)
             ));
@@ -317,7 +356,9 @@ impl View {
                 for (i, effect) in world.native_modifiers().enumerate() {
                     choices.push(format!(
                         "{} ×{}  {}s",
-                        effect.id,
+                        self.language
+                            .effect_name(effect.id, effect.intensity)
+                            .unwrap_or(effect.id),
                         effect.intensity,
                         seconds(effect.remaining_moves)
                     ));
@@ -373,6 +414,19 @@ impl View {
                         let blind = m.native_blind_moves(world.elapsed_moves());
                         if blind > 0 {
                             details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
+                        }
+                        for state in world.monster_conditions(m) {
+                            // The longer of the two blindnesses is enough.
+                            if state.kind == crt_core::MonsterCondition::Blind
+                                && blind >= state.remaining_moves
+                                && blind > 0
+                            {
+                                continue;
+                            }
+                            details.push(self.language.monster_state(state));
+                        }
+                        if let Some(binding) = m.bound() {
+                            details.push(self.language.bond(binding));
                         }
                         if m.webbed() > 0 {
                             details.push(format!(

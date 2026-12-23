@@ -3212,6 +3212,13 @@ fn report(game: &Mission) -> serde_json::Value {
                     if m.burning_until() > world.elapsed_moves() {
                         actor["burning_moves"] = (m.burning_until() - world.elapsed_moves()).into();
                     }
+                    let states = world.monster_conditions(m);
+                    if !states.is_empty() {
+                        actor["conditions"] = serde_json::json!(states);
+                    }
+                    if let Some(binding) = m.bound() {
+                        actor["tied"] = serde_json::json!(binding);
+                    }
                     if m.sap_until() > world.elapsed_moves() {
                         actor["sap_moves"] = (m.sap_until() - world.elapsed_moves()).into();
                     }
