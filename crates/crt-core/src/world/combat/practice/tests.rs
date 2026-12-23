@@ -4,7 +4,7 @@ use crate::{
     catalog::checkout::{checkout, data},
     character::{CharacterProfile, Predator, Training},
     world::rules::Wave,
-    BodyPart, HitResult, MapSpec, Outcome, Point, Survivor,
+    BodyPart, Calendar, Combatant, HitResult, MapSpec, Outcome, Point, Survivor,
 };
 use serde_json::json;
 
@@ -96,6 +96,17 @@ fn swing_that(base: &World<'static>, landed: bool) -> World<'static> {
         .find(|(_, r)| matches!(r, HitResult::Hit | HitResult::Critical) == landed)
         .expect("both results occur")
         .0
+}
+
+/// Bile that is traced asks for the size of a rider, so it needs mount rules.
+fn mounts(base: &mut World<'static>) {
+    let calendar = Calendar::new(0, 12, 14).unwrap();
+    base.enable_environment(calendar, 1).unwrap();
+    base.enable_thermoregulation().unwrap();
+    base.enable_hazard_fields().unwrap();
+    base.enable_web_fields().unwrap();
+    base.enable_mobility(0).unwrap();
+    base.enable_animal_mounts(175).unwrap();
 }
 
 /// Attack of the monster with the given seed.
@@ -451,14 +462,15 @@ fn an_attack_on_the_survivor_teaches_dodge() {
 }
 
 /// BN cuts the finished spread, so attack 12 against dodge 11.25 dodges and
-/// hits. Dexterity 9 with no dodge skill gives that avoidance.
+/// hits. Dexterity 9 with no dodge skill gives that avoidance. A comparison of
+/// the rounded values (12 against 11) would give the hit alone, which is 4.
 #[test]
 fn a_fraction_of_dodge_gives_both_lessons() {
     let base = world(Setup {
         dexterity: 9,
         ..Setup::default()
     });
-    let w = seed_where(&base, None, |a, d| d == 11 && a == 11);
+    let w = seed_where(&base, None, |a, d| d == 11 && a == 12);
     assert!(learned(&w, "dodge") >= 11);
 }
 
@@ -540,8 +552,126 @@ fn a_held_survivor_gets_no_second_blow() {
         .unwrap();
     assert_eq!(w.combat_report().unwrap().attacks.len(), 2);
     w.clear_action_feedback();
-    w.use_special(0, SpecialAttack::GrabDrag, 1);
-    assert!(w.combat_report().unwrap().attacks.len() <= 1);
+    let lesson = learned(&w, "dodge");
+    let dodges = w.combat_state().dodges;
+    for seed in 0..200 {
+        let mut again = w.clone();
+        again.seed_combat(seed);
+        let dodges = again.combat_state().dodges.min(dodges);
+        again.use_special(0, SpecialAttack::GrabDrag, 1);
+        assert_eq!(learned(&again, "dodge"), lesson, "{seed}");
+        assert_eq!(again.combat_state().dodges, dodges, "{seed}");
+        let attacks = &again.combat_report().unwrap().attacks;
+        assert_eq!(attacks.len(), 1);
+        assert_eq!(attacks[0].result, HitResult::Hit);
+    }
+}
+
+/// GRAB_DRAG holds before it strikes, as BN does: a survivor whom the blow
+/// kills is already held. The low torso and head make the blow fatal.
+#[test]
+fn a_grab_drag_holds_before_its_blow() {
+    let mut base = world(Setup {
+        monster: "mon_zombie_grappler",
+        ..Setup::default()
+    });
+    for part in [BodyPart::Head, BodyPart::Torso] {
+        let left = base.injuries().unwrap().part(part).hp;
+        base.injure(part, left - 1).unwrap();
+    }
+    let w = (0..3000)
+        .map(|seed| {
+            let mut w = base.clone();
+            w.seed_combat(seed);
+            w.use_special(0, SpecialAttack::GrabDrag, 0);
+            w
+        })
+        .find(|w| w.hp == 0)
+        .expect("a fatal blow");
+    assert!(w.grabbed());
+}
+
+/// BN calls on_dodge for traced bile too: a spent dodge and the lesson, whether
+/// the bile lands or not. Trace the spray directly for many seeds.
+#[test]
+fn traced_bile_is_a_dodge_event() {
+    let mut base = world(Setup {
+        monster: "mon_boomer",
+        ..Setup::default()
+    });
+    mounts(&mut base);
+    for seed in 0..50 {
+        let mut w = base.clone();
+        w.seed_combat(seed);
+        let dodges = w.combat_state().dodges;
+        w.monster_projectile(0, SpecialAttack::Boomer, 0);
+        assert_eq!(w.combat_state().dodges, dodges + 1, "{seed}");
+        assert_eq!(learned(&w, "dodge"), 10, "{seed}");
+    }
+}
+
+/// An adjacent boomer can be countered after its bile, traced or not. The
+/// crane style has a dodge counter, which needs 2 levels of unarmed.
+#[test]
+fn adjacent_bile_allows_a_dodge_counter() {
+    let mut base = world(Setup {
+        monster: "mon_boomer",
+        skills: &[("unarmed", 5)],
+        ..Setup::default()
+    });
+    base.enable_martial_arts(5, &["style_crane"]).unwrap();
+    base.set_martial_style(Some("style_crane")).unwrap();
+    base.enable_martial_techniques().unwrap();
+    mounts(&mut base);
+    let countered = |w: &World<'_>| {
+        let attacks = &w.combat_report().unwrap().attacks;
+        attacks.iter().any(|a| a.attacker == Combatant::Player)
+    };
+    for seed in 0..20 {
+        let mut traced = base.clone();
+        traced.seed_combat(seed);
+        traced.monster_projectile(0, SpecialAttack::Boomer, 0);
+        assert!(countered(&traced), "traced {seed}");
+        let (plain, ..) = attacked(&base, seed, Some(SpecialAttack::Boomer));
+        assert!(countered(&plain), "plain {seed}");
+    }
+}
+
+/// Mod data can give values whose products pass 32 bits. The amounts stop at
+/// the largest number instead of an overflow.
+#[test]
+fn huge_catalog_values_do_not_overflow() {
+    let huge = i32::MAX as u32;
+    let lesson = Lesson::Weapon {
+        cut: huge,
+        stab: 0,
+        bash: huge,
+    };
+    let awards = lesson.awards(true, |_, hi| hi);
+    assert_eq!(awards[1], ("cutting", 5));
+    assert_eq!(awards[3], ("bashing", 5));
+    let dodged = Contact::Contest.dodged(1, f32::MAX).unwrap();
+    assert_eq!((dodged.amount, dodged.cap), (u32::MAX, u8::MAX));
+}
+
+/// The lesson of a real blow uses the attack that was swung. The zweihander
+/// cuts an adjacent zombie and thrusts at one two squares away, and only the
+/// thrust teaches stabbing.
+#[test]
+fn a_blow_teaches_the_attack_that_was_swung() {
+    for (spot, rose, absent) in [
+        (FOE, "cutting", "stabbing"),
+        (Point { x: 4, y: 1 }, "stabbing", "cutting"),
+    ] {
+        let mut base = world(Setup {
+            weapon: Some("zweihander"),
+            ..Setup::default()
+        });
+        base.zombies[0].position = spot;
+        let hit = swing_that(&base, true);
+        assert!(learned(&hit, rose) > 0, "{rose}");
+        assert_eq!(learned(&hit, absent), 0, "{absent}");
+    }
 }
 
 /// bio_cqb leaves only the lesson of a failed dodge.

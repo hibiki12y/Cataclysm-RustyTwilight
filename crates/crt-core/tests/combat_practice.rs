@@ -217,6 +217,47 @@ fn a_blow_at_terrain_teaches_the_untrained() {
     }
 }
 
+/// BN prices a blow at terrain before its lesson. A level that the lesson
+/// gives makes the next blow cheaper, not the same one. Melee 0 with 99
+/// exercise needs 1 more, which rng(0,1) * rng(0,1) sometimes gives.
+#[test]
+fn a_blow_at_terrain_is_priced_before_its_lesson() {
+    let mut rose = 0;
+    for seed in 0..64 {
+        let game = Game {
+            monster: None,
+            wall: Some("t_wall"),
+            seed,
+            ..Game::default()
+        };
+        let mut untouched = game.build();
+        let mut w = game.build();
+        assert_eq!(w.practice("melee", 99, 10), 99);
+        untouched.bash_at(FOE).unwrap();
+        w.bash_at(FOE).unwrap();
+        if w.training().unwrap().skills["melee"] == 1 {
+            rose += 1;
+            assert_eq!(w.elapsed_moves(), untouched.elapsed_moves(), "{seed}");
+        }
+    }
+    assert!(rose > 0);
+}
+
+/// A snapshot that is restored in memory keeps no news, like one that went
+/// through a save.
+#[test]
+fn a_restored_game_tells_no_old_level() {
+    let game = Game::default();
+    let mut w = game.build();
+    assert!(w.practice("melee", 1000, 10) > 0);
+    assert_eq!(w.training().unwrap().skill_gains().len(), 1);
+    let snapshot = w.snapshot().unwrap();
+    let mut copy = game.build();
+    copy.restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert!(copy.training().unwrap().skill_gains().is_empty());
+}
+
 /// A level that an action gives is told once: the next action and a restored
 /// game have nothing to tell.
 #[test]

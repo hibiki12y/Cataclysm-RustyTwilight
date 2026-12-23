@@ -857,22 +857,78 @@ fn the_log_has_no_keys_to_press() {
     );
 }
 
-/// A level that practice gives in a fight is told in both languages, with
-/// BN's second note when the lesson was already too simple. Practice the
-/// skill directly, read the news of the action and check that both sizes
-/// hold the text.
+/// A level that a fight gives is told in both languages, with BN's second
+/// note when the lesson was already too simple. Stop melee one point short of
+/// its next level, stand a zombie beside the survivor and strike it with the
+/// direction key until the news is in the message log.
 #[test]
 fn a_new_level_from_practice_is_told() {
     let mut game = game();
+    let world = &mut game.mission.world;
+    let level = world.training().unwrap().level("melee");
+    let needed = 100 * u32::from(level + 1).pow(2);
+    for _ in 0..100 {
+        let has = world.training().unwrap().practice.get("melee").copied();
+        world.practice("melee", needed - 1 - has.unwrap_or(0), 10);
+    }
+    let at = world.player();
+    let keys = [
+        (Direction::East, "6"),
+        (Direction::West, "4"),
+        (Direction::North, "8"),
+        (Direction::South, "2"),
+    ];
+    let key = keys
+        .into_iter()
+        .find(|&(dir, _)| {
+            at.neighbor(dir)
+                .is_some_and(|p| world.spawn_monster(p, "mon_zombie_brute").is_ok())
+        })
+        .expect("a free square")
+        .1;
+    let mut table = Table::new(&game);
+    for _ in 0..20 {
+        if game.mission.world.training().unwrap().level("melee") > level {
+            break;
+        }
+        table.type_keys(key, &mut game);
+    }
+    let next = level + 1;
+    for (language, wanted) in [
+        (
+            Language::Ko,
+            format!("근접 전투 기술 레벨이 {next}(으)로 올랐습니다!"),
+        ),
+        (
+            Language::En,
+            format!("Your skill in Melee has increased to {next}!"),
+        ),
+    ] {
+        let told = texts(&game, language);
+        assert!(told.iter().any(|(text, _)| *text == wanted), "{told:?}");
+    }
+    table.type_keys("\\", &mut game);
+    assert_eq!(game.panel().unwrap().id, ID);
+    let [ko, ko_wide, en, en_wide] = frames(&game);
+    for frame in [ko, ko_wide] {
+        assert!(frame.contains("근접 전투 기술 레벨이"), "{frame}");
+    }
+    for frame in [en, en_wide] {
+        assert!(frame.contains("Your skill in Melee"), "{frame}");
+    }
+}
+
+/// The news of a level that was already too simple to practise has BN's note.
+#[test]
+fn a_trivial_lesson_is_told() {
+    let mut game = game();
     game.mission.world.clear_action_feedback();
-    assert!(game.mission.world.practice("melee", 1000, 10) > 0);
     assert!(game.mission.world.practice("dodge", 1000, 0) > 0);
     let news = crate::view::messages::news(&game, true, false);
     for (language, wanted) in [
         (
             Language::Ko,
             [
-                "근접 전투 기술 레벨이 1(으)로 올랐습니다!",
                 "회피 기술 레벨이 1(으)로 올랐습니다!",
                 "이 수준의 회피 연습은 이제 너무 쉽습니다.",
             ],
@@ -880,7 +936,6 @@ fn a_new_level_from_practice_is_told() {
         (
             Language::En,
             [
-                "Your skill in Melee has increased to 1!",
                 "Your skill in Dodging has increased to 1!",
                 "You feel that Dodging tasks of this level are becoming trivial.",
             ],
@@ -890,15 +945,5 @@ fn a_new_level_from_practice_is_told() {
         for text in wanted {
             assert!(texts.contains(&text), "{texts:?}");
         }
-    }
-    let at = game.mission.world.elapsed_moves();
-    for message in news {
-        game.history.add(at, message);
-    }
-    let mut table = Table::new(&game);
-    table.type_keys("\\", &mut game);
-    assert_eq!(game.panel().unwrap().id, ID);
-    for frame in frames(&game) {
-        assert!(frame.contains('1'), "{frame}");
     }
 }
