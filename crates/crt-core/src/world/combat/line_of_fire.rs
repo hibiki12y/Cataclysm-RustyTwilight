@@ -359,8 +359,11 @@ mod tests {
                     .remove("part");
                 assert!(load(start(), &forged).is_err());
                 // A person has size 500 and no hit is that far off.
-                for (field, value) in [("attack_roll", 400), ("dodge_roll", 500), ("dodge_roll", -5)]
-                {
+                for (field, value) in [
+                    ("attack_roll", 400),
+                    ("dodge_roll", 500),
+                    ("dodge_roll", -5),
+                ] {
                     let mut forged = saved.clone();
                     forged["combat"]["report"]["attacks"][last][field] = json!(value);
                     assert!(load(start(), &forged).is_err(), "{field} {value}");
@@ -542,7 +545,9 @@ mod tests {
                     dress(&mut start, "coat_winter");
                 }
             }
-            start.spawn_monster(at(6, 10), "mon_zombie_spitter").unwrap();
+            start
+                .spawn_monster(at(6, 10), "mon_zombie_spitter")
+                .unwrap();
             start
         };
         let saved = save(w);

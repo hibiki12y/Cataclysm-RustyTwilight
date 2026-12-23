@@ -12,7 +12,7 @@ use crate::gates::COMBAT_LINE_OF_FIRE;
 use crate::{
     world::ranged::{
         angle,
-        flight::{dodge_share, person_avoid, normal_dispersion, partial_dodge},
+        flight::{dodge_share, normal_dispersion, partial_dodge, person_avoid},
     },
     BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
     MOVES_PER_TURN,

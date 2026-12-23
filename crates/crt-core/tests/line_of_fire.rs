@@ -1,8 +1,8 @@
 //! A resident's dodge comes from the class. A save keeps the class rules it
 //! was made with, so that a changed one cannot alter later fights unseen.
 use crt_core::{
-    community::CommunityCatalog, Action, Catalog, MapLibrary, MapSpec, Outcome, Point, Survivor, Wave,
-    World,
+    community::CommunityCatalog, Action, Catalog, MapLibrary, MapSpec, Outcome, Point, Survivor,
+    Wave, World,
 };
 use serde_json::json;
 
