@@ -93,7 +93,7 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Press [ to go down or ] to go up at stairs and ladders.
-                   Try --campaign --replay 'aeddva g>>>>>>>>da'
+                   Try --campaign --replay 'aeddva g>>>>>>>>>>>>da'
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
