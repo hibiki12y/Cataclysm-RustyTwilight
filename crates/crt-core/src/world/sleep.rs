@@ -411,9 +411,9 @@ impl World<'_> {
         }
         sum += i32::from(bare);
         sum += self.weapon().map_or(0, |item| 2 * aid(item));
-        if self.has_mutation("M_SKIN3") && self.on_fungus() {
-            sum += 10;
-        } else if self.has_mutation("WATERSLEEP") && cell.terrain.flags.contains("SWIMMABLE") {
+        let fungal = self.has_mutation("M_SKIN3") && self.on_fungus();
+        let water = self.has_mutation("WATERSLEEP") && cell.terrain.flags.contains("SWIMMABLE");
+        if fungal || water {
             sum += 10;
         }
         sum
@@ -906,8 +906,7 @@ impl World<'_> {
                     .into_iter()
                     .any(|part| stats.covers_on(part, None));
                 (covers && def.volume_ml > 250).then(|| {
-                    (60 * i64::from(def.warmth) * i64::from(def.volume_ml) / 2500) as i32
-                        * i32::from(count)
+                    (60 * i64::from(def.warmth) * def.volume_ml / 2500) as i32 * i32::from(count)
                 })
             })
             .sum();
@@ -949,7 +948,7 @@ mod tests {
     use crate::{Calendar, Catalog, MapSpec, Survivor};
     use std::path::Path;
 
-    fn asleep(data: &Catalog, traits: &[&str]) -> World<'_> {
+    fn asleep<'a>(data: &'a Catalog, traits: &[&str]) -> World<'a> {
         let spec: MapSpec =
             serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
                 .unwrap();
