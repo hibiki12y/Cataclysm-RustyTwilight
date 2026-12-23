@@ -165,7 +165,11 @@ impl View {
 
     /// The carried tools that went out after `turn`, the last one first.
     pub(super) fn stopped(&self, game: &Mission, turn: u64) -> Option<String> {
-        let news = game.world.stopped_tools().iter().filter(|it| it.turn > turn);
+        let news = game
+            .world
+            .stopped_tools()
+            .iter()
+            .filter(|it| it.turn > turn);
         let mut news: Vec<_> = news.collect();
         let last = news.pop()?;
         let data = game.world.map().catalog();

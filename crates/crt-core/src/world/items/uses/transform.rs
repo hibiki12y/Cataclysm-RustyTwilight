@@ -7,8 +7,8 @@
 use super::{UseDenial, UseReport, Used, World};
 use crate::{
     crafting::{Quality, Requirements},
-    world::items::{ammunition::Load, Item},
     world::items::active::{is_tool, refusal, ToolEffect},
+    world::items::{ammunition::Load, Item},
     SetTransform, SetTransformed, Transform, UseRule,
 };
 

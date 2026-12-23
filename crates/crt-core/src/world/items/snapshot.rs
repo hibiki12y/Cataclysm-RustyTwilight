@@ -656,12 +656,18 @@ impl World<'_> {
         // A running tool holds the cell that powers it.
         let tool = data.definition_for_item(batch.kind).filter(|d| {
             active::takes_cell(d)
-                && rec.object.native.as_ref().is_some_and(|s| s.running.is_some())
+                && rec
+                    .object
+                    .native
+                    .as_ref()
+                    .is_some_and(|s| s.running.is_some())
         });
-        let draws = tool.is_some_and(|d| {
-            d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0
-        });
-        ensure!(!draws || rec.magazine.is_some(), "a running tool without its cell");
+        let draws = tool
+            .is_some_and(|d| d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0);
+        ensure!(
+            !draws || rec.magazine.is_some(),
+            "a running tool without its cell"
+        );
         if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
             ensure!(
                 batch.units() == 1 && rec.load.is_none() && rec.loose.is_none(),

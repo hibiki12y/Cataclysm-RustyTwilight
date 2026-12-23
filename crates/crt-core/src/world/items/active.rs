@@ -48,17 +48,17 @@ pub enum ToolEffect {
 /// Flags of a type that stand for an effect without a rule. The owner of each
 /// line is named.
 const FLAGS: &[(&str, ToolEffect)] = &[
-    ("GRENADE_INC_ACT", ToolEffect::Fire), // combat-incendiaries
-    ("MOLOTOV_LIT", ToolEffect::Fire),     // combat-incendiaries
-    ("WATER_DISABLE", ToolEffect::Saw),    // combat-tools
-    ("MP3_ON", ToolEffect::Music),         // sm-recreation
-    ("USE_UPS", ToolEffect::Ups),          // items-ups
-    ("GNV_EFFECT", ToolEffect::NightSight), // sm-senses
+    ("GRENADE_INC_ACT", ToolEffect::Fire),   // combat-incendiaries
+    ("MOLOTOV_LIT", ToolEffect::Fire),       // combat-incendiaries
+    ("WATER_DISABLE", ToolEffect::Saw),      // combat-tools
+    ("MP3_ON", ToolEffect::Music),           // sm-recreation
+    ("USE_UPS", ToolEffect::Ups),            // items-ups
+    ("GNV_EFFECT", ToolEffect::NightSight),  // sm-senses
     ("GNVE_EFFECT", ToolEffect::NightSight), // sm-senses
-    ("REBREATHER", ToolEffect::Diving),    // sm-diving
-    ("FOODPERSON", ToolEffect::Other),     // nobody
+    ("REBREATHER", ToolEffect::Diving),      // sm-diving
+    ("FOODPERSON", ToolEffect::Other),       // nobody
     ("DIMENSIONAL_ANCHOR", ToolEffect::Other), // nobody
-    ("LITCIG", ToolEffect::Other),         // b-active-tools
+    ("LITCIG", ToolEffect::Other),           // b-active-tools
 ];
 
 /// The only actions that a running type may have. All of them do nothing on a
@@ -323,10 +323,8 @@ impl World<'_> {
         if rain && carried && shielded {
             return None;
         }
-        let blown = carried
-            && wind
-            && !sheltered
-            && weather.as_ref().is_some_and(|w| w.wind_kmh > 8);
+        let blown =
+            carried && wind && !sheltered && weather.as_ref().is_some_and(|w| w.wind_kmh > 8);
         if submerged || pool {
             Some(ToolStop::Water)
         } else if rain && !sheltered {
@@ -614,9 +612,7 @@ impl World<'_> {
                 let cell = holder.filter(|&cell| {
                     let batch = self.items.batch(cell);
                     cell != id
-                        && batch.is_some_and(|(_, b)| {
-                            def.tool_cells.contains(self.item_id(b.kind))
-                        })
+                        && batch.is_some_and(|(_, b)| def.tool_cells.contains(self.item_id(b.kind)))
                 })?;
                 self.install_magazine(id, cell);
             }
@@ -628,8 +624,7 @@ impl World<'_> {
         if let Some((used, draw)) = was.filter(|&(_, draw)| draw > 0) {
             let seed = self.environment.as_ref().map_or(0, |e| e.seed);
             let second = self.elapsed_moves / SECOND;
-            let roll = Random(seed ^ id.rotate_left(32) ^ REMAINDER ^ second)
-                .below(1_000_000);
+            let roll = Random(seed ^ id.rotate_left(32) ^ REMAINDER ^ second).below(1_000_000);
             if roll < u64::from(used) && draw > 0 {
                 self.drain_running(id, 1);
             }

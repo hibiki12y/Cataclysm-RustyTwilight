@@ -33,7 +33,8 @@ fn world_at(data: &'static Catalog, wave: Wave, floor: &str, hour: u8) -> World<
     w.set_survivor(Survivor::new(data)).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
-    w.enable_senses(Calendar::new(0, hour, 30).unwrap()).unwrap();
+    w.enable_senses(Calendar::new(0, hour, 30).unwrap())
+        .unwrap();
     w
 }
 
@@ -91,7 +92,10 @@ fn reload(w: &World<'static>, mut fresh: World<'static>) -> World<'static> {
 fn flashlight(w: &mut World<'_>, charges: u32) -> (u64, u64) {
     let cell = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
     w.set_initial_charge(cell, charges).unwrap();
-    assert!(matches!(w.apply(Action::Pickup(cell)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(cell)),
+        Outcome::PickedUp(_)
+    ));
     (give(w, "flashlight"), cell)
 }
 
@@ -196,7 +200,10 @@ fn a_flare_dims_and_becomes_scrap() {
     let mut w = fresh.clone();
     let flare = w.place_single_by_id(BESIDE, "handflare").unwrap();
     w.set_initial_charge(flare, 10).unwrap();
-    assert!(matches!(w.apply(Action::Pickup(flare)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(flare)),
+        Outcome::PickedUp(_)
+    ));
     use_it(&mut w, flare, "transform");
     let far = Point { x: 3, y: 0 };
     // 40 * 4 / (4 + 2 * 2).

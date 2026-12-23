@@ -130,10 +130,8 @@ impl World<'_> {
             .and_then(|i| v.cargo_parts.get(i))
             .and_then(|&i| v.parts.get(i))
             .or_else(|| {
-                let parts = v.parts.iter();
-                parts
-                    .filter(|p| data.parts()[&p.part].flags.contains("CARGO"))
-                    .next()
+                let mut parts = v.parts.iter();
+                parts.find(|p| data.parts()[&p.part].flags.contains("CARGO"))
             })?;
         let covered = data.parts()[&part.part].flags.contains("COVERED");
         Some((v.position(part.offset)?, covered))

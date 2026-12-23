@@ -130,14 +130,11 @@ impl<'a> World<'a> {
     pub(in crate::world) fn can_become(&self, origin: Item, kind: Item) -> bool {
         origin == kind
             || self.in_wave(2)
-                && self
-                    .map
-                    .catalog()
-                    .transforms_into(
-                        self.item_id(origin),
-                        self.item_id(kind),
-                        self.active_tools_enabled(),
-                    )
+                && self.map.catalog().transforms_into(
+                    self.item_id(origin),
+                    self.item_id(kind),
+                    self.active_tools_enabled(),
+                )
     }
 
     /// Perform one action on a copy of the world. None means that CRT has no

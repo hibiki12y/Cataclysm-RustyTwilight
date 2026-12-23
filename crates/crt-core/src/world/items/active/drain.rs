@@ -16,6 +16,7 @@ impl Drain {
     /// The charges that fall due in `seconds`, and the new remainder: turns
     /// for `turns_per_charge`, else milliwatt-seconds. BN draws the latter at
     /// random on every turn. CRT adds them up, with the same mean.
+    #[allow(clippy::manual_checked_ops)] // zero means another rule
     pub(in crate::world) fn due(&self, used: u32, seconds: u64) -> (u64, u32) {
         let period = u64::from(self.turns_per_charge);
         if period > 0 {
@@ -23,10 +24,7 @@ impl Drain {
             // BN's test is strict: charge k is due on second k * T + 1.
             let steps = total.saturating_sub(1) / period;
             let cost = u64::from(self.per_use.max(1));
-            return (
-                steps.saturating_mul(cost),
-                (total - steps * period) as u32,
-            );
+            return (steps.saturating_mul(cost), (total - steps * period) as u32);
         }
         if self.power_draw == 0 {
             return (0, used);
@@ -57,12 +55,7 @@ impl Drain {
 }
 
 /// BN item::getlight_emit: a `CHARGEDIM` tool fades below a fifth of its charge.
-pub(in crate::world) fn brightness(
-    light: u16,
-    dims: bool,
-    level: u32,
-    capacity: u32,
-) -> u16 {
+pub(in crate::world) fn brightness(light: u16, dims: bool, level: u32, capacity: u32) -> u16 {
     if dims && capacity > 0 && level < capacity / 5 {
         let faded = u64::from(light) * u64::from(level) * 5 / u64::from(capacity);
         return faded as u16;
