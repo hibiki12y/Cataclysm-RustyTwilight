@@ -272,3 +272,206 @@ pub(super) fn skilled(load: u32, driving: u8) -> u32 {
     let cost = ((100.0 - 2.5 * f32::from(driving)) / 100.0).max(0.75);
     ((load as f32 * cost) as u32).max(10)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Direction::East, Point};
+    use std::path::Path;
+
+    fn real() -> VehicleCatalog {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        VehicleCatalog::load(&root).unwrap()
+    }
+
+    fn truck(data: &VehicleCatalog, parts: &[(&str, [i16; 2])]) -> Vehicle {
+        let mut v = Vehicle::new(1, "test", "valley", Point { x: 50, y: 50 }, East);
+        for &(id, offset) in parts {
+            let hp = data.parts()[id].durability;
+            let mut part = VehiclePart::new(id, offset, hp);
+            if id == "tank_medium" {
+                (part.fuel, part.charges) = (Some("gasoline".into()), 100);
+            }
+            v.parts.push(part);
+        }
+        v.battery_j = 1_000_000;
+        v
+    }
+
+    fn volume(v: &Vehicle, data: &VehicleCatalog, load: u32) -> Option<u8> {
+        let throttle = Throttle {
+            load,
+            reverse: false,
+        };
+        run(v, data, throttle, None).map(|r| r.volume)
+    }
+
+    /// The real engines and muffler, so that the values inherited from
+    /// `engine_combustion` are covered. The expected dB are those of BN
+    /// noise_and_smoke at loads 10, 500 and 1000.
+    #[test]
+    fn real_engines_are_as_loud_as_in_bn() {
+        let data = real();
+        let rows = [
+            ("engine_inline4", [26, 29, 46], [10, 11, 18]),
+            ("engine_v6", [31, 44, 72], [12, 17, 28]),
+            ("engine_v8", [38, 68, 114], [15, 27, 45]),
+            ("engine_v12", [53, 122, 139], [21, 48, 82]),
+        ];
+        for (engine, plain, muffled) in rows {
+            let fuel = data.parts()[engine].fuels[0].clone();
+            let mut v = truck(&data, &[(engine, [0, 0]), ("tank_medium", [1, 0])]);
+            v.parts[1].fuel = Some(fuel);
+            let loud =
+                |v: &Vehicle| [10, 500, 1000].map(|load| volume(v, &data, load).unwrap());
+            assert_eq!(loud(&v), plain, "{engine}");
+            v.parts.push(VehiclePart::new("muffler", [-1, 0], 50));
+            assert_eq!(loud(&v), muffled, "{engine}");
+        }
+    }
+
+    /// `commercial_airliner` mounts its mufflers and eight stereos only in
+    /// the palette of its blueprint, so the catalog must expand them.
+    #[test]
+    fn a_blueprint_brings_its_mufflers_and_speakers() {
+        let data = real();
+        let model = &data.prototypes()["commercial_airliner"];
+        let count = |flag: &str| {
+            let parts = model.parts.iter().map(|m| &data.parts()[&m.part]);
+            parts.filter(|d| d.flags.contains(flag)).count()
+        };
+        assert_eq!(count("STEREO"), 8);
+        assert!(count("MUFFLER") > 0);
+    }
+
+    /// A broken muffler passes all, a half one 70 %, and of two the better
+    /// counts and names the square where the smoke leaves.
+    #[test]
+    fn only_the_best_muffler_counts() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
+        v.parts
+            .push(VehiclePart::new("muffler", [0, 1], 25));
+        assert_eq!(volume(&v, &data, 1000), Some(50));
+        v.parts
+            .push(VehiclePart::new("muffler", [0, 2], 50));
+        assert_eq!(volume(&v, &data, 1000), Some(28));
+        // Both at load 25000: the smoke certainly leaves, past the muffler.
+        let mut rolls = Random(3);
+        let throttle = Throttle {
+            load: 25_000,
+            reverse: false,
+        };
+        let puff = run(&v, &data, throttle, Some(&mut rolls)).unwrap().smoke;
+        assert_eq!(puff.iter().map(|p| p.0).collect::<Vec<_>>(), [[-1, 2]]);
+        v.parts[2].hp = 0;
+        v.parts[3].hp = 0;
+        assert_eq!(volume(&v, &data, 1000), Some(72));
+    }
+
+    /// At idle a V6 smokes with 1000 of 10000, so in a tenth of the seconds.
+    /// Smoke passes every part in the row, broken ones too.
+    #[test]
+    fn smoke_has_the_chance_of_its_energy_and_leaves_behind() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [-1, 0])]);
+        let mut rolls = Random(11);
+        let puffs = (0..10_000)
+            .filter_map(|_| spew(&v, &mut rolls, 1000.0, [0, 0], false))
+            .count();
+        assert!((880..=1120).contains(&puffs), "{puffs}");
+        v.parts[1].hp = 0;
+        let back = spew(&v, &mut rolls, 25_000.0, [0, 0], false);
+        assert_eq!(back, Some(([-2, 0], 2)));
+        let front = spew(&v, &mut rolls, 90_000.0, [0, 0], true);
+        assert_eq!(front, Some(([1, 0], 3)));
+    }
+
+    /// BN rolls `one_in(int(50 + 150 * health))` below a quarter of the
+    /// health only, and the bang has 100 to 140 dB.
+    #[test]
+    fn a_damaged_engine_backfires_at_the_rate_of_bn() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
+        let full = data.parts()["engine_v6"].durability;
+        let count = |v: &Vehicle| {
+            let mut rolls = Random(5);
+            let throttle = Throttle {
+                load: 10,
+                reverse: false,
+            };
+            let mut bangs = 0;
+            for _ in 0..5100 {
+                let run = run(v, &data, throttle, Some(&mut rolls)).unwrap();
+                for (_, volume) in run.bangs {
+                    assert!((100..=140).contains(&volume));
+                    bangs += 1;
+                }
+            }
+            bangs
+        };
+        // Health 1 / 200 gives one_in(50), about 102 bangs.
+        v.parts[0].hp = 1;
+        let expected = 5100 / (50 + 150 / i64::from(full));
+        assert!((expected - 40..=expected + 40).contains(&count(&v)));
+        v.parts[0].hp = full.div_ceil(4);
+        assert_eq!(count(&v), 0);
+    }
+
+    /// The throttle of each kind of drive, and the cut for a skilled driver.
+    #[test]
+    fn a_drive_maps_to_the_loads_of_bn() {
+        assert_eq!(load(0, 1, false), Some(1000));
+        assert_eq!(load(3, 4, false), Some(1000));
+        assert_eq!(load(1, 1, false), Some(250));
+        assert_eq!(load(4, 4, false), Some(1000));
+        assert_eq!(load(3, 2, false), None);
+        assert_eq!(load(0, -1, false), Some(600));
+        assert_eq!(load(0, -1, true), Some(1000));
+        assert_eq!(load(-2, -2, false), Some(500));
+        assert_eq!(skilled(1000, 0), 1000);
+        assert_eq!(skilled(1000, 4), 900);
+        assert_eq!(skilled(1000, 10), 750);
+        assert_eq!(skilled(750, 3), 693);
+        assert_eq!(skilled(10, 10), 10);
+    }
+
+    /// The charges do not depend on how the time is cut, and they match
+    /// `energy * load / 1000` joules a second of 34200 J gasoline.
+    #[test]
+    fn idle_fuel_adds_up_over_any_cut() {
+        for (watts, load, minute, hour) in [
+            (497_500, 10, 8, 523),
+            (497_500, 15, 13, 785),
+            (1_492_000, 10, 26, 1570),
+            (14_425, 138, 3, 209),
+        ] {
+            let spent = |to| (1..=to).map(|s| sip(watts, load, 34_200, s)).sum::<u32>();
+            assert_eq!((spent(60), spent(3600)), (minute, hour), "{watts}");
+        }
+    }
+
+    /// BN idle load: 10 alone, 15 with a truck alternator on the engine, 20
+    /// with a wind turbine. An alternator elsewhere does
+    /// not turn, and one stronger than the engine stops it.
+    #[test]
+    fn the_idle_load_follows_alternators_and_drag() {
+        let data = real();
+        let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
+        assert_eq!(idle_load(&v, &data), Some(10));
+        v.parts.push(VehiclePart::new("alternator_truck", [2, 0], 1));
+        assert_eq!(idle_load(&v, &data), Some(10));
+        v.parts[2].offset = [0, 0];
+        assert_eq!(idle_load(&v, &data), Some(15));
+        v.parts.pop();
+        // A wind turbine always drags: 3000 W of 149200. A roadheader only
+        // once it can be switched on.
+        v.parts.push(VehiclePart::new("xl_wind_turbine", [2, 0], 1));
+        assert_eq!(idle_load(&v, &data), Some(20));
+        v.parts[2].part = "roadheader".into();
+        assert_eq!(idle_load(&v, &data), Some(10));
+        v.parts.pop();
+        v.parts[1].charges = 0;
+        assert_eq!(idle_load(&v, &data), None);
+    }
+}

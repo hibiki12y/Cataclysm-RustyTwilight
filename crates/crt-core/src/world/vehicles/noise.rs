@@ -532,3 +532,87 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        world::vehicles::NativePassenger, Calendar, Catalog, Direction::East, MapSpec, Wave,
+    };
+    use serde_json::json;
+
+    fn data() -> Catalog {
+        let things = json!([
+            {"type":"terrain","id":"t_road","name":"road","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+            {"type":"GENERIC","id":"plate","name":"plate","volume":"1 L","weight":"10 kg"}
+        ]);
+        Catalog::from_json(&things.to_string()).unwrap()
+    }
+
+    fn cars() -> VehicleCatalog {
+        let part = |id: &str, flags: serde_json::Value| {
+            json!({"type":"vehicle_part","id":id,"item":"plate","symbol":"*","durability":100,
+                "bonus":110,"epower":-50,"flags":flags})
+        };
+        let rows = json!([
+            part("frame", json!(["MOUNTABLE", "INITIAL_PART"])),
+            part("panel", json!(["CTRL_ELECTRONIC"])),
+            part("stereo", json!(["STEREO"])),
+            part("horn_bicycle", json!(["HORN"])),
+            {"type":"vehicle","id":"cart","name":"cart","parts":[
+                {"x":0,"y":0,"parts":["frame","panel","stereo","horn_bicycle"]}]}
+        ]);
+        VehicleCatalog::from_json(&rows.to_string()).unwrap()
+    }
+
+    fn world(data: &Catalog) -> World<'_> {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(20); 20],"fill_ter":"t_road"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 10, y: 9 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_environment(Calendar::default(), 3).unwrap();
+        w.enable_vehicles(&cars(), Calendar::default()).unwrap();
+        w.spawn_vehicle("cart", Point { x: 10, y: 10 }, East, 50)
+            .unwrap();
+        w
+    }
+
+    /// The controls of a locked vehicle answer nothing: no horn, no switch.
+    #[test]
+    fn a_locked_vehicle_refuses_its_devices() {
+        let data = data();
+        let mut w = world(&data);
+        w.honk_horn(1).unwrap();
+        w.fleet.as_mut().unwrap().native_passenger = Some(NativePassenger {
+            vehicle: 1,
+            position: w.player,
+            locked: true,
+        });
+        assert_eq!(w.vehicle_horn(1).unwrap().ready, Ready::Locked);
+        let stereo = w.vehicle_speaker(1, Speaker::Stereo).unwrap();
+        assert_eq!(stereo.ready, Ready::Locked);
+        assert!(w.honk_horn(1).is_err());
+        assert!(w.switch_speaker(1, Speaker::Stereo).is_err());
+    }
+
+    /// BN `mod_field_intensity` piles smoke up to three levels and keeps the
+    /// age; `add_field` starts the cloud again.
+    #[test]
+    fn exhaust_smoke_keeps_its_age() {
+        let data = data();
+        let mut w = world(&data);
+        let at = Point { x: 3, y: 3 };
+        w.add_field(at, FieldKind::Smoke, 1).unwrap();
+        w.advance_time(6500).unwrap();
+        let age = w.field_age_at(at, FieldKind::Smoke).unwrap();
+        assert!(age > 0);
+        for _ in 0..3 {
+            w.thicken_field(at, FieldKind::Smoke, 1).unwrap();
+            assert_eq!(w.field_age_at(at, FieldKind::Smoke), Some(age));
+        }
+        assert_eq!(w.field_at(at, FieldKind::Smoke), 3);
+        w.add_field(at, FieldKind::Smoke, 1).unwrap();
+        assert_eq!(w.field_age_at(at, FieldKind::Smoke), Some(0));
+    }
+}
