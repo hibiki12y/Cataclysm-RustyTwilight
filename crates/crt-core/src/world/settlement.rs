@@ -299,6 +299,9 @@ impl<'a> World<'a> {
         if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
             rules = data.blast_hash(rules)?;
         }
+        if self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            rules = data.construction_hash(rules)?;
+        }
         self.settlement = Some(Settlement {
             calendar,
             rules,

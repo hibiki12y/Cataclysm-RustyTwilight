@@ -291,9 +291,13 @@ impl<'a> World<'a> {
     /// or its terrain trap is not benign. Removed and hidden traps count
     /// as BN's map sees them.
     pub(super) fn hostile_trap(&self, p: Point) -> bool {
-        let Some(cell) = self.map.at(p) else {
-            return false;
-        };
+        self.traps_on(p).any(|t| !t.benign)
+    }
+
+    /// Every trap on a square, hidden and benign ones too, also while the
+    /// trap rules are off.
+    pub(super) fn traps_on(&self, p: Point) -> impl Iterator<Item = &Trap> {
+        let cell = self.map.at(p);
         let placed = if let Some(area) = self.trap_area() {
             let key = index(&self.map, p);
             area.removed
@@ -308,13 +312,11 @@ impl<'a> World<'a> {
                 .find(|t| t.position == p)
                 .map(|t| t.id)
         };
-        cell.terrain
-            .trap
-            .as_deref()
+        let terrain = cell.and_then(|c| c.terrain.trap.as_deref());
+        terrain
             .into_iter()
-            .chain(placed)
+            .chain(placed.filter(|_| cell.is_some()))
             .filter_map(|id| self.map.catalog().trap(id))
-            .any(|t| !t.benign)
     }
 
     pub fn dangerous_trap(&self, p: Point) -> bool {

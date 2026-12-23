@@ -3,7 +3,7 @@
 
 mod work;
 
-use crt_core::{CropStage, Point};
+use crt_core::{gates, Construction, CropStage, Point};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -64,6 +64,30 @@ impl Language {
                 self.text("작업할 칸을 먼저 비우세요.", "Clear the work site first.")
             }
             "already built" => self.text("이미 설치되어 있습니다.", "Already built."),
+            "construction requires diggable ground" => self.text(
+                "파낼 수 있는 땅에만 지을 수 있습니다.",
+                "Needs ground that can be dug.",
+            ),
+            "flammable construction site" => self.text(
+                "불에 타는 바닥에는 지을 수 없습니다.",
+                "The surface here can burn.",
+            ),
+            "denied construction flag" => self.text(
+                "이 지형이나 가구에는 쓸 수 없는 공법입니다.",
+                "This method does not suit the tile.",
+            ),
+            "trap on the construction site" => self.text(
+                "작업할 칸에 함정이 있습니다.",
+                "There is a trap on the site.",
+            ),
+            "too dark for construction" => self.text(
+                "너무 어두워 지금은 건설할 수 없습니다.",
+                "It is too dark to construct right now.",
+            ),
+            "unsupported construction" => self.text(
+                "아직 지원하지 않는 건설입니다.",
+                "This construction is not supported.",
+            ),
             "return to the same building site or cancel" => self.text(
                 "건설 현장으로 돌아가거나 작업을 포기하세요.",
                 "Return to the building site or abandon the job.",
@@ -74,6 +98,36 @@ impl Language {
             ),
             _ => self.text("이곳에는 건설할 수 없습니다.", "Cannot build here."),
         }
+    }
+
+    /// Matches `HomesteadMenu::condition_count`.
+    fn condition_rows(self, game: &Mission, plan: &Construction) -> Vec<String> {
+        if !game.world.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        if plan.rules.needs_diggable {
+            rows.push(
+                self.text("땅   파낼 수 있어야 함", "Ground   must be diggable")
+                    .into(),
+            );
+        }
+        if plan.rules.dark_craftable {
+            rows.push(self.text("빛   어두워도 가능", "Light   not needed").into());
+        }
+        let data = game.world.map().catalog();
+        for (id, low, high) in data.byproduct_ranges(plan) {
+            let amount = if low == high {
+                low.to_string()
+            } else {
+                format!("{low}–{high}")
+            };
+            rows.push(format!(
+                "{}   {id} {amount}",
+                self.text("남는 것", "Leaves")
+            ));
+        }
+        rows
     }
 
     fn site_name(self, game: &Mission, p: Point) -> String {
@@ -155,6 +209,9 @@ impl View {
         }
         if report.harvested > 0 {
             text.push_str(&format!("   +{}", report.harvested));
+        }
+        if report.leftovers > 0 {
+            text.push_str(&format!("   +{}", report.leftovers));
         }
         Some(fit_name(&text, width))
     }
@@ -323,7 +380,8 @@ impl View {
                 };
                 lines.push(available);
                 if let Ok(req) = recipes.resolve(&plan.requirements) {
-                    let details = lang.requirement_rows(&req, &plan.skills, 1);
+                    let mut details = lang.requirement_rows(&req, &plan.skills, 1);
+                    details.extend(lang.condition_rows(game, plan));
                     let first = if details.is_empty() {
                         0
                     } else {

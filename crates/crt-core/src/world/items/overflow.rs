@@ -77,6 +77,11 @@ pub(in crate::world) enum ItemDrop {
     Refused,
 }
 
+enum DropEffect {
+    Breaks,
+    Spills,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Open,
@@ -473,6 +478,111 @@ impl World<'_> {
         ItemDrop::Placed {
             at,
             ids: ids.to_vec(),
+        }
+    }
+
+    /// BN moves what lies on a finished construction site to another square,
+    /// running `item::on_drop` there. Returns the squares where things lie.
+    pub(in crate::world) fn shift_pile(&mut self, from: Point, to: Point) -> Vec<Point> {
+        let mut ids: Vec<u64> = self
+            .instances()
+            .filter(|it| it.position == Some(from))
+            .map(|it| it.id)
+            .collect();
+        ids.sort_unstable();
+        let mut ends = Vec::new();
+        for id in ids {
+            self.relocate(id, from, to);
+            let square = self.arrival_square(to, id);
+            // BN loses an item that fits nowhere, a folded vehicle too. CRT
+            // numbers vehicles by their place in the list and cannot remove
+            // one, so the package stays with the survivor.
+            if square.is_none() && self.folded_dimensions(id).is_some() {
+                self.relocate(id, to, self.player);
+                ends.push(self.player);
+                continue;
+            }
+            if square.is_some_and(|at| self.dropped_away(at, id)) {
+                self.discard(id);
+                continue;
+            }
+            match self.settle_overflowing(to, &[id], false) {
+                ItemDrop::Placed { at, .. } | ItemDrop::Merged { at, .. } => ends.push(at),
+                ItemDrop::Destroyed | ItemDrop::Refused => self.discard(id),
+            }
+        }
+        ends
+    }
+
+    /// Put one physical item on another square, without any limit.
+    fn relocate(&mut self, id: u64, from: Point, to: Point) {
+        let batch = self.items.isolate(id);
+        let (kind, count) = (batch.kind, batch.count);
+        batch.position = Some(to);
+        self.items.remove_ground(from, kind, count.into());
+        self.items.add_ground(to, kind, count.into());
+        self.invalidate_visibility();
+    }
+
+    /// Remove all of a physical item: one removal takes only one of the
+    /// charges of a pack of bandages.
+    fn discard(&mut self, id: u64) {
+        while self.instance(id).is_some() {
+            self.dismiss_item(id);
+        }
+    }
+
+    /// The square where an item that moves to `origin` arrives, in the order
+    /// of BN `add_item_or_charges`: `origin` if the item fits there, else the
+    /// first overflow square that takes it or breaks it. BN asks `on_drop` on
+    /// an overflow square before the limits.
+    fn arrival_square(&self, origin: Point, id: u64) -> Option<Point> {
+        let def = self.item_definition(self.instance(id)?.kind)?;
+        if def.flags.contains("NO_DROP") {
+            return None;
+        }
+        let liquid = def.liquid;
+        let fits = |p, c, ring| self.accepts(c, p, &[id], liquid, ring);
+        if self.map.at(origin).is_some_and(|c| fits(origin, c, false)) {
+            return Some(origin);
+        }
+        overflow_squares(origin).find(|&p| {
+            self.overflow_route(origin, p)
+                && self.map.resident(p).is_some_and(|c| {
+                    !has_flag(c, "NOITEM")
+                        && !has_flag(c, "SEALED")
+                        && (self.drop_effect(c, id).is_some() || fits(p, c, true))
+                })
+        })
+    }
+
+    /// What `item::on_drop` does with an item on this square, as far as CRT
+    /// has it: `DESTROY_ON_DROP` and the milk spill.
+    fn drop_effect(&self, cell: Cell<'_>, id: u64) -> Option<DropEffect> {
+        let def = self.item_definition(self.instance(id)?.kind)?;
+        let basin = has_flag(cell, "LIQUIDCONT");
+        if def.flags.contains("DESTROY_ON_DROP") && !(def.liquid && basin) {
+            return Some(DropEffect::Breaks);
+        }
+        let spills = def.liquid
+            && def.spills_milk
+            && !basin
+            && self.native_companion_actions_enabled()
+            && self.environment.is_some();
+        spills.then_some(DropEffect::Spills)
+    }
+
+    /// Run the drop effect of the square. True if the item is gone.
+    fn dropped_away(&mut self, at: Point, id: u64) -> bool {
+        let Some(effect) = self.map.at(at).and_then(|c| self.drop_effect(c, id)) else {
+            return false;
+        };
+        match (effect, self.instance(id)) {
+            (DropEffect::Spills, Some(item)) => {
+                let volume = self.dimensions(item).1;
+                self.spill_milk(at, volume).is_ok()
+            }
+            _ => true,
         }
     }
 

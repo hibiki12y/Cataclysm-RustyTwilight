@@ -12,6 +12,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{index, point, smash, Site, World};
+use crate::world::gates;
 use crate::{overmap::Vertical, Cell, Construction, Definition, Map, Point};
 
 const AIR: &str = "t_open_air";
@@ -86,7 +87,21 @@ impl<'a> World<'a> {
 
     /// Place a finished construction. Building never brings down the floor
     /// above, even where the new tile carries less than the old one.
-    pub(super) fn finish_build(&mut self, p: Point, plan: &Construction, cell: Cell<'a>) {
+    pub(super) fn finish_build(
+        &mut self,
+        p: Point,
+        plan: &Construction,
+        cell: Cell<'a>,
+    ) -> Result<u32> {
+        if self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return self.finish_with_leftovers(p, plan, cell);
+        }
+        self.place_tile(p, plan, cell);
+        self.refresh_senses();
+        Ok(0)
+    }
+
+    pub(super) fn place_tile(&mut self, p: Point, plan: &Construction, cell: Cell<'a>) {
         self.set_site_tile(p, cell);
         if self.in_wave(smash::WAVE) && plan.post_terrain.is_some() {
             self.cover_hole(p, cell.terrain);
@@ -95,7 +110,6 @@ impl<'a> World<'a> {
                 self.roof_over(p, roof);
             }
         }
-        self.refresh_senses();
     }
 
     /// A new floor over a hole is the ceiling of the square below.

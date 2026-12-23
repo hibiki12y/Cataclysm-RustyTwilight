@@ -374,6 +374,7 @@ impl Session<'_> {
                 moves: elapsed,
                 completed: false,
                 harvested: 0,
+                leftovers: 0,
                 winch: None,
             });
         }

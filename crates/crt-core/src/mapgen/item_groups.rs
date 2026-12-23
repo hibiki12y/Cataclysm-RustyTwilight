@@ -2,6 +2,7 @@
 //! See Item_factory::load_item_group and Item_group::create in the BN checkout.
 
 mod bind;
+pub(crate) use bind::Outputs;
 mod text;
 use std::{
     collections::{BTreeMap, HashSet},

@@ -1,6 +1,7 @@
 //! Adjacent building jobs and furniture pushes share the ordinary site
 //! validation. Pausing does not reserve an item or create a product.
 
+use super::construction::Stage;
 use super::{
     ensure, range, BTreeMap, BuildReport, Consumption, Context, Deserialize, Point, RecipeCatalog,
     Result, Serialize, World,
@@ -139,9 +140,11 @@ impl World<'_> {
         recipes: &RecipeCatalog,
         budget: u32,
     ) -> Result<BuildReport> {
-        let (plan, _) = self.blueprint(p, id, skills)?;
+        let stage = self.build_stage(p, id);
+        let (plan, _) = self.blueprint(p, id, skills, stage)?;
         let needs = recipes.resolve(&plan.requirements)?;
         self.check_requirements(recipes, &needs, 1)?;
+        self.check_build_light(plan, stage)?;
         let remaining = self.building_time(p, id, plan.duration_moves)?;
         let mut job = self.cancel_build().unwrap_or_else(|| BuildActivity {
             blueprint: id.into(),
@@ -174,15 +177,17 @@ impl World<'_> {
                 moves,
                 consumed: Consumption::default(),
                 completed: false,
+                leftovers: 0,
             });
         }
-        let (_, cell) = self.blueprint(p, id, skills)?;
+        let (_, cell) = self.blueprint(p, id, skills, Stage::Finish)?;
         let consumed = self.consume_requirements(recipes, &needs, 1)?;
-        self.finish_build(p, plan, cell);
+        let leftovers = self.finish_build(p, plan, cell)?;
         Ok(BuildReport {
             moves,
             consumed,
             completed: true,
+            leftovers,
         })
     }
 

@@ -777,6 +777,9 @@ impl World<'_> {
             );
         }
         let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
+        // By-products of construction merge into stacks above the pack size.
+        let built = self.settlement_enabled()
+            && self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
         if rec_magazine.is_some() || rec.load.is_some() {
             let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
@@ -788,7 +791,7 @@ impl World<'_> {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || built)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data

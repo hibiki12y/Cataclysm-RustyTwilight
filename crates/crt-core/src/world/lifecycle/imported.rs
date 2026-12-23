@@ -46,6 +46,9 @@ pub(super) struct Body {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) remains: Option<Corpse>,
+    /// Where construction moved the body to. Older games move none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) shifted: Option<Point>,
     /// The number of the creature that got up from here.
     #[serde(
         default,
@@ -181,8 +184,15 @@ impl Population {
                 "a body changed its origin"
             );
             let before = first.remains.as_ref().context("a body without remains")?;
+            // Only finished construction moves a body.
+            let moved = world.settlement_enabled()
+                && world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
+            ensure!(
+                body.shifted.map_or(true, |_| moved),
+                "a body changed its place"
+            );
             match (&body.remains, body.risen) {
-                (Some(now), None) => check_remains(now, before, world, saved)?,
+                (Some(now), None) => check_remains(now, before, world, saved, body.shifted)?,
                 (None, Some(slot)) => {
                     let birth = slot
                         .checked_sub(SlotRange::Births.start())
@@ -191,7 +201,7 @@ impl Population {
                     ensure!(
                         birth.cause == RISEN[usize::from(body.found.damage_level()).min(3)].name
                             && birth.kind == body.found.monster
-                            && birth.position == body.position
+                            && birth.position == body.shifted.unwrap_or(body.position)
                             && before.revive_at.is_some_and(|due| due <= birth.at)
                             && creatures.insert(slot),
                         "another creature rose from a body"
@@ -210,13 +220,31 @@ impl Population {
     }
 }
 
+impl World<'_> {
+    /// A moved body lies on the map of its own floor. The floors are restored
+    /// after the lifecycle records, so a load asks this at its end.
+    pub(in crate::world) fn check_shifted_bodies(&self) -> Result<()> {
+        let zones = self.lifecycle.iter().flat_map(|l| &l.zones);
+        for (zone, population) in zones {
+            for place in population.bodies.iter().filter_map(|b| b.shifted) {
+                // A save without zones has one map.
+                let map = self.zone_map(zone).unwrap_or(self.map());
+                ensure!(map.at(place).is_some(), "a body changed its place");
+            }
+        }
+        Ok(())
+    }
+}
+
 fn check_remains(
     now: &Corpse,
     before: &Corpse,
     world: &World<'_>,
     saved: &Lifecycle,
+    shifted: Option<Point>,
 ) -> Result<()> {
     let expected = Corpse {
+        position: shifted.unwrap_or(before.position),
         pulped: now.pulped,
         revive_at: before.revive_at.filter(|_| !now.pulped),
         age_seconds: now.age_seconds,
@@ -290,6 +318,7 @@ impl World<'_> {
                     rot_remainder: 0,
                 };
                 Body {
+                    shifted: None,
                     found: state,
                     position,
                     remains: Some(remains),
@@ -335,7 +364,9 @@ impl World<'_> {
     }
 
     fn raise_body(&mut self, body: &Body) -> Option<usize> {
-        let (state, at) = (&body.found, body.position);
+        // Where it lies now. In older games no body moves.
+        let at = body.remains.as_ref().map_or(body.position, |c| c.position);
+        let state = &body.found;
         let def = self.map.catalog().monster_definition(&state.monster)?;
         // Someone hid this body to surprise the survivor.
         let waits = state.marked("REVIVE_SPECIAL") || def.flags.contains("REVIVE_SPECIAL");

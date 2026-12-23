@@ -777,6 +777,21 @@ impl<'a> World<'a> {
         self.drop_bodies(from, to);
     }
 
+    /// Things that came to lie over a hole of the active map fall to the
+    /// first visited floor under it. They stay if nobody has been there.
+    pub(super) fn drop_through(&mut self, at: Point) {
+        let zone = self.active_zone().to_owned();
+        let Some(below) = self.floor_beside(&zone, Vertical::Down) else {
+            return;
+        };
+        let (landing, _) = self.footing_below(&Spot { zone: below, at });
+        let (from, to) = ((&*zone, at), (&*landing.zone, at));
+        self.drop_ground(from, to);
+        if self.bodies_can_fall(&zone, at) {
+            self.drop_bodies(from, to);
+        }
+    }
+
     /// The first floor on the way down from a hole over this square, and how
     /// many storeys that is, as in BN `map::drop_items`.
     fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
