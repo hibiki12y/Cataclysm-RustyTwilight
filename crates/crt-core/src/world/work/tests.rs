@@ -296,7 +296,8 @@ fn rows_of_two_branches_merge() {
 fn the_gate_is_closed() {
     let mut world = yard();
     let clear = order(Target::Square(HEAP));
-    let before = format!("{world:?}");
+    let state = |world: &World<'_>| serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    let before = state(&world);
     assert!(!world.jobs_enabled());
     assert!(world.nearby_offers().is_empty());
     assert!(world.work_offers(clear.worker, &clear.target).is_empty());
@@ -306,7 +307,7 @@ fn the_gate_is_closed() {
     assert!(world.carry_on(&mut work, 100).is_err());
     assert!(world.resume_work(work, 100).is_err());
     assert!(world.current_work().is_none() && world.cancel_work().is_none());
-    assert_eq!(format!("{world:?}"), before);
+    assert_eq!(state(&world), before);
 }
 
 /// A list finds a line by its row. The answer of the player does not move it,
