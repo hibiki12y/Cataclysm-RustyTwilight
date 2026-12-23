@@ -43,8 +43,8 @@ fn saved(w: &World<'_>) -> Value {
 }
 
 fn work(w: &mut World<'_>, budget: u32) -> crt_core::BuildReport {
-    let recipes = data().recipe_catalog().unwrap();
-    w.construct_for(CHAIR, PLAN, &BTreeMap::new(), &recipes, budget)
+    let recipes = &data().recipe_catalog().unwrap();
+    w.construct_for(CHAIR, PLAN, &BTreeMap::new(), recipes, budget)
         .unwrap()
 }
 
@@ -100,7 +100,7 @@ fn an_earlier_campaign_refuses_the_job() {
             CHAIR,
             PLAN,
             &BTreeMap::new(),
-            &data().recipe_catalog().unwrap(),
+            data().recipe_catalog().unwrap(),
             100,
         )
         .unwrap_err();

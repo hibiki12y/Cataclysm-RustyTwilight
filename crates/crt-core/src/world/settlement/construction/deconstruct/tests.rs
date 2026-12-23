@@ -121,7 +121,13 @@ fn every_tile_gives_its_result_and_its_pieces() {
 /// each tile apart and add up what came out.
 #[test]
 fn fixed_pieces_follow_the_bn_data() {
-    let rows: [(Option<&str>, &str, &[(&str, u32)]); 6] = [
+    /// Furniture, terrain and the pieces that must come out.
+    type Row = (
+        Option<&'static str>,
+        &'static str,
+        &'static [(&'static str, u32)],
+    );
+    let rows: [Row; 6] = [
         (Some("f_chair"), "t_dirt", &[("2x4", 4), ("nail", 8)]),
         (
             Some("f_table"),
@@ -329,4 +335,69 @@ fn a_taken_sign_stays_erased() {
         saved["zones"]["valley"]["erased"][0],
         u64::from(TARGET.y * SIDE + TARGET.x)
     );
+}
+
+/// Every plan of BN finds a tile and takes it apart, except the 12 hour
+/// nanofabricator body plan that BN itself can never start. Why: the
+/// acceptance names all 42. How: walk every tile that has a block.
+#[test]
+fn every_plan_has_a_tile_that_it_takes_apart() {
+    let data = checkout();
+    let furniture = data
+        .furnishings()
+        .map(|d| tile("t_dirt", Some(d.id.as_str())));
+    let terrain = data.terrains().map(|d| tile(d.id.as_str(), None));
+    let mut used = BTreeMap::new();
+    for cell in furniture.chain(terrain) {
+        let w = floor(cell, Some(Wave::CURRENT));
+        if let Some(found) = w.takedown_here(TARGET) {
+            used.entry(found.id.as_str()).or_insert(cell);
+        }
+    }
+    let unused: Vec<_> = data
+        .takedowns()
+        .map(|p| p.id.as_str())
+        .filter(|id| !used.contains_key(id))
+        .collect();
+    assert_eq!(unused, ["constr_remove_nanofab_body"]);
+    for (id, cell) in used {
+        if data.takedown(id).is_some_and(|p| {
+            p.pre_terrain
+                .as_deref()
+                .is_some_and(|t| t.contains("stairs"))
+        }) {
+            continue;
+        }
+        let block = match cell.furniture {
+            Some(f) => data.furniture_takedown(&f.id),
+            None => data.terrain_takedown(&cell.terrain.id),
+        };
+        if block.is_some_and(|b| b.above) {
+            continue;
+        }
+        let mut w = floor(cell, Some(Wave::CURRENT));
+        let done = w.take_apart(TARGET, plan(id)).unwrap();
+        assert_eq!(done.failed, None, "{id}");
+    }
+}
+
+/// A reloaded game still has no sign where one was taken. Why: mapgen writes
+/// the sign again when the map is rebuilt. How: save, then load into a fresh
+/// game whose map has the sign.
+#[test]
+fn a_reload_does_not_bring_a_taken_sign_back() {
+    let signed = || {
+        let mut w = floor(tile("t_dirt", Some("f_sign")), Some(Wave::CURRENT));
+        w.map.note_sign(TARGET, "old text");
+        w
+    };
+    let mut w = signed();
+    w.take_apart(TARGET, plan("constr_deconstruct")).unwrap();
+    let saved = w.snapshot().unwrap();
+    let mut fresh = signed();
+    fresh.restore_snapshot(&saved, |_| Ok(signed())).unwrap();
+    fresh
+        .map
+        .rebuild_tile(TARGET, tile("t_dirt", Some("f_sign")));
+    assert!(fresh.map.sign_at(TARGET).is_none());
 }
