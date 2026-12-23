@@ -339,7 +339,7 @@ impl View {
                         tr("미각 장치", "Taste CBM"),
                         meal.power_spent_j
                     ));
-                } else if meal.eaten > 0 && meal.taste.fun == 0 && meal.taste.max != 0 {
+                } else if meal.boring {
                     effects.push(tr("질려서 맛 없음", "Too boring to enjoy").into());
                 } else if meal.eaten > 0 {
                     let times = meal.eaten;
@@ -381,6 +381,13 @@ impl View {
             // the question says so, and the effects keep their room.
             for (ko, en) in meal.warnings.iter().filter_map(|&w| warning_label(w)) {
                 warnings.push(tr(ko, en).into());
+            }
+            if meal.health < 0 {
+                warnings.push(format!(
+                    "{} {}",
+                    tr("건강 추세", "Health trend"),
+                    meal.health
+                ));
             }
             if let Some([short, long]) = meal.poison_seconds {
                 warnings.push(format!(

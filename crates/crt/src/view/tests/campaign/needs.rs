@@ -116,7 +116,12 @@ fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
     game.replay(&format!(",~7~75,{id}")).unwrap();
     shows(
         &game,
-        &[("부패", "Rotten"), ("! 먹기", "! Eat"), ("썩음", "Rotten")],
+        &[
+            ("부패", "Rotten"),
+            ("! 먹기", "! Eat"),
+            ("썩음", "Rotten"),
+            ("건강 추세 -", "Health trend -"),
+        ],
     );
 }
 

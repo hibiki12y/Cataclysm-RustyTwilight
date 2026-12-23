@@ -8,7 +8,7 @@ use super::{
     diet::{self, Cold, Dish, Eater, MealRefusal, MealWarning, Room, Taste},
     gates, Serving, World,
 };
-use crate::{character::MoraleGain, FoodStats, FoodStorage, Freshness, Item, Needs};
+use crate::{character::MoraleGain, FoodStats, Freshness, Item, Needs};
 
 /// What one serving would do. A client shows it, and asks before it eats if
 /// there are warnings.
@@ -19,9 +19,11 @@ pub struct MealPreview {
     pub taste: Taste,
     /// Meals of this type in the last two days, which make it boring.
     pub eaten: usize,
+    /// Recent meals took away all of a taste that was good.
+    pub boring: bool,
     /// The energy that the eater gets.
     pub kcal: i32,
-    /// The change of health by rot, 0 or less.
+    /// What rot takes from the health target, 0 or less.
     pub health: i32,
     /// Shortest and longest food poisoning in seconds.
     pub poison_seconds: Option<[u32; 2]>,
@@ -29,6 +31,18 @@ pub struct MealPreview {
     pub power_spent_j: u64,
     /// The mood after the meal.
     pub morale: Option<i16>,
+}
+
+/// BN `mod_healthy_mod`: the loss lowers the value that health follows. A
+/// game without that value takes it from health itself.
+fn lose_health(needs: &mut Needs, change: i32) {
+    if let Some(state) = &mut needs.effect_symptoms {
+        state.health_target = i32::from(state.health_target)
+            .saturating_add(change)
+            .clamp(-200, 200) as i16;
+    } else {
+        needs.medication(change, 0);
+    }
 }
 
 /// What a meal does to the mood, decided while the food is still there.
@@ -116,16 +130,19 @@ impl World<'_> {
         else {
             return Cold::No;
         };
-        if self.environment.is_none() {
+        // Not food_temperature_at: it asks the weather, and BN does not.
+        let Some(cell) = self.map.at(position) else {
             return Cold::No;
-        }
-        match self
-            .food_temperature_at(self.active_zone(), Some(position), false)
-            .storage
-        {
-            FoodStorage::Freezer => Cold::Frozen,
-            FoodStorage::Fridge | FoodStorage::RootCellar => Cold::Chilled,
-            FoodStorage::Ambient | FoodStorage::Heater => Cold::No,
+        };
+        let furniture = |flag| cell.furniture.is_some_and(|f| f.flags.contains(flag));
+        if cell.terrain.id == "t_rootcellar" {
+            Cold::Chilled
+        } else if furniture("FREEZER") {
+            Cold::Frozen
+        } else if furniture("FRIDGE") {
+            Cold::Chilled
+        } else {
+            Cold::No
         }
     }
 
@@ -144,7 +161,6 @@ impl World<'_> {
         let dish = Dish {
             item: self.item_id(serving.kind),
             flags: &def.flags,
-            materials: &def.materials,
             details: data.food_details(serving.kind)?,
             stats: serving.stats,
             rot: if shelf == 0 {
@@ -230,12 +246,12 @@ impl World<'_> {
             if let Some((short, long)) = poison {
                 needs.poison_by_food(short, long);
             }
-            needs.medication(health, 0);
+            lose_health(needs, health);
         }
     }
 
     pub(super) fn preview_rot(&self, serving: &Serving, needs: &mut Needs) {
-        needs.medication(self.rot_harm(serving).0, 0);
+        lose_health(needs, self.rot_harm(serving).0);
     }
 
     pub(super) fn diet_moves(&self, kind: Item, moves: u32) -> u32 {
@@ -321,6 +337,11 @@ impl World<'_> {
             .all(|&w| w == MealWarning::Full)
     }
 
+    /// The taste of the serving if it was not eaten lately.
+    fn fresh_taste(&self, serving: &Serving) -> Option<i32> {
+        self.judge(serving, |dish, eater| diet::taste(dish, eater, 0).fun)
+    }
+
     /// What eating the food or drink `id` would do. None for medicine, for
     /// other items and in a game without the diet rules.
     pub fn meal_preview(&self, id: u64) -> Option<MealPreview> {
@@ -350,6 +371,7 @@ impl World<'_> {
             warnings: self.diet_warnings(&serving),
             taste,
             eaten: self.eaten_lately(food.kind),
+            boring: taste.fun == 0 && self.fresh_taste(&serving).is_some_and(|fun| fun > 0),
             kcal: eaten_serving.stats.kcal,
             health,
             poison_seconds: poison.map(|(short, long)| [short, long]),

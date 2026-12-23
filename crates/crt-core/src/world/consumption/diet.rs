@@ -43,8 +43,6 @@ pub(super) struct Eater<'a> {
 pub(super) struct Dish<'a> {
     pub item: &'a str,
     pub flags: &'a BTreeSet<String>,
-    /// The materials of the type as written.
-    pub materials: &'a BTreeSet<String>,
     pub details: &'a FoodDetails,
     pub stats: FoodStats,
     /// Rot divided by the shelf life, 0 for food that keeps.
@@ -206,9 +204,11 @@ pub(super) fn taste(dish: &Dish<'_>, eater: &Eater<'_>, eaten: usize) -> Taste {
     };
     let fun = fun as i32;
     let (add, mul) = eater.food_fun;
+    // The mood ledger takes the size of the limit, which i32::MIN has not.
+    let bounded = |value: f32| (value as i32).max(-i32::MAX);
     Taste {
-        fun: (fun as f32 + (add + fun as f32 * mul)) as i32,
-        max: max as i32,
+        fun: bounded(fun as f32 + (add + fun as f32 * mul)),
+        max: bounded(max),
     }
 }
 
@@ -250,7 +250,7 @@ pub(super) fn refusal(dish: &Dish<'_>, eater: &Eater<'_>) -> Option<MealRefusal>
         && eater
             .limits
             .iter()
-            .any(|limit| limit.is_disjoint(dish.materials))
+            .any(|limit| limit.is_disjoint(&dish.details.materials))
     {
         Some(MealRefusal::OnlySome)
     } else {
@@ -453,7 +453,6 @@ mod tests {
         let dish = Dish {
             item: "apple",
             flags: &none,
-            materials: &none,
             details: &apple,
             stats: stats(),
             rot: 0.0,
@@ -480,6 +479,62 @@ mod tests {
             (taste.fun, taste.max)
         });
         assert_eq!(tasted, [(-1, 9), (-3, 3), (-4, 0)]);
+    }
+
+    /// Honey cheers one deep in the bear's mutations who has crossed no other
+    /// threshold, by a twelfth of the level, and an ursine by an eighth, at
+    /// most 20. The test builds the eater, as a new game cannot set levels.
+    #[test]
+    fn honey_cheers_a_bear() {
+        let honey = FoodDetails {
+            category: "FOOD".into(),
+            serving: stats(),
+            fun: 0,
+            addiction: None,
+            addiction_potential: 0,
+            monotony_penalty: 2,
+            tool: None,
+            materials: BTreeSet::new(),
+            vitamins: Default::default(),
+            allergens: ["URSINE_HONEY".to_owned()].into(),
+            inedible: false,
+        };
+        let none = BTreeSet::new();
+        let dish = Dish {
+            item: "honeycomb",
+            flags: &none,
+            details: &honey,
+            stats: stats(),
+            rot: 0.0,
+            rotten: false,
+            cold: Cold::No,
+        };
+        let cheer = |bear, threshold, ursine: bool| {
+            let has = move |id: &str| ursine && id == "THRESH_URSINE";
+            let eater = Eater {
+                has: &has,
+                limits: Vec::new(),
+                eat_rotten: false,
+                rotten_tastes_good: false,
+                only_eat_rotten: false,
+                poison_immune: false,
+                cannibal: false,
+                food_fun: (0.0, 0.0),
+                bionic_digestion: false,
+                under_water: false,
+                lactaid: false,
+                bear,
+                threshold,
+            };
+            moods(&dish, &eater, Taste::default(), false)
+                .first()
+                .map(|gain| (gain.kind, gain.bonus))
+        };
+        assert_eq!(cheer(40, false, false), None);
+        assert_eq!(cheer(48, false, false), Some(("morale_honey", 4)));
+        assert_eq!(cheer(48, true, false), None);
+        assert_eq!(cheer(48, true, true), Some(("morale_honey", 6)));
+        assert_eq!(cheer(200, true, true), Some(("morale_honey", 20)));
     }
 
     fn stats() -> FoodStats {

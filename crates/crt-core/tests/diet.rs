@@ -459,11 +459,20 @@ fn rotten_food_is_eaten_after_a_warning_with_its_price() {
     assert_eq!(w.apply(Consume(item)), Outcome::MealNeedsConsent);
     eat(&mut w, item);
     let needs = w.needs().unwrap();
-    assert_eq!(needs.health, before.health - 10 + 1);
+    // The apple itself is healthy by 1. Rot lowers only the target.
+    assert_eq!(needs.health, before.health + 1);
     assert_eq!(shown.health, needs.health);
+    let target = |needs: &crt_core::Needs| needs.effect_symptoms.as_ref().unwrap().health_target;
+    assert_eq!(target(needs), target(&before) - 10);
+    assert_eq!(target(&shown), target(needs));
     assert_eq!(needs.stomach_kcal, before.stomach_kcal + 47);
     assert!((360..=2160).contains(&needs.sickness_seconds));
     assert_eq!(points(&w, "morale_food_bad"), Some(-10));
+    let health = needs.health;
+    let mut w = resume(&start, &w);
+    w.advance_time(30 * MINUTE).unwrap();
+    // Health follows the target slowly instead of falling with the meal.
+    assert!(w.needs().unwrap().health >= health - 1);
     resume(&start, &w);
 }
 
@@ -535,12 +544,16 @@ fn rot_eaters_keep_their_health() {
 #[test]
 fn mouths_change_the_time_of_a_meal() {
     for (traits, moves) in [
-        (&[][..], 250),
+        (&[][..], 250_u32),
         (&["SHARKTEETH"], 83),
         (&["GOURMAND"], 150),
         (&["SABER_TEETH"], 500),
     ] {
-        let mut w = game(traits, &[], 0).1;
+        // Medicine is taken only with disease progression.
+        let mut start = setup(Wave::CURRENT, traits, &[], 0);
+        start.enable_combat().unwrap();
+        start.enable_disease_progression().unwrap();
+        let mut w = hungry(&start, &start);
         let apple = give(&mut w, "apple");
         let medicine = give(&mut w, "antibiotics");
         assert_eq!(
@@ -551,9 +564,7 @@ fn mouths_change_the_time_of_a_meal() {
         let before = w.elapsed_moves();
         eat(&mut w, apple);
         assert_eq!(w.elapsed_moves() - before, u64::from(w.elapsed_cost(moves)));
-        if let Some(cost) = w.consume_cost(medicine) {
-            assert_eq!(cost, w.elapsed_cost(250));
-        }
+        assert_eq!(w.consume_cost(medicine), Some(w.elapsed_cost(250)));
     }
 }
 
@@ -579,6 +590,8 @@ fn a_changed_record_is_refused() {
         ("/features/diet/meals/1/at", json!(999_999)),
         ("/features/diet/meals/0/at", json!(100_000)),
         ("/features/diet/meals/1/at", json!(-1)),
+        // Both times are in the past, in the wrong order.
+        ("/features/diet/meals/0/at", json!(15)),
         ("/features/diet/meals/0/item", json!("no_such_food")),
         ("/features/diet/meals", json!([])),
     ] {
@@ -587,8 +600,10 @@ fn a_changed_record_is_refused() {
         assert!(load(&start, &bad).is_err(), "{path}");
     }
     let mut bad = good.clone();
-    bad["features"]["diet"]["imported"] = json!(1);
-    assert!(load(&start, &bad).is_err());
+    for imported in [1, 3] {
+        bad["features"]["diet"]["imported"] = json!(imported);
+        assert!(load(&start, &bad).is_err(), "{imported}");
+    }
 }
 
 /// A campaign of the release before keeps its rules: rotten food is refused,
@@ -649,7 +664,41 @@ fn an_imported_record_makes_food_boring() {
     let w = resume(&start, &w);
     let mut w = hungry(&start, &w);
     meal(&mut w, "pizza_meat");
-    resume(&start, &w);
+    let w = resume(&start, &w);
+    // The first meal dropped nothing that was recent: an edit that drops
+    // recent imported meals is refused.
+    let mut bad = state(&w);
+    let diet = &mut bad["features"]["diet"];
+    let imported = diet["imported"].as_u64().unwrap();
+    diet["meals"].as_array_mut().unwrap().remove(0);
+    diet["imported"] = json!(imported - 1);
+    assert!(load(&start, &bad).is_err());
+}
+
+/// A stored import is JSON that a hand can change. A record that no BN save
+/// gives is refused before it enters a world.
+#[test]
+fn a_changed_import_is_refused() {
+    let save = parse(&player(json!([
+        row("apple", 431_000),
+        row("apple", 431_500)
+    ])))
+    .unwrap();
+    imported(&save);
+    let good = serde_json::to_value(&save).unwrap();
+    for (path, value) in [
+        ("/actors/meals/meals", json!([])),
+        ("/actors/meals/meals/0/item", json!("no_such_food")),
+        ("/actors/meals/meals/0/at", json!(i64::MIN)),
+        ("/actors/meals/imported", json!(1)),
+    ] {
+        let mut bad = good.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        let bad: BnSave = serde_json::from_value(bad).unwrap();
+        assert!(bare().import_bn_save(&bad).is_err(), "{path}");
+    }
+    // BN reads the time of a meal into an int.
+    assert!(parse(&player(json!([row("apple", 3_000_000_000)]))).is_err());
 }
 
 /// Every record that BN can write loads. A broken one is refused.
@@ -690,4 +739,104 @@ fn an_earlier_import_has_no_record() {
     let mut w = imported(&old);
     let apple = give(&mut w, "apple");
     assert_eq!(w.meal_preview(apple), None);
+}
+
+/// BN removes the inedible materials of healthy food without vitamins of its
+/// own, so powders and spices can be eaten. Sugar has vitamins and cannot.
+#[test]
+fn powders_without_own_vitamins_are_food() {
+    let mut w = plain();
+    for food in ["protein_powder", "salt", "pepper", "coffee_raw", "yeast"] {
+        let item = give(&mut w, food);
+        assert_eq!(w.meal_preview(item).unwrap().refusal, None, "{food}");
+    }
+    let flour = give(&mut w, "flour");
+    assert_eq!(
+        w.meal_preview(flour).unwrap().refusal,
+        Some(MealRefusal::WrongForm)
+    );
+}
+
+/// Food for animals is INEDIBLE. BN lets the one who crossed the threshold of
+/// that animal eat it.
+#[test]
+fn cattle_eat_their_fodder() {
+    let mut w = plain();
+    let item = give(&mut w, "cattlefodder");
+    assert_eq!(w.consume_preview(item), Outcome::NotFood);
+    let mut w = game(&["THRESH_CATTLE"], &[], 0).1;
+    meal(&mut w, "cattlefodder");
+}
+
+/// The root cellar chills food like a fridge. BN asks only the place, so it
+/// works without weather too.
+#[test]
+fn a_root_cellar_chills_with_and_without_weather() {
+    for weather in [true, false] {
+        let spec: MapSpec = serde_json::from_value(json!({"rows":["...",".c."],
+            "fill_ter":"t_floor","terrain":{"c":"t_rootcellar"}}))
+        .unwrap();
+        let mut start = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+        start.set_manual_pickup(true);
+        start.enable_wave(Wave::CURRENT).unwrap();
+        let survivor = Survivor::new(data());
+        start.set_survivor(survivor).unwrap();
+        start.enable_injuries().unwrap();
+        start.enable_needs().unwrap();
+        start
+            .enable_training(&CharacterProfile::valley(survivor, 0))
+            .unwrap();
+        if weather {
+            let time = Calendar::new(0, 12, 14).unwrap();
+            start.enable_environment(time, 42).unwrap();
+        }
+        let mut w = hungry(&start, &start);
+        meal(&mut w, "icecream");
+        assert_eq!(points(&w, "morale_food_cold"), Some(5), "{weather}");
+    }
+}
+
+/// A small catalog with a trait that may only eat flesh, and food to try it.
+fn picky(limit: Value) -> Catalog {
+    let food = |id: &str, material: &str| {
+        json!({"type":"COMESTIBLE","id":id,"name":id,"comestible_type":"FOOD",
+            "material":[material],"weight":"100 g","volume":"250 ml","calories":100,
+            "healthy":-1})
+    };
+    let rows = json!([
+        {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+            "flags":"TRANSPARENT"},
+        {"type":"mutation","id":"PICKY","name":"Picky","points":0,"description":".",
+            "can_only_eat":limit},
+        food("man", "hflesh"),
+        food("sweet", "junk"),
+    ]);
+    Catalog::from_json(&rows.to_string()).unwrap()
+}
+
+fn picky_game(data: &Catalog, wave: Wave) -> anyhow::Result<World<'_>> {
+    let spec: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
+    let mut w = World::new(spec.build(data)?, HERE)?;
+    w.set_manual_pickup(true);
+    w.enable_wave(wave)?;
+    w.set_survivor(Survivor::new(data))?;
+    w.enable_injuries()?;
+    w.enable_needs()?;
+    Ok(w)
+}
+
+/// `can_only_eat` goes by the finalized materials, where human flesh is
+/// flesh. A malformed list must not become no limit in a new game.
+#[test]
+fn a_picky_trait_limits_the_materials() {
+    let data = picky(json!(["flesh"]));
+    let mut w = picky_game(&data, Wave::CURRENT).unwrap();
+    w.enable_mutations(&["PICKY"]).unwrap();
+    for (food, refusal) in [("man", None), ("sweet", Some(MealRefusal::OnlySome))] {
+        let item = w.place_single_by_id(Point { x: 2, y: 0 }, food).unwrap();
+        assert_eq!(w.meal_preview(item).unwrap().refusal, refusal, "{food}");
+    }
+    let broken = picky(json!(5));
+    assert!(picky_game(&broken, Wave::CURRENT).is_err());
+    picky_game(&broken, Wave::of_release("0.209.0").unwrap()).unwrap();
 }
