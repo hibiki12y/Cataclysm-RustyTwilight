@@ -310,8 +310,10 @@ fn read_lockpick(
     data: &serde_json::Value,
     saved: &crate::world::work::SavedActivity<'_>,
 ) -> Result<Resumed> {
+    // Without a fingerpick BN writes its null item, not JSON null.
+    let fake = &data["fake_lockpick"];
     anyhow::ensure!(
-        data["fake_lockpick"].is_null(),
+        fake.is_null() || fake["typeid"] == "null",
         "the fingerpick is the job pick_lock_bionic"
     );
     let at = (saved.absolute)(&data["target"]).context("the lock is out of reach")?;
@@ -397,6 +399,7 @@ pub(super) const FINGERPICK: Job = Job {
         Ok(())
     },
     ready: lock_ready,
+    pace: |world, work| world.activity_pace("ACT_LOCKPICK", work.order.worker),
     finish: |world, work| {
         let Some((at, cell, furniture)) = lock_target(world, work.order.worker, &work.order.target)
         else {

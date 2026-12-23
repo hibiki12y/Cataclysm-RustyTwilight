@@ -6,7 +6,7 @@ use std::{path::Path, sync::OnceLock};
 use crt_core::{
     character::CharacterProfile,
     community::NpcAction,
-    work::{Offer, Target, WorkEnd, WorkReport, Worker},
+    work::{Job, Offer, SavedActivity, Target, WorkEnd, WorkReport, Worker},
     Action, BnSave, BodyPart, Calendar, Catalog, Direction, MapLibrary, MapSpec, Outcome, Point,
     Survivor, TimedEventKind, Wave, World,
 };
@@ -36,6 +36,7 @@ struct Yard {
     power: u64,
     lifecycle: bool,
     release: Option<&'static str>,
+    data: fn() -> &'static Catalog,
 }
 
 impl Yard {
@@ -53,6 +54,7 @@ impl Yard {
             power: 0,
             lifecycle: true,
             release: None,
+            data,
         }
     }
 
@@ -82,7 +84,7 @@ impl Yard {
             "terrain": terrain, "furniture": furniture,
         }))
         .unwrap();
-        World::new(spec.build(data()).unwrap(), player).unwrap()
+        World::new(spec.build((self.data)()).unwrap(), player).unwrap()
     }
 
     fn at(&self, player: Point) -> World<'static> {
@@ -92,13 +94,13 @@ impl Yard {
             .map_or(Wave::CURRENT, |r| Wave::of_release(r).unwrap());
         w.enable_wave(wave).unwrap();
         w.seed_combat(1);
-        let survivor = Survivor::new(data());
+        let survivor = Survivor::new((self.data)());
         let mut profile = CharacterProfile::valley(survivor, 0);
         profile.skills.insert("mechanics".into(), self.mechanics);
         profile
             .skills
             .insert("fabrication".into(), self.fabrication);
-        w.set_survivor(profile.survivor(data())).unwrap();
+        w.set_survivor(profile.survivor((self.data)())).unwrap();
         w.enable_training(&profile).unwrap();
         if !self.traits.is_empty() {
             w.enable_mutations(self.traits).unwrap();
@@ -526,6 +528,86 @@ fn a_powered_tool_pays_each_attempt() {
     assert!(used.start_work("pry", order, LONG).is_err());
 }
 
+/// The real data with the implant rules, under which the toolset installs.
+fn implant_data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let mut data = Catalog::load(&root).unwrap();
+        data.enable_implant_rules();
+        data
+    })
+}
+
+/// The running toolset of `bio_tools` pries with PRY 1 and takes 1 kJ of
+/// bionic power, as BN's `find_best_prying_tool`. How: a crate with no tool in
+/// the hand, with the implant off, with a little less and with enough power.
+#[test]
+fn the_toolset_pries_for_a_kilojoule() {
+    let yard = |power| {
+        let mut w = Yard {
+            data: implant_data,
+            ..Yard::furniture("f_crate_c")
+        }
+        .world();
+        w.enable_injuries().unwrap();
+        w.enable_surgery(&["bio_power_storage", "bio_tools"], power, 20)
+            .unwrap();
+        w
+    };
+    let mut off = yard(5000);
+    let refused = offer(&off, "pry").unwrap().plan.unwrap_err();
+    assert_eq!(refused.en, "There is no tool for this in reach.");
+    off.set_bionic("bio_tools", true).unwrap();
+    assert!(offer(&off, "pry").unwrap().plan.is_ok());
+
+    let mut low = yard(999);
+    low.set_bionic("bio_tools", true).unwrap();
+    let refused = offer(&low, "pry").unwrap().plan.unwrap_err();
+    assert_eq!(refused.en, "Not enough bionic power.");
+    let order = offer(&low, "pry").unwrap().order;
+    assert!(low.start_work("pry", order, LONG).is_err());
+    assert_eq!(low.bionic_power_j(), 999);
+
+    let mut full = yard(5000);
+    full.set_bionic("bio_tools", true).unwrap();
+    assert!(offer(&full, "pry").unwrap().order.tool.is_none());
+    let before = full.bionic_power_j();
+    run(&mut full, "pry");
+    assert_eq!(before - full.bionic_power_j(), 1000);
+}
+
+/// An imported `ACT_LOCKPICK` with a pick in the hand is read, though BN
+/// writes its null item (not JSON null) where there is no fingerpick. How: the
+/// reader of the job gets the actor data in each form.
+#[test]
+fn a_saved_lock_picking_is_read() {
+    let w = Yard::new("t_door_locked").world();
+    let (job, activity) = Job::of_activity("ACT_LOCKPICK").unwrap();
+    assert_eq!(job.id, "pick_lock");
+    let read = |fake: Value| {
+        let row = json!({"actor":{"actor_data":{
+            "lockpick": 7, "fake_lockpick": fake, "target": [4, 3, 0]
+        }}});
+        (activity.read)(
+            &w,
+            Worker::Survivor,
+            &SavedActivity {
+                row: &row,
+                absolute: &|_| Some(AT),
+                bubble: &|_| None,
+                item: &|v| v.as_u64(),
+            },
+        )
+    };
+    for fake in [json!({"typeid":"null"}), Value::Null] {
+        let order = read(fake).unwrap().order;
+        assert_eq!(order.tool, Some(7));
+        assert_eq!(order.target, Target::Square(AT));
+    }
+    assert!(read(json!({"typeid":"pseudo_bio_picklock"})).is_err());
+}
+
 /// The fingerpick takes 50 J and five seconds, always opens, and never wakes
 /// an alarm. CRT cannot install this implant yet, so a small catalog gives it
 /// a power store, which makes it installable.
@@ -537,10 +619,17 @@ fn the_fingerpick_opens_in_silence() {
         {"type":"terrain","id":"t_door_c","copy-from":"t_floor"},
         {"type":"terrain","id":"t_door_locked_alarm","copy-from":"t_floor","move_cost":0,
          "flags":["ALARMED"],"lockpick_result":"t_door_c"},
+        {"type":"activity_type","id":"ACT_LOCKPICK","activity_level":"NO_EXERCISE",
+         "verb":"picking lock","based_on":"speed",
+         "complex_moves":{"speed":true,"stats":[["DEX"]]}},
         {"type":"bionic","id":"bio_lockpick","name":"Fingerpick","description":"",
          "capacity":"200 J","act_cost":"50 J","flags":["BIONIC_TOOLS"]}
     ]);
-    let catalog = Catalog::from_json(&records.to_string()).unwrap();
+    // Activity rules load only from a data directory.
+    let dir = std::env::temp_dir().join(format!("crt-locks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("records.json"), records.to_string()).unwrap();
+    let catalog = Catalog::load(&dir).unwrap();
     let world = |power| {
         let spec: MapSpec = serde_json::from_value(json!({
             "rows":[".T."],"fill_ter":"t_floor","terrain":{"T":"t_door_locked_alarm"}
@@ -548,7 +637,9 @@ fn the_fingerpick_opens_in_silence() {
         .unwrap();
         let mut w = World::new(spec.build(&catalog).unwrap(), Point { x: 0, y: 0 }).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
-        w.set_survivor(Survivor::new(&catalog)).unwrap();
+        let mut body = Survivor::new(&catalog);
+        body.dexterity = 14;
+        w.set_survivor(body).unwrap();
         w.enable_bionics(&["bio_lockpick"], power).unwrap();
         w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
             .unwrap();
@@ -569,8 +660,11 @@ fn the_fingerpick_opens_in_silence() {
     // The implant is not a lock pick in the hand.
     assert!(line(&full, "pick_lock").plan.is_err());
     let before = full.bionic_power_j();
-    full.start_work("pick_lock_bionic", offered.order, LONG)
+    let report = full
+        .start_work("pick_lock_bionic", offered.order, LONG)
         .unwrap();
+    // BN applies the pace of ACT_LOCKPICK: DEX 14 is faster than the plan.
+    assert!(report.moves < 500, "{}", report.moves);
     assert_eq!(full.map().at(door).unwrap().terrain.id, "t_door_c");
     assert_eq!(before - full.bionic_power_j(), 50);
     assert!(wanted(&full).is_none());
@@ -578,6 +672,7 @@ fn the_fingerpick_opens_in_silence() {
     let order = line(&w, "pick_lock_bionic").order;
     assert!(w.start_work("pick_lock_bionic", order, LONG).is_err());
     assert_eq!(w.bionic_power_j(), 49);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A deaf survivor cannot crack a safe by ear, but one who can decode it
@@ -817,6 +912,33 @@ fn an_imported_pick_keeps_its_damage() {
     assert!(save(4001).is_err());
 }
 
+/// The rules hash of a saved settlement on a door, with and without a lock
+/// result in the data.
+fn door_rules(release: &str, lock: bool) -> Value {
+    let mut door = json!({"type":"terrain","id":"t_door_locked","copy-from":"t_floor",
+        "move_cost":0});
+    if lock {
+        door["lockpick_result"] = json!("t_floor");
+    }
+    let records = json!([
+        {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,
+         "flags":"TRANSPARENT"},
+        door
+    ]);
+    let catalog = Catalog::from_json(&records.to_string()).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[".T."],"fill_ter":"t_floor","terrain":{"T":"t_door_locked"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&catalog).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.enable_wave(Wave::of_release(release).unwrap_or(Wave::CURRENT))
+        .unwrap();
+    w.set_survivor(Survivor::new(&catalog)).unwrap();
+    w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    saved(&w)["settlement"]["rules"].clone()
+}
+
 /// An earlier campaign has none of the jobs, opens a locked door from the
 /// street and does not record the new rules.
 #[test]
@@ -833,4 +955,9 @@ fn an_earlier_campaign_does_not_change() {
         .is_empty());
     assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Opened);
     assert_eq!(terrain(&w, AT), "t_door_o");
+    // Its save does not depend on the lock data, a new one does.
+    let old = door_rules("0.209.0", false);
+    assert!(old.is_u64());
+    assert_eq!(old, door_rules("0.209.0", true));
+    assert_ne!(door_rules("new", false), door_rules("new", true));
 }
