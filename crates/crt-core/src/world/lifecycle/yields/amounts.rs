@@ -129,7 +129,7 @@ impl Hands {
     pub fn efficiency(&self) -> f64 {
         let quality = self.quality.unwrap_or(-50).max(-50);
         0.5 * f64::from(self.survival) / 10.
-            + 0.3 * f64::from(quality + 50) / 100.
+            + 0.3 * (f64::from(quality) + 50.) / 100.
             + 0.2 * f64::from(self.dexterity) / 20.
     }
 

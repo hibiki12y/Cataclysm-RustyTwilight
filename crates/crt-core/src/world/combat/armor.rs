@@ -170,7 +170,7 @@ impl World<'_> {
         bleed_flag: bool,
         armor_percent: Option<u16>,
         guard: crate::world::martial::Guard,
-    ) {
+    ) -> u32 {
         self.resolve_impact(
             report,
             part,
@@ -178,9 +178,11 @@ impl World<'_> {
             bleed_flag,
             armor_percent,
             guard,
-        );
+        )
     }
 
+    /// The result is the damage that went through the armor, also when the
+    /// hit part had less hit points left.
     pub(super) fn resolve_impact(
         &mut self,
         mut report: AttackReport,
@@ -189,7 +191,7 @@ impl World<'_> {
         bleed_flag: bool,
         armor_percent: Option<u16>,
         mut guard: crate::world::martial::Guard,
-    ) {
+    ) -> u32 {
         report.part = Some(part);
         let mut blocked = 0_u16;
         let buffs = self.current_bonuses();
@@ -238,8 +240,10 @@ impl World<'_> {
             report.damage.iter().map(|row| (row.kind, row.dealt)),
             bleed_flag,
         );
+        let through = report.damage.iter().map(|row| u32::from(row.dealt)).sum();
         report.cap_damage(before);
         self.combat_state().record(report);
+        through
     }
 
     fn insulated(&self) -> bool {

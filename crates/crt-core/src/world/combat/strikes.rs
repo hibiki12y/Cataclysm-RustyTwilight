@@ -1106,7 +1106,7 @@ impl<'a> World<'a> {
             let whole: u64 = units.iter().map(|u| u64::from(u.amount)).sum();
             whole * 100
         });
-        self.resolve_incoming(
+        let dealt = self.resolve_incoming(
             report,
             part,
             units,
@@ -1117,7 +1117,7 @@ impl<'a> World<'a> {
         if self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS)
             && def.is_some_and(|d| d.flags.contains("IRRADIATED") && irradiates(d, special))
         {
-            self.expose_to_strike(hundredths, self.damage_taken > before);
+            self.expose_to_strike(hundredths, dealt > 0);
         }
         if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
             self.infect_bite(part);

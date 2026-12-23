@@ -284,6 +284,12 @@ impl World<'_> {
         (SlotRange::Bodies.start()..)
             .zip(found)
             .map(|(slot, (id, position, state, def))| {
+                let mut state = state;
+                // A part of the identity and the dice, which an import of an
+                // older game must not see.
+                if !yields {
+                    state.marks.remove("BLED");
+                }
                 self.dismiss_item(id);
                 let mut key = Fingerprint::new();
                 key.record(&("imported corpse", seed, &zone, slot, &state))

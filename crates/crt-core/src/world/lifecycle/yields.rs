@@ -52,7 +52,7 @@ pub(super) fn full_share(state: Condition, part: Part, n: i32, rolls: &mut Rando
         return Share::TakenBefore;
     }
     let mut n = n;
-    let bone = |n: i32, rolls: &mut Random| n / 2 + range(n / 2, n, rolls);
+    let bone = |n: i32, rolls: &mut Random| (n / 2).saturating_add(range(n / 2, n, rolls));
     if state.dressed && part == Part::Bone {
         n = bone(n, rolls);
     }
@@ -75,7 +75,8 @@ struct Splash(BTreeMap<FieldKind, Vec<(Point, u8)>>);
 impl Splash {
     fn put(&mut self, kind: Option<FieldKind>, at: Option<Point>, intensity: i32) {
         if let (Some(kind), Some(at)) = (kind, at) {
-            let n = intensity.clamp(0, 255) as u8;
+            // No blood or gib field is stronger than 3.
+            let n = intensity.clamp(0, 3) as u8;
             self.0.entry(kind).or_default().push((at, n));
         }
     }
@@ -125,7 +126,9 @@ impl World<'_> {
             .instances()
             .filter(|item| item.position.map_or(true, |p| self.can_access_items(p)))
             .map(|item| self.item_id(item.kind))
-            .chain(self.crafting_implants());
+            .chain(self.crafting_implants())
+            // Extended claws and blades are never physical items.
+            .chain(self.implant_weapon().map(|item| self.item_id(item)));
         let best = tools.filter_map(|id| recipes.quality(id, "BUTCHER")).max();
         ensure!(
             best.is_some() || self.mutation_modifiers().butchering_quality > 0,
@@ -295,7 +298,7 @@ impl World<'_> {
         let age = age.min(i32::MAX as u64);
         while count > 0 {
             let n = count.min(u32::from(u16::MAX));
-            self.make_aged_product(&entry.drop, n, body.position, None, age, out)?;
+            self.make_aged_product(&entry.drop, n, self.player, None, age, out)?;
             count -= n;
         }
         Ok(())
@@ -454,7 +457,7 @@ impl World<'_> {
             // BN writes the gibs here too, but tests for blood.
             if blood.is_some() {
                 let n = range(1, i + 1, &mut rolls);
-                splash.put(blood, around(&mut rolls), n);
+                splash.put(gib, around(&mut rolls), n);
             }
             if gib.is_some() {
                 splash.put(gib, around(&mut rolls), 1);
@@ -516,7 +519,12 @@ impl World<'_> {
                         let n = range(1, j as i32 + 1, rolls);
                         splash.put(gib, open, n);
                     }
-                    if open.map_or(true, |p| self.map.standing_cost(p).is_none()) {
+                    let blocked = |w: &Self, p| w.map.standing_cost(p).is_none();
+                    if let Some(p) = open.filter(|&p| blocked(self, p)) {
+                        // A square that cannot be hit simply stands.
+                        let _ = self.bash_with_force(p, distance as u16);
+                    }
+                    if open.map_or(true, |p| blocked(self, p)) {
                         lands = j.checked_sub(1).and_then(|k| line[k]);
                         break;
                     }
