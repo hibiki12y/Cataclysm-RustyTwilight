@@ -781,6 +781,28 @@ impl View {
                                 }
                             }
                         }
+                        if world.throws_by_impact() && t.knockback > 0 {
+                            let mut parts = Vec::new();
+                            if t.push.powerful {
+                                parts.push(tr("강한 밀치기", "Hard throw").to_owned());
+                            }
+                            if t.push.controlled {
+                                parts.push(tr("3초 이상 넘어짐", "Falls 3 s or more").to_owned());
+                            }
+                            if t.push.spread > 0 {
+                                parts.push(format!(
+                                    "{} ±{}",
+                                    tr("방향", "Direction"),
+                                    t.push.spread
+                                ));
+                            }
+                            if t.push.follow {
+                                parts.push(tr("따라 들어감", "You follow").to_owned());
+                            }
+                            if !parts.is_empty() {
+                                details.push(parts.join("  "));
+                            }
+                        }
                         if critical_counter {
                             continue;
                         }
@@ -790,7 +812,11 @@ impl View {
                                 tr("시간", "Cost"),
                                 t.cost_percent,
                                 tr("밀치기", "Knockback"),
-                                t.knockback
+                                if world.throws_by_impact() {
+                                    t.throw_range()
+                                } else {
+                                    t.knockback
+                                }
                             )
                         } else {
                             tr("조건이 맞으면 자동 발동", "Automatic when eligible").into()
