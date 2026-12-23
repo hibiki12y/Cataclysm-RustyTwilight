@@ -2,6 +2,7 @@
 //! prove that taking or dropping a stack never changes its neighbours.
 use super::*;
 use crt_core::{
+    Action, Outcome,
     PetBagAction::{Dump, Store, Take},
     PetBagSlot::{Native, Stored},
 };
@@ -236,3 +237,36 @@ fn pet_storage_previews_transfers_and_drops_each_remaining_stack_once() {
 
 #[path = "storage/stash.rs"]
 mod stash;
+
+/// A dog carries a lit stick, whose fuse waits in the bag. Taking it out is
+/// free, but from then on it burns. The bag refuses it, or a survivor could
+/// stop every fuse for good.
+#[test]
+fn pet_storage_keeps_no_burning_fuse() {
+    let s = pack(
+        &native_column(),
+        pet(),
+        json!([{"typeid":"dynamite_act","active":true,"charges":5}]),
+        json!([]),
+    );
+    let mut w = storage(&s);
+    w.advance_time(1_000).unwrap();
+    assert!(w.active_explosives().is_empty());
+    let mut w = copy(&s, &w);
+    w.interact_pet_bag(East, Take(Native(0))).unwrap();
+    let mut w = copy(&s, &w);
+    let stick = held(&w, "dynamite_act");
+    let mut hasty = copy(&s, &w);
+    let target = w.player().neighbor(South).unwrap();
+    let throw = Action::Throw { id: stick, target };
+    assert_eq!(hasty.apply(throw), Outcome::Thrown);
+    assert_eq!(hasty.active_explosives()[0].detonate_at, 1_600);
+    w.advance_time(100).unwrap();
+    let [bomb] = w.active_explosives() else {
+        panic!("one charge expected");
+    };
+    assert_eq!((bomb.item, bomb.detonate_at), (Some(stick), 1_600));
+    let before = state(&w);
+    assert!(w.interact_pet_bag(East, Store(stick)).is_err());
+    assert_eq!(state(&w), before);
+}

@@ -1,0 +1,204 @@
+//! Explosives that were already lit in the BN save.
+//!
+//! BN's fuse belongs to the item, so the charge stays a physical item here:
+//! the survivor can carry, drop, pick up and throw it, and it goes off where
+//! it is at that moment. The item is the charge. When it is destroyed first,
+//! nothing explodes.
+//!
+//! A fuse burns in the survivor's hands and on the floor the survivor is on.
+//! Anywhere else [`NativeItemState::fuse`] keeps the time, and the deadline
+//! is set as soon as the item gets here.
+//!
+//! [`NativeItemState::fuse`]: crate::character::NativeItemState::fuse
+use super::ActiveExplosive;
+use crate::{Catalog, ExplosionStats, Item, Point, World, MOVES_PER_TURN};
+use std::mem::take;
+
+impl Catalog {
+    /// The blast of a tool that is already lit. Its unlit form has a fuse of
+    /// its own, and explosive ammunition is not a tool.
+    pub(in crate::world) fn lit_explosive(&self, item: Item) -> Option<ExplosionStats> {
+        let tool = self.definition_for_item(item)?.kind == "TOOL";
+        let pulse = self.pulse_tool(item).map(|tool| tool.preview());
+        pulse
+            .or_else(|| self.explosion_stats(item))
+            .filter(|stats| tool && stats.fuse == 0)
+    }
+}
+
+impl World<'_> {
+    /// The blast of this tool, with the seconds that are left on a burning
+    /// fuse in place of the fuse of a new one.
+    pub fn charge_stats(&self, id: u64) -> Option<ExplosionStats> {
+        let stats = self.explosion_stats(self.instance(id)?.kind)?;
+        let left = |bomb: &ActiveExplosive| {
+            let moves = bomb.detonate_at.saturating_sub(self.elapsed_moves);
+            moves.div_ceil(u64::from(MOVES_PER_TURN)) as u16
+        };
+        let bombs = self.active_explosives();
+        let burning = bombs.iter().find(|bomb| bomb.item == Some(id));
+        Some(ExplosionStats {
+            fuse: burning.map_or(stats.fuse, left),
+            ..stats
+        })
+    }
+
+    /// Whether this item is a charge whose deadline is set.
+    pub(in crate::world) fn fuse_burning(&self, id: u64) -> bool {
+        self.active_explosives()
+            .iter()
+            .any(|bomb| bomb.item == Some(id))
+    }
+
+    /// Where the charge is now, or None when its item is gone.
+    fn explosive_place(&self, bomb: &ActiveExplosive) -> Option<Point> {
+        match bomb.item {
+            Some(id) => Some(self.instance(id)?.position.unwrap_or(self.player)),
+            None => Some(bomb.position),
+        }
+    }
+
+    /// Bring every charge to its item and set the deadline of each lit item
+    /// that has just arrived. Every action does this before its time passes
+    /// and again afterwards.
+    pub(in crate::world) fn tend_fuses(&mut self) {
+        if !self.in_wave(2) || !self.ranged_enabled() {
+            return;
+        }
+        let mut bombs = take(&mut self.ranged_state().explosives);
+        bombs.retain_mut(|bomb| {
+            let place = self.explosive_place(bomb);
+            bomb.position = place.unwrap_or(bomb.position);
+            place.is_some()
+        });
+        self.ranged_state().explosives = bombs;
+        let arrived: Vec<_> = self
+            .lit_items()
+            .filter(|&(id, _)| !self.fuse_burning(id))
+            .filter_map(|(id, fuse)| {
+                let item = self.instance(id)?;
+                let blast = self.map.catalog().lit_explosive(item.kind)?;
+                Some((item, ExplosionStats { fuse, ..blast }))
+            })
+            .collect();
+        for (item, stats) in arrived {
+            let name = self.item_id(item.kind).to_owned();
+            let place = item.position.unwrap_or(self.player);
+            self.arm_explosive(name, place, stats, Some(item.id));
+        }
+    }
+
+    /// The fuse has run out. Use up the item, so that one charge explodes
+    /// once, and report the place it has now.
+    pub(super) fn spend_lit_item(&mut self, bomb: ActiveExplosive) -> Option<ActiveExplosive> {
+        let position = self.explosive_place(&bomb)?;
+        if let Some(id) = bomb.item {
+            self.dismiss_item(id);
+        }
+        Some(ActiveExplosive { position, ..bomb })
+    }
+
+    /// A thrown charge keeps its deadline. Where no item can lie, only the
+    /// charge itself lands.
+    pub(super) fn release_lit(&mut self, id: u64, landing: Point) -> bool {
+        if self.release_thrown(id, Some(landing)) {
+            self.tend_fuses();
+            return true;
+        }
+        if !self.release_thrown(id, None) {
+            return false;
+        }
+        let bombs = &mut self.ranged_state().explosives;
+        for bomb in bombs.iter_mut().filter(|bomb| bomb.item == Some(id)) {
+            bomb.item = None;
+            bomb.position = landing;
+        }
+        true
+    }
+
+    /// Whether a snapshot can hold this charge. A tool that the survivor lit
+    /// has the fuse of its type, and only the import gives a lit one its own.
+    pub(in crate::world) fn valid_lit_explosive(
+        &self,
+        item: Item,
+        bomb: &ActiveExplosive,
+        earliest: u64,
+    ) -> bool {
+        let fuse = bomb.stats.fuse;
+        let now = self.elapsed_moves;
+        let linked = bomb.item.map_or(true, |id| {
+            self.instance(id).is_some_and(|it| it.kind == item)
+                && self.item_state(id).and_then(|state| state.fuse) == Some(fuse)
+                && self
+                    .active_explosives()
+                    .iter()
+                    .filter(|other| other.item == Some(id))
+                    .count()
+                    == 1
+        });
+        self.in_wave(2)
+            && fuse > 0
+            && linked
+            && self.map.catalog().lit_explosive(item)
+                == Some(ExplosionStats {
+                    fuse: 0,
+                    ..bomb.stats
+                })
+            && self.map.at(bomb.position).is_some()
+            && bomb.detonate_at >= earliest
+            && (bomb.detonate_at > now || self.hp == 0)
+            && bomb.detonate_at <= now.saturating_add(u64::from(fuse) * u64::from(MOVES_PER_TURN))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        character::{NativeItemState, StartingItem},
+        MapSpec, Survivor, Wave,
+    };
+    use serde_json::json;
+    use std::path::Path;
+
+    /// The stick is the charge. Destroy it before its fuse ends, as a fire or
+    /// a rule that removes items would: nothing may explode afterwards.
+    #[test]
+    fn a_destroyed_charge_does_not_explode() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        let stick = StartingItem {
+            id: "dynamite_act".into(),
+            count: 1,
+            native: Some(NativeItemState {
+                fuse: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let there = Point { x: 2, y: 0 };
+        let [gone, kept] = [1, 2].map(|_| {
+            let ids = w.place_bn_stack(there, std::slice::from_ref(&stick));
+            ids.unwrap()[0]
+        });
+        w.advance_time(100).unwrap();
+        assert!(w.fuse_burning(gone) && w.fuse_burning(kept));
+        w.dismiss_item(gone);
+        assert_eq!(w.explosive_place(&w.active_explosives()[0]), None);
+        w.advance_time(100).unwrap();
+        assert!(!w.fuse_burning(gone) && w.fuse_burning(kept));
+        let hp = w.hp();
+        w.dismiss_item(kept);
+        w.advance_time(200).unwrap();
+        assert!(w.active_explosives().is_empty());
+        assert_eq!((w.hp(), w.ranged_report()), (hp, None));
+    }
+}

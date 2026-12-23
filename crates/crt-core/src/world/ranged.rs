@@ -4,6 +4,7 @@
 mod explosion;
 pub(super) use explosion::BlastQueue;
 pub(super) mod flight;
+mod imported;
 mod pulse;
 
 use anyhow::{ensure, Result};
@@ -67,6 +68,14 @@ pub struct ActiveExplosive {
     /// Absolute time in World::elapsed_moves units, independent of player speed.
     pub detonate_at: u64,
     pub stats: ExplosionStats,
+    /// The physical item that BN had already lit. The charge goes wherever
+    /// this item goes. A tool lit by a throw is used up and has no item.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub item: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]

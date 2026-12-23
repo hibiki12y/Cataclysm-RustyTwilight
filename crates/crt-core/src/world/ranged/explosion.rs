@@ -109,6 +109,7 @@ impl World<'_> {
         item_id: String,
         position: Point,
         stats: ExplosionStats,
+        item: Option<u64>,
     ) {
         if stats.fuse == 0 {
             self.detonate_tool(&item_id, position, stats, self.elapsed_moves);
@@ -126,6 +127,7 @@ impl World<'_> {
                 position,
                 detonate_at,
                 stats,
+                item,
             },
         );
     }
@@ -148,6 +150,9 @@ impl World<'_> {
             .is_some_and(|bomb| bomb.detonate_at <= now)
         {
             let bomb = self.ranged_state().explosives.remove(0);
+            let Some(bomb) = self.spend_lit_item(bomb) else {
+                continue;
+            };
             self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now);
             self.ranged_state().report = Some(RangedReport {
                 projectile: bomb.item_id,

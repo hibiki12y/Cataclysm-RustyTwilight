@@ -1,7 +1,7 @@
 //! Items that were running when BN saved, and the clocks they carry.
 use super::{Inventory, Row, Vars};
 use crate::{character::StartingItem, GasMask};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -34,13 +34,24 @@ impl Inventory<'_> {
             return Ok(());
         }
         ensure!(
-            !def.flags.contains("BOMB")
-                && data.explosion_stats(row.kind).is_none()
-                && data.pulse_tool(row.kind).is_none(),
-            "a live BN explosive cannot be imported safely: {}",
+            row.active
+                || !def.flags.contains("BOMB")
+                    && data.explosion_stats(row.kind).is_none()
+                    && data.pulse_tool(row.kind).is_none(),
+            "a BN explosive has a timer but is not lit: {}",
             row.id
         );
-        if row.active && def.use_actions.contains("CABLE_ATTACH") {
+        if row.active && data.lit_explosive(row.kind).is_some() {
+            // The record holds the time now. A count left on the item would
+            // never burn down.
+            gear.native.get_or_insert_with(Default::default).fuse = Some(row.fuse()?);
+            gear.charges = None;
+            self.warnings.insert(
+                "Lit explosives keep their remaining fuse. It waits while the explosive \
+                 is in a vehicle, with someone else or on another floor."
+                    .into(),
+            );
+        } else if row.active && def.use_actions.contains("CABLE_ATTACH") {
             self.warnings
                 .insert("Loose active cables keep their charge but start disconnected.".into());
         } else if data.food_stats(row.kind).is_none() && (gear.gas_mask.is_none() || counter != 0) {
@@ -84,6 +95,20 @@ impl Row<'_> {
         };
         self.tagged(&["ETHEREAL_ITEM"])
             .then(|| left().unwrap_or(0.) as u32)
+    }
+
+    /// Turns until a lit explosive goes off. item::process_tool counts every
+    /// turn, takes one charge as soon as the count passes turns_per_charge,
+    /// and explosion_iuse explodes in the turn that finds no charge. All
+    /// explosive tools burn one charge per turn.
+    fn fuse(&self) -> Result<u16> {
+        let ticks = match self.raw.get("turns_active") {
+            Some(n) => i64::deserialize(n).context("invalid BN fuse")?,
+            None => 0,
+        };
+        let charges = i64::from(super::count(self.raw)?.unwrap_or(0));
+        let left = charges.saturating_add(1).saturating_sub(ticks);
+        Ok(left.clamp(1, i64::from(u16::MAX)) as u16)
     }
 
     fn gas_mask(&self, filter: u16, powered: bool) -> Result<Option<GasMask>> {

@@ -93,6 +93,12 @@ impl World<'_> {
         states.filter_map(|(&id, state)| Some((id, last_turn(state)?)))
     }
 
+    /// Every item that BN had lit, with the turns left in the save.
+    pub(in crate::world) fn lit_items(&self) -> impl Iterator<Item = (u64, u16)> + '_ {
+        let states = self.items.native.0.iter();
+        states.filter_map(|(&id, state)| Some((id, state.fuse?)))
+    }
+
     /// Whether the BN save conjured the item `id` of the type `item`, and it
     /// is gone at `turn`. Ask the world as it was imported. What a creature
     /// carries there gets its id only when it leaves the creature.

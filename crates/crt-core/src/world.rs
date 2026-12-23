@@ -1027,6 +1027,7 @@ impl<'a> World<'a> {
         reach: bool,
     ) {
         let start = self.elapsed_moves;
+        self.tend_fuses();
         // ACT_STASH cannot be put on the backlog. Continuing the activity
         // temporarily takes its cursor out while the world clock advances.
         if elapsed > 0 {
@@ -1104,6 +1105,7 @@ impl<'a> World<'a> {
         self.advance_training(start, result);
         self.expire_spells(turns);
         self.end_imported_conjurations();
+        self.tend_fuses();
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() && self.magic_enabled() {
             self.clamp_mana();

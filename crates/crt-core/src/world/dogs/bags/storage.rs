@@ -48,6 +48,7 @@ impl World<'_> {
         self.item_definition(it.kind).is_some_and(|def| {
             !(def.flags.contains("NO_DROP") || it.equipped && def.flags.contains("NO_UNWIELD"))
         }) && self.caged_cat(it.id).is_none()
+            && !self.fuse_burning(it.id)
             && (!self.vehicle_assembly_enabled()
                 || self.item_id(it.kind) != "generic_folded_vehicle")
     }

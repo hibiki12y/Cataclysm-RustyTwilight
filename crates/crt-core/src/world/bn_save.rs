@@ -678,6 +678,7 @@ impl BnSave {
                             && (a.fitted || a.size.is_some())
                             && item.container.is_none())
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
+                            && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
                             && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()
@@ -1119,6 +1120,9 @@ impl World<'_> {
         )?;
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
+        }
+        if !save.has_world() {
+            next.tend_fuses();
         }
         *self = next;
         Ok(equipment)

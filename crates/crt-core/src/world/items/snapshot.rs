@@ -602,6 +602,7 @@ impl World<'_> {
         if let Some(state) = &obj.native {
             ensure!(
                 self.in_wave(1)
+                    && (state.fuse.is_none() || self.in_wave(2))
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()

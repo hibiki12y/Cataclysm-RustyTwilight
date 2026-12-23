@@ -115,15 +115,31 @@ fn invalid_radius_is_reported_only_when_activating_pulses() {
 }
 
 /// An active native device with no blast damage is just as dangerous
-/// as an ordinary live grenade. Do not silently give it a fresh timer.
+/// as an ordinary live grenade. One charge and the final turn are left, so
+/// it must go off after two turns and never with a fresh timer.
 #[test]
 fn native_live_pulse_tools_cannot_be_reset_by_importing_them() {
-    for name in ["grenade_emp_act", "scrambler_act", "EMPbomb_act"] {
-        let raw = idle(LIGHT, json!([{"typeid":name,"active":true,"charges":1}]));
-        let error = native(raw).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("a live BN explosive"),
-            "{error:#}"
-        );
+    for (name, radius) in [
+        ("grenade_emp_act", 4),
+        ("scrambler_act", 4),
+        ("EMPbomb_act", 10),
+    ] {
+        let s = outdoors(idle(
+            LIGHT,
+            json!([{"typeid":name,"active":true,"charges":1}]),
+        ));
+        let mut w = start(&s);
+        let id = ids(&w, name)[0];
+        let [live] = w.active_explosives() else {
+            panic!("{name} is not live");
+        };
+        assert_eq!(live.item, Some(id));
+        assert_eq!((live.detonate_at, live.stats.radius), (200, radius));
+        w.advance_time(199).unwrap();
+        let mut w = resume_from(start(&s), &w);
+        assert_eq!(ids(&w, name), [id]);
+        w.advance_time(1).unwrap();
+        assert!(w.active_explosives().is_empty() && ids(&w, name).is_empty());
+        resume_from(start(&s), &w);
     }
 }
