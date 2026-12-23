@@ -72,10 +72,11 @@ fn field(plots: Vec<Plot>) -> Files {
                 .as_array_mut()
                 .unwrap()
                 .push(json!([x, y, plot.furniture]));
-            maps[0]["items"]
-                .as_array_mut()
-                .unwrap()
-                .extend([json!(x), json!(y), json!(plot.items)]);
+            maps[0]["items"].as_array_mut().unwrap().extend([
+                json!(x),
+                json!(y),
+                json!(plot.items),
+            ]);
         }
     });
     files
@@ -189,7 +190,12 @@ fn seed_becomes_a_record() {
 #[test]
 fn stage_follows_furniture_and_age() {
     use CropStage::*;
-    let stages = ["f_plant_seed", "f_plant_seedling", "f_plant_mature", "f_plant_harvest"];
+    let stages = [
+        "f_plant_seed",
+        "f_plant_seedling",
+        "f_plant_mature",
+        "f_plant_harvest",
+    ];
     let ages = [
         ("f_plant_seed", 0, Seed),
         ("f_plant_seed", E - 1, Seed),
@@ -285,10 +291,7 @@ fn imported_plants_grow_and_are_harvested_once() {
         let before = w.elapsed_moves();
         let out = w.harvest(square(at), 0).unwrap();
         assert_eq!(w.elapsed_moves(), before + 1000);
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|&(id, n)| (id.to_owned(), n))
-            .collect();
+        let expected: Vec<_> = expected.iter().map(|&(id, n)| (id.to_owned(), n)).collect();
         assert_eq!(products(&w, &out), expected, "{at:?}");
         assert_eq!(furniture(&w, at).as_deref(), left, "{at:?}");
         assert!(w.crop_at(square(at)).is_none());
@@ -476,8 +479,14 @@ fn raw_plant_squares_are_checked() {
         files.load()
     };
     for (items, expected) in [
-        (json!([{"typeid":"seed_zucchini","bday":"new"}]), "invalid BN birthday"),
-        (json!([{"typeid":"seed_zucchini","bday":1.5}]), "invalid BN birthday"),
+        (
+            json!([{"typeid":"seed_zucchini","bday":"new"}]),
+            "invalid BN birthday",
+        ),
+        (
+            json!([{"typeid":"seed_zucchini","bday":1.5}]),
+            "invalid BN birthday",
+        ),
         (
             json!([{"typeid":"no_such_item"},{"typeid":"seed_zucchini"}]),
             "unknown BN item no_such_item",
@@ -487,7 +496,9 @@ fn raw_plant_squares_are_checked() {
         assert!(error.contains(expected), "{error}");
     }
     let save = load(json!([{"typeid":"rock"}])).unwrap();
-    assert!(save.warnings().contains("Plants without a seed were removed."));
+    assert!(save
+        .warnings()
+        .contains("Plants without a seed were removed."));
     let w = farm(&save);
     assert!(w.crop_at(square((4, 4))).is_none());
     assert!(w.items_at(square((4, 4))).is_empty());

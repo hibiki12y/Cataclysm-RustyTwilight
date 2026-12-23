@@ -218,9 +218,7 @@ impl Nearby {
 impl BnSave {
     /// Age of a seed in seconds at the moment of the import.
     fn seed_age(&self, crop: &Planted) -> i64 {
-        let born = crop
-            .born
-            .map_or(self.cataclysm.unwrap_or(0), i64::from);
+        let born = crop.born.map_or(self.cataclysm.unwrap_or(0), i64::from);
         i64::from(self.turn).saturating_sub(born)
     }
 
