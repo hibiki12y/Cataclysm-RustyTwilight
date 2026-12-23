@@ -687,7 +687,9 @@ impl World<'_> {
                     attack.block = None;
                 }
             }
-            report.armor_damage.retain(|w| w.id != id || armor.is_some());
+            report
+                .armor_damage
+                .retain(|w| w.id != id || armor.is_some());
             if let Some(max) = armor {
                 for wear in report.armor_damage.iter_mut().filter(|w| w.id == id) {
                     *wear = ArmorDamage {
@@ -908,9 +910,7 @@ mod tests {
         let (mut w, id) = torch();
         let lit = w.tool_kind(id).unwrap();
         let def = w.item_definition(lit).unwrap();
-        let out = data()
-            .item_kind(def.revert_to.as_deref().unwrap())
-            .unwrap();
+        let out = data().item_kind(def.revert_to.as_deref().unwrap()).unwrap();
         w.items.quantities.entry(out).or_default().total = u16::MAX;
         w.stop_tool(id, 1, ToolStop::Rain);
         assert!(!w.tool_running(id));

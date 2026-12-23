@@ -520,7 +520,10 @@ fn a_part_that_leaves_the_body_goes_off() {
     assert!(!w.tool_running(mask));
     assert_eq!(w.instance(mask).unwrap().position, Some(BESIDE));
     let mut w = reload(&w, fresh.clone());
-    assert!(matches!(w.apply(Action::Pickup(mask)), Outcome::PickedUp(_)));
+    assert!(matches!(
+        w.apply(Action::Pickup(mask)),
+        Outcome::PickedUp(_)
+    ));
     reload(&w, fresh.clone());
 
     let scarf = give(&mut replaced, "scarf");
