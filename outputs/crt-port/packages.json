@@ -726,9 +726,7 @@
     "port": "sonnet"
    },
    "opus_build": "none",
-   "take": [
-    "crt-port/wave-02"
-   ]
+   "take": []
   }
  },
  "merged_waves": 2,
