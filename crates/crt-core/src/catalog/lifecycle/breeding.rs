@@ -38,7 +38,8 @@ impl Breeding {
         if let Some(rule) = row.get("reproduction") {
             if let Some(n) = rule.get("baby_count") {
                 // BN starts at -1 and reports a count below one as an error.
-                self.count = n.as_i64().context("invalid baby_count")?.max(0) as u32;
+                let n = n.as_i64().context("invalid baby_count")?;
+                self.count = n.clamp(0, i64::from(u16::MAX)) as u32;
             }
             if let Some(timer) = rule.get("baby_timer") {
                 let seconds = match timer.as_i64() {
@@ -124,7 +125,11 @@ impl Breeding {
                 born.push(next);
             }
             chance += 2;
-            next = next.saturating_add(interval);
+            let Some(later) = next.checked_add(interval) else {
+                // No date after this one fits the clock.
+                return (u64::MAX, born);
+            };
+            next = later;
         }
         (next, born)
     }
@@ -213,6 +218,17 @@ mod tests {
         let total: usize = sizes.iter().map(Vec::len).sum();
         // Ten dates give 2.13 litters on average to a female, not ten.
         assert!((30..110).contains(&total), "{total}");
+    }
+
+    /// A count that does not fit a litter is cut, and the walk over dates
+    /// ends at the last date that the clock can hold.
+    #[test]
+    fn extreme_values_end() {
+        let rule = read(&[json!({ "reproduction": { "baby_count": 4_294_967_296_i64 } })]);
+        assert_eq!(rule.count, u32::from(u16::MAX));
+        assert!(rule.litter_size(true, &mut Random(3)) > 0);
+        let end = rule.litters(u64::MAX - 5, u64::MAX, 2, 30, |s| s % DAY, &mut Random(0));
+        assert_eq!(end.0, u64::MAX);
     }
 
     /// The litter is one to `count`, and 30 percent more when well fed.

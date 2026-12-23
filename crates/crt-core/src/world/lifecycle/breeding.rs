@@ -7,14 +7,18 @@ use super::{
     migration, Side, World,
 };
 use crate::{
-    catalog::Breeding, fingerprint::Fingerprint, random::Random, Catalog, Point, SpawnKind,
-    MOVES_PER_TURN,
+    catalog::Breeding, fingerprint::Fingerprint, random::Random, Catalog, FieldKind,
+    MonsterDefinition, Point, SpawnKind, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::world::{features::subsystem::Subsystem, gates};
+use crate::world::{
+    features::subsystem::Subsystem,
+    gates,
+    items::{has_flag, ItemDrop},
+};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 const DAY_SECONDS: u64 = 86_400;
@@ -96,6 +100,17 @@ impl World<'_> {
             .unwrap_or(0)
     }
 
+    /// SEASON_LENGTH of an imported BN world, else of the calendar.
+    fn breeding_season(&self) -> u8 {
+        self.lifecycle
+            .as_ref()
+            .and_then(|l| l.native_evolution)
+            .map_or_else(
+                || self.companion_calendar().season_days(),
+                |clock| clock.season_days,
+            )
+    }
+
     fn breeding_rules(&self) -> u64 {
         let mut hash = Fingerprint::new();
         let rows: Vec<_> = self
@@ -157,7 +172,7 @@ impl World<'_> {
     /// The shortest and the longest time between two dates, in moves.
     fn breeding_intervals(&self) -> (u64, u64) {
         let scaling = self.breeding_scaling();
-        let season = self.companion_calendar().season_days();
+        let season = self.breeding_season();
         let all = self.map.catalog().monster_definitions().filter_map(|d| {
             d.life
                 .breeding
@@ -195,7 +210,11 @@ impl World<'_> {
                     home: home.to_owned(),
                     original,
                     born: m.mission_pet.as_ref().map_or(born, |p| p.at),
-                    grown: population.changed.get(&slot).is_some_and(|f| f.evolved),
+                    // Native growth is recorded by the times of its checks.
+                    grown: population
+                        .changed
+                        .get(&slot)
+                        .is_some_and(|f| f.evolved || !f.native_checks.is_empty()),
                 }
             })
             .collect()
@@ -256,12 +275,49 @@ impl World<'_> {
                     continue;
                 };
                 let square = Point { x, y };
-                if square != center && self.room_to_rise(square, def) {
+                if square != center
+                    && self.room_to_rise(square, def)
+                    && self.young_moves_to(square, def)
+                {
                     squares.push(square);
                 }
             }
         }
         squares
+    }
+
+    /// The part of monster::will_move_to that room_to_rise does not ask:
+    /// BN places a newborn only where it could walk.
+    fn young_moves_to(&self, at: Point, def: &MonsterDefinition) -> bool {
+        let Some(cell) = self.map.at(at) else {
+            return false;
+        };
+        let flag = |id| def.flags.contains(id);
+        let tile = |id| has_flag(cell, id);
+        let fly = flag("FLIES");
+        let tiny = def.combat.size_penalty == 30;
+        let complex = flag("PATH_AVOID_DANGER_2");
+        let simple = complex || flag("PATH_AVOID_DANGER_1");
+        let fire = simple || flag("PATH_AVOID_FIRE");
+        let pit = matches!(
+            cell.terrain.id.as_str(),
+            "t_pit" | "t_pit_spiked" | "t_pit_glass"
+        );
+        !(flag("DIGS") && !cell.terrain.diggable && !tile("BURROWABLE")
+            || flag("SUNDEATH") && self.map.outdoors(at) && self.ambient_light() >= 40
+            || def.combat.size_penalty < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
+            || fire && cell.terrain.id == "t_lava"
+            || (simple || flag("PATH_AVOID_FALL"))
+                && !fly
+                && (tile("NO_FLOOR") || !tiny && !flag("CLIMBS") && pit)
+            || simple && !fly && !tiny && tile("SHARP")
+            || complex
+                && flag("SEES")
+                && !tile("NO_FLOOR")
+                && self.unsafe_stair_trap(self.active_zone(), &self.map, at)
+            || self.fields_at(at).any(|(kind, _)| {
+                fire && kind == FieldKind::Fire || simple && kind == FieldKind::Electricity
+            }))
     }
 
     /// The eggs are as old as their date. One that BN would already find
@@ -284,12 +340,18 @@ impl World<'_> {
         if !data.spawn_enabled(SpawnKind::Item, egg) || shelf > 0 && age > shelf.saturating_mul(2) {
             return;
         }
-        let first = self.items.last_id + 1;
+        let Some(first) = self.items.last_id.checked_add(1) else {
+            return;
+        };
         let zone = self.active_zone().to_owned();
         let count = u16::try_from(count).unwrap_or(u16::MAX);
         self.place_remains(&zone, at, kind, count, age);
-        if friendly {
-            state.friendly_eggs.extend(first..=self.items.last_id);
+        // map::add_item_or_charges: a full or unfit square passes them on.
+        let ids: Vec<_> = (first..=self.items.last_id).collect();
+        if let ItemDrop::Placed { ids, .. } = self.settle_overflowing(at, &ids, true) {
+            if friendly {
+                state.friendly_eggs.extend(ids);
+            }
         }
     }
 }
@@ -339,7 +401,7 @@ impl Subsystem for State {
             let Some(interval) = def.life.breeding.interval(
                 def.flags.contains("ANIMAL"),
                 scaling,
-                calendar.season_days(),
+                world.breeding_season(),
             ) else {
                 continue;
             };

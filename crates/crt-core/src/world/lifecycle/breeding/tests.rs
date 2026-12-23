@@ -449,6 +449,101 @@ fn a_return_acts_on_a_passed_date_at_once() {
     assert_eq!(save(&back), save(&w));
 }
 
+/// A yard of terrain `odd`: under the parent only, or everywhere but there.
+fn patched(id: &str, seed: u64, odd: &str, flags: Value, under: bool) -> World<'static> {
+    let data = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+            {"type":"terrain","id":odd,"name":"odd","move_cost":2,"symbol":",","flags":flags},
+            {"type":"material","id":"flesh","rotting":true,"chip_resist":1},
+            {"type":"COMESTIBLE","id":"egg","weight":"57 g","volume":"50 ml","calories":80,
+             "spoils_in":"7 days","comestible_type":"FOOD"},
+            {"type":"MONSTER","id":"young","material":"flesh","weight":"2 kg","hp":8,"speed":0,
+             "flags":["PATH_AVOID_DANGER_1"]},
+            {"type":"MONSTER","id":"beast","material":"flesh","weight":"2 kg","hp":8,"speed":0,
+             "flags":["IMMOBILE"],"reproduction":{"baby_monster":"young","baby_count":2,"baby_timer":"5 days"}},
+            {"type":"MONSTER","id":"layer","material":"flesh","weight":"2 kg","hp":8,"speed":0,
+             "flags":["IMMOBILE"],"reproduction":{"baby_egg":"egg","baby_count":2,"baby_timer":"5 days"}}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let data: &'static Catalog = Box::leak(Box::new(data));
+    let (around, middle) = if under {
+        (".........", "....,....")
+    } else {
+        (",,,,,,,,,", ",,,,.,,,,")
+    };
+    let mut rows = vec![around; 9];
+    rows[4] = middle;
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_dirt","terrain":{",":odd}}))
+            .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), at(0, 0)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_lifecycle(seed).unwrap();
+    w.spawn_monster(at(4, 4), id).unwrap();
+    w
+}
+
+/// map::spawn_monsters places a young only where it can walk, so a species
+/// that avoids danger is not born into lava.
+#[test]
+fn young_are_not_born_into_lava() {
+    for seed in 0..10 {
+        let mut w = patched("beast", seed, "t_lava", json!("TRANSPARENT"), false);
+        reach(&mut w, midnight_after(PERIOD));
+        assert_eq!(young(&w), 0);
+    }
+}
+
+/// BN lays with add_item_or_charges: a square that takes no items passes the
+/// eggs on to a neighbour.
+#[test]
+fn eggs_leave_a_square_that_takes_no_items() {
+    let mut laid = 0;
+    for seed in 0..10 {
+        let mut w = patched(
+            "layer",
+            seed,
+            "t_bin",
+            json!(["TRANSPARENT", "NOITEM"]),
+            true,
+        );
+        reach(&mut w, midnight_after(PERIOD));
+        assert!(w.items_at(at(4, 4)).is_empty());
+        laid += eggs(&w);
+    }
+    assert!(laid > 0);
+}
+
+/// A save can hold the last item id. No egg fits then, and nothing fails.
+#[test]
+fn a_full_id_space_lays_no_egg() {
+    let mut w = yard("hen", seed_for("hen", true));
+    w.items.last_id = u64::MAX;
+    reach(&mut w, midnight_after(PERIOD));
+    assert_eq!(eggs(&w), 0);
+}
+
+/// Native growth leaves only the times of its checks. A creature that grew
+/// into a breeding species is dated from the first look, not from arrival.
+#[test]
+fn a_native_grown_parent_is_dated_from_now() {
+    let mut w = yard("cow", 0);
+    w.elapsed_moves = 100 * DAYS;
+    let zone = w
+        .lifecycle
+        .as_mut()
+        .unwrap()
+        .zones
+        .get_mut("valley")
+        .unwrap();
+    zone.changed.entry(0).or_default().native_checks.push(DAYS);
+    w.advance_time(1).unwrap();
+    assert_eq!(next_date(&w), 100 * DAYS + 1 + PERIOD);
+}
+
 /// A dead creature keeps no date.
 #[test]
 fn the_dead_lose_their_dates() {
