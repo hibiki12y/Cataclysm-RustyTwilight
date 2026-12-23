@@ -798,6 +798,7 @@ impl<'a> Session<'a> {
             }
             self.cancel();
         }
+        self.body_news()?;
         self.remember();
         Ok(slept)
     }
@@ -1174,6 +1175,9 @@ impl<'a> Session<'a> {
     pub fn replay(&mut self, keys: &str) -> Result<()> {
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
+            // The list that asks about sleep opens by itself. A recorded
+            // command after it was chosen without it.
+            self.leave_sleep_question();
             if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()

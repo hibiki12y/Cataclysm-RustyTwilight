@@ -157,16 +157,20 @@ impl View {
                 sun_time(now.sunset_minutes),
                 self.language.moon(now.moon_phase)
             )),
-            self.paint(
-                WATER,
-                line(&format!(
-                    "{} {:.2}    {} {:.2}",
-                    tr("주변 광량", "Ambient light"),
-                    now.light,
-                    tr("태양광", "Sunlight"),
-                    now.solar_light
-                )),
-            ),
+            if session.sleeping && game.world.sleep_rules() {
+                self.paint(WATER, line(&self.bed_line(&game.world)))
+            } else {
+                self.paint(
+                    WATER,
+                    line(&format!(
+                        "{} {:.2}    {} {:.2}",
+                        tr("주변 광량", "Ambient light"),
+                        now.light,
+                        tr("태양광", "Sunlight"),
+                        now.solar_light
+                    )),
+                )
+            },
             game.world.needs().map_or_else(
                 || rule.clone(),
                 |n| {
@@ -271,7 +275,12 @@ impl View {
             ));
         }
         rows.extend([
-            line(if session.sleeping {
+            line(if session.sleeping && game.world.sleep_rules() {
+                tr(
+                    "소리, 빛, 추위와 통증에도 깹니다.",
+                    "Noise, light, cold and pain wake you.",
+                )
+            } else if session.sleeping {
                 tr(
                     "피로가 풀리거나 다치면 일찍 깹니다.",
                     "You wake early when rested or hurt.",

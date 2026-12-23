@@ -354,7 +354,7 @@ impl View {
             }
         }
         if let Some(needs) = world.needs() {
-            lines.extend(self.needs_inventory(needs, width));
+            lines.extend(self.needs_inventory(needs, world, width));
         }
         let mut carried = world
             .instances()

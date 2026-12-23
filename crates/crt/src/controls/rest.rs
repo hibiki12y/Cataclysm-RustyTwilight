@@ -294,6 +294,10 @@ impl Session<'_> {
                 step = u64::from(step).min(fuse.saturating_sub(now).max(1)) as u32;
             }
             world.advance_wait(step)?;
+            // A nap ends the wait, and `settle` plays it.
+            if world.sleep_rules() && world.passed_out() {
+                break;
+            }
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
             } else if world.combat_report().is_some() {

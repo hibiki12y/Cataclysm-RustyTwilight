@@ -152,6 +152,9 @@ pub(crate) struct Live {
     pub(super) lost_moves: u32,
     pub(super) yawned: bool,
     pub(super) hungry: Option<u8>,
+    /// A sleep or an attempt ended and nobody has said so.
+    untold: bool,
+    asked: bool,
 }
 
 /// News of the body since the client last asked.
@@ -161,6 +164,10 @@ pub struct BodyNews {
     pub yawned: bool,
     /// A hunger warning from 1, mild, to 4, starving.
     pub hungry: Option<u8>,
+    /// A sleep or an attempt ended.
+    pub woke: Option<SleepReport>,
+    /// The attempt has stopped to ask whether to go on.
+    pub asked: bool,
 }
 
 impl World<'_> {
@@ -172,11 +179,14 @@ impl World<'_> {
     }
 
     pub fn take_body_news(&mut self) -> BodyNews {
+        let report = self.sleep_report();
         self.needs
             .as_mut()
             .map_or_else(BodyNews::default, |n| BodyNews {
                 yawned: std::mem::take(&mut n.live.yawned),
                 hungry: n.live.hungry.take(),
+                woke: report.filter(|_| std::mem::take(&mut n.live.untold)),
+                asked: std::mem::take(&mut n.live.asked),
             })
     }
 
@@ -568,6 +578,10 @@ impl World<'_> {
         }
         if result.is_ok() && over && n.sleep.ended.is_none() {
             n.sleep.ended = Some(Wake::TimeUp);
+            n.live.untold = true;
+        }
+        if slept && !over {
+            n.live.untold = true;
         }
         self.observe();
         result
@@ -601,6 +615,7 @@ impl World<'_> {
         if n.sleep.ended.is_none() {
             n.sleep.ended = Some(if over { Wake::TimeUp } else { Wake::Vomit });
         }
+        n.live.untold = true;
         self.observe();
         result
     }
@@ -610,6 +625,7 @@ impl World<'_> {
         n.sleep.ended = Some(why);
         n.sleep.attempt = None;
         n.live.woken = true;
+        n.live.untold = true;
     }
 
     /// Wake the survivor, for an alarm and for other packages.
@@ -716,7 +732,12 @@ impl World<'_> {
         // The deadline comes before the question, so no save holds an
         // attempt without time left.
         let calendar = self.effect_epoch() + second;
-        attempt.ask && whole && calendar % HALF_HOUR == 0 && self.elapsed_moves < attempt.until
+        let ask =
+            attempt.ask && whole && calendar % HALF_HOUR == 0 && self.elapsed_moves < attempt.until;
+        if ask {
+            self.needs.as_mut().expect("needs").live.asked = true;
+        }
+        ask
     }
 
     fn wake_reason(&mut self, whole: bool) -> Option<Wake> {

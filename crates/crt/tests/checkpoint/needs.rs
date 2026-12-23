@@ -2,21 +2,22 @@
 
 use super::*;
 
-/// Stop at the sleep prompt after an eight-hour fast and two servings.
-/// Both the digestive rolls and early wake-up must survive reloading.
+/// Stop at the sleep prompt after a day of fasting and two servings. A
+/// survivor tired enough falls asleep, and the digestive rolls and the eight
+/// hours of sleep must survive reloading.
 #[test]
 fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
     let crt = Sandbox::new("");
-    let meal = crt.replay(&["--campaign", "--replay", "~8,14!,17!~z", "--save", SAVE]);
-    assert_eq!(meal["elapsed_moves"], 2_880_500);
+    let meal = crt.replay(&["--campaign", "--replay", "~8,14!,17!~7~z", "--save", SAVE]);
+    assert_eq!(meal["elapsed_moves"], 11_520_500);
     assert_eq!(meal["waiting"], true);
     assert_eq!(meal["sleeping"], true);
     let needs = &meal["needs"];
-    assert_eq!(needs["fatigue"], 96);
-    assert_eq!(needs["sleep_deprivation"], 480);
-    assert_eq!(needs["stomach_kcal"], 280);
-    assert_eq!(needs["stored_kcal"], 16569);
-    assert_eq!(needs["thirst"], 50);
+    assert_eq!(needs["fatigue"], 384);
+    assert_eq!(needs["sleep_deprivation"], 1920);
+    assert_eq!(needs["stomach_kcal"], 0);
+    assert_eq!(needs["stored_kcal"], 14358);
+    assert_eq!(needs["thirst"], 338);
     let water = instance(&meal, 14);
     assert_eq!(water["contents"]["instance"], 15);
     assert_eq!(water["contents"]["charges"], 5);
@@ -24,16 +25,16 @@ fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
     assert_eq!(instance(&meal, 17)["food"]["portions"], 7);
     assert_eq!(instance(&meal, 17)["weight_mg"], 392_000);
     let rested = crt.replay(&["--load", SAVE, "--replay", "8", "--save", SAVE]);
-    assert_eq!(rested["elapsed_moves"], 4_320_000);
-    assert_eq!(rested["clock"]["hour"], 20);
-    assert_eq!(rested["needs"]["fatigue"], 0);
-    assert_eq!(rested["needs"]["sleep_deprivation"], 0);
+    assert_eq!(rested["elapsed_moves"], 14_400_500);
+    assert_eq!(rested["clock"]["hour"], 0);
+    assert_eq!(rested["needs"]["fatigue"], 192);
+    assert_eq!(rested["needs"]["sleep_deprivation"], 480);
     assert_eq!(rested["needs"]["stomach_kcal"], 0);
-    assert_eq!(rested["needs"]["stored_kcal"], 16439);
-    assert_eq!(rested["needs"]["thirst"], 98);
+    assert_eq!(rested["needs"]["stored_kcal"], 13517);
+    assert_eq!(rested["needs"]["thirst"], 434);
     assert_eq!(
         rested,
-        crt.replay(&["--campaign", "--replay", "~8,14!,17!~z8"])
+        crt.replay(&["--campaign", "--replay", "~8,14!,17!~7~z8"])
     );
     assert_eq!(rested, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
