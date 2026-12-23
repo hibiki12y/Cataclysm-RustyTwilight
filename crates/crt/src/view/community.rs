@@ -1040,10 +1040,17 @@ impl View {
         };
         let controls = self.paint(
             AMBER,
-            line(tr(
-                "J/K 이동   [ ] 사람 변경   . 실행",
-                "J/K scroll   [ ] switch survivor   . confirm",
-            )),
+            line(if menu.only_greets(world, npc) {
+                tr(
+                    "J/K 이동   [ ] 사람 변경",
+                    "J/K scroll   [ ] switch survivor",
+                )
+            } else {
+                tr(
+                    "J/K 이동   [ ] 사람 변경   . 실행",
+                    "J/K scroll   [ ] switch survivor   . confirm",
+                )
+            }),
         );
         if !world.npc_in_reach(npc) {
             let mut lines = vec![
@@ -1919,10 +1926,14 @@ impl View {
         if menu.blocked {
             lines.push(self.paint(
                 DANGER,
-                line(tr(
-                    "조건을 충족하지 못했습니다.",
-                    "Requirements are not met.",
-                )),
+                line(if menu.only_greets(world, npc) {
+                    tr(
+                        "이 말이 전부입니다. 의뢰·명령·거래를 고르세요.",
+                        "That is all. Pick a job, order or trade.",
+                    )
+                } else {
+                    tr("조건을 충족하지 못했습니다.", "Requirements are not met.")
+                }),
             ));
         }
         let mut shortcuts = Vec::new();

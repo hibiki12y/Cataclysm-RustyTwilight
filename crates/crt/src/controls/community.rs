@@ -347,6 +347,16 @@ impl CommunityMenu {
         world.mission_claim_exposed(npc.id, self.quest_index) || self.missing_target(world, npc)
     }
 
+    /// The first screen only shows what the resident says. There is no answer
+    /// to confirm, unless the resident asked for this talk.
+    pub(crate) fn only_greets(&self, world: &World, npc: &Npc) -> bool {
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
+        self.input == CommunityInput::Talk && !world.quest_contact(npc.id)
+    }
+
     pub(crate) fn can_browse_skills(&self, world: &World, npc: &Npc) -> bool {
         #[cfg(feature = "lua")]
         if self.lua.is_some() {

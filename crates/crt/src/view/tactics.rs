@@ -316,10 +316,15 @@ impl View {
         let help = match menu.page {
             Effects => {
                 for (i, effect) in world.native_modifiers().enumerate() {
+                    // The part is in the row, so that the rows of one effect
+                    // on several parts can be told apart.
+                    let part = (effect.part != "num_bp")
+                        .then(|| effects::part(self.language, effect.part));
                     choices.push(format!(
-                        "{} ×{}  {}s",
+                        "{} ×{}  {}{}s",
                         effects::name(self.language, effect.id, effect.intensity),
                         effect.intensity,
+                        part.map_or(String::new(), |part| format!("{part}  ")),
                         seconds(effect.remaining_moves)
                     ));
                     if i == menu.index {
@@ -328,11 +333,7 @@ impl View {
                         } else {
                             tr("일반", "Normal")
                         };
-                        let part = if effect.part == "num_bp" {
-                            tr("전신", "Whole body")
-                        } else {
-                            effects::part(self.language, effect.part)
-                        };
+                        let part = part.unwrap_or_else(|| tr("전신", "Whole body"));
                         details.push(format!("{part}  {resistance}"));
                         for (label, value) in [
                             (tr("힘", "STR"), effect.strength),
