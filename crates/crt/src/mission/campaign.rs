@@ -295,7 +295,7 @@ impl<'a> Campaign<'a> {
         rules: CampaignRules,
         imported: bool,
     ) -> Result<Self> {
-        let plan = Frontier::new(seed);
+        let plan = Frontier::new(seed).with_wave(rules.wave());
         let mut gates = [Point { x: 0, y: 0 }; 4];
         if !imported {
             for (gate, dir) in gates.iter_mut().zip(SIDES) {

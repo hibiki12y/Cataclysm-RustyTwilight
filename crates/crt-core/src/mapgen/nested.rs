@@ -21,6 +21,7 @@ use super::weights::{weighted_ids, Weighted};
 use super::{annotations, palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 pub(super) use chunks::Library;
+pub(super) use update::Update;
 use chunks::Lookup;
 
 const MAX_DEPTH: usize = 16;

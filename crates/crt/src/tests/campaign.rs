@@ -433,3 +433,70 @@ fn stair_guide_validates_saved_choices_against_the_current_floor() {
     home.guide_stair = Some(home.mission.world.player());
     reject(&home);
 }
+
+/// What: a new campaign makes a region with a map extra, and its save opens again with the
+/// same map, also while the region is parked. A campaign of 0.209.0 gets the region without
+/// it. Why: a save holds only changes against the generated map. How: world 228 has a wasp
+/// nest at (2,-1); walk there map by map, save, reload, go back and reload again.
+#[test]
+fn a_campaign_keeps_its_map_extra_across_a_save() {
+    let (data, maps) = checkout();
+    let campaign = |wave: &str| {
+        let start = Start {
+            campaign: true,
+            campaign_rules: crate::mission::CampaignRules::Wave(
+                crt_core::Wave::of_release(wave).unwrap(),
+            ),
+            seed: Some(228),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
+    };
+    // Walk to the exit on that side and cross it, as a player does.
+    let cross = |run: &mut Session<'static>, key: char, direction: Direction| {
+        let exit = run.mission.region_exit(direction).unwrap();
+        for _ in 0..200 {
+            let world = &run.mission.world;
+            if world.player() == exit {
+                break;
+            }
+            let route = world.walking_route(exit).expect("an open way");
+            run.key(crate::controls::step_key(route.steps[0])).unwrap();
+        }
+        assert_eq!(run.mission.world.player(), exit);
+        run.key(key).unwrap();
+    };
+    let paper = |w: &crt_core::World| {
+        (0..24)
+            .flat_map(|y| (0..24).map(move |x| crt_core::Point { x, y }))
+            .filter(|&p| w.map().at(p).unwrap().terrain.id.contains("paper"))
+            .count()
+    };
+    let nest = RegionCoord::new(2, -1);
+    let mut new = campaign(env!("CARGO_PKG_VERSION"));
+    let mut old = campaign("0.209.0");
+    let plain = old
+        .mission
+        .campaign
+        .as_mut()
+        .unwrap()
+        .restore_region(data, &nest.zone_id())
+        .unwrap();
+    assert_eq!(paper(&plain), 0);
+    cross(&mut new, 'd', Direction::East);
+    cross(&mut new, 'w', Direction::North);
+    cross(&mut new, 'd', Direction::East);
+    assert_eq!(new.mission.world.active_zone(), nest.zone_id());
+    assert!(paper(&new.mission.world) > 20);
+    let mut resumed = resume(&new);
+    assert_eq!(paper(&resumed.mission.world), paper(&new.mission.world));
+    // Leave the region, so that the save parks it, and load once more.
+    for session in [&mut new, &mut resumed] {
+        cross(session, 'a', Direction::West);
+    }
+    assert_eq!(
+        checkpoint::encode(data, &resume(&resumed)).unwrap(),
+        checkpoint::encode(data, &new).unwrap()
+    );
+}

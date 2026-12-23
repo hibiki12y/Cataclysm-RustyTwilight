@@ -7,8 +7,11 @@ pub(super) mod roads;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Overmap, REGION_SIZE, SECTOR_SIZE};
-use crate::{random::Random, Catalog, Direction, GeneratedMap, Map, MapLibrary, Point, World};
+use super::{levels::closest, Overmap, Vertical, REGION_SIZE, SECTOR_SIZE};
+use crate::{
+    random::Random, world::gates, Catalog, Direction, Distance, GeneratedMap, Map, MapLibrary,
+    Point, Surroundings, Wave, World,
+};
 
 const SIDES: [Direction; 4] = [
     Direction::North,
@@ -17,6 +20,8 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 const WORLD: u16 = REGION_SIZE * SECTOR_SIZE;
+/// Draws of the same extra before a region goes without it.
+const EXTRA_TRIES: usize = 4;
 
 fn side(direction: Direction) -> Option<usize> {
     SIDES.iter().position(|&d| d == direction)
@@ -163,6 +168,8 @@ pub struct FrontierRegion<'a> {
     pub map_id: String,
     pub generated: GeneratedMap<'a>,
     pub modified: Vec<Point>,
+    /// The map extra that changed the finished section.
+    pub extra: Option<String>,
     roads: [bool; 4],
 }
 
@@ -175,11 +182,18 @@ impl FrontierRegion<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct Frontier {
     seed: u64,
+    /// The rules of the game. None gives the maps of games without them.
+    wave: Option<Wave>,
 }
 
 impl Frontier {
     pub const fn new(seed: u64) -> Self {
-        Self { seed }
+        Self { seed, wave: None }
+    }
+
+    /// The rules decide whether a new region rolls a map extra.
+    pub const fn with_wave(self, wave: Option<Wave>) -> Self {
+        Self { wave, ..self }
     }
 
     pub(crate) fn world_seed(&self) -> u64 {
@@ -301,6 +315,7 @@ impl Frontier {
                     spawns: Vec::new(),
                 },
                 modified: Vec::new(),
+                extra: None,
                 roads,
             });
         }
@@ -344,11 +359,12 @@ impl Frontier {
                     map_id: id.to_owned(),
                     generated,
                     modified,
+                    extra: None,
                     roads,
                 })
             };
             match attempt() {
-                Ok(region) => return Ok(region),
+                Ok(region) => return self.add_extra(catalog, maps, region),
                 Err(e) => failure = Some(e),
             }
         }
@@ -356,5 +372,80 @@ impl Frontier {
             "no suitable BN site at {coord:?}: {:#}",
             failure.context("empty site list")?
         )
+    }
+
+    /// BN rolls a map extra once the map of a tile is finished, so the extra never changes
+    /// which map a region has. An extra that would close the way is left out.
+    fn add_extra<'a>(
+        &self,
+        catalog: &'a Catalog,
+        maps: &MapLibrary,
+        mut region: FrontierRegion<'a>,
+    ) -> Result<FrontierRegion<'a>> {
+        let Some(wave) = self.wave.filter(|w| w.reaches(gates::W_EXTRAS_CORE)) else {
+            return Ok(region);
+        };
+        // Without the tables a restore would build other maps than the game did.
+        ensure!(maps.has_extras(), "map extras need the start maps");
+        let Some(mut extra) = maps.choose_extra(&region.map_id, region.seed) else {
+            return Ok(region);
+        };
+        let around = Surroundings {
+            roads: region.roads,
+            forest: SIDES.map(|d| {
+                let other = region.coord.neighbor(d);
+                other.is_some_and(|c| self.kind(c) == RegionKind::Wilderness)
+            }),
+            gates: SIDES.map(|d| self.gate(region.coord, d)),
+        };
+        let gates = around.gates;
+        let first = gates.into_iter().flatten().next().context("no entrances")?;
+        let stairs = |map: &Map<'_>| {
+            [Vertical::Up, Vertical::Down]
+                .map(|dir| closest(map, Point { x: 0, y: 0 }, dir, Distance::default()))
+        };
+        let mut seeds = Random(extra.seed);
+        for _ in 0..EXTRA_TRIES {
+            extra.seed = seeds.next();
+            let attempt = || -> Result<_> {
+                let Some(generated) =
+                    maps.apply_extra(catalog, &region.generated, &extra, around, wave)?
+                else {
+                    return Ok(None);
+                };
+                ensure!(
+                    roads::open(&generated.map, gates),
+                    "extra closes an entrance"
+                );
+                ensure!(
+                    stairs(&generated.map) == stairs(&region.generated.map),
+                    "extra changes the stairs"
+                );
+                let copy = GeneratedMap {
+                    map: generated.map.clone(),
+                    spawns: generated.spawns.clone(),
+                };
+                // BN drops a monster without a free square, so packs may be crowded.
+                let check = World::from_frontier(copy, region.seed, first)?;
+                for p in gates.into_iter().flatten() {
+                    ensure!(
+                        check.items_at(p).is_empty()
+                            && !check.monsters().iter().any(|m| m.position == p),
+                        "occupied entrance"
+                    );
+                }
+                Ok(Some(generated))
+            };
+            match attempt() {
+                Ok(Some(generated)) => {
+                    region.generated = generated;
+                    region.extra = Some(extra.id);
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+        Ok(region)
     }
 }
