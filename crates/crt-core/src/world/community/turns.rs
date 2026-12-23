@@ -31,7 +31,12 @@ pub(super) const JOBS: Feature = Feature {
 
 pub(super) const BRAWL: Feature = Feature {
     name: "brawl",
-    act: |w, actor| w.strike_neighbor(actor),
+    act: |w, actor| {
+        if w.resident_judges() {
+            return None;
+        }
+        w.strike_neighbor(actor)
+    },
     ..Feature::NONE
 };
 
@@ -65,11 +70,17 @@ pub(super) const WALK: Feature = Feature {
         );
         Ok(())
     }),
-    busy: |w, npc| (npc.hostile && w.hostile_sees_player(npc)) || w.companion_strays(npc),
+    busy: |w, npc| {
+        (!w.resident_judges() && npc.hostile && w.hostile_sees_player(npc))
+            || w.companion_strays(npc)
+    },
     act: |w, &Actor { id, at, .. }| {
         let npc = w.resident(id);
         let walks = w.companion_strays(npc)
-            || (npc.hostile && distance(at, w.player) > 1 && w.hostile_sees_player(npc));
+            || (!w.resident_judges()
+                && npc.hostile
+                && distance(at, w.player) > 1
+                && w.hostile_sees_player(npc));
         walks.then(|| {
             w.walk_npc(id, at, w.player);
             Turn::Done
@@ -259,6 +270,7 @@ impl World<'_> {
                 n.position = point;
                 n.zone = zone;
                 n.moves = 0;
+                self.forget_move_debt(id);
             } else {
                 self.npc_mut(id).duty = Duty::Guard;
             }
@@ -334,20 +346,10 @@ impl World<'_> {
                 continue;
             }
             let (at, strength) = (npc.position, npc.strength);
-            let (speed, might) = self.companion_bonuses(id);
-            // BN effects.json makes the mission infection permanent with
-            // a speed penalty of 80 until the cure removes the effect.
-            let infection = self
-                .mission_rewards()
-                .and_then(|r| r.residents.get(&id))
-                .is_some_and(|r| r.infection);
-            let pace = MOVES_PER_TURN
-                .saturating_add(speed)
-                .saturating_sub(if infection { 80 } else { 0 })
-                .saturating_sub(npc.needs.speed_penalty())
-                .saturating_sub(u32::from(npc.web_speed_penalty()))
-                .max(25);
-            let moves = npc.moves.saturating_add(pace).min(5_000_000);
+            let might = self.companion_bonuses(id).1;
+            let pace = self.resident_pace(id);
+            let pace = self.pay_move_debt(id, pace);
+            let moves = self.resident(id).moves.saturating_add(pace).min(5_000_000);
             self.npc_mut(id).moves = moves;
             if moves < MOVES_PER_TURN {
                 continue;
@@ -365,6 +367,23 @@ impl World<'_> {
         }
     }
 
+    /// The moves that a resident gains in a second.
+    pub(super) fn resident_pace(&self, id: u32) -> u32 {
+        let npc = self.resident(id);
+        // BN effects.json makes the mission infection permanent with
+        // a speed penalty of 80 until the cure removes the effect.
+        let infection = self
+            .mission_rewards()
+            .and_then(|r| r.residents.get(&id))
+            .is_some_and(|r| r.infection);
+        MOVES_PER_TURN
+            .saturating_add(self.companion_bonuses(id).0)
+            .saturating_sub(if infection { 80 } else { 0 })
+            .saturating_sub(npc.needs.speed_penalty())
+            .saturating_sub(u32::from(npc.web_speed_penalty()))
+            .max(25)
+    }
+
     fn resident(&self, id: u32) -> &Npc {
         self.npc(id).expect("registered NPC")
     }
@@ -376,8 +395,6 @@ impl World<'_> {
         }) {
             self.npc_mut(id).moves -= MOVES_PER_TURN;
             let damage = strength.saturating_add(2);
-            #[cfg(feature = "lua")]
-            let maximum = self.zombies[index].max_hp();
             let foe = &self.zombies[index];
             // BN says nothing of a fight between others that nobody sees. A
             // record would also wake a sleeper, even one in the next square.
@@ -392,21 +409,7 @@ impl World<'_> {
                 blocked: 0,
                 dealt: damage.min(foe.hp),
             });
-            let mut blasts = Default::default();
-            let outcome = self.hit_in(index, u32::from(damage), KillCredit::Survivor, &mut blasts);
-            if outcome == Outcome::Blocked {
-                blow.cap_damage(0);
-            }
-            if witnessed {
-                self.record_blow(blow);
-            }
-            blasts.resolve(self);
-            if outcome == Outcome::Killed {
-                let n = self.npc_mut(id);
-                n.kills = n.kills.saturating_add(1);
-                #[cfg(feature = "lua")]
-                self.lua_rpg_kill(maximum, Some(id));
-            }
+            self.resident_hits_monster(id, index, blow, u32::from(damage), witnessed);
             return Some(Turn::Done);
         }
         if !self.resident(id).hostile || distance(at, self.player) != 1 {
@@ -435,6 +438,38 @@ impl World<'_> {
         })
     }
 
+    /// A resident's blow that struck a monster: the kill is theirs, under the
+    /// survivor's credit so that the sum of their kills stays within reach.
+    pub(super) fn resident_hits_monster(
+        &mut self,
+        id: u32,
+        index: usize,
+        mut blow: AttackReport,
+        damage: u32,
+        witnessed: bool,
+    ) {
+        #[cfg(feature = "lua")]
+        let maximum = self.zombies[index].max_hp();
+        let mut blasts = Default::default();
+        let outcome = self.hit_in(index, damage, KillCredit::Survivor, &mut blasts);
+        if outcome == Outcome::Blocked {
+            blow.cap_damage(0);
+        }
+        if outcome == Outcome::Hit && self.resident_judges() {
+            self.bleed_from_hit(index, &blow.damage);
+        }
+        if witnessed {
+            self.record_blow(blow);
+        }
+        blasts.resolve(self);
+        if outcome == Outcome::Killed {
+            let n = self.npc_mut(id);
+            n.kills = n.kills.saturating_add(1);
+            #[cfg(feature = "lua")]
+            self.lua_rpg_kill(maximum, Some(id));
+        }
+    }
+
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
         let Some(direction) = self
             .map
@@ -455,7 +490,7 @@ impl World<'_> {
         self.step_npc(id, from, step);
     }
 
-    fn step_npc(&mut self, id: u32, from: Point, step: Point) {
+    pub(super) fn step_npc(&mut self, id: u32, from: Point, step: Point) {
         // npc::move_to pays for the attempt even on success. An idle NPC
         // does not call Character::wait_effects, and adjacent melee bypasses
         // move_to entirely.

@@ -1,7 +1,11 @@
 //! Optional BN survivor, camp faction, conversation and mission records.
 mod assignments;
 pub use assignments::{Assignment, Objective};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -91,6 +95,9 @@ pub struct Class {
     pub(super) dexterity: super::defense::Dexterity,
     #[serde(skip)]
     pub(super) instructor: super::events::tuition::Instructor,
+    /// The saved bravery of an imported person. Others roll theirs.
+    #[serde(skip)]
+    pub(super) bravery: Option<i8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,6 +109,9 @@ pub struct Faction {
     #[serde(skip)]
     pub(crate) power: i32,
     pub hostile: bool,
+    /// The factions whose back this one watches.
+    #[serde(skip)]
+    pub(crate) guards: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -716,6 +726,7 @@ impl CommunityCatalog {
                                 teacher: super::teachers::Teacher::class(&row),
                                 dexterity: super::defense::Dexterity::class(&row),
                                 instructor: super::events::tuition::Instructor::class(&row),
+                                bravery: None,
                             },
                         )
                         .is_some()
@@ -734,6 +745,13 @@ impl CommunityCatalog {
                                 .transpose()?
                                 .unwrap_or_default(),
                             hostile: row["relations"]["your_followers"]["kill on sight"] == true,
+                            guards: row["relations"]
+                                .as_object()
+                                .into_iter()
+                                .flatten()
+                                .filter(|(_, r)| r["watch your back"] == true)
+                                .map(|(id, _)| id.clone())
+                                .collect(),
                         },
                     )
                     .is_some(),

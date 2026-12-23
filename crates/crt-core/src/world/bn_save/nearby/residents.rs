@@ -38,7 +38,19 @@ struct Opinion {
 struct Personality {
     // BN stores this field as a signed char. Older imports omit personality.
     aggression: i8,
+    // Larger numbers of an edited save wrap, as in BN.
+    bravery: Option<i64>,
+    collector: Option<i64>,
+    altruism: Option<i64>,
 }
+impl Personality {
+    /// BN reads all four members or none of them.
+    fn bravery(&self) -> i8 {
+        let complete = self.collector.is_some() && self.altruism.is_some();
+        self.bravery.filter(|_| complete).map_or(0, |v| v as i8)
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Stomach {
@@ -178,6 +190,7 @@ impl ResidentState {
             web_walker,
             // A plain int in BN. Temporary changes are kept apart.
             dexterity: Some(n["dex_max"].as_f64().unwrap_or(8.0).clamp(0.0, 255.0) as u8),
+            bravery: Some(raw.personality.bravery()),
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
             thirst: raw.thirst.max(-100),

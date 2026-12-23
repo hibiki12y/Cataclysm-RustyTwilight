@@ -312,8 +312,23 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.result == HitResult::Hit
         && attack.part.is_none()
         && world.blast_damage_enabled();
+    // Residents roll their blows from the rules of their combat on.
+    let rolled = world.in_wave(crate::gates::NPC_COMBAT_THREAT)
+        && attack.spell.is_none()
+        && attack.technique.is_none()
+        && attack.weapon_attack.is_none()
+        && !attack.retaliation
+        && attack.aimed_mount.is_none()
+        && attack.source == AttackSource::Melee
+        && attack.trajectory.is_none()
+        && attack.damage.is_empty()
+            == matches!(attack.result, HitResult::Miss | HitResult::Dodge);
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
+        (Resident(_), Player) if rolled => attack.part.is_some() == struck,
+        (Resident(_), Monster(_)) if rolled => {
+            attack.part.is_none() && attack.block.is_none() && !attack.unseen_attacker
+        }
         (Player | Monster(_), Resident(_)) if blast => true,
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.

@@ -13,6 +13,7 @@ mod camp_upgrades;
 mod chains;
 mod collapse;
 mod combat;
+pub use combat::ResidentMood;
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
@@ -111,6 +112,7 @@ const FEATURES: &[features::Feature] = &[
     save::PROGRESS,
     #[cfg(test)]
     features::tests::DRILL,
+    combat::COMBAT,
     turns::BRAWL,
     turns::FORAGE,
     turns::WALK,
@@ -215,6 +217,8 @@ struct Features {
     talk: Option<talk::Talk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     grudge: Option<aggression::Grudge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combat: Option<combat::Combat>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,

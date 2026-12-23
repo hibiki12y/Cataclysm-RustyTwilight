@@ -20,6 +20,7 @@ mod venom;
 pub(in crate::world) use line_of_fire::stray_miss;
 pub(in crate::world) use marksmanship::{grade, intact, Build, Grade, Marksman};
 pub(in crate::world) use projectile::{wound, WoundRules};
+pub(in crate::world) use strikes::{critical_chance, hit_roll, Weapon};
 pub(in crate::world) use targets::Target;
 
 use anyhow::{ensure, Result};
