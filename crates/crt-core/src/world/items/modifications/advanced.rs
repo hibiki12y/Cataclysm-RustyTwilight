@@ -112,13 +112,16 @@ impl World<'_> {
             let source = if self.tool_charges(kit.id).is_some_and(|c| c >= charges) {
                 kit.id
             } else {
-                carried()
-                    .find(|it| {
+                let loose = || {
+                    let cell = carried().find(|it| {
                         self.item_id(it.kind) == "medium_battery_cell"
                             && self.battery(it.id).is_some_and(|b| b.charges >= charges)
-                    })
+                    });
+                    cell.map(|it| it.id)
+                };
+                self.inner_cell(kit.id, charges)
+                    .or_else(loose)
                     .ok_or(missing)?
-                    .id
             };
             odds.source = Some(source);
             odds.charges = charges;
@@ -133,7 +136,10 @@ impl World<'_> {
         weapon: u64,
         odds: GunModOdds,
     ) -> Option<GunModFailure> {
-        if let Some(id) = odds.source {
+        if let Some(cell) = odds.source.filter(|&id| self.is_nested(id)) {
+            let paid = self.draw_cell(cell, odds.charges);
+            debug_assert!(paid, "checked power");
+        } else if let Some(id) = odds.source {
             let before = self
                 .tool_charges(id)
                 .or_else(|| self.battery(id).map(|b| b.charges))

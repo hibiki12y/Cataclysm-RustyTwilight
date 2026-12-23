@@ -3,6 +3,9 @@
 use super::*;
 use crt_core::{overmap::Vertical, Action, Outcome};
 
+#[path = "native_items/nested.rs"]
+mod nested;
+
 /// The square east of the survivor, where `map()` keeps its item stack.
 const EAST: Point = Point { x: 66, y: 65 };
 

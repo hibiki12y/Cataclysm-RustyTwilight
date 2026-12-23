@@ -782,8 +782,34 @@ impl Outfit {
                         .or_default()
                         .push((uid, file, kind));
                 } else {
+                    let first = self.candidates.len();
                     self.place(world, child, depth + 1)?;
+                    self.keep_inside(world, id, def, child, first)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the objects of a BN row, from `first` on, inside their holder.
+    fn keep_inside(
+        &mut self,
+        world: &mut World<'_>,
+        holder: u64,
+        def: &crate::ItemDefinition,
+        row: &StartingItem,
+        first: usize,
+    ) -> Result<()> {
+        let data = world.map.catalog();
+        let inner = data
+            .item_definition(&row.id)
+            .context("missing nested item")?;
+        if world.items.native_inventory
+            && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
+            && super::nesting::stays_inside(def, inner, row)
+        {
+            for own in self.candidates.split_off(first) {
+                world.nest_starting_item(holder, own.item.id)?;
             }
         }
         Ok(())

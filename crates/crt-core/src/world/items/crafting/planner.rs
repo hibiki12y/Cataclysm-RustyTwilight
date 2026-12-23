@@ -16,6 +16,8 @@ struct Source<'a> {
     fuel: u32,
     component: bool,
     tool: bool,
+    /// The tool around this cell, which only that tool can use.
+    inside: Option<u64>,
 }
 
 impl Source<'_> {
@@ -180,11 +182,11 @@ impl Plan {
         }
         if let (Some(tool), Some(cells)) = (found_tool, powered) {
             self.report.reusable.insert(tool);
-            for cell in stock {
-                if cells.contains(cell.name)
-                    && self.supplied(cell)
-                    && self.drain(cell, &mut remaining)
-                {
+            // The cell inside the tool goes before a loose one.
+            let own = stock.iter().filter(|c| c.inside == Some(tool));
+            for cell in own.chain(stock) {
+                let usable = cell.inside == Some(tool) || self.supplied(cell);
+                if usable && cells.contains(cell.name) && self.drain(cell, &mut remaining) {
                     return true;
                 }
             }
@@ -375,7 +377,23 @@ impl World<'_> {
                     fuel,
                     component,
                     tool: true,
+                    inside: None,
                 });
+                for (child, fuel) in self.inner_cells(id) {
+                    let Some(batch) = self.items.nested.get(child) else {
+                        continue;
+                    };
+                    stock.push(Source {
+                        id: child,
+                        name: self.item_id(batch.kind),
+                        vessel: None,
+                        available: 1,
+                        fuel,
+                        component: false,
+                        tool: false,
+                        inside: Some(id),
+                    });
+                }
                 if let Some(liquid) = placed.contents {
                     stock.push(Source {
                         id: liquid.id,
@@ -385,6 +403,7 @@ impl World<'_> {
                         fuel: 0,
                         component: !spoiled,
                         tool: false,
+                        inside: None,
                     });
                 }
             }

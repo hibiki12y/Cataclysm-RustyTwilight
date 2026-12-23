@@ -1,0 +1,497 @@
+//! The contents of a BN save stay inside their holders. Numbers are those of
+//! the BN files, and the capture `nested_contents` measured them in BN.
+use super::*;
+use crt_core::crafting::{Component, Requirements};
+
+fn holding(kind: &str, items: Value) -> Value {
+    json!({"typeid":kind,"contents":{"items":items}})
+}
+
+fn counted(kind: &str, charges: u32) -> Value {
+    json!({"typeid":kind,"charges":charges})
+}
+
+/// bag_canvas[hammer, box_small[bottle_plastic[water_clean x2], bag_plastic[rock]]]
+fn tree() -> Value {
+    holding(
+        "bag_canvas",
+        json!([{"typeid":"hammer"}, holding("box_small", json!([
+            holding("bottle_plastic", json!([counted("water_clean", 2)])),
+            holding("bag_plastic", json!([json!({"typeid":"rock"})]))
+        ]))]),
+    )
+}
+
+fn cell(kind: &str, charges: u32) -> Value {
+    holding(kind, json!([counted("battery", charges)]))
+}
+
+/// The ground of `source` must hold something.
+fn filler() -> Value {
+    json!([{"typeid":"ax"}])
+}
+
+/// The rules that water purification needs.
+fn thirst(w: &mut World<'static>) {
+    w.enable_food_temperature().unwrap();
+    w.enable_water_sources(7).unwrap();
+}
+
+fn separated(save: &BnSave) -> bool {
+    save.warnings().iter().any(|s| s.contains("separated"))
+}
+
+/// The kind of an item anywhere: on its own or inside another one.
+fn kind<'a>(w: &'a World, id: u64) -> &'a str {
+    let found = w.instance(id).or_else(|| w.cargo_item(id)).map(|it| it.kind);
+    let found = found.or_else(|| {
+        let mut inside = (1..1000).flat_map(|root| w.nested(root));
+        inside.find(|n| n.id == id).map(|n| n.kind)
+    });
+    w.item_id(found.unwrap_or_else(|| panic!("no item {id}")))
+}
+
+/// The direct contents of `id` in their order.
+fn children(w: &World, id: u64) -> Vec<u64> {
+    w.nested(id).filter(|n| n.depth == 1).map(|n| n.id).collect()
+}
+
+fn names(w: &World, ids: &[u64]) -> Vec<String> {
+    ids.iter().map(|&id| kind(w, id).to_owned()).collect()
+}
+
+fn size(w: &World, id: u64) -> (u64, u64) {
+    let found = w.instance(id).or_else(|| w.cargo_item(id));
+    let size = found.map(|it| w.dimensions(it));
+    let (weight, volume) = size.or_else(|| w.nested_dimensions(id)).expect("item");
+    (weight / 1000, volume)
+}
+
+/// Every level of the capture's tree, with BN's weight and volume.
+fn check_tree(w: &World, bag: u64) {
+    assert_eq!(kind(w, bag), "bag_canvas");
+    let top = children(w, bag);
+    assert_eq!(names(w, &top), ["hammer", "box_small"]);
+    let inner = children(w, top[1]);
+    assert_eq!(names(w, &inner), ["bottle_plastic", "bag_plastic"]);
+    assert_eq!(names(w, &children(w, inner[1])), ["rock"]);
+    assert!(children(w, inner[0]).is_empty());
+    assert_eq!(size(w, bag), (2135, 2350));
+    assert_eq!(size(w, top[1]), (1169, 1000));
+    assert_eq!(size(w, inner[0]), (513, 500));
+    assert_eq!(size(w, inner[1]), (505, 260));
+}
+
+/// A BN bag keeps its whole tree in the pack, on the ground, in the cargo of a
+/// vehicle and with a resident. Import each, compare every level, weight and
+/// volume with BN, and save and load.
+#[test]
+fn nested_contents_stay_inside_everywhere() {
+    let save = source(json!([tree()]), json!([tree()]));
+    assert!(!separated(&save));
+    let w = resume(&save, &layered(&save));
+    let bags = all(&w, "bag_canvas");
+    assert_eq!(bags.len(), 2);
+    bags.iter().for_each(|&bag| check_tree(&w, bag));
+    assert!(all(&w, "hammer").is_empty() && all(&w, "box_small").is_empty());
+    let water: u32 = bags
+        .iter()
+        .map(|&bag| {
+            let bottle = children(&w, children(&w, bag)[1])[0];
+            let liquid = state(&w).to_string();
+            assert!(liquid.contains("water_clean"), "bottle {bottle}");
+            2
+        })
+        .sum();
+    assert_eq!(water, 4);
+
+    let files = Files::new();
+    outfit(&files, |n| n["inv"] = json!([tree()]));
+    let mut row = map();
+    row[0]["vehicles"][0]["parts"][1]["items"] = json!([tree()]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    drop(files);
+    assert!(!separated(&save));
+    let w = start(&save);
+    let mut copy = start(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&copy), state(&w));
+    for w in [&w, &copy] {
+        let cargo = w.vehicle(1).unwrap().cargo.clone();
+        assert_eq!(cargo.len(), 1, "one row, one object");
+        check_tree(w, cargo[0]);
+        let lent = w.npc(1).unwrap().gear.as_ref().unwrap().carried.clone();
+        assert_eq!(lent.len(), 1);
+        check_tree(w, lent[0]);
+    }
+}
+
+/// BN keeps the order of its list and reads the old array form as well. Equal
+/// items that alternate must keep their places, and both forms give one world.
+#[test]
+fn nested_contents_keep_their_order_in_both_forms() {
+    let list = json!([{"typeid":"hammer"},json!({"typeid":"rock"}),{"typeid":"hammer"},json!({"typeid":"rock"})]);
+    let world = |contents: Value| {
+        let save = source(json!([{"typeid":"box_small","contents":contents}]), filler());
+        layered(&save)
+    };
+    let w = world(json!({ "items": list }));
+    let inside = children(&w, one(&w, "box_small"));
+    assert_eq!(names(&w, &inside), ["hammer", "rock", "hammer", "rock"]);
+    assert_eq!(state(&world(list)), state(&w));
+}
+
+/// BN checks no limit when it loads. A bottle with three hammers holds 1050 ml
+/// in 500 ml, loads again, gives a hammer back and takes no new one.
+#[test]
+fn nested_contents_keep_an_overfull_bottle() {
+    let hammers = json!([{"typeid":"hammer"},{"typeid":"hammer"},{"typeid":"hammer"}]);
+    let save = source(json!([holding("bottle_plastic", hammers), {"typeid":"rock"}]), filler());
+    assert!(!separated(&save));
+    let mut w = resume(&save, &layered(&save));
+    let bottle = one(&w, "bottle_plastic");
+    assert_eq!(size(&w, bottle), (1711, 500));
+    let hammer = children(&w, bottle)[0];
+    assert!(w.put_in(one(&w, "rock"), bottle).is_err());
+    w.take_out(hammer).unwrap();
+    assert_eq!(children(&w, bottle).len(), 2);
+    assert!(w.instance(hammer).is_some());
+    resume(&save, &w);
+}
+
+/// A sheath, a quiver and a backpack have no container slot in CRT, but BN
+/// stores items in them. Only the backpack is flexible and grows.
+#[test]
+fn nested_contents_stay_in_items_without_a_slot() {
+    for (holder, child, expected) in [
+        ("sheath", json!({"typeid":"knife_combat"}), (758, 500)),
+        ("quiver", counted("arrow_wood", 10), (560, 500)),
+        ("backpack", json!({"typeid":"rock"}), (1133, 2250)),
+    ] {
+        let name = child["typeid"].as_str().unwrap().to_owned();
+        let save = source(json!([]), json!([holding(holder, json!([child]))]));
+        assert!(!separated(&save), "{holder}");
+        let mut w = resume(&save, &layered(&save));
+        let mut found = all(&w, holder);
+        found.retain(|&id| !children(&w, id).is_empty());
+        let id = found[0];
+        let inside = children(&w, id);
+        assert_eq!(names(&w, &inside), [name]);
+        assert_eq!(size(&w, id), expected, "{holder}");
+        w.take_out(inside[0]).unwrap();
+        assert!(children(&w, id).is_empty());
+        resume(&save, &w);
+    }
+}
+
+/// BN weighs a gun by its parts and magazine only, so the casings that a
+/// revolver holds add nothing. BN saves two equal casings as one stack of 2,
+/// which CRT keeps as two objects because casings do not stack there.
+#[test]
+fn nested_contents_of_a_gun_weigh_nothing() {
+    let casings = json!([{"typeid":"40_casing","charges":2,"item_tags":["CASING"]}]);
+    let save = source(json!([holding("sw_610", casings)]), filler());
+    assert!(!separated(&save));
+    let w = resume(&save, &layered(&save));
+    let gun = one(&w, "sw_610");
+    assert_eq!(names(&w, &children(&w, gun)), ["40_casing", "40_casing"]);
+    assert_eq!(size(&w, gun), (1420, 754));
+    assert!(all(&w, "40_casing").is_empty());
+}
+
+/// A magazine adds only what sticks out of its well: nothing for a flashlight
+/// with a 100 ml well, all 100 ml for a GPS without one. BN's item::volume.
+#[test]
+fn nested_contents_count_the_magazine_well() {
+    for (tool, expected) in [("flashlight", (350, 100)), ("gps_device", (380, 450))] {
+        let save = source(
+            json!([holding(tool, json!([cell("light_battery_cell", 40)]))]),
+            filler(),
+        );
+        let w = resume(&save, &layered(&save));
+        let id = one(&w, tool);
+        assert_eq!(size(&w, id), expected, "{tool}");
+        let inside = children(&w, id);
+        assert_eq!(w.battery(inside[0]).unwrap().charges, 40);
+    }
+}
+
+/// The cell inside a tool powers it. The purifier and the lamp spend from
+/// their own cell and leave a fuller loose one alone, across a save. An empty
+/// own cell lets the loose one pay. A cell in a box powers nothing.
+#[test]
+fn nested_contents_cells_power_their_tool() {
+    let water = holding("bottle_plastic", json!([counted("water", 1)]));
+    for (own, expected) in [(40, (39, 100)), (0, (0, 99))] {
+        let save = source(
+            json!([
+                holding("water_purifier", json!([if own > 0 {
+                    cell("light_battery_cell", own)
+                } else {
+                    json!({"typeid":"light_battery_cell"})
+                }])),
+                cell("light_battery_cell", 100),
+                water
+            ]),
+            filler(),
+        );
+        let start = || {
+            let mut w = layered(&save);
+            thirst(&mut w);
+            w
+        };
+        let resume = |w: &World| {
+            let mut next = start();
+            next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            next
+        };
+        let mut w = resume(&start());
+        let inner = children(&w, one(&w, "water_purifier"))[0];
+        let loose = one(&w, "light_battery_cell");
+        w.purify_water(one(&w, "bottle_plastic")).unwrap();
+        let w = resume(&w);
+        let charges = |id| w.battery(id).unwrap().charges;
+        assert_eq!((charges(inner), charges(loose)), expected);
+    }
+
+    let save = source(
+        json!([
+            holding("flashlight", json!([cell("light_battery_cell", 40)])),
+            cell("light_battery_cell", 100)
+        ]),
+        filler(),
+    );
+    let mut w = layered(&save);
+    let lamp = one(&w, "flashlight");
+    let inner = children(&w, lamp)[0];
+    let slot = w
+        .item_uses()
+        .into_iter()
+        .find(|it| it.item == lamp && it.denial.is_none())
+        .expect("the lamp has power")
+        .slot;
+    w.use_item(lamp, slot).unwrap();
+    assert!(w.tool_running(lamp));
+    let w = resume(&save, &w);
+    assert!(children(&w, lamp).is_empty(), "the cell moved into the lamp");
+    assert!(w.instance(inner).is_none());
+    assert_eq!(w.battery(one(&w, "light_battery_cell")).unwrap().charges, 100);
+
+    let boxed = holding("box_small", json!([cell("light_battery_cell", 40)]));
+    let save = source(json!([{"typeid":"water_purifier"}, boxed, water]), filler());
+    let mut w = layered(&save);
+    thirst(&mut w);
+    assert!(w.water_purification(one(&w, "bottle_plastic")).is_none());
+}
+
+/// The same for the Geiger counter and for a recipe that drains a powered
+/// tool. Each finds the cell inside its tool and no loose one.
+#[test]
+fn nested_contents_cells_serve_every_powered_rule() {
+    let save = source(
+        json!([
+            holding("geiger_off", json!([cell("light_battery_cell", 40)])),
+            holding("soldering_iron", json!([cell("light_battery_cell", 7)]))
+        ]),
+        filler(),
+    );
+    let start = || {
+        let mut w = layered(&save);
+        w.enable_radiation(7).unwrap();
+        w
+    };
+    let mut w = start();
+    let inner = |w: &World, tool: &str| children(w, one(w, tool))[0];
+    let geiger = inner(&w, "geiger_off");
+    w.scan_radiation(crt_core::Scan::Ground).unwrap();
+    assert_eq!(w.battery(geiger).unwrap().charges, 39);
+    let iron = inner(&w, "soldering_iron");
+    let needs = Requirements {
+        components: vec![],
+        tools: vec![vec![Component {
+            id: "soldering_iron".into(),
+            count: 5,
+            recoverable: true,
+        }]],
+        qualities: vec![],
+    };
+    let recipes = data().recipe_catalog().unwrap();
+    let used = w.consume_requirements(&recipes, &needs, 1).unwrap();
+    assert_eq!(used.tools.iter().map(|t| (t.id, t.count)).collect::<Vec<_>>(), [(iron, 5)]);
+    assert_eq!(w.battery(iron).unwrap().charges, 2);
+    assert!(w.consume_requirements(&recipes, &needs, 1).is_err());
+    let mut next = start();
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&next), state(&w));
+}
+
+/// A gunsmith's repair kit pays an installation from its own medium cell, and
+/// a fuller loose cell stays untouched.
+#[test]
+fn nested_contents_cell_of_a_repair_kit_pays_an_installation() {
+    let player = json!({"turn":90062,"player":{"name":"Range","abs_pos":[-20,60,1],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"base_age":25,"stamina":7654,
+        "skills":{"rifle":{"level":4},"mechanics":{"level":2}},
+        "worn":[{"typeid":"backpack"}],"weapon":{"typeid":"handmade_carbine"},
+        "inv":[{"typeid":"retool_hc_223"},
+            holding("small_repairkit", json!([cell("medium_battery_cell", 100)])),
+            cell("medium_battery_cell", 200)]}});
+    let save = BnSave::parse(&format!("# version 30\n{player}"), data()).unwrap();
+    let spec: crt_core::MapSpec =
+        serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 0 }).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    let kit = one(&w, "small_repairkit");
+    let (own, loose) = (children(&w, kit)[0], one(&w, "medium_battery_cell"));
+    let part = one(&w, "retool_hc_223");
+    let firearm = crt_core::GunModKit::Firearm;
+    let odds = w.gun_mod_odds(part, Some(firearm)).unwrap();
+    assert_eq!((odds.source, odds.charges), (Some(own), 100));
+    w.apply(Action::InstallWithKit(part, firearm));
+    assert_eq!(w.battery(own).unwrap().charges, 0);
+    assert_eq!(w.battery(loose).unwrap().charges, 200);
+}
+
+/// BN keeps a filled sealed package sealed and opens only an empty one. The
+/// first item taken out opens it for good.
+#[test]
+fn nested_contents_keep_a_package_sealed() {
+    let save = source(
+        json!([holding("jar_glass_sealed", json!([counted("aspirin", 7)]))]),
+        json!([{"typeid":"jar_glass_sealed"}]),
+    );
+    assert!(!separated(&save));
+    let mut w = resume(&save, &layered(&save));
+    let jar = one(&w, "jar_glass_sealed");
+    assert_eq!(size(&w, jar), (157, 500));
+    one(&w, "jar_glass");
+    w.take_out(children(&w, jar)[0]).unwrap();
+    assert_eq!(kind(&w, jar), "jar_glass");
+    resume(&save, &w);
+}
+
+/// One CRT vessel holds one liquid and nothing beside it, a stack and a body
+/// hold nothing, and a lit fuse burns only outside. Those leave their holder
+/// with a warning, and nothing is lost.
+#[test]
+fn nested_contents_separate_what_cannot_stay() {
+    for (holder, items, kept, loose) in [
+        (
+            "bottle_plastic",
+            json!([{"typeid":"hammer"}, counted("water_clean", 1)]),
+            vec!["hammer"],
+            "bottle_plastic",
+        ),
+        (
+            "bottle_plastic",
+            json!([counted("water_clean", 1), counted("milk", 1)]),
+            vec![],
+            "bottle_plastic",
+        ),
+        ("sheath", json!([counted("water_clean", 1)]), vec![], "bottle_plastic"),
+        ("rock", json!([{"typeid":"hammer"}]), vec![], "hammer"),
+        (
+            "backpack",
+            json!([{"typeid":"grenade_act","active":true,"charges":3}]),
+            vec![],
+            "grenade_act",
+        ),
+    ] {
+        let row = holding(holder, items);
+        let save = source(json!([row]), filler());
+        assert!(separated(&save), "{holder} {loose}");
+        let w = resume(&save, &layered(&save));
+        let found = all(&w, holder);
+        assert_eq!(names(&w, &children(&w, found[0])), kept, "{holder} {loose}");
+        assert!(!all(&w, loose).is_empty(), "{holder} {loose}");
+    }
+}
+
+/// A conjured blade in a sheath still ends on its turn and takes its own
+/// record with it, also after a save in the middle.
+#[test]
+fn nested_contents_conjured_end_inside() {
+    let blade = json!({"typeid":"knife_combat","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"3"}});
+    let save = source(json!([holding("sheath", json!([blade]))]), filler());
+    let mut w = layered(&save);
+    let sheath = one(&w, "sheath");
+    let blade = children(&w, sheath)[0];
+    w.advance_time(100).unwrap();
+    let mut w = resume(&save, &w);
+    w.advance_time(200).unwrap();
+    assert!(children(&w, sheath).is_empty() && w.item_state(blade).is_none());
+    assert_eq!(w.faded_items().len(), 1);
+    resume(&save, &w);
+}
+
+/// The items of another floor get new numbers on arrival. Parents, children
+/// and the liquid must move together.
+#[test]
+fn nested_contents_on_another_floor_are_renumbered() {
+    let files = native_column();
+    let path = files.0.join("maps/-1.-1.-1/-1.-1.-1.map");
+    let mut row: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    row[0]["items"] = json!([3, 5, [tree()]]);
+    fs::write(path, row.to_string()).unwrap();
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = layered(&save);
+    w.travel_native(Vertical::Down).unwrap();
+    let mut w = resume(&save, &w);
+    let bag = one(&w, "bag_canvas");
+    check_tree(&w, bag);
+    let mut ids: Vec<_> = w.instances().map(|it| it.id).collect();
+    ids.extend(w.nested(bag).map(|n| n.id));
+    let count = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), count, "no id is used twice");
+    let hammer = children(&w, bag)[0];
+    let square = w.instance(bag).unwrap().position.unwrap();
+    if square == w.player() {
+        w.take_out(hammer).unwrap();
+        resume(&save, &w);
+    }
+}
+
+/// An import of an earlier release places every item beside its holder, with
+/// the numbers it always had, and saves no contents.
+#[test]
+fn nested_contents_of_an_earlier_campaign_stay_apart() {
+    let save = source(json!([]), json!([tree()]));
+    let mut raw = json!(save);
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let w = resume(&old, &layered(&old));
+    let bag = one(&w, "bag_canvas");
+    assert!(w.nested(bag).next().is_none());
+    for (offset, kind) in [(1, "hammer"), (2, "box_small"), (5, "bag_plastic"), (6, "rock")] {
+        assert_eq!(one(&w, kind), bag + offset, "{kind}");
+    }
+    assert!(!state(&w).to_string().contains("\"contents\":[{"));
+}
+
+/// BnSave allows 24 levels, the outer item included. One level more is
+/// refused at import.
+#[test]
+fn nested_contents_stop_at_level_24() {
+    let chain = |levels: usize| {
+        (1..levels).fold(json!({"typeid":"box_small"}), |inner, _| {
+            holding("box_small", json!([inner]))
+        })
+    };
+    let save = source(json!([chain(24)]), filler());
+    let w = resume(&save, &layered(&save));
+    let outer: Vec<_> = all(&w, "box_small");
+    assert_eq!(outer.len(), 1);
+    assert_eq!(w.nested(outer[0]).count(), 23);
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| s["player"]["inv"] = json!([chain(25)]));
+    assert!(files.load().is_err());
+}

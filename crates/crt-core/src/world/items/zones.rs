@@ -81,6 +81,7 @@ impl Items {
         if let (Some(all), Some(files)) = (&mut self.analysis_files, incoming.analysis_files) {
             all.extend(files.into_iter().map(|(id, data)| (id + offset, data)));
         }
+        self.nested.append_shifted(incoming.nested, offset);
         self.last_id = last;
         self.quantities = quantities;
         Ok(Ground {

@@ -270,6 +270,9 @@ impl<'a> World<'a> {
         if let Some(own) = self.tool_charges(id) {
             return Some((id, own));
         }
+        if let Some(cell) = self.inner_cell(id, 1) {
+            return Some((cell, self.battery(cell)?.charges));
+        }
         let cells = &self
             .item_definition(self.items.batch(id)?.1.kind)?
             .tool_cells;
@@ -290,7 +293,7 @@ impl<'a> World<'a> {
             self.spend_tool_charges(holder, charges);
             return true;
         }
-        self.change_battery(holder, charges, false).is_ok()
+        self.draw_cell(holder, charges)
     }
 
     /// Character::has_fire and use_fire in one step. Only the first kind of

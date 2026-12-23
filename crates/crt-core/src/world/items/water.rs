@@ -174,15 +174,7 @@ impl World<'_> {
             } else if def.tool_capacity > 0 {
                 (self.tool_charges(it.id)? >= n).then_some(None)?
             } else {
-                Some(
-                    self.instances()
-                        .find(|cell| {
-                            cell.position.is_none()
-                                && def.tool_cells.contains(self.item_id(cell.kind))
-                                && self.battery(cell.id).is_some_and(|b| b.charges >= n)
-                        })?
-                        .id,
-                )
+                Some(self.cell_for(it.id, n)?)
             };
             Some(WaterPurification {
                 tool: it.id,
@@ -205,8 +197,7 @@ impl World<'_> {
         let mut next = self.clone();
         let n = u32::from(plan.charges);
         if let Some(cell) = plan.battery {
-            next.change_battery(cell, n, false)
-                .map_err(|_| anyhow::anyhow!("empty purifier battery"))?;
+            anyhow::ensure!(next.draw_cell(cell, n), "empty purifier battery");
         } else if next.pack_charges(plan.tool).is_some() {
             next.consume_material(plan.tool, plan.charges);
         } else {

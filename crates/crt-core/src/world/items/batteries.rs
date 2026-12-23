@@ -301,7 +301,8 @@ impl World<'_> {
 
     /// Query an individual cell, including a discharged one lying on the ground.
     pub fn battery(&self, id: u64) -> Option<BatteryState> {
-        let (_, batch) = self.items.batch(id)?;
+        let outer = self.items.batch(id).map(|(_, batch)| batch);
+        let batch = outer.or_else(|| self.items.nested.get(id).copied())?;
         let charges = batch.stored_charges?;
         let stats = self.item_definition(batch.kind)?.battery?;
         Some(BatteryState {
@@ -326,6 +327,7 @@ impl World<'_> {
     pub fn set_initial_charge(&mut self, id: u64, charge: u32) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
+                && !self.is_nested(id)
                 && (self.battery(id).is_some_and(|b| charge <= b.capacity)
                     || self
                         .instance(id)

@@ -243,15 +243,10 @@ impl World<'_> {
                     .context("missing controller")?;
                 let n = def.charges_per_use;
                 let cell = self
-                    .instances()
-                    .find(|it| {
-                        it.position.is_none()
-                            && def.tool_cells.contains(self.item_id(it.kind))
-                            && self.battery(it.id).is_some_and(|b| b.charges >= n)
-                    })
+                    .cell_for(tool.id, n)
                     .context("need a charged compatible battery")?;
                 ensure!(
-                    n > 0 && next.change_battery(cell.id, n, false) == Ok(Outcome::Discharged(n)),
+                    n > 0 && next.draw_cell(cell, n),
                     "failed to discharge controller"
                 );
                 if let DeviceEffect::Switch {

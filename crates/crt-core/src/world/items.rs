@@ -26,6 +26,7 @@ mod marks;
 mod modifications;
 mod native;
 mod nesting;
+pub(in crate::world) use nesting::stays_inside;
 mod overflow;
 pub(super) use overflow::ItemDrop;
 mod profile;

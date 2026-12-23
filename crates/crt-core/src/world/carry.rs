@@ -117,6 +117,9 @@ impl World<'_> {
     /// The weight of everything inside, and its volume if the item is a
     /// flexible container. A rigid one keeps its own volume.
     fn add_contents(&self, id: u64, kind: Item, size: &mut (u64, u64)) {
+        if self.add_bn_contents(id, kind, size) {
+            return;
+        }
         let flexible = self
             .item_definition(kind)
             .and_then(|def| def.container)

@@ -10,9 +10,12 @@ use super::Batch;
 use crate::ItemDefinition;
 
 mod actions;
+mod cells;
+mod import;
 mod reach;
 
 pub use actions::{NestReport, NestedItem};
+pub(in crate::world) use import::stays_inside;
 
 /// Every item inside another is below this level. The outermost item is at 0.
 pub(super) const MAX_LEVEL: usize = 24;

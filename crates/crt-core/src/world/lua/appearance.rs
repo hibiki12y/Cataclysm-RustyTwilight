@@ -37,14 +37,9 @@ impl World<'_> {
             return Ok(None);
         }
         let cell = self
-            .instances()
-            .find(|it| {
-                it.position.is_none()
-                    && def.tool_cells.contains(self.item_id(it.kind))
-                    && self.battery(it.id).is_some_and(|b| b.charges >= n)
-            })
+            .cell_for(tool.id, n)
             .context("need a charged compatible battery")?;
-        Ok(Some((cell.id, n)))
+        Ok(Some((cell, n)))
     }
     /// Preview a menu in a throwaway session so Lua cannot spend charges or
     /// change the player simply by rendering a panel.
@@ -86,10 +81,7 @@ impl World<'_> {
         };
         next.update_appearance(category, id)?;
         if let Some((cell, n)) = charge {
-            ensure!(
-                next.change_battery(cell, n, false) == Ok(Outcome::Discharged(n)),
-                "failed to discharge trimmer"
-            );
+            ensure!(next.draw_cell(cell, n), "failed to discharge trimmer");
         }
         next.running = false;
         next.reset_aim();
