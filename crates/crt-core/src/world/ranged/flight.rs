@@ -244,8 +244,12 @@ impl World<'_> {
             y: (y.max(0.0) as u16).min(self.map.height() - 1),
         };
         if point == from {
-            point.x = from.x.saturating_add_signed(dx.signum() as i16 * i16::from(dx != 0.0));
-            point.y = from.y.saturating_add_signed(dy.signum() as i16 * i16::from(dy != 0.0));
+            point.x = from
+                .x
+                .saturating_add_signed(dx.signum() as i16 * i16::from(dx != 0.0));
+            point.y = from
+                .y
+                .saturating_add_signed(dy.signum() as i16 * i16::from(dy != 0.0));
         }
         point
     }

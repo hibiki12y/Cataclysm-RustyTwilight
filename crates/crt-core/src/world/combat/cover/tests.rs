@@ -750,10 +750,7 @@ fn a_target_that_dies_in_flight_is_passed_over() {
     let (near, far) = (Point { x: 7, y: 2 }, Point { x: 8, y: 2 });
     let mut burst = 0;
     for seed in 0..200 {
-        let mut w = gunnery(
-            &[("mon_hazmatbot", near), ("mon_zombie", far)],
-            seed,
-        );
+        let mut w = gunnery(&[("mon_hazmatbot", near), ("mon_zombie", far)], seed);
         w.zombies[1].hp = 1;
         w.zombies[2].hp = 1;
         let slot = w.zombies[2].spawn_index;

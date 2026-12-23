@@ -214,7 +214,9 @@ impl<'a> World<'a> {
             Blow::Force(n) | Blow::Shot(n) | Blow::Pressure(n) => {
                 let [low, high] = self.resistance(p, bash);
                 match blow {
-                    Blow::Force(_) | Blow::Shot(_) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
+                    Blow::Force(_) | Blow::Shot(_) => {
+                        n >= low + rolls.below(1 + u64::from(high - low)) as u16
+                    }
                     _ => n >= low,
                 }
             }
