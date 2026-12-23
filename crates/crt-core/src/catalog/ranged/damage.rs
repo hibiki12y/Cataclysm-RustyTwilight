@@ -36,6 +36,11 @@ impl Impact {
         ((self.amount - blocked) * self.damage_multiplier) as u16
     }
 
+    /// Amount times the damage multiplier, without rounding.
+    pub(super) fn total(&self) -> f64 {
+        f64::from(self.amount) * f64::from(self.damage_multiplier)
+    }
+
     /// DamageUnit already includes the projectile's damage multiplier.
     /// Translate the resistance still to subtract into the same units.
     pub(super) fn armor_percent(&self) -> u16 {
@@ -178,4 +183,19 @@ pub(super) fn assign(record: &Value, key: &str, current: &mut Vec<Impact>) -> Re
     }
     *current = result;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The carcass limit needs the damage before rounding: 16 with multiplier
+    /// 0.4 is 6.4, where the damage unit is cut to 6.
+    #[test]
+    fn total_keeps_the_fraction_that_a_unit_cuts() {
+        let mut hit = Impact::thrown_bash(16);
+        hit.damage_multiplier = 0.4;
+        assert!((hit.total() - 6.4).abs() < 1e-6);
+        assert_eq!(hit.unit().amount, 6);
+    }
 }

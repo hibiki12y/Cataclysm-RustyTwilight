@@ -334,38 +334,14 @@ impl View {
                 None => {}
             }
         }
-        let mut missed = false;
-        let mut dodged = false;
         let attacks = game
             .world
             .combat_report()
             .into_iter()
             .flat_map(|log| &log.attacks);
-        for attack in attacks.filter(|a| a.source == AttackSource::Projectile) {
-            if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
-                if attack.attacker == Combatant::Player
-                    && matches!(attack.defender, Combatant::Resident(_))
-                {
-                    return tr("주민이 맞았습니다.", "You hit a resident.");
-                }
-                return if thrown {
-                    tr("투척 명중", "Throw hit.")
-                } else {
-                    tr("사격 명중", "Shot hit.")
-                };
-            }
-            missed = true;
-            dodged |= matches!(attack.result, HitResult::Dodge);
-        }
-        if dodged {
-            return tr("적이 피했습니다.", "Target dodged.");
-        }
-        match (thrown, missed) {
-            (true, true) => tr("투척 빗나감", "Throw missed."),
-            (false, true) => tr("사격 빗나감", "Shot missed."),
-            (true, false) => tr("던졌습니다.", "Threw the item."),
-            (false, false) => tr("발사했습니다.", "Fired."),
-        }
+        let grazed = game.world.ranged_report().is_some_and(|r| r.grazed);
+        let (ko, en) = result_text(attacks, game.world.grades_shots(), grazed, thrown);
+        tr(ko, en)
     }
 
     pub(super) fn ranged_supplies(&self, game: &Mission, nearby: usize, cols: u16) -> String {
@@ -758,3 +734,60 @@ impl View {
         [controls.into(), shortcuts.into()]
     }
 }
+
+/// The Korean and English line for what a shot or throw did. A graded
+/// campaign looks only at the player's own attacks, because the log also holds
+/// what the monsters did in answer.
+fn result_text<'a>(
+    attacks: impl Iterator<Item = &'a crt_core::AttackReport>,
+    graded: bool,
+    grazed: bool,
+    thrown: bool,
+) -> (&'static str, &'static str) {
+    let (mut hit, mut missed, mut dodged) = (false, false, false);
+    for attack in attacks.filter(|a| {
+        a.source == AttackSource::Projectile
+            && (!graded || a.attacker == Combatant::Player && a.spell.is_none())
+    }) {
+        let struck = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+        if struck
+            && attack.attacker == Combatant::Player
+            && matches!(attack.defender, Combatant::Resident(_))
+        {
+            return ("주민이 맞았습니다.", "You hit a resident.");
+        }
+        if graded && attack.result == HitResult::Critical {
+            return if thrown {
+                ("투척 치명타!", "Critical throw!")
+            } else {
+                ("사격 치명타!", "Critical shot!")
+            };
+        }
+        if struck {
+            hit = true;
+        } else {
+            missed = true;
+            dodged |= matches!(attack.result, HitResult::Dodge);
+        }
+    }
+    if hit {
+        return match (thrown, graded && grazed) {
+            (true, true) => ("투척이 스쳤습니다.", "Grazing throw."),
+            (false, true) => ("사격이 스쳤습니다.", "Grazing shot."),
+            (true, false) => ("투척 명중", "Throw hit."),
+            (false, false) => ("사격 명중", "Shot hit."),
+        };
+    }
+    if dodged {
+        return ("적이 피했습니다.", "Target dodged.");
+    }
+    match (thrown, missed) {
+        (true, true) => ("투척 빗나감", "Throw missed."),
+        (false, true) => ("사격 빗나감", "Shot missed."),
+        (true, false) => ("던졌습니다.", "Threw the item."),
+        (false, false) => ("발사했습니다.", "Fired."),
+    }
+}
+
+#[cfg(test)]
+mod tests;

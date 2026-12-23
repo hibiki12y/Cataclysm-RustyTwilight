@@ -75,13 +75,16 @@ impl World<'_> {
     }
 
     /// The miss distance at the aimed square of the survivor's shot, which
-    /// counts for everybody else on the line. A shell with several pellets
-    /// (`wide`) has no error of its own, and nothing hits an empty square
-    /// without a floor.
-    pub(in crate::world) fn aim_miss(&self, target: Point, error: f64, wide: bool) -> f64 {
-        let error = if wide { 0.0 } else { error };
+    /// counts for everybody else on the line. `monster` gives the size of the
+    /// monster there. Nothing hits an empty square without a floor.
+    pub(in crate::world) fn aim_miss(
+        &self,
+        target: Point,
+        error: f64,
+        monster: impl Fn(usize) -> f64,
+    ) -> f64 {
         let size = if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
-            self.target_size(index, wide)
+            monster(index)
         } else if self.npc_at(target).is_some() {
             0.5
         } else if self.map.at(target).is_some_and(|c| !self.map.supported(c)) {
@@ -1065,7 +1068,7 @@ mod tests {
     }
 
     /// The aimed square counts as a whole one when it blocks, a tenth on open
-    /// ground and a person as half; a shell's pellets have no error there.
+    /// ground and a person as half. A pellet has no error there.
     #[test]
     fn the_aimed_square_sets_the_aim_for_bystanders() {
         let mut w = car_field(Some(Wave::CURRENT), East, at(1, 1));
@@ -1075,8 +1078,9 @@ mod tests {
             .find(|&p| w.vehicle_obstacle(p))
             .unwrap();
         for (target, expected) in [(wall, 0.1), (at(3, 3), 1.0), (at(10, 10), 0.2)] {
-            assert!((w.aim_miss(target, 0.1, false) - expected).abs() < 1e-12);
-            assert_eq!(w.aim_miss(target, 0.1, true), 0.0);
+            let miss = |error| w.aim_miss(target, error, |i| w.target_size(i, false));
+            assert!((miss(0.1) - expected).abs() < 1e-12);
+            assert_eq!(miss(0.0), 0.0);
         }
     }
 

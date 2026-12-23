@@ -67,6 +67,9 @@ pub struct RangedReport {
     pub thrown: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<BurstReport>,
+    /// The action hit something, and every hit was a graze.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grazed: bool,
 }
 
 /// The items that a blast destroyed where the survivor could see them.
@@ -149,6 +152,8 @@ struct Shot {
     reload_and_shoot: bool,
     draw_stamina: u32,
     dispersion: Dispersion,
+    /// The gun's skill, not capped as the dispersion's is.
+    skill: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -503,6 +508,7 @@ impl World<'_> {
             reload_and_shoot: gun.reload_and_shoot,
             draw_stamina,
             dispersion,
+            skill: self.skill(&gun.skill),
         })
     }
 
