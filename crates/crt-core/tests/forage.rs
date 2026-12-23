@@ -6,8 +6,8 @@ use std::{path::Path, sync::OnceLock};
 use crt_core::{
     character::CharacterProfile,
     work::{Answer, Order, Target, WorkEnd, WorkReport, Worker},
-    Action, Calendar, Catalog, CropStage, Direction, Dose, Fertilizer,
-    GeneratedMap, MapSpec, Outcome, Point, Spawn, SpawnKind, Survivor, Wave, World, ZombieStats,
+    Action, Calendar, Catalog, CropStage, Direction, Dose, Fertilizer, GeneratedMap, MapSpec,
+    Outcome, Point, Spawn, SpawnKind, Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 
