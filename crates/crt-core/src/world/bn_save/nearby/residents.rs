@@ -154,7 +154,7 @@ impl ResidentState {
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };
-        let body = profile::read(n, health, inventory);
+        let body = profile::read(n, health, inventory)?;
         instructor.asked_until = body.asked_until;
         let web_walker = n["traits"]
             .as_array()

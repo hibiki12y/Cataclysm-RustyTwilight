@@ -10,7 +10,7 @@ use crate::world::community::{
     ResidentImplant, ResidentPart, ResidentTrait, Rules,
 };
 use crate::{catalog::EffectKind, Catalog, MOVES_PER_TURN};
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,7 +205,7 @@ impl Reader<'_> {
         &rows[..rows.len().min(MAX_ROWS)]
     }
 
-    fn effects(&mut self, n: &Value) -> Effects {
+    fn effects(&mut self, n: &Value) -> Result<Effects> {
         let missed = missed(n, self.turn);
         let mut out = Effects::default();
         let mut found = BTreeMap::new();
@@ -239,10 +239,13 @@ impl Reader<'_> {
                     continue;
                 };
                 match id.as_str() {
+                    // The rules of webs take no other value.
                     "webbed" => {
-                        if part == "num_bp" {
-                            out.webbed = level.min(3) as u8;
-                        }
+                        ensure!(
+                            part == "num_bp" && level <= 3,
+                            "invalid BN webbed effect"
+                        );
+                        out.webbed = level as u8;
                     }
                     "asked_to_train" => {
                         let seconds = if permanent {
@@ -284,7 +287,7 @@ impl Reader<'_> {
             }
         }
         out.afflictions = found.into_values().collect();
-        out
+        Ok(out)
     }
 
     fn implants(&mut self, n: &Value) -> Vec<ResidentImplant> {
@@ -524,13 +527,17 @@ impl Reader<'_> {
 }
 
 /// Everything of the record that the other fields of the import do not hold.
-pub(super) fn read(n: &Value, health: &Health, inventory: &mut Inventory<'_>) -> Imported {
+pub(super) fn read(
+    n: &Value,
+    health: &Health,
+    inventory: &mut Inventory<'_>,
+) -> Result<Imported> {
     let mut reader = Reader {
         data: inventory.data,
         turn: inventory.turn,
         warnings: inventory.warnings,
     };
-    let effects = reader.effects(n);
+    let effects = reader.effects(n)?;
     let parts = health.parts.map(|parts| {
         Parts::new(std::array::from_fn(|i| {
             let [hp, max] = parts[i];
@@ -585,13 +592,13 @@ pub(super) fn read(n: &Value, health: &Health, inventory: &mut Inventory<'_>) ->
     let asked_until = effects.asked_seconds.map_or(0, |seconds| {
         seconds.saturating_mul(u64::from(MOVES_PER_TURN))
     });
-    Imported {
+    Ok(Imported {
         profile: (profile != Profile::default()).then(|| Box::new(profile)),
         webbed: effects.webbed,
         asked_until,
         flee_seconds: effects.flee_seconds,
         fire_seconds: effects.fire_seconds,
-    }
+    })
 }
 
 #[cfg(test)]
