@@ -1582,7 +1582,8 @@ mod keyboard_tests {
             language: client.language,
             color: false,
         };
-        assert!(view.inspect(&session.mission, at).contains('漢'));
+        let mission = &session.mission;
+        assert!(view.inspect(mission, at).contains('漢'));
         paint(&session, &client, display, &shown).unwrap();
     }
 }
