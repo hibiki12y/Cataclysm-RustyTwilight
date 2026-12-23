@@ -216,3 +216,51 @@ fn vehicle_cables_ui_saves_the_dropped_cable_after_departure() {
     let bytes = checkpoint::encode(data, &run).unwrap();
     assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_err());
 }
+
+/// The same tab offers the BN tow cable in a new campaign. Attach it, read
+/// the row and the report in both languages, save, replay and take it off.
+#[test]
+fn vehicle_cables_ui_attaches_and_recovers_a_tow_line() {
+    let mut run = parked(CampaignRules::default(), 6, &["hd_tow_cable"]);
+    let mut replay = Session::new(run.mission.clone());
+    run.replay("$=").unwrap();
+    assert_eq!(run.vehicle_info()["rows"], 1);
+    assert_eq!(run.vehicle_info()["cable_options"][0]["tow"], true);
+    panel(&run, &[("견인 #2", "Tow #2")]);
+    run.key('.').unwrap();
+    let mut run = resume(&run);
+    assert_eq!(run.commands(), "$=1.");
+    assert_eq!(run.mission.world.vehicle_tows().len(), 1);
+    assert_eq!(run.mission.vehicle_report().unwrap().moves, 30);
+    panel(&run, &[("견인줄 연결", "Tow line attached")]);
+    run.replay("$=").unwrap();
+    panel(&run, &[("견인 해제 #2", "Untow #2")]);
+    run.key('.').unwrap();
+    let run = resume(&run);
+    assert!(run.mission.world.vehicle_tows().is_empty());
+    assert_eq!(run.mission.vehicle_report().unwrap().moves, 500);
+    panel(&run, &[("견인줄 회수", "Tow line recovered")]);
+    replay.replay(run.commands()).unwrap();
+    assert_eq!(crate::report(&run.mission), crate::report(&replay.mission));
+}
+
+/// A tow line that damage breaks after the report of its attachment must not
+/// make the game unloadable.
+#[test]
+fn vehicle_cables_ui_loads_after_the_reported_tow_line_breaks() {
+    let mut run = parked(CampaignRules::default(), 6, &["hd_tow_cable"]);
+    run.replay("$=1.").unwrap();
+    let world = &mut run.mission.world;
+    let part = world
+        .vehicle(2)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "hd_tow_cable")
+        .unwrap();
+    world
+        .damage_vehicle_part(2, part, crt_core::DamageType::Bash, 200)
+        .unwrap();
+    assert!(world.vehicle_tows().is_empty());
+    resume(&run);
+}
