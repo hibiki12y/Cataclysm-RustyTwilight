@@ -5,10 +5,8 @@ use crate::{gates::COMBAT_LINE_OF_FIRE, Point, World};
 /// The two squares beside a diagonal step, in the order of BN's `one_in(2)`.
 /// None for a straight step.
 pub(in crate::world) fn corners(from: Point, to: Point) -> Option<[Point; 2]> {
-    (from.x.abs_diff(to.x) == 1 && from.y.abs_diff(to.y) == 1).then_some([
-        Point { x: from.x, y: to.y },
-        Point { x: to.x, y: from.y },
-    ])
+    (from.x.abs_diff(to.x) == 1 && from.y.abs_diff(to.y) == 1)
+        .then_some([Point { x: from.x, y: to.y }, Point { x: to.x, y: from.y }])
 }
 
 /// BN rolls a new miss distance for whoever stands in the way of a shot.
@@ -181,6 +179,7 @@ mod geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::Random;
     use crate::{
         community::{CommunityCatalog, Duty, NpcGear, QuestStatus},
         vehicles::{VehicleAction, VehicleCatalog},
@@ -189,11 +188,9 @@ mod tests {
             ranged::flight::dodge_share,
         },
         Action, AttackReport, BodyPart, Calendar, Catalog, Combatant, DamageType, DamageUnit,
-        FieldKind,
         Direction::{self, East, SouthEast},
-        HitResult, MapLibrary, MapSpec, Outcome, SpecialAttack, Survivor, Wave,
+        FieldKind, HitResult, MapLibrary, MapSpec, Outcome, SpecialAttack, Survivor, Wave,
     };
-    use crate::random::Random;
     use serde_json::{json, Value};
     use std::{path::Path, sync::OnceLock};
 
@@ -269,8 +266,8 @@ mod tests {
             x: w.player.x + 1,
             y: w.player.y,
         };
-        let ids = ["glock_19", "glockmag", "9mm"]
-            .map(|name| w.place_single_by_id(beside, name).unwrap());
+        let ids =
+            ["glock_19", "glockmag", "9mm"].map(|name| w.place_single_by_id(beside, name).unwrap());
         for id in ids {
             assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
         }
@@ -283,7 +280,15 @@ mod tests {
     }
 
     fn dress(w: &mut World<'_>, garment: &str) {
-        let id = w.place_single_by_id(Point { y: w.player.y + 1, ..w.player }, garment).unwrap();
+        let id = w
+            .place_single_by_id(
+                Point {
+                    y: w.player.y + 1,
+                    ..w.player
+                },
+                garment,
+            )
+            .unwrap();
         w.store_cargo(id).unwrap();
         w.npc_mut(1)
             .gear
@@ -384,7 +389,10 @@ mod tests {
                 wounded += u32::from(lost);
                 assert!(!w.npc(1).unwrap().hostile);
                 let saved = save(&w);
-                assert_eq!(save(&load(range(Some(Wave::CURRENT), seed), &saved).unwrap()), saved);
+                assert_eq!(
+                    save(&load(range(Some(Wave::CURRENT), seed), &saved).unwrap()),
+                    saved
+                );
             }
             assert!(hits > 0 && (wounded > 0) == harmful, "{name}");
         }
@@ -558,7 +566,8 @@ mod tests {
         let start = || range(Some(Wave::CURRENT), 11);
         let mut w = armed(start());
         assert_eq!(
-            w.reputation("wasteland_scavengers").map(|r| (r.likes, r.respect)),
+            w.reputation("wasteland_scavengers")
+                .map(|r| (r.likes, r.respect)),
             Some((0, 0))
         );
         assert_eq!(w.apply(Action::Shoot(at(10, 10))), Outcome::Fired);

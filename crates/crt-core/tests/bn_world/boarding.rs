@@ -450,7 +450,12 @@ fn an_imported_boat_stays_moored_on_deep_water() {
 /// that has none. The imported game saves and opens again.
 #[test]
 fn a_native_resident_keeps_their_saved_dexterity() {
-    for (saved, kept) in [(Some(14), 14), (Some(-3), 0), (Some(100_000), 255), (None, 8)] {
+    for (saved, kept) in [
+        (Some(14), 14),
+        (Some(-3), 0),
+        (Some(100_000), 255),
+        (None, 8),
+    ] {
         let files = source(vehicle(), true, true);
         let path = files.0.join("o.-1.-1");
         let mut overmap: Value =
@@ -462,7 +467,10 @@ fn a_native_resident_keeps_their_saved_dexterity() {
         let save = files.load().unwrap();
         let mut w = start(&save);
         let encoded = serde_json::to_value(&save).unwrap().to_string();
-        assert!(encoded.contains(&format!("\"dexterity\":{kept}")), "{saved:?}");
+        assert!(
+            encoded.contains(&format!("\"dexterity\":{kept}")),
+            "{saved:?}"
+        );
         let state = w.snapshot().unwrap();
         w = start(&save);
         w.restore_snapshot(&state, |_| unreachable!()).unwrap();

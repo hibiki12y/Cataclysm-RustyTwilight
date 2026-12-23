@@ -7,8 +7,8 @@ use super::{
     stray_miss, AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact,
     Random, Target,
 };
-use crate::gates::COMBAT_LINE_OF_FIRE;
 use crate::catalog::{Firearm, Round};
+use crate::gates::COMBAT_LINE_OF_FIRE;
 use crate::{
     world::ranged::{
         angle,
@@ -547,11 +547,9 @@ impl World<'_> {
             return;
         }
         let (mut units, cartridge, no_crits) = match shot.payload {
-            Payload::Bullet { gun, round, .. } => (
-                round.shot.damage.clone(),
-                Some(&round.shot),
-                gun.no_crits,
-            ),
+            Payload::Bullet { gun, round, .. } => {
+                (round.shot.damage.clone(), Some(&round.shot), gun.no_crits)
+            }
             Payload::Special { damage, .. } => (
                 vec![DamageUnit {
                     kind: DamageType::Acid,

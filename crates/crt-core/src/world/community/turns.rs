@@ -7,8 +7,8 @@ use crate::{
         combat::{combined, Impact, Target},
         death::KillCredit,
     },
-    AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit, Direction, Freshness,
-    InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
+    AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
+    Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
 };
 use anyhow::ensure;
 use std::collections::{HashMap, HashSet, VecDeque};

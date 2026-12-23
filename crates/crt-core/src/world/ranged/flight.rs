@@ -275,7 +275,9 @@ impl World<'_> {
     ) {
         let slot = match contact.actor {
             Target::Monster(slot) => slot,
-            Target::Resident(id) => return self.resident_projectile_hit(id, contact, damage, stats),
+            Target::Resident(id) => {
+                return self.resident_projectile_hit(id, contact, damage, stats)
+            }
             Target::Player | Target::Vehicle { .. } => return,
         };
         let Some(index) = self.monster_index(slot) else {
@@ -634,12 +636,11 @@ impl World<'_> {
             .item_definition(item.kind)
             .is_some_and(|def| def.flags.contains("NO_DAMAGE"));
         for contact in &flight.contacts {
-            let units: &[DamageUnit] =
-                if harmless && matches!(contact.actor, Target::Resident(_)) {
-                    &[]
-                } else {
-                    &damage
-                };
+            let units: &[DamageUnit] = if harmless && matches!(contact.actor, Target::Resident(_)) {
+                &[]
+            } else {
+                &damage
+            };
             self.projectile_hit(contact, units, None);
         }
         self.set_down_angry(aimed);

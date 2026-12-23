@@ -270,12 +270,7 @@ impl Vehicle {
     /// Whether walls of this vehicle close the diagonal step between these two
     /// squares. BN blocks it when the walls sit on neighbouring mounts and one
     /// end of the step belongs to the vehicle.
-    fn closes(
-        &self,
-        data: &VehicleCatalog,
-        walls: [Point; 2],
-        step: [Point; 2],
-    ) -> bool {
+    fn closes(&self, data: &VehicleCatalog, walls: [Point; 2], step: [Point; 2]) -> bool {
         let mounts = |at: Point| {
             self.working(data)
                 .filter(move |(p, d)| {
@@ -284,9 +279,8 @@ impl Vehicle {
                 .map(|(p, _)| p.offset)
         };
         step.iter().any(|&p| self.occupies(p))
-            && mounts(walls[0]).any(|a| {
-                mounts(walls[1]).any(|b| a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1)
-            })
+            && mounts(walls[0])
+                .any(|a| mounts(walls[1]).any(|b| a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1))
     }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
