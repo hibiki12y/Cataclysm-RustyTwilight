@@ -520,3 +520,44 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
         );
     }
 }
+
+/// What: the screens of tainted food of a BN save, in both languages.
+/// Why: dirt shows and stops the meal; hidden poison must stay hidden.
+/// How: import dirty meat and a poisoned mushroom and select each of them.
+#[test]
+fn dirty_food_says_so_and_hidden_poison_does_not() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200, "player":{
+        "name":"Lin", "str_max":8, "dex_max":8, "int_max":8, "per_max":8, "stamina":8000,
+        "worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"meat_cooked","item_tags":["DIRTY"]},
+            {"typeid":"mushroom","charges":1,"poison":4,"item_tags":["HIDDEN_POISON"]}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(
+        save,
+        Start {
+            campaign_rules: CampaignRules::FungalInfection,
+            ..Default::default()
+        },
+    );
+    let id = |game: &Session, name: &str| {
+        let world = &game.mission.world;
+        let found = world.instances().find(|it| world.item_id(it.kind) == name);
+        found.unwrap().id
+    };
+    let (meat, mushroom) = (id(&game, "meat_cooked"), id(&game, "mushroom"));
+    game.replay(&format!(";{meat}")).unwrap();
+    shows(&game, &[("(흙투성이)", "(dirty)"), ("흙투성이", "Dirty")]);
+    game.key('!').unwrap();
+    shows(
+        &game,
+        &[("흙투성이라 먹을 수 없습니다.", "Full of dirt.")],
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.replay(&format!(";;{mushroom}")).unwrap();
+    screens(&game, |lang, screen| {
+        let poison = lang.text("(유독)", "(poisonous)");
+        assert!(!screen.contains(poison), "{screen}");
+    });
+}

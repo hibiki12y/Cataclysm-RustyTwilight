@@ -103,7 +103,8 @@ impl Inventory<'_> {
             row.id
         );
         // Bandages and the like are not eaten and cannot hold the flags.
-        let edible = food.is_some();
+        // A seed passes them on to its harvest.
+        let edible = food.is_some() || def.seed.is_some();
         ensure!(
             water_limit == 0 || poison >= 0,
             "invalid BN water poison: {}",

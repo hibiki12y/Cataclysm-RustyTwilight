@@ -727,3 +727,33 @@ fn crop_rows_and_item_limit_are_checked() {
     crops.values_mut().next().unwrap()["before"] = Value::Null;
     assert!(serde_json::from_value::<WorldSnapshot>(empty).is_err());
 }
+
+/// What: a poisoned culture that the survivor sows himself.
+/// Why: the crop must hold the taint until the harvest, also over a save.
+/// How: carry it, sow it on a tree trunk, then save and load.
+#[test]
+fn a_sown_culture_keeps_its_taint() {
+    let files = field(Vec::new());
+    edit_json(&files, "test.sav", |save| {
+        save["player"]["inv"] = json!([{"typeid":"mushroom_culture","charges":1,"poison":5,
+            "item_tags":["HIDDEN_POISON"]}]);
+    });
+    edit_json(&files, MAP, |maps| maps[0]["terrain"][3] = json!("t_trunk"));
+    let save = files.load().unwrap();
+    let mut w = farm(&save);
+    let culture = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "mushroom_culture")
+        .unwrap()
+        .id;
+    w.sow(square((6, 6)), culture).unwrap();
+    let taint = w.crop_at(square((6, 6))).unwrap().taint;
+    assert_eq!(
+        (taint.poison, taint.hidden_poison, taint.hidden_hallu),
+        (5, true, false)
+    );
+    let snapshot = w.snapshot().unwrap();
+    let copy = restored(&save, &snapshot, farm);
+    assert_eq!(copy.crop_at(square((6, 6))).unwrap().taint, taint);
+    assert_eq!(text(&copy.snapshot().unwrap()), text(&snapshot));
+}
