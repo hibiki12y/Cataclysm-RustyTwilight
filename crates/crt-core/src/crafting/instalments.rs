@@ -46,6 +46,29 @@ pub fn tools(
         .collect()
 }
 
+/// The tool groups of a resumed job that owes: `can_continue_craft` of BN.
+/// The selected tool comes first and must have the charges of the next
+/// twentieth. A newly selected tool needs at least one charge.
+pub fn reselect(
+    requirements: &Requirements,
+    batch: u16,
+    selected: &[String],
+) -> Result<Vec<Vec<Component>>> {
+    let kept = tools(requirements, batch, per_step)?;
+    let new = tools(requirements, batch, |full| per_step(full).max(1))?;
+    Ok(kept
+        .into_iter()
+        .zip(new)
+        .zip(selected)
+        .map(|((kept, mut new), id)| {
+            if let Some(old) = kept.into_iter().find(|tool| tool.id == *id) {
+                new.insert(0, old);
+            }
+            new
+        })
+        .collect())
+}
+
 /// Whether a tool of this batch costs enough to be paid in parts: below 20
 /// charges the start pays all of them.
 pub fn divisible(requirements: &Requirements, batch: u16) -> bool {

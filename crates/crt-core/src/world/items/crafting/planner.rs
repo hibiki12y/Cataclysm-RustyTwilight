@@ -50,6 +50,8 @@ struct Plan {
     /// Energy that is already promised from each network.
     grid: BTreeMap<GridId, u32>,
     report: Consumption,
+    /// The alternative that serves each tool group, in the order of the groups.
+    tools: Vec<String>,
 }
 
 impl Plan {
@@ -170,7 +172,7 @@ impl Plan {
             let present = u32::from(integrated) + fixed().count() as u32;
             return self.reusable(stock, remaining.saturating_sub(present), |name| name == id);
         }
-        // Furniture is asked before the carried tools.
+        // Of one id, the furniture is asked before the carried tools.
         for furniture in fixed() {
             if self.fixture(stock, furniture, &mut remaining) {
                 return true;
@@ -250,7 +252,7 @@ impl Plan {
 }
 
 impl Planner<'_> {
-    fn search(&mut self, index: usize, mut plan: Plan) -> Result<Option<Consumption>> {
+    fn search(&mut self, index: usize, mut plan: Plan) -> Result<Option<Plan>> {
         let req = self.requirements;
         let materials = req.components.len();
         if index == materials {
@@ -283,7 +285,7 @@ impl Planner<'_> {
         } else if let Some(group) = req.tools.get(index - materials) {
             group
         } else {
-            return Ok(Some(plan.report));
+            return Ok(Some(plan));
         };
         // BN supplies the pseudo-tool "fire" from the surroundings. Prefer
         // an actual burning tile to draining a battery or a fuel canister.
@@ -293,6 +295,7 @@ impl Planner<'_> {
                 .iter()
                 .any(|tool| tool.id == "fire" && tool.count == -1)
         {
+            plan.tools.push("fire".to_owned());
             return self.search(index + 1, plan);
         }
         for input in choices {
@@ -315,6 +318,7 @@ impl Planner<'_> {
             let success = if index < materials {
                 next.consume(&self.stock, input, amount)
             } else {
+                next.tools.push(input.id.clone());
                 next.tool(self, input, amount)
             };
             if success {
@@ -384,6 +388,17 @@ impl World<'_> {
         batch: u16,
         reach: &Reach<'_>,
     ) -> Result<Consumption> {
+        Ok(self.plan_choosing(recipes, requirements, batch, reach)?.0)
+    }
+
+    /// A plan and the alternative that serves each of its tool groups.
+    pub(super) fn plan_choosing(
+        &self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        batch: u16,
+        reach: &Reach<'_>,
+    ) -> Result<(Consumption, Vec<String>)> {
         ensure!(
             self.hp > 0 && batch > 0,
             "crafting requires a living survivor and a positive batch"
@@ -488,8 +503,9 @@ impl World<'_> {
             implant_j: self.bionic_power_j(),
             fixtures,
         };
-        planner
+        let plan = planner
             .search(0, Plan::default())?
-            .context("missing accessible materials, charged tools or required qualities")
+            .context("missing accessible materials, charged tools or required qualities")?;
+        Ok((plan.report, plan.tools))
     }
 }
