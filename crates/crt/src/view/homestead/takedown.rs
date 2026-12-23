@@ -51,9 +51,10 @@ impl Language {
                     ));
                 }
                 if note.lost > 0 {
-                    text.push_str(&match self {
-                        Language::Ko => format!("  둘 곳이 없어 {}개를 잃었습니다.", note.lost),
-                        Language::En => format!("  No room: {} pieces lost.", note.lost),
+                    text.push_str(&if self.korean() {
+                        format!("  둘 곳이 없어 {}개를 잃었습니다.", note.lost)
+                    } else {
+                        format!("  No room: {} pieces lost.", note.lost)
                     });
                 }
                 text

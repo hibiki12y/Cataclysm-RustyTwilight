@@ -66,10 +66,7 @@ pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
 }
 
 pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) -> String {
-    let tr = |ko: String, en: String| match language {
-        Language::Ko => ko,
-        Language::En => en,
-    };
+    let tr = |ko: String, en: String| if language.korean() { ko } else { en };
     match lock {
         TalkLock::Unsupported(name) => tr(
             format!("CRT에 아직 없는 기능: {name}"),

@@ -1438,10 +1438,10 @@ fn run() -> Result<()> {
             let excluded = data.excluded_builds().count();
             eprintln!(
                 "{}",
-                match language {
-                    view::Language::Ko => format!("건설 {excluded}개는 아직 지원하지 않습니다."),
-                    view::Language::En =>
-                        format!("{excluded} constructions are not supported yet."),
+                if language.korean() {
+                    format!("건설 {excluded}개는 아직 지원하지 않습니다.")
+                } else {
+                    format!("{excluded} constructions are not supported yet.")
                 }
             );
         }

@@ -738,10 +738,7 @@ impl World<'_> {
         }
         let mut units = damage.to_vec();
         let (part, scale, critical) = if let Some(grade) = contact.grade {
-            let hp = self
-                .npc(id)
-                .expect("struck resident")
-                .part_max(grade.part);
+            let hp = self.npc(id).expect("struck resident").part_max(grade.part);
             let scale = graded_scale(grade, load, false, hp, &mut units, stats);
             (grade.part, scale, grade.critical)
         } else {

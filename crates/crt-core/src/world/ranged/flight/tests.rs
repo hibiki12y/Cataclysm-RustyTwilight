@@ -84,7 +84,9 @@ fn shares(w: &World<'_>, distance: u16, dispersion: f64, struck: usize) -> [f64;
         let line = w.aim_line(target, delta);
         let flight = w.flight(target, &line, false, 1000, Some(&by), &mut rolls);
         for c in &flight.contacts {
-            if c.actor != Target::Monster(w.zombies[struck].spawn_index) || c.result != HitResult::Hit {
+            if c.actor != Target::Monster(w.zombies[struck].spawn_index)
+                || c.result != HitResult::Hit
+            {
                 continue;
             }
             let grade = c.grade.unwrap();

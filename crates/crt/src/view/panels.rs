@@ -235,12 +235,14 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         row.command = choose(row.id, if confirm { '.' } else { SELECT });
     }
     if list.passage.is_some() {
-        let other = match language {
-            Language::Ko => Language::En,
-            Language::En => Language::Ko,
+        // The game does not know the language of the screen, so a page must
+        // not depend on it. The files of a language can change names.
+        let plain = |language| {
+            let mut list = content(game, language)?;
+            tidy(&mut list);
+            Some(list)
         };
-        let mut other = content(game, other)?;
-        tidy(&mut other);
+        let both = [plain(Language::Ko)?, plain(Language::En)?];
         // The rest of a long report stands above the rows and takes their
         // lines. The keys need the same pages, so count it here.
         let news = [Language::Ko, Language::En].map(|language| {
@@ -250,7 +252,7 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
             };
             view.report_rest(game, SMALL.0).len() as u16
         });
-        paginate(&mut list, &other, SMALL.1 - news[0].max(news[1]));
+        paginate(&mut list, &both, SMALL.1 - news[0].max(news[1]));
     }
     // Enter does not say a dangerous reply.
     if list.rows.iter().any(|row| row.selected && row.danger) {
@@ -401,17 +403,18 @@ fn tallest(pages: &[Range<usize>], rows: &[usize], height: usize) -> usize {
 
 /// Divide into pages, add the whole text of a selected reply that no page can
 /// hold to the passage, and find where reading on ends.
-fn paginate(list: &mut ListPanel, other: &ListPanel, lines: u16) {
-    let (pages, height) = pages([list, other], lines);
-    let [a, b] = [&*list, other].map(|list| measure(list, SMALL.0));
+fn paginate(list: &mut ListPanel, both: &[ListPanel; 2], lines: u16) {
+    let [ko, en] = both;
+    let (pages, height) = pages([ko, en], lines);
+    let [a, b] = [ko, en].map(|list| measure(list, SMALL.0));
     let mut size = larger(a, &b);
     let chosen = list.rows.iter().position(|row| row.selected);
     if let Some(i) = chosen.filter(|&i| size.rows[i] > height) {
         let width = usize::from(SMALL.0 - 2);
         let text = |list: &ListPanel| list.rows[i].cells.join(" ");
-        size.text += wrap(&text(list), width)
+        size.text += wrap(&text(ko), width)
             .len()
-            .max(wrap(&text(other), width).len());
+            .max(wrap(&text(en), width).len());
         let text = text(list);
         if let Some(passage) = &mut list.passage {
             passage.paragraphs.push(text);
@@ -969,8 +972,8 @@ mod tests {
     fn pages_and_the_passage_share_the_screen() {
         let mut list = paged(28, None);
         list.rows[0].selected = true;
-        let other = list.clone();
-        paginate(&mut list, &other, SMALL.1);
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
         let passage = list.passage.clone().unwrap();
         assert_eq!(passage.pages, [0..3, 3..6, 6..9, 9..12]);
         assert_eq!((passage.height, passage.last), (6, 4));
@@ -979,10 +982,21 @@ mod tests {
 
         let mut list = paged(1, None);
         list.rows[0].selected = true;
-        let other = list.clone();
-        paginate(&mut list, &other, SMALL.1);
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
         assert_eq!(list.passage.as_ref().unwrap().pages, [0..7, 7..12]);
         assert_eq!(list.passage.as_ref().unwrap().last, 0);
+    }
+
+    /// The files of a language can make a row longer, but `[` and `]` do not
+    /// know the language of the screen. How: the shown list has a tall row that
+    /// the Korean and English lists do not have, and the pages stay theirs.
+    #[test]
+    fn a_loaded_language_does_not_move_the_pages() {
+        let both = [paged(1, None), paged(1, None)];
+        let mut list = paged(1, Some((2, 20)));
+        paginate(&mut list, &both, SMALL.1);
+        assert_eq!(list.passage.unwrap().pages, [0..7, 7..12]);
     }
 
     /// A reply that is taller than a page has a page of its own, ends with an
@@ -992,8 +1006,8 @@ mod tests {
     fn a_reply_taller_than_a_page_can_be_read() {
         let mut list = paged(1, Some((1, 20)));
         list.rows[0].selected = true;
-        let other = list.clone();
-        paginate(&mut list, &other, SMALL.1);
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
         let passage = list.passage.clone().unwrap();
         assert_eq!(passage.pages, [0..1, 1..6, 6..11, 11..12]);
         assert_eq!((passage.height, passage.last), (10, 4));

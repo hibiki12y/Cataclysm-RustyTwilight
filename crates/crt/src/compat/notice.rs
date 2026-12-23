@@ -54,9 +54,10 @@ impl std::error::Error for Notice {}
 
 /// A construction that BN has and CRT cannot run yet.
 pub(crate) fn excluded_text(id: &str, language: Language) -> String {
-    match language {
-        Language::Ko => format!("아직 지원하지 않는 건설입니다: {id}"),
-        Language::En => format!("Not supported yet: {id}"),
+    if language.korean() {
+        format!("아직 지원하지 않는 건설입니다: {id}")
+    } else {
+        format!("Not supported yet: {id}")
     }
 }
 
