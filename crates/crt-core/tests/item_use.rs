@@ -3,7 +3,7 @@
 
 use std::{path::Path, sync::OnceLock};
 
-use crt_core::{Action::Consume, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World};
+use crt_core::{Action::{Consume, ConsumeAnyway}, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave, World};
 use serde_json::{json, Value};
 
 const HERE: Point = Point { x: 0, y: 0 };
@@ -78,7 +78,7 @@ fn one_serving_keeps_its_results() {
             assert_eq!(shown.health, before.health + health, "{id}");
             let food = if id == "apple" { 95 } else { 0 };
             assert_eq!(shown.stomach_kcal, before.stomach_kcal + food, "{id}");
-            assert_eq!(w.apply(Consume(item)), eaten, "{id}");
+            assert_eq!(w.apply(ConsumeAnyway(item)), eaten, "{id}");
             assert_eq!(w.needs().unwrap().health, shown.health, "{id}");
         }
     }
@@ -190,7 +190,7 @@ fn a_course_of_medicine_continues_after_loading() {
         let mut w = game(&data, wave);
         let meal = give(&mut w, &data, "meal");
         let pill = give(&mut w, &data, "pill");
-        assert!(matches!(w.apply(Consume(meal)), Outcome::Consumed(_)));
+        assert!(matches!(w.apply(ConsumeAnyway(meal)), Outcome::Consumed(_)));
         assert!(matches!(w.apply(Consume(pill)), Outcome::Consumed(_)));
         let mut copy = game(&data, wave);
         copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!("one zone"))

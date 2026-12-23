@@ -4,14 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::Result;
 
 use super::{
     diet::{self, Cold, Dish, Eater, MealRefusal, MealWarning, Room, Taste},
     gates, Serving, World,
 };
 use crate::{
-    character::MoraleGain, fingerprint::Fingerprint, FoodStats, FoodStorage, Freshness, Item,
+    character::MoraleGain, FoodStats, FoodStorage, Freshness, Item,
     Needs,
 };
 
@@ -365,45 +364,5 @@ impl World<'_> {
         })
     }
 
-    /// The values of the mutations and implants that the diet rules read.
-    pub(in crate::world) fn record_diet(&self, hash: &mut Fingerprint) -> Result<()> {
-        if !self.in_wave(gates::SM_DIET) {
-            return Ok(());
-        }
-        let data = self.map.catalog();
-        data.check_mutation_traits()?;
-        hash.record(&"BN diet")?;
-        for m in data.mutations() {
-            let cannibal = m.traits.flags.contains("CANNIBAL");
-            if m.diet != Default::default() || cannibal || !m.traits.can_only_eat.is_empty() {
-                hash.record(&("mutation", &m.id, m.diet, cannibal, &m.traits.can_only_eat))?;
-            }
-        }
-        for b in data.bionics().filter(|b| b.diet != Default::default()) {
-            hash.record(&("bionic", &b.id, b.diet))?;
-        }
-        Ok(())
-    }
 
-    /// The values of one item kind that the diet rules read.
-    pub(in crate::world) fn record_diet_kind(
-        &self,
-        hash: &mut Fingerprint,
-        kind: Item,
-    ) -> Result<()> {
-        if !self.in_wave(gates::SM_DIET) {
-            return Ok(());
-        }
-        if let Some(d) = self.map.catalog().food_details(kind) {
-            hash.record(&(
-                &d.category,
-                d.fun,
-                d.monotony_penalty,
-                &d.vitamins,
-                &d.allergens,
-                d.inedible,
-            ))?;
-        }
-        Ok(())
-    }
 }

@@ -255,9 +255,7 @@ impl World<'_> {
                 }
             }
         }
-        self.record_diet(&mut hash)?;
         for (id, kind) in kinds {
-            self.record_diet_kind(&mut hash, kind)?;
             let definition = self.item_definition(kind);
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;

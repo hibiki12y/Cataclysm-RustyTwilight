@@ -679,7 +679,7 @@ fn native_factory_seal_retains_soda_without_permitting_refills() {
         .unwrap();
     assert_eq!(copy.contents(can), Some(soda));
     assert_eq!(
-        copy.apply(Action::Consume(can)),
+        copy.apply(Action::ConsumeAnyway(can)),
         Outcome::Consumed(soda.kind)
     );
     assert_eq!(copy.contents(can), None);
@@ -722,7 +722,7 @@ fn native_inventory_ages_food_and_opens_actual_vessels() {
     assert_eq!(w.pack_charges(id("aspirin")), Some(7));
     assert_eq!(w.battery(id("light_battery_cell")).unwrap().charges, 17);
     assert_eq!(w.food(fruit).unwrap().freshness, Freshness::Rotten);
-    assert_eq!(w.apply(Action::Consume(fruit)), Outcome::Spoiled);
+    assert_eq!(w.apply(Action::Consume(fruit)), Outcome::MealNeedsConsent);
     assert_eq!(w.elapsed_moves(), 0);
     w.advance_time(40000).unwrap();
     let before = w.contents(jar).unwrap();
@@ -797,7 +797,7 @@ fn native_inventory_hazards_and_legacy_seals_are_checked() {
             .unwrap()
             .id;
         let soda = w.contents(can).unwrap();
-        assert_eq!(w.apply(Action::Consume(can)), Outcome::Consumed(soda.kind));
+        assert_eq!(w.apply(Action::ConsumeAnyway(can)), Outcome::Consumed(soda.kind));
         assert_eq!(
             w.item_id(w.instance(can).unwrap().kind),
             if native {
