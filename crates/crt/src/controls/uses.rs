@@ -527,7 +527,7 @@ mod tests {
         send(&mut table, choose(SELECT), &mut game);
         check_frames(&game, |language| {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
-            vec![text("가두기/내려놓기", "Capture/place"), "cat 1/10".into()]
+            vec![text("가두기/내려놓기", "Capture/place"), "shorthair cat 1/10".into()]
         });
         for _ in 0..40 {
             if game.mission.world.holds_animal(carrier) {
@@ -544,9 +544,9 @@ mod tests {
         assert_eq!(cats(&game), 0);
         check_frames(&game, |language| {
             vec![
-                "pet carrier (cat)".into(),
+                "pet carrier (shorthair cat)".into(),
                 language
-                    .text("놓을 방향 선택", "Choose where to place the cat")
+                    .text("놓을 방향 선택", "Choose where to place the shorthair cat")
                     .into(),
             ]
         });
@@ -566,7 +566,7 @@ mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), before);
         check_frames(&game, |language| {
             vec![language
-                .text("cat을(를) 놓아주었습니다.", "You release the cat.")
+                .text("shorthair cat을(를) 놓아주었습니다.", "You release the shorthair cat.")
                 .into()]
         });
         let (mut copy, ..) = start();

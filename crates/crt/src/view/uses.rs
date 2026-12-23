@@ -235,11 +235,11 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
 fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierDenial) -> String {
     let item = name(world, it.kind);
     let inside = world.carried_creature(it.item);
-    let player = world.player();
-    let near = world.monsters().iter().find(|m| {
-        let at = m.position;
-        at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
-    });
+    // The creature that gave this answer, if it is still to be caught.
+    let near = world
+        .monsters()
+        .iter()
+        .find(|m| world.carrier_refusal(it.item, m.position) == Some(why));
     let creature = inside
         .or(near)
         .map_or_else(String::new, |m| world.creature_name(m));

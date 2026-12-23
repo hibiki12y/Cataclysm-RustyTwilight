@@ -202,6 +202,28 @@ fn a_wild_creature_avoids_and_costs_one_turn() {
     assert!((20..=60).contains(&caught), "{caught} of 400");
 }
 
+/// A creature that belongs to a job or a device stays outside, also a friend,
+/// and the use list says why. BN would take it.
+#[test]
+fn a_bound_creature_is_refused_with_its_reason() {
+    for bind in [
+        (|m| m.hub_turret = true) as fn(&mut Monster<'_>),
+        |m| m.spawn_index = SlotRange::Packs.start(),
+    ] {
+        let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
+        w.zombies[0].hp = 1;
+        bind(&mut w.zombies[0]);
+        assert_eq!(denial(&w, ids[0]), Some(CarrierDenial::Bound));
+        let row = w.item_uses().into_iter().find(|u| u.item == ids[0]);
+        assert_eq!(
+            row.unwrap().denial,
+            Some(UseDenial::Carrier(CarrierDenial::Bound))
+        );
+        assert!(w.use_item_at(ids[0], 0, EAST).is_err());
+        assert!(!w.holds_animal(ids[0]));
+    }
+}
+
 /// BN's countdowns stand still inside a carrier, and every end that had not
 /// passed at the catch moves by the time inside.
 #[test]

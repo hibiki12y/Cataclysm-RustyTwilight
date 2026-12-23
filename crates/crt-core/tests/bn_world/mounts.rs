@@ -594,7 +594,7 @@ mod push;
 #[path = "mounts/companions.rs"]
 mod companions;
 
-/// A saddled horse fits only the carrier of DinoMod. The save with the horse
+/// A rider cannot use a carrier. A saddled horse fits only the carrier of DinoMod. The save with the horse
 /// inside opens again, and the horse comes out with its saddle.
 #[test]
 fn a_saddled_horse_stays_saddled_in_a_carrier() {
@@ -616,6 +616,12 @@ fn a_saddled_horse_stays_saddled_in_a_carrier() {
         let carrier = w.give_starting_item(kind).unwrap();
         (w, carrier)
     };
+    let (mut riding, carrier) = fresh();
+    riding.mount_animal(East).unwrap();
+    assert_eq!(
+        riding.carrier_targets(carrier),
+        Err(crt_core::CarrierDenial::Mounted)
+    );
     let (mut w, carrier) = fresh();
     let horse = |w: &World<'_>| state(w)["zones"][0]["monsters"][0].clone();
     let before = horse(&w);
