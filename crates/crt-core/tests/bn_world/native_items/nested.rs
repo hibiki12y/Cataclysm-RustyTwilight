@@ -94,16 +94,13 @@ fn nested_contents_stay_inside_everywhere() {
     assert_eq!(bags.len(), 2);
     bags.iter().for_each(|&bag| check_tree(&w, bag));
     assert!(all(&w, "hammer").is_empty() && all(&w, "box_small").is_empty());
-    let water: u32 = bags
-        .iter()
-        .map(|&bag| {
-            let bottle = children(&w, children(&w, bag)[1])[0];
-            let liquid = state(&w).to_string();
-            assert!(liquid.contains("water_clean"), "bottle {bottle}");
-            2
-        })
-        .sum();
-    assert_eq!(water, 4);
+    for &bag in &bags {
+        let mut w = resume(&save, &w);
+        let bottle = children(&w, children(&w, bag)[1])[0];
+        w.take_out(bottle).unwrap();
+        let water = w.contents(bottle).expect("the water stays in its bottle");
+        assert_eq!((w.item_id(water.kind), water.charges), ("water_clean", 2));
+    }
 
     let files = Files::new();
     outfit(&files, |n| n["inv"] = json!([tree()]));
@@ -443,7 +440,7 @@ fn nested_contents_on_another_floor_are_renumbered() {
     drop(files);
     let mut w = layered(&save);
     w.travel_native(Vertical::Down).unwrap();
-    let mut w = resume(&save, &w);
+    let w = resume(&save, &w);
     let bag = one(&w, "bag_canvas");
     check_tree(&w, bag);
     let mut ids: Vec<_> = w.instances().map(|it| it.id).collect();
@@ -452,12 +449,6 @@ fn nested_contents_on_another_floor_are_renumbered() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), count, "no id is used twice");
-    let hammer = children(&w, bag)[0];
-    let square = w.instance(bag).unwrap().position.unwrap();
-    if square == w.player() {
-        w.take_out(hammer).unwrap();
-        resume(&save, &w);
-    }
 }
 
 /// An import of an earlier release places every item beside its holder, with
