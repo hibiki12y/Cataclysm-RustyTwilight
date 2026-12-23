@@ -112,7 +112,11 @@ impl Subsystem for Heals {
             !self.rows.is_empty()
                 && self.rows.len() <= MAX_HEALED
                 && self.rows.iter().all(|row| row.amount > 0
-                    && world.map.catalog().monster_definition(&row.monster).is_some()),
+                    && world
+                        .map
+                        .catalog()
+                        .monster_definition(&row.monster)
+                        .is_some()),
             "invalid healing notice"
         );
         Ok(())
@@ -478,9 +482,9 @@ impl World<'_> {
                 seen.morale = 0;
                 seen.slots.retain(|&s| {
                     s != slot
-                        && self.monster_index(s).is_some_and(|i| {
-                            self.zombies[i].has_monster_flag("FACTION_MEMORY")
-                        })
+                        && self
+                            .monster_index(s)
+                            .is_some_and(|i| self.zombies[i].has_monster_flag("FACTION_MEMORY"))
                 });
                 self.move_witnesses(&seen, &by);
             }
@@ -553,7 +557,11 @@ impl World<'_> {
         if !self.can_see(position) {
             return;
         }
-        let rows = &mut self.features.heals.get_or_insert_with(Default::default).rows;
+        let rows = &mut self
+            .features
+            .heals
+            .get_or_insert_with(Default::default)
+            .rows;
         match rows
             .iter_mut()
             .find(|r| r.monster == monster && r.dark == dark)
@@ -724,7 +732,7 @@ impl World<'_> {
         let at = actor.position;
         let start = actor.temperament(def);
         let group = def.flags.contains("GROUP_MORALE") && start.morale < def.morale;
-        let sight = u16::from(def.vision_day).max(u16::from(actor.stats.vision_night));
+        let sight = def.vision_day.max(actor.stats.vision_night);
         let mut new = start;
         let mut remembered = 0;
         let memory = def.flags.contains("FACTION_MEMORY");
@@ -795,10 +803,7 @@ impl World<'_> {
             let zone = self.active_zone();
             for npc in self.npcs().filter(|n| n.alive() && n.zone == zone) {
                 let d = distance(at, npc.position);
-                if d >= best
-                    || d > 5
-                    || !self.sees_actor_at(actor, npc.position, 100, now)
-                {
+                if d >= best || d > 5 || !self.sees_actor_at(actor, npc.position, 100, now) {
                     continue;
                 }
                 if def.player_relation == FactionRelation::Hate

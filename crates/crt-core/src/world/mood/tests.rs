@@ -18,10 +18,10 @@ fn at(x: i32, y: i32) -> Point {
 /// An open field with a wall around the square `at(7, -4)`.
 fn field(wave: Option<Wave>, hour: u8) -> World<'static> {
     let mut rows = vec![".".repeat(32); 24];
-    for y in 5..=7 {
+    for (y, row) in (5..).zip(&mut rows[5..=7]) {
         for x in 16..=18 {
             if (x, y) != (17, 6) {
-                rows[y].replace_range(x..=x, "#");
+                row.replace_range(x..=x, "#");
             }
         }
     }
@@ -72,7 +72,9 @@ fn attitude(w: &World<'_>, index: usize) -> MonsterAttitude {
 
 /// A blow of the survivor for this damage.
 fn strike(w: &mut World<'_>, index: usize, damage: u32) -> Outcome {
-    w.land_blow(index, Culprit::Character, |w| w.finish_strike(index, damage))
+    w.land_blow(index, Culprit::Character, |w| {
+        w.finish_strike(index, damage)
+    })
 }
 
 fn save(w: &World<'_>) -> Value {
