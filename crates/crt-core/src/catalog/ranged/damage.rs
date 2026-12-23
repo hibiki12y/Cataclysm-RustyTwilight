@@ -187,6 +187,8 @@ pub(crate) struct ShotPart {
     pub damage: f32,
     pub penetration: f32,
     pub factor: f32,
+    /// The multiplier of the armor that the penetration leaves.
+    pub armor: f32,
 }
 
 impl ShotPart {
@@ -194,12 +196,14 @@ impl ShotPart {
         impacts.first().map_or(
             Self {
                 factor: 1.0,
+                armor: 1.0,
                 ..Self::default()
             },
             |unit| Self {
                 damage: unit.amount,
                 penetration: unit.penetration,
                 factor: unit.damage_multiplier,
+                armor: unit.armor_multiplier,
             },
         )
     }
@@ -210,11 +214,84 @@ impl super::GunStats {
     pub(crate) fn shot_part(&self) -> ShotPart {
         ShotPart::of(&self.projectile.damage)
     }
+
+    /// The damage of the gun after its wear, as `item::gun_damage` takes it.
+    pub(crate) fn worn_damage(&self, amount: f32) -> f32 {
+        if amount > 1.0 {
+            (amount - 2.0 * f32::from(self.wear_level)).max(1.0)
+        } else {
+            amount
+        }
+    }
+
+    /// `item::gun_dispersion` without scaling.
+    pub(crate) fn raw_dispersion(&self, ammo: Option<&super::AmmoStats>) -> i32 {
+        let wear = self
+            .wear_dispersion
+            .saturating_mul(i32::from(self.wear_level));
+        self.projectile
+            .dispersion
+            .saturating_add(wear)
+            .max(0)
+            .saturating_add(ammo.map_or(0, super::AmmoStats::dispersion))
+    }
+}
+
+/// What BN shows of a round by itself.
+pub(crate) struct RoundPart {
+    pub shot: ShotPart,
+    /// Every unit with its multiplier, `damage_instance::total_damage`.
+    pub total: f32,
+    pub range: i32,
+    pub dispersion: i32,
+    pub recoil: i32,
+    pub pellets: u16,
 }
 
 impl super::AmmoStats {
     /// The part of the round in a shot.
     pub(crate) fn shot_part(&self) -> ShotPart {
         ShotPart::of(&self.projectile.damage)
+    }
+
+    pub(crate) fn dispersion(&self) -> i32 {
+        self.projectile.dispersion
+    }
+
+    /// None for a round without damage, of which BN shows nothing.
+    pub(crate) fn round_part(&self) -> Option<RoundPart> {
+        let damage = &self.projectile.damage;
+        (!damage.is_empty()).then(|| RoundPart {
+            shot: self.shot_part(),
+            total: damage
+                .iter()
+                .map(|unit| unit.amount * unit.damage_multiplier)
+                .sum(),
+            range: self.projectile.range,
+            dispersion: self.dispersion(),
+            recoil: self.projectile.recoil,
+            pellets: self.pellets,
+        })
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    /// BN takes 2 off the damage of a gun for each damage level, down to 1,
+    /// and leaves a damage of 1 or less alone.
+    #[test]
+    fn a_worn_gun_shows_less_damage() {
+        let rows = serde_json::json!([
+            {"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":4,"skill":"pistol","ranged_damage":{"damage_type":"bullet","amount":10}}
+        ]);
+        let data = crate::Catalog::from_json(&rows.to_string()).unwrap();
+        let mut gun = data
+            .gun_stats(data.item_kind("pistol").unwrap())
+            .unwrap()
+            .clone();
+        gun.wear_level = 2;
+        assert_eq!(gun.worn_damage(10.0), 6.0);
+        assert_eq!(gun.worn_damage(3.0), 1.0);
+        assert_eq!(gun.worn_damage(1.0), 1.0);
     }
 }

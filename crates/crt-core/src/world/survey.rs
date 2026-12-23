@@ -3,7 +3,7 @@
 //! Only [`World::peek`] takes time.
 use anyhow::{bail, ensure, Result};
 
-use super::{community::Npc, items::has_flag, vehicles::Vehicle, World};
+use super::{community::Npc, items::has_flag, lifecycle::Corpse, vehicles::Vehicle, World};
 use crate::{
     DamageType, Direction, ItemDefinition, ItemInstance, MonsterAttitude, Point, Side,
     SpecialAttack, Trap,
@@ -177,6 +177,9 @@ pub enum FigureKind {
     ShotGun,
     ShotAmmo,
     ShotTotal,
+    ArmorMultGun,
+    ArmorMultAmmo,
+    ArmorMultTotal,
     Pellets,
     Range,
     PierceGun,
@@ -192,6 +195,19 @@ pub enum FigureKind {
     Recoil,
     Reload,
     ReloadRound,
+    /// A round, loose or in a magazine.
+    RoundDamage,
+    RoundFactor,
+    RoundPierce,
+    RoundArmorMult,
+    RoundRange,
+    RoundDispersion,
+    RoundRecoil,
+    Calories,
+    Quench,
+    Enjoyability,
+    Healthy,
+    Portions,
 }
 
 impl FigureKind {
@@ -210,6 +226,12 @@ impl FigureKind {
                 | Recoil
                 | Reload
                 | ReloadRound
+                | ArmorMultGun
+                | ArmorMultAmmo
+                | ArmorMultTotal
+                | RoundArmorMult
+                | RoundDispersion
+                | RoundRecoil
         )
     }
 
@@ -316,7 +338,9 @@ impl<'w, 'a> Gaze<'w, 'a> {
 
     /// A blind survivor knows that something lies where items could be seen.
     pub fn senses_items(&self, p: Point) -> bool {
-        self.blind() && !self.real.items_at(p).is_empty() && self.open_to_view(p)
+        self.blind()
+            && (!self.real.items_at(p).is_empty() || self.real.corpses().any(|c| c.position == p))
+            && self.open_to_view(p)
     }
 
     /// The one place for creatures that hide on a square in sight.
@@ -326,6 +350,11 @@ impl<'w, 'a> Gaze<'w, 'a> {
 
     pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
         self.eyes().known_trap(p)
+    }
+
+    /// The danger mark of a trap that the eyes know.
+    pub fn dangerous_trap(&self, p: Point) -> bool {
+        self.eyes().dangerous_trap(p)
     }
 }
 
@@ -338,6 +367,8 @@ pub enum Rank {
 
 pub enum Subject<'w, 'a> {
     Item(ItemInstance),
+    /// An item in BN, so it is found as one.
+    Body(&'w Corpse),
     Monster(&'w crate::Monster<'a>),
     Npc(&'w Npc),
     Vehicle(&'w Vehicle),
@@ -345,7 +376,7 @@ pub enum Subject<'w, 'a> {
 
 /// One thing in view, with where it is from the eyes.
 pub struct Sighting<'w, 'a> {
-    /// The item, spawn index, resident or vehicle id.
+    /// The item, corpse slot, spawn index, resident or vehicle id.
     pub id: u64,
     pub what: Subject<'w, 'a>,
     pub at: Point,
@@ -437,6 +468,11 @@ impl<'a> World<'a> {
         self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
     }
 
+    /// BN `trait_INATTENTIVE`: no health, speed or attitude of a creature.
+    pub fn inattentive(&self) -> bool {
+        self.has_trait("INATTENTIVE")
+    }
+
     /// BN `trait_ILLITERATE`: a sign is only marks.
     pub fn illiterate(&self) -> bool {
         self.has_trait("ILLITERATE")
@@ -446,7 +482,7 @@ impl<'a> World<'a> {
     /// distance only.
     pub fn creatures_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
         let from = gaze.from();
-        let ranked = !self.has_trait("INATTENTIVE");
+        let ranked = !self.inattentive();
         let sighting = |id, what, at, rank| Sighting {
             id,
             what,
@@ -475,8 +511,10 @@ impl<'a> World<'a> {
             .map(|n| {
                 let rank = if n.hostile {
                     Rank::Hostile
-                } else {
+                } else if self.is_ally(n) {
                     Rank::Friendly
+                } else {
+                    Rank::Neutral
                 };
                 sighting(u64::from(n.id), Subject::Npc(n), n.position, rank)
             });
@@ -485,23 +523,30 @@ impl<'a> World<'a> {
         seen
     }
 
-    /// Items in view in the order of BN's search around the eyes.
-    pub fn items_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
+    /// Items and corpses in view in the order of BN's search around the eyes.
+    pub fn items_in_view<'s>(&'s self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'s, 'a>> {
         let from = gaze.from();
         let mut shown = std::collections::HashMap::new();
+        let mut seen_at = |at| *shown.entry(at).or_insert_with(|| gaze.sees_items(at));
+        let sighting = |id, what, at| Sighting {
+            id,
+            what,
+            at,
+            distance: distance(from, at),
+            bearing: bearing(from, at),
+            rank: None,
+        };
         let mut seen: Vec<_> = self
             .instances()
             .filter_map(|item| Some((item, item.position?)))
-            .filter(|&(_, at)| *shown.entry(at).or_insert_with(|| gaze.sees_items(at)))
-            .map(|(item, at)| Sighting {
-                id: item.id,
-                what: Subject::Item(item),
-                at,
-                distance: distance(from, at),
-                bearing: bearing(from, at),
-                rank: None,
-            })
+            .filter(|&(_, at)| seen_at(at))
+            .map(|(item, at)| sighting(item.id, Subject::Item(item), at))
             .collect();
+        seen.extend(
+            self.corpses()
+                .filter(|c| seen_at(c.position))
+                .map(|c| sighting(c.slot as u64, Subject::Body(c), c.position)),
+        );
         seen.sort_by_key(|s| (spiral(from, s.at), s.id));
         seen
     }
@@ -543,7 +588,7 @@ impl<'a> World<'a> {
     }
 
     pub fn monster_look(&self, gaze: &Gaze<'_, 'a>, m: &crate::Monster<'a>) -> MonsterLook {
-        let inattentive = self.has_trait("INATTENTIVE");
+        let inattentive = self.inattentive();
         let leaps = m
             .definition
             .is_some_and(|d| d.tactics.attacks.contains_key(&SpecialAttack::Leap));
@@ -801,7 +846,15 @@ impl<'a> World<'a> {
         };
         add(FigureKind::Volume, false, volume_ml as f64 / 1000.0);
         add(FigureKind::Weight, false, weight_mg as f64 / 1_000_000.0);
-        self.melee_figures(id, cargo, def, (weight_mg, volume_ml), &mut add);
+        // BN `item::count`: the charges of what counts by charges.
+        let charges = self
+            .instance(id)
+            .or_else(|| self.cargo_item(id))
+            .and_then(|item| self.pack_charges_for(item))
+            .map_or(1, |n| u64::from(n).max(1));
+        self.food_figures(item.kind, charges, &mut add);
+        self.round_figures(id, item.kind, &mut add);
+        self.melee_figures(id, cargo, def, (weight_mg, volume_ml, charges), &mut add);
         if def.storage_ml > 0 {
             add(
                 FigureKind::Storage,
@@ -847,6 +900,85 @@ impl<'a> World<'a> {
         figures
     }
 
+    /// BN `item::med_info` for medicine and `item::food_info` for food and
+    /// drink.
+    fn food_figures(
+        &self,
+        kind: crate::Item,
+        charges: u64,
+        add: &mut impl FnMut(FigureKind, bool, f64),
+    ) {
+        let Some(food) = self.map.catalog().food_details(kind) else {
+            return;
+        };
+        let medicine = food.category == "MED";
+        if !medicine && !matches!(food.category.as_str(), "FOOD" | "DRINK") {
+            return;
+        }
+        let serving = &food.serving;
+        let kcal = serving.effective_kcal();
+        if !medicine && (kcal != 0 || serving.quench != 0) {
+            add(FigureKind::Calories, false, f64::from(kcal));
+            add(FigureKind::Quench, true, f64::from(serving.quench));
+        } else if medicine && serving.quench != 0 {
+            add(FigureKind::Quench, false, f64::from(serving.quench));
+        }
+        if food.fun != 0 {
+            add(FigureKind::Enjoyability, false, f64::from(food.fun));
+        }
+        let spared = serving.healthy < 0 && self.has_trait("PROJUNK2");
+        if !medicine && serving.healthy != 0 && !spared {
+            add(FigureKind::Healthy, false, f64::from(serving.healthy));
+        }
+        add(FigureKind::Portions, false, charges as f64);
+    }
+
+    /// BN `item::ammo_info`: the round itself, loose or in a magazine.
+    fn round_figures(
+        &self,
+        id: u64,
+        kind: crate::Item,
+        add: &mut impl FnMut(FigureKind, bool, f64),
+    ) {
+        let data = self.map.catalog();
+        let loaded = self.magazine_load(id).map(|(ammo, _)| ammo);
+        let Some(round) = data.ammo_stats(kind).or_else(|| data.ammo_stats(loaded?)) else {
+            return;
+        };
+        let Some(part) = round.round_part() else {
+            return;
+        };
+        use FigureKind::*;
+        let flat = part.shot.damage > 0.0;
+        let scaled = part.shot.factor != 1.0;
+        if flat {
+            add(RoundDamage, false, f64::from(part.total.trunc()));
+        }
+        if scaled {
+            add(RoundFactor, false, f64::from(part.shot.factor));
+        }
+        // BN joins two spaces to the name after a damage figure.
+        let spaced = flat || scaled;
+        if part.shot.penetration != 0.0 {
+            add(RoundPierce, spaced, f64::from(part.shot.penetration));
+        }
+        if part.shot.armor != 1.0 {
+            add(RoundArmorMult, spaced, f64::from(part.shot.armor));
+        }
+        if part.range != 0 {
+            add(RoundRange, false, f64::from(part.range));
+        }
+        if part.dispersion != 0 {
+            add(RoundDispersion, true, f64::from(part.dispersion));
+        }
+        if part.pellets > 1 {
+            add(Pellets, true, f64::from(part.pellets));
+        }
+        if part.recoil != 0 {
+            add(RoundRecoil, false, f64::from(part.recoil));
+        }
+    }
+
     /// BN `item.cpp`, the melee block: the `DEFAULT` attack alone, or every
     /// attack of an item without one.
     fn melee_figures(
@@ -854,7 +986,7 @@ impl<'a> World<'a> {
         id: u64,
         cargo: bool,
         def: &ItemDefinition,
-        (weight_mg, volume_ml): (u64, u64),
+        (weight_mg, volume_ml, count): (u64, u64, u64),
         add: &mut impl FnMut(FigureKind, bool, f64),
     ) {
         let level = if cargo {
@@ -867,9 +999,9 @@ impl<'a> World<'a> {
         } else {
             self.weapon_condition(id).map_or(0, |w| w.level)
         };
-        let count = self.loose_rounds(id).map_or(1, u64::from).max(1);
         // Both terms are truncated before they are added.
-        let moves = 65 + (volume_ml * 2 / 125 + weight_mg / 60_000) / count;
+        let volume = u64::try_from(u128::from(volume_ml) * 2 / 125).unwrap_or(u64::MAX);
+        let moves = 65 + volume.saturating_add(weight_mg / 60_000) / count;
         let (strength, skill) = self.survivor().map_or((8, 0), |s| (s.strength, s.melee));
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
         let deft = if self.has_trait("DEFT") { 50.0 } else { 0.0 };
@@ -914,10 +1046,10 @@ impl<'a> World<'a> {
                 add(FigureKind::Bash, false, bash);
             }
             if cut > 0.0 {
-                add(FigureKind::Cut, true, cut);
+                add(FigureKind::Cut, bash > 0.0, cut);
             }
             if pierce > 0.0 {
-                add(FigureKind::Pierce, true, pierce);
+                add(FigureKind::Pierce, bash > 0.0 || cut > 0.0, pierce);
             }
             if bash > 0.0 || cut > 0.0 || pierce > 0.0 {
                 let to_hit = default.map_or(def.to_hit, |a| a.to_hit);
@@ -965,7 +1097,8 @@ impl<'a> World<'a> {
             return;
         };
         use FigureKind::*;
-        let (a, b) = (gun.shot_part(), round.shot_part());
+        let (mut a, b) = (gun.shot_part(), round.shot_part());
+        a.damage = gun.worn_damage(a.damage);
         add(ShotGun, false, f64::from(a.damage));
         add(ShotAmmo, false, f64::from(b.damage));
         add(ShotTotal, false, f64::from(a.damage + b.damage));
@@ -975,22 +1108,29 @@ impl<'a> World<'a> {
         if shot.range > 0 {
             add(Range, false, f64::from(shot.range));
         }
-        add(PierceGun, false, f64::from(a.penetration));
+        // BN takes the penetration of the gun type, without its mods.
+        let bare = self
+            .instance(id)
+            .and_then(|item| self.map.catalog().gun_stats(item.kind))
+            .map_or(a.penetration, |g| g.shot_part().penetration);
+        add(PierceGun, false, f64::from(bare));
         add(PierceAmmo, false, f64::from(b.penetration));
-        add(PierceTotal, false, f64::from(a.penetration + b.penetration));
+        add(PierceTotal, false, f64::from(bare + b.penetration));
         if a.factor != 1.0 || b.factor != 1.0 {
             add(FactorGun, false, f64::from(a.factor));
             add(FactorAmmo, false, f64::from(b.factor));
             add(FactorTotal, false, f64::from(a.factor * b.factor));
         }
-        let (bare, loaded) = (gun.gun_dispersion(None), gun.gun_dispersion(Some(round)));
-        add(DispersionGun, false, f64::from(bare));
-        add(
-            DispersionAmmo,
-            false,
-            f64::from(loaded.saturating_sub(bare)),
-        );
-        add(DispersionTotal, false, f64::from(loaded));
+        if a.armor != 1.0 || b.armor != 1.0 {
+            add(ArmorMultGun, false, f64::from(a.armor));
+            add(ArmorMultAmmo, false, f64::from(b.armor));
+            add(ArmorMultTotal, false, f64::from(a.armor * b.armor));
+        }
+        // BN shows the figures before GUN_DISPERSION_DIVIDER.
+        let total = gun.raw_dispersion(Some(round));
+        add(DispersionGun, false, f64::from(gun.raw_dispersion(None)));
+        add(DispersionAmmo, false, f64::from(round.dispersion()));
+        add(DispersionTotal, false, f64::from(total));
         add(SightDispersion, false, f64::from(gun.sight_dispersion));
         if shot.recoil != 0 {
             add(Recoil, false, f64::from(shot.recoil));

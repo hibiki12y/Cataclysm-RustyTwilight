@@ -1,7 +1,8 @@
 //! The look screen of BN: the numbers that it shows and the peek around a corner.
 use crt_core::{
-    look_bearing, look_condition, look_distance, look_pace, look_verdict, Calendar, Catalog,
-    Condition, Direction, Figure, FigureKind, MapSpec, Pace, Point, Survivor, Verdict, Wave, World,
+    look_bearing, look_condition, look_distance, look_pace, look_verdict, Action, Calendar,
+    Catalog, Condition, Direction, Figure, FigureKind, MapSpec, Outcome, Pace, Point, Subject,
+    Survivor, Verdict, Wave, World,
 };
 use serde_json::json;
 use std::sync::OnceLock;
@@ -102,6 +103,15 @@ fn data() -> &'static Catalog {
             {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
             {"type":"furniture","id":"crate","name":"crate","symbol":"X","move_cost_mod":-1,"flags":["TRANSPARENT","CONTAINER","SEALED"]},
             {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
+            {"type":"ammunition_type","id":"test","name":"test","default":"round"},
+            {"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":4,"skill":"pistol","ranged_damage":{"damage_type":"bullet","amount":10,"armor_multiplier":0.5},"dispersion":280,"sight_dispersion":30,"durability":8},
+            {"type":"AMMO","id":"round","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,"range":14,"damage":{"damage_type":"bullet","amount":31,"armor_penetration":2},"dispersion":60,"recoil":500},
+            {"type":"COMESTIBLE","id":"bread","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":200,"quench":-2,"fun":1,"healthy":1,"charges":3},
+            {"type":"COMESTIBLE","id":"soup","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":100,"quench":10,"fun":4},
+            {"type":"COMESTIBLE","id":"pill","comestible_type":"MED","weight":"1 g","volume":"1 ml","quench":-1,"charges":20,"stackable":true},
+            {"type":"GENERIC","id":"blade","weight":"100 g","volume":"100 ml","cutting":16},
+            {"type":"GENERIC","id":"club","weight":"100 g","volume":"100 ml","bashing":6,"cutting":21},
+            {"type":"MONSTER","id":"worm","name":"worm","hp":1,"speed":0,"flags":["IMMOBILE"]},
             {"type":"mutation","id":"INATTENTIVE","name":{"str":"Inattentive"},"points":-1,"description":"x"},
             {"type":"MONSTER","id":"hunter","name":"hunter","hp":80,"speed":100,"aggression":100,"morale":100,"vision_day":18,"melee_dice":1,"melee_dice_sides":2,"flags":["SEES"]},
             {"type":"MONSTER","id":"grazer","name":"grazer","hp":80,"speed":100,"aggression":-99,"morale":100,"vision_day":18,"melee_dice":1,"melee_dice_sides":2,"flags":["SEES"]}
@@ -215,4 +225,143 @@ fn a_sealed_container_hides_its_items() {
     assert!(world.items_in_view(&world.gaze()).is_empty());
     world.place_item_by_id(at(3, 1), "coin", 1).unwrap();
     assert_eq!(world.items_in_view(&world.gaze()).len(), 1);
+}
+
+/// An empty floor with the survivor in the middle.
+fn hall() -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec!["........."; 9],"fill_ter":"ground"})).unwrap();
+    let d = data();
+    let mut world = World::new(spec.build(d).unwrap(), at(4, 4)).unwrap();
+    world.set_survivor(Survivor::new(d)).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world
+}
+
+/// The squares of the items in the list, in its order.
+fn item_squares(world: &World) -> Vec<Point> {
+    let gaze = world.gaze();
+    let seen = world.items_in_view(&gaze);
+    seen.iter().map(|s| s.at).collect()
+}
+
+/// BN lists items ring by ring around the eyes, and inside a ring in its own
+/// spiral. So the square 2 south-east comes before the one 2 south, though it is
+/// farther.
+#[test]
+fn items_follow_the_search_of_bn() {
+    let mut world = hall();
+    for to in [at(4, 6), at(6, 6), at(5, 4)] {
+        world.place_item_by_id(to, "coin", 1).unwrap();
+    }
+    assert_eq!(item_squares(&world), [at(5, 4), at(6, 6), at(4, 6)]);
+}
+
+/// Two creatures of one attitude stand by distance, whichever came first.
+#[test]
+fn creatures_of_one_attitude_stand_by_distance() {
+    let mut world = hall();
+    world.spawn_monster(at(8, 4), "hunter").unwrap();
+    world.spawn_monster(at(4, 6), "hunter").unwrap();
+    let gaze = world.gaze();
+    let seen = world.creatures_in_view(&gaze);
+    assert_eq!(seen.iter().map(|s| s.distance).collect::<Vec<_>>(), [2, 4]);
+}
+
+/// A corpse is an item in BN, so the list of items in view holds it.
+#[test]
+fn a_corpse_is_listed_with_the_items() {
+    let mut world = hall();
+    world.enable_lifecycle(51).unwrap();
+    world.spawn_monster(at(5, 4), "worm").unwrap();
+    assert_eq!(world.apply(Action::Step(Direction::East)), Outcome::Killed);
+    let gaze = world.gaze();
+    let seen = world.items_in_view(&gaze);
+    assert!(seen
+        .iter()
+        .any(|s| matches!(s.what, Subject::Body(body) if body.monster == "worm")));
+}
+
+fn figures(name: &str) -> (World<'static>, Vec<Figure>) {
+    let mut world = hall();
+    let id = world.place_single_by_id(at(5, 4), name).unwrap();
+    let list = world.figures(id);
+    (world, list)
+}
+
+fn value(list: &[Figure], kind: FigureKind) -> Option<f64> {
+    list.iter().find(|f| f.kind == kind).map(|f| f.value)
+}
+
+/// Food, medicine and loose rounds have the figures of BN's item info.
+#[test]
+fn food_medicine_and_rounds_have_their_figures() {
+    use FigureKind::*;
+    let (_, bread) = figures("bread");
+    for (kind, number) in [
+        (Calories, 200.0),
+        (Quench, -2.0),
+        (Enjoyability, 1.0),
+        (Healthy, 1.0),
+        (Portions, 3.0),
+    ] {
+        assert_eq!(value(&bread, kind), Some(number), "{kind:?}");
+    }
+    let (_, pill) = figures("pill");
+    assert_eq!(value(&pill, Calories), None);
+    assert_eq!(value(&pill, Quench), Some(-1.0));
+    assert_eq!(value(&pill, Portions), Some(20.0));
+    let (_, round) = figures("round");
+    for (kind, number) in [
+        (RoundDamage, 31.0),
+        (RoundPierce, 2.0),
+        (RoundRange, 14.0),
+        (RoundDispersion, 60.0),
+        (RoundRecoil, 500.0),
+    ] {
+        assert_eq!(value(&round, kind), Some(number), "{kind:?}");
+    }
+}
+
+/// BN joins two spaces to `Cut` only after a bashing figure, so a blade with no
+/// bashing gets no verdict against a cut that follows one.
+#[test]
+fn a_first_cut_figure_is_not_spaced() {
+    let (_, blade) = figures("blade");
+    let (_, club) = figures("club");
+    let cut = blade.iter().find(|f| f.kind == FigureKind::Cut).unwrap();
+    assert!(!cut.spaced);
+    assert_eq!(look_verdict(cut, &club), Verdict::Alone);
+}
+
+/// BN shows the dispersion of a gun and its round before the divider, and the
+/// armor multipliers when one of them is not 1.
+#[test]
+fn a_loaded_gun_shows_the_numbers_of_bn() {
+    use FigureKind::*;
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["....","...."],"fill_ter":"ground"})).unwrap();
+    let d = data();
+    let mut world = World::new(spec.build(d).unwrap(), at(0, 0)).unwrap();
+    world.set_survivor(Survivor::new(d)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let kind = |id| d.item_kind(id).unwrap();
+    let gun = world.give_starting_item(kind("pistol")).unwrap();
+    world.wield_starting_item(gun).unwrap();
+    let rounds = world.place_single_by_id(at(1, 0), "round").unwrap();
+    world.apply(Action::Pickup(rounds));
+    assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
+    let list = world.figures(gun);
+    for (kind, number) in [
+        (DispersionGun, 280.0),
+        (DispersionAmmo, 60.0),
+        (DispersionTotal, 340.0),
+        (ArmorMultGun, 0.5),
+        (ArmorMultAmmo, 1.0),
+        (ArmorMultTotal, 0.5),
+    ] {
+        assert_eq!(value(&list, kind), Some(number), "{kind:?}: {list:?}");
+    }
 }
