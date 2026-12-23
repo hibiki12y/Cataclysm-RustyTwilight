@@ -76,7 +76,8 @@ impl World<'_> {
     /// BN mapbuffer::handle_decayed_corpse uses one residual mass roll
     /// for the whole body. Key it to the death so visiting a map, saving
     /// or splitting a wait cannot reroll the material or affect combat.
-    fn scatter_remains(&mut self, seed: u64, zone: &str, body: &Corpse, left: impl Fn(u64) -> u64) {
+    /// BN takes the weight of the species here, also for a body that was cut.
+    fn scatter_remains(&mut self, seed: u64, zone: &str, body: &Corpse) {
         let data = self.map.catalog();
         let Some(def) = data.monster_definition(&body.monster) else {
             return;
@@ -88,7 +89,7 @@ impl World<'_> {
         hash.record(&(seed, zone, body.slot, body.died_at, &body.monster))
             .expect("corpse identity");
         let fraction = 0.5 + 0.4 * Random(hash.finish()).uniform();
-        let grams = ((left(def.life.weight_mg) / 1000) as f64 * fraction) as u64;
+        let grams = ((def.life.weight_mg / 1000) as f64 * fraction) as u64;
         for entry in entries {
             let Some(kind) = data.item_kind(&entry.drop) else {
                 continue;
@@ -125,18 +126,11 @@ impl World<'_> {
         }
     }
 
-    /// Replace a body that has rotted away by what is left of it. `left`
-    /// tells what cutting had left of the weight of the creature.
-    pub(super) fn clear_rotted(
-        &mut self,
-        seed: u64,
-        zone: &str,
-        remains: &mut Option<Corpse>,
-        left: impl Fn(u64) -> u64,
-    ) {
+    /// Replace a body that has rotted away by what is left of it.
+    pub(super) fn clear_rotted(&mut self, seed: u64, zone: &str, remains: &mut Option<Corpse>) {
         if remains.as_ref().is_some_and(Corpse::rotted_away) {
             if let Some(body) = remains.take() {
-                self.scatter_remains(seed, zone, &body, left);
+                self.scatter_remains(seed, zone, &body);
             }
         }
     }
@@ -163,14 +157,13 @@ impl World<'_> {
             for fate in pop.changed.values_mut() {
                 if let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
                     rot(self, zone, body, fate.rots_from);
-                    self.clear_rotted(state.seed, zone, &mut fate.remains, |n| n);
+                    self.clear_rotted(state.seed, zone, &mut fate.remains);
                 }
             }
             for found in &mut pop.bodies {
                 if let Some(body) = found.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
                     rot(self, zone, body, 0);
-                    let cut = &found.found;
-                    self.clear_rotted(state.seed, zone, &mut found.remains, |n| cut.share(n));
+                    self.clear_rotted(state.seed, zone, &mut found.remains);
                 }
             }
         }

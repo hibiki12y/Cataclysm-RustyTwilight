@@ -356,7 +356,7 @@ impl<'a> World<'a> {
             .context("no whole body")
             .and_then(|fate| {
                 fate.turn(data, rules, now, cause)?;
-                self.clear_rotted(life.seed, zone, &mut fate.remains, |n| n);
+                self.clear_rotted(life.seed, zone, &mut fate.remains);
                 Ok(())
             });
         self.lifecycle = Some(life);

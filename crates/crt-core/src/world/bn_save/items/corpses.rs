@@ -48,9 +48,10 @@ impl Inventory<'_> {
             .transpose()
             .context("invalid BN corpse birthday")?
             .unwrap_or(self.cataclysm);
+        // BN dates a caught fish up to three hours ahead. It is fresh.
         let age = i64::from(self.turn)
             .checked_sub(born)
-            .and_then(|age| u32::try_from(age).ok())
+            .and_then(|age| u32::try_from(age.max(0)).ok())
             .context("invalid BN corpse birthday")?;
         let body = CorpseState {
             monster,

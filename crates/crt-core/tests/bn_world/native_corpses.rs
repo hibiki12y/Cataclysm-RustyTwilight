@@ -455,6 +455,64 @@ fn native_corpses_rot_away_and_leave_remains() {
     resume(&save, &w);
 }
 
+/// BN takes the weight of the species for what a rotten body leaves, also
+/// when it was cut before. The dice give between 50% and 90% of that weight,
+/// so a quartered dog must leave more than half the bones of a whole one.
+#[test]
+fn native_corpses_that_were_cut_leave_all_their_bones() {
+    let dog = |more: Value| body("mon_dog", 9 * 24 * HOUR, more);
+    let rot = 12 * 24 * HOUR;
+    let cut = json!({"rot":rot,"item_tags":["FIELD_DRESS","QUARTERED","SKINNED"]});
+    let save = yard(&[(-3, 0, dog(json!({ "rot": rot }))), (3, 0, dog(cut))])
+        .load()
+        .unwrap();
+    let mut w = play(&save);
+    w.advance_time(SECOND).unwrap();
+    assert_eq!(w.corpses().count(), 0);
+    let bones = |p: Point| {
+        w.instances()
+            .filter(|it| it.position == Some(p) && w.item_id(it.kind) == "bone")
+            .count()
+    };
+    let (whole, cut) = (bones(at(-3, 0)), bones(at(3, 0)));
+    assert!(whole > 10 && 2 * cut > whole, "{cut} of {whole}");
+    resume(&save, &w);
+}
+
+/// BN dates the body of a caught fish up to three hours after the catch.
+/// Such a save must load, with the fish on the ground as a fresh body and
+/// the one in the pack as an object. The first rots from now on.
+#[test]
+fn native_corpses_of_caught_fish_are_fresh() {
+    let fish = || {
+        body(
+            "mon_fish_medium",
+            -5000,
+            json!({"last_rot_check":NOW + 5000}),
+        )
+    };
+    let files = yard(&[(1, 0, fish())]);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([fish()]);
+    });
+    let save = files.load().unwrap();
+    let mut w = resume(&save, &play(&save));
+    let carried = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "corpse")
+        .unwrap();
+    assert_eq!(carried.position, None);
+    let kept = w.item_state(carried.id).unwrap().corpse.as_ref().unwrap();
+    assert_eq!((kept.monster.as_str(), kept.age), ("mon_fish_medium", 0));
+    let caught = corpse(&w, 1, 0).unwrap();
+    assert_eq!(caught.monster, "mon_fish_medium");
+    assert_eq!((caught.age_seconds, caught.revive_at), (Some(0), None));
+    w.advance_time(CHECK * SECOND).unwrap();
+    assert!(corpse(&w, 1, 0).unwrap().age_seconds > Some(0));
+    resume(&save, &w);
+}
+
 /// The remains of a person have no species in BN, and a body can hold things.
 /// The first stays an item, and the things lie beside the second. A body in
 /// the pack stays an object that keeps what BN knew about it.
@@ -501,7 +559,6 @@ fn native_corpses_need_possible_records() {
     assert_eq!(*kept, json!({"monster":"mon_zombie","age":NOW - 86_400}));
 
     for (key, value) in [
-        ("bday", json!(NOW + 1)),
         ("bday", json!("yesterday")),
         ("damaged", json!(4001)),
         ("rot", json!("much")),
