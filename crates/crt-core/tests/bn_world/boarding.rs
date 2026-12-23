@@ -1,6 +1,7 @@
 //! Native vehicle seats link three saved records. The passenger id alone
 //! can outlive an unboarding and must never confer control of the vehicle.
 use super::*;
+use crt_core::Wave;
 use crt_core::vehicles::VehicleAction::{Board, Brake, Drive, Exit, Start, Stop};
 
 fn vehicle() -> Value {
@@ -316,7 +317,8 @@ fn native_boarding_checks_locks_and_part_ids_on_restore() {
 }
 
 /// BN can save a SWAT zombie inside a truck. Preserve its original slot
-/// through a reload, but reject an ordinary frame and a broken aisle.
+/// through a reload. A broken aisle or a bare frame holds a monster only since
+/// monsters can stand on any vehicle square.
 #[test]
 fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
     let f = Files::new();
@@ -348,24 +350,28 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
         .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
         .is_err());
     assert_eq!(snapshot(&resumed), original);
-    let parts = &mut cells[0]["vehicles"][0]["parts"];
-    parts[1]["base"]["damaged"] = json!(4000);
-    f.map(&cells);
-    assert!(f
-        .load()
-        .unwrap_err()
-        .to_string()
-        .contains("overlaps a monster"));
-    cells[0]["vehicles"][0]["parts"]
-        .as_array_mut()
-        .unwrap()
-        .pop();
-    f.map(&cells);
-    assert!(f
-        .load()
-        .unwrap_err()
-        .to_string()
-        .contains("overlaps a monster"));
+    // A broken aisle and a bare frame: the games of 0.209.0 refuse both.
+    // Since then a monster may stand on any square of a vehicle, as in BN.
+    for broken in [true, false] {
+        let parts = &mut cells[0]["vehicles"][0]["parts"];
+        if broken {
+            parts[1]["base"]["damaged"] = json!(4000);
+        } else {
+            parts.as_array_mut().unwrap().pop();
+        }
+        f.map(&cells);
+        let save = f.load().unwrap();
+        assert_eq!(start(&save).monsters()[0].position, square);
+        let mut old = serde_json::to_value(save).unwrap();
+        old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        let mut w = old.build_nearby(data()).unwrap();
+        w.import_bn_save(&old).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), old.calendar())
+            .unwrap();
+        let error = old.populate_nearby(&mut w).unwrap_err();
+        assert!(error.to_string().contains("overlaps a monster"), "{error}");
+    }
 }
 
 /// BN leaves boats on lakes. Import a canoe whose four squares are deep

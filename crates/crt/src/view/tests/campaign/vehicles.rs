@@ -563,3 +563,54 @@ fn a_loaded_sack_shows_how_much_it_holds() {
         assert!(row.contains(lang.text("내용물 4개", "4 items")), "{screen}");
     });
 }
+
+/// The log names the monster, the vehicle and the health lost, and says when a
+/// monster shoves one, in both languages at both sizes. The report panel rolls
+/// no accuracy for such a blow. Why: the survivor must see what happens to the
+/// car without reading the parts.
+#[test]
+fn a_monster_at_the_car_is_reported() {
+    let mut initial = empty_garage();
+    let w = &mut initial.world;
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.spawn_vehicle("car", Point { x: 10, y: 11 }, Direction::East, 0)
+        .unwrap();
+    assert_eq!(
+        w.apply(Action::Open(Direction::South)),
+        crt_core::Outcome::Opened
+    );
+    for _ in 0..2 {
+        w.apply(Action::Step(Direction::South));
+    }
+    w.apply(Action::Close(Direction::North));
+    w.spawn_monster(Point { x: 10, y: 9 }, "mon_zombie_hulk")
+        .unwrap();
+    let mut game = Session::new(initial);
+    for _ in 0..20 {
+        game.key('.').unwrap();
+        if game.mission.world.combat_report().is_some() {
+            break;
+        }
+    }
+    let news = crate::view::messages::news(&game, true, false);
+    for (language, label) in [(Language::Ko, "차량 파손"), (Language::En, "Vehicle hit")] {
+        assert!(
+            news.iter().any(|m| {
+                let line = m.text(language);
+                line.starts_with(label) && line.contains("car  -")
+            }),
+            "{label}"
+        );
+    }
+    game.key('?').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("전투 기록", "COMBAT")), "{screen}");
+        assert!(
+            !screen.contains("Attack roll 0") && !screen.contains("명중 판정 0"),
+            "{screen}"
+        );
+    });
+}

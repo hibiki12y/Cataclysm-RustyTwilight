@@ -65,11 +65,12 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
     line
 }
 
-/// Blows between people follow simple rules without an accuracy roll.
+/// Blows between people, and blows of monsters on vehicles, follow simple
+/// rules without an accuracy roll.
 fn unrolled(attack: &AttackReport) -> bool {
     [&attack.attacker, &attack.defender]
         .iter()
-        .any(|who| matches!(who, Combatant::Resident(_)))
+        .any(|who| matches!(who, Combatant::Resident(_) | Combatant::Vehicle(_)))
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 
