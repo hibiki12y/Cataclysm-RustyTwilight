@@ -167,6 +167,7 @@ impl World<'_> {
                 m.posture = super::Posture::Standing;
             }
             self.running = true;
+            self.stop_haul();
             Outcome::Running
         }
     }
@@ -349,7 +350,8 @@ impl World<'_> {
                         self.map.standing_cost(p).is_none() || self.deep(p)
                     })
                 }
-                || self.injuries.as_ref().is_some_and(Injuries::has_effects))
+                || self.injuries.as_ref().is_some_and(Injuries::has_effects)
+                || self.hauling())
         {
             let mut trial = self.navigation_copy();
             trial.running = false;

@@ -123,6 +123,8 @@ impl<'a> Building<'a> {
             .landing(w, ledge)
             .context("no safe landing below this ledge")?;
         let mut next = w.clone();
+        // BN stops the haul on the open ledge, so the items stay above.
+        next.stop_haul();
         next.enter_zone_at(&coord.zone_id(), None, at)?;
         next.land_from_ledge(height)?;
         *w = next;

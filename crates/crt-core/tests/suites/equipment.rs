@@ -5,6 +5,8 @@
 mod batteries;
 #[path = "../battery_definitions.rs"]
 mod battery_definitions;
+#[path = "../bulk_transfer.rs"]
+mod bulk_transfer;
 #[path = "../carry.rs"]
 mod carry;
 #[path = "../container_definitions.rs"]
@@ -21,6 +23,8 @@ mod gear;
 mod gear_catalog;
 #[path = "../gun_mods.rs"]
 mod gun_mods;
+#[path = "../hauling.rs"]
+mod hauling;
 #[path = "../instances.rs"]
 mod instances;
 #[path = "../item_definitions.rs"]

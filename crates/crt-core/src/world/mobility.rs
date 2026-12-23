@@ -4,7 +4,7 @@
 mod diving;
 
 use super::{
-    items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Outcome, World,
+    items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Item, Outcome, World,
 };
 use crate::{BodyPart, Direction, Distance, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -117,6 +117,9 @@ impl World<'_> {
             self.reset_aim();
         }
         self.clear_action_feedback();
+        if posture == Posture::Prone {
+            self.stop_haul();
+        }
         Ok(())
     }
 
@@ -264,7 +267,34 @@ impl World<'_> {
     /// Whether a step onto this square picks up what lies there. The owner
     /// of the ground is a separate question.
     fn collects_at(&self, target: Point) -> bool {
-        !self.manual_pickup && !self.is_riding() && self.can_access_items(target)
+        !self.manual_pickup
+            && !self.is_riding()
+            && !self.hauling()
+            && self.can_access_items(target)
+    }
+
+    /// Deployed equipment of a mission is an item in CRT and furniture in BN.
+    /// Neither a step nor a haul takes it from the square `at`.
+    pub(super) fn stays_on_floor(&self, kind: Item, at: Point) -> bool {
+        self.deployed_in(kind, self.items_at(at))
+    }
+
+    /// [`World::stays_on_floor`] for the pile of a floor that is not active.
+    pub(super) fn deployed_in(&self, kind: Item, pile: &[(Item, u16)]) -> bool {
+        match self.item_id(kind) {
+            "rmi2_corpse" => matches!(
+                self.field_target(),
+                Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
+            ),
+            "autodoc" | "autodoc_couch" => self.surgery_enabled(),
+            "autoclave" | "medium_storage_battery" | "jug_plastic" => {
+                self.implant_fuel().is_some()
+                    && pile
+                        .iter()
+                        .any(|&(other, _)| self.item_id(other) == "autoclave")
+            }
+            _ => false,
+        }
     }
 
     /// The owner of the ground under the survivor, if only that keeps the
@@ -286,26 +316,13 @@ impl World<'_> {
             self.zombies[i].position = target;
             self.enter_monster_web(i);
         } else if self.collects_at(target) && self.map.faction_owner(target).is_none() {
-            let convoy = matches!(
-                self.field_target(),
-                Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
-            );
-            let surgery = self.surgery_enabled();
-            let advanced = self.implant_fuel().is_some()
-                && self
-                    .items_at(target)
-                    .iter()
-                    .any(|(kind, _)| self.item_id(*kind) == "autoclave");
-            let data = self.map.catalog();
-            let (stacks, ids) = self.items.take_at(target, |kind| {
-                convoy && data.item_id(kind) == "rmi2_corpse"
-                    || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
-                    || advanced
-                        && matches!(
-                            data.item_id(kind),
-                            "autoclave" | "medium_storage_battery" | "jug_plastic"
-                        )
-            });
+            let leave: Vec<Item> = self
+                .items_at(target)
+                .iter()
+                .map(|&(kind, _)| kind)
+                .filter(|&kind| self.stays_on_floor(kind, target))
+                .collect();
+            let (stacks, ids) = self.items.take_at(target, |kind| leave.contains(&kind));
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

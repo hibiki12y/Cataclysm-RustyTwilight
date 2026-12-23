@@ -34,7 +34,7 @@ pub struct CargoHold<'a> {
 }
 
 impl CargoHold<'_> {
-    fn fits(&self, volume: u64) -> bool {
+    pub(in crate::world) fn fits(&self, volume: u64) -> bool {
         self.working
             && self.capacity_ml > 0
             && volume <= self.capacity_ml.saturating_sub(self.used_ml)
@@ -264,6 +264,36 @@ impl World<'_> {
         v.cargo.push(id);
         v.cargo_parts.push(part);
         Ok(true)
+    }
+
+    /// Stow an item of a map or the bag in a cargo part.
+    pub(in crate::world) fn put_in_hold(
+        &mut self,
+        id: u64,
+        vehicle: u32,
+        part: usize,
+    ) -> Result<()> {
+        self.store_cargo(id)?;
+        self.list_in_hold(id, vehicle, part);
+        Ok(())
+    }
+
+    /// Give a stored item its place in a cargo part.
+    pub(in crate::world) fn list_in_hold(&mut self, id: u64, vehicle: u32, part: usize) {
+        let v = self.vehicle_mut(vehicle);
+        v.cargo.push(id);
+        v.cargo_parts.push(part);
+    }
+
+    /// Take an item off the lists of its hold. It stays stored until it is
+    /// listed again or put down.
+    pub(in crate::world) fn take_from_hold(&mut self, id: u64, vehicle: u32) -> Result<()> {
+        let v = self.vehicle_mut(vehicle);
+        let index = v.cargo.iter().position(|&item| item == id);
+        let index = index.context("missing cargo")?;
+        v.cargo.remove(index);
+        v.cargo_parts.remove(index);
+        Ok(())
     }
 
     pub(super) fn cargo_destination(

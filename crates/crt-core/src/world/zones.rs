@@ -238,6 +238,7 @@ impl<'a> World<'a> {
         self.refresh_vehicle_sight();
         let departure = previous.player;
         self.zones.parked.insert(old.clone(), Arc::new(previous));
+        self.haul_across(&old, departure, driver.is_some());
         self.change_senses_zone(&old, id);
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);

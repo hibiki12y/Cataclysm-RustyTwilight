@@ -407,6 +407,7 @@ impl<'a> World<'a> {
             let cost = self.elapsed_cost(MOVES_PER_TURN);
             next.enter_zone_at(&id, None, at)?;
             next.advance_time(cost)?;
+            next.follow_trail();
         }
         *self = next;
         Ok(())
