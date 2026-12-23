@@ -57,6 +57,9 @@ jobs:
       - name: Test the choice of the previous release and its options
         if: matrix.rust == 'stable'
         run: python3 crates/scripts/upgrade_history_test.py
+      - name: Test that every BN capture has a scenario
+        if: matrix.rust == 'stable'
+        run: python3 crates/scripts/native_cases_test.py
 
   upgrade:
     runs-on: ubuntu-24.04

@@ -4147,7 +4147,7 @@ Linux에서 [BN 타일 테스트 환경](../docs/en/dev/building/cmake.md), Pyth
 just crt-check-saves
 ```
 
-[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
+[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. 사례마다 [파일](scripts/native_cases/)이 하나씩 있고, `--list`는 BN 없이 사례와 저장 단계의 수를 보여 줍니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
 
 ```sh
 python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
