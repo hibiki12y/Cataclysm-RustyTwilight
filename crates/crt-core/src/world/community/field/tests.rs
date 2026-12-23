@@ -657,3 +657,26 @@ fn a_destroyed_drive_can_be_downloaded_again() {
     w.interact_field().unwrap();
     assert!(w.quest_ready(1));
 }
+
+/// A blast can also destroy the drive of a mission that is already done. BN
+/// changes nothing for a finished mission, so its record stays: the save check
+/// refuses a delivery whose download is gone. An open mission forgets it.
+#[test]
+fn only_an_open_native_mission_forgets_a_destroyed_drive() {
+    let (mut w, _, _) = trip("MISSION_GET_SOFTWARE");
+    let log = json!([
+        {"when": 0, "event": {"downloaded": {"at": [0, 0, 0], "drive": 5}}},
+        {"when": 0, "event": {"delivered": [5]}}
+    ]);
+    for (status, kept) in [(QuestStatus::Completed, 2), (QuestStatus::Active, 1)] {
+        let state = &mut w.community.as_mut().unwrap().state;
+        let quest = state.npcs.iter_mut().flat_map(|n| n.quests_mut()).next();
+        let quest = quest.unwrap();
+        (quest.status, quest.native_uid) = (status, Some(7));
+        let log = serde_json::from_value(log.clone()).unwrap();
+        state.native_actions.insert(7, log);
+        w.forget_destroyed_file(5);
+        let state = &w.community.as_ref().unwrap().state;
+        assert_eq!(state.native_actions[&7].len(), kept);
+    }
+}

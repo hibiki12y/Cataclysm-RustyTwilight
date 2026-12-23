@@ -376,7 +376,16 @@ impl World<'_> {
         if let Some(hospital) = &mut state.hospital {
             hospital.forget_download(drive);
         }
-        native::forget_download(&mut state.native_actions, drive);
+        // A finished assignment keeps its evidence, as in BN. The hospital
+        // hands its drive over, so no finished record can name a live one.
+        let active: BTreeSet<i32> = state
+            .npcs
+            .iter()
+            .flat_map(|n| n.quests())
+            .filter(|q| q.status == QuestStatus::Active)
+            .filter_map(|q| q.native_uid)
+            .collect();
+        native::forget_download(&mut state.native_actions, &active, drive);
     }
 
     fn perform_field(&mut self) -> Result<()> {

@@ -73,10 +73,18 @@ pub(super) fn resident(n: &Npc, id: i32) -> bool {
             == Some(id)
 }
 
-/// Drop the record of data that went with a destroyed drive.
-pub(super) fn forget_download(logs: &mut BTreeMap<i32, Vec<Action>>, drive: u64) {
-    logs.retain(|_, log| {
-        log.retain(|a| !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive));
+/// Drop the record of data that went with a destroyed drive, for the
+/// assignments in `active` only.
+pub(super) fn forget_download(
+    logs: &mut BTreeMap<i32, Vec<Action>>,
+    active: &BTreeSet<i32>,
+    drive: u64,
+) {
+    logs.retain(|uid, log| {
+        log.retain(|a| {
+            !active.contains(uid)
+                || !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive)
+        });
         !log.is_empty()
     });
 }
