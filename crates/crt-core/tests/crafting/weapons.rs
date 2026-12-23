@@ -1,6 +1,6 @@
 //! Reinforced melee weapons and the parts of a broken fragile weapon.
 use super::*;
-use crt_core::{PartFate, Wave, WeaponWear, ZombieStats};
+use crt_core::{MapSpec, PartFate, Wave, WeaponWear, ZombieStats};
 
 fn old_wave() -> Wave {
     Wave::of_release("0.209.0").unwrap()
@@ -365,4 +365,107 @@ fn bn_reinforced_weapons_keep_their_step() {
     new.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(bytes(&new), bytes(&w));
+}
+
+/// A reinforced warhammer (iron and wood, mended with splinters) next to salt
+/// water. Gun wear enables BN's rust.
+fn rusting() -> (World<'static>, World<'static>, u64) {
+    let (data, recipes) = data();
+    let spec: MapSpec = serde_json::from_value(
+        json!({"rows":["...www...."],"fill_ter":"t_floor","terrain":{"w":"t_swater_dp"}}),
+    )
+    .unwrap();
+    let mut origin = World::new(spec.build(data).unwrap(), pos(2)).unwrap();
+    origin.enable_wave(Wave::CURRENT).unwrap();
+    origin.prepare_gun_mods().unwrap();
+    // The rules that BN rust needs, as for the guns.
+    let mut profile = CharacterProfile::valley(Survivor::new(data), 0);
+    profile.skills.insert("fabrication".into(), 10);
+    origin.set_survivor(profile.survivor(data)).unwrap();
+    origin.enable_injuries().unwrap();
+    origin.enable_combat().unwrap();
+    origin.enable_ranged().unwrap();
+    origin.enable_monster_tactics().unwrap();
+    origin.enable_advanced_tactics().unwrap();
+    origin.enable_combat_effects().unwrap();
+    origin.enable_weapon_attacks().unwrap();
+    origin.prepare_advanced_gun_mods().unwrap();
+    origin.prepare_burst_fire().unwrap();
+    origin.prepare_gun_reliability().unwrap();
+    origin.enable_training(&profile).unwrap();
+    origin.enable_repair_outcomes(61).unwrap();
+    origin.enable_tailoring_adjustments().unwrap();
+    origin.prepare_gun_maintenance().unwrap();
+    origin.prepare_gun_wear().unwrap();
+    let mut w = origin.clone();
+    let id = w
+        .give_starting_item(data.item_kind("warhammer").unwrap())
+        .unwrap();
+    let kit = w.place_single_by_id(pos(1), "misc_repairkit").unwrap();
+    w.set_initial_charge(kit, 50).unwrap();
+    w.place_item_by_id(pos(1), "splinter", 6).unwrap();
+    w.enable_mobility(5).unwrap();
+    origin.enable_mobility(5).unwrap();
+    for _ in 0..20 {
+        if w.reinforced(id) {
+            break;
+        }
+        w.item_work(recipes, id, ItemWork::Repair).unwrap();
+    }
+    assert!(w.reinforced(id));
+    (origin, w, id)
+}
+
+/// BN's salt water rust is a wear step like any other: it takes the
+/// reinforcement first. The save directly after that has a rusted item with no
+/// damage yet, and the next rust damages it.
+#[test]
+fn rust_takes_the_reinforcement_first() {
+    let (origin, start, id) = rusting();
+    let step = |w: &mut World| w.apply(Action::Step(crt_core::Direction::East));
+    // The first combat seed whose draws rust the only loose iron item.
+    let seed = 10374;
+    let mut w = start.clone();
+    w.seed_combat(seed);
+    assert_eq!(step(&mut w), Outcome::Moved);
+    assert!(!w.reinforced(id));
+    assert_eq!(w.weapon_condition(id).unwrap().damage, 0);
+    let mut w = restore(&origin, &w);
+    w.seed_combat(seed);
+    w.apply(Action::Step(crt_core::Direction::East));
+    assert_eq!(w.last_rust(), [id]);
+    assert_eq!(w.weapon_condition(id).unwrap().damage, 1);
+}
+
+/// A job half done on a weapon resumes to the same result, and BN's stacks
+/// keep their wear inside a craft: a reinforced, then damaged stick that goes
+/// into a halberd comes back into the hand with both.
+#[test]
+fn a_stick_keeps_its_wear_inside_a_halberd() {
+    let (_, recipes) = data();
+    let mut origin = smith(Wave::CURRENT, 61, 8);
+    dummy(&mut origin);
+    let mut w = smith(Wave::CURRENT, 61, 8);
+    let stick = w.place_single_by_id(pos(1), "stick_long").unwrap();
+    kit(&mut w);
+    let part = w
+        .item_work_for(recipes, stick, ItemWork::Repair, 999, &Default::default())
+        .unwrap();
+    assert_eq!(part.remaining, Some(1));
+    w = restore(&smith(Wave::CURRENT, 61, 8), &w);
+    w.item_work(recipes, stick, ItemWork::Repair).unwrap();
+    assert!(w.reinforced(stick));
+    w.place_item_by_id(pos(1), "duct_tape", 100).unwrap();
+    w.place_single_by_id(pos(1), "blade").unwrap();
+    let id = w.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
+    arm(&mut w, id);
+    dummy(&mut w);
+    w.seed_combat(1);
+    let mut w = restore(&origin, &w);
+    for _ in 0..5 {
+        strike(&mut w);
+    }
+    let held = w.weapon_instance().expect("stick in hand");
+    assert_eq!(w.item_id(w.instance(held).unwrap().kind), "stick_long");
+    assert!(w.reinforced(held));
 }

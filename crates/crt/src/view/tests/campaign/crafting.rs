@@ -759,7 +759,16 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
 #[test]
 fn an_intact_bat_offers_reinforcement_in_the_item_menu() {
     let mut game = shelter();
+    // Reinforcing needs better light than mending, as in BN.
+    let lamp = populated_catalog().0.item_kind("atomic_lamp").unwrap();
+    game.mission.world.give_starting_item(lamp).unwrap();
     game.replay("aed;2").unwrap();
+    let preview = game.mission.world.repair_preview(
+        populated_catalog().0.recipe_catalog().unwrap(),
+        2,
+        &Default::default(),
+    );
+    assert!(preview.is_ok(), "{preview:?}");
     screens(&game, |lang, screen| {
         for hint in [lang.text("M 보강", "M reinforce"), "splinter"] {
             assert!(screen.contains(hint), "{hint}\n{screen}");
@@ -796,8 +805,9 @@ fn a_broken_halberd_names_its_parts() {
     let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     let world = &mut game.mission.world;
     let at = world.player();
-    for (name, count) in [("duct_tape", 100), ("blade", 1), ("stick_long", 1)] {
-        world.place_item_by_id(at, name, count).unwrap();
+    for name in ["duct_tape", "blade", "stick_long"] {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap();
     }
     let recipes = data.recipe_catalog().unwrap();
     let id = world.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
