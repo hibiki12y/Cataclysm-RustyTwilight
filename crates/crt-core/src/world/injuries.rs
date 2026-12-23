@@ -932,7 +932,7 @@ impl World<'_> {
             if matches!(until, Until::News)
                 && (self.damage_taken > 0
                     || self.rising.is_some()
-                    || self.combat_report().is_some()
+                    || self.survivor_fought()
                     || self.active_explosives().len() != explosives)
             {
                 break;

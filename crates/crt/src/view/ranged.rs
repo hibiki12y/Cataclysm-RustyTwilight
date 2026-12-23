@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crt_core::{AttackSource, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World};
+use crt_core::{AttackSource, Combatant, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER};
@@ -347,7 +347,11 @@ impl View {
             .combat_report()
             .into_iter()
             .flat_map(|log| &log.attacks);
-        for attack in attacks.filter(|a| a.source == AttackSource::Projectile) {
+        // Guns and turrets that hit another monster are not the survivor's shot.
+        let fights = game.world.faction_fights();
+        for attack in attacks.filter(|a| {
+            a.source == AttackSource::Projectile && (!fights || a.attacker == Combatant::Player)
+        }) {
             if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
                 return if thrown {
                     tr("투척 명중", "Throw hit.")

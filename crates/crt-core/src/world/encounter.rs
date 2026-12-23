@@ -85,6 +85,27 @@ impl<'a> Monster<'a> {
 }
 
 impl Monster<'_> {
+    /// Whether the creature belongs to the survivor, what BN marks with a
+    /// `friendly` value or the pet effect. A wild monster whose faction likes
+    /// people does not.
+    pub(super) fn on_survivors_side(&self) -> bool {
+        if self.timers.friendly_until.is_some() {
+            return true;
+        }
+        if self.hub_turret && self.kind.id() == "mon_robofac_turret_light" {
+            return self.hp >= self.stats.hp;
+        }
+        self.pledged() || self.bn_friendly()
+    }
+
+    /// Sides that never turn on the survivor again.
+    fn pledged(&self) -> bool {
+        self.mission_pet.is_some()
+            || self.is_rescue_dog()
+            || self.tamed_by_feeding()
+            || self.summon.as_ref().is_some_and(|s| s.friendly())
+    }
+
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
         if self.timers.friendly_until.is_some() {
@@ -97,11 +118,7 @@ impl Monster<'_> {
                 MonsterAttitude::Friend
             };
         }
-        if self.mission_pet.is_some()
-            || self.is_rescue_dog()
-            || self.tamed_by_feeding()
-            || self.summon.as_ref().is_some_and(|s| s.friendly())
-        {
+        if self.pledged() {
             return MonsterAttitude::Friend;
         }
         // Permanent hostile summons must not inherit a neutral base faction.

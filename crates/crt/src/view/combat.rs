@@ -3,7 +3,7 @@
 
 use crt_core::{
     ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome,
-    ZombieKind,
+    World, ZombieKind,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -140,9 +140,23 @@ impl View {
     /// result on the map and leave every strike accessible in the full log.
     pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {
         let log = game.world.combat_report()?;
-        let attack = log.attacks.last()?;
         let tr = |ko, en| self.language.text(ko, en);
-        let mut text = format!("  {} {}", tr("공격 횟수", "Attacks"), log.attacks.len());
+        // A fight between monsters does not stand in for the survivor's own.
+        let fights = game.world.faction_fights();
+        let own = || {
+            log.attacks
+                .iter()
+                .filter(move |a| !fights || !World::between_monsters(a))
+        };
+        let (attack, count, head) = match own().last() {
+            Some(attack) => (attack, own().count(), tr("공격 횟수", "Attacks")),
+            None => (
+                log.attacks.last()?,
+                log.attacks.len(),
+                tr("몬스터끼리 싸움", "Monsters fighting"),
+            ),
+        };
+        let mut text = format!("  {head} {count}");
         let mut impact = String::new();
         if matches!(attack.defender, Combatant::Player) {
             let result = match attack.result {

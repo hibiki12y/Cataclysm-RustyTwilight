@@ -2,6 +2,7 @@
 //! monfaction::attitude. A monster's faction and its current mood are distinct.
 
 mod relations;
+pub(crate) use relations::Relations;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,11 +88,15 @@ impl Factions {
         }
     }
 
+    pub(crate) fn to_player(&self, name: &str) -> Result<FactionRelation> {
+        self.relation(name, "player")
+    }
+
     /// BN first inherits source entries, then tries the target's parent.
     /// A parent's explicit "player" entry beats a child's general "human" rule.
-    pub(crate) fn to_player(&self, name: &str) -> Result<FactionRelation> {
-        let sources = self.ancestors(name)?;
-        for target in self.ancestors("player")? {
+    fn relation(&self, source: &str, target: &str) -> Result<FactionRelation> {
+        let sources = self.ancestors(source)?;
+        for target in self.ancestors(target)? {
             for &source in &sources {
                 if let Some(relation) = self.0.get(source).and_then(|f| f.relations.get(target)) {
                     return Ok(*relation);
@@ -103,6 +108,36 @@ impl Factions {
         }
         // Small stand-alone fixtures can omit the root's by_mood relation.
         Ok(FactionRelation::ByMood)
+    }
+}
+
+/// What one wild monster does about another one, from monster::attitude_to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Stance {
+    Hostile,
+    Neutral,
+    Friendly,
+}
+
+/// Hate attacks in every mood. The morale and the anger of the actor decide
+/// the rest.
+pub(crate) fn stance(relation: FactionRelation, morale: i32, anger: i32) -> Stance {
+    match relation {
+        FactionRelation::Friendly => Stance::Friendly,
+        FactionRelation::Hate => Stance::Hostile,
+        FactionRelation::Neutral => Stance::Neutral,
+        FactionRelation::ByMood if morale < 0 || anger < 10 => Stance::Neutral,
+        FactionRelation::ByMood => Stance::Hostile,
+    }
+}
+
+/// monster::attitude gives MATT_FLEE for a low morale, or for no anger at all
+/// in a creature that already lost two fifths of its health.
+pub(crate) fn flees(morale: i32, anger: i32, hp: u16, max_hp: u16) -> bool {
+    if morale < 0 {
+        morale.saturating_add(anger) <= 0 || hp <= max_hp / 3
+    } else {
+        anger <= 0 && u32::from(hp) * 5 <= u32::from(max_hp) * 3
     }
 }
 

@@ -296,7 +296,7 @@ impl Session<'_> {
             world.advance_wait(step)?;
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
-            } else if world.combat_report().is_some() {
+            } else if world.survivor_fought() {
                 Some(Halt::Fight)
             } else if world.damage_taken() > 0 {
                 Some(Halt::Hurt(world.environmental_harm()))

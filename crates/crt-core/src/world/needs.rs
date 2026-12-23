@@ -358,7 +358,7 @@ impl World<'_> {
                 && (self.too_cold_to_sleep()
                     || self.damage_taken > 0
                     || self.blocked_damage > 0
-                    || self.combat_report().is_some()
+                    || self.survivor_fought()
                     || self.ranged_report().is_some()
                     || n.thirst >= 600
                     || n.stored_kcal <= DAY_KCAL

@@ -230,6 +230,7 @@ impl World<'_> {
                         && (self.monster_guns_enabled()
                             || self.robot_pulses_enabled()
                             || self.death_blasts_enabled()
+                            || self.faction_fights()
                             || self.native_companions_enabled()
                                 && def.is_some_and(|d| self.native_companion_actions_enabled()
                                     || d.animal_mount()
