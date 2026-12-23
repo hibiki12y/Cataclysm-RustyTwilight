@@ -79,7 +79,7 @@ pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SkillPractice,
     Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use lifecycle::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
+pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};

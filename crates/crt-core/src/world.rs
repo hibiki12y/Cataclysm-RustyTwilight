@@ -314,6 +314,9 @@ pub struct Monster<'a> {
     /// Set on every creature born in play, from a death or another cause.
     /// Rebuilt from the source population, independent of the current zone and slot.
     offspring: Option<lifecycle::Offspring>,
+    /// It grew from a species without a date of offspring into one with a
+    /// date. A load replays the growth, so this is not saved.
+    matured: bool,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,

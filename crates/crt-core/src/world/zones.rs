@@ -242,6 +242,7 @@ impl<'a> World<'a> {
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);
         self.resolve_resident_webs();
+        self.breed_on_return(next.paused_at);
         self.clear_action_feedback();
         self.reset_aim();
         // Start placement can visit intermediate floors at zero cost.
