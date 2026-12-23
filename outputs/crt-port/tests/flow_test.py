@@ -435,6 +435,29 @@ class Flow(unittest.TestCase):
         self.assertTrue(flow.of_release(s, p))
         self.assertFalse(flow.of_release(s | {"release": s["release"] | {"n": 4}}, p))
 
+    def test_an_unchecked_answer_is_no_finding(self):
+        """"VERDICT: not checked" means that the other model did not look: the package stays "not cross-checked" and nobody checks findings that do not exist."""
+        self.begin()
+        k = plan.cfg["order"][0]
+        flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: not checked. The limit is kept.")
+        flow.write(ROOT / "gpt/out" / f"brief-{k}.md", "VERDICT: not checked.")
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "merged", "merged": 1, "branch": "", "base": self.base, "commit": self.base}}
+            m = flow.machine()
+            self.assertIsNone(flow.take_confirm(s, m))
+            self.assertEqual(flow.unchecked(s), [k])
+            s["packages"] = {}
+            self.assertIsNone(flow.take_settle(s, m))
+
+    def test_a_track_that_waits_stays_alive(self):
+        """The place that looks for tasks gives the sign of life of its track, so that "up" does not start a second one."""
+        self.begin()
+        self.start("port-a")
+        for _ in range(5):
+            self.now += 600
+            self.call("wait", "port-a.1", 0)
+        self.assertNotIn("port-a", [a["name"] for a in json.loads(self.call("up")[0])])
+
     def wait(self, run, *places):
         return json.loads(self.call("wait", run, *places)[0].splitlines()[-1])
 

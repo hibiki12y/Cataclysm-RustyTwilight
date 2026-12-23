@@ -152,9 +152,10 @@ def survey(s):
 
 
 def gpt(name):
-    """The answer of the other model: None, "ok" or "problems"."""
+    """The answer of the other model: None, "ok" or "problems". "VERDICT: not checked" is no answer."""
     path = ROOT / "gpt/out" / f"{name}.md"
-    return None if not path.exists() else "ok" if path.read_text(errors="replace").lstrip("# *").startswith("VERDICT: ok") else "problems"
+    text = path.read_text(errors="replace").lstrip("# *") if path.exists() else ""
+    return None if not text or text.startswith("VERDICT: not checked") else "ok" if text.startswith("VERDICT: ok") else "problems"
 
 
 def answers():
@@ -232,8 +233,8 @@ def take_confirm(s, m):
     """Findings of the other model that no review has read. They never wait for a place of a review."""
     for k in sorted(in_state(s, "accepted", "merged", "released") - held(s, "confirm"), key=rank):
         p = s["packages"][k]
-        if not p.get("gpt") and f"diff-{k}" in m["answers"]:
-            if gpt(f"diff-{k}") == "problems":
+        if not p.get("gpt") and f"diff-{k}" in m["answers"] and (verdict := gpt(f"diff-{k}")):
+            if verdict == "problems":
                 return aside(s, "confirm", k)
             p["gpt"] = "ok"
 
