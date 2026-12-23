@@ -16,7 +16,7 @@ mod items;
 mod maintenance;
 pub(crate) mod marks;
 mod mobility;
-mod names;
+pub(crate) mod names;
 mod needs;
 pub(crate) mod notices;
 pub(crate) mod panels;
@@ -648,7 +648,7 @@ impl View {
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {
                 let action = self.language.text("바닷물 부식", "Salt water corrosion");
-                let (_, name) = self.item(game, item.kind);
+                let name = self.instance_name(game, item);
                 return Some(self.paint(
                     PINK,
                     fit_name(&format!("  #{id}  {action}  {name}"), usize::from(cols)),
@@ -680,13 +680,13 @@ impl View {
             } else {
                 DANGER
             };
-            let (_, name) = self.item(game, event.kind);
+            let name = self.name_of(game, Some(event.id), event.kind);
             return Some(self.paint(
                 color,
                 fit_name(&format!("{status}   {name}"), usize::from(cols)),
             ));
         }
-        let stacks = game.world.last_pickups();
+        let stacks = self.pickups(game);
         if stacks.is_empty() {
             if let Some(impact) = self.impact_line(game, cols) {
                 return Some(impact);
@@ -698,15 +698,16 @@ impl View {
         if stacks.is_empty()
             || (stacks.len() == 1
                 && !game.world.stopped_running()
-                && !matches!(stacks[0].0, Item::Dynamic(_)))
+                && !stacks[0].own
+                && !matches!(stacks[0].kind, Item::Dynamic(_)))
         {
             return None;
         }
         let mut names = String::new();
         let mut icons = String::new();
-        for (index, &(item, count)) in stacks.iter().enumerate() {
-            let (symbol, name) = self.item(game, item);
-            let name = fit_name(name, usize::from(cols).saturating_sub(13));
+        for (index, stack) in stacks.iter().enumerate() {
+            let (symbol, count) = (stack.symbol, stack.count);
+            let name = stack.name.fit(usize::from(cols).saturating_sub(13));
             let entry = format!("  {symbol} {name} × {count}");
             if mapgen_area(game) {
                 // Several pieces of clothing can share one glyph. Keep the first

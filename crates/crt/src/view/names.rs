@@ -1,15 +1,20 @@
 //! The name of one physical item, which can differ from that of its type.
 use std::fmt;
 
-use crt_core::{ItemInstance, World};
+use crt_core::{Item, ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, View};
+use super::{
+    fit_name,
+    screen::{turns, unprintable},
+    View,
+};
 use crate::mission::Mission;
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ItemName {
     name: String,
     /// The time left and the sign of a note. They stay when the name is cut.
@@ -23,6 +28,13 @@ impl fmt::Display for ItemName {
 }
 
 impl ItemName {
+    fn plain(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            tail: String::new(),
+        }
+    }
+
     pub fn width(&self) -> usize {
         self.name.width() + self.tail.width()
     }
@@ -40,28 +52,94 @@ fn written(text: &str) -> Option<String> {
     let line: String = text
         .chars()
         .take(LETTERS)
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .filter(|&ch| !turns(ch))
+        .map(|ch| if unprintable(ch) { ' ' } else { ch })
         .collect();
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
 
+/// The label of an item or of a switched-off robot. As in BN item::tname it
+/// takes the place of the type name in every list, so a search and the order
+/// by name have to use it as well.
+pub(crate) fn label(world: &World, id: u64) -> Option<String> {
+    let item = world.item_state(id).and_then(|s| s.label());
+    let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
+    [item, robot].into_iter().flatten().find_map(written)
+}
+
+/// One entry in the report of a pickup.
+pub(super) struct Pickup {
+    pub kind: Item,
+    /// Unlike others of its type, for example with a label.
+    pub own: bool,
+    pub symbol: char,
+    pub name: ItemName,
+    pub count: u16,
+}
+
 impl View {
-    /// BN item::tname shows an inactive robot's label in place of the
-    /// type name.
+    /// What the last action picked up. Items that a list tells apart have an
+    /// entry each, and the others of the type follow as one.
+    pub(super) fn pickups(&self, game: &Mission) -> Vec<Pickup> {
+        let world = &game.world;
+        let ids = world.own_pickups().iter();
+        let mut named: Vec<_> = ids.filter_map(|&id| world.instance(id)).collect();
+        let mut all: Vec<Pickup> = Vec::new();
+        for &(kind, count) in world.last_pickups() {
+            let (symbol, name) = self.item(game, kind);
+            let plain = ItemName::plain(name);
+            let mut left = count;
+            named.retain(|it| {
+                let name = self.instance_name(game, *it);
+                if it.kind != kind || it.count > left || name == plain {
+                    return true;
+                }
+                left -= it.count;
+                match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
+                    Some(same) => same.count += it.count,
+                    None => all.push(Pickup {
+                        kind,
+                        own: true,
+                        symbol,
+                        name,
+                        count: it.count,
+                    }),
+                }
+                false
+            });
+            if left > 0 {
+                all.push(Pickup {
+                    kind,
+                    own: false,
+                    symbol,
+                    name: plain,
+                    count: left,
+                });
+            }
+        }
+        all
+    }
+
+    /// The name of the item `id` of the type `kind`. A broken item is gone,
+    /// and an implant has no item, so the name of the type has to do there.
+    pub(super) fn name_of(&self, game: &Mission, id: Option<u64>, kind: Item) -> ItemName {
+        let item = id.and_then(|id| game.world.instance(id));
+        match item.filter(|it| it.kind == kind) {
+            Some(it) => self.instance_name(game, it),
+            None => ItemName::plain(self.item(game, kind).1),
+        }
+    }
+
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
-        let robot = game.world.robot_item(it.id);
-        let label = robot.and_then(|state| state.label.as_deref());
-        let plain = label.unwrap_or_else(|| self.item(game, it.kind).1);
-        self.own_name(&game.world, it.id, plain)
+        self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }
 
     /// As in BN, a label replaces `plain`, the time that a conjured item has
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
-        let label = state.and_then(|s| s.label()).and_then(written);
         let mut item = ItemName {
-            name: label.unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
@@ -113,6 +191,11 @@ mod tests {
         assert!((0..40).all(|room| item.fit(room).width() <= room));
         assert_eq!(written(" Ada\n\u{1b}B "), Some("Ada  B".into()));
         assert_eq!(written(" \n"), None);
+        assert_eq!(written("\u{202e}\u{2069}"), None);
+        assert_eq!(
+            written("RTL \u{202e}abc\u{2028}d"),
+            Some("RTL abc d".into())
+        );
         assert_eq!(written(&"x".repeat(1 << 20)).unwrap().len(), LETTERS);
     }
 }

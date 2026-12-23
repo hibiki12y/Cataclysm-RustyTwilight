@@ -269,10 +269,9 @@ impl View {
         }
         let gun = game.world.wielded_ranged()?;
         let ammo = self.ammo_text(&game.world, &gun, true);
-        let name = fit_name(
-            self.item(game, gun.weapon).1,
-            usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()),
-        );
+        let name = self
+            .name_of(game, game.world.weapon_instance(), gun.weapon)
+            .fit(usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()));
         Some(self.paint(
             if gun.ammo.is_none() { AMBER } else { WATER },
             format!("{name} {ammo}"),
@@ -568,7 +567,8 @@ impl View {
                 }
             }
         } else if let Some(gun) = world.wielded_ranged() {
-            rows.push(self.paint(PALE, label(self.item(game, gun.weapon).1)));
+            let name = self.name_of(game, world.weapon_instance(), gun.weapon);
+            rows.push(self.paint(PALE, name.fit(width)));
             let mut ammo = self.ammo_text(world, &gun, false);
             if let Some(id) = world.weapon_instance() {
                 if let Some(mode) = world.fire_mode(id) {

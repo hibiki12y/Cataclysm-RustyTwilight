@@ -77,15 +77,19 @@ impl View {
 
     pub(super) fn encounter_gear(&self, game: &Mission, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        let hand = game
-            .world
+        let world = &game.world;
+        let hand = world
             .weapon()
-            .map_or(tr("맨손", "Unarmed"), |item| self.item(game, item).1);
+            .map(|kind| self.name_of(game, world.weapon_instance(), kind));
         let keys = tr(
             "  [,] 줍기   [;] 장착·내려놓기   ",
             "  [,] Take   [;] Equip / drop   ",
         );
-        let weapon = fit_name(hand, usize::from(cols).saturating_sub(keys.width()));
+        let room = usize::from(cols).saturating_sub(keys.width());
+        let weapon = hand.map_or_else(
+            || fit_name(tr("맨손", "Unarmed"), room),
+            |name| name.fit(room),
+        );
         format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
     }
 

@@ -450,7 +450,7 @@ impl View {
             Some(CombatPage::Armor(events)) => {
                 lines.push(self.paint(AMBER, line(tr("방어구 손상", "ARMOR DAMAGE"))));
                 for event in events {
-                    let (_, name) = self.item(game, event.item);
+                    let name = self.name_of(game, Some(event.id), event.item);
                     let state = if event.destroyed {
                         tr("파괴", "Destroyed").to_owned()
                     } else {

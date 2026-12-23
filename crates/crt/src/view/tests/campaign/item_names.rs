@@ -50,6 +50,101 @@ fn a_label_a_note_and_the_time_left_show_in_the_lists() {
     shows(&s, &[("메모: Lent by Bo", "Note: Lent by Bo")]);
 }
 
+/// A search has to find what the player reads in the list. The labelled
+/// hammer shows no other name than "Ada", so search for that in the pack and
+/// on the ground. The name of the type still finds it with the others, and
+/// the order by name puts it where its label belongs.
+#[test]
+fn a_search_finds_an_item_by_its_label() {
+    let mut s = hammers("search");
+    let ada = id_of(&s, "hammer", 0);
+    let found = |s: &Session| -> Vec<_> {
+        let rows = s.menu.rows(&s.mission.world, s.mode);
+        rows.iter().map(|it| it.id).collect()
+    };
+    s.replay(";/Ada.").unwrap();
+    assert_eq!(found(&s), [ada]);
+    shows(&s, &[("Ada", "Ada")]);
+    s.replay("/hammer.").unwrap();
+    assert_eq!(found(&s), [0, 1, 2].map(|nth| id_of(&s, "hammer", nth)));
+    s.replay("/.t").unwrap();
+    assert_eq!(found(&s)[0], ada);
+    s.cancel();
+    s.replay(&format!(";{ada}.,/ada.")).unwrap();
+    assert_eq!(found(&s), [ada]);
+}
+
+/// Put three hammers on the ground and take them back one by one. The report
+/// below the map has to tell them apart as the lists do, also after a reload.
+#[test]
+fn the_report_of_a_pickup_shows_the_label() {
+    let mut s = hammers("pickup");
+    let ids = [0, 1, 2].map(|nth| id_of(&s, "hammer", nth));
+    for id in ids {
+        s.replay(&format!(";{id}.")).unwrap();
+    }
+    for (id, name) in ids.into_iter().zip(["Ada", "hammer", "*hammer*"]) {
+        s.replay(&format!(",{id}.")).unwrap();
+        let report = format!(" {name} × 1");
+        shows(&s, &[(report.as_str(), report.as_str())]);
+        s = reload(&s);
+        shows(&s, &[(report.as_str(), report.as_str())]);
+    }
+}
+
+/// The map names the gun in the hands beside its rounds. Wield a labelled
+/// shotgun: the label has to stand there and not the type.
+#[test]
+fn the_map_shows_the_label_of_the_gun_in_the_hands() {
+    let mut s = hammers_and("gun", |save| {
+        let gun = json!({"typeid":"mossberg_500","item_vars":{"item_label":"Bea"}});
+        save["player"]["inv"].as_array_mut().unwrap().push(gun);
+    });
+    let gun = id_of(&s, "mossberg_500", 0);
+    s.replay(&format!(";{gun}e")).unwrap();
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.weapon_instance(), Some(gun));
+    shows(&s, &[("Bea 0/", "Bea 0/")]);
+}
+
+/// The trader refuses more items than one line can name. A small screen must
+/// still show the number of each, and the goods below them.
+#[test]
+fn a_long_list_of_refused_items_is_complete() {
+    let mut s = hammers_and("refused", |save| {
+        let more = (0..14)
+            .map(|n| json!({"typeid":"knife_butcher","item_vars":{"item_label":n.to_string()}}));
+        save["player"]["inv"].as_array_mut().unwrap().extend(more);
+    });
+    let w = &mut s.mission.world;
+    let east = w.player().neighbor(crt_core::Direction::East).unwrap();
+    w.spawn_npc("NPC_homeless_broker", east).unwrap();
+    let knives: Vec<_> = (0..14).map(|nth| id_of(&s, "knife_butcher", nth)).collect();
+    let plain = id_of(&s, "hammer", 1);
+    s.replay("\"s").unwrap();
+    screens(&s, |_, screen| {
+        let named: Vec<_> = screen.split_whitespace().collect();
+        for id in &knives {
+            assert!(named.contains(&&*format!("#{id}")), "#{id} {screen}");
+        }
+        assert!(screen.contains(&format!("#{plain} ×1  hammer")), "{screen}");
+    });
+}
+
+/// A label can hold signs that turn the direction of writing. One of them
+/// would reverse the rest of the row on a terminal, so no screen may hold it.
+#[test]
+fn a_label_cannot_turn_the_direction_of_a_row() {
+    let mut s = hammers_and("direction", |save| {
+        save["player"]["inv"][0]["item_vars"]["item_label"] = json!("RTL \u{202e}abc");
+    });
+    for key in [';', 'i'] {
+        s.key(key).unwrap();
+        shows(&s, &[("RTL abc", "RTL abc")]);
+        s.cancel();
+    }
+}
+
 /// A neighbor buys the plain hammer only. The list must say which items of
 /// the pack it leaves out for their own label or note, and the plain one is
 /// not among them.

@@ -275,7 +275,7 @@ impl World<'_> {
                     .iter()
                     .any(|(kind, _)| self.item_id(*kind) == "autoclave");
             let data = self.map.catalog();
-            self.last_pickups = self.items.take_at(target, |kind| {
+            let (stacks, ids) = self.items.take_at(target, |kind| {
                 convoy && data.item_id(kind) == "rmi2_corpse"
                     || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
                     || advanced
@@ -284,6 +284,8 @@ impl World<'_> {
                             "autoclave" | "medium_storage_battery" | "jug_plastic"
                         )
             });
+            self.last_pickups = stacks;
+            self.note_own_pickups(ids);
         }
         if moved
             && self.gun_wear_enabled()
