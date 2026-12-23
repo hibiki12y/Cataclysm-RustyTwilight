@@ -231,42 +231,31 @@ impl View {
                 )
             }),
         ];
-        let hold = if world.webbed() > 0 {
-            self.paint(
-                DANGER,
-                line(&format!(
-                    "{} ×{}   {} -{}   {}",
-                    tr("거미줄 얽힘", "Webbed"),
-                    world.webbed(),
-                    tr("속도", "Speed"),
-                    world.web_speed_penalty(),
-                    tr("G 탈출 시도", "G attempt escape")
-                )),
-            )
-        } else if world.mount_webbed() > 0 {
-            self.paint(
-                DANGER,
-                line(&format!(
-                    "{} ×{}   {}",
-                    tr("탈것 거미줄", "Mount web"),
-                    world.mount_webbed(),
-                    tr("G 탈출 시도", "G attempt escape")
-                )),
-            )
-        } else if world.grabbed() {
-            self.paint(
-                DANGER,
-                line(&format!(
-                    "{} {}   {}",
-                    tr("붙잡힘", "Grabbed"),
-                    world.grabbers().count(),
-                    tr("G 탈출 시도", "G attempt escape")
-                )),
-            )
-        } else {
+        // A web does not hide a grab. G tears the web first.
+        let mut holds = Vec::new();
+        if world.webbed() > 0 {
+            holds.push(format!(
+                "{} ×{}   {} -{}",
+                tr("거미줄 얽힘", "Webbed"),
+                world.webbed(),
+                tr("속도", "Speed"),
+                world.web_speed_penalty()
+            ));
+        }
+        if world.mount_webbed() > 0 {
+            let label = tr("탈것 거미줄", "Mount web");
+            holds.push(format!("{label} ×{}", world.mount_webbed()));
+        }
+        if world.grabbed() {
+            let label = tr("붙잡힘", "Grabbed");
+            holds.push(format!("{label} {}", world.grabbers().count()));
+        }
+        lines.push(if holds.is_empty() {
             self.paint(MINT, line(tr("붙잡히지 않음", "Free to move")))
-        };
-        lines.push(hold);
+        } else {
+            holds.push(tr("G 탈출 시도", "G attempt escape").into());
+            self.paint(DANGER, line(&holds.join("   ")))
+        });
         if menu.page != Effects {
             for condition in technique_details(&self.language.conditions(game), width) {
                 lines.push(self.paint(DANGER, line(&condition)));

@@ -795,6 +795,37 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     assert_eq!(s.mission.world.webbed(), 0);
 }
 
+/// Start in a web beside a zombie and let time pass until it grabs the
+/// survivor. The tactics page must name the grab beside the web, because
+/// tearing the web alone does not free the survivor.
+#[test]
+fn a_web_does_not_hide_a_grab() {
+    let mut game = dojo(&[], true);
+    let w = &mut game.world;
+    w.enable_environment(crt_core::Calendar::default(), 42)
+        .unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.add_field(w.player(), crt_core::FieldKind::Web, 3)
+        .unwrap();
+    w.finish_start_observation().unwrap();
+    while !w.grabbed() {
+        assert!(w.hp() > 0);
+        w.advance_time(100).unwrap();
+    }
+    let mut s = Session::new(game);
+    s.key('@').unwrap();
+    shows(
+        &s,
+        &[
+            ("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            ("붙잡힘 1", "Grabbed 1"),
+            ("G 탈출 시도", "G attempt escape"),
+        ],
+    );
+}
+
 /// Pick the built-in kicking stance with a real knife equipped. Both the
 /// style and weapon pages explain the override without advancing the clock.
 #[test]
