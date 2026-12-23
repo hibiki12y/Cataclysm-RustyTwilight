@@ -4,13 +4,14 @@
 use super::super::World;
 use crate::{
     catalog::{FurnitureTools, ItemDefinition},
-    crafting::{Consumption, CraftStop, Requirements},
+    crafting::{Consumption, CraftStop, Fixture, Requirements},
     gates, Direction, Item, Outcome, Point,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
 
 const GRID_POWER: &str = "USES_GRID_POWER";
+const USE_EXAMINE: &str = "use_furn_fake_item";
 const BATTERY: &str = "battery";
 /// Fuels that a refuel also takes from the ground.
 const GROUND_FUELS: &[&str] = &["charcoal", "coal_lump"];
@@ -21,6 +22,9 @@ const DEFAULT_MAX_ML: u64 = 1_000_000;
 pub(in crate::world) enum Reach<'a> {
     /// The own square and the neighbours.
     Near,
+    /// An ordinary repair: as `Near`, but only the furniture that BN lets the
+    /// survivor repair with.
+    Repair,
     /// Spells: the own square, and no furniture.
     Underfoot,
     /// Only this tool of this square, for its examination.
@@ -107,7 +111,7 @@ impl<'a> World<'a> {
     ) -> Vec<Fixed<'a>> {
         let (squares, only): (Vec<Point>, _) = match *reach {
             Reach::Underfoot => return Vec::new(),
-            Reach::Near => (
+            Reach::Near | Reach::Repair => (
                 std::iter::once(self.player)
                     .chain(
                         Direction::ALL
@@ -128,6 +132,9 @@ impl<'a> World<'a> {
         };
         let mut found = Vec::new();
         for at in squares {
+            if matches!(reach, Reach::Repair) && !self.uses_fake_tools(at) {
+                continue;
+            }
             let mut grid = None;
             for (tool, _, def) in self.tools_on(at) {
                 if only.is_some_and(|only| only != tool) {
@@ -157,7 +164,32 @@ impl<'a> World<'a> {
         found
     }
 
-    /// The tools of the furniture there that have this use action.
+    /// `use_furn_fake_item`: BN uses the tools of this furniture only if
+    /// that is its examine action.
+    pub(in crate::world) fn uses_fake_tools(&self, at: Point) -> bool {
+        self.map
+            .at(at)
+            .and_then(|cell| cell.furniture)
+            .is_some_and(|f| f.site.examine.as_deref() == Some(USE_EXAMINE))
+    }
+
+    /// The definition of a tool that some furniture has.
+    pub(in crate::world) fn pseudo_tool(&self, id: &str) -> Option<&'a ItemDefinition> {
+        let data = self.map.catalog();
+        self.table().tools().find(|tool| *tool == id)?;
+        data.definition_for_item(data.item_kind(id)?)
+    }
+
+    /// The definitions of all tools that furniture has.
+    pub(in crate::world) fn pseudo_tools(&self) -> impl Iterator<Item = &'a ItemDefinition> + '_ {
+        let data = self.map.catalog();
+        self.table()
+            .tools()
+            .filter_map(move |id| data.definition_for_item(data.item_kind(id)?))
+    }
+
+    /// The tools of the furniture there that have this use action. Empty if
+    /// an examination of the furniture does not use them.
     pub(in crate::world) fn furniture_tools_for(
         &self,
         at: Point,
@@ -165,6 +197,7 @@ impl<'a> World<'a> {
     ) -> Vec<FurnitureTool> {
         self.tools_on(at)
             .into_iter()
+            .filter(|_| self.uses_fake_tools(at))
             .filter(|(_, _, def)| {
                 def.use_actions.contains(action)
                     || def.uses.values().any(|used| used.action == action)
@@ -242,18 +275,57 @@ impl<'a> World<'a> {
     pub fn furniture_report_fits(&self, usage: &Consumption, stop: Option<CraftStop>) -> bool {
         let open = self.in_wave(gates::ITEMS_FURNITURE_TOOLS);
         let new_stop = matches!(stop, Some(CraftStop::Charges | CraftStop::Tool));
+        let mut seen = BTreeSet::new();
         (open || usage.fixtures.is_empty() && !new_stop)
-            && usage.fixtures.iter().all(|f| {
-                self.map.at(f.at).is_some() && self.map.catalog().item_kind(&f.tool).is_some()
+            && usage
+                .fixtures
+                .iter()
+                .all(|f| seen.insert((f.at.x, f.at.y, f.tool.as_str())) && self.fixture_fits(f))
+    }
+
+    /// Whether a plan can have written this payment: energy from a grid tool,
+    /// fuel of its own kind from any other, never both and never nothing.
+    fn fixture_fits(&self, fixture: &Fixture) -> bool {
+        let Some(def) = self.pseudo_tool(&fixture.tool) else {
+            return false;
+        };
+        if self.map.at(fixture.at).is_none() {
+            return false;
+        }
+        if def.flags.contains(GRID_POWER) {
+            return fixture.kj > 0 && fixture.fuel.is_empty();
+        }
+        let data = self.map.catalog();
+        fixture.kj == 0
+            && !fixture.fuel.is_empty()
+            && fixture.fuel.iter().all(|used| {
+                used.count > 0
+                    && used.holder.is_none()
+                    && !used.recoverable
+                    && (1..=self.items.last_id).contains(&used.id)
+                    && data
+                        .item_kind(&used.kind)
+                        .and_then(|kind| data.ammo_stats(kind))
+                        .is_some_and(|ammo| {
+                            ammo.ammo_type != BATTERY && def.tool_ammo.contains(&ammo.ammo_type)
+                        })
             })
     }
 
     /// The ammo items that the tools there can be filled with: the default
     /// ammo of each of their ammo types, without batteries.
     pub(in crate::world) fn furniture_fuels(&self, at: Point) -> Vec<&'a str> {
+        self.fuels_of(self.tools_on(at).into_iter().map(|(_, _, def)| def))
+    }
+
+    /// The fuels of these tools, ordered by id.
+    pub(in crate::world) fn fuels_of(
+        &self,
+        tools: impl Iterator<Item = &'a ItemDefinition>,
+    ) -> Vec<&'a str> {
         let data = self.map.catalog();
         let mut fuels = BTreeSet::new();
-        for (_, _, def) in self.tools_on(at) {
+        for def in tools {
             for caliber in def.tool_ammo.iter().filter(|c| *c != BATTERY) {
                 fuels.extend(data.caliber_ammo(caliber).into_iter().find(|id| {
                     data.item_kind(id)
@@ -533,7 +605,8 @@ mod tests {
                     {"type":"furniture","id":"f_store","name":"battery","symbol":"B",
                         "move_cost_mod":0,"required_str":5,"active":["battery",{"max_stored":100}]},
                     {"type":"furniture","id":"f_game","name":"arcade","symbol":"G",
-                        "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_game"},
+                        "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_game",
+                        "examine_action":"use_furn_fake_item"},
                     {"type":"TOOL","id":"fake_game","name":"game","flags":["USES_GRID_POWER"],
                         "charges_per_use":1,"use_action":["PLAY_GAME"]}
                 ])
@@ -629,5 +702,65 @@ mod tests {
             assert!(w.craft(recipes, "box", 1).is_err(), "{stored}");
             assert_eq!(w.elapsed_moves(), moves);
         }
+    }
+
+    /// BN refuses to examine any furniture from a mount, so the fuel of a
+    /// forge stays where it is while the survivor rides.
+    #[test]
+    fn nothing_is_examined_from_a_mount() {
+        use crate::{character::CharacterProfile, Direction, GeneratedMap, Outcome, Spawn};
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":["...","..F","..."],"fill_ter":"t_floor","furniture":{"F":"f_forge"}
+        }))
+        .unwrap();
+        let home = Point { x: 0, y: 1 };
+        let horse = Spawn::new(crate::SpawnKind::Monster, "mon_horse", home, 1);
+        let map = GeneratedMap {
+            map: spec.build(game()).unwrap(),
+            spawns: vec![horse],
+        };
+        let mut w = World::from_frontier(map, 42, Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let survivor = crate::Survivor::new(game());
+        w.set_survivor(survivor).unwrap();
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.skills.insert("survival".into(), 1);
+        w.enable_training(&profile).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        let calendar = Calendar::new(0, 12, 30).unwrap();
+        w.enable_senses(calendar).unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(calendar, 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_animal_mounts(175).unwrap();
+        w.enable_animal_care().unwrap();
+        for name in ["cattlefodder", "horse_tack"] {
+            let id = w.place_single_by_id(home, name).unwrap();
+            assert!(matches!(w.pickup(id), Outcome::PickedUp(_)));
+        }
+        let forge = Point { x: 2, y: 1 };
+        w.place_single_by_id(forge, "charcoal").unwrap();
+        let unload = |w: &World| {
+            w.work_offers(Worker::Survivor, &Target::Square(forge))
+                .into_iter()
+                .find(|o| o.job.id == "furniture_unload")
+                .unwrap()
+                .plan
+        };
+        assert!(unload(&w).is_ok());
+        w.feed_animal(Direction::West).unwrap();
+        w.toggle_animal_tack(Direction::West).unwrap();
+        w.mount_animal(Direction::West).unwrap();
+        assert!(w.is_riding());
+        // The rider now stands where the horse was.
+        w.player = Point { x: 1, y: 1 };
+        assert_eq!(unload(&w).unwrap_err().en, "Not while riding.");
     }
 }

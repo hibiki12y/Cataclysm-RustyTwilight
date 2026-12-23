@@ -5,16 +5,13 @@
 //! its line out of [`CLOSED_ACTIONS`].
 use super::super::super::World;
 use crate::{
+    catalog::ManualNoise,
     crafting::RepairOutcome,
     gates,
-    work::{Choice, Finish, Job, Order, Plan, Target, Words, Worker},
+    work::{Answer, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
     Point,
 };
-use anyhow::{bail, Result};
-
-/// `moves` and `noise` of the `manualnoise` action of BN's fake_billybass.
-const NOISE_MOVES: u32 = 100;
-const NOISE_VOLUME: u8 = 50;
+use anyhow::{bail, ensure, Context, Result};
 
 /// Actions of furniture tools that no rule does yet, with the name of each in
 /// both languages. The menu shows them with the reason.
@@ -38,6 +35,55 @@ pub(super) fn square(order: &Order) -> Result<Point> {
 
 pub(super) fn gone() -> Words {
     Words::new("도구가 사라졌습니다.", "The tool is gone.")
+}
+
+/// BN refuses to examine any furniture from a mount.
+pub(super) fn on_foot(world: &World<'_>) -> Result<(), Words> {
+    if world.is_riding() {
+        return Err(Words::new("탄 채로는 할 수 없습니다.", "Not while riding."));
+    }
+    Ok(())
+}
+
+fn low_charges() -> Words {
+    Words::new("충전량이 부족합니다.", "Not enough charges.")
+}
+
+/// The actor of the noise tool there, its charges and their cost, if it can
+/// sing now. `manualnoise_actor::use` looks at them before any move passes.
+fn noise_of(world: &World<'_>, at: Point) -> Result<(String, u32, ManualNoise), Words> {
+    on_foot(world)?;
+    let Some(tool) = world.furniture_tools_for(at, "manualnoise").pop() else {
+        return Err(gone());
+    };
+    let id = world.item_id(tool.item).to_owned();
+    let Some(def) = world.pseudo_tool(&id) else {
+        return Err(gone());
+    };
+    if tool.charges < def.charges_per_use {
+        return Err(low_charges());
+    }
+    let actor = def.manual_noise.unwrap_or_default();
+    Ok((id, def.charges_per_use, actor))
+}
+
+/// Whether furniture has this tool and a repair with it takes these moves.
+fn repairs_in(world: &World<'_>, tool: &str, moves: u32) -> bool {
+    let recipes = world.map().catalog().recipe_catalog();
+    world.pseudo_tool(tool).is_some() && recipes.is_ok_and(|r| r.repair_takes(tool, moves))
+}
+
+/// What every saved job of this file has in common.
+fn saved(work: &Work, moves: bool) -> Result<()> {
+    ensure!(
+        work.notes.is_null()
+            && work.order.answer == Answer::None
+            && matches!(work.order.target, Target::Square(_))
+            && moves,
+        "impossible record of {}",
+        work.job
+    );
+    Ok(())
 }
 
 fn split(pick: &str) -> Option<(&str, u64)> {
@@ -111,6 +157,14 @@ pub(super) const REPAIR: Job = Job {
         })
     },
     ready: |world, work| repair_of(world, &work.order).map(drop),
+    check: |world, work| {
+        let (tool, item) = split(&work.order.pick).context("invalid repair choice")?;
+        ensure!(
+            (1..=world.items.last_id).contains(&item),
+            "repair of an unknown item"
+        );
+        saved(work, repairs_in(world, tool, work.total))
+    },
     pace: |world, work| world.activity_pace("ACT_REPAIR_ITEM", work.order.worker),
     finish: |world, work| {
         let at = square(&work.order)?;
@@ -143,35 +197,37 @@ pub(super) const NOISE: Job = Job {
             vec![Choice::default()]
         }
     },
-    plan: |_, _| {
+    plan: |world, order| {
+        let at = square(order).map_err(|_| gone())?;
+        let (_, _, actor) = noise_of(world, at)?;
         Ok(Plan {
-            moves: NOISE_MOVES,
+            moves: actor.moves,
             note: None,
         })
     },
+    ready: |world, work| {
+        let at = square(&work.order).map_err(|_| gone())?;
+        noise_of(world, at).map(drop)
+    },
+    check: |world, work| {
+        ensure!(work.order.pick.is_empty(), "unexpected noise choice");
+        let mut actors = world.pseudo_tools().filter_map(|def| def.manual_noise);
+        saved(work, actors.any(|actor| actor.moves == work.total))
+    },
     finish: |world, work| {
         let at = square(&work.order)?;
-        let Some(tool) = world.furniture_tools_for(at, "manualnoise").pop() else {
-            return Ok(Finish {
-                said: vec![gone()],
-                next: None,
-            });
-        };
-        let id = world.item_id(tool.item).to_owned();
-        let cost = world
-            .map()
-            .catalog()
-            .definition_for_item(tool.item)
-            .map_or(0, |def| def.charges_per_use);
-        let said = if tool.charges < cost {
-            Words::new("충전량이 부족합니다.", "Not enough charges.")
-        } else {
-            world.pay_furniture(at, &id, cost)?;
-            world.noise(at, NOISE_VOLUME, world.elapsed_moves);
-            Words::new(
-                "벽걸이 물고기가 노래합니다!",
-                "The mounted fish starts to sing!",
-            )
+        let said = match noise_of(world, at) {
+            Err(words) => words,
+            Ok((id, cost, actor)) => {
+                world.pay_furniture(at, &id, cost)?;
+                if actor.volume > 0 {
+                    world.noise(at, actor.volume, world.elapsed_moves);
+                }
+                Words::new(
+                    "벽걸이 물고기가 노래합니다!",
+                    "The mounted fish starts to sing!",
+                )
+            }
         };
         Ok(Finish {
             said: vec![said],
@@ -199,11 +255,13 @@ pub(super) const CLOSED: Job = Job {
             })
             .collect()
     },
-    plan: |_, _| {
+    plan: |world, _| {
+        on_foot(world)?;
         Err(Words::new(
             "아직 할 수 없는 동작입니다.",
             "This cannot be done yet.",
         ))
     },
+    check: |_, _| bail!("a refused job cannot be in progress"),
     ..Job::PLAIN
 };

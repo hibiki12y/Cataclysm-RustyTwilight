@@ -118,6 +118,36 @@ impl ContainerStats {
     }
 }
 
+/// `moves` and `noise` of BN's manualnoise_actor. Both default to zero.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ManualNoise {
+    pub moves: u32,
+    pub volume: u8,
+}
+
+impl ManualNoise {
+    /// The actor after this record, which keeps, replaces or extends the
+    /// inherited actions like `actions::apply`.
+    fn apply(record: &Value, old: Option<Self>) -> Option<Self> {
+        let own = record.get("use_action");
+        let list = own.or_else(|| record["extend"].get("use_action"));
+        let found = list.and_then(|value| {
+            let list = value
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+            list.iter().find(|a| a["type"] == "manualnoise")
+        });
+        let new = found.map(|a| Self {
+            moves: u32::try_from(a["moves"].as_i64().unwrap_or(0)).unwrap_or(0),
+            volume: a["noise"].as_i64().unwrap_or(0).clamp(0, 255) as u8,
+        });
+        match own {
+            Some(_) => new,
+            None => old.or(new),
+        }
+    }
+}
+
 /// Shared data for one concrete item type. Charged items specify mass per
 /// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -194,6 +224,9 @@ pub struct ItemDefinition {
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
+    /// The `manualnoise` actor, for tools of furniture.
+    #[serde(skip)]
+    pub(crate) manual_noise: Option<ManualNoise>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -1182,6 +1215,7 @@ impl Loaded {
             def.fuel_j = (1000. * energy).round() as u32;
         }
         actions::apply(record.row, &mut def.uses);
+        def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
             let actions = action

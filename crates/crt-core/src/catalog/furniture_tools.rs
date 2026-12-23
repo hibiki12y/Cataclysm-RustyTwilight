@@ -26,6 +26,11 @@ impl FurnitureTools {
             .map(String::as_str)
     }
 
+    /// Every tool of any furniture, some more than once.
+    pub fn tools(&self) -> impl Iterator<Item = &str> {
+        self.rows.values().flatten().map(String::as_str)
+    }
+
     /// The furniture that has tools.
     #[cfg(test)]
     pub(crate) fn furniture(&self) -> impl Iterator<Item = &str> {

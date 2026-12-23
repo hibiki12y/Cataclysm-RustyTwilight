@@ -299,7 +299,7 @@ impl<'a> Mission<'a> {
                         && m.before == 0
                         && t.moves >= r.moves
                         && t.after <= t.encumbrance
-                        && r.consumption.charges() == t.charges
+                        && r.consumption.total_charges() == u64::from(t.charges)
                         && match m.outcome {
                             Refitted => {
                                 t.action == Adjustment::Refit && state.is_some_and(|a| a.fitted)

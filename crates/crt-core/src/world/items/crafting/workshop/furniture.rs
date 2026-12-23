@@ -70,6 +70,9 @@ impl World<'_> {
         if !self.in_wave(gates::ITEMS_FURNITURE_TOOLS) || !self.repair_outcomes() {
             return Vec::new();
         }
+        if !self.uses_fake_tools(at) {
+            return Vec::new();
+        }
         let Some(furniture) = self.map().at(at).and_then(|cell| cell.furniture) else {
             return Vec::new();
         };

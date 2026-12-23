@@ -340,13 +340,19 @@ fn no_kj(kj: &u32) -> bool {
 impl Consumption {
     /// Charges of all tools, wherever they came from.
     pub fn charges(&self) -> u32 {
+        u32::try_from(self.total_charges()).unwrap_or(u32::MAX)
+    }
+
+    /// As [`Consumption::charges`], exact also for the numbers of a forged
+    /// report.
+    pub fn total_charges(&self) -> u64 {
         let fuel = self.fixtures.iter().flat_map(|f| &f.fuel);
         self.tools
             .iter()
             .chain(fuel)
             .map(|used| used.count)
             .chain(self.fixtures.iter().map(|f| f.kj))
-            .fold(0, u32::saturating_add)
+            .fold(0, |sum, n| sum.saturating_add(u64::from(n)))
     }
 
     /// The entry of this tool of furniture, added at the end if it is new.

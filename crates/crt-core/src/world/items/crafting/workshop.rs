@@ -396,7 +396,7 @@ impl World<'_> {
         id: u64,
         known: &BTreeSet<String>,
     ) -> Result<Plan> {
-        self.repair_plan_reaching(recipes, id, known, &Reach::Near)
+        self.repair_plan_reaching(recipes, id, known, &Reach::Repair)
     }
 
     fn repair_plan_reaching(

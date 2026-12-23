@@ -1,13 +1,15 @@
 //! Refuel and unload the furniture that burns fuel:
 //! `iexamine::reload_furniture` of BN.
 use super::super::super::World;
-use super::tools::square;
+use super::tools::{on_foot, square};
 use crate::{
     gates,
-    work::{Answer, Ask, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Worker},
+    work::{
+        Answer, Ask, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work, Worker,
+    },
     Outcome, Point,
 };
-use anyhow::{bail, Context};
+use anyhow::{bail, ensure, Context, Result};
 
 /// `to_moves( 5_seconds )` for any amount.
 const REFUEL_MOVES: u32 = 500;
@@ -20,8 +22,52 @@ fn burner(world: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
     let (Worker::Survivor, &Target::Square(at)) = (worker, target) else {
         return None;
     };
-    let furniture = world.map().at(at)?.furniture?;
-    (furniture.site.examine.as_deref() == Some(EXAMINE)).then_some(at)
+    burns(world, at).then_some(at)
+}
+
+fn burns(world: &World<'_>, at: Point) -> bool {
+    world
+        .map()
+        .at(at)
+        .and_then(|cell| cell.furniture)
+        .is_some_and(|f| f.site.examine.as_deref() == Some(EXAMINE))
+}
+
+/// The square of the order, if the furniture there still takes this fuel and
+/// the survivor can examine it.
+fn refuels(world: &World<'_>, order: &Order) -> Result<Point, Words> {
+    on_foot(world)?;
+    let at = square(order).map_err(|_| no_furniture())?;
+    let takes = burns(world, at) && world.furniture_fuels(at).contains(&order.pick.as_str());
+    takes.then_some(at).ok_or_else(no_furniture)
+}
+
+/// The square and the stack of the order, if that stack still lies on the
+/// furniture.
+fn unloads(world: &World<'_>, order: &Order) -> Result<(Point, u64), Words> {
+    on_foot(world)?;
+    let gone = || Words::new("연료가 없습니다.", "The fuel is gone.");
+    let at = square(order).map_err(|_| gone())?;
+    let id: u64 = order.pick.parse().map_err(|_| gone())?;
+    let there = burns(world, at) && world.fuel_stacks(at).iter().any(|s| s.0 == id);
+    there.then_some((at, id)).ok_or_else(gone)
+}
+
+fn no_furniture() -> Words {
+    Words::new("연료를 넣을 수 없습니다.", "It takes no such fuel.")
+}
+
+/// What both saved jobs have in common.
+fn saved(work: &Work, moves: u32, answer: bool) -> Result<()> {
+    ensure!(
+        work.notes.is_null()
+            && answer
+            && matches!(work.order.target, Target::Square(_))
+            && work.total == moves,
+        "impossible record of {}",
+        work.job
+    );
+    Ok(())
 }
 
 fn name<'a>(world: &'a World<'_>, id: &'a str) -> &'a str {
@@ -32,7 +78,7 @@ fn name<'a>(world: &'a World<'_>, id: &'a str) -> &'a str {
 }
 
 fn plan_refuel(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
-    let at = square(order).map_err(|e| Words::new(e.to_string(), e.to_string()))?;
+    let at = refuels(world, order)?;
     let fuel = name(world, &order.pick);
     let have = world.fuel_available(at, &order.pick);
     if have == 0 {
@@ -83,10 +129,28 @@ pub(super) const REFUEL: Job = Job {
             .collect()
     },
     plan: plan_refuel,
+    ready: |world, work| refuels(world, &work.order).map(drop),
+    check: |world, work| {
+        let fuels = world.fuels_of(world.pseudo_tools());
+        ensure!(fuels.contains(&work.order.pick.as_str()), "unknown fuel");
+        saved(
+            work,
+            REFUEL_MOVES,
+            matches!(work.order.answer, Answer::Amount(1..)),
+        )
+    },
     finish: |world, work| {
-        let at = square(&work.order)?;
         let Answer::Amount(amount) = work.order.answer else {
             bail!("how much fuel is missing");
+        };
+        let at = match refuels(world, &work.order) {
+            Ok(at) => at,
+            Err(words) => {
+                return Ok(Finish {
+                    said: vec![words],
+                    next: None,
+                })
+            }
         };
         let fuel = work.order.pick.clone();
         let moved = world.load_fuel(at, &fuel, u32::try_from(amount).unwrap_or(u32::MAX))?;
@@ -138,8 +202,7 @@ pub(super) const UNLOAD: Job = Job {
             .collect()
     },
     plan: |world, order| {
-        let gone = || Words::new("연료가 없습니다.", "The fuel is gone.");
-        let id = order.pick.parse().map_err(|_| gone())?;
+        let (_, id) = unloads(world, order)?;
         match world.fuel_carry(id) {
             Outcome::PickedUp(_) => Ok(Plan {
                 moves: UNLOAD_MOVES,
@@ -147,13 +210,27 @@ pub(super) const UNLOAD: Job = Job {
             }),
             Outcome::TooHeavy => Err(Words::new("너무 무겁습니다.", "It is too heavy.")),
             Outcome::NoStorage => Err(Words::new("넣을 곳이 없습니다.", "No room to carry it.")),
-            _ => Err(gone()),
+            _ => Err(Words::new("연료가 없습니다.", "The fuel is gone.")),
         }
     },
+    ready: |world, work| unloads(world, &work.order).map(drop),
+    check: |world, work| {
+        let id: u64 = work.order.pick.parse().context("invalid fuel stack")?;
+        ensure!(
+            (1..=world.items.last_id).contains(&id),
+            "unknown fuel stack"
+        );
+        saved(work, UNLOAD_MOVES, work.order.answer == Answer::None)
+    },
     finish: |world, work| {
-        let id = work.order.pick.parse().context("invalid fuel stack")?;
-        world.unload_fuel(id)?;
-        Ok(Finish::default())
+        let said = match unloads(world, &work.order) {
+            Ok((_, id)) => {
+                world.unload_fuel(id)?;
+                Vec::new()
+            }
+            Err(words) => vec![words],
+        };
+        Ok(Finish { said, next: None })
     },
     ..Job::PLAIN
 };

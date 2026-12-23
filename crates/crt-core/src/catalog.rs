@@ -77,11 +77,11 @@ pub(crate) use food::duration;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
 pub(crate) use furniture_tools::FurnitureTools;
 pub use injury::{BandageTreatment, InjuryRules};
-pub(crate) use items::RobotUse;
 pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
     SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
+pub(crate) use items::{ManualNoise, RobotUse};
 pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub(crate) use magic::Followup as SpellStep;
