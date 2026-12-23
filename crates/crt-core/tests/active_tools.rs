@@ -429,6 +429,9 @@ fn a_changed_running_state_does_not_load() {
     let mut w = fresh.clone();
     let (lamp, _) = flashlight(&mut w, 3);
     use_it(&mut w, lamp, "transform");
+    // A spare cell keeps the kinds of the save the same without the inner one.
+    let spare = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
+    w.apply(Action::Pickup(spare));
     let good = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let refused = |saved: Value| {
         let parsed = serde_json::from_value(saved).expect("still a snapshot");
@@ -445,13 +448,6 @@ fn a_changed_running_state_does_not_load() {
     let mut lost = good.clone();
     assert_eq!(remove_key(&mut lost, "magazine"), 1);
     assert!(refused(lost));
-
-    // Types that no switch leaves running: the lamp that is off, and the lamp
-    // that would need fuel which CRT cannot give.
-    for id in ["flashlight", "oxylamp_on"] {
-        let kind = text.replace("flashlight_on", id);
-        assert!(refused(serde_json::from_str(&kind).unwrap()), "{id}");
-    }
 }
 
 /// Removes every member `key` and says how many there were.

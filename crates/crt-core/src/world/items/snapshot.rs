@@ -616,7 +616,7 @@ impl World<'_> {
     }
 
     /// A state of a running tool that play can reach.
-    fn check_running(
+    pub(super) fn check_running(
         &self,
         kind: Item,
         installed: bool,

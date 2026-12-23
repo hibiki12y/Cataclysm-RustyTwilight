@@ -917,6 +917,22 @@ mod tests {
         assert_eq!(w.tool_kind(id), Some(lit));
     }
 
+    /// A restored item may run only if a switch can leave its type running.
+    /// The off form of a lamp cannot, and neither can a lamp that would need
+    /// fuel which CRT cannot give.
+    #[test]
+    fn only_a_type_that_a_switch_leaves_running_restores_as_running() {
+        let (w, _) = torch();
+        let check = |id: &str| {
+            let kind = data().item_kind(id).unwrap();
+            w.check_running(kind, false, 0, Some(1)).is_ok()
+        };
+        assert!(check("flashlight_on"));
+        for id in ["flashlight", "oxylamp_on"] {
+            assert!(!check(id), "{id}");
+        }
+    }
+
     /// Every row of the two tables is a flag or an action of BN. A row that
     /// matches nothing would not open its tool when its owner deletes it.
     #[test]
