@@ -7,6 +7,8 @@ mod calendar;
 mod checkout;
 #[path = "../collapse.rs"]
 mod collapse;
+#[path = "../consoles.rs"]
+mod consoles;
 #[path = "../entrances.rs"]
 mod entrances;
 #[path = "../environment.rs"]

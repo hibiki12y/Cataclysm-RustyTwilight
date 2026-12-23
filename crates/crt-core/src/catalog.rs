@@ -59,6 +59,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::mapgen::annotations::Snippets;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -261,6 +262,8 @@ pub struct Catalog {
     /// What `source` and `mod_files` held when this catalog was read.
     files: Option<optional::DataFiles>,
     pub(crate) late: Late,
+    /// Lab notes and recordings of terminals.
+    pub(crate) terminal_texts: Snippets,
     /// Shared with the map library that was read together with this catalog.
     pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
@@ -826,6 +829,7 @@ struct Sources {
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
+    terminal_texts: Snippets,
 }
 
 impl Sources {
@@ -1008,6 +1012,9 @@ impl Sources {
                 return Ok(());
             }
             "snippet" => {
+                if crate::world::TERMINAL_TEXTS.iter().any(|c| text.contains(c)) {
+                    self.terminal_texts.add(&serde_json::from_str(text)?);
+                }
                 if let Some(maps) = &mut self.maps {
                     maps.add_snippets(text)?;
                 }
@@ -1142,6 +1149,7 @@ impl Sources {
             source: None,
             files: None,
             late: Late::default(),
+            terminal_texts: self.terminal_texts,
             token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
