@@ -355,10 +355,10 @@ fn a_password_runs_the_command_and_alerts_ask_again() {
     for command in &view.commands {
         assert_eq!(command.denial, Some(CommandDenial::Password));
     }
-    // S is 0 + 2 for the broken password and 1 + 2 for the other one.
+    // Both passwords are broken now: S is the alert alone, counted twice.
     let cost: Vec<_> = view.commands.iter().map(|c| c.hack.unwrap()).collect();
     assert_eq!((cost[0].security, cost[0].cost), (2, 12));
-    assert_eq!((cost[1].security, cost[1].cost), (3, 15));
+    assert_eq!((cost[1].security, cost[1].cost), (2, 12));
     let mut w = data.reload(EXPERT, &w);
     w.hack_command(AT, 0).unwrap();
     data.resumes(EXPERT, w);
@@ -539,6 +539,8 @@ fn a_worn_suit_stops_the_shock() {
     let data = login(3, &["damage"]).load("immune");
     for wear in [false, true] {
         let mut w = data.world(NOVICE);
+        // Armor of the data is worn only with the combat rules.
+        w.enable_combat().unwrap();
         let suit = w.place_single_by_id(p(13, 12), "suit").unwrap();
         assert!(matches!(w.apply(Action::Pickup(suit)), Outcome::PickedUp(_)));
         if wear {
