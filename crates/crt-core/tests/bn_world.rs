@@ -417,13 +417,16 @@ fn native_fields_and_storage_are_live_after_reload() {
         .unwrap();
     assert_eq!(resumed.grid(), w.grid());
     for world in [&mut w, &mut resumed] {
-        world.advance_time(6000).unwrap();
+        // The zombie of the save would kill the survivor within a minute,
+        // and time ends with that blow.
+        world.advance_time(3000).unwrap();
+        assert!(world.hp() > 0);
         let age = world
             .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
             .unwrap();
         // As in BN, the wooden floor under the fire gives 2 s of fuel one
         // second in three, and in the others the fire ages by 10 per level.
-        assert_eq!(age, 771);
+        assert_eq!(age, 441);
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),

@@ -1,6 +1,6 @@
 //! The screen of a draft: totals and limits from the rules, then one side.
 use super::super::{fit_name, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
-use super::wrap;
+use super::nested_mark;
 use crate::controls::{CommunityMenu, Session};
 use crt_core::community::{Npc, Refusal};
 use unicode_width::UnicodeWidthStr;
@@ -144,20 +144,14 @@ impl View {
                 refusal = fold(&text, width);
             }
         }
-        // A stock is a count without room for a label. Say why these wait.
-        let labelled = world
-            .instances()
-            .filter(|it| it.position.is_none() && !it.equipped)
-            .filter(|it| world.npc_refuses_state(npc.id, it.id))
-            .map(|it| format!("#{}", it.id))
-            .collect::<Vec<_>>();
-        if menu.input == crate::controls::CommunityInput::Sell && !labelled.is_empty() {
-            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
-            // Leave three rows for the goods and three for the lines below.
-            let limit = rows.saturating_sub(lines.len() + refusal.len() + 5).max(1);
-            for text in wrap(title, &labelled, width, limit) {
-                lines.push(self.paint(DIM, line(&text)));
-            }
+        // Leave three rows for the goods and three for the lines below.
+        let limit = rows.saturating_sub(lines.len() + refusal.len() + 5).max(1);
+        for text in self.unsold(menu, world, npc.id, width, limit) {
+            lines.push(self.paint(DIM, line(&text)));
+        }
+        let buys = menu.input == crate::controls::CommunityInput::Buy;
+        if let Some(left) = world.restock_in(npc.id).filter(|_| buys) {
+            lines.push(self.paint(DIM, line(&lang.next_delivery(left))));
         }
         let goods = menu.goods(world, npc);
         // The refusal, the hint and the close line stay below the list.
@@ -187,10 +181,12 @@ impl View {
                 ),
             };
             let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+            // What a sale takes along with a container.
+            let inside = (row.physical).map_or(String::new(), |n| nested_mark(lang, world, n));
             lines.push(self.paint(
                 color,
                 line(&format!(
-                    "{marker} {} [{chosen}]  {price}{id}×{}  {name}",
+                    "{marker} {} [{chosen}]  {price}{id}×{}  {name}{inside}",
                     i + 1,
                     row.quantity
                 )),

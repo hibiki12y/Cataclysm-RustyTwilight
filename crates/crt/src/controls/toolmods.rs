@@ -37,7 +37,11 @@ pub(crate) fn row(tool: u64, job: ToolModJob) -> Option<u64> {
         ToolModJob::Fit { part } => part,
         ToolModJob::Remove => 0,
     };
-    (tool < HALF && part < HALF).then(|| part * HALF + tool)
+    if tool < HALF && part < HALF {
+        Some(part * HALF + tool)
+    } else {
+        None
+    }
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {

@@ -432,6 +432,49 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
     lines
 }
 
+impl View {
+    /// The carried items that a sale list leaves out, with the reason. A stock
+    /// is a count without room for a label or for some contents, such as a
+    /// liquid. The two reasons share `limit` lines.
+    fn unsold(
+        &self,
+        menu: &CommunityMenu,
+        world: &World,
+        npc: u32,
+        width: usize,
+        limit: usize,
+    ) -> Vec<String> {
+        if menu.input != CommunityInput::Sell {
+            return Vec::new();
+        }
+        let refused = |test: &dyn Fn(u64) -> bool| -> Vec<_> {
+            world
+                .instances()
+                .filter(|it| it.position.is_none() && !it.equipped && test(it.id))
+                .map(|it| format!("#{}", it.id))
+                .collect()
+        };
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut lines = Vec::new();
+        for (title, items) in [
+            (
+                tr("내용물이 있어 못 팖:", "Not sold, has contents:"),
+                refused(&|id| world.npc_refuses_contents(npc, id)),
+            ),
+            (
+                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
+                refused(&|id| world.npc_refuses_state(npc, id)),
+            ),
+        ] {
+            if !items.is_empty() {
+                let left = limit.saturating_sub(lines.len()).max(1);
+                lines.extend(wrap(title, &items, width, left));
+            }
+        }
+        lines
+    }
+}
+
 /// The worst hurt body part of a resident and how many others are hurt.
 fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
     let hurt: Vec<_> = parts.iter().filter(|(_, p)| p.hp < p.max).collect();
@@ -1753,36 +1796,11 @@ impl View {
             )));
             reserved += 1;
         }
-        // A stock is a count without room for a label or for some contents,
-        // such as a liquid. Say why these items wait.
-        let reasons = [
-            (true, tr("내용물이 있어 못 팖:", "Not sold, has contents:")),
-            (
-                false,
-                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
-            ),
-        ];
-        for (contents, title) in reasons {
-            let refused: Vec<_> = world
-                .instances()
-                .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
-                .filter(|it| {
-                    if contents {
-                        world.npc_refuses_contents(npc.id, it.id)
-                    } else {
-                        world.npc_refuses_state(npc.id, it.id)
-                    }
-                })
-                .map(|it| format!("#{}", it.id))
-                .collect();
-            if !refused.is_empty() {
-                // Leave three rows for the goods themselves.
-                let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
-                for text in wrap(title, &refused, width, limit) {
-                    lines.push(self.paint(DIM, line(&text)));
-                    reserved += 1;
-                }
-            }
+        // Leave three rows for the goods themselves.
+        let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+        for text in self.unsold(menu, world, npc.id, width, limit) {
+            lines.push(self.paint(DIM, line(&text)));
+            reserved += 1;
         }
         if let Some(left) = world.restock_in(npc.id).filter(|_| menu.input == Buy) {
             lines.push(self.paint(DIM, line(&self.language.next_delivery(left))));

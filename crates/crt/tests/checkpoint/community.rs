@@ -37,7 +37,7 @@ fn resident_reference_matches_the_offer() {
 /// the first confirmation only asks. Keys that are refused must be atomic.
 #[test]
 fn trade_preserves_credit_and_row_identity() {
-    let crt = Sandbox::pinned("");
+    let crt = Sandbox::new("");
     let sell = crt.replay(&["--campaign", "--replay", "ws\"s1", "--save", SAVE]);
     assert_eq!(sell["community"]["goods"][0]["physical"], 12);
     assert_eq!(sell["community"]["goods"][0]["price"], 2625);

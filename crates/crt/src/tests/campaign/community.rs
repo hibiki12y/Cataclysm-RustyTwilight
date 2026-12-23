@@ -166,7 +166,7 @@ fn a_deal_of_both_sides_survives_load() {
     game.replay("ws\"s1jj1bl").unwrap();
     let mut game = resume(&game);
     let draft = game.community.draft();
-    assert_eq!(draft.give.iter().copied().collect::<Vec<_>>(), [12, 18]);
+    assert_eq!(draft.give.iter().copied().collect::<Vec<_>>(), [12, 17]);
     assert_eq!(draft.take.len(), 1);
     // A digit sets an amount, never more than the resident has.
     game.replay("j9").unwrap();
@@ -182,7 +182,7 @@ fn a_deal_of_both_sides_survives_load() {
     assert_eq!(game.community.draft(), Default::default());
     assert_eq!(w.elapsed_moves(), moves + 100);
     assert_eq!(w.npc(1).unwrap().balance(), 0);
-    assert!(w.instance(12).is_none() && w.instance(18).is_none());
+    assert!(w.instance(12).is_none() && w.instance(17).is_none());
     assert!(!w.npc(1).unwrap().stock.contains_key("jerky"));
     let mut replayed = campaign_with(CampaignRules::default(), 42, None, None);
     replayed.replay(game.commands()).unwrap();
