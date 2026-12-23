@@ -462,3 +462,300 @@ fn notes_tell_repetition_and_nesting() {
     assert!(nested.contains(&(VehicleSource::Symbol, false, 0)));
     assert!(nested.contains(&(VehicleSource::Nested, true, 0)));
 }
+
+fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// Make every request of an object certain and undamaged. Says whether it has any.
+fn certain(object: &mut Value) -> bool {
+    let mut found = false;
+    let mut force = |entry: &mut Value| {
+        entry["chance"] = json!(100);
+        entry["status"] = json!(0);
+        found = true;
+    };
+    if let Some(list) = object.get_mut("place_vehicles").and_then(Value::as_array_mut) {
+        list.iter_mut().for_each(&mut force);
+    }
+    if let Some(map) = object.get_mut("vehicles").and_then(Value::as_object_mut) {
+        for value in map.values_mut() {
+            match value.as_array_mut() {
+                Some(list) => list.iter_mut().for_each(&mut force),
+                None => force(value),
+            }
+        }
+    }
+    found
+}
+
+/// One bundled record, rebuilt under ids of its own.
+struct Record {
+    label: String,
+    ids: Vec<String>,
+}
+
+/// A copy of the checkout whose vehicle records are certain, with one map for each record that
+/// uses symbols or a nested map.
+fn bundled() -> (Data, Vec<Record>, [usize; 4]) {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let root = std::env::temp_dir().join(format!("crt-vehicle-bundled-{}", std::process::id()));
+    let mut paths = vec![];
+    files(&source, &mut paths);
+    paths.sort();
+    let (mut extra, mut records, mut counts) = (vec![], vec![], [0; 4]);
+    for path in paths {
+        let target = root.join(path.strip_prefix(&source).unwrap());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let text = std::fs::read(&path).unwrap();
+        let mut rows: Value = match serde_json::from_slice(&text) {
+            Ok(rows) if text.windows(8).any(|w| w == b"vehicles") => rows,
+            _ => {
+                std::fs::write(target, text).unwrap();
+                continue;
+            }
+        };
+        for row in rows.as_array_mut().into_iter().flatten() {
+            let n = records.len();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            if row["type"] == "palette" {
+                if !certain(row) {
+                    continue;
+                }
+                counts[0] += 1;
+                let marks: Vec<_> = row["vehicles"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .enumerate()
+                    .map(|(i, key)| (3 + 6 * (i as u16 % 3), 4 + 8 * (i as u16 / 3), key.clone()))
+                    .collect();
+                // The other squares get a character of no meaning, not a blank, which a
+                // palette may fill with deep water.
+                let mut lines = vec![vec!["`".to_owned(); 24]; 24];
+                for (x, y, key) in marks {
+                    lines[usize::from(y)][usize::from(x)] = key;
+                }
+                let lines: Vec<String> = lines.into_iter().map(|l| l.concat()).collect();
+                let id = format!("vt{n}");
+                extra.push(json!({"type":"mapgen","method":"json","om_terrain":id,
+                    "object":{"fill_ter":"t_floor","rows":lines,"palettes":[row["id"]]}}));
+                records.push(Record {
+                    label: format!("palette {}", row["id"].as_str().unwrap()),
+                    ids: vec![id],
+                });
+                continue;
+            }
+            if row["type"] != "mapgen" {
+                continue;
+            }
+            let nested = row["nested_mapgen_id"].as_str().map(str::to_owned);
+            let symbols = row["object"].get("vehicles").is_some();
+            if !certain(&mut row["object"]) || !symbols && nested.is_none() {
+                continue;
+            }
+            let mut copy = row.clone();
+            let id = format!("vt{n}");
+            let (label, ids) = match nested {
+                Some(chunk) => {
+                    counts[if symbols { 1 } else { 2 }] += 1;
+                    if !symbols {
+                        counts[3] += row["object"]["place_vehicles"].as_array().unwrap().len();
+                    }
+                    copy["nested_mapgen_id"] = json!(format!("vn{n}"));
+                    let at = |i: usize| 6.min(24 - row["object"]["mapgensize"][i].as_u64().unwrap());
+                    extra.push(copy);
+                    extra.push(json!({"type":"mapgen","method":"json","om_terrain":id,
+                        "object":{"fill_ter":"t_floor",
+                            "place_nested":[{"chunks":[format!("vn{n}")],"x":at(0),"y":at(1)}]}}));
+                    (format!("{name} {chunk}"), vec![id])
+                }
+                None => {
+                    counts[1] += 1;
+                    let mut ids = vec![];
+                    let mut rename = |v: &mut Value| {
+                        let new = format!("{id}_{}", ids.len());
+                        ids.push(new.clone());
+                        *v = json!(new);
+                    };
+                    match copy["om_terrain"].as_array_mut() {
+                        Some(list) if list.iter().any(Value::is_array) => list
+                            .iter_mut()
+                            .flat_map(|l| l.as_array_mut().unwrap())
+                            .for_each(&mut rename),
+                        _ => rename(&mut copy["om_terrain"]),
+                    }
+                    let label = format!("{name} {}", row["om_terrain"]);
+                    extra.push(copy);
+                    (label, ids)
+                }
+            };
+            records.push(Record { label, ids });
+        }
+        std::fs::write(target, rows.to_string()).unwrap();
+    }
+    std::fs::write(root.join("vehicle_copies.json"), Value::Array(extra).to_string()).unwrap();
+    let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+    data.vehicle_catalog().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    (Data { data, maps }, records, counts)
+}
+
+/// Every bundled record with a symbol or a nested map puts its vehicle on the noted square with
+/// a model of the named group. Each record is built by itself, with a sure chance. A request
+/// that cannot be placed must be in the list below, with its reason.
+#[test]
+fn every_bundled_record_places_its_vehicles() {
+    let (d, records, counts) = bundled();
+    // Palettes, maps with symbols, nested maps with coordinates and their entries.
+    assert_eq!(counts, [8, 73, 55, 65]);
+    let groups = d.vehicles().groups();
+    let mut missing = vec![];
+    for record in &records {
+        let mut requests = 0;
+        for id in &record.ids {
+            // The survivor's square refuses a vehicle, so try from two corners and keep the
+            // attempt that places the most.
+            let mut best: Option<(usize, Vec<String>)> = None;
+            let mut built = false;
+            for corner in [[0_u16, 0], [23, 23]] {
+            let map = match d.maps.build_start(&d.data, id, 11) {
+                Ok(generated) => generated.map,
+                Err(_) => break,
+            };
+            built = true;
+            let open = (0..24)
+                .flat_map(|y| (0..24).map(move |x| [x, y]))
+                .map(|[x, y]| p(corner[0].abs_diff(x), corner[1].abs_diff(y)))
+                .find(|&at| map.at(at).is_some_and(|c| c.move_cost().is_some()));
+            let Some(Ok(mut w)) = open.map(|at| World::new(map, at)) else {
+                continue;
+            };
+            let mut found = vec![];
+            let mut count = 0;
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_vehicles(d.vehicles(), Calendar::default())
+                .unwrap();
+            let notes: Vec<_> = w
+                .annotated_map()
+                .unwrap()
+                .annotations()
+                .filter_map(|a| match &a.note {
+                    Note::Vehicle(v) if v.source != VehicleSource::Section => {
+                        Some((a.position, v.clone()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            w.populate_vehicle_sections(None, 11).unwrap();
+            // A dense layer crowds itself at a sure chance, so there one square of each
+            // request is enough. A map with few requests must place every one.
+            let few = notes.len() <= 6;
+            let mut placed_names = std::collections::BTreeSet::new();
+            let mut lost = vec![];
+            for (at, note) in notes {
+                count += 1;
+                let placed = w.vehicle_at(at).is_some_and(|v| {
+                    let known = v.prototype == note.vehicle
+                        || groups
+                            .get(&note.vehicle)
+                            .is_some_and(|g| g.iter().any(|(name, _)| *name == v.prototype));
+                    v.is_wreck() || v.origin == at && known
+                });
+                if placed {
+                    placed_names.insert(note.vehicle);
+                } else {
+                    let reason = why(&d, &w, &note, at);
+                    lost.push((note.vehicle, at, reason));
+                }
+            }
+            for (name, at, reason) in lost {
+                if few {
+                    found.push(format!("{}: {name} at {},{} | {reason}", record.label, at.x, at.y));
+                } else if placed_names.insert(name.clone()) {
+                    found.push(format!("{}: {name}", record.label));
+                }
+            }
+            if best.as_ref().is_none_or(|(_, lost)| found.len() < lost.len()) {
+                best = Some((count, found));
+            }
+            }
+            if !built {
+                missing.push(format!("{}: not built", record.label));
+                requests += 1;
+            }
+            if let Some((count, lost)) = best {
+                requests += count;
+                missing.extend(lost);
+            }
+        }
+        if requests == 0 {
+            missing.push(format!("{}: no request on the map", record.label));
+        }
+    }
+    missing.sort();
+    assert_eq!(missing, UNPLACED, "{missing:#?}");
+}
+
+fn why(d: &Data, w: &World<'_>, note: &crt_core::annotations::VehicleNote, at: Point) -> String {
+    let names: Vec<String> = d.vehicles().groups().get(&note.vehicle).map_or_else(
+        || vec![note.vehicle.clone()],
+        |g| g.iter().map(|(n, _)| n.clone()).collect(),
+    );
+    let turns = note.rotation / 90;
+    let outside = names.iter().filter(|name| {
+        d.vehicles().prototypes()[*name].parts.iter().any(|part| {
+            let [x, y] = part.offset.map(i32::from);
+            let (x, y) = [(x, y), (-y, x), (-x, -y), (y, -x)][turns as usize];
+            let (x, y) = (x + i32::from(at.x), y + i32::from(at.y));
+            !(0..24).contains(&x) || !(0..24).contains(&y)
+        })
+    }).count();
+    let cell = w.map().at(at).unwrap();
+    format!(
+        "outside {outside}/{} models, {} {:?}, player {:?}, on {:?}",
+        names.len(),
+        cell.terrain.id,
+        cell.furniture.map(|f| &f.id),
+        w.player(),
+        w.vehicle_at(at).map(|v| (&v.prototype, v.origin)),
+    )
+}
+
+/// The requests of the bundled records that place nothing, each with its reason.
+const UNPLACED: [&str; 21] = [
+    // No copy of these records builds as a start map, so their requests are not checked here.
+    "bridges [\"bridge\"]: not built",
+    "bungalow30 \"bungalow30\": not built",
+    "dams [\"dam\"]: not built",
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    DAIRY,
+    // This variant maps a symbol that it does not draw.
+    "lab_nested_medical lab_medical_9x9_N: no request on the map",
+    "mapgen-test [\"mapgen-test\"]: not built",
+    // Models of the group reach past the edge of the map and are refused, as in BN.
+    "megastore \"megastore_parking\": city_vehicles at 22,11 | outside 67/81 models, t_pavement None, player Point { x: 0, y: 0 }, on None",
+    "megastore \"megastore_parking\": city_vehicles at 5,20 | outside 20/81 models, t_pavement None, player Point { x: 0, y: 0 }, on None",
+    "megastore \"megastore_parking\": city_vehicles at 5,5 | outside 14/81 models, t_pavement None, player Point { x: 0, y: 0 }, on None",
+    "residential_lawn_nested res_backyard_kayaks: not built",
+];
+
+const DAIRY: &str = "farm_dairy_2 [[\"farm_dairy_twd_1\",\"farm_dairy_twd_2\",\"farm_dairy_twd_3\",\"farm_dairy_twd_4\"],[\"farm_dairy_twd_5\",\"farm_dairy_twd_6\",\"farm_dairy_twd_7\",\"farm_dairy_twd_8\"],[\"farm_dairy_twd_9\",\"farm_dairy_twd_10\",\"farm_dairy_twd_11\",\"farm_dairy_twd_12\"]]: not built";
