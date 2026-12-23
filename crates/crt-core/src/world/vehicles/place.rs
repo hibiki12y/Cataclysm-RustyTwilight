@@ -1,6 +1,9 @@
 //! Roll a mapgen variant once per zone. A multi-section map shares its
 //! placement rolls. Only the section containing an origin attempts a spawn.
+mod condition;
+mod notes;
 mod office;
+mod wreck;
 use super::{data::Rules, World, FACINGS};
 use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};

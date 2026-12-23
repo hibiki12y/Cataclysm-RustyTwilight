@@ -1,5 +1,8 @@
 //! Firing mode belongs to a physical gun. Choosing a mode does not cost
 //! time or disturb aim. DEFAULT can itself be a multi-round mode.
+
+mod auxiliary;
+
 use super::World;
 use anyhow::{ensure, Context, Result};
 

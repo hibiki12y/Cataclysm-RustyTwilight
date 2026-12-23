@@ -9,13 +9,16 @@ mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
 mod hazard;
+mod map_notes;
 mod messages;
 mod mission;
 mod mod_notice;
 mod residents;
+mod safe_mode;
 mod terminal;
 #[cfg(test)]
 mod tests;
+mod translate;
 mod view;
 
 use std::collections::hash_map::RandomState;

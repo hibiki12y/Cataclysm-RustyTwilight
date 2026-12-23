@@ -23,6 +23,8 @@ use std::{
 mod conditions;
 mod effects;
 mod papers;
+mod progress;
+mod risk;
 mod topics;
 mod variables;
 use conditions::{Condition, Who};

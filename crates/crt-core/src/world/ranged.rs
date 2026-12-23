@@ -1,11 +1,20 @@
 //! Single shots, bursts, deliberate aim and throwing.
 //! All costs here are raw moves. World::apply converts them to elapsed time once.
 
+mod ammo_effects;
+mod cone;
+mod disabling_ammo;
 mod explosion;
 pub(super) use explosion::BlastQueue;
+mod flash;
 pub(super) mod flight;
 mod imported;
+mod incendiaries;
+mod natural;
+mod powered;
 mod pulse;
+mod spread;
+mod turret;
 
 use anyhow::{ensure, Result};
 use serde::Serialize;

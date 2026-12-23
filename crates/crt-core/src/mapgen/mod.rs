@@ -1,8 +1,10 @@
 //! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
 pub mod annotations;
+mod cargo;
 mod convoy;
 mod encounters;
+mod extras;
 mod firearms;
 mod groups;
 pub use firearms::FoundFirearm;
@@ -15,12 +17,15 @@ mod known;
 mod library;
 mod loot;
 mod monster_placement;
+mod neighbors;
 mod nested;
 mod paint;
 mod palette;
+mod predecessor;
 mod radiation;
 mod region;
 mod sites;
+mod slimepit;
 mod spawn;
 pub(crate) mod spawn_rates;
 mod start;

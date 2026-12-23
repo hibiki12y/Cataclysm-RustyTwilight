@@ -2,10 +2,13 @@
 //! Fields are derived from the current map. Only observations and dated
 //! stimuli are persistent, so a parked zone never uses another zone's trail.
 
+mod creatures;
 mod field;
+mod hearing;
 mod passages;
 mod passive;
 mod save;
+mod traits;
 
 use std::{collections::BTreeMap, sync::Arc};
 

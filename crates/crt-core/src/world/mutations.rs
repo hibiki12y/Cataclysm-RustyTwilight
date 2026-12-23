@@ -2,8 +2,13 @@
 //! original traits and the ordered upgrades so purification can undo them.
 
 mod abilities;
+mod allergies;
+mod armor;
+mod attacks;
 mod effects;
 mod perks;
+mod phobias;
+mod powers;
 mod progression;
 mod purification;
 use super::World;

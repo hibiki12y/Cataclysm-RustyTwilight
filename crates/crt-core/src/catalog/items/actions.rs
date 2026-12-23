@@ -7,6 +7,10 @@
 //! `ItemDefinition::use_actions` keeps only the plain strings of the item's
 //! own list. Earlier rules and their fingerprints read it, so it must not
 //! change.
+
+mod drug;
+mod practice;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};

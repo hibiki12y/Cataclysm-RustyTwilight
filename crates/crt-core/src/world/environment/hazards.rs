@@ -8,6 +8,7 @@ use crate::{BodyPart, DamageType, DamageUnit, Posture};
 use FieldKind::{Acid, ColdAir, Electricity, Fire, FungalHaze};
 use ThermalPart::*;
 
+mod contact;
 mod fungus;
 pub use fungus::FungalInfection;
 mod monsters;

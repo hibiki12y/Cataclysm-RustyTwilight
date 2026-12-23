@@ -5,10 +5,13 @@ mod clock;
 mod community;
 mod crafting;
 pub use clock::ClockStart;
+mod diary;
+mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;
 mod ranged;
 mod sector;
+mod unfinished;
 
 use campaign::Campaign;
 pub(crate) use campaign::{CampaignRules, SIDES};

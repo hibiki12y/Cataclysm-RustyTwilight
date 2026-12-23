@@ -1,9 +1,12 @@
 //! Commit a checked allocation by physical id. The same planner supports
 //! construction, recipe previews and actual fabrication.
+mod fixtures;
 mod freshness;
 mod history;
+mod imported;
 mod outcome;
 mod own_state;
+mod salvage;
 mod speed;
 mod workshop;
 pub(super) use history::History;

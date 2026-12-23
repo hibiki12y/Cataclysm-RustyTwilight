@@ -1,6 +1,7 @@
 pub(crate) mod conditions;
 pub(crate) mod radiation;
 mod route;
+mod sites;
 mod snapshot;
 
 pub(crate) use snapshot::MapDelta;

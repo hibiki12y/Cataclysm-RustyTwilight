@@ -20,6 +20,12 @@
 //! fields to these types only with a default, because the entries of many
 //! rules end in `..Job::PLAIN`, `..Plan::default()` or `..Finish::default()`.
 
+mod burrow;
+mod communion;
+mod devices;
+mod engine;
+mod helpers;
+mod pace;
 mod table;
 #[cfg(test)]
 mod tests;

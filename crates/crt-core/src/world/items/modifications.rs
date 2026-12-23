@@ -2,6 +2,7 @@
 //! and crafting history. A fitted magazine and its rounds have separate IDs.
 
 mod advanced;
+mod sawing;
 pub use advanced::{GunModFailure, GunModKit, GunModOdds};
 
 use std::borrow::Cow;

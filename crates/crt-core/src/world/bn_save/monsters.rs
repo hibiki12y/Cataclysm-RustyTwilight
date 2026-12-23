@@ -1,7 +1,10 @@
 //! BN keeps the live monster list in the avatar file. Keep initial values
 //! separate from changing attack clocks so they also identify the source
 //! creature after it leaves the imported floor.
+mod clocks;
+mod ecology;
 mod flags;
+mod pursuit;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
 use crate::world::monster_guns::GunClock;

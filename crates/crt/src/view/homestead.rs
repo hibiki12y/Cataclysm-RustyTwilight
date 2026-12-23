@@ -1,6 +1,8 @@
 //! Adjacent site work. Only the selected blueprint needs a physical
 //! requirements preview, even on a map with hundreds of available plans.
 
+mod work;
+
 use crt_core::{CropStage, Point};
 use unicode_width::UnicodeWidthStr;
 

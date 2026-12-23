@@ -4,6 +4,13 @@
 //! A rule is one row of [`RULES`]. It rolls from a stream of its own, which
 //! depends only on the game, the row and the second. A new row therefore never
 //! changes what the others do, and a rule keeps no random state in the save.
+
+mod bionics;
+mod exhaustion;
+mod radiation;
+mod sunlight;
+mod traits;
+
 use super::{World, MOVES_PER_TURN};
 use crate::random::Random;
 

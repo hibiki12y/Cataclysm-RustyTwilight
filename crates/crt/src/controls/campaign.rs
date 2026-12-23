@@ -1,6 +1,8 @@
 //! A route uses ordinary steps, including opening doors. Stop at the
 //! boundary so a second, explicit movement key selects the destination.
 
+mod route;
+
 use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, Outcome};
 

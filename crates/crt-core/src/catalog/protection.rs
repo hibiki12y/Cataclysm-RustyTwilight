@@ -1,5 +1,7 @@
 //! BN material averages, coverage and protection at different wear levels.
 
+mod portions;
+
 use std::collections::BTreeSet;
 
 use anyhow::{ensure, Context, Result};

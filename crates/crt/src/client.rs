@@ -6,6 +6,7 @@ pub(crate) mod pointer;
 #[cfg(test)]
 mod restart_tests;
 pub(crate) mod slots;
+mod sounds;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod status;
 pub(crate) mod walk;

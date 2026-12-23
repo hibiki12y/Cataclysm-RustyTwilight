@@ -1,10 +1,15 @@
 //! One implanted energy reserve in joules. A physical battery charge is
 //! one kilojoule. Ongoing drains use the same whole seconds as stamina.
 
+mod defense;
 mod fuel;
 mod generators;
 use generators::Devices;
+mod senses;
 mod surgery;
+mod survival;
+mod travel;
+mod weapons;
 use super::{Outcome, World, MOVES_PER_TURN};
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
 use anyhow::{ensure, Context, Result};

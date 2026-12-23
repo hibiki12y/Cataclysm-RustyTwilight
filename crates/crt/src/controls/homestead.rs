@@ -1,6 +1,8 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+mod work;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Construction, Direction, ItemInstance, Point};
 use serde::{Deserialize, Serialize};

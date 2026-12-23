@@ -1,33 +1,54 @@
 //! Projection of the base game's JSON onto the fields used by the simulation.
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
+mod achievements;
+mod activity;
+mod addiction;
 mod bionics;
 mod body;
 #[cfg(test)]
 pub(crate) mod checkout;
+mod clothing_mods;
 mod combat;
+mod construction;
+mod cover;
+mod creature_size;
+mod cutting;
+mod descriptions;
+mod dreams;
+mod effect_kinds;
+mod emit;
+mod enchantments;
 mod environment;
+mod fluid;
 mod food;
+mod forage;
+mod furniture_tools;
 mod injury;
 mod items;
 mod lifecycle;
+mod locks;
 mod magic;
 mod martial;
 pub mod mods;
 mod monsters;
 mod morale;
 mod mutations;
+mod npc_classes;
 pub(crate) mod optional;
 mod options;
+mod perks;
 mod protection;
 mod ranged;
 pub(crate) mod records;
+mod scores;
 mod settlement;
 mod stamina;
 pub(crate) mod status;
 pub use status::ModifierRule;
 mod tactics;
 mod traps;
+mod vitamins;
 mod weapon;
 mod workbench;
 

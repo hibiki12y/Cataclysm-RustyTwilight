@@ -1,6 +1,10 @@
 //! Clothing, gloves and a shield retain distinct physical identities. Only the
 //! shield has a chosen side, which is discarded when the shield comes off.
 
+mod burden;
+mod layers;
+mod powered;
+
 use super::{Item, ItemInstance, Outcome, World};
 use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
 

@@ -1,6 +1,9 @@
 //! Rebuild physical mounts, not a new roll of the named prototype. Restore
 //! through the fleet validator so saved cargo and every footprint are checked.
 mod cables;
+mod contents;
+mod links;
+mod parts;
 mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};

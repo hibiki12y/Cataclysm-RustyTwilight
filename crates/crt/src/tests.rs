@@ -1,5 +1,9 @@
 //! Exercise the same mission, controller and frame builder used by the interactive client.
 
+mod dialogue;
+mod look;
+mod safe_mode;
+
 use std::path::Path;
 use std::sync::OnceLock;
 

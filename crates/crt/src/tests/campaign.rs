@@ -4,6 +4,7 @@
 mod assembly;
 mod claim_reports;
 mod community;
+mod route;
 mod vehicles;
 
 use super::*;

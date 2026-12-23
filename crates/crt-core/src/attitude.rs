@@ -1,5 +1,8 @@
 //! Initial reactions to an unmodified survivor, from monster::attitude and
 //! monfaction::attitude. A monster's faction and its current mood are distinct.
+
+mod relations;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};

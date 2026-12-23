@@ -1,6 +1,8 @@
 //! Survivor movement modes and crossings. Running stays in the existing
 //! stamina system. Low stances, swimming and jobs opt in together.
 
+mod diving;
+
 use super::{
     items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Outcome, World,
 };

@@ -2,9 +2,13 @@
 //! modifiers separate from ammunition until the player chooses a load.
 
 mod damage;
+mod effects;
+mod energy;
+mod incendiaries;
 mod load;
 mod modes;
 mod modifications;
+mod payloads;
 mod pulses;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};

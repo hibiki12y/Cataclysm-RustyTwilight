@@ -1,11 +1,16 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod achievements;
 pub(crate) mod actions;
+mod butchery;
 mod campaign;
 mod character;
 mod combat;
 mod community;
+mod console;
+mod containers;
 mod crafting;
+mod diary;
 mod encounter;
 mod events;
 mod flames;
@@ -14,14 +19,19 @@ mod hands;
 mod homestead;
 mod inventory;
 mod items;
+mod layers;
+mod look;
 mod maintenance;
 pub(crate) mod marks;
+mod memorial;
 pub(crate) mod messages;
 mod mobility;
 pub(crate) mod names;
+mod natural;
 mod needs;
 pub(crate) mod notices;
 pub(crate) mod panels;
+mod pickup_rules;
 mod powers;
 mod preview;
 pub(crate) mod question;
@@ -35,11 +45,15 @@ mod senses;
 mod sight;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod snapshot;
+mod statistics;
 mod tactics;
 #[cfg(test)]
 mod tests;
+mod toolmods;
+mod transfer;
 mod traps;
 mod treatment;
+mod unfinished;
 pub(crate) mod uses;
 mod valley;
 mod vehicles;

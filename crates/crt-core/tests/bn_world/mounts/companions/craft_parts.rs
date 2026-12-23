@@ -37,7 +37,7 @@ fn crafter(s: &BnSave) -> World<'static> {
     }
     w.enable_fungal_monsters().unwrap();
     w.enable_fungal_infections().unwrap();
-    w.enable_wave(Wave::of_release("0.209.0").unwrap()).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
     w
 }
 

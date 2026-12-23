@@ -2,8 +2,23 @@
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
 mod advanced;
+mod bosses;
+mod control;
+mod deployers;
 mod effects;
+mod foraging;
+mod fungi;
 mod named;
+mod nurse;
+mod plants;
+mod robots;
+mod self_destruct;
+mod speech;
+mod spellcasting;
+mod support;
+mod swarm;
+mod trails;
+mod uncanny;
 pub use effects::CombatCondition;
 pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;

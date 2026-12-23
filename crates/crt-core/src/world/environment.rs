@@ -1,9 +1,11 @@
 //! Opt-in local climate. The clock and seed determine the weather.
 //! Only physical exposure, surviving fields and their own random stream persist.
 
+mod emit;
 mod fields;
 mod hazards;
 pub use hazards::FungalInfection;
+mod parked;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};

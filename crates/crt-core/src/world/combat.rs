@@ -1,11 +1,21 @@
 //! Optional typed melee simulation. Legacy missions keep the original combat stream.
 
 mod armor;
+mod brittle;
+mod contact;
+mod cover;
 mod fling;
+mod ignition;
+mod knockback;
+mod line_of_fire;
+mod marksmanship;
 mod mounted;
+mod practice;
 mod projectile;
+mod reactions;
 mod strikes;
 mod targets;
+mod venom;
 pub(in crate::world) use targets::Target;
 
 use anyhow::{ensure, Result};

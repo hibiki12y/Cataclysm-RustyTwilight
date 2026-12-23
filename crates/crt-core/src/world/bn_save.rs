@@ -1,20 +1,27 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
 //! The optional nearby importer reads a separate set of local world files.
 mod actors;
+mod addictions;
 mod cages;
 pub(super) use cages::PendingCage;
+mod climate;
 pub(super) mod effects;
 mod evolution;
 pub(super) use evolution::NativeEvolution;
+mod item_state;
 mod items;
 use items::{children, count, read_shield_side, Inventory};
+mod lua_state;
 pub(super) mod modifiers;
 pub(super) use actors::BODY;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
+mod options;
 mod progress;
+mod underwater;
+mod vitamins;
 use super::{loot_zones::LootZones, World};
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},

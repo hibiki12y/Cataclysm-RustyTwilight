@@ -11,6 +11,7 @@
 //! moments that a long wait may not skip in `until_timed_event`.
 
 pub(super) mod robots;
+mod temple;
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};

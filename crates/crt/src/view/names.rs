@@ -1,4 +1,7 @@
 //! The name of one physical item, which can differ from that of its type.
+
+mod korean;
+
 use std::fmt;
 
 use crt_core::{Item, ItemInstance, World};

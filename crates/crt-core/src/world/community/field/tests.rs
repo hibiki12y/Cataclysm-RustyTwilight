@@ -1,5 +1,8 @@
 //! Integration across BN map generation, resident actions, combat, zone
 //! parking and the canonical actor snapshot. Only travel is shortened.
+
+mod hub_vehicles;
+
 use super::*;
 use crate::{
     community::{CommunityCatalog, NpcAction},

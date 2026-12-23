@@ -1,6 +1,11 @@
 //! The same commands drive the map and vehicle console. Only successful
 //! actions are recorded. Cargo and batteries retain their physical item ids.
 
+mod device_list;
+mod doors;
+mod noise;
+mod security;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     vehicles::{Cooling, CoolingUnit, Vehicle, VehicleAction, VehicleWork},
@@ -24,13 +29,15 @@ use crate::{
 
 /// Everything on a vehicle that the player can switch or set, besides the
 /// older keys of the console. A system of the core that has a control brings
-/// one [`Device`] in its own module and adds it here.
-const DEVICES: &[&Device] = &[
-    #[cfg(test)]
-    &tests::LAMP,
-    #[cfg(test)]
-    &tests::WHEEL,
-];
+/// one [`Device`] in its own module and one line in `device_list.rs`.
+#[cfg(not(test))]
+use device_list::DEVICES;
+/// The same, and then the entries that only tests have.
+#[cfg(test)]
+const DEVICES: &[&Device] = &crate::controls::joined::<_, { device_list::DEVICES.len() + 2 }>(
+    device_list::DEVICES,
+    &[&tests::LAMP, &tests::WHEEL],
+);
 
 /// One kind of row in the list of devices.
 #[cfg_attr(not(test), allow(dead_code))] // Until the first device.

@@ -12,6 +12,7 @@
 //! - `vars`: `item_vars`, and what no other module reads.
 //!
 //! The walk itself and the loaded parts of guns are in this file.
+mod components;
 mod corpses;
 mod food;
 mod timers;

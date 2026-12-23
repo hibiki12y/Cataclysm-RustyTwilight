@@ -7,6 +7,7 @@ mod draw;
 mod projection;
 use projection::{map_rect, Projection, Viewport};
 mod settings;
+mod soundpack;
 mod terrain;
 pub(crate) mod title;
 

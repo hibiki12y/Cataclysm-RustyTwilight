@@ -1,8 +1,11 @@
 //! The supported subset of BN special attacks. Unknown actions remain
 //! available to a later implementation without disabling the base monster.
 
+mod contact;
+mod deployers;
 mod effects;
 mod named;
+mod spellcasting;
 pub(crate) use effects::{Affliction, AttackProfile};
 pub(crate) use named::AttackDeclaration;
 

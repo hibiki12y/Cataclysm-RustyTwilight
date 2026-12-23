@@ -4,6 +4,7 @@
 
 mod chunks;
 mod rooms;
+mod update;
 
 use std::collections::BTreeMap;
 

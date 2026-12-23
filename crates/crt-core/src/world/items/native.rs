@@ -11,6 +11,12 @@
 //! - the item is consumed, and its record goes with it.
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
+
+mod labels;
+mod taint;
+mod timers;
+mod wear;
+
 use super::{super::FADED_LIMIT, World};
 use crate::{
     character::{NativeItemState, StartingItem},

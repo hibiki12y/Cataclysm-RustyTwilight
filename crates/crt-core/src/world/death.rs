@@ -1,5 +1,6 @@
 //! Resolve a single health change after armor. Keep the amount that
 //! reached the target separate from HP actually lost and kill credit.
+mod bosses;
 mod burning;
 pub(super) use burning::{burn_moves, MAX_FIRE};
 mod bursts;
@@ -9,6 +10,7 @@ mod flames;
 mod salvage;
 #[cfg(test)]
 mod tests;
+mod vines;
 use super::{ranged::BlastQueue, Monster, Outcome, World};
 pub use flames::{FlameDeath, FlameOutcome};
 

@@ -1,5 +1,8 @@
 //! Electronic warfare changes combat allegiance without granting the
 //! ownership permissions used for riding, unloading or dismantling.
+
+mod machines;
+
 use super::{PulseState, Random, PULSE_SEED};
 use crate::{
     DamageReport, DamageType, Item, Monster, Outcome, Point, PulseRadii, World, MOVES_PER_TURN,

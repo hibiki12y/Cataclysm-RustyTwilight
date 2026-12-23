@@ -1,23 +1,44 @@
 //! Player actions and deterministic, speed-based monster turns.
 
+mod ablaze;
 mod action_points;
 mod actor_state;
+mod addiction;
 mod ailments;
 mod allies;
+mod atlas;
+mod backlog;
 mod bionics;
 mod bn_save;
+mod carriers;
 mod carry;
 mod chase;
+mod chores;
 mod combat;
 pub mod community;
+mod conditions;
+mod console;
+mod console_despawn;
+mod consumption;
+mod core_scripts;
 mod death;
+mod devices;
 mod disease;
 mod dogs;
+mod dreams;
 mod drops;
+mod enchantments;
 mod encounter;
 mod environment;
+mod exercise;
+mod exports;
 mod features;
+mod fishing;
+pub mod gates;
+mod hallucinations;
+mod hygiene;
 mod injuries;
+mod instruments;
 mod items;
 mod lifecycle;
 mod loot_zones;
@@ -27,93 +48,45 @@ mod magic;
 mod martial;
 mod mobility;
 mod monster_guns;
-pub use monster_guns::MonsterGunStatus;
+mod mood;
 mod mounts;
 mod movement;
 mod mutations;
 mod needs;
+mod option_rules;
 mod parasites;
+mod perks;
 mod ranged;
+mod recreation;
 mod rules;
 mod senses;
 mod settlement;
+mod sleep;
 mod snapshot;
 mod start_site;
+mod statistics;
 mod suffer;
+mod survey;
 mod survivor;
+mod survivor_effects;
 mod symptoms;
-pub use symptoms::EffectSymptoms;
-pub use tactics::{AttackNotice, AttackText};
 mod tactics;
-pub use tactics::CombatCondition;
 mod timed_events;
 mod training;
+mod translocation;
 mod traps;
-pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
 pub mod vehicles;
+mod vitamins;
 mod wear;
 pub mod work;
 mod worksite;
 mod zones;
 
-pub use ailments::{Dose, DoseOutcome, NativeModifier};
+pub use exports::*;
+
 use anyhow::{ensure, Context, Result};
-pub use bionics::{SurgeryPreview, SurgeryReport};
-pub use bn_save::{BnSave, NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
-pub use carry::Load;
-pub use combat::{
-    ArmorDamage, AttackPath, AttackReport, AttackSource, CombatReport, Combatant, DamageReport,
-    EquipmentBlock, Gunshot, HitResult, WeaponAttackUse,
-};
-pub use death::{FlameDeath, FlameOutcome};
-pub use disease::Disease;
-pub use dogs::{
-    LeashAction, LeashState, PetArmorAction, PetArmorState, PetBagAction, PetBagItem, PetBagSlot,
-    PetBagState, PetBond, PetFeeding, PetFeedingOutcome, PetPlayPreview, PetPlayReport,
-    PetStashActivity, PetStashChoice, PetStashEntry, PetStashPlan, PetStashReport,
-    PetTrainingPreview, PetTrainingReport,
-};
-pub use environment::{
-    BodyTemperature, EnvironmentalHarm, EnvironmentalProtection, Exposure, FungalInfection,
-    RadiationProtection, RadiationReading, Scan, ThermalClothing, ThermalPart,
-};
-pub use injuries::{Injuries, InjuryKind, PartHealth};
-pub use items::{
-    BatteryState, CellRecharge, FoodState, FoodStorage, FoodTemperature, Freshness, FungicideTaste,
-    GasMask, GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit,
-    GunModOdds, Item, ItemInstance, ItemUse, LiquidStack, RangedWeaponState, UseDenial, UseReport,
-    WaterPurification, WeaponCondition,
-};
-pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
 pub(crate) use loot_zones::LOOT_RECORDS;
-pub use loot_zones::{
-    Blueprint, BlueprintLayout, LootCatalog, LootItem, LootZone, ZoneGroup, ZoneOptions,
-    ZoneSearch, ZoneSquare, ZoneType, YOUR_FOLLOWERS, ZONE_FILTER_LIMIT, ZONE_NAME_LIMIT,
-};
-pub use magic::{
-    PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReach,
-    SpellReport, SpellStatus,
-};
-pub use martial::ActiveBuff;
-pub use mobility::Posture;
-pub use mounts::{
-    AnimalCare, AnimalProduct, AnimalWork, AnimalWorkReport, BotPayment, Livestock, MechAction,
-    MechStatus, MilkUse, MilkVessel, MountFall, MountStairBlock, RobotAmmo, RobotAmmoChange,
-    RobotAmmoSlot, RobotCard, RobotReload, RobotShutdown,
-};
-pub use mutations::PurificationPreview;
-pub use needs::{NeedDeath, Needs};
-pub use parasites::Infestation;
-pub use ranged::{ActiveExplosive, BurstReport, RangedPreview, RangedReport};
-pub use rules::Wave;
-pub use senses::Visibility;
-pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
-pub use snapshot::WorldSnapshot;
-pub use start_site::StartSite;
-pub use survivor::Survivor;
 pub(crate) use survivor::STATS;
-pub use timed_events::{TimedEvent, TimedEventKind, TimedEventNotice, TimedEventReport};
-pub use wear::{WeaponWear, WeaponWearEvent};
 
 use crate::{
     random::Random, BodyPart, Cell, Direction, Distance, Map, Point, Side, ZombieKind, ZombieStats,

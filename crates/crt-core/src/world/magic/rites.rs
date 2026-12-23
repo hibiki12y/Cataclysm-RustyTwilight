@@ -11,7 +11,9 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 
+mod body;
 mod shapes;
+mod world;
 
 /// Acid stays on a monster for at most this long.
 const CORROSION: u32 = 30;

@@ -1,6 +1,8 @@
 //! Resolve a monster's item groups independently of combat and map generation.
 //! The caller keeps the draw with the monster until it dies on a playable tile.
 
+mod state;
+
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};

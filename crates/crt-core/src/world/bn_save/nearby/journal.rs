@@ -2,6 +2,7 @@
 //! The avatar owns the history. The overmap owns the offers, and master.gsav
 //! owns the identity and terms of each mission instance.
 mod cities;
+mod factions;
 mod targets;
 use super::{actors::decode, valid_id, BnSave, Source};
 use crate::{

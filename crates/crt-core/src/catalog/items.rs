@@ -2,10 +2,13 @@
 //! As in Item_factory::load_definition, a copy observes the parent at load time.
 
 mod actions;
+mod burn;
 #[cfg(feature = "lua")]
 mod callbacks;
 mod definitions;
+mod firestarter;
 mod members;
+mod toolmods;
 pub use actions::{Transform, UseAction, UseActions, UseRule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

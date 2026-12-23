@@ -3,6 +3,8 @@
 
 mod dialogue;
 mod markers;
+mod orders;
+mod trade;
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
 
 use anyhow::{bail, ensure, Context, Result};

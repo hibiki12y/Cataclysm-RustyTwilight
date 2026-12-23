@@ -1,5 +1,7 @@
 //! Compact bionic modules and the part-specific installation limits.
 
+mod support;
+
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};

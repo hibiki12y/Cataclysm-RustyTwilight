@@ -1,5 +1,6 @@
 //! Growth and mass-based harvest entries from BN's monster and harvest tables.
 
+mod corpses;
 mod death;
 pub(crate) use death::{CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
 

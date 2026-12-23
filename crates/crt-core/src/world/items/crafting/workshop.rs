@@ -1,6 +1,8 @@
 //! Resolve one paid BN repair or disassembly. The workshop has its own
 //! reproducible roll sequence, independent of combat, previews and retries.
+mod learning;
 mod maintenance;
+mod weapons;
 use super::{history::Part, World};
 use crate::{
     crafting::{

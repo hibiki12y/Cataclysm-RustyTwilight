@@ -2,9 +2,13 @@
 //! These records are loaded only for sessions that use crafting.
 mod capabilities;
 pub(crate) use capabilities::quality_edits;
+mod gunsmith;
+mod instalments;
+mod learning;
 mod maintenance;
 pub use maintenance::{GunMaintenance, GunService};
 mod recipe;
+mod salvage;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{

@@ -1,7 +1,9 @@
 //! SkillLevel::train and the morale/fatigue curve from character_effects.cpp.
 //! Practice has a separate random stream so studying cannot reroll a hit.
+mod growth;
 mod ledger;
 mod play;
+mod rust;
 mod taste;
 pub(crate) use ledger::{Ledger, MoodRules};
 pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};

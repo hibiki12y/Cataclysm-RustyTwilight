@@ -1,6 +1,8 @@
 //! Resolve the edible slots independently of medical COMESTIBLE items.
 //! BN interprets numeric spoilage values in hours, and strings as durations.
 
+mod details;
+
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;

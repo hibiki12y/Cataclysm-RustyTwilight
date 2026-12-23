@@ -7,7 +7,16 @@
 //!
 //! State that a use leaves on the item goes into `NativeItemState`. It has
 //! the physical id as its key and follows the item everywhere.
+mod delayed;
+mod heating;
+mod instruments;
+mod media;
+mod packages;
+mod personal;
+mod surface;
+mod survey;
 mod transform;
+mod wiring;
 
 use anyhow::{bail, ensure, Context, Result};
 

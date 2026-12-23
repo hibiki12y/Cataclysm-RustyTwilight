@@ -50,3 +50,11 @@ crates/crt-core/tests/suites/*.rs merge=union
 
 # One line per subsystem, for the same reason.
 crates/crt-core/src/world/features.rs merge=union
+
+# Lists of the port with one entry on each line and nothing else. Never add a file with logic.
+crates/crt-core/src/world/gates.rs merge=union
+crates/crt-core/src/exports.rs merge=union
+crates/crt-core/src/world/exports.rs merge=union
+crates/crt/src/controls/panel_list.rs merge=union
+crates/crt/src/controls/vehicles/device_list.rs merge=union
+crates/crt/src/controls/mobility/companions/action_list.rs merge=union

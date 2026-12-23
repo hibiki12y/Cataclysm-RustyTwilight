@@ -1,6 +1,7 @@
 //! Project BN item groups onto item ids and quantities before containers, charges and damage.
 //! See Item_factory::load_item_group and Item_group::create in the BN checkout.
 
+mod bind;
 mod text;
 use std::{
     collections::{BTreeMap, HashSet},

@@ -1,6 +1,10 @@
 //! Detonate throw-activated tools on the world clock. Blast pressure and
 //! fragments use separate ranges, damage channels and armor multipliers.
 
+mod cookoff;
+mod damage;
+mod fling;
+
 use super::{ActiveExplosive, RangedReport};
 use crate::{random::Random, world::death::KillCredit};
 use crate::{

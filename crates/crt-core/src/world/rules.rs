@@ -6,13 +6,16 @@
 //! so an upgrade never changes a campaign that is already being played.
 //!
 //! To open a wave, set the workspace version in `Cargo.toml` and
-//! `Cargo.lock` and append one row to [`RELEASES`]. Nothing else changes: new
-//! campaigns, new imports and new checkpoints read the last row. A release
-//! that adds no rules repeats the number of the row above it.
+//! `Cargo.lock`, append one row to [`RELEASES`] and raise `OPEN` in
+//! `gates.rs`. Nothing else changes: new campaigns, new imports and new
+//! checkpoints read the last row. A release that adds no rules repeats the
+//! number of the row above it.
 //!
-//! A rule of wave 3 asks `world.in_wave(3)`, or `save.in_wave(3)` while a BN
-//! save is imported. State that only such a rule needs starts empty and stays
-//! out of the snapshot while it is empty, so older worlds save as before.
+//! From wave 3 on a rule never names a number. `gates.rs` has a constant for
+//! each package, and the rule asks `world.in_wave(gates::ITS_PACKAGE)`, or
+//! `save.in_wave(gates::ITS_PACKAGE)` while a BN save is imported. State that
+//! only such a rule needs starts empty and stays out of the snapshot while it
+//! is empty, so older worlds save as before.
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -20,7 +23,12 @@ use serde::{Deserialize, Serialize};
 use super::{BnSave, World};
 
 /// Every release that records a wave, oldest first, with its wave number.
-const RELEASES: &[(&str, u16)] = &[("0.207.0", 0), ("0.208.0", 1), ("0.209.0", 2)];
+const RELEASES: &[(&str, u16)] = &[
+    ("0.207.0", 0),
+    ("0.208.0", 1),
+    ("0.209.0", 2),
+    ("0.210.0", 3),
+];
 
 /// The rules a game started with. Worlds, imports and campaigns of 0.206.0
 /// and earlier have none.
@@ -113,6 +121,7 @@ impl BnSave {
 
 #[cfg(test)]
 mod tests {
+    use super::super::gates;
     use super::*;
     use crate::{Cell, Map, Point};
 
@@ -134,6 +143,23 @@ mod tests {
             assert_eq!(Wave::of_release(version), Some(Wave(*number)));
         }
         assert_eq!(Wave::of_release("0.206.0"), None);
+    }
+
+    /// A gate above the last wave would ask for rules that no game can have,
+    /// and one that waits for the next release has to follow `OPEN`. Read the
+    /// list as text, as constants cannot be counted. This also finds an entry
+    /// that is not on one line, which Git could not merge.
+    #[test]
+    fn no_gate_is_above_the_open_wave() {
+        assert_eq!(gates::OPEN, Wave::CURRENT.0);
+        let lines = include_str!("gates.rs").lines();
+        for line in lines.filter(|line| line.contains("const ")) {
+            let row = line.strip_prefix("pub const ").unwrap();
+            let (name, wave) = row.split_once(": u16 = ").unwrap();
+            let (wave, _) = wave.split_once(';').unwrap();
+            let open = wave == "OPEN" || wave.parse::<u16>().unwrap() <= gates::OPEN;
+            assert!(open, "{name} asks for wave {wave}");
+        }
     }
 
     /// The number is all that a save holds. Read back every known one and

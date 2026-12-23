@@ -4,18 +4,26 @@
 
 mod access;
 mod activities;
+mod alarm;
+mod bathing;
 mod climb;
 mod construction;
 mod crops;
+mod cutting;
+mod deployables;
 pub(super) mod examine;
 mod fluid;
+mod fungal_terrain;
 mod grid;
 mod network;
 mod overhead;
 pub use network::WirePlan;
 pub(super) use network::Wiring;
+mod processing;
 mod save;
+mod sites;
 mod smash;
+mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
 

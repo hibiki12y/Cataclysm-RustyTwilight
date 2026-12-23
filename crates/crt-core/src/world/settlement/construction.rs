@@ -1,6 +1,12 @@
 //! Building on an adjacent tile from a data-defined blueprint. The work spends
 //! the same physical components and tool charges as crafting.
 
+mod deconstruct;
+mod levels;
+mod ramps;
+mod special;
+mod support;
+
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};

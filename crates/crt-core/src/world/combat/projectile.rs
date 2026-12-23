@@ -1,5 +1,8 @@
 //! A ranged monster aims once. The intended defender keeps that error
 //! even when a wild shot crosses the original square on its way elsewhere.
+
+mod payloads;
+
 use super::{
     AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random, Target,
 };

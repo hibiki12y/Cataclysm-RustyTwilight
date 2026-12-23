@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+mod contact;
 mod guns;
 mod traits;
 pub(crate) use guns::{Firearm, GunAttack, MonsterGuns, Round};

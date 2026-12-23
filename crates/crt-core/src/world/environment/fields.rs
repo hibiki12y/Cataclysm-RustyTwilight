@@ -1,6 +1,7 @@
 //! Sparse, finite plumes. Diffusion transfers existing intensity. A closed
 //! door prevents spread, and a fire must find flammable fuel to ignite.
 
+mod fire;
 mod kinds;
 mod spill;
 

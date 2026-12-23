@@ -1,5 +1,9 @@
 //! Show the exact physical trade row and faction balance before an action.
 
+mod orders;
+mod topics;
+mod trade;
+
 use super::{
     fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };

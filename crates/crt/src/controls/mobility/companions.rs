@@ -1,5 +1,6 @@
 //! Replays record the shortest cursor path. Checkpoints retain the
 //! physical vessel or battery, including an uncommitted selection.
+mod action_list;
 #[cfg(test)]
 mod sample;
 
@@ -16,31 +17,15 @@ use serde::{Deserialize, Serialize};
 
 /// Every action of the list of animals and robots, in the order of BN's
 /// menus. A new action is its own file, such as `companions/harness.rs`, its
-/// `mod` line above and one entry here. See `actions.rs`.
-pub(super) const ACTIONS: &[&AnimalAction] = &[
-    &robots::CARD,
-    &robots::PAY,
-    &pets::PUSH,
-    &pets::LEAD,
-    &pets::RENAME,
-    &pets::BAG,
-    &pets::ARMOR,
-    &pets::PLAY,
-    &pets::TRAIN,
-    &pets::TIE,
-    &pets::LEASH,
-    &pets::MILK,
-    &pets::SHEAR,
-    &pets::SADDLE,
-    &pets::MOUNT,
-    &robots::BATTERY,
-    &robots::RELOAD,
-    &robots::UNLOAD,
-    &pets::ORDERS,
-    &robots::DEACTIVATE,
-    #[cfg(test)]
-    &sample::GREET,
-];
+/// `mod` line above and one line in `action_list.rs`. See `actions.rs`.
+#[cfg(not(test))]
+pub(super) use action_list::ACTIONS;
+/// The same, and then the entries that only tests have.
+#[cfg(test)]
+pub(super) const ACTIONS: &[&AnimalAction] = &crate::controls::joined::<
+    _,
+    { action_list::ACTIONS.len() + 1 },
+>(action_list::ACTIONS, &[&sample::GREET]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

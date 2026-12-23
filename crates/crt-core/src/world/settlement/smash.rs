@@ -8,6 +8,8 @@
 //! that changed are ordinary edits of their floor. What lost its support is
 //! kept in [`super::overhead`] for a storey that is visited later.
 
+mod clearing;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 

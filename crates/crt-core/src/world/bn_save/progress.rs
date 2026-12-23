@@ -1,6 +1,9 @@
 //! The native file records active traits and accumulated experience, not a
 //! sequence of drinks or book lessons. Keep that baseline distinct from
 //! subsequent CRT actions so a zero-turn save can be checked and restarted.
+
+mod body;
+
 use super::{BnSave, Catalog, Player, World};
 use crate::{
     world::{bionics::Bionics, magic::experience_limit, rules::Wave},

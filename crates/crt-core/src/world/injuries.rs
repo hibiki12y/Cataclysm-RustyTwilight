@@ -1,6 +1,9 @@
 //! Optional human health pools, using a separate stream for wounds and treatment.
 //! The main parts own all effects, even when the hit roll selected an eye.
 
+mod remedies;
+mod splints;
+
 use std::cmp::Reverse;
 
 use anyhow::{ensure, Context, Result};

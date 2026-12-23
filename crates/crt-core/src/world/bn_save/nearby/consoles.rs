@@ -1,5 +1,8 @@
 //! savegame_json.cpp writes alternating local points and computer records.
 //! A legacy computer without a position cannot identify an interactive tile.
+
+mod actions;
+
 use super::{offset, Abs, Chunk, Nearby, Point, Value, SUB};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};

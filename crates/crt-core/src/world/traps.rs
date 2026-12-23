@@ -1,9 +1,11 @@
 //! A trap belongs to a map square. Terrain supplies built-in traps dynamically.
 //! The survivor remembers discoveries on each floor and owns a separate RNG.
+mod anomalies;
 mod deployment;
 mod effects;
 #[cfg(feature = "lua")]
 mod scripted;
+mod temple;
 mod utilities;
 pub use deployment::{TrapBlock, TrapChoice};
 mod save;

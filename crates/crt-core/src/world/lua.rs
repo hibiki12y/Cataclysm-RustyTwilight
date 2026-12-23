@@ -3,10 +3,16 @@
 mod ai;
 mod appearance;
 mod callbacks;
+mod character;
 mod civilians;
+mod creature;
 mod devices;
+mod dispatch;
 mod drones;
+mod examine;
 mod rpg;
+mod tables;
+mod world;
 use super::World;
 use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};

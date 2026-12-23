@@ -1,20 +1,31 @@
+mod achievements;
 mod campaign;
 mod combat;
 mod community;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
+mod console;
+mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
+mod diary;
+mod extraction;
 mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
+mod layers;
 mod levels;
+mod look;
 pub(crate) mod messages;
 mod mobility;
 pub use mobility::{CompanionChoice, MobilityMenu};
+mod panel_list;
+mod pickup_rules;
 mod powers;
 pub(crate) use powers::BookLesson;
 pub use powers::{PowersMenu, PowersPage, PowersReport};
+mod sleep;
+mod statistics;
 mod tactics;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 pub(crate) mod panels;
@@ -22,6 +33,11 @@ pub(crate) use panels::{MapCursor, PanelDef, PanelMenu};
 mod ranged;
 mod rest;
 pub(crate) mod riding;
+mod throws;
+mod toolmods;
+mod transfer;
+mod turrets;
+mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
 pub(crate) use vehicles::{devices, install_suffix};
@@ -38,18 +54,33 @@ use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 use crate::{client::Question, messages::Told, mission::Mission};
 
 /// Every list that the shared list screen can show. A new list is its own
-/// file, its `mod` line above and one entry here.
-pub(crate) const PANELS: &[&PanelDef] = &[
-    &uses::PANEL,
-    &vehicles::DEVICE_LIST,
-    &messages::PANEL,
-    &mobility::actions::PANEL,
-    &zones::PANEL,
-    #[cfg(test)]
-    &panels::tests::SAMPLE,
-    #[cfg(test)]
-    &panels::tests::WAVE,
-];
+/// file, its `mod` line above and one line in `panel_list.rs`.
+#[cfg(not(test))]
+pub(crate) use panel_list::PANELS;
+/// The same, and then the entries that only tests have.
+#[cfg(test)]
+pub(crate) const PANELS: &[&PanelDef] = &joined::<_, { panel_list::PANELS.len() + 2 }>(
+    panel_list::PANELS,
+    &[&panels::tests::SAMPLE, &panels::tests::WAVE],
+);
+
+/// `list` and then `more`. Entries that only tests have stay out of the files
+/// that list the others.
+#[cfg(test)]
+const fn joined<T: Copy, const N: usize>(list: &[T], more: &[T]) -> [T; N] {
+    assert!(list.len() + more.len() == N);
+    let mut all = [more[0]; N];
+    let mut i = 0;
+    while i < N {
+        all[i] = if i < list.len() {
+            list[i]
+        } else {
+            more[i - list.len()]
+        };
+        i += 1;
+    }
+    all
+}
 
 /// A complete, deterministic run through the northern corridor.
 const TO_BATTERY: &str = "dd wwwww wwwww";

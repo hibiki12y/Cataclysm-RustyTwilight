@@ -1,5 +1,10 @@
 //! Local pursuit. Monsters cannot use the player's pathfinder, which can open doors.
 
+mod gait;
+mod residents;
+mod targets;
+mod vehicles;
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 

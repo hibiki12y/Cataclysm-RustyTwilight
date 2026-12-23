@@ -2,6 +2,10 @@
 //! [`crate::work`] explains the entry.
 //! Git keeps the lines of both branches here, so add nothing but rows and `mod`
 //! lines.
+
+mod fuel;
+mod tools;
+
 use crate::work::Job;
 
 /// One row per job, in the order of the menu.

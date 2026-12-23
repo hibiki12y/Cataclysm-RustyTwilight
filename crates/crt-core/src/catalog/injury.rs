@@ -1,5 +1,7 @@
 //! Human hit point pools and the first-aid rules for a survivor without skill bonuses.
 
+mod remedy;
+
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;

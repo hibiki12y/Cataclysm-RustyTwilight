@@ -2,6 +2,20 @@
 //! `worksite/`, and [`super::work`] explains the entry.
 //! Git keeps the lines of both branches here, so add nothing but rows and `mod`
 //! lines.
+
+mod dig;
+mod forage;
+mod hacking;
+mod interior;
+mod ledge;
+mod locks;
+mod logging;
+mod machines;
+mod marloss;
+mod payment;
+mod pry;
+mod temple;
+
 use super::work::Job;
 
 /// One row per job, in the order of the menu.

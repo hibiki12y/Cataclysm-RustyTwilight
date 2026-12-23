@@ -1,18 +1,25 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
+mod activities;
 mod actors;
 pub(super) use actors::ContainedCat;
 mod boarding;
 mod consoles;
+mod crops;
 mod daylight;
 mod extras;
 mod fixtures;
+mod fluids;
+mod hordes;
 mod husbandry;
 mod journal;
 mod lesson;
+mod limits;
+mod memory;
 mod pet_play;
 mod pet_stash;
 pub(in crate::world::bn_save) use husbandry::NativeWork;
+mod records;
 mod rider;
 pub(in crate::world::bn_save) use pet_stash::NativeStash;
 mod study;

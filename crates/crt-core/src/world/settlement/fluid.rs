@@ -1,5 +1,9 @@
 //! A local fluid network shares a single liquid family across the plumbed
 //! tanks of one 24×24 overmap tile. Only real container charges enter it.
+
+mod fixtures;
+mod network;
+
 use super::{ensure, index, point, Deserialize, Map, Point, Result, Serialize, Site, World};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

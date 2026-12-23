@@ -1,6 +1,9 @@
 //! A merchant's abstract stock cannot represent wear, a specific load, a
 //! half-empty tool or a label. Such objects stay with the resident as
 //! physical gear.
+
+mod profile;
+
 use super::{Inventory, StartingItem};
 use crate::world::bn_save::{actors::effects, effects::Shared};
 use crate::world::community::{InstructorRecord, ResidentState};

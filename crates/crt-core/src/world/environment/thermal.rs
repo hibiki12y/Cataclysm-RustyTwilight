@@ -1,6 +1,10 @@
 //! BN's temperature thresholds, clothing and wind protection, sampled on
 //! CRT's minute clock. Hands, feet and mouth have independent frost timers
 //! but share health with their corresponding arm, leg or head.
+
+mod garments;
+mod traits;
+
 use super::{ensure, Deserialize, EnvironmentalHarm, Exposure, Result, Serialize, World};
 use crate::{random::Random, BodyPart, Direction, FieldKind, Side};
 use ThermalPart::*;
