@@ -9,6 +9,8 @@ order, and --jobs 1 checks them one after another.
 """
 
 import argparse
+import copy
+import functools
 import json
 import os
 import re
@@ -891,7 +893,28 @@ def keys(name):
     )
 
 
-def compare(label, old, new):
+# Numbers of a report that may differ after an upgrade from one release:
+# (release, path, its number, the number of the next client). 0.209.0 counts
+# four more playable spells of a campaign with Arcana from 0.208.0.
+REPORT_CHANGES = [(208, ("powers", "magic", "arcana", "supported"), 180, 184)]
+
+
+def allow_changes(release, old, new):
+    """`old` with each listed number of `new`, where both are exactly as listed."""
+    for minor, path, before, after in REPORT_CHANGES:
+        allowed = copy.deepcopy(old)
+        tables = [allowed, new]
+        for key in path[:-1]:
+            tables = [t.get(key, {}) for t in tables]
+        found = [t.get(path[-1]) for t in tables]
+        if minor == release and found == [before, after]:
+            tables[0][path[-1]] = after
+            old = allowed
+    return old
+
+
+def compare(label, old, new, release=None):
+    old = allow_changes(release, old, new)
     if new != old:
         changed = sorted(
             key
@@ -983,6 +1006,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         if any(path.read_bytes() != content for path, content in before.items()):
             raise RuntimeError(f"{case} modified a protected checkpoint")
 
+    release = version(old)
     source = folder / "source.json"
     migrated = folder / "upgraded.json"
     final = folder / "finished.json"
@@ -1139,15 +1163,16 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         (turret,) = expected["monsters"]
         if expected["combat_report"] or turret["robot_ammo"] != {"9mmfmj": 1}:
             raise RuntimeError("the previous campaign enabled monster guns")
-    compare(case + " on import", opening, replay(new, ["--load", source], "", migrated))
+    check = functools.partial(compare, release=release)
+    check(case + " on import", opening, replay(new, ["--load", source], "", migrated))
     # Continuing straight from the old format and upgrading first must agree.
-    compare(
+    check(
         case + " after upgrade",
         expected,
         replay(new, ["--load", migrated], second, final),
     )
     direct = folder / "direct.json"
-    compare(
+    check(
         case + " on direct load",
         expected,
         replay(new, ["--load", source], second, direct),
@@ -1156,7 +1181,7 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         raise RuntimeError(f"{case} modified the old checkpoint")
     if final.read_bytes() != direct.read_bytes():
         raise RuntimeError(f"{case} took a different path after the extra save")
-    compare(case + " after restart", expected, replay(new, ["--load", final], ""))
+    check(case + " after restart", expected, replay(new, ["--load", final], ""))
     if case == "old_bot_off":
         # The upgraded campaign must still reject activation and leave its
         # checkpoint untouched, even though the same binary now supports it.
