@@ -337,6 +337,40 @@ fn standard_campaign_omits_spellbooks_and_mana() {
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
 
+/// What: the word beside a mutation that only strikes. Why: the list must not
+/// call horns a bare trait when they add attacks, and an earlier campaign,
+/// where they add none, must keep the old word. How: open the mutation page
+/// with HORNS_CURLED in the newest wave and in the release before it.
+#[test]
+fn horns_count_as_effective_only_with_the_natural_body() {
+    let older = crt_core::Wave::of_release("0.209.0").unwrap();
+    for (wave, ko, en) in [
+        (crt_core::Wave::CURRENT, "효과 적용", "Effective"),
+        (older, "특성", "Trait"),
+    ] {
+        let mut mission = campaign(None).mission;
+        let data = mission.world.map().catalog();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows":["....."],"fill_ter":"t_floor"
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        world.enable_wave(wave).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_mutations(&["HORNS_CURLED"]).unwrap();
+        world.enable_bionics(&[], 0).unwrap();
+        mission.world = world;
+        let mut s = Session::new(mission);
+        s.key('0').unwrap();
+        screens(&s, |lang, screen| {
+            let row = format!("HORNS_CURLED   {}", lang.text(ko, en));
+            assert!(screen.contains(&row), "{row}: {screen}");
+        });
+    }
+}
+
 /// Exercise the real practice and aim controls at both terminal sizes.
 /// The cursor can target empty ground without disclosing a hidden actor.
 #[test]
