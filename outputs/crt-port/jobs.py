@@ -179,6 +179,20 @@ def booking(room, kind, jobs):
     return max(seen, first)
 
 
+def least(room, kind, jobs, prio):
+    """The smallest booking with which this command could start."""
+    return booking(room, kind, 1 if kind == "bn" else jobs or (16 if prio == 0 else 4))
+
+
+def hopeless(room, first, spare, now):
+    """The first in the queue cannot start even when all our commands end: others hold the memory. Then its place must not stop the rest."""
+    try:
+        need = float(next(room.glob(f"wait-*-{first[2]}")).read_text())
+    except (OSError, StopIteration, ValueError):  # a ticket of the version before says nothing
+        return False
+    return spare + sum(max(j["book"], j["use"]) for j in now) < need
+
+
 def share(cfg, kind, jobs, prio, since):
     """(jobs, booked GiB) when the command may start now, else None. Call it with the gate locked."""
     room, now = cfg["room"], running(cfg["room"])
@@ -190,7 +204,7 @@ def share(cfg, kind, jobs, prio, since):
         jobs = max(1, min(jobs, int(spare // BN_GIB)))
     book = booking(room, kind, jobs)
     first = queue(room)[0]
-    passes = first[2] == os.getpid() or book < SMALL and time.time() - first[1] < PASS
+    passes = first[2] == os.getpid() or book < SMALL and time.time() - first[1] < PASS or hopeless(room, first, spare, now)
     return (jobs, book) if passes and spare >= book and used + jobs <= cfg["cpus"] else None
 
 
@@ -260,7 +274,7 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
 
     try:
         for stops in range(STOPS + 1):
-            ticket.touch()
+            ticket.write_text(f"{least(room, kind, jobs, prio):.2f}")
             waited = False
             while True:
                 cfg = config()

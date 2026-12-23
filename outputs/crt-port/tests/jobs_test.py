@@ -140,6 +140,22 @@ class Pool(unittest.TestCase):
         first.rename(self.room / f"wait-{time.time() - 130:.3f}-1-{other.pid}")
         self.assertIsNone(ask("check"))
 
+    def test_a_first_command_without_hope_stops_nobody(self):
+        """The owner holds so much memory that the first command could not start even alone. Smaller ones go on, also after 2 minutes. When our own commands hold the memory, they wait."""
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        (self.room / f"wait-{time.time() - 300:.3f}-1-{other.pid}").write_text("6.80")
+        (self.room / f"wait-{time.time():.3f}-1-{os.getpid()}").touch()
+        ask = lambda: jobs.share(jobs.config(), "suite", None, 1, 9)
+        self.show(35)
+        self.assertIsNotNone(ask())
+        self.show(37)
+        self.assertIsNone(ask(), "the first one can start now")
+        self.show(35)
+        jobs.replace(self.room / f"run-{os.getpid()}", {"boss": 1, "at": 1, "kind": "x", "book": 3, "jobs": 4, "prio": 1, "use": 3})
+        self.assertIsNone(ask(), "the first one can start when ours ends")
+
     def test_codes_and_environment(self):
         """The old script and the checks of wave 2 rely on the exit code, the output and the three variables."""
         p = self.start("sh", "-c", "echo $CRT_JOBS $CARGO_BUILD_JOBS $CMAKE_BUILD_PARALLEL_LEVEL $(cat /proc/self/oom_score_adj) $(nice); exit 7")
