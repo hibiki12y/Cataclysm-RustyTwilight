@@ -767,3 +767,99 @@ fn every_kind_of_fuel_burns_away() {
         assert_eq!(terrain(world, HERE), "t_dirt");
     }
 }
+
+/// Games of earlier releases keep the whole fire of their release: two great
+/// fires, a brazier, smoke and gas, past the lifetime of 1800 s. The expected
+/// rows were written by the build before this rule: the digest of the saved
+/// fields and the random stream, then the three fires and the burning tiles.
+/// The game is saved and loaded between the rows.
+#[test]
+fn an_earlier_release_keeps_its_fire_and_its_random_stream() {
+    const SECONDS: [u32; 5] = [60, 540, 1199, 1, 700];
+    const ROLLS: [u64; 5] = [
+        16_018_280_527_254_738_365,
+        14_840_295_269_943_729_896,
+        11_456_322_941_359_542_758,
+        13_119_664_816_846_880_335,
+        2_596_968_368_137_013_781,
+    ];
+    const FIRES: [([u8; 3], usize); 5] = [
+        ([3, 2, 2], 3),
+        ([2, 2, 2], 4),
+        ([1, 2, 2], 5),
+        ([0, 1, 1], 4),
+        ([0, 1, 1], 3),
+    ];
+    const OLDEST: [u64; 5] = [
+        0x5a53_2bf1_4c62_2675,
+        0x00d8_65a8_aeaa_ab79,
+        0x4a9d_64bf_bd80_ea7f,
+        0x7458_abfb_a0a1_e65d,
+        0x1d1d_6f32_c219_a9bd,
+    ];
+    const LATER: [u64; 5] = [
+        0x0c60_1a25_62c3_d747,
+        0x98c2_ebde_574f_0ab3,
+        0xb7ce_3cac_4d05_ca05,
+        0x20a9_e7bc_7e24_c05f,
+        0x4304_4860_8594_11bf,
+    ];
+    let releases = [
+        (None, OLDEST),
+        (Some("0.207.0"), OLDEST),
+        (Some("0.208.0"), LATER),
+        (Some("0.209.0"), LATER),
+    ];
+    let p = |x, y| Point { x, y };
+    let blazes = [p(2, 2), p(1, 6), p(5, 4)];
+    for (release, digests) in releases {
+        let new = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [".........", ".FFF.....", ".FWF.....", ".FFF.....", ".....b...",
+                         ".........", ".CCC.....", ".........", "........."],
+                "fill_ter": "t_rock_floor",
+                "terrain": {".": "t_rock_floor", "F": "t_floor", "W": "t_wall_wood",
+                            "C": "t_concrete", "b": "t_rock_floor"},
+                "furniture": {"b": "f_brazier"},
+            }))
+            .unwrap();
+            let mut world = World::new(spec.build(data()).unwrap(), p(0, 0)).unwrap();
+            if let Some(release) = release {
+                world
+                    .enable_wave(Wave::of_release(release).unwrap())
+                    .unwrap();
+            }
+            world.enable_settlement(Calendar::default()).unwrap();
+            world.enable_environment(Calendar::default(), 5).unwrap();
+            world
+        };
+        let mut world = new();
+        for (at, kind, intensity) in [
+            (blazes[0], Fire, 3),
+            (blazes[1], Fire, 2),
+            (blazes[2], Fire, 2),
+            (p(7, 7), Smoke, 3),
+            (p(7, 1), crt_core::FieldKind::ToxicGas, 3),
+        ] {
+            world.add_field(at, kind, intensity).unwrap();
+        }
+        for (row, seconds) in SECONDS.into_iter().enumerate() {
+            pass(&mut world, seconds);
+            let environment = &saved(&world)["environment"];
+            let digest = environment
+                .to_string()
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+                });
+            let burning = (0..81)
+                .filter(|i| world.field_at(p(i % 9, i / 9), Fire) > 0)
+                .count();
+            let fires = blazes.map(|at| world.field_at(at, Fire));
+            assert_eq!(environment["rolls"], ROLLS[row], "{release:?} {row}");
+            assert_eq!((fires, burning), FIRES[row], "{release:?} {row}");
+            assert_eq!(digest, digests[row], "{release:?} {row}");
+            world = reload(&world, new());
+        }
+    }
+}
