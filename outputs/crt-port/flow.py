@@ -607,7 +607,7 @@ def after_build(s, l, r):
     base = git("merge-base", TRUNK, head)
     need(head != base, f"{p['branch']} has no commit of its own")
     ready = read(RUN / "ready" / f"{k}.json")
-    need(ready.get("commit") == head and ready.get("passed"), f"there is no green \"ready\" for {head[:10]}: run the lane command ready with the tests that the change can affect")
+    need(ready.get("commit") == head and ready.get("passed"), f"there is no green \"ready\" for {head[:10]}: run the lane command ready")
     unmet = [a["criterion"] for a in r["acceptance"] if not a["met"]]
     need(not unmet, f"status complete needs every criterion met; use partial or blocked. Not met: {unmet}")
     p |= {"commit": head, "base": base, "tries": 0, "report": r, "files": git("diff", "--name-only", f"{base}..{head}").split()}

@@ -601,6 +601,15 @@ def stop(work):
     print("nothing runs any more")
 
 
+def remind(lease):
+    """The check of the other model can come after the review. The author learns it here, and not from the next review."""
+    if lease["role"] == "fix":
+        k = lease["ids"][0]
+        path = ROOT / "gpt/out" / f"diff-{k}.md"
+        if path.exists() and not flow.load()["packages"][k].get("gpt"):
+            print(f"NOTE: the last reviewer did not know the GPT check {path}. Check its findings too, and repair those that are right before \"ready\".")
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "_work":
         return worker(pathlib.Path(sys.argv[2]))
@@ -616,6 +625,7 @@ def main():
             return 0
     else:
         lease = flow.lease(token)
+        remind(lease)
     if command in BUILDS:
         return follow(begin(lease, command, args))
     if command == "open" and lease.get("lane"):
