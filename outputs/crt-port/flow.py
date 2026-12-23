@@ -888,7 +888,9 @@ def variables(s, l, again):
         "x": f"python3 -B {HERE / 'lane.py'} {l['token']}", "result": str(RUN / "results" / f"{l['token']}.json"),
         "finish": f"python3 -B {me} finish {l['token']} {RUN / 'results' / l['token']}.json",
         "brief": str(brief(k) or (ROOT / "briefs" / f"{k}.md" if l["role"] == "settle" else "there is no brief: read the BN source yourself")), "gpt": str(ROOT / "gpt/out" / f"{asked}-{k}.md"),
-        "package": show({i: entry(i) for i in ids if entry(i)}), "findings": show(p.get("findings") or findings.get(l["role"]) or need_capture or []), "previous": said or "nothing",
+        "package": show({i: entry(i) for i in ids if entry(i)}),
+        # For a train or a capture, p is only the first of its packages: its old findings must not take the place of the task.
+        "findings": show(findings.get(l["role"]) if l["role"] in ("train", "docs") else need_capture if l["role"] == "capture" else p.get("findings") or []), "previous": said or "nothing",
         "measured": show(capture) if capture else "a BN capture is planned but not measured yet: work from the BN source and say so under left_out" if e.get("native_capture") == "new" else "no new BN capture is planned",
         "base": l.get("compare") or (rel.get("base") if t.get("release") else None) or l["base"], "branch": l["branch"] or l["base"], "gate": plan.gate_name(k) if e else "none: a repair keeps the gate of the rule that it repairs",
         "wave": str(s["wave"]), "release": f"{t['release']} (branch {rel.get('branch')}, version {rel.get('version')}, part {t['part']})" if t.get("release") else "none",

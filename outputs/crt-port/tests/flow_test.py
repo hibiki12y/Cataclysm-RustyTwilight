@@ -515,6 +515,20 @@ class Flow(unittest.TestCase):
         self.assertIn("no review has read", out)
         self.assertEqual(self.finish(train, report("train", commit=self.merge(train, [k]), merged=[k]))[1], 0, "the reviewed commit")
 
+    def test_a_train_always_gets_its_orders(self):
+        """A package that was once sent back keeps its old findings. A train of such a package must still be told what to merge and at which commit, so the text is rendered and read."""
+        self.begin()
+        self.start("trunk")
+        self.git.refs["crt-port/wave-02"] = self.git.commit("crt-port/wave-02")
+        k = plan.cfg["order"][0]
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "accepted", "accepted": 1, "branch": "b", "base": self.base, "commit": s["trunk"], "round": 2, "files": [], "findings": [bad("OLD REVIEW FINDING")]}}
+        train = self.take("trunk.1")
+        text = flow.variables(flow.load(), train, False)["findings"]
+        self.assertNotIn("OLD REVIEW FINDING", text)
+        said = json.loads(text)
+        self.assertEqual((said["first merge these"], said["merge these commits"]), (train["take"], {k: flow.load()["trunk"]}))
+
     def released(self, n=3, ids=(), files=()):
         """A release in its checks, with a branch of its own. The packages are merged."""
         self.git.refs[f"crt-port/release-{n}"] = self.git.commit("crt-port/trunk")
