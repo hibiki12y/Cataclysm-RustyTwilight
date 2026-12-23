@@ -76,32 +76,45 @@ def verify(stage):
     )
 
 
+def spent(before, after):
+    return before["powers"]["power_j"] - after["powers"]["power_j"]
+
+
+def seconds(report):
+    return report["elapsed_moves"] // 100
+
+
 def resume(run):
     def after(source, keys):
         return run.play("continued", ["--load", source], keys)
 
-    # BN measured 10 radiation and 5990 J in the 600 seconds after the switch.
+    # BN takes nothing in the first second, then 10 J each second, and 10
+    # radiation on the full ten minutes. Sickness can make a wait longer.
     before = run.initial["radscrubber_on"]
     scrubbed = after("radscrubber_on", "." * 600)
     check(
-        before["radiation"] - scrubbed["radiation"] == 10
-        and before["powers"]["power_j"] - scrubbed["powers"]["power_j"] == 5990,
+        before["exposure"]["radiation"] - scrubbed["exposure"]["radiation"] == 10
+        and spent(before, scrubbed) == 10 * (seconds(scrubbed) - 1),
         "radiation scrubbing",
     )
-    # And 35995 J in two hours of the leukocyte breeder.
+    # BN measured 35995 J in 7200 seconds of the leukocyte breeder.
     bred = after("leukocyte_on", "." * 7200)
-    spent = run.initial["leukocyte_on"]["powers"]["power_j"] - bred["powers"]["power_j"]
-    check(spent == 35995, f"leukocyte breeder power: {spent}")
+    check(
+        spent(run.initial["leukocyte_on"], bred) == 5 * (seconds(bred) - 1),
+        "leukocyte breeder power",
+    )
     filtered = after("filter_before", RUN_FIRST)
     check(
-        run.initial["filter_before"]["powers"]["power_j"] - filtered["powers"]["power_j"]
-        == 600
+        spent(run.initial["filter_before"], filtered) == 600
         and filtered["elapsed_moves"] == 100,
         "blood filter cost",
     )
-    for report, stage in ((filtered, "filter_after"),):
-        left = effect_ids(report)
-        check(left == effect_ids(run.initial[stage]), f"filtered effects: {left}")
+    # One turn passed, so BN's comedown from the adrenaline has started.
+    left = effect_ids(filtered)
+    check(
+        left == effect_ids(run.initial["filter_next_turn"]),
+        f"filtered effects: {left}",
+    )
 
 
 def effect_ids(report):
