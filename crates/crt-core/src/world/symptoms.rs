@@ -48,6 +48,16 @@ impl EffectSymptoms {
         self
     }
 
+    /// Sleep that falls on the survivor. BN adds up the time of two.
+    pub(super) fn add_forced_sleep(&mut self, seconds: u32, second: u64) {
+        self.pending_sleep_seconds = (self.pending_sleep_seconds + seconds).min(86400);
+        self.last_sleep_turn = second.max(1);
+    }
+
+    pub(super) fn pending_sleep(&self) -> bool {
+        self.pending_sleep_seconds > 0
+    }
+
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ STREAM);
     }
@@ -136,7 +146,7 @@ impl World<'_> {
             .collect()
     }
 
-    pub(super) fn passed_out(&self) -> bool {
+    pub fn passed_out(&self) -> bool {
         self.needs()
             .and_then(|n| n.effect_symptoms)
             .is_some_and(|s| s.pending_sleep_seconds > 0)
@@ -157,7 +167,11 @@ impl World<'_> {
         if self.hp == 0 {
             return Ok(false);
         }
-        self.sleep(duration * MOVES_PER_TURN)?;
+        if self.sleep_rules() {
+            self.sleep_for(duration)?;
+        } else {
+            self.sleep(duration * MOVES_PER_TURN)?;
+        }
         Ok(true)
     }
 

@@ -409,6 +409,7 @@ impl<'a> World<'a> {
                 });
                 state.oral(data, dose);
                 self.resize_mutation_health();
+                self.resize_reserve();
                 self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);

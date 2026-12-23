@@ -245,6 +245,12 @@ pub struct Definition {
     /// None for a value CRT cannot read; only those rules refuse it.
     #[serde(skip)]
     pub max_volume_ml: Option<u64>,
+    /// How soft a piece of furniture is to sleep on.
+    #[serde(skip)]
+    pub comfort: i16,
+    /// Warmth of a bed, in units of 2 mC.
+    #[serde(skip)]
+    pub bedding_warmth: i32,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -799,6 +805,8 @@ struct Source {
     digging_results: Option<serde_json::Value>,
     light_emitted: Option<u16>,
     max_volume: Option<serde_json::Value>,
+    comfort: Option<i16>,
+    floor_bedding_warmth: Option<i32>,
     #[serde(flatten)]
     site: settlement::Source,
     move_cost: Option<i16>,
@@ -1323,6 +1331,8 @@ struct Fields {
     diggable: bool,
     light_emitted: u16,
     max_volume: Option<serde_json::Value>,
+    comfort: i16,
+    bedding_warmth: i32,
     site: SiteRules,
     cost: Option<i16>,
     flags: BTreeSet<String>,
@@ -1356,6 +1366,8 @@ impl Fields {
         if let Some(level) = source.light_emitted {
             self.light_emitted = level;
         }
+        self.comfort = source.comfort.unwrap_or(self.comfort);
+        self.bedding_warmth = source.floor_bedding_warmth.unwrap_or(self.bedding_warmth);
         if let Some(volume) = &source.max_volume {
             self.max_volume = Some(volume.clone());
         }
@@ -1412,6 +1424,8 @@ impl Fields {
             id: id.to_owned(),
             name: self.name.context("missing name")?,
             max_volume_ml,
+            comfort: self.comfort,
+            bedding_warmth: self.bedding_warmth,
             symbol,
             connect_group,
             cost,

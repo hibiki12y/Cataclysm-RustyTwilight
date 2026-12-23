@@ -739,6 +739,7 @@ impl<'a> World<'a> {
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
         self.restore_mutations(s.mutations.as_ref())?;
+        self.check_sleep_state()?;
         let modifiers = self.mutation_modifiers();
         let strength = self.body_strength();
         self.injuries = s.injuries.clone();

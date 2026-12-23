@@ -1,3 +1,990 @@
-//! Planned for the package `sm-sleep`.
+//! Falling asleep, staying asleep and what wakes the survivor, as BN does it,
+//! with the sleep debt and the calorie limit of traits.
+//!
+//! An action of sleep is one interval of world time. The survivor first tries
+//! to fall asleep, one roll every half hour, and after each slice of the
+//! interval [`World::sleep_step`] decides whether it goes on. All rolls come
+//! from streams of their own, keyed by the second, so how the time is cut
+//! never changes them.
+
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{suffer::stream, NativeModifier, Needs, World, MOVES_PER_TURN};
+use crate::{fingerprint::Fingerprint, BodyPart, FieldKind, MonsterAttitude, Point, ThermalPart};
 
 mod spot;
+pub use spot::Comfort;
+use spot::Sleeper;
+pub(in crate::world) use spot::{between, lifted, one_in};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+/// The longest sleep that one action can ask for: BN's 24 hours, or a sunrise
+/// which can lie a little further ahead.
+const LONGEST: u32 = 25 * 3600 * MOVES_PER_TURN;
+/// BN sleeps for at most ten hours after an attempt.
+const NIGHT: u32 = 10 * 3600;
+const RETRY: u64 = 30 * 60;
+const HALF_HOUR: u64 = 30 * 60;
+pub(super) const DEBT_EFFECT: u32 = 2880;
+
+/// Why a sleep or an attempt ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wake {
+    Rested,
+    StillInDebt,
+    TimeUp,
+    Bright,
+    Noise,
+    Cold,
+    Hot,
+    Hurt,
+    Pain,
+    Danger,
+    Vomit,
+    Refused,
+}
+
+/// Why the survivor fell asleep without wanting to. A drug has no cause.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drowse {
+    Nap,
+    Exhausted,
+    Collapse,
+}
+
+/// What the player can expect before trying to sleep.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outlook {
+    Never,
+    Later,
+    Maybe,
+    Certain,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SleepReport {
+    pub cause: Option<Drowse>,
+    /// Sleep really began.
+    pub slept: bool,
+    pub ended: Option<Wake>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Attempt {
+    /// Elapsed moves at which the player's choice ends.
+    until: u64,
+    /// Ask at each half hour whether to go on.
+    ask: bool,
+}
+
+/// The saved state of sleep. All of it is absent until something happens.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Rest {
+    /// The first elapsed second with a new roll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_try: Option<u64>,
+    /// An attempt that waits for the answer of the player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attempt: Option<Attempt>,
+    /// A recent cough: recovery is halved before this elapsed second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cough_until: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cause: Option<Drowse>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    slept: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended: Option<Wake>,
+}
+
+impl Rest {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Carry the state of an imported BN survivor.
+    pub(super) fn imported(next_try: Option<u64>, cough_until: Option<u64>) -> Self {
+        Self {
+            next_try,
+            cough_until,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn attempt_over(&mut self) {
+        self.attempt = None;
+    }
+
+    pub(super) fn force(&mut self, cause: Drowse) {
+        self.cause = Some(cause);
+        self.slept = false;
+        self.ended = None;
+    }
+
+    pub(super) fn cough(&mut self, second: u64) {
+        let until = self.cough_until.map_or(second, |at| at.max(second));
+        self.cough_until = Some(until + 300);
+    }
+
+    pub(super) fn coughed(&self, second: u64) -> bool {
+        self.cough_until.is_some_and(|until| second < until)
+    }
+}
+
+/// What lasts only while time passes, and what the client has not told yet.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Live {
+    /// An attempt is running now.
+    trying: bool,
+    /// Elapsed moves at which the sleep timer ends.
+    end: u64,
+    /// The sleep began in this second, which BN checks twice.
+    fresh: bool,
+    pain: u16,
+    second: u64,
+    noises: u32,
+    woken: bool,
+    pub(super) lost_moves: u32,
+    pub(super) yawned: bool,
+    pub(super) hungry: Option<u8>,
+}
+
+/// News of the body since the client last asked.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BodyNews {
+    /// `lack_sleep` began.
+    pub yawned: bool,
+    /// A hunger warning from 1, mild, to 4, starving.
+    pub hungry: Option<u8>,
+}
+
+impl World<'_> {
+    /// Whether the sleep rules of BN hold here.
+    pub fn sleep_rules(&self) -> bool {
+        self.in_wave(super::gates::SM_SLEEP)
+            && self.ailments_enabled()
+            && self.environment.is_some()
+    }
+
+    pub fn take_body_news(&mut self) -> BodyNews {
+        self.needs
+            .as_mut()
+            .map_or_else(BodyNews::default, |n| BodyNews {
+                yawned: std::mem::take(&mut n.live.yawned),
+                hungry: n.live.hungry.take(),
+            })
+    }
+
+    /// An attempt waits for the answer of the player.
+    pub fn sleep_question(&self) -> bool {
+        self.hp > 0 && self.needs().is_some_and(|n| n.sleep.attempt.is_some())
+    }
+
+    pub fn sleep_report(&self) -> Option<SleepReport> {
+        let rest = &self.needs()?.sleep;
+        (rest.cause.is_some() || rest.slept || rest.ended.is_some()).then_some(SleepReport {
+            cause: rest.cause,
+            slept: rest.slept,
+            ended: rest.ended,
+        })
+    }
+
+    /// The report of the last sleep belongs to one action. A nap that still
+    /// waits or runs keeps its cause.
+    pub(super) fn clear_sleep_feedback(&mut self) {
+        if self.in_sleep_state() || self.passed_out() {
+            return;
+        }
+        if let Some(n) = &mut self.needs {
+            n.sleep.cause = None;
+            n.sleep.slept = false;
+            n.sleep.ended = None;
+        }
+    }
+
+    pub(super) fn attempting(&self) -> bool {
+        self.needs().is_some_and(|n| n.live.trying)
+    }
+
+    /// Trying to sleep or asleep.
+    pub(super) fn in_sleep_state(&self) -> bool {
+        self.needs().is_some_and(|n| n.sleeping || n.live.trying)
+    }
+
+    /// Time slices have to be single seconds.
+    pub(super) fn sleep_slices(&self) -> bool {
+        self.sleep_rules()
+            && self.needs().is_some_and(|n| {
+                n.sleeping || n.live.trying || n.sleep_deprivation >= DEBT_EFFECT as i32
+            })
+    }
+
+    /// An active effect that blocks or removes another keeps it away.
+    pub(super) fn effect_refuses(&self, id: &str) -> bool {
+        let data = self.map.catalog();
+        self.native_modifiers().any(|effect| {
+            data.effect_rule(effect.id)
+                .is_some_and(|rule| rule.dosing.refuses(id))
+        })
+    }
+
+    /// The calorie limit: BN takes the lowest negative and the highest
+    /// positive scale of the mutations, not their sum.
+    pub(super) fn kcal_capacity(&self) -> i32 {
+        if !self.in_wave(super::gates::SM_SLEEP) {
+            return super::needs::CAPACITY;
+        }
+        capacity(self.mutations().map(|m| m.traits.values.kcal_scale))
+    }
+
+    /// Apply a new limit at once. BN cuts the reserve at its next change.
+    pub(super) fn resize_reserve(&mut self) {
+        if !self.in_wave(super::gates::SM_SLEEP) || self.needs.is_none() {
+            return;
+        }
+        let limit = self.kcal_capacity();
+        self.needs.as_mut().expect("needs").resize(limit);
+    }
+
+    /// The limit and the sleep state of an imported survivor. An older
+    /// import keeps the fixed limit.
+    pub(super) fn settle_imported_sleep(&mut self, next_try: Option<u64>, cough: Option<u64>) {
+        if self.in_wave(super::gates::SM_SLEEP) {
+            if let Some(n) = &mut self.needs {
+                n.sleep = Rest::imported(next_try, cough);
+            }
+            self.resize_reserve();
+        } else if let Some(n) = &mut self.needs {
+            n.resize(super::needs::CAPACITY);
+        }
+    }
+
+    /// Check what a save holds against the world that restores it.
+    pub(super) fn check_sleep_state(&self) -> Result<()> {
+        let Some(n) = self.needs() else {
+            return Ok(());
+        };
+        ensure!(
+            n.healthy_kcal == self.kcal_capacity(),
+            "invalid calorie limit"
+        );
+        let rest = &n.sleep;
+        if !self.in_wave(super::gates::SM_SLEEP) {
+            ensure!(
+                rest.is_empty() && n.sleep_data.is_none(),
+                "sleep state from a newer rule"
+            );
+            return Ok(());
+        }
+        ensure!(
+            n.sleep_data
+                .map_or(true, |saved| saved == self.sleep_data()),
+            "changed sleep data"
+        );
+        let second = self.elapsed_moves / SECOND;
+        ensure!(
+            rest.next_try.map_or(true, |at| at <= second + RETRY)
+                && rest
+                    .cough_until
+                    .map_or(true, |at| at <= second + 10_000_000)
+                && rest.attempt.map_or(true, |a| {
+                    a.until > self.elapsed_moves
+                        && a.until - self.elapsed_moves <= u64::from(LONGEST)
+                        && self.hp > 0
+                        && !self.is_riding()
+                        && !self.passed_out()
+                })
+                && (rest.cause.is_none() || rest.slept || self.passed_out()),
+            "invalid sleep state"
+        );
+        Ok(())
+    }
+
+    /// A fingerprint of the data that only the sleep rules read.
+    pub(super) fn sleep_data(&self) -> u64 {
+        let data = self.map.catalog();
+        let mutations: Vec<_> = data
+            .mutations()
+            .filter_map(|m| {
+                let v = &m.traits.values;
+                (v.kcal_scale != 0. || v.fatigue_regen_modifier != 0. || v.bodytemp_sleep != 0)
+                    .then_some((
+                        &m.id,
+                        v.kcal_scale.to_bits(),
+                        v.fatigue_regen_modifier.to_bits(),
+                        v.bodytemp_sleep,
+                    ))
+            })
+            .collect();
+        let mut hash = Fingerprint::new();
+        serde_json::to_writer(&mut hash, &(mutations, data.deprivation_rule()))
+            .expect("plain data");
+        hash.finish()
+    }
+
+    /// The raw comfort of the square, BN `base_comfort_value`.
+    fn comfort_sum(&self) -> i32 {
+        let Some(cell) = self.map.at(self.player) else {
+            return 0;
+        };
+        let here = self.player;
+        let web = self.field_at(here, FieldKind::Web);
+        let furniture = cell.furniture;
+        let terrain = cell.terrain.id.as_str();
+        let aid = |item: crate::Item| {
+            let data = self.map.catalog();
+            data.definition_for_item(item)
+                .and_then(|d| data.recipe_catalog().ok()?.quality(&d.id, "SLEEP_AID"))
+                .map_or(0, i32::from)
+        };
+        if self.has_mutation("CHLOROMORPH") {
+            let plant = if furniture.is_some() || self.vehicle_at(here).is_some() {
+                -999
+            } else {
+                match terrain {
+                    "t_dirt" | "t_pit" | "t_dirtmound" | "t_pit_shallow" => 10,
+                    "t_grass" => 5,
+                    _ => -999,
+                }
+            };
+            return plant;
+        }
+        if self.has_mutation("THRESH_SPIDER")
+            && (self.has_mutation("WEB_SPINNER") || self.has_mutation("WEB_WEAVER"))
+        {
+            return if web >= 3 { 10 } else { -999 };
+        }
+        let trap = self.resting_trap().map_or(0, |(comfort, _)| comfort);
+        let walk = i32::from(cell.move_cost().unwrap_or(0));
+        let mut sum = if self.mutation_powered("SHELL2") {
+            4
+        } else if let Some(vehicle) = self.vehicle_comfort() {
+            vehicle
+        } else if let Some(f) = furniture {
+            i32::from(f.comfort)
+        } else if self.has_mutation("WEB_WALKER") && web >= 3 {
+            4
+        } else if terrain == "t_improvised_shelter" {
+            3
+        } else if matches!(
+            terrain,
+            "t_floor"
+                | "t_floor_waxed"
+                | "t_carpet_red"
+                | "t_carpet_yellow"
+                | "t_carpet_green"
+                | "t_carpet_purple"
+        ) {
+            1
+        } else if trap != 0 {
+            i32::from(trap)
+        } else {
+            -walk
+        };
+        for &(item, count) in self.items_at(here) {
+            sum += aid(item) * i32::from(count);
+        }
+        let mut bare = true;
+        for id in self.worn_armor_ids() {
+            let Some(item) = self.instance(id).map(|i| i.kind) else {
+                continue;
+            };
+            sum += aid(item);
+            bare &= self
+                .item_definition(item)
+                .is_some_and(|d| d.flags.contains("SKINTIGHT") || d.flags.contains("OVERSIZE"));
+        }
+        sum += i32::from(bare);
+        sum += self.weapon().map_or(0, |item| 2 * aid(item));
+        if self.has_mutation("M_SKIN3") && self.on_fungus() {
+            sum += 10;
+        } else if self.has_mutation("WATERSLEEP") && cell.terrain.flags.contains("SWIMMABLE") {
+            sum += 10;
+        }
+        sum
+    }
+
+    /// Vehicle seats have their own comfort, which CRT does not read yet.
+    fn vehicle_comfort(&self) -> Option<i32> {
+        self.vehicle_at(self.player).map(|_| 0)
+    }
+
+    pub(super) fn on_fungus(&self) -> bool {
+        self.map.at(self.player).is_some_and(|cell| {
+            cell.terrain.flags.contains("FUNGUS")
+                || cell.furniture.is_some_and(|f| f.flags.contains("FUNGUS"))
+        })
+    }
+
+    pub fn sleep_comfort(&self) -> Comfort {
+        Comfort::of(self.comfort_sum())
+    }
+
+    fn readiness(&self) -> i32 {
+        let n = self.needs().expect("needs");
+        let water = self
+            .map
+            .at(self.player)
+            .is_some_and(|c| c.terrain.flags.contains("SWIMMABLE"));
+        let mut extra = 0;
+        if self.has_mutation("INSOMNIA") {
+            extra -= 12;
+        }
+        if self.has_mutation("EASYSLEEPER") {
+            extra += 40;
+        }
+        if self.has_mutation("EASYSLEEPER2") {
+            extra += 100;
+        }
+        if self.bionic_active("bio_soporific") {
+            extra += 30;
+        }
+        if self.has_mutation("WATERSLEEP") && water {
+            extra += 10;
+        }
+        spot::readiness(
+            self.sleep_comfort(),
+            &Sleeper {
+                fatigue: n.fatigue,
+                stimulant: n.stimulant,
+                insomnia: self.has_mutation("INSOMNIA"),
+                extra,
+            },
+        )
+    }
+
+    pub fn sleep_outlook(&self) -> Outlook {
+        if !self.sleep_rules() || self.needs.is_none() {
+            return Outlook::Maybe;
+        }
+        let s = self.readiness();
+        let n = self.needs().expect("needs");
+        if self.meth() || self.effect_refuses("sleep") || s <= -8 {
+            Outlook::Never
+        } else if n
+            .sleep
+            .next_try
+            .is_some_and(|at| self.elapsed_moves / SECOND < at)
+        {
+            Outlook::Later
+        } else if s > 8 {
+            Outlook::Certain
+        } else {
+            Outlook::Maybe
+        }
+    }
+
+    pub(super) fn meth(&self) -> bool {
+        self.native_modifier_active_at("meth", self.elapsed_moves / SECOND)
+    }
+
+    /// Penalties of sleep debt. They follow from the debt alone, as the
+    /// relief of a painkiller follows from its value.
+    pub fn deprivation(&self) -> Option<NativeModifier<'_>> {
+        let debt = self
+            .needs()
+            .filter(|_| self.in_wave(super::gates::SM_SLEEP))?
+            .sleep_deprivation;
+        if debt < DEBT_EFFECT as i32 || self.effect_refuses("sleep_deprived") {
+            return None;
+        }
+        let (id, rule) = self.map.catalog().deprivation_rule()?;
+        let level = ((debt / 480 + 1) as u16).min(rule.max_intensity);
+        let reduced = self.meth();
+        let [strength, dexterity, perception, intelligence, speed] = rule.values(level, reduced);
+        Some(NativeModifier {
+            id,
+            part: super::ailments::WHOLE_BODY,
+            remaining_moves: 0,
+            intensity: level,
+            resisted: reduced,
+            strength,
+            dexterity,
+            perception,
+            intelligence,
+            speed,
+        })
+    }
+
+    fn set_attempt(&mut self, moves: u32) {
+        let until = self.elapsed_moves + u64::from(moves);
+        let pain = self.perceived_pain();
+        let n = self.needs.as_mut().expect("needs");
+        n.sleep.attempt = Some(Attempt { until, ask: true });
+        n.sleep.cause = None;
+        n.sleep.slept = false;
+        n.sleep.ended = None;
+        n.live.pain = pain;
+    }
+
+    /// The player's sleep of at most `moves`.
+    pub(super) fn try_sleep(&mut self, moves: u32) -> Result<()> {
+        ensure!(moves <= LONGEST, "cannot sleep that long");
+        self.set_attempt(moves);
+        self.run_attempt()
+    }
+
+    /// Answer the question: go on, and ask again or not.
+    pub fn keep_trying(&mut self, ask: bool) -> Result<()> {
+        ensure!(self.sleep_question(), "no attempt to sleep waits");
+        let pain = self.perceived_pain();
+        let n = self.needs.as_mut().expect("needs");
+        n.sleep.attempt.as_mut().expect("asked").ask = ask;
+        n.live.pain = pain;
+        self.running = false;
+        self.reset_aim();
+        self.run_attempt()
+    }
+
+    /// Get up.
+    pub fn stop_trying(&mut self) -> Result<()> {
+        ensure!(self.sleep_question(), "no attempt to sleep waits");
+        self.needs.as_mut().expect("needs").sleep.attempt = None;
+        Ok(())
+    }
+
+    fn run_attempt(&mut self) -> Result<()> {
+        let attempt = self.needs().and_then(|n| n.sleep.attempt).expect("attempt");
+        let moves = u32::try_from(attempt.until.saturating_sub(self.elapsed_moves))?;
+        let live = &mut self.needs.as_mut().expect("needs").live;
+        live.trying = true;
+        live.woken = false;
+        let result = self.advance_time(moves);
+        let over = self.hp == 0 || self.elapsed_moves >= attempt.until;
+        let passed_out = self.passed_out();
+        let n = self.needs.as_mut().expect("needs");
+        let slept = std::mem::take(&mut n.sleeping);
+        n.live.trying = false;
+        if slept || over || passed_out {
+            n.sleep.attempt = None;
+        }
+        if slept && !over && n.sleep.ended.is_none() {
+            n.sleep.ended = Some(Wake::Vomit);
+        }
+        if result.is_ok() && over && n.sleep.ended.is_none() {
+            n.sleep.ended = Some(Wake::TimeUp);
+        }
+        self.observe();
+        result
+    }
+
+    /// Sleep that nobody chose, or a pulse of a drug: no attempt and no roll.
+    pub(super) fn sleep_for(&mut self, seconds: u32) -> Result<()> {
+        if self.effect_refuses("sleep") {
+            self.needs.as_mut().expect("needs").sleep.ended = Some(Wake::Refused);
+            return Ok(());
+        }
+        // An effect of N seconds ends in the second N - 1 after its start.
+        let moves = seconds.saturating_sub(1).max(1) * MOVES_PER_TURN;
+        let pain = self.perceived_pain();
+        let end = self.elapsed_moves + u64::from(moves);
+        let n = self.needs.as_mut().expect("needs");
+        n.sleeping = true;
+        n.sleep.slept = true;
+        n.sleep.ended = None;
+        n.sleep.attempt = None;
+        n.live.end = end;
+        n.live.fresh = true;
+        n.live.pain = pain;
+        n.live.woken = false;
+        self.running = false;
+        self.reset_aim();
+        let result = self.advance_time(moves);
+        let over = self.elapsed_moves >= end;
+        let n = self.needs.as_mut().expect("needs");
+        n.sleeping = false;
+        if n.sleep.ended.is_none() {
+            n.sleep.ended = Some(if over { Wake::TimeUp } else { Wake::Vomit });
+        }
+        self.observe();
+        result
+    }
+
+    fn end_sleep(&mut self, why: Wake) {
+        let n = self.needs.as_mut().expect("needs");
+        n.sleep.ended = Some(why);
+        n.sleep.attempt = None;
+        n.live.woken = true;
+    }
+
+    /// Wake the survivor, for an alarm and for other packages.
+    pub fn wake(&mut self, why: Wake) {
+        if self.in_sleep_state() {
+            self.end_sleep(why);
+        }
+    }
+
+    fn enemy_within(&self, range: u16) -> bool {
+        let near = |p: Point| {
+            p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= range && self.can_see(p)
+        };
+        self.npcs()
+            .any(|n| n.alive() && n.hostile && n.zone == self.active_zone() && near(n.position))
+            || self
+                .zombies
+                .iter()
+                .any(|m| m.attitude(self.player) == MonsterAttitude::Attack && near(m.position))
+    }
+
+    fn sleep_pain_bonus(&self) -> (i32, i32) {
+        if self.has_bionic("bio_sleep_shutdown") {
+            (1000, 1000)
+        } else if self.has_mutation("HEAVYSLEEPER2") {
+            (5, 50)
+        } else if self.has_mutation("HEAVYSLEEPER") {
+            (2, 30)
+        } else {
+            (0, 0)
+        }
+    }
+
+    /// Run after each slice of an interval. True ends the interval.
+    pub(super) fn sleep_step(&mut self) -> bool {
+        let Some(n) = self.needs() else {
+            return false;
+        };
+        if !n.live.trying && !n.sleeping {
+            return false;
+        }
+        if self.hp == 0 || n.live.woken {
+            return true;
+        }
+        let whole = self.elapsed_moves % SECOND == 0;
+        if !n.sleeping {
+            return self.attempt_step(whole);
+        }
+        if let Some(why) = self.wake_reason(whole) {
+            self.end_sleep(why);
+            return true;
+        }
+        if whole {
+            self.needs.as_mut().expect("needs").live.fresh = false;
+        }
+        if self.elapsed_moves >= self.needs().expect("needs").live.end {
+            self.end_sleep(Wake::TimeUp);
+            return true;
+        }
+        false
+    }
+
+    fn attempt_step(&mut self, whole: bool) -> bool {
+        let n = self.needs().expect("needs");
+        let Some(attempt) = n.sleep.attempt else {
+            return true;
+        };
+        let pain = self.perceived_pain();
+        let why = if self.damage_taken > 0 || self.last_mount_fall().is_some() {
+            Some(Wake::Hurt)
+        } else if pain >= n.live.pain.saturating_add(2) {
+            Some(Wake::Pain)
+        } else if self.enemy_within(5) {
+            Some(Wake::Danger)
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.end_sleep(why);
+            return true;
+        }
+        let second = self.elapsed_moves / SECOND;
+        if whole && !self.meth() && n.sleep.next_try.map_or(true, |at| second >= at) {
+            let seed = self.environment.as_ref().expect("climate").seed;
+            let roll = between(&mut stream(seed, "sleep_try", second), -8, 8);
+            let asleep = self.readiness() + roll > 0;
+            let refused = self.effect_refuses("sleep");
+            let n = self.needs.as_mut().expect("needs");
+            n.sleep.next_try = Some(second + RETRY);
+            if asleep && refused {
+                self.end_sleep(Wake::Refused);
+                return true;
+            }
+            if asleep {
+                let night = self.elapsed_moves + u64::from(NIGHT - 1) * SECOND;
+                n.sleeping = true;
+                n.sleep.slept = true;
+                n.sleep.attempt = None;
+                n.live.end = night.min(attempt.until);
+                n.live.fresh = true;
+                return false;
+            }
+        }
+        // The deadline comes before the question, so no save holds an
+        // attempt without time left.
+        let calendar = self.effect_epoch() + second;
+        attempt.ask && whole && calendar % HALF_HOUR == 0 && self.elapsed_moves < attempt.until
+    }
+
+    fn wake_reason(&mut self, whole: bool) -> Option<Wake> {
+        let n = self.needs().expect("needs");
+        let fatigue = n.fatigue;
+        let debt = n.sleep_deprivation;
+        let narcosis = self.native_modifier_active_at("narcosis", self.elapsed_moves / SECOND);
+        if narcosis {
+            return None;
+        }
+        if fatigue <= 25 {
+            self.needs.as_mut().expect("needs").fatigue = 0;
+            return Some(if debt < DEBT_EFFECT as i32 {
+                Wake::Rested
+            } else {
+                Wake::StillInDebt
+            });
+        }
+        if self.effect_refuses("sleep") {
+            return Some(Wake::Refused);
+        }
+        let (pain_bonus, _) = self.sleep_pain_bonus();
+        let shut = self.has_bionic("bio_sleep_shutdown");
+        let second = self.elapsed_moves / SECOND;
+        let seed = self.environment.as_ref().expect("climate").seed;
+        let n = self.needs().expect("needs");
+        let fresh = n.live.fresh;
+        let rise = i32::from(self.perceived_pain().saturating_sub(n.live.pain));
+        let pain = self.perceived_pain();
+        self.needs.as_mut().expect("needs").live.pain = pain;
+        if self.damage_taken > 0 && !shut {
+            return Some(Wake::Hurt);
+        }
+        if rise > 0 {
+            let roll = between(&mut stream(seed, "sleep_pain", second), 3, 5);
+            if rise >= (roll + pain_bonus).max(1) {
+                return Some(Wake::Pain);
+            }
+        }
+        if self.hypothermic() {
+            return Some(Wake::Cold);
+        }
+        if !whole {
+            return None;
+        }
+        let passes = if fresh { 2 } else { 1 };
+        let seesleep = self.has_mutation("SEESLEEP");
+        if seesleep && self.enemy_within(5) {
+            return Some(Wake::Danger);
+        }
+        let dark_proof = shut || seesleep || !self.senses_enabled() || self.eyes_fail();
+        let mut light = stream(seed, "sleep_light", second);
+        let mut warmth = stream(seed, "sleep_warmth", second);
+        for _ in 0..passes {
+            if !dark_proof
+                && spot::light_wakes(
+                    i32::from(self.light_at(self.player)),
+                    fatigue,
+                    self.has_mutation("HEAVYSLEEPER2"),
+                    &mut light,
+                )
+            {
+                return Some(Wake::Bright);
+            }
+            let temperatures: Vec<i32> = self
+                .exposure()
+                .and_then(|e| e.parts.as_ref())
+                .map(|parts| parts.iter().map(|p| i32::from(p.centi_c)).collect())
+                .unwrap_or_default();
+            for centi in temperatures {
+                match spot::warmth_wakes(centi, fatigue, &mut warmth) {
+                    Some(spot::Discomfort::Cold) => return Some(Wake::Cold),
+                    Some(spot::Discomfort::Hot) => return Some(Wake::Hot),
+                    None => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// Cold enough to wake without a roll: the torso, or a limb while there
+    /// is frostbite anywhere.
+    fn hypothermic(&self) -> bool {
+        if self.has_bionic("bio_sleep_shutdown") {
+            return false;
+        }
+        let Some(parts) = self.exposure().and_then(|e| e.parts.as_ref()) else {
+            return false;
+        };
+        let bitten = parts.iter().any(|p| p.frostbite() > 0 || p.recovering);
+        parts.iter().any(|p| {
+            if p.part == ThermalPart::Torso {
+                p.centi_c <= 3400
+            } else {
+                bitten && p.centi_c <= 3100
+            }
+        })
+    }
+
+    /// Judge one noise for a sleeper, when it happens. `volume` is what
+    /// reaches the square of the survivor.
+    pub(super) fn noise_at_bed(&mut self, volume: u8, at: u64) {
+        if volume == 0
+            || !self.sleep_rules()
+            || !self.needs().is_some_and(|n| n.sleeping)
+            || self.deafened()
+        {
+            return;
+        }
+        let second = at / SECOND;
+        let n = self.needs.as_mut().expect("needs");
+        if n.live.second != second {
+            n.live.second = second;
+            n.live.noises = 0;
+        }
+        n.live.noises += 1;
+        let index = n.live.noises;
+        let environment = self.environment.as_ref().expect("climate");
+        let seed = environment.seed;
+        let weather = environment.current.as_ref();
+        let attenuation = weather.map_or(0, |w| i32::from(w.sound_attenuation));
+        let outdoors = !self.sheltered(self.player);
+        // CRT has already taken the weather off the source, so compare on
+        // the same scale.
+        let ambient = if self.map.elevation() < 0 {
+            25 - attenuation
+        } else if outdoors {
+            let wind = weather.map_or(0., |w| f64::from(w.wind_kmh) / 3.6);
+            35 + ((2.24 * wind).round() as i32).min(150)
+        } else {
+            35 + attenuation
+        };
+        let (_, resist) = self.sleep_pain_bonus();
+        let mut rolls = stream(seed, "sleep_noise", second);
+        for _ in 1..index {
+            rolls.next();
+        }
+        if spot::noise_wakes(i32::from(volume), ambient, resist, &mut rolls) {
+            self.end_sleep(Wake::Noise);
+        }
+    }
+
+    /// The warmth of the bed in BN's units of 2 mC.
+    fn bed_warmth(&self) -> i32 {
+        let Some(cell) = self.map.at(self.player) else {
+            return 0;
+        };
+        let bedding = if let Some(f) = cell.furniture {
+            f.bedding_warmth
+        } else if let Some((_, warmth)) = self.resting_trap().filter(|t| t.1 != 0) {
+            warmth
+        } else if self.vehicle_at(self.player).is_some() {
+            0
+        } else if cell.terrain.id == "t_improvised_shelter" {
+            -500
+        } else {
+            -2000
+        };
+        let items: i32 = self
+            .items_at(self.player)
+            .iter()
+            .filter_map(|&(item, count)| {
+                let def = self.item_definition(item)?;
+                let stats = self.armor_stats(item)?;
+                let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
+                    .into_iter()
+                    .any(|part| stats.covers_on(part, None));
+                (covers && def.volume_ml > 250).then(|| {
+                    (60 * i64::from(def.warmth) * i64::from(def.volume_ml) / 2500) as i32
+                        * i32::from(count)
+                })
+            })
+            .sum();
+        let fur: i32 = self
+            .mutations()
+            .map(|m| m.traits.values.bodytemp_sleep)
+            .sum();
+        let bedding = if fur >= 200 && !self.has_mutation("DOWN") {
+            bedding.max(0)
+        } else {
+            bedding
+        };
+        items + bedding + fur
+    }
+
+    /// The bonus of the bed in hundredths of a degree, while trying or asleep.
+    pub(super) fn bed_bonus(&self) -> Option<i32> {
+        (self.sleep_rules() && self.in_sleep_state()).then(|| self.bed_warmth() / 5)
+    }
+}
+
+/// BN `max_stored_kcal` over the scales of all mutations.
+pub(super) fn capacity(scales: impl Iterator<Item = f32>) -> i32 {
+    let (low, high) = scales.fold((0f32, 0f32), |(low, high), s| (low.min(s), high.max(s)));
+    (super::needs::CAPACITY as f32 * (1.0 + (low + high))) as i32
+}
+
+impl Needs {
+    pub(super) fn resize(&mut self, limit: i32) {
+        self.healthy_kcal = limit;
+        self.stored_kcal = self.stored_kcal.min(limit);
+        self.hunger = self.deficit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Survivor};
+    use std::path::Path;
+
+    fn asleep(data: &Catalog, traits: &[&str]) -> World<'_> {
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        if !traits.is_empty() {
+            w.enable_mutations(traits).unwrap();
+        }
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        w.needs.as_mut().unwrap().sleeping = true;
+        w
+    }
+
+    /// A noise is judged when it happens. Far above the ambient noise it
+    /// wakes; a deaf sleeper and one who is awake ignore it. The test calls
+    /// the rule with the volume that reaches the bed.
+    #[test]
+    fn a_loud_noise_wakes_unless_deaf() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let woken = |traits: &[&str], volume| {
+            let mut w = asleep(&data, traits);
+            w.noise_at_bed(volume, 100);
+            w.needs().unwrap().sleep.ended
+        };
+        assert_eq!(woken(&[], 120), Some(Wake::Noise));
+        assert_eq!(woken(&[], 5), None);
+        assert_eq!(woken(&["DEAF"], 120), None);
+        // A heavy sleeper is harder to wake, never impossible.
+        let hits = |traits: &[&str]| {
+            (0..400u64)
+                .filter(|&second| {
+                    let mut w = asleep(&data, traits);
+                    w.noise_at_bed(45, second * SECOND);
+                    w.needs().unwrap().sleep.ended.is_some()
+                })
+                .count()
+        };
+        assert!(hits(&["HEAVYSLEEPER"]) < hits(&[]));
+    }
+
+    /// BN's limit with EATDEAD, EATHEALTH and both: the lowest negative and
+    /// the highest positive scale count, so both give the higher one alone.
+    #[test]
+    fn the_calorie_limit_takes_the_extremes() {
+        let limit = |scales: &[f32]| super::capacity(scales.iter().copied());
+        assert_eq!(limit(&[]), 17500);
+        assert_eq!(limit(&[0.15]), 20125);
+        assert_eq!(limit(&[0.3]), 22750);
+        assert_eq!(limit(&[0.15, 0.3]), 22750);
+        assert_eq!(limit(&[-0.5, 0.3]), 14000);
+    }
+}

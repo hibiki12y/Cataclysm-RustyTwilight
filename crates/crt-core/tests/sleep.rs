@@ -1,0 +1,264 @@
+//! Falling asleep, rest, sleep debt and the calorie limit as BN does them.
+
+use std::{path::Path, sync::OnceLock};
+
+use crt_core::{Calendar, Catalog, Drowse, MapSpec, Outlook, Point, Survivor, Wake, Wave, World};
+use serde_json::{json, Value};
+
+const SECOND: u32 = 100;
+const HOUR: u32 = 3600 * SECOND;
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    })
+}
+
+fn blank(furniture: Option<&str>) -> World<'static> {
+    let mut spec = json!({"rows":["..."],"fill_ter":"t_floor"});
+    if let Some(id) = furniture {
+        spec = json!({"rows":["b.."],"fill_ter":"t_floor",
+            "terrain":{"b":"t_floor"},"furniture":{"b":id}});
+    }
+    let spec: MapSpec = serde_json::from_value(spec).unwrap();
+    World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap()
+}
+
+fn start(wave: Wave, traits: &[&str], furniture: Option<&str>) -> World<'static> {
+    let mut w = blank(furniture);
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    if !traits.is_empty() {
+        w.enable_mutations(traits).unwrap();
+    }
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_disease_progression().unwrap();
+    w.enable_parasites().unwrap();
+    w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+        .unwrap();
+    w
+}
+
+fn state(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn restore(value: &Value, furniture: Option<&str>) -> anyhow::Result<World<'static>> {
+    let mut copy = start(Wave::CURRENT, &[], furniture);
+    let save = serde_json::from_value(value.clone())?;
+    copy.restore_snapshot(&save, |_| unreachable!())?;
+    Ok(copy)
+}
+
+/// Change saved needs, the only way to start a test tired.
+fn tired(furniture: Option<&str>, fatigue: i32, debt: i32) -> World<'static> {
+    let w = start(Wave::CURRENT, &[], furniture);
+    let mut value = state(&w);
+    value["needs"]["fatigue"] = fatigue.into();
+    value["needs"]["sleep_deprivation"] = debt.into();
+    restore(&value, furniture).unwrap()
+}
+
+fn needs(w: &World<'_>) -> (i32, i32) {
+    let n = w.needs().unwrap();
+    (n.fatigue, n.sleep_deprivation)
+}
+
+/// A rested survivor cannot sleep: the attempt goes on, fatigue grows, and at
+/// the first half hour the game asks. The question survives a save, a second
+/// roll is half an hour after the first, and getting up ends it.
+#[test]
+fn a_rested_survivor_lies_awake_and_is_asked() {
+    let mut w = tired(None, 100, 0);
+    assert_eq!(w.sleep_outlook(), Outlook::Never);
+    w.sleep(HOUR).unwrap();
+    assert!(w.sleep_question());
+    assert!(!w.sleep_report().is_some_and(|r| r.slept));
+    assert_eq!(w.elapsed_moves(), u64::from(HOUR / 2));
+    assert!(w.needs().unwrap().fatigue > 100);
+    let saved = state(&w);
+    assert_eq!(saved["needs"]["sleep"]["next_try"], 1801);
+    let mut copy = restore(&saved, None).unwrap();
+    assert_eq!(state(&copy), saved);
+    w.keep_trying(false).unwrap();
+    copy.keep_trying(false).unwrap();
+    assert_eq!(state(&copy), state(&w));
+    assert!(!w.sleep_question());
+    assert_eq!(w.sleep_report().unwrap().ended, Some(Wake::TimeUp));
+}
+
+/// Getting up is free and leaves no attempt behind.
+#[test]
+fn getting_up_ends_the_attempt() {
+    let mut w = tired(None, 100, 0);
+    w.sleep(HOUR).unwrap();
+    let at = w.elapsed_moves();
+    w.stop_trying().unwrap();
+    assert!(!w.sleep_question());
+    assert_eq!(w.elapsed_moves(), at);
+    assert!(w.stop_trying().is_err());
+}
+
+/// A dead tired survivor falls asleep at once. In a bed (comfortable) each
+/// recovery tick pays 18 minutes of debt, on a bare floor 15, as BN measured
+/// (1802 against 1835 after eleven ticks).
+#[test]
+fn a_bed_repays_the_debt_faster() {
+    for (furniture, debt) in [(Some("f_bed"), 2000 - 12 * 18), (None, 2000 - 12 * 15)] {
+        let mut w = tired(furniture, 383, 2000);
+        assert_eq!(w.sleep_outlook(), Outlook::Certain);
+        w.sleep(HOUR).unwrap();
+        let report = w.sleep_report().unwrap();
+        assert!(report.slept);
+        assert_eq!(report.ended, Some(Wake::TimeUp));
+        assert_eq!(needs(&w), (383 - 24, debt), "{furniture:?}");
+    }
+}
+
+/// Fatigue at 25 or less wakes the sleeper and becomes zero.
+#[test]
+fn the_rested_sleeper_wakes() {
+    let mut w = tired(Some("f_bed"), 250, 0);
+    w.sleep(12 * HOUR).unwrap();
+    let report = w.sleep_report().unwrap();
+    assert_eq!(report.ended, Some(Wake::Rested));
+    assert_eq!(needs(&w).0, 0);
+}
+
+/// The penalties of each stage of sleep debt are those that BN measured.
+#[test]
+fn sleep_debt_lowers_the_attributes() {
+    for (debt, speed, strength, intelligence) in [
+        (2879, 0, 0, 0),
+        (2880, -12, -1, -1),
+        (4320, -18, -1, -2),
+        (5760, -24, -2, -3),
+        (7200, -30, -3, -4),
+        (8640, -36, -3, -5),
+    ] {
+        let w = tired(None, 0, debt);
+        let got = w
+            .deprivation()
+            .map_or((0, 0, 0), |m| (m.speed, m.strength, m.intelligence));
+        assert_eq!(got, (speed, strength, intelligence), "debt {debt}");
+    }
+}
+
+/// From fatigue 383 on, each half hour brings `lack_sleep`.
+#[test]
+fn dead_tired_brings_lack_sleep() {
+    let mut w = tired(None, 383, 0);
+    w.advance_time(HOUR / 2).unwrap();
+    assert!(w.take_body_news().yawned);
+    let lack = w.native_modifiers().find(|m| m.id == "lack_sleep").unwrap();
+    assert_eq!(
+        (
+            lack.speed,
+            lack.strength,
+            lack.dexterity,
+            lack.intelligence,
+            lack.perception
+        ),
+        (-5, -1, -1, -2, -2)
+    );
+}
+
+/// At 8640 minutes of debt the body collapses on the full hour: fatigue rises
+/// to 575 and the survivor sleeps, whatever they chose.
+#[test]
+fn the_greatest_debt_ends_in_a_collapse() {
+    let mut w = tired(Some("f_bed"), 100, 8640);
+    w.advance_time(HOUR).unwrap();
+    assert!(w.passed_out());
+    let saved = state(&w);
+    let mut copy = restore(&saved, Some("f_bed")).unwrap();
+    assert!(w.resolve_effect_sleep().unwrap());
+    assert!(copy.resolve_effect_sleep().unwrap());
+    assert_eq!(state(&copy), state(&w));
+    let report = w.sleep_report().unwrap();
+    assert_eq!((report.cause, report.slept), (Some(Drowse::Collapse), true));
+    assert!(w.needs().unwrap().fatigue < 575);
+}
+
+/// The calorie limit follows the traits. A new survivor with EATHEALTH starts
+/// with the same stored energy and is hungrier for it.
+#[test]
+fn traits_change_the_calorie_limit() {
+    for (traits, limit) in [
+        (&["EATDEAD"][..], 20_125),
+        (&["EATHEALTH"][..], 22_750),
+        (&["EATDEAD", "EATHEALTH"][..], 22_750),
+    ] {
+        let w = start(Wave::CURRENT, traits, None);
+        let n = w.needs().unwrap();
+        assert_eq!((n.healthy_kcal, n.stored_kcal), (limit, 17_400));
+        assert_eq!(n.hunger, limit - 17_400);
+        let mut copy = start(Wave::CURRENT, traits, None);
+        let save = serde_json::from_value(state(&w)).unwrap();
+        copy.restore_snapshot(&save, |_| unreachable!()).unwrap();
+        assert_eq!(state(&copy), state(&w));
+        let mut broken = state(&w);
+        broken["needs"]["healthy_kcal"] = 17_500.into();
+        broken["needs"]["stored_kcal"] = 17_400.into();
+        broken["needs"]["hunger"] = 100.into();
+        let save = serde_json::from_value(broken).unwrap();
+        assert!(copy.restore_snapshot(&save, |_| unreachable!()).is_err());
+    }
+}
+
+/// A campaign of an earlier release keeps the old sleep: it starts at once,
+/// the limit stays 17,500 and nothing new is saved.
+#[test]
+fn an_earlier_campaign_does_not_change() {
+    let wave = Wave::of_release("0.208.0").unwrap();
+    let mut w = start(wave, &["EATHEALTH"], None);
+    w.sleep(HOUR).unwrap();
+    assert!(!w.sleep_question());
+    assert_eq!(w.needs().unwrap().healthy_kcal, 17_500);
+    let needs = &state(&w)["needs"];
+    assert!(needs.get("sleep").is_none() && needs.get("sleep_data").is_none());
+}
+
+/// The last try of BN blocks a new roll for the rest of its half hour, and a
+/// cough there lasts here. A larger reserve than the limit is cut.
+#[test]
+fn an_import_keeps_the_last_try_and_the_reserve() {
+    let import = |turn: u64, player: Value| {
+        let raw = json!({"turn": turn, "player": player});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+        let mut w = blank(None);
+        w.import_bn_save(&save).unwrap();
+        state(&w)["needs"].clone()
+    };
+    let player = |extra: Value| {
+        let mut p = json!({"name":"Sleeper","str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "stamina":8000,"traits":[]});
+        for (key, value) in extra.as_object().unwrap() {
+            p[key] = value.clone();
+        }
+        p
+    };
+    for (last, next) in [
+        (Some(99_940), Some(1740)),
+        (Some(98_200), None),
+        (Some(100_060), None),
+        (None, None),
+    ] {
+        let extra = last.map_or(json!({}), |at| json!({"last_sleep_check": at}));
+        let needs = import(100_000, player(extra));
+        assert_eq!(needs["sleep"]["next_try"].as_u64(), next, "{last:?}");
+    }
+    assert_eq!(import(60, player(json!({})))["sleep"]["next_try"], 1740);
+    let fat = import(
+        100_000,
+        player(json!({"traits":["EATHEALTH"],"stored_calories":22_750})),
+    );
+    assert_eq!(
+        (fat["healthy_kcal"].as_i64(), fat["stored_kcal"].as_i64()),
+        (Some(22_750), Some(22_750))
+    );
+    let plain = import(100_000, player(json!({"stored_calories":17_501})));
+    assert_eq!(plain["stored_kcal"], 17_500);
+}

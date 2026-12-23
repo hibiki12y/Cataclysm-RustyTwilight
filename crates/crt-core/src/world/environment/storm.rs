@@ -136,8 +136,12 @@ impl World<'_> {
             .is_some_and(|def| def.flags.contains(flag))
     }
 
-    fn deafened(&self) -> bool {
-        self.has_mutation("DEAF")
+    pub(in crate::world) fn deafened(&self) -> bool {
+        self.sleep_rules()
+            && self.has_mutation("M_SKIN3")
+            && self.in_sleep_state()
+            && self.on_fungus()
+            || self.has_mutation("DEAF")
             || self.wears("DEAF")
             || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
     }

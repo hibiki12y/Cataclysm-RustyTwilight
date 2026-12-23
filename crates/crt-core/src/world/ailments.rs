@@ -22,7 +22,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 const WAVE: u16 = 2;
-const WHOLE_BODY: &str = "num_bp";
+pub(in crate::world) const WHOLE_BODY: &str = "num_bp";
 /// More live effects than any fight can leave. It bounds a damaged save.
 const MOST: usize = 4096;
 

@@ -29,6 +29,8 @@ mod running;
 mod senses;
 #[path = "../skill_lesson.rs"]
 mod skill_lesson;
+#[path = "../sleep.rs"]
+mod sleep;
 #[path = "../spell_effects.rs"]
 mod spell_effects;
 #[path = "../spell_progression.rs"]

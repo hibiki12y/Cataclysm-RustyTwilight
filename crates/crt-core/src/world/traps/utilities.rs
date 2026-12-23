@@ -150,9 +150,18 @@ impl World<'_> {
         TrapEffect::NoLanding
     }
 
+    /// Comfort and warmth of the trap under the survivor, for a bed.
+    pub(in crate::world) fn resting_trap(&self) -> Option<(i16, i32)> {
+        let trap = self.trap_area()?.active(&self.map, self.player)?;
+        Some((trap.comfort, trap.bedding_warmth))
+    }
+
     /// BN base_comfort_value considers hard floors and furniture before a
     /// portable bed. The bonus affects sleep debt, leaving fatigue unchanged.
     pub fn bedding_bonus(&self) -> i32 {
+        if self.sleep_rules() {
+            return self.sleep_comfort().debt_bonus();
+        }
         if !self.trap_effects_enabled() || self.vehicle_at(self.player).is_some() {
             return 0;
         }

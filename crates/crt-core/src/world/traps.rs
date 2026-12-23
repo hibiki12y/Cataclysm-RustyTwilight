@@ -407,6 +407,14 @@ impl<'a> World<'a> {
                 - i32::from(self.distance_to(self.player, p));
             if trap.visibility >= 0 {
                 score += self.roll_trap(0, 8) as i32 - 4;
+                if self.sleep_rules()
+                    && self.native_modifier_active_at(
+                        "lack_sleep",
+                        self.elapsed_moves / u64::from(crate::MOVES_PER_TURN),
+                    )
+                {
+                    score -= self.roll_trap(1, 5) as i32;
+                }
                 if score <= trap.visibility {
                     continue;
                 }

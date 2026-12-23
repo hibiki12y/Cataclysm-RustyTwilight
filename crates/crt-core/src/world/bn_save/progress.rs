@@ -131,6 +131,10 @@ pub(super) fn resident_spells(
 }
 
 impl Progress {
+    pub(super) fn mutation_ids(&self) -> impl Iterator<Item = &str> {
+        self.mutations.iter().map(String::as_str)
+    }
+
     pub(super) fn unmodified_rider(&self) -> bool {
         self.mutations.is_empty() && self.implants.is_empty()
     }

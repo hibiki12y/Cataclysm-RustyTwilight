@@ -56,10 +56,18 @@ pub(crate) const IDS: &[&str] = &[
 /// Effects that only play can start, with the wave that added each one. The
 /// import never reads this list, so a BN save brings what it always brought.
 /// A row needs no other rule: its stat and symptom fields say all it does.
-const PLAYED: &[(&str, u16)] = &[("pkill1", 2), ("pkill2", 2), ("pkill3", 2), ("pkill_l", 2)];
+const PLAYED: &[(&str, u16)] = &[
+    ("pkill1", 2),
+    ("pkill2", 2),
+    ("pkill3", 2),
+    ("pkill_l", 2),
+    ("hallu", crate::world::gates::SM_SLEEP),
+];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.
 const RELIEF: &str = "pkill";
+/// BN derives this effect from the sleep debt each turn, in the same way.
+const DEBT: &str = "sleep_deprived";
 /// The wave in which play could first start the imported effects as well.
 const FIRST_DOSE: u16 = 2;
 const STATS: [&str; 5] = ["str_mod", "dex_mod", "per_mod", "int_mod", "speed_mod"];
@@ -215,10 +223,11 @@ impl ModifierRule {
         };
         let played = PLAYED.iter().find(|row| row.0 == id).map(|row| row.1);
         let known = id == RELIEF || IDS.contains(&id);
+        let played = played.or_else(|| (id == DEBT).then_some(crate::world::gates::SM_SLEEP));
         let Some(wave) = played.or_else(|| known.then_some(FIRST_DOSE)) else {
             return Ok(());
         };
-        if raw["permanent"] == true && id != RELIEF {
+        if raw["permanent"] == true && id != RELIEF && id != DEBT {
             table.remove(id);
             return Ok(());
         }
@@ -318,7 +327,12 @@ impl Catalog {
 
     /// The rule of any effect the survivor can have.
     pub(crate) fn effect_rule(&self, id: &str) -> Option<&ModifierRule> {
-        self.status.get(id).filter(|_| id != RELIEF)
+        self.status.get(id).filter(|_| id != RELIEF && id != DEBT)
+    }
+
+    /// The penalties of sleep debt.
+    pub(crate) fn deprivation_rule(&self) -> Option<(&str, &ModifierRule)> {
+        self.status.get(DEBT).map(|rule| (DEBT, rule))
     }
 
     /// The effect of a painkiller value with its level, which numbs the

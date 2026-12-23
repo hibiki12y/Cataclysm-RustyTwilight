@@ -180,6 +180,7 @@ impl<'a> World<'a> {
         next.reset_aim();
         next.spend_portion(shot);
         next.resize_mutation_health();
+        next.resize_reserve();
         next.displace_mutation_gear();
         // BN returns the now empty syringe. If pockets shrank, keep it on
         // the ground instead of destroying it or displacing a wielded item.
