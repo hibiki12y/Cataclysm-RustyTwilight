@@ -333,8 +333,11 @@ impl Work {
     /// and `notes` afterwards.
     ///
     /// The same order at the same moment gets the same dice. That is harmless
-    /// for a job that takes time. For one that is done at once and rolls, like
-    /// a slot machine, the engine must mix in a saved count of such jobs.
+    /// for a job that takes time, but one that is done at once and rolls, like
+    /// a slot machine, would repeat its luck. This function cannot count, so it
+    /// is a task of f-site-work: the engine keeps a saved count of such jobs
+    /// and mixes it into [`Work::rolls`] before [`Job::start`], in games that
+    /// have jobs only.
     pub fn new(world: &World<'_>, job: &Job, order: Order, plan: &Plan) -> Self {
         let mut hash = Fingerprint::new();
         hash.record(&(job.id, &order, world.elapsed_moves, world.combat))

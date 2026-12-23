@@ -234,7 +234,7 @@ fn an_activity_can_save_a_square_of_the_loaded_map() {
 
 /// The dice depend on the order and the time alone, so a replay throws them
 /// again. `Work::new` warns about what follows: a second job at the same moment
-/// has the same luck, and the engine must tell jobs without duration apart.
+/// has the same luck, and f-site-work must tell jobs without duration apart.
 #[test]
 fn the_dice_of_a_job_follow_the_order_and_the_time() {
     let mut world = yard();
