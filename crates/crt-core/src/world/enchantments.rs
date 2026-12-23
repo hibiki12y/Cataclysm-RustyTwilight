@@ -8,8 +8,13 @@ use std::collections::BTreeSet;
 use super::{gates, World};
 use crate::{
     catalog::enchantments::{damage_suffix, Condition, Passive, Values},
-    DamageType, DamageUnit,
+    fingerprint::Fingerprint,
+    DamageType, DamageUnit, Item,
 };
+
+/// Bounds far outside any BN number, which keep later sums from overflowing.
+const STAT_LIMIT: f64 = 10_000.;
+const SPEED_LIMIT: f64 = 1_000_000.;
 
 /// One added and multiplied pair of a melee roll.
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,10 +25,10 @@ struct Term {
 
 impl Term {
     fn of(values: &Values, id: &str) -> Self {
-        let add = values.bonus(id, 0.);
+        let (add, multiply) = values.pair(id);
         Self {
-            add,
-            multiply: values.bonus(id, 1.) - add,
+            add: add as f64,
+            multiply,
         }
     }
 }
@@ -179,19 +184,32 @@ impl World<'_> {
 
     /// Character::reset_stats: a truncated bonus on the base ability.
     pub(in crate::world) fn relic_stat(&self, id: &str, base: u8) -> i32 {
-        self.relic_values().bonus(id, f64::from(base)).trunc() as i32
+        let bonus = self.relic_values().bonus(id, f64::from(base));
+        // Mod data can hold any number, and the callers add more to this.
+        bonus.clamp(-STAT_LIMIT, STAT_LIMIT) as i32
     }
 
     /// Character::recalc_speed_bonus: the bonus comes from the speed after the
-    /// mutation factor and is added before that factor applies.
-    pub(in crate::world) fn relic_speed(&self, speed: u32, factor: f32, floor: u32) -> u32 {
+    /// mutation factor and is added before that factor applies. `signed` is the
+    /// speed without any floor: BN applies the quarter floor only at the end.
+    pub(in crate::world) fn relic_speed(
+        &self,
+        speed: u32,
+        signed: impl FnOnce() -> i64,
+        factor: f32,
+        floor: u32,
+    ) -> u32 {
         let values = self.relic_values();
-        if values.is_empty() {
+        if values.pair("SPEED") == (0, 0.) {
             return speed;
         }
-        let shown = ((speed as f32 * factor).round() as u32).max(floor);
-        let bonus = values.bonus("SPEED", f64::from(shown)).trunc() as i64;
-        (i64::from(speed) + bonus).clamp(0, i64::from(u32::MAX)) as u32
+        let signed = signed();
+        let shown = ((signed as f32 * factor).round() as i64).max(i64::from(floor));
+        let bonus = values.bonus("SPEED", shown as f64);
+        let bonus = bonus.clamp(-SPEED_LIMIT, SPEED_LIMIT) as i64;
+        signed
+            .saturating_add(bonus)
+            .clamp(0, i64::from(u32::MAX)) as u32
     }
 
     /// armor_enchantment_adjust: it changes the damage before the armor. A
@@ -249,6 +267,30 @@ impl World<'_> {
                 Bonus::of_weapon(&own, &format!("MELEE_ARMOR_PENETRATION_{name}"));
         }
         melee
+    }
+
+    /// Bind the effects of one live item type to the saved item rules. Only
+    /// what a sum can read is recorded. A later rule that reads more of
+    /// `Passive` has to keep this record the same for earlier games.
+    pub(in crate::world) fn record_relic_rules(
+        &self,
+        kind: Item,
+        hash: &mut Fingerprint,
+    ) -> anyhow::Result<()> {
+        if !self.relics_count() {
+            return Ok(());
+        }
+        let passives: Vec<&Passive> = self
+            .map
+            .catalog()
+            .relic_passives(kind)
+            .iter()
+            .filter(|p| !p.values.is_empty() && !p.conditions.contains(&Condition::Never))
+            .collect();
+        if !passives.is_empty() {
+            hash.record(&("BN relic passives", passives))?;
+        }
+        Ok(())
     }
 
     /// The parts of this item's passive effects that have no rule yet, for the
@@ -340,6 +382,50 @@ mod tests {
             assert!(!passives(id)[0].powered, "{id}");
             assert!(passives(&format!("{id}_on"))[0].powered, "{id}_on");
         }
+    }
+
+    /// Checks: a melee value with an added and a multiplied part gives BN's
+    /// whole number. Why: BN computes add + base * multiply and truncates once;
+    /// a factor computed back from two sums gives one point less. How: the
+    /// numbers of ENCH_CVD_MACHINE and a second pair.
+    #[test]
+    fn a_melee_term_keeps_the_factor_exact() {
+        for (add, multiply, base, expected) in [(1, 0.2, 5., 7.), (10, 0.35, 20., 37.)] {
+            let data = json!([{"type":"terrain","id":"floor","name":"floor","symbol":".",
+                    "move_cost":2},
+                {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[{"values":[
+                    {"value":"MELEE_DAMAGE_CUT","add":add,"multiply":multiply}]}]}}]);
+            let data = Catalog::from_json(&data.to_string()).unwrap();
+            let passive = &data.relic_passives(data.item_kind("charm").unwrap())[0];
+            let term = super::Term::of(&passive.values, "MELEE_DAMAGE_CUT");
+            let bonus = super::Bonus([term, Default::default()]);
+            assert_eq!(bonus.apply(base), expected, "{add} {multiply}");
+        }
+    }
+
+    /// Checks: huge numbers of mod data neither panic nor wrap. Why: the sums
+    /// with them are plain integers. How: a charm with the largest strength
+    /// and a giant speed factor.
+    #[test]
+    fn huge_relic_numbers_stay_bounded() {
+        let data = json!([{"type":"terrain","id":"floor","name":"floor","symbol":".",
+                "move_cost":2},
+            {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[{"values":[
+                {"value":"STRENGTH","add":2147483647},
+                {"value":"DEXTERITY","add":2147483647},
+                {"value":"SPEED","multiply":1e30}]}]}}]);
+        let data = Catalog::from_json(&data.to_string()).unwrap();
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let charm = data.item_kind("charm").unwrap();
+        w.place_item(Point { x: 1, y: 0 }, charm, 1).unwrap();
+        w.apply(crate::Action::Step(crate::Direction::East));
+        let survivor = w.spell_survivor().unwrap();
+        assert_eq!((survivor.strength, survivor.dexterity), (100, 100));
+        assert!(w.speed() > 1_000_000);
     }
 
     /// Checks: BN adds the buff before the weapon's factor for stab and after

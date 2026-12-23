@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use crt_core::{
-    Action::{Pickup, Step, ToggleInstance},
+    Action::{Drop, Pickup, Step, ToggleInstance},
     Catalog,
     Direction::East,
     MapSpec, Point, Survivor, Wave, World,
@@ -149,6 +149,12 @@ fn held_worn_and_wielded_effects_need_their_place() {
     let cloak = id_of(&w, "cloak");
     w.apply(ToggleInstance(cloak));
     assert_eq!(w.speed(), 202);
+    let outcome = w.apply(Drop {
+        id: id_of(&w, "stone"),
+        count: 1,
+        position: Point { x: 1, y: 0 },
+    });
+    assert_eq!(w.speed(), 201, "{outcome:?}");
 }
 
 /// Checks: a game of the release before and a game without wave rules keep
@@ -380,4 +386,59 @@ fn a_weapon_penetration_value_needs_no_character() {
     }
     let family = json!({"values":value("ITEM_ARMOR_PENETRATION")});
     assert_eq!(dealt(family), plain);
+}
+
+/// Checks: a save of a game with the rule is refused when a carried relic got
+/// another number, inline or in a named enchantment, and an earlier game still
+/// loads. Why: the save must replay with the rules that wrote it. How: save
+/// with one catalog and restore with a changed one.
+#[test]
+fn changed_relic_numbers_refuse_the_save() {
+    let data = |inline: i32, named: i32| {
+        catalog(json!([
+            {"type":"enchantment","id":"QUICK","values":[{"value":"SPEED","add":named}]},
+            {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[
+                {"values":[{"value":"STRENGTH","add":inline}]}]}},
+            {"type":"GENERIC","id":"band","relic_data":{"passive_effects":[{"id":"QUICK"}]}}
+        ]))
+    };
+    let same = data(1, 30);
+    let changed = [data(2, 30), data(1, 60)];
+    let earlier = Wave::of_release("0.209.0");
+    for (wave, refused) in [(Some(Wave::CURRENT), true), (earlier, false)] {
+        let mut w = beside(&same, wave, &["charm", "band"]);
+        take(&mut w);
+        let state = w.snapshot().unwrap();
+        beside(&same, wave, &[])
+            .restore_snapshot(&state, |_| unreachable!())
+            .unwrap();
+        for other in &changed {
+            let restored = beside(other, wave, &[]).restore_snapshot(&state, |_| unreachable!());
+            match restored {
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    assert!(refused && error.contains("item rules changed"), "{error}");
+                }
+                Ok(_) => assert!(!refused, "{wave:?}"),
+            }
+        }
+    }
+}
+
+/// Checks: the added speed joins the speed before the quarter floor. Why: BN
+/// applies that floor only in `get_speed`. How: a load penalty of 80 leaves
+/// 20 points, so SPEED +10 gives 30 and not 10 above the floor of 25.
+#[test]
+fn an_added_speed_counts_before_the_quarter_floor() {
+    let data = catalog(json!([
+        {"type":"GENERIC","id":"anchor","weight":"172200 g"},
+        {"type":"GENERIC","id":"charm","relic_data":{"passive_effects":[{"values":[
+            {"value":"STRENGTH","add":-1},{"value":"SPEED","add":10}]}]}}
+    ]));
+    let mut w = beside(&data, Some(Wave::CURRENT), &["anchor", "charm"]);
+    take(&mut w);
+    let load = w.load();
+    let penalty = (load.weight_mg - load.capacity_mg) * 25 / load.capacity_mg;
+    assert_eq!(penalty, 80, "{load:?}");
+    assert_eq!(w.speed(), 30);
 }

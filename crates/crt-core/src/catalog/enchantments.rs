@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{Catalog, DamageType, Item};
 
 /// The conditions of BN's enchantment_conditions.json that have a rule.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(crate) enum Condition {
     Active,
     Inactive,
@@ -24,7 +25,7 @@ pub(crate) enum Condition {
 }
 
 /// Added and multiplied values by id, as BN's `values_add` and `values_multiply`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Values(BTreeMap<String, (i32, f64)>);
 
 impl Values {
@@ -53,26 +54,32 @@ impl Values {
     /// enchantment::calc_bonus before its optional truncation. A damage kind
     /// also takes the value of its family, so ARMOR adds to ARMOR_CUT.
     pub(crate) fn bonus(&self, id: &str, base: f64) -> f64 {
+        let (add, multiply) = self.pair(id);
+        add as f64 + base * multiply
+    }
+
+    /// BN's get_value_add and get_value_multiply.
+    pub(crate) fn pair(&self, id: &str) -> (i64, f64) {
         let parent = family(id).filter(|&parent| parent != id);
-        let (add, multiply) = [Some(id), parent]
+        [Some(id), parent]
             .into_iter()
             .flatten()
             .filter_map(|id| self.0.get(id))
             .fold((0_i64, 0.), |(a, m), &(add, multiply)| {
                 (a + i64::from(add), m + multiply)
-            });
-        add as f64 + base * multiply
+            })
     }
 }
 
 /// The effects of one relic that share their conditions.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passive {
     pub(crate) conditions: BTreeSet<Condition>,
     pub(crate) values: Values,
     /// Whether the item type is switched on, for ACTIVE and INACTIVE.
     pub(crate) powered: bool,
     /// Value ids and effect kinds without a rule.
+    #[serde(skip)]
     pub(crate) unsupported: BTreeSet<String>,
 }
 
