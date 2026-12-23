@@ -3,8 +3,8 @@
 Project: CRT, the idiomatic Rust rewrite of Cataclysm: Bright Nights (BN). BN is C++ in src/ with data in data/json; CRT is Rust in crates/ (crt-core rules, crt terminal and SDL client). About 230 packages of the port are written at the same time, each in its own checkout ("lane"). Accepted packages are merged into the branch $trunk by a "train" that tests up to 20 of them together. Every few trains a release is cut.
 
 - Packages: $ids. Attempt: $attempt
-- Lane: $lane, branch $branch, base $base. An empty lane means that this task needs no checkout.
-- Begin with `$x open`. It creates or refreshes the lane and shows commits and uncommitted files. If there are some, an earlier agent of this task was cut off: check its work, keep what is sound and go on from there. Commit often, because you can be cut off at any time too.
+- Lane: "$lane", branch "$branch", base $base. An empty lane means that this task has no checkout of its own: skip `$x open` and do what the task says.
+- With a lane begin with `$x open`. It creates or refreshes the lane and shows commits and uncommitted files. If there are some, an earlier agent of this task was cut off: check its work, keep what is sound and go on from there. Commit often, because you can be cut off at any time too.
 - Read crates/AGENTS.md of the lane before you change Rust code, and the root AGENTS.md before you change C++.
 
 ## Builds
@@ -17,8 +17,8 @@ Memory for builds is the scarcest thing here. It is shared with experiments of t
 
 ## Rules for everyone
 - $repo is the owner's own checkout. Read there, but never edit, stage, commit, stash, reset or clean anything. Its outputs/crt-port holds the tools of this run; do not change them.
-- Work only in your lane. Never push. Never delete a branch, worktree or file that you did not create. Never change another branch than $branch.
-- Scripts, logs and other temporary files go into $lane.tmp. Do not use the shared scratchpad directory, /hdd or ~/.cache. Do not install anything, start no other agents and use no GPU.
+- Work only in your lane, or in the place that the task names. Never push. Never delete a branch, worktree or file that you did not create. Never change a branch that is neither yours nor named by the task for that purpose.
+- Scripts, logs and other temporary files go into the directory for temporary files that `$x open` prints (the lane with .tmp at its end); without a lane use $root/run/tmp. Do not use the shared scratchpad directory, /hdd or ~/.cache. Do not install anything, start no other agents and use no GPU.
 - No git log -S or -G: this partial clone would download history. Search with rg in named directories.
 - Released saves and campaigns must replay unchanged and save the same bytes. A new rule applies only when `world.in_wave(gates::ITS_NAME)` is true (crates/crt-core/src/world/gates.rs, world/rules.rs). The gate of a package has the name of the package. Never write a wave number, never use gates::OPEN in a rule, never change an existing gate, an old row of RELEASES or the version. State that only a new rule needs starts empty and stays out of the snapshot while it is empty.
 - Code in crates/crt follows $repo/outputs/crt-port/client-boundary.md. Read it before you change the client.

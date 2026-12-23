@@ -7,7 +7,7 @@ Findings of the last round: $findings
 
 Change to review: `git diff $base...$branch`. If the branch took over the trunk later, compare with `git merge-base $trunk $branch` instead, or you would review other packages.
 - First round (no findings of a last round): read the whole diff and then the BN functions yourself, before you read the brief or GPT.
-- Later round: check each finding above, read the commits made since then completely, and look for new mistakes that the repair caused. Do not read the unchanged rest again.
+- Later round, or a repair (r-NN), which exists only for its findings: check each finding above, read the commits made since then completely, and look for new mistakes that the repair caused. Do not read the unchanged rest again.
 
 Look for: behaviour that differs from BN without being declared, a wrong number, range, unit, rounding or order of random draws; rules that are active in earlier campaigns; state that is lost, or accepted without checks, on restore; a new stored value without a save-and-reload test, also one that was calculated from abilities; an import that refuses a value that BN really writes; panics or overflow on imported values; acceptance criteria without a real test; tests that would pass without the change; edits outside the write set (exclusive_files, new_files, the functions in "regions", registration lines); new rules in old large files; mechanisms built twice; screens that break in Korean or English at 56×21 or 80×24.
 Judge the test selection in $root/run/ready/$id.json: is every test in it that this change can affect? A missing one is a major problem. The record also lists changed save fixtures with the reason of the author: accept a change only when released saves still load.
