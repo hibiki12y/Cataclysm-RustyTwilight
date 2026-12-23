@@ -6,6 +6,10 @@ use serde_json::json;
 /// A pen without animals and with a survivor who carries a hammer of each
 /// sort and a conjured knife.
 fn hammers(name: &str) -> Session<'static> {
+    hammers_and(name, |_| ())
+}
+
+fn hammers_and(name: &str, more: impl FnOnce(&mut serde_json::Value)) -> Session<'static> {
     pen_with(name, Start::default(), |save| {
         save["active_monsters"] = json!([]);
         save["player"]["inv"] = json!([
@@ -14,6 +18,7 @@ fn hammers(name: &str) -> Session<'static> {
             {"typeid":"hammer","item_vars":{"item_note":"Lent by Bo"}},
             {"typeid":"knife_combat","item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"30"}},
         ]);
+        more(save);
     })
 }
 
@@ -90,4 +95,48 @@ fn a_conjured_item_does_not_vanish_silently() {
     shows(&s, &gone);
     s.key('.').unwrap();
     silent(&s);
+}
+
+/// Some actions report in their own words and leave no plain outcome: a wait
+/// that an enemy ends, an action of a list, and crafting. Do each in the last
+/// second of the knife, the wait with a zombie four squares away. The line
+/// below the map must name the knife behind that report, or in place of the
+/// key hints when the report stands on the row above. A reload keeps the
+/// line, and the next step clears it.
+#[test]
+fn an_action_with_its_own_report_still_names_a_vanished_item() {
+    let gone = ("combat knife 사라짐", "combat knife vanished");
+    for (keys, report) in [
+        (
+            "~#",
+            ("대기 중단: 적이 가까이", "Wait stopped: an enemy is"),
+        ),
+        ("{test-list:0:e}", ("기다렸습니다.", "You wait.")),
+        ("+/pointy_stick..", ("제작 완료", "Crafted")),
+    ] {
+        let mut s = hammers_and("report", |save| {
+            let pack = &mut save["player"]["inv"];
+            pack[3]["item_vars"]["ethereal"] = json!("1");
+            let more = ["knife_butcher", "stick"].map(|id| json!({ "typeid": id }));
+            pack.as_array_mut().unwrap().extend(more);
+            if keys == "~#" {
+                save["active_monsters"] =
+                    json!([{"typeid":"mon_zombie","pos_abs":[6,2,0],"hp":80,"friendly":0}]);
+            }
+        });
+        assert!(s.mission.world.faded_items().is_empty(), "{keys}");
+        s.replay(keys).unwrap();
+        assert_eq!(s.mission.last, None, "{keys}");
+        shows(&s, &[gone, report]);
+        let mut s = reload(&s);
+        shows(&s, &[gone, report]);
+        s.cancel();
+        s.key('.').unwrap();
+        screens(&s, |lang, screen| {
+            assert!(
+                !screen.contains(lang.text("사라짐", "vanished")),
+                "{screen}"
+            );
+        });
+    }
 }

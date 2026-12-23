@@ -42,11 +42,17 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
     last: Option<(Outcome<String>, u64)>,
-    /// When an action without an outcome began. Only the line that tells of
-    /// a storm needs it.
+    /// When an action without an outcome began. Only the news that [`dated`]
+    /// looks for need it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     began: Option<u64>,
     committed: usize,
+}
+
+/// Whether the world holds news with a time of its own: a storm or a conjured
+/// item that vanished. The screen tells of them if they came with the last action.
+fn dated(world: &crt_core::World) -> bool {
+    world.storm_report().is_some() || !world.faded_items().is_empty()
 }
 
 /// The resident can offer a successor immediately after either response.
@@ -119,9 +125,7 @@ impl MissionState {
             sector_battery: game.sector_battery,
             last,
             began: Some(session.action_start()).filter(|&at| {
-                game.last.is_none()
-                    && game.world.storm_report().is_some()
-                    && at < game.world.elapsed_moves()
+                game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
             }),
             committed,
         })
@@ -518,7 +522,7 @@ impl MissionState {
             .transpose()?;
         ensure!(
             self.began.map_or(true, |at| {
-                at < now && game.last.is_none() && game.world.storm_report().is_some()
+                at < now && game.last.is_none() && dated(&game.world)
             }),
             "invalid start of the last action"
         );

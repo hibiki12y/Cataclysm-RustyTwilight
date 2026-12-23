@@ -951,16 +951,20 @@ impl View {
             )
             .into();
         }
-        // Like an outcome: a danger comes first, and wounds are added.
+        let since = session.action_start() / u64::from(MOVES_PER_TURN);
+        let faded = self.faded(game, since).unwrap_or_default();
+        // Like an outcome: a danger comes first. Vanished items and wounds are added.
         if let Some(report) = &session.report {
             let text = plain(&report.line(self.language));
-            let room = usize::from(cols).saturating_sub(1);
+            let room = usize::from(cols).saturating_sub(1 + faded.width());
             if taken > 0 && text.width() + wound.width() + guard.width() > room {
                 wound = format!("  @-{taken}");
             }
             let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
             let text = self.paint(report.tone().ink(), text);
-            return format!("{text}{}", wounds(&wound));
+            let faded = Some(faded).filter(|text| !text.is_empty());
+            let faded = faded.map_or_else(String::new, |text| self.paint(AMBER, text));
+            return format!("{text}{faded}{}", wounds(&wound));
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -993,6 +997,10 @@ impl View {
                     "Moving the cursor takes no time.",
                 )
                 .into();
+            }
+            // Crafting and the lists report on the row above.
+            if !faded.is_empty() {
+                return self.paint(AMBER, faded.trim_start());
             }
             if game.world.magic_enabled() {
                 return tr(
@@ -1330,8 +1338,6 @@ impl View {
             | Outcome::Removed(_)
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
-        let since =
-            game.world.elapsed_moves().saturating_sub(cost) / u64::from(crt_core::MOVES_PER_TURN);
         let symptoms = game.world.needs().and_then(|n| n.infestation);
         let (color, effect) = if symptoms.is_some_and(|p| p.last_vomit_turn > since) {
             (DANGER, tr("  구토", "  Vomited").to_owned())
@@ -1350,7 +1356,6 @@ impl View {
         } else {
             (PALE, String::new())
         };
-        let faded = self.faded(game, since).unwrap_or_default();
         // Measure before adding ANSI escapes. A long strike can accumulate many blocked hits.
         let mut time = format!("  {} s", seconds(cost));
         let effects = effect.width() + faded.width();
