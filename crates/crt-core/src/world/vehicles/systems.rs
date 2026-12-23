@@ -23,6 +23,7 @@ const SYSTEMS: &[System] = &[
     super::towing::ROW,
     WRECK,
     DOORS,
+    super::noise::NOISE,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -56,6 +57,13 @@ pub struct VehicleSystems {
     /// Mapgen joined several vehicles into this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) wreck: bool,
+    /// The last backfire.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) noise: Option<super::noise::Backfire>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -71,6 +79,13 @@ pub struct PartSystems {
     /// A door or curtain that stands open. Closed parts are left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
+    /// This loudspeaker plays.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) noise: Option<super::noise::Playing>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

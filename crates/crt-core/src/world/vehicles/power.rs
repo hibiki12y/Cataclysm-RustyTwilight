@@ -1,6 +1,6 @@
 //! A vehicle battery charge is one kJ. Keep fractional charges in joules.
 //! The drive consumes one simulated second of power per driving action.
-use super::{systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
+use super::{noise, systems::Systems, tank_capacity, Vehicle, VehicleCatalog, World};
 use crate::{overmap::LevelCoord, Catalog, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
@@ -130,6 +130,27 @@ impl Vehicle {
         self.battery_j =
             (self.battery_j + alternator).min(self.capacity(data, world.map.catalog()));
         Ok(())
+    }
+    /// Take what the engines burn at rest in this second.
+    pub(super) fn idle_fuel(&mut self, data: &VehicleCatalog, load: u32, second: u64) {
+        for (fuel, watts) in noise::appetite(self, data) {
+            let Some(&joules) = data.0.fuel_j.get(&fuel) else {
+                continue;
+            };
+            let mut charges = noise::sip(watts, load, joules, second);
+            let tanks = self
+                .parts
+                .iter_mut()
+                .filter(|p| p.hp > 0 && p.fuel.as_ref() == Some(&fuel));
+            for part in tanks {
+                let n = charges.min(part.charges);
+                charges -= n;
+                part.remove_charges(n);
+                if charges == 0 {
+                    break;
+                }
+            }
+        }
     }
     pub(super) fn refill(
         &mut self,

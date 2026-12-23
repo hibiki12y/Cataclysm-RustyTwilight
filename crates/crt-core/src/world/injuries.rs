@@ -914,6 +914,7 @@ impl World<'_> {
                 && !self.has_active_npcs()
                 && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
+                && !self.vehicles_sounding()
             {
                 moves
             } else {

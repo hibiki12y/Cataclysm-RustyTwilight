@@ -33,6 +33,7 @@ mod links;
 mod loot;
 mod network;
 mod noise;
+pub use noise::{HornState, Ready, Speaker, SpeakerState};
 mod nudge;
 mod place;
 mod power;

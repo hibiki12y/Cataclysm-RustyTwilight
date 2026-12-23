@@ -13,6 +13,8 @@ mod dialogue_topics;
 mod settlement;
 #[path = "../vehicle_access.rs"]
 mod vehicle_access;
+#[path = "../vehicle_noise.rs"]
+mod vehicle_noise;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]
