@@ -453,7 +453,7 @@ impl Catalog {
                 }
             }
             if self.items.kinds.insert(def.id.clone(), key).is_none() {
-                self.late.insert(def.id.clone());
+                self.late.items.insert(def.id.clone());
             }
             self.items.definitions.insert(key, def);
         }

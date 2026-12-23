@@ -310,7 +310,7 @@ impl ModPlan {
         #[cfg(feature = "lua")]
         catalog.mod_sources.clone_from(&self.ordered);
         catalog.mod_hash = Some(hash.finish());
-        maps.finish();
+        maps.finish(&catalog);
         Ok((catalog, maps))
     }
 }

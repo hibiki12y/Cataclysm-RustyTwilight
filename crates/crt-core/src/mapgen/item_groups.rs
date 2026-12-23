@@ -8,8 +8,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::check_cycles;
-use crate::{random::Random, Catalog};
+use super::{check_cycles, known::Known};
+use crate::{catalog::optional::Row, random::Random, Catalog};
 
 const EMPTY: &str = "EMPTY_GROUP";
 
@@ -387,16 +387,18 @@ impl ItemGroups {
         }
     }
 
-    pub(crate) fn add(&mut self, text: &str) -> Result<()> {
-        if let Ok(text::Named { id, group }) = serde_json::from_str(text) {
+    pub(crate) fn add(&mut self, row: &Row) -> Result<()> {
+        let usual = row
+            .checked()
+            .and_then(|record| serde_json::from_str(record.text()).ok());
+        if let Some(text::Named { id, group }) = usual {
             // A repeated id edits the older group.
             if let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(id) {
                 slot.insert(group);
                 return Ok(());
             }
         }
-        let value: Value = serde_json::from_str(text)?;
-        self.insert(&value, false)
+        self.insert(&row.value_without(|_| false)?, false)
     }
 
     pub(crate) fn insert(&mut self, value: &Value, outfit: bool) -> Result<()> {
@@ -531,7 +533,7 @@ impl TryFrom<Value> for ItemSource {
 }
 
 impl ItemSource {
-    pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, catalog: Known) -> Result<()> {
         match &self.0 {
             Source::Named(name) => ensure!(
                 catalog.item_groups.contains(name) || catalog.has_item(name),
@@ -599,7 +601,7 @@ impl ItemSource {
 
     /// Draw one complete supply from a fresh stream. Preserve separate entries on the same tile.
     pub fn generate(&self, catalog: &Catalog, seed: u64) -> Result<Vec<(String, u32)>> {
-        self.validate(catalog)?;
+        self.validate(catalog.into())?;
         self.roll(catalog, &mut Random(seed), &mut usize::from(u16::MAX))
     }
 }

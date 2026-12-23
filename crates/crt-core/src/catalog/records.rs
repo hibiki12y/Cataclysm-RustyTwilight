@@ -7,8 +7,13 @@
 //! type), and the caller then takes the ordinary way through `serde_json`.
 //! Errors and unusual files keep their messages and their order this way.
 
+use std::{fmt, marker::PhantomData};
+
 use anyhow::Result;
-use serde::de::{value::MapDeserializer, IntoDeserializer, Visitor};
+use serde::de::{
+    value::{MapAccessDeserializer, MapDeserializer},
+    IntoDeserializer, MapAccess, Visitor,
+};
 use serde::{forward_to_deserialize_any, Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -234,6 +239,31 @@ impl<'de> Deserializer<'de> for Text<'de> {
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier
+    }
+}
+
+/// A structure that only an object can spell. A derived decoder also accepts
+/// an array with the values of the fields, which the general readers refuse.
+pub(crate) struct Object<T>(pub(crate) T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        struct Members<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Members<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        input.deserialize_map(Members(PhantomData))
     }
 }
 

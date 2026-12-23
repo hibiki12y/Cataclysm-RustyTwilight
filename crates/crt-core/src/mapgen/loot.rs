@@ -4,6 +4,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
+use super::known::Known;
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::{firearms::Loot, FoundFirearm, GunModifier, ItemSource, Spawn, SpawnKind};
 use crate::{present, random::Random, Catalog, Point};
@@ -66,7 +67,7 @@ pub(super) struct ItemPlacement {
 }
 
 impl ItemPlacement {
-    pub(super) fn validate(&self, size: Option<(u16, u16)>, catalog: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, size: Option<(u16, u16)>, catalog: Known) -> Result<()> {
         match size {
             Some((w, h)) => {
                 self.x.context("missing x coordinate")?.check_axis("x", w)?;
@@ -142,7 +143,7 @@ impl LootPlacement {
         self.y.bounds().0 >= height
     }
 
-    pub(super) fn validate(&self, (width, height): (u16, u16), catalog: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, (width, height): (u16, u16), catalog: Known) -> Result<()> {
         self.x.check_axis("x", width)?;
         self.y.check_axis("y", height)?;
         ensure!(self.chance.unwrap_or(100) <= 100, "invalid loot chance");
@@ -238,7 +239,7 @@ impl Catalog {
         let bounds = Some((size[0], size[1]));
         if !rules.items.is_empty() {
             for rule in rules.items.values() {
-                rule.validate(None, self)?;
+                rule.validate(None, self.into())?;
             }
             let rows = source["rows"]
                 .as_array()
@@ -266,11 +267,11 @@ impl Catalog {
             }
         }
         for rule in rules.place_item {
-            rule.validate(SpawnKind::Item, bounds, self)?;
+            rule.validate(SpawnKind::Item, bounds, self.into())?;
             rule.roll(None, self, rolls, &mut out)?;
         }
         for rule in rules.place_items {
-            rule.validate(bounds, self)?;
+            rule.validate(bounds, self.into())?;
             rule.roll(None, self, rolls, &mut out)?;
         }
         out.spawns.retain(|s| self.spawn_enabled(s.kind, &s.id));

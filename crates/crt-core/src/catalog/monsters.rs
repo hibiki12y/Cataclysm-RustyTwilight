@@ -794,7 +794,7 @@ impl super::Catalog {
                 }
                 id.clone_into(&mut def.id);
                 if !self.has_monster(id) {
-                    self.late.insert(id.to_owned());
+                    self.late.monsters.insert(id.to_owned());
                 }
                 self.monsters.definitions.insert(id.to_owned(), def);
             }

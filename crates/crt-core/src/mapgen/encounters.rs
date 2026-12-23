@@ -132,7 +132,7 @@ impl GeneratedMap<'_> {
         let mut rolled = SpawnRolls::default();
         for row in u["place_loot"].as_array().context("missing prison loot")? {
             let rule: LootPlacement = serde_json::from_value(row.clone())?;
-            rule.validate((24, 24), data)?;
+            rule.validate((24, 24), data.into())?;
             rule.roll(data, &mut rng, &mut rolled)?;
         }
         ensure!(

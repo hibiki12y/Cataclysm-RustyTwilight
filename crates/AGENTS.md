@@ -386,6 +386,10 @@
   `catalog::records`. A typed reader may give up on an unusual form, but the
   general decoder then has to report the error. `catalog::optional` compares
   both ways for all files.
+  Use such a reader only on a record that the scanner has checked
+  (`Row::checked`), as `serde_json` skips damaged values without an error.
+- Always pass a `MapLibrary` the `Catalog` that was loaded with it. The
+  library checks a map on the first request and keeps the answer.
 - Test saved BN shield sides on both wooden shields and on a newer shield.
   Count direct interception and its passive sleeve coverage separately. An
   item that breaks while parrying still protects against that last blow.

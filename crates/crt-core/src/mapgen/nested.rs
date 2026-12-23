@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::known::Known;
 use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::start::{self, Fixture};
@@ -205,7 +206,7 @@ impl Template {
     /// Preflight all alternatives, including the ones on a zero-chance spawn.
     fn supported(
         &self,
-        catalog: &Catalog,
+        catalog: Known,
         chunks: &Lookup,
         palettes: &BTreeMap<String, Palette>,
     ) -> bool {
@@ -217,7 +218,7 @@ impl Template {
             .iter()
             .any(|f| f.check(Some(self.size), catalog).is_err())
             || self.radiation.iter().any(|s| s.check(self.size).is_err())
-            || self.ops.paint.check(self.size, catalog).is_err()
+            || self.ops.paint.check(self.size, &catalog).is_err()
             || self.spec.palette.validate(catalog).is_err()
             || self
                 .spec
@@ -270,9 +271,10 @@ impl Library {
             .retain(|n| n.fits(None, root.size, &chunks, root.clip));
     }
 
-    pub(super) fn supports(&self, catalog: &Catalog, root: &Template) -> bool {
-        let chunks = |id: &str| self.chunk(catalog, id);
-        root.supported(catalog, &chunks, self.palettes(catalog))
+    /// `known` only concerns the map itself. Its chunks never use later ids.
+    pub(super) fn supports(&self, known: Known, root: &Template) -> bool {
+        let chunks = |id: &str| self.chunk(&known, id);
+        root.supported(known, &chunks, self.palettes(&known))
     }
 
     pub(super) fn generate<'a>(
@@ -299,7 +301,7 @@ impl Library {
             }
         }
         ensure!(
-            root.supported(catalog, &wing, self.palettes(catalog)),
+            root.supported(catalog.into(), &wing, self.palettes(catalog)),
             "missing security room dependencies"
         );
         self.generate_with(&root, catalog, seed, &wing)

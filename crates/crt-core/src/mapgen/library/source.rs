@@ -2,7 +2,6 @@
 //! the game generates few of the thousands of maps in the data.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -13,7 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::catalog::optional::{DataFile, Row};
 use crate::catalog::records::Record;
-use crate::{Catalog, MapSpec};
+use crate::MapSpec;
 
 /// The width of the first row and the number of rows.
 #[derive(Default)]
@@ -195,29 +194,6 @@ impl Body {
                 .and_then(|text| serde_json::from_str(text).ok())
                 .unwrap_or_default(),
             Self::Value(value) => value.clone(),
-        }
-    }
-
-    /// Magic can add items and monsters to a catalog after its maps were read.
-    /// Such an id must not make a map available that the original data lacks.
-    pub(in crate::mapgen) fn uses_only_loaded(&self, catalog: &Catalog) -> bool {
-        catalog.late.is_empty() || !self.mentions(&catalog.late)
-    }
-
-    fn mentions(&self, ids: &BTreeSet<String>) -> bool {
-        fn walk(value: &Value, ids: &BTreeSet<String>) -> bool {
-            match value {
-                Value::String(id) => ids.contains(id),
-                Value::Array(list) => list.iter().any(|v| walk(v, ids)),
-                Value::Object(map) => map.values().any(|v| walk(v, ids)),
-                _ => false,
-            }
-        }
-        match (self, self.text()) {
-            (Self::Value(value), _) => walk(value, ids),
-            // Without escapes every string is one piece between two quotes.
-            (_, Some(text)) if !text.contains('\\') => text.split('"').any(|s| ids.contains(s)),
-            _ => walk(&self.value(), ids),
         }
     }
 }

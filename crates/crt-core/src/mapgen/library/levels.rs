@@ -1,9 +1,9 @@
 //! Vertical associations from city buildings and overmap specials. This
 //! index never contributes variants to standalone maps or surface selection.
 use super::{Catalog, GeneratedMap, MapLibrary, Random, Weighted};
+use crate::catalog::{optional::Row, records::Object};
 use anyhow::{ensure, Result};
 use serde::Deserialize;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
@@ -14,21 +14,20 @@ pub(super) struct Levels {
 
 /// The sections of a special and their places. Anything unusual in it is left
 /// to the general decoder, which skips just the invalid sections.
-fn pieces(text: &str) -> Result<Vec<(String, [i32; 3])>> {
-    #[derive(Deserialize)]
-    struct Special {
-        overmaps: Vec<Piece>,
-    }
+fn pieces(row: &Row) -> Result<Vec<(String, [i32; 3])>> {
     #[derive(Deserialize)]
     struct Piece {
         overmap: String,
         point: [i32; 3],
     }
-    if let Ok(row) = serde_json::from_str::<Special>(text) {
-        let pieces = row.overmaps.into_iter();
-        return Ok(pieces.map(|p| (p.overmap, p.point)).collect());
+    let usual = row.checked().and_then(|record| {
+        serde_json::from_str::<Vec<Object<Piece>>>(record.get("overmaps")?).ok()
+    });
+    if let Some(pieces) = usual {
+        let pieces = pieces.into_iter();
+        return Ok(pieces.map(|Object(p)| (p.overmap, p.point)).collect());
     }
-    let row: Value = serde_json::from_str(text)?;
+    let row = row.value_without(|key| key != "overmaps")?;
     Ok(row["overmaps"]
         .as_array()
         .into_iter()
@@ -45,9 +44,9 @@ fn pieces(text: &str) -> Result<Vec<(String, [i32; 3])>> {
 impl MapLibrary {
     /// Associate floors using each footprint's relative x and y rather
     /// than guessing from a name ending in "basement" or "roof".
-    pub(crate) fn add_levels(&mut self, text: &str) -> Result<()> {
+    pub(crate) fn add_levels(&mut self, row: &Row) -> Result<()> {
         let mut columns = BTreeMap::<(i32, i32), BTreeMap<i8, String>>::new();
-        for (name, [x, y, z]) in pieces(text)? {
+        for (name, [x, y, z]) in pieces(row)? {
             if !(-10..=10).contains(&z) {
                 continue;
             }
@@ -103,5 +102,39 @@ impl MapLibrary {
             turns: 0,
         });
         Ok((floor, true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::optional::DataFile;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// The short way through the text has to find the same sections as the
+    /// general decoder. Read each list both ways. Only an object with an id
+    /// and a point is a section, so an array with the same values is not.
+    #[test]
+    fn both_decoders_find_the_same_sections() {
+        let cave = json!({"overmap": "cave_north", "point": [0, 0, -1], "locations": []});
+        for (list, found) in [
+            (json!([cave, cave]), 2),
+            (json!([["cave", [0, 0, 0]], cave]), 1),
+            (
+                json!([{"overmap": "cave"}, {"point": [0, 0, 0]}, 7, cave]),
+                1,
+            ),
+            (json!([{"overmap": "cave", "point": [0, 0]}]), 0),
+            (json!({"overmap": "cave", "point": [0, 0, 0]}), 0),
+            (json!(null), 0),
+        ] {
+            let text = json!({"type": "overmap_special", "overmaps": list}).to_string();
+            let file = Arc::new(DataFile::new(text.clone()));
+            assert!(matches!(*file, DataFile::Split(_)), "{text}");
+            let split = pieces(&Row::Split(&file, 0)).unwrap();
+            assert_eq!(split, pieces(&Row::Whole(&text)).unwrap(), "{text}");
+            assert_eq!(split.len(), found, "{text}");
+        }
     }
 }

@@ -2,7 +2,7 @@
 //! straight from the text. Everything else, and every error, is left to the
 //! general decoder.
 use super::{Mount, VehiclePrototype};
-use crate::catalog::records::Record;
+use crate::catalog::records::{Object, Record};
 use serde::{
     de::{Error, IgnoredAny, MapAccess, Visitor},
     Deserialize, Deserializer,
@@ -31,9 +31,9 @@ pub(super) fn read(row: Record<'_>) -> Option<(String, VehiclePrototype)> {
     }
     let id: String = serde_json::from_str(row.get("id")?).ok()?;
     let name: Value = serde_json::from_str(row.get("name")?).ok()?;
-    let tiles: Vec<Tile> = serde_json::from_str(row.get("parts")?).ok()?;
+    let tiles: Vec<Object<Tile>> = serde_json::from_str(row.get("parts")?).ok()?;
     let mut parts = Vec::with_capacity(tiles.len());
-    for tile in tiles {
+    for Object(tile) in tiles {
         let offset = [tile.x, tile.y];
         let mut add = |part, fuel| parts.push(Mount { part, offset, fuel });
         match tile.parts {

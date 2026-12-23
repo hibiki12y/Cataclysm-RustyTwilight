@@ -73,6 +73,16 @@ pub(crate) enum Row<'a> {
 }
 
 impl Row<'_> {
+    /// The record, if the scanner has checked its JSON. Only then can a typed
+    /// reader skip members: `serde_json` does not report a number out of range
+    /// or half a surrogate in a value that it skips.
+    pub(crate) fn checked(&self) -> Option<Record<'_>> {
+        match self {
+            Self::Split(file, index) => file.record(*index),
+            Self::Whole(_) => None,
+        }
+    }
+
     /// Decode a typed record, if possible without the members that no field of
     /// it holds. The error is the one for the whole record.
     pub(crate) fn typed_without<T: DeserializeOwned>(

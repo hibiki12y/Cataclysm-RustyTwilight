@@ -3,11 +3,12 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
 use super::{rooms, Template, MAX_DEPTH};
+use crate::mapgen::known::Known;
 use crate::mapgen::library::Body;
 use crate::mapgen::weights::Weighted;
 use crate::mapgen::{start, NamedPalette, Palette};
@@ -36,6 +37,8 @@ pub(in crate::mapgen) struct Library {
     wing_ready: OnceLock<BTreeMap<String, Variants>>,
     /// Only the scenario projection has its own palettes.
     palettes: Option<Palettes>,
+    /// The token of the catalog that belongs to these maps.
+    owner: Option<Arc<()>>,
 }
 
 #[derive(Default, Debug)]
@@ -59,16 +62,12 @@ impl Trail<'_> {
 
 fn read_all<'a>(
     variants: &'a [(Body, u32)],
-    catalog: &'a Catalog,
     read: impl Fn(Value) -> Option<Template> + 'a,
 ) -> Option<Vec<(Template, u32)>> {
     // Do not change the distribution by dropping just one variant.
     variants
         .iter()
-        .map(|(body, weight)| {
-            let known = body.uses_only_loaded(catalog);
-            Some((read(body.value()).filter(|_| known)?, *weight))
-        })
+        .map(|(body, weight)| Some((read(body.value())?, *weight)))
         .collect()
 }
 
@@ -78,6 +77,19 @@ impl Library {
             palettes: Some(Palettes::default()),
             ..Self::default()
         }
+    }
+
+    pub(in crate::mapgen) fn bind(&mut self, catalog: &Catalog) {
+        self.owner = Some(Arc::clone(&catalog.token));
+    }
+
+    /// The first answer about a map is kept, so another catalog would silently
+    /// get the answer for this one.
+    pub(in crate::mapgen) fn check_catalog(&self, catalog: &Catalog) {
+        debug_assert!(
+            (self.owner.iter()).all(|owner| Arc::ptr_eq(owner, &catalog.token)),
+            "these maps were loaded with another catalog"
+        );
     }
 
     pub(in crate::mapgen) fn projected(&self) -> bool {
@@ -104,6 +116,7 @@ impl Library {
     }
 
     pub(super) fn palettes<'a>(&'a self, catalog: &'a Catalog) -> &'a BTreeMap<String, Palette> {
+        self.check_catalog(catalog);
         match &self.palettes {
             Some(palettes) => palettes.ready.get_or_init(|| palettes.read(catalog)),
             None => &catalog.palettes,
@@ -124,6 +137,7 @@ impl Library {
         parent: Option<&Trail<'_>>,
         cut: &Cell<bool>,
     ) -> Option<&'a Ready> {
+        self.check_catalog(catalog);
         let chunk = self.chunks.get(id)?;
         if let Some(ready) = chunk.ready.get() {
             return ready.as_ref();
@@ -151,7 +165,7 @@ impl Library {
         trail: &Trail<'_>,
         cut: &Cell<bool>,
     ) -> Option<Ready> {
-        let variants = read_all(&chunk.variants, catalog, |body| {
+        let variants = read_all(&chunk.variants, |body| {
             Template::read(body, None, self.projected())
         })?;
         let level = Cell::new(0);
@@ -163,7 +177,7 @@ impl Library {
         let palettes = self.palettes(catalog);
         let supported = variants
             .iter()
-            .all(|(t, _)| t.supported(catalog, &lookup, palettes));
+            .all(|(t, _)| t.supported(Known::at_load(catalog), &lookup, palettes));
         (supported && level.get() < MAX_DEPTH).then(|| Ready {
             variants: Weighted::from_counts(variants).expect("positive chunk weights"),
             level: level.get(),
@@ -173,6 +187,7 @@ impl Library {
     /// Keep the standard table frozen for earlier campaign revisions. A room
     /// here can use the standard form of another room until that one is ready.
     pub(super) fn wing<'a>(&'a self, catalog: &'a Catalog, id: &str) -> Option<&'a Variants> {
+        self.check_catalog(catalog);
         self.wing_ready
             .get_or_init(|| self.read_wing(catalog))
             .get(id)
@@ -184,14 +199,14 @@ impl Library {
         let mut pending: Vec<_> = self
             .wing
             .iter()
-            .filter_map(|(id, list)| Some((id.clone(), read_all(list, catalog, rooms::read)?)))
+            .filter_map(|(id, list)| Some((id.clone(), read_all(list, rooms::read)?)))
             .collect();
         let mut wing = BTreeMap::<String, Variants>::new();
         for _ in 0..MAX_DEPTH {
             let lookup = |id: &str| wing.get(id).or_else(|| self.chunk(catalog, id));
             let (ready, next): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(_, list)| {
                 list.iter()
-                    .all(|(t, _)| t.supported(catalog, &lookup, palettes))
+                    .all(|(t, _)| t.supported(Known::at_load(catalog), &lookup, palettes))
             });
             if ready.is_empty() {
                 break;
@@ -219,13 +234,10 @@ impl Palettes {
             if let Ok(palette) = serde_json::from_value::<NamedPalette>(value) {
                 let (id, mut palette) = palette.into_parts();
                 palette.fixtures = fixtures.symbols;
-                result.insert(id, (palette, body.uses_only_loaded(catalog)));
+                result.insert(id, palette);
             }
         }
+        result.retain(|_, palette: &mut Palette| palette.validate(Known::at_load(catalog)).is_ok());
         result
-            .into_iter()
-            .filter(|(_, (palette, known))| *known && palette.validate(catalog).is_ok())
-            .map(|(id, (palette, _))| (id, palette))
-            .collect()
     }
 }

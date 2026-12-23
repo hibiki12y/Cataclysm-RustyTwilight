@@ -219,14 +219,22 @@ pub struct Definition {
     pub close: Option<String>,
 }
 
+/// Items and monsters that magic added after the maps of a catalog were read.
+#[derive(Debug, Default)]
+pub(crate) struct Late {
+    pub(crate) items: BTreeSet<String>,
+    pub(crate) monsters: BTreeSet<String>,
+}
+
 /// Base-game definitions indexed separately, as in BN's two generic factories.
 #[derive(Debug)]
 pub struct Catalog {
     source: Option<PathBuf>,
     /// What `source` and `mod_files` held when this catalog was read.
     files: Option<optional::DataFiles>,
-    /// Items and monsters added after the maps of this catalog were read.
-    pub(crate) late: BTreeSet<String>,
+    pub(crate) late: Late,
+    /// Shared with the map library that was read together with this catalog.
+    pub(crate) token: Arc<()>,
     mod_files: Vec<PathBuf>,
     mod_hash: Option<u64>,
     #[cfg(feature = "lua")]
@@ -355,7 +363,7 @@ impl Catalog {
             .with_context(|| format!("loading {}", root.display()))?;
         catalog.source = Some(root.to_owned());
         catalog.files = Some(data);
-        maps.finish();
+        maps.finish(&catalog);
         Ok((catalog, maps))
     }
 
@@ -909,7 +917,7 @@ impl Sources {
                 }
                 return Ok(());
             }
-            "item_group" => return self.item_groups.add(text),
+            "item_group" => return self.item_groups.add(input),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
@@ -924,7 +932,7 @@ impl Sources {
             }
             "city_building" | "overmap_special" => {
                 if let Some(maps) = &mut self.maps {
-                    maps.add_levels(text)?;
+                    maps.add_levels(input)?;
                 }
                 return Ok(());
             }
@@ -1034,7 +1042,8 @@ impl Sources {
         let mut catalog = Catalog {
             source: None,
             files: None,
-            late: BTreeSet::new(),
+            late: Late::default(),
+            token: Arc::default(),
             mod_files: vec![],
             mod_hash: None,
             #[cfg(feature = "lua")]

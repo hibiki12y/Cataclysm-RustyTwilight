@@ -426,7 +426,7 @@ impl Map<'_> {
                         object.remove("target");
                         object.remove("name");
                         let rule: SpawnRule = serde_json::from_value(actor)?;
-                        rule.validate(SpawnKind::Monster, size, self.catalog())?;
+                        rule.validate(SpawnKind::Monster, size, self.catalog().into())?;
                         rule.roll(None, self.catalog(), &mut rng, &mut rolled)?;
                     }
                     // BN uses NONE for an unnamed spawn, even when the

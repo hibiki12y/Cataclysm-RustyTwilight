@@ -244,10 +244,13 @@ impl<'de> Deserialize<'de> for Named {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use serde_json::{json, Value};
 
     use super::super::{Group, ItemGroups};
     use super::Named;
+    use crate::catalog::optional::{DataFile, Row};
 
     /// Both decoders must agree on every form that this one accepts. Compare
     /// the complete result, as a wrong weight only shows in rare draws.
@@ -304,7 +307,12 @@ mod tests {
     #[test]
     fn a_repeated_id_extends_the_group() {
         let mut groups = ItemGroups::default();
-        let add = |groups: &mut ItemGroups, value: Value| groups.add(&value.to_string());
+        let add = |groups: &mut ItemGroups, mut value: Value| {
+            value["type"] = "item_group".into();
+            let file = Arc::new(DataFile::new(value.to_string()));
+            assert!(matches!(*file, DataFile::Split(_)), "{value}");
+            groups.add(&Row::Split(&file, 0))
+        };
         add(&mut groups, json!({"id":"a","items":[["wood",3]]})).unwrap();
         add(&mut groups, json!({"id":"a","items":[["stone",2]]})).unwrap();
         assert_eq!(groups.members("a").unwrap(), ["stone", "wood"]);

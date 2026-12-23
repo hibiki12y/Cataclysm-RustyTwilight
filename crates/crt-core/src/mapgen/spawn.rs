@@ -3,6 +3,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::known::Known;
 use super::weights::{Selection, Weighted};
 use crate::{overmap::SECTOR_SIZE, present, random::Random, Catalog, Point};
 
@@ -161,7 +162,7 @@ impl SpawnRule {
         &self,
         kind: SpawnKind,
         size: Option<(u16, u16)>,
-        catalog: &Catalog,
+        catalog: Known,
     ) -> Result<()> {
         match size {
             Some((width, height)) => {
@@ -319,7 +320,7 @@ mod tests {
     fn sample(value: Value, kind: SpawnKind, at: Option<Point>, seed: u64) -> Result<Vec<Spawn>> {
         let data = catalog();
         let rule: SpawnRule = serde_json::from_value(value)?;
-        rule.validate(kind, at.is_none().then_some((48, 24)), &data)?;
+        rule.validate(kind, at.is_none().then_some((48, 24)), (&data).into())?;
         let mut out = SpawnRolls::default();
         rule.roll(at, &data, &mut Random(seed), &mut out)?;
         Ok(out.spawns)

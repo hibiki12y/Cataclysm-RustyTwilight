@@ -88,7 +88,7 @@ impl MapLibrary {
         let template =
             nested::Template::read(body, Some(size), true).context("invalid tower mapgen")?;
         ensure!(
-            template.size() == size && library.supports(data, &template),
+            template.size() == size && library.supports(data.into(), &template),
             "unsupported tower mapgen"
         );
         let (mut generated, turns) = library.generate(&template, data, seed)?;

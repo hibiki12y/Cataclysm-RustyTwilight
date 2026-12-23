@@ -49,6 +49,8 @@ struct Section {
 }
 
 /// A record can describe several 24×24 sections, and an id can have several variants.
+/// Maps are checked on demand and the results are kept. Always pass the catalog
+/// that was loaded together with this library.
 #[derive(Debug, Default)]
 pub struct MapLibrary {
     records: Vec<Record>,
@@ -125,10 +127,10 @@ impl MapLibrary {
     }
 
     /// All files are read. The maps themselves are checked when they are used.
-    pub(crate) fn finish(&mut self) {
-        self.extended.finish(&self.sections);
+    pub(crate) fn finish(&mut self, catalog: &Catalog) {
+        self.extended.finish(catalog, &self.sections);
         if let Some(index) = &mut self.starts {
-            index.finish(&BTreeMap::<String, ()>::new());
+            index.finish(catalog, &BTreeMap::<String, ()>::new());
         }
     }
 
@@ -202,7 +204,7 @@ impl MapLibrary {
         }
         nested.security_projection(data, &mut template);
         ensure!(
-            nested.supports(data, &template),
+            nested.supports(data.into(), &template),
             "missing security wing dependencies"
         );
         let (mut g, turns) = nested.generate(&template, data, seed)?;
@@ -222,7 +224,7 @@ impl MapLibrary {
         let template = nested::Template::read(body, Some((SECTOR_SIZE, SECTOR_SIZE)), true)
             .context("invalid procedural template")?;
         ensure!(
-            index.nested.supports(data, &template),
+            index.nested.supports(data.into(), &template),
             "missing procedural map dependencies"
         );
         index.nested.generate(&template, data, seed).map(|(g, _)| g)
@@ -634,3 +636,6 @@ impl MapLibrary {
         self.special_section(data, id, seed).map(|(g, _)| g)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -7,6 +7,7 @@ mod groups;
 pub use firearms::FoundFirearm;
 pub(crate) use firearms::GunModifier;
 mod item_groups;
+mod known;
 mod library;
 mod loot;
 mod monster_placement;
@@ -30,6 +31,7 @@ use crate::{random::Random, Catalog, Map, Point};
 pub(crate) use groups::MonsterGroups;
 pub(crate) use item_groups::ItemGroups;
 pub use item_groups::ItemSource;
+use known::Known;
 pub use library::MapLibrary;
 use loot::{ItemPlacement, LootPlacement};
 use monster_placement::MonsterPlacement;
@@ -118,12 +120,12 @@ enum Piece<'a> {
 }
 
 impl Piece<'_> {
-    fn validate(self, size: Option<(u16, u16)>, catalog: &Catalog) -> Result<()> {
+    fn validate(self, size: Option<(u16, u16)>, catalog: Known) -> Result<()> {
         match self {
             Self::Direct(kind, rule) => rule.validate(kind, size, catalog),
             Self::Items(rule) => rule.validate(size, catalog),
             Self::Loot(rule) => rule.validate(size.context("loot requires coordinates")?, catalog),
-            Self::Monsters(rule) => rule.validate(size, catalog),
+            Self::Monsters(rule) => rule.validate(size, &catalog),
         }
     }
 
@@ -197,7 +199,7 @@ impl MapSpec {
         let mut streams = Streams::new(seed);
         let (width, height) = self.dimensions()?;
         for (i, rule) in self.coordinate_rules().enumerate() {
-            rule.validate(Some((width, height)), catalog)
+            rule.validate(Some((width, height)), catalog.into())
                 .with_context(|| format!("invalid coordinate placement {}", i + 1))?;
         }
         let fill = self

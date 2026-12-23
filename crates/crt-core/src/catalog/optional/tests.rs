@@ -4,8 +4,8 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    character::CharacterCatalog, community::CommunityCatalog, crafting::RecipeCatalog,
-    vehicles::VehicleCatalog,
+    catalog::Sources, character::CharacterCatalog, community::CommunityCatalog,
+    crafting::RecipeCatalog, vehicles::VehicleCatalog,
 };
 
 type Files = Vec<(PathBuf, Arc<DataFile>)>;
@@ -122,6 +122,9 @@ fn unusual_records_keep_their_result_and_error() {
         json!({"name": "cart", "parts": [{"x": 70000, "y": 0, "part": "frame"}]}),
         json!({"name": "cart", "parts": {}}),
         json!({"parts": [{"x": 0, "y": 0, "part": "frame"}]}),
+        json!({"name": "cart", "parts": [[0, 0, "frame", null, null]]}),
+        json!({"name": "cart", "parts": [[0, 0, null, null, ["frame"]]]}),
+        json!({"name": "cart", "parts": [{"x": 0, "y": 0, "parts": [["frame", null]]}]}),
         json!({"name": "cart"}),
     ];
     for mut vehicle in vehicles {
@@ -131,6 +134,40 @@ fn unusual_records_keep_their_result_and_error() {
         let files = split_and_whole([(PathBuf::from("vehicles.json"), text.clone())]);
         let [split, whole] = both(&files, VehicleCatalog::load_layers);
         assert_eq!(split, whole, "{text}");
+    }
+}
+
+/// A number out of range or half a surrogate makes a file invalid, also in a
+/// member that no rule reads. The typed readers skip such a member, so they
+/// must not see the file. Damage a record of each kind and expect the error of
+/// the JSON decoder. The same record without the damage has to load.
+#[test]
+fn damage_in_an_unused_member_is_reported() {
+    let read = |text: String| {
+        let mut sources = Sources {
+            maps: Some(crate::MapLibrary::with_start_maps()),
+            ..Sources::default()
+        };
+        sources.read(text, Path::new("data.json")).map(|_| ())
+    };
+    let special = r#""overmaps": [{"overmap": "a", "point": [0, 0, 0]}]"#;
+    for (kind, body) in [
+        ("item_group", r#""items": [["rock", 1]]"#),
+        ("city_building", special),
+        ("overmap_special", special),
+    ] {
+        let record = |comment: &str| {
+            format!(r#"[{{"type": "{kind}", "id": "a", "//": {comment}, {body}}}]"#)
+        };
+        read(record("1e9")).unwrap();
+        for (comment, message) in [
+            ("1e999", "number out of range"),
+            (r#""\ud800""#, "unexpected end of hex escape"),
+        ] {
+            let error = format!("{:#}", read(record(comment)).unwrap_err());
+            assert!(error.starts_with("entry 1: "), "{kind}: {error}");
+            assert!(error.contains(message), "{kind}: {error}");
+        }
     }
 }
 

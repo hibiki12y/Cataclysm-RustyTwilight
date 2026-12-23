@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 
 use super::source::Body;
 use super::{nested, Section, Targets};
+use crate::mapgen::known::Known;
 use crate::{Catalog, GeneratedMap, MapSpec, Point};
 
 #[derive(Debug)]
@@ -126,7 +127,8 @@ impl Index {
     }
 
     /// Index the records after all ids of the strict library are known.
-    pub(super) fn finish<T>(&mut self, excluded: &BTreeMap<String, T>) {
+    pub(super) fn finish<T>(&mut self, catalog: &Catalog, excluded: &BTreeMap<String, T>) {
+        self.nested.bind(catalog);
         self.extra.retain_mut(|entry| {
             entry
                 .locations
@@ -153,6 +155,7 @@ impl Index {
     }
 
     fn state(&self, record: usize, catalog: &Catalog) -> &State {
+        self.nested.check_catalog(catalog);
         let entry = &self.extra[record];
         entry
             .state
@@ -165,8 +168,8 @@ impl Index {
         if spec.size() != entry.size {
             return None;
         }
-        let loaded = entry.body.uses_only_loaded(catalog);
-        if entry.repair != Repair::Special && loaded && self.nested.supports(catalog, &spec) {
+        let known = Known::at_load(catalog);
+        if entry.repair != Repair::Special && self.nested.supports(known, &spec) {
             return Some(State::Supported(spec));
         }
         match entry.repair {
@@ -175,7 +178,9 @@ impl Index {
             Repair::OmitRows => spec.omit_external_rows(),
             Repair::Clip => spec.clip = true,
         }
-        (loaded && self.nested.supports(catalog, &spec)).then_some(State::Special(spec))
+        self.nested
+            .supports(known, &spec)
+            .then_some(State::Special(spec))
     }
 
     fn select<'a>(
