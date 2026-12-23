@@ -378,7 +378,8 @@ fn sorting(game: &Session, chosen: Option<u64>, list: &mut ListPanel, language: 
     let world = &game.mission.world;
     if world
         .current_work()
-        .is_some_and(|work| work.job == "sort_loot")
+        // A job of another floor cannot go on here.
+        .is_some_and(|work| work.job == "sort_loot" && work.zone == world.active_zone())
     {
         list.action(SORT, language.text("정리 계속", "Go on sorting"));
         return;

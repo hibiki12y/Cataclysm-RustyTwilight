@@ -1,5 +1,8 @@
 //! The zone manager through the commands and the data of the clients.
-use crt_core::{Point, Wave};
+use crt_core::{
+    work::{Order, Target, Worker},
+    MapSpec, Point, Wave, World,
+};
 use serde_json::Value;
 
 use super::*;
@@ -458,7 +461,16 @@ fn the_list_sorts_loot() {
         let label = language.text("정리 시작", "Sort loot");
         assert_eq!(found.label, label);
     }
-    assert!(frames(&game).iter().all(|f| f.contains('g')));
+    // The label shows at both sizes in both languages.
+    let shown = frames(&game);
+    for label in ["정리 시작", "Sort loot"] {
+        let label = label.replace(' ', "");
+        let with = shown
+            .iter()
+            .filter(|f| f.replace(' ', "").contains(&label))
+            .count();
+        assert_eq!(with, shown.len() / 2, "{label}");
+    }
     table.done(act(unsorted, SORT), &mut game);
     let world = &game.mission.world;
     let holds = |at| {
@@ -469,4 +481,42 @@ fn the_list_sorts_loot() {
     };
     assert!(holds(west(2)) && !holds(west(1)));
     assert!(game.mission.world.elapsed_moves() > 0);
+}
+
+/// Why: a paused job goes on only on its own floor. How: pause sorting, then
+/// cross to another map; the list must not offer to go on there.
+#[test]
+fn another_floor_offers_no_going_on() {
+    let mut game = game();
+    Table::new(&game).done(open(), &mut game);
+    let world = &mut game.mission.world;
+    let player = world.player();
+    let west = |n| Point {
+        x: player.x - n,
+        y: player.y,
+    };
+    world
+        .add_loot_zone("LOOT_UNSORTED", west(1), west(1))
+        .unwrap();
+    world.add_loot_zone("LOOT_WOOD", west(2), west(2)).unwrap();
+    world.place_item_by_id(west(1), "stick", 1).unwrap();
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Here,
+        pick: String::new(),
+        tool: None,
+        answer: Default::default(),
+    };
+    world.start_work("sort_loot", order, 1).unwrap();
+    let offered = |game: &Session| list(game).actions.iter().any(|a| a.key == Some(SORT));
+    assert!(offered(&game));
+    let spec: MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+    let map = spec.build(game.mission.world.map().catalog()).unwrap();
+    let other = World::new(map, Point { x: 0, y: 0 }).unwrap();
+    game.mission
+        .world
+        .enter_zone_at("small", Some(other), Point { x: 1, y: 0 })
+        .unwrap();
+    assert!(!offered(&game));
 }
