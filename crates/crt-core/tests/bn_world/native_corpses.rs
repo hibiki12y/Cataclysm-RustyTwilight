@@ -783,6 +783,33 @@ fn native_corpses_give_less_after_earlier_work() {
     assert!(of(&torn, "meat") < of(&plain, "meat") / 2, "{torn:?}");
 }
 
+/// An imported body is checked against the BN file on each load. Why: the
+/// cuts of this game must pass that check. How: dress, skin and quarter one
+/// BN deer, with a load after each step and after some hours of rot.
+#[test]
+fn native_corpses_keep_the_cuts_of_this_game() {
+    let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, json!({"rot":4000})))]);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
+    });
+    let save = files.load().unwrap();
+    let mut w = resume(&save, &play(&save));
+    let slot = corpse(&w, 1, 0).unwrap().slot;
+    for job in ["field_dress", "skin_body", "quarter_body"] {
+        let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
+        let offer = offers.into_iter().find(|o| o.job.id == job).unwrap();
+        let report = w.start_work(job, offer.order, u32::MAX).unwrap();
+        assert_eq!(report.end, WorkEnd::Finished, "{job}");
+        w = resume(&save, &w);
+        w.advance_time(CHECK * SECOND).unwrap();
+        w = resume(&save, &w);
+    }
+    let cut = corpse(&w, 1, 0).unwrap();
+    assert_eq!(cut.carved().quarters_left(), Some(4));
+    assert!(cut.carved().is_dressed());
+}
+
 /// Pulping an imported body brings it to the most damage, and the save of
 /// that game loads again.
 #[test]

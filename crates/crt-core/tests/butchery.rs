@@ -146,13 +146,11 @@ fn load(
 #[test]
 fn the_speed_enters_the_time_once() {
     for (survival, tools, dexterity, moves) in [
-        (0, &[][..], 8, None),
-        (0, &["sharp_rock"][..], 8, Some(45_000)),
-        (0, &["honey_scraper"][..], 8, Some(34_616)),
-        (0, &["honey_scraper"][..], 13, Some(33_089)),
-        (2, &["pockknife"][..], 8, None),
-        (5, &["knife_butcher", "honey_scraper"][..], 8, Some(18_596)),
-        (0, &["sharp_rock"][..], 1, Some(48_388)),
+        (0, &["sharp_rock"][..], 8, 45_000),
+        (0, &["honey_scraper"][..], 8, 34_616),
+        (0, &["honey_scraper"][..], 13, 33_089),
+        (5, &["knife_butcher", "honey_scraper"][..], 8, 18_596),
+        (0, &["sharp_rock"][..], 1, 48_388),
     ] {
         let hands = Hands {
             survival,
@@ -160,7 +158,6 @@ fn the_speed_enters_the_time_once() {
             ..PLAIN
         };
         let (mut w, slot) = with_body(&hands, tools, "mon_ant_fungus");
-        let Some(moves) = moves else { continue };
         let before = w.elapsed_moves();
         assert_eq!(
             finish(&mut w, slot, "butcher_quick"),
@@ -169,6 +166,28 @@ fn the_speed_enters_the_time_once() {
         );
         assert_eq!(w.elapsed_moves() - before, moves);
     }
+}
+
+/// What: strength. Why: acceptance line 2, BN takes strength for quartering
+/// and dismembering in place of dexterity. How: the same dismembering by a
+/// weak and a strong survivor, who also differ in nothing else.
+#[test]
+fn a_strong_arm_dismembers_faster() {
+    let time = |strength| {
+        let mut w = empty(PLAIN.rows);
+        w.enable_wave(PLAIN.wave).unwrap();
+        let mut survivor = Survivor::new(data());
+        survivor.strength = strength;
+        w.set_survivor(survivor).unwrap();
+        w.enable_training(&CharacterProfile::valley(survivor, 15))
+            .unwrap();
+        w.enable_lifecycle(PLAIN.seed).unwrap();
+        w.give_starting_item(data().item_kind("honey_scraper").unwrap())
+            .unwrap();
+        let slot = kill(&mut w, "mon_ant_fungus");
+        finish(&mut w, slot, "dismember")
+    };
+    assert!(time(14) < time(8), "{} {}", time(14), time(8));
 }
 
 /// What: each of the six methods on one species. Why: acceptance line 1. How:
