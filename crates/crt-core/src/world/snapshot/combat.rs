@@ -357,7 +357,12 @@ fn validate_path(
     Ok(())
 }
 
-pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) -> Result<()> {
+pub(super) fn validate_ranged(
+    w: &World<'_>,
+    initial: &World<'_>,
+    state: &RangedState,
+    last_id: u64,
+) -> Result<()> {
     let data = w.map.catalog();
     ensure!((0.0..=3000.0).contains(&state.recoil), "invalid recoil");
     if let Some(target) = state.aim {
@@ -369,7 +374,7 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
     let mut previous = 0;
     for bomb in &state.explosives {
         let item = resolve(data, &bomb.item_id)?;
-        if w.valid_lit_explosive(item, bomb, previous) {
+        if w.valid_lit_explosive(initial, item, bomb, previous) {
             previous = bomb.detonate_at;
             continue;
         }

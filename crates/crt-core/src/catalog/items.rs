@@ -150,6 +150,9 @@ pub struct ItemDefinition {
     pub firestarter_moves: Option<u32>,
     #[serde(skip)]
     pub charges_per_use: u32,
+    /// Turns that an active tool runs on one charge. Zero burns no charges.
+    #[serde(skip)]
+    pub(crate) turns_per_charge: u32,
     #[serde(skip)]
     pub(crate) shear_quality: u16,
     /// Bound separately so existing item and trap fingerprints remain stable.
@@ -1271,6 +1274,7 @@ impl Loaded {
             }
             for (key, target) in [
                 ("charges_per_use", &mut def.charges_per_use),
+                ("turns_per_charge", &mut def.turns_per_charge),
                 ("max_charges", &mut def.tool_capacity),
                 ("initial_charges", &mut def.tool_initial),
             ] {

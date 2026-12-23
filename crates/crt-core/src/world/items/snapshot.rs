@@ -195,7 +195,7 @@ impl World<'_> {
                 add(kind);
             }
         }
-        for bomb in self.active_explosives() {
+        for bomb in self.saved_ranged().iter().flat_map(|r| &r.explosives) {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();

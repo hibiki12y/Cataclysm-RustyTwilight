@@ -44,13 +44,21 @@ impl Inventory<'_> {
         if row.active && data.lit_explosive(row.kind).is_some() {
             // The record holds the time now. A count left on the item would
             // never burn down.
-            gear.native.get_or_insert_with(Default::default).fuse = Some(row.fuse()?);
+            let fuse = row.fuse(def.turns_per_charge)?;
+            gear.native.get_or_insert_with(Default::default).fuse = Some(fuse);
             gear.charges = None;
             self.warnings.insert(
                 "Lit explosives keep their remaining fuse. It waits while the explosive \
                  is in a vehicle, with someone else or on another floor."
                     .into(),
             );
+        } else if row.active && (def.flags.contains("BOMB") || data.timed_blast(row.kind).is_some())
+        {
+            self.warnings.insert(format!(
+                "A lit {} will not go off, because this game has no rule for its \
+                 gas, fire or flash. Its remaining fuse was dropped.",
+                row.id
+            ));
         } else if row.active && def.use_actions.contains("CABLE_ATTACH") {
             self.warnings
                 .insert("Loose active cables keep their charge but start disconnected.".into());
@@ -99,15 +107,15 @@ impl Row<'_> {
 
     /// Turns until a lit explosive goes off. item::process_tool counts every
     /// turn, takes one charge as soon as the count passes turns_per_charge,
-    /// and explosion_iuse explodes in the turn that finds no charge. All
-    /// explosive tools burn one charge per turn.
-    fn fuse(&self) -> Result<u16> {
+    /// and explosion_iuse explodes in the turn that finds no charge.
+    fn fuse(&self, turns_per_charge: u32) -> Result<u16> {
         let ticks = match self.raw.get("turns_active") {
             Some(n) => i64::deserialize(n).context("invalid BN fuse")?,
             None => 0,
         };
         let charges = i64::from(super::count(self.raw)?.unwrap_or(0));
-        let left = charges.saturating_add(1).saturating_sub(ticks);
+        let burning = charges.saturating_mul(i64::from(turns_per_charge));
+        let left = burning.saturating_add(1).saturating_sub(ticks);
         Ok(left.clamp(1, i64::from(u16::MAX)) as u16)
     }
 

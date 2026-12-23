@@ -112,6 +112,104 @@ fn a_lit_charge_keeps_the_time_that_bn_had_left() {
     }
 }
 
+/// Older bombs state a `power` instead of a damage. They cannot be thrown in
+/// CRT, but one that BN had lit must go off. Import each type and compare its
+/// blast with the numbers that load_explosion_data computes, then wait: the
+/// bomb must be gone and the zombie two squares away hurt or dead.
+#[test]
+fn older_bombs_go_off_with_the_blast_of_bn() {
+    for (kind, damage, radius, fragments) in [
+        ("tool_rdx_charge_act", 8_933, 12, Some(25)),
+        ("tool_black_powder_charge_act", 300, 5, Some(10)),
+        ("tool_rdx_sand_bomb_act", 178, 4, Some(9)),
+        ("pipebomb_act", 23, 2, Some(5)),
+        ("fragment_bomb_act", 23, 2, Some(5)),
+        ("nail_bomb_act", 23, 2, Some(5)),
+        ("makeshift_grenade_act", 23, 2, Some(5)),
+        ("tool_black_powder_bomb_act", 11, 2, Some(4)),
+        ("fertilizer_bomb_act", 23, 2, None),
+        ("matchbomb_act", 16, 2, None),
+    ] {
+        let mut bomb = lit(1, 1);
+        bomb["typeid"] = json!(kind);
+        let save = source(json!([]), json!([bomb]), &[68]);
+        let mut w = resume(&save, &layered(&save));
+        assert_eq!(fuses(&w), [(1, EAST)], "{kind}");
+        let id = ids(&w, kind)[0];
+        let blast = w.charge_stats(id).unwrap();
+        assert_eq!((blast.damage, blast.radius), (damage, radius), "{kind}");
+        let (amount, armor) = fragments.map_or((0, 100), |_| (damage, 300));
+        assert_eq!(blast.fragment_range, fragments.unwrap_or(0), "{kind}");
+        assert_eq!(blast.fragment_damage, amount, "{kind}");
+        assert_eq!(blast.fragment_armor_percent, armor, "{kind}");
+        w.advance_time(100).unwrap();
+        assert!(ids(&w, kind).is_empty() && fuses(&w).is_empty(), "{kind}");
+        assert_eq!(w.ranged_report().unwrap().impact, EAST);
+        assert!(health(&w).iter().all(|&hp| hp < 80), "{kind}");
+    }
+}
+
+/// The survivor throws a lit pipe bomb. The aim screen reads its blast from
+/// the burning charge, and the throw must keep its deadline.
+#[test]
+fn an_older_bomb_can_be_thrown_while_it_burns() {
+    let mut bomb = lit(6, 1);
+    bomb["typeid"] = json!("pipebomb_act");
+    let save = source(json!([bomb]), json!([]), &[]);
+    let mut w = layered(&save);
+    let id = ids(&w, "pipebomb_act")[0];
+    assert_eq!(w.apply(Action::Throw { id, target: EAST }), Outcome::Thrown);
+    assert_eq!(w.ranged_report().unwrap().explosion_radius, 2);
+    let w = resume(&save, &w);
+    let [bomb] = w.active_explosives() else {
+        panic!("one charge expected");
+    };
+    assert_eq!((bomb.detonate_at, bomb.position), (600, EAST));
+}
+
+/// A grenade of the Aftershock mod burns one charge in two turns. Three
+/// charges must last for 3 * 2 + 1 turns, less the turns already counted.
+#[test]
+fn a_slow_fuse_takes_several_turns_for_a_charge() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mods = crt_core::mods::ModIndex::discover(&root.join("mods")).unwrap();
+        let plan = mods.resolve(&["aftershock"]).unwrap();
+        plan.load_for_mission().unwrap()
+    });
+    CATALOG.with(|c| c.set(Some(data)));
+    for (charges, ticks, turns) in [(3, 0, 7), (3, 1, 6), (1, 2, 1), (0, 1, 1)] {
+        let mut bomb = lit(charges, ticks);
+        bomb["typeid"] = json!("afs_kaburaya_bomb_act");
+        let save = source(json!([bomb]), json!([]), &[]);
+        assert_eq!(fuses(&layered(&save)), [(turns, HOME)], "{charges} {ticks}");
+    }
+    CATALOG.with(|c| c.set(None));
+}
+
+/// CRT has no gas, fire or flash for these grenades. They must not stop the
+/// import, but the survivor has to learn that each one is now a dud. The two
+/// last ones count with item_counter instead of charges.
+#[test]
+fn a_lit_grenade_without_a_blast_is_reported() {
+    let duds = ["flashbang_act", "gasbomb_makeshift_act", "grenade_inc_act"];
+    let timers = ["gasbomb", "smokebomb"];
+    let charged = duds.map(|id| json!({"typeid":id,"active":true,"charges":2}));
+    let counted = timers.map(|id| json!({"typeid":id,"active":true,"item_counter":4}));
+    let pack: Vec<_> = charged.into_iter().chain(counted).collect();
+    let save = source(json!(pack), json!([]), &[]);
+    let mut w = layered(&save);
+    w.advance_time(1_000).unwrap();
+    for id in duds.into_iter().chain(timers) {
+        let told = format!("A lit {id} will not go off");
+        assert!(save.warnings().iter().any(|s| s.contains(&told)), "{id}");
+        assert_eq!(ids(&w, id).len(), 1, "{id}");
+    }
+    let mut warnings = save.warnings().iter();
+    assert!(!warnings.any(|s| s.contains("not resumed") || s.contains("Lit explosives")));
+}
+
 /// Not everything that looks lit has a fuse. CRT gives a flashbang no blast,
 /// and BN saves some sticks unlit. Both must come in without stopping the
 /// import and stay quiet, next to rocket candy that really burns.
@@ -169,8 +267,9 @@ fn a_carried_charge_goes_off_where_the_survivor_stands() {
     assert_eq!(state(&straight), state(&resumed));
 }
 
-/// Throw a stick with six turns left, reload while its fuse burns and wait. The throw must neither restart nor shorten the fuse, and the stick
-/// stays an item that lies where it landed until then.
+/// Throw a stick with six turns left, reload while its fuse burns and wait.
+/// The throw must neither restart nor shorten the fuse, and the stick stays
+/// an item that lies where it landed until then.
 #[test]
 fn a_thrown_charge_keeps_its_deadline() {
     let save = source(json!([lit(6, 1)]), json!([]), &[70, 71]);
@@ -194,10 +293,8 @@ fn a_thrown_charge_keeps_its_deadline() {
     assert!(ids(&w, STICK).is_empty() && fuses(&w).is_empty());
 }
 
-/// An open window holds no items. A stick thrown there is used up like any
-/// thrown charge, but it still goes off there at the old time.
-#[test]
-fn a_charge_thrown_where_nothing_can_lie_still_goes_off() {
+/// The survivor holds a stick with six turns left beside an open window.
+fn window() -> BnSave {
     let files = native_column();
     edit_native(&files, "test.sav", |s| {
         s["active_monsters"] = json!([]);
@@ -213,7 +310,14 @@ fn a_charge_thrown_where_nothing_can_lie_still_goes_off() {
         ]);
         row["items"] = json!([]);
     });
-    let save = files.load().unwrap();
+    files.load().unwrap()
+}
+
+/// An open window holds no items. A stick thrown there is used up like any
+/// thrown charge, but it still goes off there at the old time.
+#[test]
+fn a_charge_thrown_where_nothing_can_lie_still_goes_off() {
+    let save = window();
     let mut w = layered(&save);
     let id = ids(&w, STICK)[0];
     assert_eq!(w.apply(Action::Throw { id, target: EAST }), Outcome::Thrown);
@@ -379,6 +483,87 @@ fn a_changed_fuse_is_refused() {
     assert!(restore(bad).is_err(), "two fuses");
 }
 
+/// A checkpoint can also change the fuse by what it leaves out. Remove the
+/// deadline of a stick, unlink a charge from its stick, or give both records
+/// of the fuse the same longer time. A stick or a hammer that was not lit in
+/// BN cannot get a fuse either. All of these must be refused.
+#[test]
+fn a_fuse_must_come_from_the_bn_save() {
+    let pack = json!([lit(6, None), {"typeid":STICK,"charges":5}, {"typeid":"hammer"}]);
+    let save = source(pack, json!([]), &[]);
+    let mut w = layered(&save);
+    w.advance_time(200).unwrap();
+    let burning = w.active_explosives()[0].item.unwrap();
+    let quiet = ids(&w, STICK).into_iter().find(|&id| id != burning);
+    let hammer = ids(&w, "hammer")[0];
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut saved = state(&w);
+        change(&mut saved);
+        let snapshot = serde_json::from_value(saved).unwrap();
+        let result = layered(&save).restore_snapshot(&snapshot, |_| unreachable!());
+        result.map_err(|error| format!("{error:#}")).err()
+    };
+    assert_eq!(refused(&|_| ()), None);
+    let changed = Some("changed fuse of a lit explosive".to_owned());
+    let bombs = "/ranged/explosives";
+    let forgotten = refused(&|s| *s.pointer_mut(bombs).unwrap() = json!([]));
+    assert_eq!(forgotten, changed);
+    let unlinked = |fuse: u16| {
+        refused(&|s| {
+            let bomb = &mut s.pointer_mut(bombs).unwrap()[0];
+            bomb.as_object_mut().unwrap().remove("item");
+            bomb["stats"]["fuse"] = json!(fuse);
+        })
+    };
+    assert!(unlinked(7).is_some() && unlinked(60).is_some());
+    let longer = refused(&|s| {
+        s.pointer_mut(bombs).unwrap()[0]["stats"]["fuse"] = json!(60);
+        object(s, burning).unwrap()["native"]["fuse"] = json!(60);
+    });
+    assert_eq!(longer, changed);
+    for id in [quiet.unwrap(), hammer] {
+        let lit = refused(&|s| object(s, id).unwrap()["native"] = json!({"fuse":7}));
+        assert_eq!(lit, changed, "{id}");
+    }
+}
+
+/// The charge that flew into a window has no item left. A checkpoint may keep
+/// it with the time of the BN save, and with no other time.
+#[test]
+fn a_charge_without_its_item_keeps_the_time_of_the_save() {
+    let save = window();
+    let mut w = layered(&save);
+    let id = ids(&w, STICK)[0];
+    assert_eq!(w.apply(Action::Throw { id, target: EAST }), Outcome::Thrown);
+    for (fuse, accepted) in [(6, true), (5, false), (60, false)] {
+        let mut saved = state(&w);
+        assert!(saved["ranged"]["explosives"][0].get("item").is_none());
+        saved["ranged"]["explosives"][0]["stats"]["fuse"] = json!(fuse);
+        let snapshot = serde_json::from_value(saved).unwrap();
+        let result = layered(&save).restore_snapshot(&snapshot, |_| unreachable!());
+        assert_eq!(result.is_ok(), accepted, "{fuse} {result:?}");
+    }
+}
+
+/// The neighbor carries a lit stick. Its fuse waits there, and a checkpoint
+/// must find it in the BN save although the stick is on no floor.
+#[test]
+fn a_fuse_with_a_resident_survives_a_reload() {
+    let files = native_column();
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["inv"] = json!([lit(9, None)])
+    });
+    let save = files.load().unwrap();
+    let mut w = layered(&save);
+    let lit = w.npcs().flat_map(|n| n.gear.iter()).flat_map(|g| g.ids());
+    let lit: Vec<_> = lit.filter(|&id| w.item_state(id).is_some()).collect();
+    assert_eq!(lit.len(), 1);
+    w.advance_time(2_000).unwrap();
+    let w = resume(&save, &w);
+    assert!(fuses(&w).is_empty());
+    assert_eq!(w.item_state(lit[0]).unwrap().fuse, Some(10));
+}
+
 /// Release 0.208 had no lit items. Its import refuses the new record, and a
 /// stick that its survivor lights by throwing works and saves as before.
 #[test]
@@ -403,11 +588,15 @@ fn an_earlier_campaign_has_no_lit_items() {
     assert_eq!(w.ranged_report().unwrap().impact, EAST);
 }
 
-/// Write a fuse on a stick in a checkpoint. The current release reads it,
-/// but a campaign that started with 0.208 must refuse the unknown record.
+/// Write a fuse on a stick in a checkpoint. A campaign that started with
+/// 0.208 must refuse the unknown record itself. The current release knows the
+/// record, and refuses it because the stick was not lit in the BN save.
 #[test]
 fn an_earlier_checkpoint_cannot_gain_a_fuse() {
-    for (version, accepted) in [(None, true), (Some("0.208.0"), false)] {
+    for (version, reason) in [
+        (None, "changed fuse of a lit explosive"),
+        (Some("0.208.0"), "invalid item state"),
+    ] {
         let save = source(json!([{"typeid":STICK,"charges":5}]), json!([]), &[]);
         let mut raw = serde_json::to_value(save).unwrap();
         if let Some(version) = version {
@@ -415,22 +604,24 @@ fn an_earlier_checkpoint_cannot_gain_a_fuse() {
         }
         let save: BnSave = serde_json::from_value(raw).unwrap();
         let mut saved = state(&layered(&save));
-        let stick = find(&mut saved, STICK).expect("the stick is in the checkpoint");
+        let id = ids(&layered(&save), STICK)[0];
+        let stick = object(&mut saved, id).expect("the stick is in the checkpoint");
         stick["native"] = json!({"fuse":6});
         let snapshot = serde_json::from_value(saved).unwrap();
         let result = layered(&save).restore_snapshot(&snapshot, |_| unreachable!());
-        assert_eq!(result.is_ok(), accepted, "{version:?} {result:?}");
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains(reason), "{version:?} {error}");
     }
 }
 
-/// The saved object of this kind, wherever the checkpoint keeps it.
-fn find<'a>(value: &'a mut Value, kind: &str) -> Option<&'a mut Value> {
-    if value.get("id").is_some() && value.get("kind").is_some_and(|k| k == kind) {
+/// The saved object with this id, wherever the checkpoint keeps it.
+fn object(value: &mut Value, id: u64) -> Option<&mut Value> {
+    if value.get("kind").is_some() && value.get("id").is_some_and(|n| n == id) {
         return Some(value);
     }
     match value {
-        Value::Array(rows) => rows.iter_mut().find_map(|v| find(v, kind)),
-        Value::Object(rows) => rows.values_mut().find_map(|v| find(v, kind)),
+        Value::Array(rows) => rows.iter_mut().find_map(|v| object(v, id)),
+        Value::Object(rows) => rows.values_mut().find_map(|v| object(v, id)),
         _ => None,
     }
 }

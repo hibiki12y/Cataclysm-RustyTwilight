@@ -435,9 +435,7 @@ impl World<'_> {
             speed,
             &mut rolls,
         );
-        let explosive = self.explosion_stats(item.kind);
-        // Taking a lit charge out of an animal's bag costs no time.
-        self.tend_fuses();
+        let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
         let released = if burning {
             self.release_lit(id, flight.landing)
