@@ -5,6 +5,10 @@ mod aggression;
 mod back_bay;
 mod bile;
 mod body;
+pub use body::{
+    Affliction, Aim, AllyRule, Ammo, Engagement, Errand, Parts, PickupRule, Power, Profile,
+    ResidentEffect, ResidentImplant, ResidentPart, ResidentTrait, Rules,
+};
 mod camp_upgrades;
 mod chains;
 mod collapse;
@@ -100,6 +104,7 @@ const FEATURES: &[features::Feature] = &[
     turns::JOBS,
     save::WEBS,
     bile::BILE,
+    body::PROFILE,
     talk::TALK,
     #[cfg(feature = "lua")]
     save::PROGRESS,
@@ -203,6 +208,8 @@ pub struct NativeContact {
 struct Features {
     #[serde(skip_serializing_if = "Option::is_none")]
     bile: Option<bile::Bile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<Box<body::Profile>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
     #[cfg(test)]

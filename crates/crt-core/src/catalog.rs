@@ -18,6 +18,7 @@ mod cutting;
 mod descriptions;
 mod dreams;
 mod effect_kinds;
+pub(crate) use effect_kinds::EffectKind;
 mod emit;
 mod enchantments;
 mod environment;
@@ -287,6 +288,7 @@ pub struct Catalog {
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
     status: BTreeMap<String, ModifierRule>,
+    effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
@@ -824,6 +826,7 @@ struct Sources {
     implants: bionics::Implants,
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
+    effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
     tolerated: Vec<String>,
     options: options::Loader,
@@ -911,7 +914,11 @@ impl Sources {
                 }
                 return Ok(());
             }
-            "martial_art" | "technique" => return self.arts.add(kind, text),
+            "martial_art" => {
+                EffectKind::load_buffs(&mut self.effect_kinds, &serde_json::from_str(text)?);
+                return self.arts.add(kind, text);
+            }
+            "technique" => return self.arts.add(kind, text),
             "enchantment" => {
                 let record: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = record["id"].as_str() {
@@ -983,6 +990,7 @@ impl Sources {
             }
             "effect_type" => {
                 let row = serde_json::from_str(text)?;
+                EffectKind::load(&mut self.effect_kinds, &row);
                 ModifierRule::load(&mut self.status, &row, &mut self.tolerated)?;
                 // Releases before wave 2 read neither of these two.
                 let mood = self.moods.add_effect(&row);
@@ -1186,6 +1194,7 @@ impl Sources {
             monsters,
             injuries: injuries.rules,
             status: self.status,
+            effect_kinds: self.effect_kinds,
             moods: self.moods,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
