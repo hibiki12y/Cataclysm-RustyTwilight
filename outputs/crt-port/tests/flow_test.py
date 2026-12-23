@@ -297,35 +297,105 @@ class Flow(unittest.TestCase):
         fix = self.take("port-a.1", 15)
         self.assertEqual((fix["role"], fix["ids"]), ("fix", [k]))
 
-    def test_late_findings(self):
-        """An answer of the other model after the review gets its own check. A true finding sends an accepted package back and makes a repair of a merged one."""
+    def test_a_check_that_did_not_happen_is_listed(self):
+        """A second review or a check of GPT findings that ends "blocked" or "partial" did not take place. It must not count as done: progress names the package. A finding that such an agent did make still becomes a repair."""
         self.begin()
-        self.start("port-a")
         self.start("review-a")
-        self.start("trunk")
-        packages = {}
-        for state in ("accepted", "merged"):
-            l = self.builder()
-            packages[state] = l["ids"][0]
-            self.to_review(l)
-            self.review(l["ids"][0])
-        train = self.take("trunk.1") or self.fail("no train")
-        self.finish(train, report("train", commit=self.merge(train, [packages["merged"]]), merged=[packages["merged"]],
-                                  rejected=[{"id": k, "reason": "red"} for k in train["ids"] if k != packages["merged"]]) if len(train["ids"]) > 1 else report("train", status="partial"))
+        high = [k for k in plan.cfg["order"] if plan.pk[k]["risk"] == "high"][:2]
+        for status, k in zip(("blocked", "partial"), high):
+            with flow.change() as s:
+                s["packages"][k] = self.merged_package(k)
+            flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 2 problems, blocker: a released save is refused")
+            for role, more in (("confirm", {}), ("second", {"problems": [bad("half read")] if status == "partial" else []})):
+                l = self.take("review-a.1")
+                self.assertEqual(l["role"], role)
+                if status == "blocked":  # "complete" needs an answer
+                    self.assertEqual(self.finish(l, report(role, accept=False))[1], 1)
+                self.finish(l, report(role, status=status, **more))
+        out = self.call("progress")[0].splitlines()
+        row = lambda name: next(line for line in out if line.startswith(name))
+        self.assertEqual(row("second review missing"), f"second review missing or failed (2): {', '.join(sorted(high))}")
+        self.assertEqual(row("GPT check missing"), f"GPT check missing (2): {', '.join(sorted(high))}")
+        self.assertEqual([p["title"] for k, p in flow.load()["packages"].items() if k.startswith("r-")], [f"{high[1]}: second review"])
+
+    def test_checks_read_what_was_merged(self):
+        """A second review and a check of GPT findings read merged packages only. So a later round cannot change what they read, and a finding cannot be lost in a package that is parked or waits for its train: it becomes a repair."""
+        self.begin()
+        self.start("review-a")
+        k = next(k for k in plan.cfg["order"] if plan.pk[k]["risk"] == "high")
+        flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems")
+        for state in ("review", "accepted", "parked", "fixing"):
+            with flow.change() as s:
+                s["packages"] = {k: self.merged_package(k, state=state)}
+                m = flow.machine()
+                self.assertEqual((flow.take_second(s, m), flow.take_confirm(s, m)), (None, None), state)
         with flow.change() as s:
-            s["packages"][packages["accepted"]] |= {"state": "accepted", "accepted": self.now}
-            s["packages"][packages["merged"]] |= {"state": "merged", "merged": self.now}
-        for k in packages.values():
-            flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems\n")
-        for _ in packages:
-            l = next(l for n in range(20, 40) if (l := self.take("review-a.1", n)) and l["role"] == "confirm")
-            self.assertEqual((l["branch"], l["base"]), ("", flow.load()["packages"][l["ids"][0]]["commit"]))
-            self.finish(l, report("confirm", confirmed=[bad("true"), bad("little", "minor")]))
+            s["packages"] = {k: self.merged_package(k)}
+            m = flow.machine()
+            self.assertEqual([flow.take_second(s, m)["role"], flow.take_confirm(s, m)["role"]], ["second", "confirm"])
+
+    def test_a_train_keeps_the_checkouts_of_the_main_session(self):
+        """After a train only the checkouts of merged packages and ended tasks go. A checkout that the main session made for its own checks stays, with what it wrote beside it."""
+        self.begin()
+        self.start("trunk")
+        a, b = plan.cfg["order"][:2]
+        with flow.change() as s:
+            s["packages"] = {a: self.merged_package(a, state="accepted", accepted=1), b: self.merged_package(b)}
+            s["tasks"] = {"play-0": {"role": "play", "commit": "", "packages": [b], "result": {"status": "complete", "passed": True, "not_run": [], "failures": []}}}
+        for name in (a, b, f"{b}-second", "play-0", "check-1", "mine"):
+            flow.write(ROOT / "lanes" / name / ".git", "")
+        dropped = []
+        lane.drop = lambda path: dropped.append(path.name) or ""
+        train = self.take("trunk.1")
+        self.finish(train, report("train", commit=self.merge(train, [a]), merged=[a]))
+        self.assertEqual(sorted(dropped), sorted([a, b, f"{b}-second", "play-0"]))
+
+    def test_minor_findings_are_counted(self):
+        """Minor findings, left out parts and deviations make no task. progress says how many there are and where they are."""
+        self.begin()
+        k = plan.cfg["order"][0]
+        with flow.change() as s:
+            s["packages"] = {k: self.merged_package(k, report=report("build", left_out=["x", "y"], deviations=["z"]))}
+            flow.found(s, k, [bad("little", "minor")], "play-1")
+        self.assertIn("kept for the end: 1 minor findings, 2 left out, 1 deviations", self.call("progress")[0])
+        self.assertIn("minor", flow.__doc__)
+
+    def test_a_cut_off_train_is_taken_over(self):
+        """A train that started goes on, also after last_train: when its agent is silent or the trunk track is started again, another agent gets the same packages."""
+        plan.cfg["flow"]["last_train"] = "2026-12-24T22:15+09:00"
+        self.begin()
+        self.start("trunk")
+        k = plan.cfg["order"][0]
+        with flow.change() as s:
+            s["packages"] = {k: self.merged_package(k, state="accepted", accepted=1)}
+        self.now = flow.at("last_train") - 60
+        self.assertEqual(self.take("trunk.1")["ids"], [k])
+        self.now += 7200  # silent
+        self.assertEqual((self.take("trunk.1", 1)["role"], self.take("trunk.1", 1)["ids"]), ("train", [k]))
+        self.start("trunk", "--force")
+        with flow.change() as s:
+            self.assertFalse(flow.over(s, flow.machine()))
+        train = self.take("trunk.2")
+        self.assertEqual((train["role"], train["ids"]), ("train", [k]))
+        self.finish(train, report("train", commit=self.merge(train, [k]), merged=[k]))
+        with flow.change() as s:
+            self.assertEqual((flow.take_train(s, flow.machine()), "unfinished" in s), (None, False))
+
+    def test_late_findings(self):
+        """An answer of the other model after the merge gets its own check, and a true finding becomes a repair."""
+        self.begin()
+        self.start("review-a")
+        k = plan.cfg["order"][0]
+        with flow.change() as s:
+            s["packages"] = {k: self.merged_package(k)}
+        flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems\n")
+        l = self.take("review-a.1")
+        self.assertEqual((l["role"], l["branch"], l["base"]), ("confirm", "", flow.load()["packages"][k]["commit"]))
+        self.finish(l, report("confirm", confirmed=[bad("true"), bad("little", "minor")]))
         s = flow.load()
-        self.assertEqual(s["packages"][packages["accepted"]]["state"], "fixing")
-        self.assertEqual(s["packages"][packages["merged"]]["state"], "merged")
-        self.assertEqual([p["title"] for k, p in s["packages"].items() if k.startswith("r-")], [f"{packages['merged']}: GPT finding, confirmed"])
-        self.assertEqual(len(s["minor"]), 2)
+        self.assertEqual((s["packages"][k]["state"], s["packages"][k]["gpt"]), ("merged", "confirmed"))
+        self.assertEqual([p["title"] for i, p in s["packages"].items() if i.startswith("r-")], [f"{k}: GPT finding, confirmed"])
+        self.assertEqual(len(s["minor"]), 1)
 
     def test_limits(self):
         """The number of building lanes follows the memory that the owner leaves. Little disk stops new packages first and then every build."""
@@ -445,25 +515,19 @@ class Flow(unittest.TestCase):
         self.assertEqual(flow.load()["packages"][k]["state"], "merged")
 
     def test_findings_on_the_trunk_become_repairs(self):
-        """A second review or a play of a merged package makes a repair from the trunk. For a package that a train holds it waits and becomes one when the train merged it."""
+        """A second review or a play of a merged package makes a repair from the trunk."""
         self.begin()
         self.start("trunk")
-        a, b = plan.cfg["order"][:2]
+        a = plan.cfg["order"][0]
         with flow.change() as s:
-            s["packages"] = {a: self.merged_package(a), b: self.merged_package(b, state="accepted", accepted=1)}
-        train = self.take("trunk.1")
-        with flow.change() as s:
+            s["packages"] = {a: self.merged_package(a)}
             flow.found(s, a, [bad("lost")], "second review")
-            flow.found(s, b, [bad("late")], "second review")
-            self.assertEqual([p["title"] for k, p in s["packages"].items() if k.startswith("r-")], [f"{a}: second review"])
-        self.finish(train, report("train", commit=self.merge(train, [b]), merged=[b]))
-        s = flow.load()
-        self.assertEqual([(p["title"], p["base"], p["packages"]) for k, p in s["packages"].items() if k == "r-02"], [(f"{b}: second review", s["trunk"], [b])])
-        with flow.change() as s:
             s["tasks"] = {"play-1": {"role": "play", "commit": s["trunk"], "packages": [a]}}
+        s = flow.load()
+        self.assertEqual([(p["title"], p["base"], p["packages"]) for k, p in s["packages"].items() if k == "r-01"], [(f"{a}: second review", s["trunk"], [a])])
         play = next(l for n in range(1, 5) if (l := self.take("trunk.1", n)) and l["role"] == "play")
         self.finish(play, report("play", passed=False, failures=[bad("cut off text", package=a)]))
-        self.assertEqual(flow.load()["packages"]["r-03"]["title"], f"{a}: play-1")
+        self.assertEqual(flow.load()["packages"]["r-02"]["title"], f"{a}: play-1")
 
     def test_what_is_open_has_a_name(self):
         """progress names the open repairs, parked packages, and the packages without a second review, play or check of GPT, so that nothing is lost in silence."""
@@ -861,7 +925,7 @@ class Flow(unittest.TestCase):
             no = luck.random() < (.35 if role == "review" else .1)
             return report(role, accept=not no, problems=[bad("wrong")] if no else [bad("small", "minor")])
         if role == "confirm":
-            return report(role, confirmed=[bad("true")] if luck.random() < .3 else [])
+            return report(role, confirmed=[bad("true")]) if luck.random() < .3 else report(role, refuted=[{"finding": "x", "evidence": "y"}])
         if role == "train":
             if luck.random() < .1:
                 return report(role, status="partial")

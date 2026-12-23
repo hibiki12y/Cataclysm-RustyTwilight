@@ -15,9 +15,14 @@ flow.py add TITLE PROBLEMS.json [ID...]   a repair by hand, for findings of the 
                     problem are needed. The IDs are the packages that it concerns. It becomes r-NN, a repair for the trunk, which the
                     next free port place takes before any new package.
 
+init finds the packages that are in the trunk already by the subjects "merge: ID into port wave ..". Enter any other with "landed".
+Minor findings make no task: they are in run/state.json under "minor"; what a package left out or does otherwise is in its "report" there,
+and every result of every agent stays in run/results. "progress" counts them: read them before the wave is closed.
+
 This run cuts no release (policy.flow.releases is false, the only mode): everything goes into the one open wave on the trunk. The main
 session checks frozen commits of the trunk itself and hands the findings in with "add". After policy.flow.last_train only started
-trains end, and only play and second reviews start, until policy.flow.deadline.
+trains end, and only play and second reviews start, until policy.flow.deadline. Second reviews and checks of GPT findings read merged
+packages only, so every finding of theirs, and of play, becomes a repair.
 
 Packages: todo > building > review > (fixing > review) > accepted > merged, or parked and blocked.
 Who holds a task is only in "leases": when a lease goes, its task is free again.
@@ -235,8 +240,8 @@ def take_fix(s, m, kind="port"):
 
 
 def take_confirm(s, m):
-    """Findings of the other model that no review has read. They never wait for a place of a review."""
-    for k in sorted(in_state(s, "accepted", "merged") - held(s, "confirm"), key=rank):
+    """Findings of the other model that no review has read, of merged packages. They never wait for a place of a review."""
+    for k in sorted(in_state(s, "merged") - held(s, "confirm"), key=rank):
         p = s["packages"][k]
         if not p.get("gpt") and f"diff-{k}" in m["answers"] and (verdict := gpt(f"diff-{k}")):
             if verdict == "problems":
@@ -295,8 +300,7 @@ def needs_second(k):
 
 
 def take_second(s, m):
-    states = ("merged",) if m["now"] >= at("last_train") else ("review", "accepted", "merged")  # an unmerged one cannot change any more
-    for k in sorted(in_state(s, *states) - held(s, "second"), key=rank):
+    for k in sorted(in_state(s, "merged") - held(s, "second"), key=rank):  # only there the commit does not change any more
         if not s["packages"][k].get("second") and needs_second(k):
             return aside(s, "second", k)
 
@@ -319,7 +323,14 @@ def offered(s, m):
 
 def take_train(s, m):
     lim = limits()
-    if any(l["role"] == "train" for l in s["leases"].values()) or m["disk"] < lim["disk_stop"] or m["now"] >= at("last_train"):
+    if any(l["role"] == "train" for l in s["leases"].values()) or m["disk"] < lim["disk_stop"]:
+        return None
+    train = lambda ids, take: {"role": "train", "ids": ids, "lane": str(ROOT / "trunk"), "branch": f"{TRUNK}-next", "base": s["trunk"], "take": take}
+    if cut := s.get("unfinished"):  # a started train ends, also after last_train
+        ids = [k for k in cut["ids"] if s["packages"][k]["state"] == "accepted"]
+        if ids or cut["take"]:
+            return train(ids, cut["take"])
+    if m["now"] >= at("last_train"):
         return None
     ids = passengers(s, 4 if s["red"] >= 2 else lim["train_max"])
     waited = m["now"] - min([s["packages"][k]["accepted"] for k in ids], default=m["now"])
@@ -329,7 +340,7 @@ def take_train(s, m):
     take = offered(s, m)
     if not (len(ids) >= lim["train_min"] or ids and (idle or last or waited >= 60 * lim["train_wait_min"]) or take and (idle or old)):
         return None
-    return {"role": "train", "ids": ids, "lane": str(ROOT / "trunk"), "branch": f"{TRUNK}-next", "base": s["trunk"], "take": take}
+    return train(ids, take)
 
 
 def take_task(s, m):
@@ -377,6 +388,8 @@ def choose(s, m, run, place):
         kinds = [kind for kind in kinds if kind != take_hard]
     for kind in open_kinds(kinds, m["now"]):
         if lease := kind(s, m):
+            if lease["role"] == "train":
+                s.pop("unfinished", None)
             s["count"] += 1
             token = f"{run}.{place}.{s['count']}"
             lease |= {"token": token, "run": run, "place": place, "at": m["now"], "given": m["now"], "tries": 1}
@@ -415,7 +428,7 @@ def over(s, m):
     if any("result" not in t for t in s["tasks"].values()) or take_second(s, m):
         return False
     if m["now"] >= at("last_train"):
-        return True
+        return not take_train(s, m)  # one that was cut off
     # An accepted package can wait for one that is parked. It stays for the next run.
     if in_state(s, *WORKING[:3]) or passengers(s, 1) or offered(s, m) or take_confirm(s, m):
         return False
@@ -474,6 +487,8 @@ def drop_lease(s, token):
     """The agent is gone: its task is free again, and the next agent is told that somebody worked on it."""
     l = s["leases"].pop(token)
     s["lost"] = sorted({*s["lost"], name_of(l)})
+    if l["role"] == "train":
+        s["unfinished"] = {"ids": l["ids"], "take": l["take"]}
     stop_commands(token)
 
 
@@ -486,6 +501,7 @@ def give_up(s, l):
         park(s, k, f"{limits()['tries']} agents died in {l['role']}")
     elif l["role"] == "train":
         s["red"] += 1
+        s.pop("unfinished", None)
     elif l["role"] == "settle":
         s["settled"].append(k)
     elif l["role"] == "capture":
@@ -568,17 +584,9 @@ def add_repair(s, title, problems, packages=()):
 
 
 def found(s, k, problems, source, packages=()):
-    """Problems of a package that come from outside its review: confirmed GPT findings, second reviews, play."""
+    """Problems of merged packages that come from outside their review: confirmed GPT findings, second reviews, play."""
     s["minor"] += [{"package": k, "source": source} | r for r in problems if r["severity"] == "minor"]
-    bad = [{"source": source} | r for r in serious(problems)]
-    p = s["packages"].get(k)
-    if not bad:
-        return
-    if p and p["state"] == "accepted" and k not in held(s, "train"):
-        p |= {"state": "fixing", "findings": bad}
-    elif p and p["state"] != "merged":  # not on the trunk yet: they stay with the package
-        p.setdefault("pending", []).extend(bad)
-    else:
+    if bad := [{"source": source} | r for r in serious(problems)]:
         add_repair(s, f"{k}: {source}", bad, packages or [k])
 
 
@@ -603,9 +611,6 @@ def after_build(s, l, r):
     unmet = [a["criterion"] for a in r["acceptance"] if not a["met"]]
     need(not unmet, f"status complete needs every criterion met; use partial or blocked. Not met: {unmet}")
     p |= {"commit": head, "base": base, "tries": 0, "report": r, "files": git("diff", "--name-only", f"{base}..{head}").split()}
-    if p.get("pending"):  # they came while the agent worked
-        p |= {"state": "fixing", "findings": p.pop("pending")}
-        return
     p["state"] = "review"
     if l["role"] == "build":
         ask_gpt(k, p)
@@ -630,7 +635,6 @@ def after_review(s, l, r):
         p["gpt"] = "read"
     p["round"] += 1
     rest = [q for q in r["problems"] if q not in bad]
-    bad += p.pop("pending", [])
     if bad:
         p |= {"state": "fixing", "findings": bad + rest}
         if p["round"] >= limits()["rounds"]:
@@ -642,16 +646,19 @@ def after_review(s, l, r):
 
 
 def after_second(s, l, r):
-    k = l["ids"][0]
+    """A check that did not take place is "failed", which progress names. What it found anyway counts."""
+    k, done = l["ids"][0], r["status"] == "complete"
+    need(not done or r["accept"] == (not serious(r["problems"])), "accept is false exactly when there is a blocker or a major problem")
     remove_lane(l)
-    s["packages"][k]["second"] = "done"
+    s["packages"][k]["second"] = "done" if done else "failed"
     found(s, k, r["problems"], "second review")
 
 
 def after_confirm(s, l, r):
-    k = l["ids"][0]
+    k, done = l["ids"][0], r["status"] == "complete"
+    need(not done or r["confirmed"] or r["refuted"], "a complete check names each finding under confirmed or refuted; else say partial or blocked")
     remove_lane(l)
-    s["packages"][k]["gpt"] = "confirmed" if r["confirmed"] else "refuted"
+    s["packages"][k]["gpt"] = "failed" if not done else "confirmed" if r["confirmed"] else "refuted"
     found(s, k, r["confirmed"], "GPT finding, confirmed")
 
 
@@ -701,14 +708,6 @@ def after_train(s, l, r):
         s["packages"][k] |= {"state": "fixing", "findings": [{"severity": "blocker", "where": "train", "evidence": f"result of {l['token']}",
                              "problem": f"The package did not fit into the trunk. Merge {TRUNK} into its branch first, then repair this: {out[k]}"}]}
         event("rejected", id=k, why=out[k])
-    # What was found while the train held them: in the trunk it needs a repair, else it goes back with the package.
-    for k in l["ids"]:
-        p = s["packages"][k]
-        if pending := p.pop("pending", None):
-            if p["state"] == "merged":
-                add_repair(s, f"{k}: {pending[0]['source']}", pending, [k])
-            else:
-                p |= {"state": "fixing", "findings": [*(p["findings"] if p["state"] == "fixing" else []), *pending]}
 
 
 def landed(old, new):
@@ -718,10 +717,11 @@ def landed(old, new):
 
 
 def clear_lanes(s, lane):
-    """Remove the checkouts that are merged and that nobody uses."""
-    used = {pathlib.Path(l["lane"]).name for l in s["leases"].values() if l["lane"]} | {k for k, p in s["packages"].items() if p["state"] != "merged"}
+    """Remove the checkouts of merged packages and of ended tasks that nobody uses. Any other belongs to the main session."""
+    ours = {f"{k}{role}" for k in in_state(s, "merged") for role in ("", "-second", "-confirm")} | {n for n, t in s["tasks"].items() if "result" in t}
+    ours -= {pathlib.Path(l["lane"]).name for l in s["leases"].values() if l["lane"]}
     for path in (ROOT / "lanes").glob("*/.git"):
-        if path.parent.name not in used and (why := lane.drop(path.parent)):
+        if path.parent.name in ours and (why := lane.drop(path.parent)):
             event("lane stays", id=path.parent.name, why=why)
 
 
@@ -1047,6 +1047,8 @@ def open_lines(s, m):
             "play missing or failed": plays,
             "GPT check missing": unchecked(s)}
     lines = [f"{name} ({len(found)}): {', '.join(found) or 'none'}" for name, found in rows.items()]
+    said = lambda field: sum(len(p.get("report", {}).get(field, [])) for p in pk.values())
+    lines.append(f"kept for the end: {len(s['minor'])} minor findings, {said('left_out')} left out, {said('deviations')} deviations (run/state.json)")
     refused = sorted(set(m["ahead"]) - set(offered(s, m)))
     return lines + [f"refused by a train, offered again when it or the trunk changes: {' '.join(refused)}"] * bool(refused)
 
