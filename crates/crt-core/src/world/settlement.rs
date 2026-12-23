@@ -43,7 +43,7 @@ pub use construction::{
     BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned,
 };
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
-pub use crops::{Before, Crop, CropStage, Taint};
+pub use crops::{Before, Crop, CropStage, Fertilizer, Taint};
 pub use grid::GridPower;
 pub use sites::{BuildSite, Reclaimed, SiteReport};
 pub use smash::Collapse;
@@ -345,6 +345,9 @@ impl<'a> World<'a> {
         if self.in_wave(super::gates::W_LOCKS) {
             rules = data.lock_hash(rules)?;
         }
+        if self.in_wave(gates::W_FORAGE) {
+            rules = data.forage_hash(rules)?;
+        }
         self.settlement = Some(Settlement {
             calendar,
             rules,
@@ -479,7 +482,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
+    pub(super) fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.active_zone().to_owned();
         self.edit_floor(&id, p, cell).expect("visited zone");
     }
@@ -520,6 +523,7 @@ impl<'a> World<'a> {
         } else {
             start
         });
+        self.tick_flora(start);
     }
 
     /// Countdown furniture changes when its time is up, on every floor, by
@@ -587,7 +591,8 @@ impl<'a> World<'a> {
                 }
             }
         }
-        if self.tick_site(start) || changed {
+        changed |= self.tick_site(start);
+        if self.tick_flora(start) || changed {
             self.refresh_senses();
         }
     }

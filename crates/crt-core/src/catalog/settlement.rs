@@ -231,6 +231,7 @@ pub(super) struct Source {
     pub(super) lockpick_message: Option<Value>,
     pub(super) nail_pull_result: Option<Value>,
     pub(super) nail_pull_items: Option<Value>,
+    harvest_by_season: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -277,6 +278,9 @@ pub struct SiteRules {
     /// the site rules.
     #[serde(skip)]
     pub(crate) lock: super::locks::Lock,
+    /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
+    #[serde(skip)]
+    pub(crate) harvest: super::forage::Seasons,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -434,6 +438,9 @@ impl SiteRules {
         }
         self.flammable = s.flammable.or(self.flammable);
         self.lock.apply(s);
+        if let Some(rows) = &s.harvest_by_season {
+            self.harvest.apply(rows);
+        }
     }
 }
 

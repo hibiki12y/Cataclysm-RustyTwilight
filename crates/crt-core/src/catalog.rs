@@ -28,7 +28,7 @@ pub(crate) mod enchantments;
 mod environment;
 mod fluid;
 mod food;
-mod forage;
+pub(crate) mod forage;
 mod furniture_tools;
 mod injury;
 mod items;
@@ -836,7 +836,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || key == "harvest_by_season"
+    described(key)
 }
 
 #[derive(Default, Deserialize)]
