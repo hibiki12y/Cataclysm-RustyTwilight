@@ -450,7 +450,7 @@ impl World<'_> {
             self.hp > 0 && self.map.at(p).is_some(),
             "invalid place for a field"
         );
-        let highest = self.map.catalog().climate.fields[&kind].levels();
+        let highest = self.map.catalog().field_levels(kind);
         ensure!(
             (1..=highest).contains(&intensity),
             "{} has no intensity {intensity}. Its highest intensity is {highest}",

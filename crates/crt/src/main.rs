@@ -8,6 +8,7 @@ mod creation;
 mod garage;
 #[cfg(feature = "graphics")]
 mod graphics;
+mod hazard;
 mod messages;
 mod mission;
 mod mod_notice;
@@ -27,6 +28,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
+use compat::Notice;
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
 use view::{Language, SpawnFormat, View};
@@ -705,22 +707,13 @@ fn run() -> Result<()> {
                 continue;
             }
             Some("--hazard") => {
-                ensure!(hazard.is_none(), "--hazard can only be used once");
-                let text = args
-                    .next()
-                    .and_then(|s| s.into_string().ok())
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let (id, level) = text
-                    .split_once(':')
-                    .context("--hazard requires FIELD:INTENSITY")?;
-                let field = serde_json::from_value::<crt_core::FieldKind>(serde_json::json!(id))
-                    .context("unknown hazard field")?;
-                let intensity = level
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|n| (1..=3).contains(n))
-                    .context("hazard intensity must be 1-3")?;
-                hazard = Some((field, intensity));
+                if hazard.replace(hazard::parse(args.next())?).is_some() {
+                    return Err(Notice::new(
+                        "--hazard는 한 번만 쓸 수 있습니다",
+                        "--hazard can only be used once",
+                    )
+                    .into());
+                }
                 continue;
             }
             Some("--wound") => {
@@ -1134,7 +1127,13 @@ fn run() -> Result<()> {
         !ranged || survival || matches!(command, Command::ItemInfo(_)),
         "--ranged requires --survival, --encounter or --item-info"
     );
-    ensure!(hazard.is_none() || campaign, "--hazard requires --campaign");
+    if hazard.is_some() && !campaign {
+        return Err(Notice::new(
+            "--hazard는 --campaign과 함께 써야 합니다",
+            "--hazard requires --campaign",
+        )
+        .into());
+    }
     let ranged = campaign || ranged || ranged_kit.is_some();
     let combat = combat || ranged;
     let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
@@ -1826,6 +1825,9 @@ fn run() -> Result<()> {
                         })?
                 }
                 None => {
+                    if let Some(hazard) = hazard {
+                        hazard::check(hazard, &data)?;
+                    }
                     let imported = compatibility.read_import(&data)?;
                     let mut game = Start {
                         bn_import: imported.as_ref(),

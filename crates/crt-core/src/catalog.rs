@@ -452,6 +452,11 @@ impl Catalog {
         &self.options
     }
 
+    /// The highest intensity of a field.
+    pub fn field_levels(&self, kind: FieldKind) -> u8 {
+        self.climate.fields[&kind].levels()
+    }
+
     pub fn stamina_rules(&self) -> StaminaRules {
         self.stamina
     }
