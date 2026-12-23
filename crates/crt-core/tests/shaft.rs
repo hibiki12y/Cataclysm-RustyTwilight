@@ -162,3 +162,34 @@ fn leave_the_locked_tower() {
     walk(&mut w, b.gate(Direction::West).unwrap());
     resume(&w, &b);
 }
+
+/// BN stops a haul on the open ledge: the pile stays above and the player is
+/// told. Walk up the tower to the ledge with a rock in tow.
+#[test]
+fn a_ledge_descent_ends_a_haul() {
+    let (data, maps, sites) = checkout();
+    let b = Building::new(sites, data, maps, "water_tower", 42).unwrap();
+    let mut w = fresh(42);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    // Only a new survivor takes a starting item, so carry it up the tower.
+    let kind = data.item_kind("rock").unwrap();
+    let rock = w.give_starting_item(kind).unwrap();
+    b.activate_shaft(&mut w).unwrap();
+    for z in 0..=3 {
+        walk(&mut w, p(11, if z % 2 == 0 { 12 } else { 11 }));
+        b.travel(&mut w, Up).unwrap();
+    }
+    walk(&mut w, p(8, 4));
+    assert!(w.toggle_gate(p(7, 4)).unwrap());
+    walk(&mut w, p(4, 2));
+    w.apply(Action::Drop {
+        id: rock,
+        count: 1,
+        position: p(4, 2),
+    });
+    assert!(w.toggle_haul().unwrap(), "{:?}", w.haul_check());
+    b.descend_ledge(&mut w, p(3, 2)).unwrap();
+    assert!(!w.hauling());
+    assert!(w.haul_report().unwrap().stopped, "the player is told");
+    assert!(w.instance(rock).is_none(), "the rock stays above");
+}

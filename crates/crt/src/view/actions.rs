@@ -315,6 +315,10 @@ impl Language {
                 ('g', tr("분리", "Remove mod")),
             ],
             Mode::Carried | Mode::Nearby if game.menu.deploying => directions(),
+            Mode::Carried | Mode::Nearby if game.menu.confirm_meal => vec![
+                ('.', tr("먹기", "Eat it")),
+                ('l', tr("그만두기", "Leave it")),
+            ],
             Mode::Carried if game.menu.aiming => directions(),
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
@@ -380,7 +384,10 @@ impl Language {
                 }
                 if world.gun_maintenance_enabled()
                     && !mission.phase.finished()
-                    && selected.is_some_and(|it| !world.gun_maintenance_options(it.id).is_empty())
+                    && selected.is_some_and(|it| {
+                        !world.gun_maintenance_options(it.id).is_empty()
+                            || world.gun_to_clean(it.id).is_some()
+                    })
                 {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
@@ -389,7 +396,15 @@ impl Language {
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
-                        ('m', tr("수선", "Mend")),
+                        (
+                            'm',
+                            if world.gun_upkeep() && selected.is_some_and(|it| world.firearm(it.id))
+                            {
+                                tr("총 수리", "Fix gun")
+                            } else {
+                                tr("수선", "Mend")
+                            },
+                        ),
                         ('z', tr("분해", "Salvage")),
                     ]);
                 }
@@ -1044,7 +1059,12 @@ impl Language {
                     && game.vehicle.input == VehicleInput::Drive
                     && (game.mission.world.boarded_vehicle().is_none()
                         || game.mission.world.passenger_only());
-                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
+                if !game.menu.aiming
+                    && !game.menu.deploying
+                    && !game.menu.confirm_meal
+                    && !cannot_coast
+                    && !empty_transfer
+                {
                     commands.push(('.', label));
                 }
             }

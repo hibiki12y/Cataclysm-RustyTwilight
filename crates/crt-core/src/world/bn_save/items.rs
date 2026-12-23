@@ -47,6 +47,9 @@ pub(super) struct Inventory<'a> {
     /// Room left for records of item variables. Unlike too many items, more
     /// text than this does not stop the import.
     pub(super) state_bytes: usize,
+    /// The name of the survivor, whose mark on fetched items CRT writes as
+    /// its own. None leaves every mark as BN saved it.
+    pub(super) owner: Option<&'a str>,
 }
 
 /// One saved item together with the definitions every step asks for.
@@ -90,6 +93,7 @@ pub(super) fn count(item: &Value) -> Result<Option<u32>> {
 /// BN's `item::INFINITE_CHARGES`. CRT has no endless stack.
 const ENDLESS: u32 = i32::MAX as u32;
 pub(super) const ENDLESS_WARNING: &str = "An endless BN stack was imported as a finite one.";
+const FOLDED_WARNING: &str = "A folded vehicle stays an item and cannot be unfolded.";
 
 fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
     match value.map(i32::deserialize).transpose()?.unwrap_or(-1) {
@@ -194,6 +198,7 @@ impl Inventory<'_> {
         }
         self.read_burnt(&row, &mut gear)?;
         self.read_wear(&row, &mut gear)?;
+        self.read_faults(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;
         self.read_food(&row, &mut gear)?;
@@ -209,6 +214,10 @@ impl Inventory<'_> {
             return Ok(liquid);
         }
         self.read_package(&row, &mut gear)?;
+        // BN keeps the parts in the item. CRT builds no vehicle from them.
+        if row.raw["typeid"] == "generic_folded_vehicle" {
+            self.warnings.insert(FOLDED_WARNING.into());
+        }
         if row.def.count_by_charges {
             // BN gives a counted item without charges its default.
             gear.charges = gear.charges.filter(|&n| n > 0);
@@ -353,7 +362,7 @@ impl Inventory<'_> {
                     magazine.contents.is_empty(),
                     "unsupported BN magazine contents"
                 );
-                if magazine.damage.is_some() {
+                if magazine.damage.is_some() || magazine.alterations.is_some_and(|a| a.reinforced) {
                     self.warnings
                         .insert("Installed magazine wear was omitted.".into());
                 }
@@ -405,6 +414,59 @@ impl Inventory<'_> {
         Ok(())
     }
 
+    /// The faults of a gun or gunmod that `GunCondition` does not hold, on
+    /// that item itself.
+    fn read_faults(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        if !wear::upkeep() || !matches!(row.def.kind.as_str(), "GUN" | "GUNMOD") {
+            return Ok(());
+        }
+        let mut faults = self.row_faults(row)?;
+        let recipes = self.data.recipe_catalog()?;
+        let found = faults.len();
+        faults.retain(|id| recipes.fault(id).is_some());
+        if faults.len() < found {
+            self.warnings
+                .insert("Unknown gun faults were omitted.".into());
+        }
+        if self.data.gun_stats(row.kind).is_some() {
+            let dirt: u16 = row.vars.number("dirt", "invalid BN gun dirt")?.unwrap_or(0);
+            if dirt > 0 && !faults.contains("fault_gun_blackpowder") {
+                faults.remove("fault_gun_dirt");
+            }
+            for field in [
+                "fault_gun_blackpowder",
+                "fault_gun_unlubricated",
+                "fault_gun_chamber_spent",
+            ] {
+                faults.remove(field);
+            }
+        }
+        if !faults.is_empty() {
+            gear.native.get_or_insert_with(Default::default).faults = faults;
+        }
+        Ok(())
+    }
+
+    /// The faults of the item, and of its factory parts, which have no
+    /// identity of their own in CRT. BN gives a gun the faults of its parts.
+    fn row_faults(&self, row: &Row<'_>) -> Result<BTreeSet<String>> {
+        let read = |value: Option<&Value>| match value {
+            Some(raw) => BTreeSet::<String>::deserialize(raw),
+            None => Ok(BTreeSet::new()),
+        };
+        let mut faults = read(row.raw.get("faults"))?;
+        if wear::upkeep() {
+            for child in row.contents {
+                let id = child["typeid"].as_str();
+                let kind = id.and_then(|id| self.data.item_kind(id));
+                if kind.is_some_and(|k| self.integral_part(row, k)) {
+                    faults.extend(read(child.get("faults"))?);
+                }
+            }
+        }
+        Ok(faults)
+    }
+
     /// The selected firing mode, and what past shots left in the barrel.
     fn read_gun_settings(
         &mut self,
@@ -423,12 +485,7 @@ impl Inventory<'_> {
                 }
             }
         }
-        let faults = row
-            .raw
-            .get("faults")
-            .map(BTreeSet::<String>::deserialize)
-            .transpose()?
-            .unwrap_or_default();
+        let faults = self.row_faults(row)?;
         let state = crate::GunCondition {
             dirt: row.vars.number("dirt", "invalid BN gun dirt")?.unwrap_or(0),
             blackpowder: faults.contains("fault_gun_blackpowder"),
@@ -436,7 +493,7 @@ impl Inventory<'_> {
             spent: faults.contains("fault_gun_chamber_spent"),
         };
         if state != crate::GunCondition::default() {
-            state.validate(gun.reliability)?;
+            state.validate(gun.reliability, wear::upkeep())?;
             gear.gun_condition = Some(state);
         }
         Ok(())

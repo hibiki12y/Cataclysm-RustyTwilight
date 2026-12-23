@@ -1,9 +1,10 @@
 //! Resolve one paid BN repair or disassembly. The workshop has its own
 //! reproducible roll sequence, independent of combat, previews and retries.
+mod furniture;
 mod learning;
 mod maintenance;
 mod weapons;
-use super::{history::Part, World};
+use super::{history::Part, Reach, World};
 use crate::{
     crafting::{
         Adjustment, Consumption, ItemWork, Lesson, RecipeCatalog, Recovery, RepairChance,
@@ -15,6 +16,7 @@ use crate::{
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+pub use weapons::{Breakage, BrokenPart, PartFate};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,10 @@ pub(in crate::world::items) struct Workshop {
     job: Option<Job>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maintenance: Option<u64>,
+    /// The recipes that the survivor knows, for a repair at furniture. The
+    /// campaign owns them and tells them again after each load.
+    #[serde(skip)]
+    known: BTreeSet<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,7 +81,9 @@ struct Plan {
 }
 enum Task {
     Mend(Mend),
-    Maintain(crate::GunCondition),
+    /// The condition after a released method. None looks the result up when
+    /// the work ends, because it also changes fitted parts.
+    Maintain(Option<crate::GunCondition>),
     Recover {
         parts: Vec<Part>,
         difficulty: u8,
@@ -126,6 +134,7 @@ impl World<'_> {
             ingredient_age: false,
             job: None,
             maintenance: None,
+            known: BTreeSet::new(),
         });
         Ok(())
     }
@@ -248,7 +257,15 @@ impl World<'_> {
                 .item_definition(&j.kind)
                 .context("invalid work item")?;
             let recipes = catalog.recipe_catalog()?;
-            let valid = match j.action {
+            let valid = match &j.action {
+                // From the wave of the kit repair no firearm has a mend job.
+                ItemWork::Repair
+                    if self.gun_upkeep()
+                        && def.kind == "GUN"
+                        && !def.flags.contains("PRIMITIVE_RANGED_WEAPON") =>
+                {
+                    false
+                }
                 ItemWork::Repair => recipes
                     .repairs(def, true)
                     .iter()
@@ -262,11 +279,18 @@ impl World<'_> {
                             == Some(j.total)
                 }
                 ItemWork::Maintain(method) => {
+                    let service = if self.gun_upkeep() {
+                        recipes.fault_method(method).map(|m| &m.service)
+                    } else {
+                        recipes.gun_service(method)
+                    };
+                    // From this wave only a firearm is mended.
+                    let firearm =
+                        def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON");
                     w.maintenance.is_some()
+                        && (firearm || !self.gun_upkeep())
                         && j.tool.is_none()
-                        && recipes
-                            .gun_service(method)
-                            .is_some_and(|m| m.moves == j.total)
+                        && service.is_some_and(|m| m.moves == j.total)
                 }
                 ItemWork::Study => false,
             };
@@ -282,7 +306,7 @@ impl World<'_> {
                                     w.sizing.is_some()
                                         && def.flags.contains("VARSIZE")
                                         && !def.flags.contains("OVERSIZE"),
-                                Some(Adjustment::Reinforce) => def.reinforceable,
+                                Some(Adjustment::Reinforce) => self.can_reinforce_saved(&j.kind),
                                 None => false,
                             })),
                 "invalid saved workshop task"
@@ -301,15 +325,14 @@ impl World<'_> {
                     .find(|mag| mag.id == j.item)
                     .map(|mag| mag.batch.kind)
             });
-            if let ItemWork::Maintain(method) = j.action {
-                ensure!(
-                    self.items
-                        .ammo
-                        .condition
-                        .get(&j.item)
-                        .is_some_and(|c| method.applies(*c)),
-                    "missing gun fault for saved maintenance"
-                );
+            if let ItemWork::Maintain(method) = &j.action {
+                let found = if self.gun_upkeep() {
+                    self.faults_of(j.item).contains(method.fault())
+                } else {
+                    let state = self.items.ammo.condition.get(&j.item);
+                    state.is_some_and(|c| method.applies(*c))
+                };
+                ensure!(found, "missing gun fault for saved maintenance");
             }
             ensure!(
                 self.zone_map(&j.zone)
@@ -391,6 +414,16 @@ impl World<'_> {
         id: u64,
         known: &BTreeSet<String>,
     ) -> Result<Plan> {
+        self.repair_plan_reaching(recipes, id, known, &Reach::Repair)
+    }
+
+    fn repair_plan_reaching(
+        &self,
+        recipes: &RecipeCatalog,
+        id: u64,
+        known: &BTreeSet<String>,
+        reach: &Reach<'_>,
+    ) -> Result<Plan> {
         let (_, batch) = self.items.batch(id).context("missing repair target")?;
         let def = self
             .map()
@@ -399,14 +432,30 @@ impl World<'_> {
             .context("unknown repair target")?;
         let limit = self.repair_limit(batch.kind);
         let change = self.next_adjustment(id);
+        // A firearm takes a gun repair kit instead. A bow or a sling takes
+        // the ordinary tools, loaded or not, but not in the dark.
+        let primitive =
+            self.gun_upkeep() && def.kind == "GUN" && def.flags.contains("PRIMITIVE_RANGED_WEAPON");
+        if primitive {
+            ensure!(
+                self.oxygen().is_none() && !self.is_riding() && self.fine_vision() <= 4.,
+                "cannot repair this here"
+            );
+        }
+        let sturdy = self.can_reinforce_weapon(batch.kind);
+        let reinforcing = sturdy && matches!(change, Some((Adjustment::Reinforce, ..)));
+        if reinforcing {
+            self.check_reinforcement_site()?;
+        }
         ensure!(
             (batch.damage > 0 || change.is_some())
                 && batch.damage <= limit
-                && !def.count_by_charges
+                && (!def.count_by_charges || (sturdy && def.stackable))
+                && self.pack_charges(id).map_or(true, |n| n <= 1 || !sturdy)
                 && !def.flags.contains("NO_REPAIR")
-                && def.kind != "GUN"
+                && (def.kind != "GUN" || primitive)
                 && batch.position.map_or(true, |p| self.can_access_items(p))
-                && self.unloaded_for_work(id)
+                && (primitive || reinforcing || self.unloaded_for_work(id))
                 && self.conjured_seconds(id).is_none(),
             "select a damaged item or an adjustable, empty garment"
         );
@@ -418,10 +467,16 @@ impl World<'_> {
             amount,
         } in recipes.repairs(def, true)
         {
-            let Ok(usage) = self.check_requirements(recipes, &needs, 1) else {
+            if matches!(reach, Reach::Furniture { tool: own, .. } if *own != tool) {
+                continue;
+            }
+            let Ok(usage) = self.plan_reaching(recipes, &needs, 1, reach) else {
                 continue;
             };
-            if usage.reusable.contains(&id) || usage.components.iter().any(|c| c.id == id) {
+            if usage.reusable.contains(&id)
+                || usage.components.iter().any(|c| c.id == id)
+                || (reinforcing && usage.tools.iter().any(|c| c.id == id))
+            {
                 continue;
             }
             // The ordinary repair actor mends damage first. A pristine
@@ -447,7 +502,7 @@ impl World<'_> {
                 tailoring: change.map(|(action, encumbrance, after)| TailoringPreview {
                     action,
                     moves: actor.moves,
-                    charges: usage.tools.iter().map(|t| t.count).sum(),
+                    charges: usage.charges(),
                     encumbrance,
                     after,
                 }),
@@ -590,8 +645,8 @@ impl World<'_> {
             "workshop catalog changed"
         );
         let id = report.item;
-        let action = report.action;
-        let prepare = |w: &Self| match action {
+        let action = report.action.clone();
+        let prepare = |w: &Self| match &action {
             ItemWork::Repair => w.repair_plan(recipes, id, known),
             ItemWork::Dismantle => w.recovery_plan(recipes, id),
             ItemWork::Maintain(method) => w.maintenance_plan(recipes, id, method),
@@ -602,7 +657,7 @@ impl World<'_> {
         let mut job = Job {
             item: id,
             kind: report.kind.clone(),
-            action,
+            action: action.clone(),
             adjustment: plan.adjustment(),
             tool: plan.tool().map(str::to_owned),
             zone: self.active_zone().into(),
@@ -628,7 +683,10 @@ impl World<'_> {
                 job = old.clone();
             }
         }
-        self.advance_activity(budget.min(job.total - job.worked))?;
+        if job.worked == 0 && self.gun_upkeep() && matches!(action, ItemWork::Maintain(_)) {
+            self.copy_part_faults(id)?;
+        }
+        self.advance_tending_activity(budget.min(job.total - job.worked))?;
         job.worked += u32::try_from(self.elapsed_moves - started)?;
         let workshop = self.items.workshop.as_mut().unwrap();
         workshop.job = None;
@@ -656,7 +714,11 @@ impl World<'_> {
         match confirmed.task {
             Task::Maintain(after) => {
                 self.apply_consumption(&confirmed.use_items);
-                self.set_gun_condition(id, after);
+                if let Some(after) = after {
+                    self.set_gun_condition(id, after);
+                } else if let ItemWork::Maintain(method) = &action {
+                    self.finish_mending(recipes, id, method)?;
+                }
             }
             Task::Mend(m) => {
                 let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;
@@ -805,6 +867,9 @@ impl World<'_> {
             self.items.worn.remove(id);
             self.items.isolate(id);
             self.spill_at_item(id);
+            if self.gun_upkeep() {
+                self.spill_gun(id);
+            }
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

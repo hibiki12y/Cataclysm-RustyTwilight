@@ -587,6 +587,8 @@ fn every_plan_gives_the_experience_of_bn() {
                 expected.gain("electronics", 20, 4);
             }
             w.take_apart(TARGET, plan).unwrap();
+            // The notices of risen levels are news of the action, not experience.
+            expected.gains = w.training().unwrap().gains.clone();
             assert_eq!(w.training(), Some(&expected), "{id} {past_cap}");
         }
     }

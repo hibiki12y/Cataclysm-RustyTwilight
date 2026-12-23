@@ -371,6 +371,49 @@ fn a_chair_is_taken_apart_from_the_build_menu() {
     assert_eq!(replay.mission.homestead_report(), Some(&report));
 }
 
+/// The panel does not call a stair ready to take apart and names why, because
+/// the client refuses work that removes a way to another floor. Why: `.` did
+/// nothing under "Ready to take apart". How: select a wooden stair, read the
+/// panel before and after `.`, and see that no time passes.
+#[test]
+fn the_panel_names_why_a_stair_stays() {
+    let mut game = takedown_plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt",
+        "terrain": {"c": data.terrain("t_wood_stairs_down").unwrap().id}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    for name in ["crowbar", "screwdriver", "hammer", "saw"] {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    game.mission.world = world;
+    let refused = |lang: Language, screen: &str| {
+        let text = lang.text(
+            "계단이 없어지는 작업은 할 수 없습니다.",
+            "This would remove the stairs.",
+        );
+        assert!(screen.contains(text), "{screen}");
+        let ready = lang.text("해체 가능", "Ready to take apart");
+        assert!(!screen.contains(ready), "{screen}");
+    };
+    game.replay("|6b").unwrap();
+    screens(&game, refused);
+    let elapsed = game.mission.world.elapsed_moves();
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    screens(&game, refused);
+}
+
 /// A construction that BN has and CRT cannot run is named instead of being
 /// missing without a word. Why: players look for the grave. How: filter for it.
 #[test]
@@ -437,4 +480,54 @@ fn the_panel_shows_the_pieces_of_the_furniture_on_top() {
         assert!(screen.contains("constr_remove_t_console"), "{screen}");
         assert!(screen.contains("2x4 4"), "{screen}");
     });
+}
+
+/// A new game lights a fire by the job: the panel names BN's refusal, one key
+/// press lights a stick with a lighter and the replay does the same.
+#[test]
+fn a_new_game_lights_a_fire_from_the_homestead_panel() {
+    let mut game = plot();
+    let world = &mut game.mission.world;
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_environment(Calendar::default(), 42).unwrap();
+    let (data, _) = populated_catalog();
+    let lighter = world
+        .give_starting_item(data.item_kind("lighter").unwrap())
+        .unwrap();
+    world.set_initial_charge(lighter, 20).unwrap();
+    let initial = game.mission.clone();
+    game.replay("|l6").unwrap();
+    screens(&game, |lang, screen| {
+        let refused = lang.text(
+            "불을 붙일 것이 없습니다.",
+            "There's nothing to light there.",
+        );
+        assert!(screen.contains(refused), "{screen}");
+    });
+    assert!(game.key('.').is_err());
+    let at = Point { x: 3, y: 2 };
+    game.mission.world.place_item_by_id(at, "stick", 1).unwrap();
+    screens(&game, |lang, screen| {
+        let ready = lang.text("선택한 칸에 불을 붙입니다.", "Light a fire there.");
+        assert!(screen.contains(ready), "{screen}");
+    });
+    game.key('.').unwrap();
+    let report = game.mission.homestead_report().unwrap();
+    assert!(report.completed);
+    assert_eq!(report.moves, 500);
+    assert_eq!(
+        game.mission.world.field_at(at, crt_core::FieldKind::Fire),
+        1
+    );
+    let mut replay = Session::new(initial);
+    replay
+        .mission
+        .world
+        .place_item_by_id(at, "stick", 1)
+        .unwrap();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(replay.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
 }

@@ -1,6 +1,6 @@
 //! Effects without behaviour that a BN save brings. The rows and the times
 //! are those of the capture `rusty_twilight_survivor_effects`.
-use crt_core::{BnSave, MapSpec, Point, World};
+use crt_core::{BnSave, BodyPart, MapSpec, Point, World};
 use serde_json::{json, Value};
 
 use super::{data, rewind};
@@ -52,6 +52,12 @@ fn start(save: &BnSave) -> World<'static> {
     world
 }
 
+/// The seconds that the disinfectant on the torso has left.
+fn disinfected(world: &World<'_>) -> u32 {
+    let injuries = world.injuries().unwrap();
+    injuries.part(BodyPart::Torso).disinfected_seconds
+}
+
 /// Id, part, intensity and the seconds left; permanent effects have none.
 fn listed(world: &World<'_>) -> Vec<(String, String, u16, Option<u32>)> {
     world
@@ -78,7 +84,7 @@ fn entry(
 
 /// Import the captured rows. CRT has no behaviour for these, so each one must
 /// show its id, part, level and time. Prozac is missing, because the mood
-/// ledger already plays it.
+/// ledger already plays it, and the disinfectant is part of the treatment.
 #[test]
 fn effects_without_behaviour_keep_their_four_values() {
     let save = parsed();
@@ -91,16 +97,16 @@ fn effects_without_behaviour_keep_their_four_values() {
             entry("attention", "num_bp", 3, Some(3600)),
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
-            entry("disinfected", "torso", 1, Some(3600)),
             entry("grabbed", "arm_l", 2, Some(40)),
             entry("hallu", "num_bp", 1, Some(30)),
             entry("lying_down", "num_bp", 1, Some(1)),
             entry("took_flumed", "num_bp", 1, Some(600)),
         ]
     );
+    assert_eq!(disinfected(&world), 3600);
     let names: Vec<_> = world.dormant_effects().map(|e| e.name).collect();
     assert_eq!(names[1], Some("Stuck in beartrap"));
-    assert_eq!(names[4], Some("Grabbed"));
+    assert_eq!(names[3], Some("Grabbed"));
 }
 
 /// BN removes an effect of N turns on turn N + 1: lying_down after 2 turns,
@@ -126,7 +132,7 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
     assert_eq!(has(&ten, "hallu"), Some(Some(20)));
     assert_eq!(has(&ten, "grabbed"), Some(Some(30)));
     assert_eq!(has(&ten, "took_flumed"), Some(Some(590)));
-    assert_eq!(has(&ten, "disinfected"), Some(Some(3590)));
+    assert_eq!(disinfected(&world), 3590);
     assert_eq!(has(&pass_to(&mut world, 30), "hallu"), Some(Some(0)));
     assert_eq!(has(&pass_to(&mut world, 31), "hallu"), None);
     assert_eq!(has(&pass_to(&mut world, 41), "grabbed"), None);
@@ -137,10 +143,10 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
             entry("attention", "num_bp", 3, Some(3500)),
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
-            entry("disinfected", "torso", 1, Some(3500)),
             entry("took_flumed", "num_bp", 1, Some(500)),
         ]
     );
+    assert_eq!(disinfected(&world), 3500);
 }
 
 /// Save halfway, load into a second import and go on. The list and the save
@@ -178,6 +184,9 @@ fn earlier_imports_have_no_list_and_damaged_ones_are_refused() {
     assert!(current["actors"]["dormant"].is_array());
     let mut old = current.clone();
     rewind(&mut old, "0.209.0");
+    // That release did not read the disinfectant either.
+    assert_eq!(old["actors"]["wounds"][0]["kind"], "disinfected");
+    old["actors"]["wounds"] = json!([]);
     let refused = |raw: Value| {
         serde_json::from_value::<BnSave>(raw).map_or(true, |save| {
             let spec: MapSpec =
@@ -272,13 +281,13 @@ fn the_accumulated_mutagen_is_kept_but_hidden() {
 }
 
 /// BN computes the level of some effects from the time that is left: one for
-/// every six hours of disinfectant and one for every 100 seconds of deafness.
+/// every day of lucidity and one for every 100 seconds of deafness.
 /// Pass a level border, also across a save. CRT has a rule for deafness, so
 /// the survivor hears less instead of having an entry without behaviour.
 #[test]
 fn the_level_follows_the_time_that_is_left() {
     let save = save_with(vec![
-        row("disinfected", 0, "torso", 21_600, 2),
+        row("feral_killed_recently", 12, "num_bp", 86_400, 2),
         row("deaf", 12, "num_bp", 250, 3),
     ]);
     let mut world = start(&save);
@@ -290,7 +299,7 @@ fn the_level_follows_the_time_that_is_left() {
     };
     assert_eq!(
         listed(&world),
-        [entry("disinfected", "torso", 2, Some(21_600))]
+        [entry("feral_killed_recently", "num_bp", 2, Some(86_400))]
     );
     assert_eq!(levels(&world), [3, 2]);
     world.advance_time(SECOND).unwrap();

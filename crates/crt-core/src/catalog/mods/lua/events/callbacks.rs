@@ -150,7 +150,7 @@ pub(crate) struct Callback<'a> {
     pub name: &'a str,
     pub hook: &'static str,
     pub pos: (i32, i32, i32),
-    pub damage: (u32, u32),
+    pub damage: (i32, i32),
 }
 impl Callback<'_> {
     fn run(&self, lua: &Lua, answer: bool) -> mlua::Result<(Option<String>, bool, Vec<String>)> {

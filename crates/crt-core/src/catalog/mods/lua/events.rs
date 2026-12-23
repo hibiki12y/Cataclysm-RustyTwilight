@@ -16,7 +16,7 @@ mod devices;
 mod ebook;
 mod item_use;
 mod mapgen;
-mod registry;
+pub(super) mod registry;
 mod remote;
 pub(super) mod rpg;
 pub(crate) use devices::{DeviceEffect, DeviceUse};
@@ -33,6 +33,8 @@ mod tables;
 pub(super) mod traps;
 mod weather;
 mod world;
+use registry::Hook;
+pub(crate) use registry::{Answer, Calls, Reply, Row, Stop};
 pub(crate) use traps::{TrapCall, TrapResponse};
 
 use super::{checked, dispatch, LuaRuntime, Program};
@@ -45,28 +47,83 @@ use std::{
 };
 pub(crate) use storage::Storage;
 
-pub(super) const HOOKS: &[&str] = &[
-    "on_character_reset_stats",
-    "on_weather_updated",
-    "on_game_save",
-    "on_game_load",
-    "on_creature_spawn",
-    "on_creature_loaded",
-    "on_monster_spawn",
-    "on_monster_loaded",
-    "on_npc_spawn",
-    "on_npc_loaded",
-    "on_game_started",
-    "on_try_npc_interaction",
-    "on_npc_interaction",
-    "on_dialogue_start",
-    "on_dialogue_option",
-    "on_dialogue_end",
-    "on_mon_death",
-    "on_character_death",
-    "on_character_display_skill_action",
-    "on_character_display_skill_info",
-    "on_mapgen_postprocess",
+/// Every hook name of BN. A package that adds a call changes its row from
+/// `waiting` to `since` with its own gate.
+pub(super) const HOOKS: &[Hook] = &[
+    // Called in every campaign.
+    Hook::now("on_character_reset_stats"),
+    Hook::now("on_weather_updated"),
+    Hook::now("on_game_save"),
+    Hook::now("on_game_load"),
+    Hook::now("on_creature_spawn"),
+    Hook::now("on_creature_loaded"),
+    Hook::now("on_monster_spawn"),
+    Hook::now("on_monster_loaded"),
+    Hook::now("on_npc_spawn"),
+    Hook::now("on_npc_loaded"),
+    Hook::now("on_game_started"),
+    Hook::now("on_try_npc_interaction"),
+    Hook::now("on_npc_interaction"),
+    Hook::now("on_dialogue_start"),
+    Hook::now("on_dialogue_option"),
+    Hook::now("on_dialogue_end"),
+    Hook::now("on_mon_death"),
+    Hook::now("on_character_death"),
+    Hook::now("on_character_display_skill_action"),
+    Hook::now("on_character_display_skill_info"),
+    Hook::now("on_mapgen_postprocess"),
+    // lua-character-hooks
+    Hook::waiting("on_character_consume"),
+    Hook::waiting("on_character_try_consume"),
+    Hook::waiting("on_character_get_consume_values"),
+    Hook::waiting("on_character_effect"),
+    Hook::waiting("on_character_effect_added"),
+    Hook::waiting("on_character_effect_removed"),
+    Hook::waiting("on_character_try_move"),
+    Hook::waiting("on_player_try_move"),
+    Hook::waiting("on_npc_try_move"),
+    Hook::waiting("on_character_try_wear"),
+    Hook::waiting("on_character_try_takeoff"),
+    Hook::waiting("on_character_item_wear"),
+    Hook::waiting("on_character_item_takeoff"),
+    Hook::waiting("on_character_wake_up"),
+    Hook::waiting("on_character_wield"),
+    Hook::waiting("on_character_unwield"),
+    Hook::waiting("on_construction_complete"),
+    Hook::waiting("on_construction_fail"),
+    Hook::waiting("on_control_npc"),
+    Hook::waiting("on_craft_result"),
+    // lua-creature-hooks
+    Hook::waiting("on_creature_attacked_by_character"),
+    Hook::waiting("on_creature_blocked"),
+    Hook::waiting("on_creature_do_turn"),
+    Hook::waiting("on_creature_dodged"),
+    Hook::waiting("on_creature_melee_attacked"),
+    Hook::waiting("on_creature_performed_technique"),
+    Hook::waiting("on_mon_effect"),
+    Hook::waiting("on_mon_effect_added"),
+    Hook::waiting("on_mon_effect_removed"),
+    Hook::waiting("on_monster_do_turn"),
+    Hook::waiting("on_monster_tame"),
+    Hook::waiting("on_monster_try_evolve"),
+    Hook::waiting("on_monster_try_move"),
+    Hook::waiting("on_npc_do_turn"),
+    Hook::waiting("on_shoot"),
+    Hook::waiting("on_throw"),
+    Hook::waiting("on_spell_try_cast"),
+    Hook::waiting("on_spell_cast"),
+    // lua-world-hooks
+    Hook::waiting("on_elevator_try_use"),
+    Hook::waiting("on_explosion_start"),
+    Hook::waiting("on_mission_start"),
+    Hook::waiting("on_mission_end"),
+    Hook::waiting("on_weather_changed"),
+    // robot-menu-hooks
+    Hook::waiting("on_monster_get_examine_menu_entries"),
+    Hook::waiting("on_monster_examine_menu_entry"),
+    // no package yet
+    Hook::waiting("on_try_monster_interaction"),
+    Hook::waiting("on_make_mapgen_factory_list"),
 ];
 
 #[derive(Copy, Clone)]
@@ -108,10 +165,11 @@ pub(crate) struct Session {
     pub(crate) no_practice: bool,
     menu: Option<LuaMenu>,
     appearance: Arc<[Appearance]>,
+    calls: Calls,
 }
 
 impl Session {
-    pub(crate) fn new(runtime: &LuaRuntime) -> Result<Option<Self>> {
+    pub(crate) fn new(runtime: &LuaRuntime, calls: Calls) -> Result<Option<Self>> {
         let mut programs = vec![];
         let mut weather = vec![];
         let mut storage = Storage::default();
@@ -162,6 +220,7 @@ impl Session {
             storage.init_character();
         }
         Ok((!programs.is_empty() || !weather.is_empty()).then(|| Self {
+            calls,
             menu,
             appearance: runtime.appearance.clone(),
             weather: weather.into(),
@@ -231,12 +290,18 @@ impl Session {
             !p.house_remote()
                 && !p.civilians()
                 && !p.rpg()
-                && event.names().iter().any(|&h| p.hooks.contains(h))
+                && event
+                    .names()
+                    .iter()
+                    .any(|&h| self.calls.hears(h) && p.hooks.contains(h))
         })
     }
     pub(crate) fn emit(&mut self, event: Event<'_>) -> Result<BTreeMap<u32, String>> {
         if !self.accepts(event) {
             return Ok(BTreeMap::new());
+        }
+        if self.calls.shared() {
+            return Ok(self.chain(event, Stop::Never)?.1);
         }
         let mut storage = self.storage.clone();
         let mut messages = vec![];

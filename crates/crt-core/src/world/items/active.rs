@@ -12,8 +12,9 @@
 mod drain;
 mod effects;
 mod emitters;
+mod gas;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -99,9 +100,12 @@ pub(in crate::world) fn refusal(def: &ItemDefinition) -> Option<ToolEffect> {
 
 /// Why a tool type cannot be left running: its effects, or a draw without any
 /// place for charges. Switching on and restoring a save share this test.
-pub(in crate::world) fn cannot_run(def: &ItemDefinition) -> Option<ToolEffect> {
+pub(in crate::world) fn cannot_run(
+    def: &ItemDefinition,
+    cells: &BTreeSet<String>,
+) -> Option<ToolEffect> {
     let draws = def.power_draw > 0 || def.turns_per_charge > 0;
-    let unpowered = def.tool_capacity == 0 && def.tool_cells.is_empty();
+    let unpowered = def.tool_capacity == 0 && cells.is_empty();
     refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
 }
 
@@ -114,7 +118,8 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::SetTransform(set) => &set.change,
             UseRule::SetTransformed(set) => &set.change,
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return false,
-            UseRule::Untyped | UseRule::Invalid(_) => return false,
+            UseRule::Heal(_) | UseRule::Cauterize(_) => return false,
+            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => return false,
         };
         rule.active && rule.target == id
     })
@@ -130,8 +135,8 @@ pub(in crate::world) fn timed(def: &ItemDefinition) -> bool {
 }
 
 /// Whether running takes power from a detachable cell.
-pub(in crate::world) fn takes_cell(def: &ItemDefinition) -> bool {
-    def.tool_capacity == 0 && !def.tool_cells.is_empty()
+pub(in crate::world) fn takes_cell(def: &ItemDefinition, cells: &BTreeSet<String>) -> bool {
+    def.tool_capacity == 0 && !cells.is_empty()
 }
 
 /// The flag of the main piece that a restricted part must have.
@@ -160,10 +165,10 @@ pub enum ToolStop {
 }
 
 /// Whether a running tool of this type can go out for this cause.
-fn can_go_out(def: &ItemDefinition, cause: ToolStop) -> bool {
+fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -> bool {
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
-    cannot_run(def).is_none()
+    cannot_run(def, cells).is_none()
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
@@ -209,7 +214,7 @@ impl Subsystem for Tools {
             self.stopped.iter().all(|s| {
                 let def = data.item_definition(&s.item);
                 (1..=turn).contains(&s.turn)
-                    && def.is_some_and(|d| is_tool(d) && can_go_out(d, s.cause))
+                    && def.is_some_and(|d| is_tool(d) && can_go_out(d, world.cells_of(d), s.cause))
                     && left_running(data, &s.item)
             }),
             "impossible tool news"
@@ -287,7 +292,8 @@ impl World<'_> {
     /// The charge of a running tool, in its cell or in itself.
     pub fn running_charges(&self, id: u64) -> Option<u32> {
         if let Some(cell) = self.items.ammo.installed.get(&id) {
-            return cell.batch.stored_charges;
+            let gas = || self.gas_level(cell.id);
+            return cell.batch.stored_charges.or_else(gas);
         }
         let def = self.item_definition(self.tool_kind(id)?)?;
         let stored = match self.items.batch(id) {
@@ -307,7 +313,12 @@ impl World<'_> {
         let level = self.running_charges(id).unwrap_or(0);
         let level = level.saturating_sub(charges);
         if let Some(cell) = self.items.ammo.installed.get_mut(&id) {
-            cell.batch.stored_charges = Some(level);
+            if cell.batch.stored_charges.is_some() {
+                cell.batch.stored_charges = Some(level);
+            } else {
+                let cell = cell.id;
+                self.set_gas_level(cell, level);
+            }
         } else if let Some(batch) = self.items.cargo.get_mut(&id) {
             batch.stored_charges = Some(level);
         } else if self.items.batch(id).is_some() && self.tool_charges(id).is_some() {
@@ -752,8 +763,12 @@ impl World<'_> {
     /// The cell that a running tool holds, if it may.
     pub(in crate::world) fn running_cell(&self, id: u64) -> Option<(u64, u32)> {
         let cell = self.items.ammo.installed.get(&id)?;
+        let level = cell
+            .batch
+            .stored_charges
+            .or_else(|| self.gas_level(cell.id));
         self.tool_running(id)
-            .then_some((cell.id, cell.batch.stored_charges.unwrap_or(0)))
+            .then_some((cell.id, level.unwrap_or(0)))
     }
 
     /// Start or stop a tool that a use has just changed. `holder` is the item
@@ -771,11 +786,11 @@ impl World<'_> {
         if active && tool {
             let used = was.map_or(0, |(used, _)| used);
             let draws = def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0;
-            if takes_cell(def) && draws && !self.items.ammo.installed.contains_key(&id) {
+            let cells = self.cells_of(def);
+            if takes_cell(def, cells) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
                     let batch = self.items.batch(cell);
-                    cell != id
-                        && batch.is_some_and(|(_, b)| def.tool_cells.contains(self.item_id(b.kind)))
+                    cell != id && batch.is_some_and(|(_, b)| cells.contains(self.item_id(b.kind)))
                 })?;
                 self.install_magazine(id, cell);
             }
@@ -921,18 +936,20 @@ mod tests {
 
     /// A restored item may run only if a switch can leave its type running.
     /// The off form of a lamp cannot, and neither can a lamp that would need
-    /// fuel which CRT cannot give.
+    /// fuel which CRT cannot give. Welding gas is such fuel only from the
+    /// wave of metal cutting on.
     #[test]
     fn only_a_type_that_a_switch_leaves_running_restores_as_running() {
-        let (w, _) = torch();
-        let check = |id: &str| {
+        let (mut w, _) = torch();
+        let check = |w: &World<'_>, id: &str| {
             let kind = data().item_kind(id).unwrap();
             w.check_running(kind, false, 0, Some(1)).is_ok()
         };
-        assert!(check("flashlight_on"));
-        for id in ["flashlight", "oxylamp_on"] {
-            assert!(!check(id), "{id}");
-        }
+        assert!(check(&w, "flashlight_on"));
+        assert!(!check(&w, "flashlight"));
+        assert!(check(&w, "oxylamp_on"));
+        w.wave = Wave::of_release("0.209.0");
+        assert!(!check(&w, "oxylamp_on"));
     }
 
     /// Every row of the two tables is a flag or an action of BN. A row that
@@ -966,6 +983,8 @@ mod tests {
                 UseRule::SetTransform(set) => &set.change,
                 UseRule::SetTransformed(set) => &set.change,
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
+                UseRule::Heal(_) | UseRule::Cauterize(_) => return None,
+                UseRule::Firestarter(_) => return None,
                 UseRule::Untyped | UseRule::Invalid(_) => return None,
             };
             let to = data.item_definition(&rule.target)?;

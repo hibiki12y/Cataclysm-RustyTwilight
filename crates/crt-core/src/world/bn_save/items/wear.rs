@@ -3,14 +3,30 @@ use super::{Inventory, Row, Vars};
 use crate::{
     character::{RobotItemState, StartingItem},
     crafting::{Alterations, GarmentSize},
-    Catalog, Side,
+    gates, Catalog, Side, Wave,
 };
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
+/// Whether an import has the rules of `items-gun-upkeep-repair`. A new
+/// import always plays the current wave.
+pub(super) fn upkeep() -> bool {
+    Wave::CURRENT.reaches(gates::ITEMS_GUN_UPKEEP_REPAIR)
+}
+
 impl Row<'_> {
     /// BN thousandths. Negative damage is a reinforcement.
     fn damage(&self) -> Result<i32> {
+        // Older saves have `damage` in whole steps, which wins over `damaged`.
+        // Only guns and their mods read it so; other items keep the old rule.
+        let gun = upkeep() && matches!(self.def.kind.as_str(), "GUN" | "GUNMOD");
+        if let Some(steps) = self.raw.get("damage").filter(|_| gun) {
+            let steps: f64 =
+                serde_json::from_value(steps.clone()).context("invalid BN item damage")?;
+            let most = self.def.gun_durability.map_or(4, |d| d.max_damage);
+            let most = f64::from(most) * 1000.;
+            return Ok((steps * 1000.).clamp(-1000., most) as i32);
+        }
         self.raw
             .get("damaged")
             .or_else(|| self.raw.get("damage"))
@@ -32,7 +48,25 @@ impl Inventory<'_> {
     pub(super) fn read_wear(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         gear.alterations = alterations(row);
         let n = row.damage()?;
-        if n != 0 && row.robot_damage()?.is_none() {
+        let gun = upkeep() && row.def.kind == "GUN";
+        let bonus = row.raw.get("dispersion_bonus").and_then(Value::as_i64);
+        if gun && bonus.is_some_and(|b| b != 0) {
+            self.warnings
+                .insert("Unsupported item wear or reinforcement was omitted.".into());
+        }
+        // BN writes an accurized gun and a reinforced weapon as negative
+        // damage, -1000 for the one step that its kits give.
+        let weapon = !row.robot && self.data.weapon_reinforceable(row.kind);
+        if n < 0 && (gun || weapon) {
+            if n != -1000 {
+                self.warnings
+                    .insert("Partial item wear was rounded to whole CRT increments.".into());
+            }
+            gear.alterations = Some(Alterations {
+                reinforced: true,
+                ..Default::default()
+            });
+        } else if n != 0 && row.robot_damage()?.is_none() {
             gear.damage = self.whole_damage(row, n)?;
         }
         Ok(())
@@ -60,6 +94,14 @@ impl Inventory<'_> {
                 data.blocking_armor(row.kind)
                     .map_or(0, |(_, d)| d.max_damage),
             )
+            // An import always has the rules of this release.
+            .max(
+                if Wave::CURRENT.reaches(gates::W_LOCKS) && data.pick_wears(row.id) {
+                    def.max_damage
+                } else {
+                    0
+                },
+            )
     }
 
     fn whole_damage(&mut self, row: &Row<'_>, n: i32) -> Result<Option<u32>> {
@@ -81,7 +123,8 @@ impl Inventory<'_> {
             ensure!(n as u32 <= part.max_damage, "excessive BN gunmod damage");
             return Ok(Some(n as u32));
         }
-        if n < 0 || max == 0 || row.def.count_by_charges || row.def.liquid {
+        // A stick is counted by charges, but BN wears its stack.
+        if n < 0 || max == 0 || (row.def.count_by_charges && !row.def.stackable) || row.def.liquid {
             self.warnings
                 .insert("Unsupported item wear or reinforcement was omitted.".into());
             return Ok(None);
@@ -140,7 +183,7 @@ pub(in crate::world::bn_save) fn read_shield_side(
 ) -> Result<()> {
     if data
         .item_kind(&gear.id)
-        .and_then(|kind| data.shield_gear(kind))
+        .filter(|&kind| data.shield_gear(kind).is_some() || data.splint(kind).is_some())
         .is_none()
     {
         return Ok(());

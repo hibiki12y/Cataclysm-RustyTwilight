@@ -18,7 +18,7 @@ use super::{
     ranged::RangedState,
     Injuries, Survivor, WeaponWear, WeaponWearEvent, World, FADED_LIMIT, PLAYER_MAX_HP,
 };
-use crate::{random::Random, BodyPart, Distance};
+use crate::{random::Random, BodyPart, Distance, Point};
 
 const MAX_TILES: usize = 1 << 22;
 
@@ -49,6 +49,8 @@ struct Feedback {
     healed: u16,
     treated: Option<BodyPart>,
     stopped_running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peeked: Option<Point>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,6 +190,8 @@ pub struct WorldSnapshot {
     environment: Option<super::environment::Environment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     field_kinds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faction_rules: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     traps: Option<super::traps::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -346,6 +350,7 @@ impl<'a> World<'a> {
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
             field_kinds: self.field_kinds()?,
+            faction_rules: self.faction_rules(),
             traps: self.save_traps(),
             mobility: self.mobility.clone(),
             mounts: self.mounts,
@@ -400,6 +405,7 @@ impl<'a> World<'a> {
                 healed: self.healed,
                 treated: self.last_treated,
                 stopped_running: self.stopped_running,
+                peeked: self.peeked,
             },
         };
         s.check_zones()?;
@@ -646,6 +652,7 @@ impl<'a> World<'a> {
         );
         next.restore_environment(s.environment.as_ref())?;
         next.check_field_kinds(s.field_kinds)?;
+        next.check_faction_rules(s.faction_rules)?;
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_timed_events(&s.timed_events)?;
         next.restore_senses(s.senses.as_ref())?;
@@ -736,6 +743,8 @@ impl<'a> World<'a> {
         self.training = s.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = self.pet_play.is_some();
+            // News of one action, which no save holds either.
+            t.gains.clear();
         }
         self.survivor = s.survivor;
         self.elapsed_moves = s.elapsed_moves;
@@ -743,10 +752,16 @@ impl<'a> World<'a> {
         let modifiers = self.mutation_modifiers();
         let strength = self.body_strength();
         self.injuries = s.injuries.clone();
+        let care = self.dressing_care();
         if let Some(health) = &mut self.injuries {
             let strength = strength.context("missing injured survivor")?;
             ensure!(
-                health.restore_mutated_health(strength, data.injury_rules(), modifiers)? == s.hp,
+                health.restore_mutated_health(
+                    strength,
+                    data.injury_rules(),
+                    modifiers,
+                    care.as_ref(),
+                )? == s.hp,
                 "invalid vital health"
             );
         }
@@ -833,6 +848,20 @@ impl<'a> World<'a> {
         self.last_hit = f.last_hit;
         self.healed = f.healed;
         self.stopped_running = f.stopped_running;
+        ensure!(
+            f.peeked.map_or(true, |at| {
+                self.in_wave(super::gates::UI_LOOK)
+                    && self.hp > 0
+                    // A peek is kept only after its moves are paid.
+                    && self.elapsed_moves > 0
+                    && self.map.at(at).is_some()
+                    && at != self.player
+                    && at.x.abs_diff(self.player.x) <= 1
+                    && at.y.abs_diff(self.player.y) <= 1
+            }),
+            "invalid peeked square"
+        );
+        self.peeked = f.peeked;
         self.damage_dealt = f.damage_dealt;
         self.damage_taken = f.damage_taken;
         ensure!(

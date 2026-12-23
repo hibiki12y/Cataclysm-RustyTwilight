@@ -31,18 +31,23 @@ pub struct GunEvent {
     pub fired: u16,
     pub cycled: bool,
     pub damage: u8,
+    /// One step of `damage` took the accurized level and left no damage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accuracy_lost: bool,
     pub failure: Option<GunFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<super::GunModDamage>,
 }
 
 impl GunCondition {
-    pub(in crate::world) fn validate(self, gun: GunReliability) -> Result<()> {
+    /// With `upkeep`, faults are apart from the amount of dirt, and a fitted
+    /// part or a save can give a gun a fault that its type never gets.
+    pub(in crate::world) fn validate(self, gun: GunReliability, upkeep: bool) -> Result<()> {
         ensure!(
             self != Self::default()
                 && self.dirt <= 10_000
-                && (!self.blackpowder || self.dirt != 0)
-                && (!self.spent || gun.chamber_spent),
+                && (upkeep || !self.blackpowder || self.dirt != 0)
+                && (upkeep || !self.spent || gun.chamber_spent),
             "invalid gun condition"
         );
         Ok(())
@@ -144,6 +149,19 @@ impl World<'_> {
         )
     }
 
+    /// A blackpowder round replaces the dirt fault, and an amount of dirt
+    /// says it by itself.
+    fn drop_covered_dirt_fault(&mut self, id: u64, condition: GunCondition, fouled: bool) {
+        const DIRT: &str = "fault_gun_dirt";
+        let covered = fouled || condition.dirt > 0 && !condition.blackpowder;
+        if covered && self.item_state(id).is_some_and(|s| s.faults.contains(DIRT)) {
+            self.update_item_state(id, |s| {
+                s.faults.remove(DIRT);
+            })
+            .expect("removing a fault keeps a valid state");
+        }
+    }
+
     pub(super) fn set_gun_condition(&mut self, id: u64, condition: GunCondition) {
         if condition == GunCondition::default() {
             self.items.ammo.condition.remove(&id);
@@ -210,6 +228,12 @@ impl World<'_> {
             &mut self.ranged.as_mut().expect("enabled").rolls,
         );
         self.set_gun_condition(id, condition);
+        if self.gun_upkeep() {
+            let fouled = (round.effects.blackpowder || gun.effects.blackpowder)
+                && !(round.effects.non_fouling || gun.effects.non_fouling || gun.non_fouling);
+            self.drop_covered_dirt_fault(id, condition, fouled);
+        }
+        let accurized = self.gun_upkeep() && self.garment_reinforced(id);
         // handle_gun_damage ignores inc_damage's destruction return value.
         // The gun is still held and usable at its maximum damage tier.
         for _ in 0..damage {
@@ -221,6 +245,7 @@ impl World<'_> {
                 event.damage = event.damage.saturating_add(1);
             }
         }
+        event.accuracy_lost |= accurized && !self.garment_reinforced(id);
         true
     }
 }

@@ -522,3 +522,83 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
         }
     }
 }
+
+/// Two factions beside a survivor whom only the brawlers care about.
+fn faction_catalog() -> Catalog {
+    let beast = |id: &str, name: &str, faction: &str, aggression: i32| {
+        serde_json::json!({
+            "type":"MONSTER","id":id,"name":name,"default_faction":faction,"hp":200,"speed":100,
+            "attack_cost":100,"aggression":aggression,"morale":100,"vision_day":40,
+            "vision_night":40,"melee_skill":50,"melee_dice":4,"melee_dice_sides":1,
+            "volume":"62500 ml","flags":["SEES"]
+        })
+    };
+    let data = serde_json::json!([
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"MONSTER_FACTION","name":"roaches","hate":"prey"},
+        beast("roach", "giant cockroach", "roaches", -5),
+        beast("long", "monstrously overgrown armored cockroach", "roaches", -5),
+        beast("zombie", "zombie", "prey", -5),
+        beast("angry", "brawler", "brawlers", 100),
+    ]);
+    Catalog::from_json(&data.to_string()).unwrap()
+}
+
+/// The survivor is at (0, 0) of the arena.
+fn faction_session<'a>(data: &'a Catalog, monsters: &[(&str, u16)]) -> Session<'a> {
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(40); 14],"fill_ter":"floor"
+    }))
+    .unwrap();
+    let mut mission = arena(39, false, None).mission;
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_lifecycle(42).unwrap();
+    for &(id, x) in monsters {
+        world.spawn_monster(Point { x, y: 0 }, id).unwrap();
+    }
+    mission.world = world;
+    Session::new(mission)
+}
+
+/// A blow between monsters is named as such, so it does not read like an
+/// attack of the survivor. Long names are cut and the damage stays at both
+/// sizes. An attack on the survivor takes the line from it.
+#[test]
+fn a_fight_between_monsters_has_its_own_summary() {
+    let data = faction_catalog();
+    for (hunter, name) in [("roach", "giant cockroach"), ("long", "monstrously")] {
+        let mut game = faction_session(&data, &[(hunter, 5), ("zombie", 6)]);
+        game.mission.world.advance_time(100).unwrap();
+        for lang in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let shown = sized_frame(&game, lang, cols, rows);
+                let head = lang.text("몬스터끼리 싸움 1", "Monsters fighting 1");
+                let line = shown.lines().find(|l| l.contains(head));
+                let line = line.unwrap_or_else(|| panic!("{shown}"));
+                assert!(line.contains('→'), "{line}");
+                assert!(line.contains(lang.text("타격 4", "Bash 4")), "{line}");
+                assert!(cols < 80 || line.contains(name), "{line}");
+            }
+        }
+    }
+    let mut game = faction_session(&data, &[("angry", 1), ("roach", 5), ("zombie", 6)]);
+    game.mission.world.advance_time(100).unwrap();
+    let log = game.mission.world.combat_report().unwrap();
+    assert_eq!(log.attacks.len(), 2);
+    for lang in [Language::Ko, Language::En] {
+        let shown = frame(&game, lang);
+        assert!(
+            shown.contains(lang.text("공격 횟수 1", "Attacks 1")),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains(lang.text("몬스터끼리", "Monsters fighting")),
+            "{shown}"
+        );
+    }
+}

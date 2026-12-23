@@ -80,7 +80,7 @@ impl World<'_> {
                 let outcome =
                     self.strike_with_technique(index, None, self.elapsed_moves, None, false, aimed);
                 if matches!(outcome, Outcome::Hit | Outcome::Killed) {
-                    self.contact_retaliation();
+                    self.contact_retaliation(false);
                 }
             }
         }

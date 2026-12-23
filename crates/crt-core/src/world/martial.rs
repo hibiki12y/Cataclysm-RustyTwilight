@@ -147,7 +147,7 @@ impl<'a> World<'a> {
         let start = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
-        self.advance_activity(moves)?;
+        self.advance_tending_activity(moves)?;
         let learned = self.hp > 0
             && self.damage_taken == 0
             && self.blocked_damage == 0
@@ -504,10 +504,7 @@ impl<'a> World<'a> {
         arts.last_counter = Some(t.id.clone());
         self.advance_stamina(outcome, 0, 0, load, false);
         if matches!(outcome, Outcome::Killed | Outcome::Hit) {
-            self.contact_retaliation();
-            if !self.force_unarmed() {
-                self.wear_after_strike();
-            }
+            self.after_blow(false, !self.force_unarmed());
         }
     }
 

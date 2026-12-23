@@ -3,13 +3,15 @@
 mod capabilities;
 pub(crate) use capabilities::quality_edits;
 mod gunsmith;
-mod instalments;
+pub(crate) use gunsmith::mend;
+pub use gunsmith::{fault_left, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
+pub(crate) mod instalments;
 mod learning;
 pub use learning::{Guide, Lesson, Recall};
 mod maintenance;
-pub use maintenance::{GunMaintenance, GunService};
+pub use maintenance::{Fault, FaultMethod, GunMaintenance, GunService};
 mod recipe;
-mod salvage;
+pub(crate) mod salvage;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{
@@ -101,6 +103,10 @@ pub struct RecipeCatalog {
     learning_rules: u64,
     pub(crate) gun_methods: BTreeMap<GunMaintenance, GunService>,
     pub(crate) maintenance_rules: u64,
+    /// Every fault record, not only those of guns.
+    faults: BTreeMap<String, Fault>,
+    /// Records and methods that the table above left out, with the reason.
+    pub fault_errors: BTreeMap<String, String>,
     repair_parts: BTreeMap<String, String>,
     requirements: BTreeMap<String, Requirements>,
     raw: BTreeMap<String, Value>,
@@ -127,6 +133,29 @@ impl RecipeCatalog {
     pub(crate) fn load_layers(data: Layers) -> Result<Self> {
         Self::build(data.rows_and_base_len(&RECORDS)?.0)
     }
+    /// The `GUN_REPAIR` tools and the charges that one use costs.
+    pub fn gun_kits(&self) -> impl Iterator<Item = (&str, u32)> {
+        let kits = self.tools.gun_kits.iter();
+        kits.map(|(id, &cost)| (id.as_str(), cost))
+    }
+
+    pub fn gun_kit_charges(&self, id: &str) -> Option<u32> {
+        self.tools.gun_kits.get(id).copied()
+    }
+
+    /// Whether a cell of this type can power the kit.
+    pub fn gun_kit_takes(&self, kit: &str, cell: &str) -> bool {
+        self.gun_kit_cells(kit).is_some_and(|c| c.contains(cell))
+    }
+
+    pub(crate) fn gun_kit_cells(&self, id: &str) -> Option<&BTreeSet<String>> {
+        self.tools.kit_cells.get(id)
+    }
+
+    pub fn gun_cleaner(&self, id: &str) -> bool {
+        self.tools.gun_cleaners.contains(id)
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, &RECORDS)?)
     }
@@ -136,6 +165,9 @@ impl RecipeCatalog {
     }
     fn build(rows: Vec<Row>) -> Result<Self> {
         let mut faults = BTreeMap::new();
+        let mut all_faults = Vec::new();
+        // Inline requirements of methods, unless a later record replaces one.
+        let mut inline = BTreeMap::new();
         let mut recipes = BTreeMap::new();
         let mut explicit = BTreeMap::new();
         let mut repair_parts = BTreeMap::new();
@@ -152,6 +184,14 @@ impl RecipeCatalog {
             }
             match row["type"].as_str() {
                 Some("fault") => {
+                    for method in row["mending_methods"].as_array().into_iter().flatten() {
+                        if let (Some(id), true) =
+                            (method["id"].as_str(), method["requirements"].is_object())
+                        {
+                            inline.insert(id.to_owned(), method["requirements"].clone());
+                        }
+                    }
+                    all_faults.push(row.clone());
                     if let Some(id) = row["id"].as_str().filter(|id| id.starts_with("fault_gun_")) {
                         faults.insert(id.to_owned(), row);
                     }
@@ -187,6 +227,7 @@ impl RecipeCatalog {
                     }
                 }
                 Some("requirement") => {
+                    inline.remove(optional::id(&row)?);
                     raw.insert(optional::id(&row)?.to_owned(), row);
                 }
                 _ => {
@@ -214,8 +255,9 @@ impl RecipeCatalog {
         }
         catalog.raw = raw;
         for fault in faults.into_values() {
-            catalog.load_gun_methods(fault)?;
+            catalog.load_gun_methods(fault);
         }
+        catalog.load_faults(all_faults, &inline);
         // A separate fingerprint keeps pre-maintenance workshop saves stable.
         let mut rules = crate::fingerprint::Fingerprint::new();
         rules.record(&(&catalog.gun_methods, &catalog.tools.qualities))?;
@@ -348,6 +390,86 @@ pub struct Consumption {
     pub reusable: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "no_implant_power")]
     pub implant_j: u64,
+    /// What tools of furniture took from the grid or from their fuel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<Fixture>,
+}
+
+/// Energy or fuel that a tool of a piece of furniture used.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub at: crate::Point,
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "no_kj")]
+    pub kj: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fuel: Vec<Usage>,
+}
+
+fn no_kj(kj: &u32) -> bool {
+    *kj == 0
+}
+
+impl Consumption {
+    /// Charges of all tools, wherever they came from.
+    pub fn charges(&self) -> u32 {
+        u32::try_from(self.total_charges()).unwrap_or(u32::MAX)
+    }
+
+    /// As [`Consumption::charges`], exact also for the numbers of a forged
+    /// report.
+    pub fn total_charges(&self) -> u64 {
+        let fuel = self.fixtures.iter().flat_map(|f| &f.fuel);
+        self.tools
+            .iter()
+            .chain(fuel)
+            .map(|used| used.count)
+            .chain(self.fixtures.iter().map(|f| f.kj))
+            .fold(0, |sum, n| sum.saturating_add(u64::from(n)))
+    }
+
+    /// The entry of this tool of furniture, added at the end if it is new.
+    pub(crate) fn fixture(&mut self, at: crate::Point, tool: &str) -> &mut Fixture {
+        let found = self
+            .fixtures
+            .iter()
+            .position(|f| f.at == at && f.tool == tool);
+        let index = found.unwrap_or_else(|| {
+            self.fixtures.push(Fixture {
+                at,
+                tool: tool.to_owned(),
+                kj: 0,
+                fuel: Vec::new(),
+            });
+            self.fixtures.len() - 1
+        });
+        &mut self.fixtures[index]
+    }
+
+    /// Add the tools of a later payment. A tool that already paid keeps one
+    /// entry.
+    pub(crate) fn add_tools(&mut self, more: Consumption) {
+        let add = |list: &mut Vec<Usage>, used: Usage| match list
+            .iter_mut()
+            .find(|old| old.id == used.id)
+        {
+            Some(old) => old.count = old.count.saturating_add(used.count),
+            None => list.push(used),
+        };
+        for used in more.tools {
+            add(&mut self.tools, used);
+        }
+        for fixture in more.fixtures {
+            let into = self.fixture(fixture.at, &fixture.tool);
+            into.kj = into.kj.saturating_add(fixture.kj);
+            for used in fixture.fuel {
+                add(&mut into.fuel, used);
+            }
+        }
+        self.reusable.extend(more.reusable);
+        self.implant_j = self.implant_j.saturating_add(more.implant_j);
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -407,6 +529,10 @@ pub enum CraftStop {
     Storage,
     /// Nothing is left of the job.
     Ruined,
+    /// The next twentieth of the charges could not be paid.
+    Charges,
+    /// A tool of the job is gone.
+    Tool,
 }
 
 impl CraftStop {
@@ -419,6 +545,8 @@ impl CraftStop {
             Self::Materials => "ingredients were destroyed",
             Self::Storage => "no place for products",
             Self::Ruined => "nothing is left of the work",
+            Self::Charges => "not enough charges to go on",
+            Self::Tool => "a tool of the work is gone",
         }
     }
 }
@@ -497,6 +625,14 @@ pub struct CraftActivity {
     pub origin: crate::Point,
     pub(crate) started: u64,
     pub(crate) rules: u64,
+    /// The number of the unfinished item that became this job. The item is
+    /// gone. Such a job may have done no work yet.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) imported: Option<u64>,
 }
 
 fn no_adjustment(n: &i64) -> bool {

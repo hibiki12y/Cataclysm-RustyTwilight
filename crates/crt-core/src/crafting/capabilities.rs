@@ -16,6 +16,12 @@ pub(super) struct Tools {
     pub qualities: BTreeMap<String, BTreeMap<String, i16>>,
     pub substitutes: BTreeMap<String, BTreeMap<String, i32>>,
     pub batteries: BTreeMap<String, BTreeSet<String>>,
+    /// The `GUN_REPAIR` tools with their `charges_per_use`.
+    pub gun_kits: BTreeMap<String, u32>,
+    /// The items with `GUN_CLEAN`.
+    pub gun_cleaners: BTreeSet<String>,
+    /// The cells that fit each gun kit.
+    pub kit_cells: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Members of a book that older records keep outside of "book_data".
@@ -62,6 +68,7 @@ fn kept(key: &str) -> bool {
             | "repairs_like"
             | "charges_per_use"
             | "use_action"
+            | "reloads_like"
     )
 }
 
@@ -142,6 +149,13 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
 impl Tools {
     pub(super) fn read(items: BTreeMap<String, Value>) -> Result<Self> {
         let mut result = Self::default();
+        // BN registers `reloads_like` from each record itself, not by copy-from.
+        let mut like: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (id, row) in &items {
+            if let Some(base) = row["reloads_like"].as_str() {
+                like.entry(base.to_owned()).or_default().push(id.clone());
+            }
+        }
         for (id, row) in optional::inherit(items, inherit)? {
             if row.get("abstract").is_some() {
                 continue;
@@ -170,13 +184,23 @@ impl Tools {
                     result.books.insert(id.clone(), book);
                 }
             }
+            // Any item type can carry these two, such as `pipe_cleaner`.
+            for action in actions(&row) {
+                match action.as_str().or_else(|| action["type"].as_str()) {
+                    Some("GUN_REPAIR") => {
+                        let cost = row["charges_per_use"].as_u64().unwrap_or(0);
+                        result.gun_kits.insert(id.clone(), u32::try_from(cost)?);
+                    }
+                    Some("GUN_CLEAN") => {
+                        result.gun_cleaners.insert(id.clone());
+                    }
+                    _ => {}
+                }
+            }
             if !matches!(row["type"].as_str(), Some("TOOL" | "TOOL_ARMOR")) {
                 continue;
             }
-            for action in row["use_action"]
-                .as_array()
-                .map_or(std::slice::from_ref(&row["use_action"]), Vec::as_slice)
-            {
+            for action in actions(&row) {
                 if action["type"] == "repair_item" {
                     let repair = super::service::Repair::read(action, &row)?;
                     result.repairs.entry(id.clone()).or_default().push(repair);
@@ -202,6 +226,24 @@ impl Tools {
                 }
             }
         }
+        for kit in result.gun_kits.keys() {
+            let mut cells = result.batteries.get(kit).cloned().unwrap_or_default();
+            let extra: Vec<_> = cells
+                .iter()
+                .filter_map(|cell| like.get(cell))
+                .flatten()
+                .cloned()
+                .collect();
+            cells.extend(extra);
+            result.kit_cells.insert(kit.clone(), cells);
+        }
         Ok(result)
     }
+}
+
+/// One `use_action`, or each entry of a list of them.
+fn actions(row: &Value) -> &[Value] {
+    row["use_action"]
+        .as_array()
+        .map_or(std::slice::from_ref(&row["use_action"]), Vec::as_slice)
 }

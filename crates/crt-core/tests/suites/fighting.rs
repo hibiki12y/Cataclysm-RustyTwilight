@@ -13,6 +13,8 @@ mod combat;
 mod combat_catalog;
 #[path = "../combat_effects.rs"]
 mod combat_effects;
+#[path = "../combat_practice.rs"]
+mod combat_practice;
 #[path = "../combat_rules.rs"]
 mod combat_rules;
 #[path = "../conditions.rs"]
@@ -37,6 +39,8 @@ mod martial_buffs;
 mod martial_techniques;
 #[path = "../melee_wear.rs"]
 mod melee_wear;
+#[path = "../monster_targets.rs"]
+mod monster_targets;
 #[path = "../ranged.rs"]
 mod ranged;
 #[path = "../ranged_catalog.rs"]

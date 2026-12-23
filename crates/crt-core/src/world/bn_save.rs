@@ -25,6 +25,7 @@ mod progress;
 mod underwater;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};
+use crate::Side;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -246,6 +247,8 @@ struct Player {
     effects: Value,
     #[serde(default)]
     morale: Value,
+    #[serde(default)]
+    consumption_history: Value,
     focus_pool: Option<i32>,
     #[serde(default)]
     martial_arts_data: MartialArts,
@@ -264,6 +267,8 @@ struct MartialArts {
 struct Health {
     hp_cur: u16,
     hp_max: u16,
+    damage_bandaged: Option<i64>,
+    damage_disinfected: Option<i64>,
 }
 
 impl BnSave {
@@ -414,6 +419,9 @@ impl BnSave {
             items: Budget::new(ImportLimit::CarriedItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: items::MAX_STATE_BYTES,
+            owner: wave
+                .reaches(super::gates::UI_LOOT_SORTING)
+                .then_some(player.name.as_str()),
         };
         let mut items = vec![];
         let mut cages = Vec::new();
@@ -441,6 +449,7 @@ impl BnSave {
                 &mut cages,
             )?);
         }
+        place_splints(&mut items, data, &health, &player.effects);
         if items::any_corpse(&items) {
             warnings.insert("A carried corpse stays an object and does not rise.".into());
         }
@@ -698,9 +707,23 @@ impl BnSave {
                             && item.container.is_none()
                             && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
-                            && !a.reinforced
-                            && (a.fitted || a.size.is_some())
-                            && item.container.is_none())
+                            && (item.container.is_none() || a.reinforced)
+                            // An accurized gun or a reinforced weapon. The type
+                            // is checked at the start.
+                            && if a.reinforced {
+                                (save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)
+                                    || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                                    && !a.fitted
+                                    && a.size.is_none()
+                                    && item.damage.is_none()
+                            } else {
+                                a.fitted || a.size.is_some()
+                            })
+                        // A fitted mod has no fine adjustment.
+                        && !item
+                            .gun_mods
+                            .iter()
+                            .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
@@ -708,7 +731,9 @@ impl BnSave {
                             && s.running.is_none()
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
-                            && (s.magazine.is_none() || item.magazine.is_some()))
+                            && (s.magazine.is_none() || item.magazine.is_some())
+                            && (s.faults.is_empty()
+                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0
@@ -1189,12 +1214,14 @@ impl World<'_> {
         if let Some(actors) = &save.actors {
             actors.apply(&mut next, save)?;
         }
+        let care = next.dressing_care();
         let survivor = next.survivor.as_mut().expect("equipped");
         survivor.stamina = save.stamina;
         survivor.validate_with_max(next.map.catalog().stamina_rules().maximum)?;
+        let rules = *next.map.catalog().injury_rules();
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
-        next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;
+        next.hp = injuries.restore_health(survivor.strength, &rules, care.as_ref())?;
         let needs = next.needs.as_mut().expect("enabled");
         needs.stored_kcal = save.stored_kcal;
         needs.stomach_kcal = save.stomach_kcal;
@@ -1212,10 +1239,59 @@ impl World<'_> {
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }
+        if let Some(actors) = &save.actors {
+            actors.dressing_counters(&mut next, save);
+        }
         if !save.has_world() {
             next.tend_fuses();
         }
         *self = next;
         Ok(equipment)
+    }
+}
+
+/// BN stores the side of a worn splint in `lateral`. One without it goes to
+/// the left limb, or to the right one if that is broken and still free.
+fn place_splints(
+    worn: &mut [StartingItem],
+    data: &Catalog,
+    health: &[(u16, u16); 6],
+    effects: &Value,
+) {
+    let disabled = |part: BodyPart| {
+        let index = actors::BODY.iter().position(|&id| id == part.id());
+        health[part.main_index()].0 == 0
+            || index.is_some_and(|i| effects["disabled"].get(i.to_string()).is_some())
+    };
+    let splint = |gear: &StartingItem| {
+        data.item_kind(&gear.id)
+            .and_then(|kind| data.splint(kind))
+            // Only a worn row has a side: not the pack, not the wielded one.
+            .filter(|_| gear.flags.is_empty())
+    };
+    let mut taken = Vec::new();
+    for gear in worn.iter() {
+        if let (Some(s), Some(side)) = (splint(gear), gear.shield_side) {
+            taken.push((s.arm, side));
+        }
+    }
+    for gear in worn.iter_mut() {
+        let Some(s) = splint(gear).filter(|_| gear.shield_side.is_none()) else {
+            continue;
+        };
+        let right = if s.arm {
+            BodyPart::ArmR
+        } else {
+            BodyPart::LegR
+        };
+        let free = |side| !taken.contains(&(s.arm, side));
+        // item::on_wear: left, but right for a broken right limb.
+        let side = if free(Side::Right) && (disabled(right) || !free(Side::Left)) {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        gear.shield_side = Some(side);
+        taken.push((s.arm, side));
     }
 }

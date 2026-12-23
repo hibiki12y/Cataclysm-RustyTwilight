@@ -4,8 +4,8 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{growable, overhead::Overhead, point, Settlement, Site, Tile, World, SECOND};
-use crate::{Cell, Map};
+use super::{gates, growable, overhead::Overhead, point, Settlement, Site, Tile, World, SECOND};
+use crate::{catalog::ActiveSpecial, Cell, Map};
 
 /// Compare the saved crops with those of the fresh world from the import. A
 /// crop of the import can only disappear, or give its square to a sown one.
@@ -60,14 +60,24 @@ impl<'a> World<'a> {
                 calendar: current.calendar,
                 ..saved.clone()
             };
-            for (id, zone) in &mut restored.zones {
-                if let Some(fresh) = current.zones.get(id) {
-                    zone.imported = fresh
-                        .crops
-                        .iter()
-                        .filter_map(|(&i, crop)| crop.before.map(|_| i))
-                        .collect();
-                }
+            let start = self.elapsed_moves == 0;
+            for (id, site) in &mut restored.zones {
+                let Some(fresh) = current.zones.get(id) else {
+                    continue;
+                };
+                site.imported = fresh
+                    .crops
+                    .iter()
+                    .filter_map(|(&i, crop)| crop.before.map(|_| i))
+                    .collect();
+                // The fresh world has caught up the same way.
+                ensure!(
+                    !start
+                        || !self.in_wave(gates::B_ACTIVE_TILES)
+                        || site.banks == fresh.banks && site.timers == fresh.timers,
+                    "changed initial grid state"
+                );
+                site.start_timers.clone_from(&fresh.start_timers);
             }
             self.settlement = Some(restored);
         }
@@ -114,6 +124,8 @@ impl<'a> World<'a> {
         let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
         let takedowns = self.takedowns_open();
+        let active_tiles = self.in_wave(gates::B_ACTIVE_TILES);
+        let second = self.elapsed_moves / super::SECOND;
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -207,8 +219,21 @@ impl<'a> World<'a> {
             );
         }
         site.check_tanks(map, fluids && now > 0)?;
-        site.devices = Site::scan(map).devices;
-        site.validate_banks(map, s.networks.is_some(), self.elapsed_moves)?;
+        let scanned = Site::scan(map);
+        site.devices = scanned.devices;
+        site.countdowns = scanned.countdowns;
+        site.validate_banks(map, s.networks.is_some(), self.elapsed_moves, active_tiles)?;
+        ensure!(
+            site.timers.iter().all(|(i, &end)| {
+                active_tiles
+                    && s.networks.is_some()
+                    && end > second
+                    && matches!(site.countdowns.get(i), Some(ActiveSpecial::Countdown { seconds, .. })
+                        if end <= second + u64::from(*seconds)
+                            || site.start_timers.get(i) == Some(&end))
+            }),
+            "invalid countdown state"
+        );
         ensure!(
             site.stored_kj <= site.capacity(),
             "grid energy exceeds capacity"

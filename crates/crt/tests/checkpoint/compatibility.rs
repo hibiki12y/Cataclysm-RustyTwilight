@@ -1769,7 +1769,8 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     let fruit = find("apple");
     let jar = find("jar_glass_sealed");
     assert_eq!(fruit["food"]["freshness"], "rotten");
-    assert!(fruit["food"]["consume_moves"].is_null());
+    // A rotten meal is possible after a question.
+    assert_eq!(fruit["food"]["consume_moves"], 250);
     assert_eq!(find("aspirin")["pack_charges"], 7);
     assert_eq!(jar["food"]["preserved"], true);
     assert_eq!(jar["food"]["age_seconds"], 25200);
@@ -1781,7 +1782,7 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
         "--load",
         SAVE,
         "--replay",
-        &format!(";{id}!"),
+        &format!(";{id}!."),
         "--save",
         "opened.json",
     ]);
@@ -2542,7 +2543,7 @@ fn parasites_resume_mixed_treatment_without_the_bn_source() {
     };
     let (pills, apple) = (item("antiparasitic"), item("apple"));
     let first = format!(".;{pills}");
-    let second = format!("!;{apple}!");
+    let second = format!("!;{apple}!.");
     let start = run(&first, "pending.json");
     let direct = run(&format!("{first}{second}"), "expected.json");
     fs::remove_file(crt.dir.join(path)).unwrap();
@@ -2817,6 +2818,56 @@ fn gun_maintenance_resumes_a_partially_cleaned_rifle_and_its_menu() {
         resumed,
         crt.replay(&["--load", "resumed.json", "--replay", ""])
     );
+}
+
+/// A search for the cleaning tool does not hide the gun that it opens, so
+/// the game that is saved with that list on screen loads again.
+#[test]
+fn gun_list_of_a_searched_cleaning_tool_survives_a_save() {
+    let crt = Sandbox::new("");
+    let file = "searched.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["weapon"] = json!({"typeid":"m4a1","item_vars":{"dirt":"185"}});
+    player["worn"] = json!([{"typeid":"backpack"}]);
+    player["inv"] = json!([{"typeid":"pipe_cleaner"}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let opened = crt.replay(&[&args[..], &[";/pipe_cleaner.l", "--save", SAVE]].concat());
+    assert_eq!(opened, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A gun repair that a kit paid from its own charges saves and loads again.
+#[test]
+fn gun_repair_from_a_charged_kit_survives_a_save() {
+    let crt = Sandbox::new("");
+    let file = "charged.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["skills"] = json!({"mechanics":2});
+    player["weapon"] = json!({"typeid":"m4a1","damaged":1000});
+    player["worn"] = json!([{"typeid":"duffelbag"}]);
+    player["inv"] = json!([{"typeid":"fake_gridsmallgunkit","charges":1000}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let repaired = crt.replay(&[&args[..], &[";/m4a1.m", "--save", SAVE]].concat());
+    assert_eq!(repaired["work_report"]["completed"], true);
+    assert_eq!(repaired, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A plain mission has no recipes and does not read them, so a record that
+/// the recipe loader refuses does not keep it from starting.
+#[test]
+fn a_plain_mission_does_not_read_the_recipes() {
+    let crt = Sandbox::with_local_tiles();
+    fs::write(
+        crt.data.join("broken_recipe.json"),
+        r#"[{"type":"requirement","components":7}]"#,
+    )
+    .unwrap();
+    crt.success(&["--replay", ""]);
 }
 
 /// BN redirects the completed hunt to its giver and writes -1 for the

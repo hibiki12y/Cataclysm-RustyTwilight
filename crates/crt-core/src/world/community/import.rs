@@ -2,7 +2,8 @@
 //! The normal snapshot checks then validate name, faction, strength, mission
 //! chain, stock and credit without changing templates in other campaigns.
 use super::super::bn_save::Journal;
-use super::{CommunityCatalog, Duty, Goal, NpcTemplate, QuestStatus, World};
+use super::super::gates;
+use super::{CommunityCatalog, Duty, Goal, NpcTemplate, Profile, QuestStatus, World};
 use crate::{character::StartingItem, fingerprint::Fingerprint, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -140,7 +141,10 @@ impl World<'_> {
                 .get(&row.class)
                 .context("unknown BN NPC class")?
                 .clone();
-            class.shop = None;
+            // Earlier imports sold only the goods of the save.
+            if !save.in_wave(super::super::gates::NPC_TRADE_RESTOCK) {
+                class.shop = None;
+            }
             let instructor = row
                 .state
                 .as_ref()
@@ -257,6 +261,17 @@ impl World<'_> {
                 job.accepted_at = Some(0);
                 job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
             }
+            // Last, because health per part replaces the torso ratio above.
+            if let Some(state) = &row.state {
+                self.install_body(id, state)?;
+            }
+            // Last, because the duty and the health decide who gets goods.
+            // BN gives an ally nothing. A companion of an old save is not in
+            // the ally list yet, so it keeps its goods for a whole delay.
+            let companion = journal.is_some_and(|j| j.legacy_ally(row.id));
+            let due = self.npc(id).and_then(|n| n.profile()?.restock);
+            let due = due.or(companion.then_some(u64::MAX));
+            self.resume_shop(id, due);
         }
         Ok(())
     }
@@ -291,6 +306,16 @@ pub(in crate::world) struct ResidentState {
     pub weapon: Vec<StartingItem>,
     pub worn: Vec<StartingItem>,
     pub carried: Vec<StartingItem>,
+    /// Seconds left of the BN effects `npc_run_away` and `npc_fire_bad`, for
+    /// the combat AI of residents.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub flee_seconds: u8,
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub fire_seconds: u8,
+    /// Health per body part, effects, implants, mutations and orders. See
+    /// `body.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<Profile>>,
 }
 /// Optional native teaching data. Omit it entirely when the source lacks
 /// these fields so that re-encoding an older BN import keeps its fingerprint.
@@ -337,6 +362,8 @@ impl ResidentState {
                             && *points < 100 * (1 + u32::from(level)).pow(2)
                     })
             }) && self.webbed <= 3
+                && self.flee_seconds <= 10
+                && self.fire_seconds <= 5
                 && (1..=17500).contains(&self.stored_kcal)
                 && (0..=1_000_000).contains(&self.stomach_kcal)
                 && (-100..1200).contains(&self.thirst)
@@ -386,6 +413,20 @@ impl NpcGear {
 }
 
 impl World<'_> {
+    fn install_body(&mut self, id: u32, state: &ResidentState) -> Result<()> {
+        if state.profile.is_none() && state.flee_seconds == 0 && state.fire_seconds == 0 {
+            return Ok(());
+        }
+        ensure!(
+            self.in_wave(gates::NPC_IMPORTED_BODY_IMPORT),
+            "resident state needs a new game with its rules"
+        );
+        match &state.profile {
+            Some(profile) => self.install_profile(id, profile.as_ref().clone()),
+            None => Ok(()),
+        }
+    }
+
     fn install_resident(&mut self, id: u32, state: &ResidentState) -> Result<()> {
         if state.webbed > 0 || state.web_walker {
             self.community
@@ -439,6 +480,7 @@ impl World<'_> {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
         npc.features.bile = None;
+        npc.features.fetched = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

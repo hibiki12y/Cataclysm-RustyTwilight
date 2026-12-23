@@ -2,7 +2,7 @@
 //! and crafting history. A fitted magazine and its rounds have separate IDs.
 
 mod advanced;
-mod sawing;
+pub(in crate::world) mod sawing;
 pub use advanced::{GunModFailure, GunModKit, GunModOdds};
 
 use std::borrow::Cow;
@@ -33,6 +33,22 @@ impl<'a> World<'a> {
         } else {
             GunModRules::Passive
         }
+    }
+
+    /// The gun with all of `parts`. A sawn barrel or stock needs no mount
+    /// from the rules of metal cutting on. Before them every part needs one.
+    pub(in crate::world) fn assembled(
+        &self,
+        weapon: crate::Item,
+        parts: &[crate::Item],
+    ) -> Result<Cow<'a, GunStats>, GunModError> {
+        let data = self.map.catalog();
+        let by_hand = if self.in_wave(crate::gates::ITEMS_METAL_CUTTING) {
+            &[]
+        } else {
+            parts
+        };
+        data.gun_with_parts(weapon, parts, self.gun_mod_rules(), by_hand)
     }
 
     /// Select the equipment rules before importing a profession or BN save.
@@ -101,13 +117,15 @@ impl<'a> World<'a> {
         }
         let parts = self.mod_kinds(id);
         let advanced = self.advanced_gun_mods_enabled();
-        let mut gun = data
-            .assembled_gun(kind, &parts, self.gun_mod_rules())
-            .ok()?;
+        let mut gun = self.assembled(kind, &parts).ok()?;
         if advanced {
             let level = self.weapon_condition(id).map_or(0, |w| w.level);
             if level > 0 {
-                gun.to_mut().wear_level = level;
+                gun.to_mut().wear_level = level as i8;
+            }
+            // BN damage level -1: an accurized gun.
+            if self.gun_upkeep() && self.garment_reinforced(id) {
+                gun.to_mut().wear_level = -1;
             }
             if self.weapon_instance() == Some(id) && self.gun_support_available() {
                 for part in data.integral_mods(kind).chain(parts) {
@@ -172,15 +190,14 @@ impl<'a> World<'a> {
             }
             // Keep every dependent optic in the player's possession. Ask for
             // its removal first instead of silently detaching several IDs.
-            catalog
-                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
+            self.assembled(it.kind, &parts)
                 .map_err(|_| err(MountInUse))?;
             destination =
                 self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
         } else {
             parts.push(kind);
             catalog
-                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
+                .gun_with_parts(it.kind, &parts, self.gun_mod_rules(), &[kind])
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level

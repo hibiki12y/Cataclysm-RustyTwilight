@@ -438,6 +438,8 @@ impl Work {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Flow {
     Go,
+    /// BN `cancel_activity`: the job stops and its record is dropped.
+    Cancel(Words),
     /// Pause and keep the rest, for example because the fuel ran out.
     Stop(Words),
     /// Nothing is left to do. Finish now.

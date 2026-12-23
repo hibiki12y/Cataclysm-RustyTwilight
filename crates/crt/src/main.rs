@@ -96,7 +96,7 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Press [ to go down or ] to go up at stairs and ladders.
-                   Try --campaign --replay 'aeddva g>>>>>>>>da'
+                   Try --campaign --replay 'aeddva g>>>>>>>>>>>>da'
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
@@ -377,7 +377,7 @@ In new campaigns, @ opens tactics. @G attempts to break free from grabs or webs.
 Stepping into a web consumes it. A step or wait also spends a turn trying to escape.
 @V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
 Use @C then X to pulp or B to butcher a nearby corpse with a butcher tool.
-Y confirms the butchering of a human body.
+In the list of ways to butcher, Y accepts human remains.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
 Use @TK. for weighted automatic techniques or @T1. for basic attacks.
 Counters and defensive techniques respond automatically when eligible.
@@ -1850,6 +1850,9 @@ fn run() -> Result<()> {
             println!("{}", winning_route(&session)?);
         }
         Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
+            // Ask before loading. A terminal that is lost on the way must not
+            // turn play into a printed frame.
+            let at_terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
             let manual_path = save_path
                 .as_deref()
                 .or(load_path.as_deref())
@@ -1898,7 +1901,10 @@ fn run() -> Result<()> {
                     .as_ref()
                     .is_some_and(|s| s.campaign || s.encounter.is_some() || s.sector.is_some())
             {
-                let (catalog, maps) = if site.is_some()
+                // Map extras of a campaign's regions draw with the start maps.
+                let (catalog, maps) = if campaign
+                    || saved.as_ref().is_some_and(|s| s.campaign)
+                    || site.is_some()
                     || quest_giver.is_some()
                     || quest_id.is_some()
                     || character.is_some()
@@ -1954,6 +1960,12 @@ fn run() -> Result<()> {
                         ..start(&data)
                     }
                     .prepare(&data, maps)?;
+                    // BN reports the fault data that it cannot use.
+                    if let Some(recipes) = game.recipes() {
+                        for (id, why) in &recipes.fault_errors {
+                            eprintln!("fault {id}: {why}");
+                        }
+                    }
                     if let Some(save) = &imported {
                         for warning in save.warnings() {
                             let source = language.text("BN 가져오기", "BN import");
@@ -1966,10 +1978,9 @@ fn run() -> Result<()> {
                     Session::new(game)
                 }
             };
-            let interactive = graphics
-                || (matches!(command, Command::Play)
-                    && io::stdin().is_terminal()
-                    && io::stdout().is_terminal());
+            #[cfg(feature = "lua")]
+            mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
+            let interactive = graphics || (matches!(command, Command::Play) && at_terminal);
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,
@@ -1981,6 +1992,8 @@ fn run() -> Result<()> {
                 load_path.as_deref(),
                 &session,
             )?;
+            // A game that ends with an error of the terminal is saved first.
+            let mut ended = Ok(());
             if interactive {
                 if save_path.is_some() {
                     slot.check()
@@ -2003,7 +2016,7 @@ fn run() -> Result<()> {
                 } else {
                     let color = env::var_os("NO_COLOR").is_none();
                     let language = open_language(&data_dir, plan.as_ref(), locale);
-                    terminal::play(&mut session, View { language, color }, &mut storage)?;
+                    ended = terminal::play(&mut session, View { language, color }, &mut storage);
                 }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
@@ -2021,6 +2034,7 @@ fn run() -> Result<()> {
                     .with_context(|| format!("saving {}", slot.path.display()))?;
             }
             autosave.save(&session)?;
+            ended?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
                 if session.menu.deploying {
@@ -2332,12 +2346,22 @@ fn gun_report(
             if let Some(state) = world.gun_condition(id) {
                 value["condition"] = serde_json::json!(state);
                 value["reliability"] = serde_json::json!(stats.reliability);
+                if world.gun_upkeep() {
+                    value["accurized"] = world.gun_accurized(id).into();
+                    value["repair"] = match world.gun_repair_preview(id) {
+                        Ok(plan) => serde_json::json!({
+                            "kit": plan.kit, "charges": plan.charges, "moves": plan.moves,
+                            "before": plan.before, "after": plan.after,
+                        }),
+                        Err(denial) => serde_json::json!({"denied": denial.to_string()}),
+                    };
+                }
                 if world.gun_maintenance_enabled() {
                     value["maintenance"] = world.gun_maintenance_options(id).into_iter().map(|(method, service)| {
-                        let remaining = world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method));
+                        let remaining = world.work_remaining(id, crt_core::crafting::ItemWork::Maintain(method.clone()));
                         serde_json::json!({
                             "method": method, "moves": service.moves, "remaining": remaining,
-                            "skills": service.skills, "ready": world.gun_maintenance_preview(id,method).is_ok()
+                            "skills": service.skills, "ready": world.gun_maintenance_preview(id,method.clone()).is_ok()
                         })
                     }).collect();
                 }
@@ -2867,6 +2891,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 "instance": wear.id,
                 "destroyed": wear.destroyed,
             });
+            let parts = game.world.last_weapon_parts();
+            if !parts.is_empty() {
+                result["last_weapon_wear"]["parts"] = parts
+                    .iter()
+                    .map(|p| json!({"id": p.kind, "count": p.count, "fate": p.fate}))
+                    .collect();
+            }
         }
         let load = game.world.load();
         result["load"] = json!({
@@ -3534,6 +3565,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     value["effective_kcal"] = food.stats.effective_kcal().into();
                     value["remaining_seconds"] = json!(food.remaining_seconds());
                     value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    if let Some(meal) = game.world.meal_preview(it.id) {
+                        value["meal"] = json!(meal);
+                    }
                     if let Some(medicine) = game.world.medicine(food.kind) {
                         value["medicine"] = json!(medicine);
                         if let Some(next) = game.world.after_consuming(it.id) {
@@ -3609,7 +3643,10 @@ fn report(game: &Mission) -> serde_json::Value {
                         instance["weapon_condition"]["edge"] = json!(edge);
                         instance["weapon_condition"]["edge_damage"] = damage.into();
                     }
-                    instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
+                    if game.world.reinforced(it.id) {
+                        instance["weapon_condition"]["reinforced"] = true.into();
+                    }
+                    instance["wear_one_in"] = json!(game.world.instance_wear_chance(it.id));
                 }
                 if let Some(cell) = game.world.battery(it.id) {
                     instance["battery"] = json!(cell);

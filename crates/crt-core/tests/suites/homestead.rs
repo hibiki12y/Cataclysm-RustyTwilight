@@ -9,8 +9,20 @@ mod community;
 mod deconstruct;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../locks.rs"]
+mod locks;
+#[path = "../loot_sorting.rs"]
+mod loot_sorting;
+#[path = "../metal_cutting.rs"]
+mod metal_cutting;
+#[path = "../nested_moves.rs"]
+mod nested_moves;
 #[path = "../settlement.rs"]
 mod settlement;
+#[path = "../vehicle_access.rs"]
+mod vehicle_access;
+#[path = "../vehicle_noise.rs"]
+mod vehicle_noise;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]

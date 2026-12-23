@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{duration, Catalog};
+use super::{cutting::Cuts, duration, Catalog};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Seed {
@@ -219,10 +219,19 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    hacksaw: Option<Value>,
+    boltcut: Option<Value>,
+    oxytorch: Option<Value>,
     plant_data: Option<Value>,
     harvest_by_season: Option<Value>,
     flammable: Option<bool>,
     deconstruct: Option<Value>,
+    crafting_pseudo_item: Option<Value>,
+    pub(super) pry: Option<Value>,
+    pub(super) lockpick_result: Option<Value>,
+    pub(super) lockpick_message: Option<Value>,
+    pub(super) nail_pull_result: Option<Value>,
+    pub(super) nail_pull_items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -239,6 +248,10 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// What a saw, bolt cutters and a torch do here. Bound by
+    /// `Catalog::cutting_hash`.
+    #[serde(skip)]
+    pub(crate) cuts: Cuts,
     /// BN `plant_data`. Bound by `Catalog::plant_hash`, separately from the
     /// site rules.
     #[serde(skip)]
@@ -258,6 +271,17 @@ pub struct SiteRules {
     /// Any `active` data. BN gives electronics practice for taking it apart.
     #[serde(skip)]
     pub(crate) powered: bool,
+    /// Active furniture that has no device. Bound by `Catalog::tile_hash`,
+    /// outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) special: Option<ActiveSpecial>,
+    /// BN `crafting_pseudo_item`: the tools that the furniture stands for.
+    #[serde(skip)]
+    pub pseudo_tools: Vec<String>,
+    /// What tools can do to it. Bound by `Catalog::lock_hash`, separately from
+    /// the site rules.
+    #[serde(skip)]
+    pub(crate) lock: super::locks::Lock,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -283,8 +307,92 @@ impl Plant {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum ActiveSpecial {
+    Connector,
+    /// A missing next furniture removes the square's furniture.
+    Countdown {
+        seconds: u32,
+        next: Option<String>,
+    },
+    GridLink,
+    /// What BN clones for a new portal. It starts without a target.
+    Portal {
+        bionic_tap: bool,
+        one_way: bool,
+        load_radius: i32,
+        item_flag: Option<String>,
+        special: Option<String>,
+    },
+}
+
+impl ActiveSpecial {
+    fn read(active: &Value) -> Option<Self> {
+        let v = &active[1];
+        Some(match active[0].as_str()? {
+            "vehicle_connector" => Self::Connector,
+            "countdown" => Self::Countdown {
+                // BN reads a plain number as turns, not as hours.
+                seconds: v
+                    .get("timer")
+                    .map_or(Some(5), |t| t.as_i64().or_else(|| duration(t)))
+                    .and_then(|n| u32::try_from(n).ok())?,
+                next: v["transform"]["id"]
+                    .as_str()
+                    .filter(|&id| !id.is_empty() && id != "f_null")
+                    .map(str::to_owned),
+            },
+            "grid_link" => Self::GridLink,
+            "portal" => {
+                let text = |key: &str| v[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+                Self::Portal {
+                    bionic_tap: v["allow_bionic_tap"] == true,
+                    one_way: v["one_way"] == true,
+                    load_radius: v["load_radius"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .unwrap_or(0),
+                    item_flag: text("linkable_item_flag"),
+                    special: text("dynamic_special"),
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+impl SiteRules {
+    /// The BN type name of the active data of this furniture.
+    pub(crate) fn active_kind(&self) -> Option<&'static str> {
+        Some(match (&self.device, &self.special) {
+            (Some(Device::Battery { .. }), _) => "battery",
+            (Some(Device::Solar { .. }), _) => "solar",
+            (Some(Device::Wind { .. }), _) => "wind",
+            (Some(Device::Charger { .. }), _) => "charger",
+            (Some(Device::Steady { .. }), _) => "steady_consumer",
+            (Some(Device::Watcher { .. }), _) => "charge_watcher",
+            (None, Some(ActiveSpecial::Connector)) => "vehicle_connector",
+            (None, Some(ActiveSpecial::Countdown { .. })) => "countdown",
+            (None, Some(ActiveSpecial::GridLink)) => "grid_link",
+            (None, Some(ActiveSpecial::Portal { .. })) => "portal",
+            (None, None) => return None,
+        })
+    }
+}
+
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        if let Some(tools) = &s.crafting_pseudo_item {
+            let list = tools
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(tools), Vec::as_slice);
+            self.pseudo_tools = list
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect();
+        }
+        // BN resets the blocks on every record.
+        self.cuts = Cuts::read(s.hacksaw.as_ref(), s.boltcut.as_ref(), s.oxytorch.as_ref());
         if let Some(grid) = &s.fluid_grid {
             self.tank_ml = (grid["role"] == "tank"
                 && grid["allow_input"] == true
@@ -325,6 +433,7 @@ impl SiteRules {
         if let Some(active) = &s.active {
             self.device = Device::read(active);
             self.powered = active[0].is_string();
+            self.special = ActiveSpecial::read(active);
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
@@ -339,6 +448,7 @@ impl SiteRules {
             self.plant = Some(Plant::read(plant));
         }
         self.flammable = s.flammable.or(self.flammable);
+        self.lock.apply(s);
     }
 }
 
@@ -462,6 +572,18 @@ impl Catalog {
 }
 
 impl Catalog {
+    /// Extend the site rules by the active furniture without a device.
+    pub(crate) fn tile_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("active_tiles", site))?;
+        for (name, entry) in &self.furniture.entries {
+            if let Some(special) = &entry.site.special {
+                hash.record(&(name, special))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
     /// Extend the site rules by what rule wave 2 reads of a tile that breaks.
     /// Older games neither use nor record it.
     pub(crate) fn smash_hash(&self, site: u64) -> Result<u64> {
@@ -545,4 +667,22 @@ pub(crate) struct Gate {
     pub complex_shape: bool,
     #[serde(default)]
     pub bashing_damage: i32,
+}
+
+#[cfg(test)]
+mod special_tests {
+    use super::ActiveSpecial;
+
+    /// BN reads a plain number as a time in turns. A mod can write the timer
+    /// of a countdown so, and it must not count as hours.
+    #[test]
+    fn a_number_as_timer_counts_turns() {
+        for timer in [serde_json::json!(5), serde_json::json!("5 s")] {
+            let active = serde_json::json!(["countdown", { "timer": timer }]);
+            assert!(matches!(
+                ActiveSpecial::read(&active),
+                Some(ActiveSpecial::Countdown { seconds: 5, .. })
+            ));
+        }
+    }
 }

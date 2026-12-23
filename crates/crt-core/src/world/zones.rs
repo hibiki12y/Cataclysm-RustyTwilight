@@ -131,6 +131,15 @@ impl<'a> World<'a> {
                 && self.vehicle_in_zone(id, landing).map(|v| v.id) == driver,
             "vehicle blocking transition"
         );
+        // On foot one does not leave the map from a vehicle square. A drive
+        // has already taken its vehicle away from here.
+        ensure!(
+            !self.in_wave(super::gates::VEH_ACCESS_DOORS)
+                || crossing.is_some()
+                || self.boarded_vehicle().is_some()
+                || self.vehicle_at(self.player).is_none(),
+            "vehicle blocking transition"
+        );
         let mut next = if let Some(new) = destination {
             ensure!(
                 !self.zones.parked.contains_key(id),
@@ -239,12 +248,16 @@ impl<'a> World<'a> {
         self.refresh_vehicle_sight();
         let departure = previous.player;
         self.zones.parked.insert(old.clone(), Arc::new(previous));
+        self.haul_report = None;
+        self.haul_across(&old, departure, driver.is_some());
         self.change_senses_zone(&old, id);
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);
         self.resolve_resident_webs();
         self.breed_on_return(next.paused_at);
+        let hauled = self.haul_report.take();
         self.clear_action_feedback();
+        self.haul_report = hauled;
         self.reset_aim();
         // Start placement can visit intermediate floors at zero cost.
         // Only a paid crossing steps on the landing square.

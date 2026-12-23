@@ -114,6 +114,32 @@ fn flood(map: &Map, start: Point, passable: fn(Cell<'_>) -> bool) -> [Option<Poi
     previous
 }
 
+/// Whether all entrances are walkable and joined. A walker passes between two diagonal
+/// squares, so the flood has eight directions.
+pub(super) fn open(map: &Map, gates: [Option<Point>; 4]) -> bool {
+    let Some(first) = gates.into_iter().flatten().next() else {
+        return false;
+    };
+    let mut seen = [false; COUNT];
+    let mut pending = Vec::new();
+    if map.at(first).is_some_and(safe) {
+        seen[index(first)] = true;
+        pending.push(first);
+    }
+    while let Some(at) = pending.pop() {
+        for direction in Direction::ALL {
+            let Some(next) = at.neighbor(direction) else {
+                continue;
+            };
+            if map.at(next).is_some_and(safe) && !seen[index(next)] {
+                seen[index(next)] = true;
+                pending.push(next);
+            }
+        }
+    }
+    gates.into_iter().flatten().all(|p| seen[index(p)])
+}
+
 pub(super) fn connect(
     generated: &mut GeneratedMap,
     gates: [Option<Point>; 4],

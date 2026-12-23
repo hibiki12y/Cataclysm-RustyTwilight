@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Item, World};
+use super::{gates, Item, World};
 
 /// Ordinary survival uses BN's wear odds. Always is useful for short scenarios,
 /// and Off disables wear while keeping the current melee damage rules.
@@ -47,7 +47,12 @@ impl World<'_> {
 
     /// Striking with a weapon and parrying with strapped armor use the same odds.
     pub(super) fn melee_wear_chance(&self, kind: Item, chip: u32) -> Option<u32> {
-        let player = self.survivor()?;
+        // BN uses the current strength and dexterity, effects included.
+        let player = if self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+            self.spell_survivor()?
+        } else {
+            self.survivor()?
+        };
         let def = self.item_definition(kind)?;
         if def.flags.contains("UNBREAKABLE_MELEE") {
             return None;
@@ -72,18 +77,35 @@ impl World<'_> {
         Some(chance.max(1))
     }
 
+    /// The wear of the weapon and the answer of the struck monster.
+    pub(super) fn after_blow(&mut self, reach: bool, wear: bool) {
+        let touched = self.combat_enabled() && self.last_target.is_some();
+        let worn_first = self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS);
+        if touched && !worn_first {
+            self.contact_retaliation(reach);
+        }
+        if wear {
+            self.wear_after_strike();
+        }
+        if touched && worn_first {
+            self.contact_retaliation(reach);
+        }
+    }
+
+    /// BN skips this against hallucinations (a strike or a parry) and when a
+    /// technique already killed the target. CRT has neither case yet.
     pub(super) fn wear_after_strike(&mut self) {
         let Some(id) = self.weapon_instance() else {
             return;
         };
         let kind = self.weapon().expect("wielded weapon");
-        let Some(chance) = self.wear_chance(kind) else {
+        let Some(chance) = self.instance_wear_chance(id) else {
             return;
         };
         if chance > 1 && self.wear_rolls.below(u64::from(chance)) != 0 {
             return;
         }
-        if let Some(destroyed) = self.damage_weapon(id) {
+        if let Some(destroyed) = self.break_weapon(id) {
             self.last_weapon_wear = Some(WeaponWearEvent {
                 id,
                 kind,

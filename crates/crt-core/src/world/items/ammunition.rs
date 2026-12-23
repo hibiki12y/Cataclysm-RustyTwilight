@@ -156,9 +156,12 @@ impl World<'_> {
     /// A detached magazine retains the same rounds when dropped or reinserted.
     pub fn magazine_load(&self, id: u64) -> Option<(Item, u16)> {
         let load = self.items.ammo.loads.get(&id)?;
-        self.map
-            .catalog()
-            .magazine_stats(self.items.batch(id)?.1.kind)?;
+        // A magazine in a cargo hold is not among the batches.
+        let kind = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.batch(id)?.1.kind,
+        };
+        self.map.catalog().magazine_stats(kind)?;
         Some((load.ammo, load.rounds))
     }
 
@@ -198,10 +201,11 @@ impl World<'_> {
         if self.gun_mods_enabled()
             && (!parts.is_empty() || self.map.catalog().integral_mods(kind).next().is_some())
         {
-            (weight, volume) = self
-                .map
-                .catalog()
-                .fitted_dimensions(kind, parts, (weight, volume));
+            let exact = self.in_wave(crate::gates::ITEMS_METAL_CUTTING);
+            (weight, volume) =
+                self.map
+                    .catalog()
+                    .fitted_dimensions(kind, parts, (weight, volume), exact);
         }
         weight = weight.saturating_add(extra_weight);
         if let Some(load) = storage.loads.get(&holder) {
@@ -541,6 +545,30 @@ impl World<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
+    /// rounds fall where the weapon was. Removable gunmods are destroyed with
+    /// it, and CRT has no physical mod of another kind.
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+        let Some((_, batch)) = self.items.batch(weapon) else {
+            return;
+        };
+        let place = batch.position.or(Some(self.player));
+        let rounds = self.items.ammo.loads.remove(&weapon);
+        let magazine = self.items.ammo.installed.remove(&weapon);
+        if let Some(mut part) = magazine {
+            part.batch.position = place;
+            self.items.batches.insert(part.id, part.batch);
+            self.items
+                .add_ground(place.expect("a square"), part.batch.kind, 1);
+        }
+        if let Some(load) = rounds {
+            let id = self
+                .insert_items(load.ammo, 1, place)
+                .expect("spilled rounds have room on the ground");
+            self.items.portions.insert(id, load.rounds);
+        }
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {

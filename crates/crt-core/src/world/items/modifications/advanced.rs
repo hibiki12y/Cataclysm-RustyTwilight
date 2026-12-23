@@ -150,7 +150,7 @@ impl World<'_> {
         if rolls.below(101) > u64::from(odds.damage) {
             return Some(GunModFailure::Unchanged);
         }
-        Some(match self.damage_weapon(weapon) {
+        Some(match self.wear_weapon(weapon, false) {
             Some(true) => GunModFailure::Destroyed,
             Some(false) => GunModFailure::Damaged,
             None => GunModFailure::Unchanged,
@@ -216,8 +216,7 @@ impl World<'_> {
                 )
                 .any(|p| {
                     self.map.at(p).is_some_and(|cell| {
-                        let passable =
-                            cell.move_cost().is_some() && !self.vehicle_mount_flag(p, "OBSTACLE");
+                        let passable = cell.move_cost().is_some() && !self.vehicle_obstacle(p);
                         super::super::has_flag(cell, "MOUNTABLE")
                             && (passable || self.low_obstacle(p))
                             || passable && self.vehicle_mount_flag(p, "MOUNTABLE")

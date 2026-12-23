@@ -154,11 +154,16 @@ impl<'a> World<'a> {
                 .map_or(0, |w| w.bashing),
         );
         let success = self.bash_with_force(p, force)?;
+        // BN prices the blow before the lesson that it gives.
+        let cost = self.attack_cost();
+        self.practice_smash();
         if self.hp == 0 {
+            // No time passes for the dead, so nothing else settles the others.
+            self.settle_residents();
             return Ok(success);
         }
         self.noise(p, 95, self.elapsed_moves);
-        self.work_on(self.elapsed_cost(self.attack_cost()))?;
+        self.work_on(self.elapsed_cost(cost))?;
         Ok(success)
     }
 
@@ -347,7 +352,7 @@ impl<'a> World<'a> {
 
     /// BN `map::get_roof` for the floor below. Solid ground is assumed below
     /// a floor nobody has visited, and another storey below an upper one.
-    fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
+    pub(super) fn floor_over(&self, zone: &str, p: Point) -> Result<&'a Definition> {
         let z = self.level_of(zone);
         let below = self
             .floor_beside(zone, Vertical::Down)
