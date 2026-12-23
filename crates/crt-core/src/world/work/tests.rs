@@ -80,6 +80,7 @@ mod ground {
         /// loaded map.
         pub(in crate::world) const DIG: Job = Job {
             id: "dig",
+            wave: 2,
             activities: &[Activity {
                 id: "ACT_DIG",
                 read: |_, worker, saved| {
@@ -355,8 +356,62 @@ fn an_order_is_saved_without_what_it_leaves_open() {
     assert_eq!(square, expected);
 }
 
+/// What is wrong with the wave or the name of an entry. Jobs came with wave 2.
+/// An entry that keeps the wave of [`Job::PLAIN`] would be open in campaigns of
+/// 0.207.0 and 0.208.0, which must play as before.
+fn flaw(job: &Job) -> Option<&'static str> {
+    if job.wave < 2 || !Wave::CURRENT.reaches(job.wave) {
+        Some("wave")
+    } else if job.name.0.is_empty() || job.name.1.is_empty() {
+        Some("name")
+    } else {
+        None
+    }
+}
+
+#[test]
+fn an_entry_that_forgets_its_wave_is_found() {
+    let forgetful = Job {
+        wave: Job::PLAIN.wave,
+        ..CLEAR
+    };
+    assert_eq!(flaw(&forgetful), Some("wave"));
+    assert_eq!(flaw(&CLEAR), None);
+}
+
+/// Which order goes on with a paused job: the same worker, target and pick,
+/// with whatever tool and answer. A BN save may not name the tool, and the menu
+/// asks its question later.
+#[test]
+fn another_tool_or_answer_goes_on_with_the_work() {
+    let base = order(Target::Square(HEAP));
+    let work = Work::new(&yard(), &CLEAR, base.clone(), &Plan::default());
+    let armed = Order {
+        tool: Some(7),
+        answer: Answer::Amount(5),
+        ..base.clone()
+    };
+    assert!(work.continues(CLEAR.id, &armed));
+    assert!(!work.continues("dig", &base));
+    let others = [
+        Order {
+            worker: Worker::Resident(3),
+            ..base.clone()
+        },
+        Order {
+            target: Target::Square(HOME),
+            ..base.clone()
+        },
+        Order {
+            pick: "scrap".into(),
+            ..base
+        },
+    ];
+    assert!(others.iter().all(|other| !work.continues(CLEAR.id, other)));
+}
+
 /// Two jobs with one name would hide each other, and a job of a wave that is
-/// not open could never be done.
+/// not open could never be done. See [`flaw`] for the rest.
 #[test]
 fn every_job_is_unique_and_open() {
     let mut ids = std::collections::BTreeSet::new();
@@ -366,7 +421,6 @@ fn every_job_is_unique_and_open() {
         for activity in job.activities {
             assert!(activities.insert(activity.id), "{}", activity.id);
         }
-        assert!(Wave::CURRENT.reaches(job.wave), "{}", job.id);
-        assert!(!job.name.0.is_empty() && !job.name.1.is_empty());
+        assert_eq!(flaw(job), None, "{}", job.id);
     }
 }

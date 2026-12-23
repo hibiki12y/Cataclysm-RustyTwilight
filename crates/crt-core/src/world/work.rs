@@ -44,7 +44,8 @@ const TABLES: &[&[&Job]] = &[worksite::JOBS, examine::JOBS, table::JOBS];
 pub struct Job {
     /// Saves name it, so it can never change.
     pub id: &'static str,
-    /// The wave whose games have the job.
+    /// The wave whose games have the job. No job is older than wave 2, so
+    /// every entry sets it.
     pub wave: u16,
     /// Korean and English.
     pub name: (&'static str, &'static str),
@@ -71,7 +72,10 @@ pub struct Job {
     /// How fast the work goes now, asked before each 100 moves of it.
     pub pace: fn(&World<'_>, &Work) -> Pace,
     /// Runs after each full 100 moves of work, wherever a pause divides them.
-    /// Fuel, charges, noise and effort of the work itself belong here.
+    /// That is not once per turn of world time: at another [`Job::pace`] than
+    /// 100 it runs more or less often. A rule that BN times by the clock, like
+    /// the noise of a pickaxe once a minute, must count by its pace. Fuel,
+    /// charges, noise and effort of the work itself belong here.
     pub turn: fn(&mut World<'_>, &mut Work) -> Result<Flow>,
     /// The effect, after the last move of the work.
     pub finish: fn(&mut World<'_>, &mut Work) -> Result<Finish>,
@@ -247,7 +251,8 @@ pub enum Answer {
     Amount(u64),
 }
 
-/// Everything that was decided. The same order again resumes a paused job.
+/// Everything that was decided. An order for the same worker, target and pick
+/// resumes a paused job, see [`Work::continues`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Order {
@@ -350,9 +355,14 @@ impl Work {
         self.total.saturating_sub(self.worked)
     }
 
-    /// Whether `order` asks to go on with this work.
+    /// Whether `order` asks to go on with this work. The tool may be another
+    /// one, because BN does not save the tool of every activity. The answer
+    /// may be missing, because the menu has not asked yet. The engine takes
+    /// the tool of the new order and keeps the answer of the work.
     pub fn continues(&self, job: &str, order: &Order) -> bool {
-        self.job == job && self.order == *order
+        let old = &self.order;
+        self.job == job
+            && (old.worker, &old.target, &old.pick) == (order.worker, &order.target, &order.pick)
     }
 }
 
@@ -437,9 +447,9 @@ impl World<'_> {
         None
     }
 
-    /// Work for at most `budget` world moves. The same order as that of the
-    /// current work resumes it, another one replaces it. A refusal changes
-    /// nothing.
+    /// Work for at most `budget` world moves. An order that the current work
+    /// [`Work::continues`] resumes it, another one replaces it. A refusal
+    /// changes nothing.
     pub fn start_work(&mut self, _job: &str, _order: Order, _budget: u32) -> Result<WorkReport> {
         closed()
     }
