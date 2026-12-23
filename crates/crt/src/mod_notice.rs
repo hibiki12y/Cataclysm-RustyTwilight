@@ -94,7 +94,7 @@ mod tests {
             "on_throw",
         ];
         let waiting = [("first", names.clone()), ("second", vec!["on_shoot"])];
-        for (language, heading) in [(Language::Korean, HOOKS.0), (Language::English, HOOKS.1)] {
+        for (language, heading) in [(Language::Ko, HOOKS.0), (Language::En, HOOKS.1)] {
             assert!(hook_lines(&[], language).is_empty());
             let text = hook_lines(&waiting, language);
             assert_eq!(text[0], heading);
