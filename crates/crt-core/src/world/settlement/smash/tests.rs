@@ -514,6 +514,7 @@ fn a_falling_floor_keeps_an_imported_plant() {
                 stage: CropStage::Seed,
                 taint: Default::default(),
             }),
+            fertilizer: None,
         };
         let i = index(&w.map, BESIDE);
         let site = w.settlement.as_mut().unwrap().zones.get_mut("cellar");
