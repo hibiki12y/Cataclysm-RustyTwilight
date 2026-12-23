@@ -332,7 +332,7 @@ impl View {
             Place::Screen(_) => {
                 let resume = tr("+> 계속", "+> resume");
                 let time = format!("{left}s");
-                let full = spaced(&[&note(report), resume, &time, &product]);
+                let full = spaced(&[&note(report), resume, &time, product]);
                 if full.width() <= width {
                     full
                 } else {
@@ -343,7 +343,7 @@ impl View {
                         outcome.map_or_else(String::new, |o| self.language.short_outcome(o));
                     let kept = resume.width() + product.width().min(NAME_ROOM) + 4;
                     let short = fit_name(&short, width.saturating_sub(kept));
-                    spaced(&[&short, resume, &product])
+                    spaced(&[&short, resume, product])
                 }
             }
             Place::Log => format!(
