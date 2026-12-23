@@ -317,7 +317,7 @@ mod tests {
         let six = puff(&[], 9, 6, 3);
         assert_eq!(six.air[&(4, 4)], 3);
         assert_eq!(six.air.values().map(|&n| u32::from(n)).sum::<u32>(), 6);
-        for (&(x, y), _) in &six.air {
+        for &(x, y) in six.air.keys() {
             assert!(x.abs_diff(4) <= 1 && y.abs_diff(4) <= 1);
         }
         let many = puff(&[], 9, 50, 3);
