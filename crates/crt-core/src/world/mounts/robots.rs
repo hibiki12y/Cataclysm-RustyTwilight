@@ -100,9 +100,9 @@ impl Monster<'_> {
                     .evolution
                     .is_some_and(|e| e.effect_pet)
                     .then(|| u64::from(n.pet_duration.unwrap_or(1))),
-                paid_until: n.paid_duration.map(|s| {
-                    u64::from(s) * u64::from(MOVES_PER_TURN) + self.timers.held
-                }),
+                paid_until: n
+                    .paid_duration
+                    .map(|s| u64::from(s) * u64::from(MOVES_PER_TURN) + self.timers.held),
             })
     }
 

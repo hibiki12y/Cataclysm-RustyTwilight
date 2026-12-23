@@ -148,11 +148,9 @@ impl<'a> World<'a> {
             || (SlotRange::Visitors.start()..SlotRange::Births.start()).contains(&slot)
                 && m.mission_pet.is_none();
         #[cfg(feature = "lua")]
-        let scripted = m.definition.is_some_and(|def| {
-            self.lua_session
-                .as_ref()
-                .is_some_and(|s| s.handles_ai(def))
-        });
+        let scripted = m
+            .definition
+            .is_some_and(|def| self.lua_session.as_ref().is_some_and(|s| s.handles_ai(def)));
         #[cfg(not(feature = "lua"))]
         let scripted = false;
         m.summon.is_some()
@@ -269,10 +267,7 @@ impl<'a> World<'a> {
     /// Why one square is no target, for the message of a wrong choice.
     pub fn carrier_refusal(&self, item: u64, at: Point) -> Option<CarrierDenial> {
         let targets = self.carrier_targets(item);
-        if targets
-            .as_ref()
-            .is_ok_and(|t| t.iter().any(|t| t.at == at))
-        {
+        if targets.as_ref().is_ok_and(|t| t.iter().any(|t| t.at == at)) {
             return None;
         }
         if self.carriers.contains_key(&item) {
@@ -485,10 +480,7 @@ impl<'a> World<'a> {
                     .is_some_and(|most| self.creature_size_of(actor) <= most),
                 "creature does not fit its carrier"
             );
-            ensure!(
-                self.items.stands_alone(item),
-                "stacked occupied carrier"
-            );
+            ensure!(self.items.stands_alone(item), "stacked occupied carrier");
             ensure!(
                 self.conjured_seconds(item).is_none() && self.caged_cat(item).is_none(),
                 "carrier holds two things"

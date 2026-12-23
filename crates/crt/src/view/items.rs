@@ -659,9 +659,7 @@ impl View {
                         tr("닭장에 고양이 있음", "Cat in cage"),
                         tr("의뢰", "Mission")
                     );
-                } else if let Some(inside) =
-                    selected.and_then(|it| world.carried_creature(it.id))
-                {
+                } else if let Some(inside) = selected.and_then(|it| world.carried_creature(it.id)) {
                     let nickname = inside
                         .pet_nickname()
                         .map_or_else(String::new, |n| format!(" \"{n}\""));

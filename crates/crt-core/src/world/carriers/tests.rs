@@ -125,14 +125,23 @@ fn mod_carriers_keep_action_and_capacity() {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     let data = DATA.get_or_init(|| mods(&["DinoMod", "i_noencum_backpacks"]));
     for id in ["dino_carrier", "dino_carrier_wooden"] {
-        let def = data.definition_for_item(data.item_kind(id).unwrap()).unwrap();
+        let def = data
+            .definition_for_item(data.item_kind(id).unwrap())
+            .unwrap();
         assert_eq!(def.creature_capacity, Some(CreatureSize::Huge));
         assert!(def.uses.contains_key(CAPTURE));
     }
-    let (mut w, ids) = yard(data, Wave::CURRENT, &[("mon_tyrannosaurus", EAST)], &["dino_carrier"]);
+    let (mut w, ids) = yard(
+        data,
+        Wave::CURRENT,
+        &[("mon_tyrannosaurus", EAST)],
+        &["dino_carrier"],
+    );
     w.zombies[0].hp = 1;
     assert_eq!(use_at(&mut w, ids[0], EAST).outcome, CarrierOutcome::Caught);
-    let def = data.definition_for_item(data.item_kind("petpack").unwrap()).unwrap();
+    let def = data
+        .definition_for_item(data.item_kind("petpack").unwrap())
+        .unwrap();
     assert_eq!(def.creature_capacity, Some(CreatureSize::Small));
 }
 
@@ -170,7 +179,10 @@ fn a_friend_is_caught_without_time_or_a_draw() {
     assert_eq!(w.elapsed_moves, 0);
     assert!(w.monsters().is_empty() && w.holds_animal(ids[0]));
     let report = use_at(&mut w, ids[0], WEST);
-    assert_eq!((report.outcome, report.moves), (CarrierOutcome::Released, 0));
+    assert_eq!(
+        (report.outcome, report.moves),
+        (CarrierOutcome::Released, 0)
+    );
     assert_eq!(w.elapsed_moves, 0);
     assert_eq!(w.monsters()[0].position, WEST);
 }
@@ -206,10 +218,9 @@ fn a_wild_creature_avoids_and_costs_one_turn() {
 /// and the use list says why. BN would take it.
 #[test]
 fn a_bound_creature_is_refused_with_its_reason() {
-    for bind in [
-        (|m| m.hub_turret = true) as fn(&mut Monster<'_>),
-        |m| m.spawn_index = SlotRange::Packs.start(),
-    ] {
+    for bind in [(|m| m.hub_turret = true) as fn(&mut Monster<'_>), |m| {
+        m.spawn_index = SlotRange::Packs.start()
+    }] {
         let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier"]);
         w.zombies[0].hp = 1;
         bind(&mut w.zombies[0]);
@@ -340,8 +351,8 @@ fn a_release_needs_a_square_to_stand_on() {
         let mut w = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 2 }).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
         w.set_survivor(crate::Survivor::new(w.map.catalog()))
-        .unwrap();
-    w.enable_injuries().unwrap();
+            .unwrap();
+        w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
         w.enable_monster_tactics().unwrap();
         w.enable_advanced_tactics().unwrap();
@@ -361,7 +372,10 @@ fn a_release_needs_a_square_to_stand_on() {
 /// the shield, so only a carrier in the pack takes it.
 #[test]
 fn a_shield_keeps_a_heavy_creature_out_of_a_wielded_carrier() {
-    let (mut w, ids) = new_game(&[("mon_dog", EAST)], &["pet_carrier", "shield_wooden_large"]);
+    let (mut w, ids) = new_game(
+        &[("mon_dog", EAST)],
+        &["pet_carrier", "shield_wooden_large"],
+    );
     w.enable_combat_effects().unwrap();
     w.enable_weapon_attacks().unwrap();
     w.enable_martial_arts(0, &[]).unwrap();
@@ -409,7 +423,11 @@ fn a_damaged_carrier_save_is_refused() {
     let refused = |edit: &dyn Fn(&mut Value)| {
         let mut bad = saved.clone();
         edit(&mut bad["zones"][0]["contained"]);
-        assert!(load(fresh().0, &bad).is_err(), "{}", bad["zones"][0]["contained"]);
+        assert!(
+            load(fresh().0, &bad).is_err(),
+            "{}",
+            bad["zones"][0]["contained"]
+        );
     };
     refused(&|c| c[0]["carrier"] = json!(99));
     refused(&|c| c[0]["carrier"] = json!(ids[1]));

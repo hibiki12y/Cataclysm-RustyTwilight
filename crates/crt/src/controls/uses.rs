@@ -502,14 +502,19 @@ mod tests {
             let (mut game, ids) = game(CampaignRules::default(), &["pet_carrier"]);
             let world = &mut game.mission.world;
             let player = world.player();
-            let way = [Direction::East, Direction::West, Direction::North, Direction::South]
-                .into_iter()
-                .find(|&way| {
-                    player
-                        .neighbor(way)
-                        .is_some_and(|p| world.spawn_monster(p, "mon_cat").is_ok())
-                })
-                .expect("a free square");
+            let way = [
+                Direction::East,
+                Direction::West,
+                Direction::North,
+                Direction::South,
+            ]
+            .into_iter()
+            .find(|&way| {
+                player
+                    .neighbor(way)
+                    .is_some_and(|p| world.spawn_monster(p, "mon_cat").is_ok())
+            })
+            .expect("a free square");
             (game, ids[0], way)
         };
         let (mut game, carrier, way) = start();
@@ -527,7 +532,10 @@ mod tests {
         send(&mut table, choose(SELECT), &mut game);
         check_frames(&game, |language| {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
-            vec![text("가두기/내려놓기", "Capture/place"), "shorthair cat 1/10".into()]
+            vec![
+                text("가두기/내려놓기", "Capture/place"),
+                "shorthair cat 1/10".into(),
+            ]
         });
         for _ in 0..40 {
             if game.mission.world.holds_animal(carrier) {
@@ -566,7 +574,10 @@ mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), before);
         check_frames(&game, |language| {
             vec![language
-                .text("shorthair cat을(를) 놓아주었습니다.", "You release the shorthair cat.")
+                .text(
+                    "shorthair cat을(를) 놓아주었습니다.",
+                    "You release the shorthair cat.",
+                )
                 .into()]
         });
         let (mut copy, ..) = start();

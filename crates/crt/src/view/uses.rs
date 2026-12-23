@@ -1,6 +1,7 @@
 //! The use menu as list data, and what the game says after a use.
 use crt_core::{
-    CarrierDenial, CarrierOutcome, CarrierReport, Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+    CarrierDenial, CarrierOutcome, CarrierReport, Item, ItemUse, ToolEffect, Transform, UseAction,
+    UseDenial, UseReport, UseRule, World,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
@@ -221,10 +222,9 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
                 .iter()
                 .find(|(d, _)| player.neighbor(*d) == Some(target.at));
             let way = found.map_or("", |&(_, name)| name);
-            let chance = target.one_in.map_or_else(
-                || tr("확실", "certain").to_owned(),
-                |n| format!("1/{n}"),
-            );
+            let chance = target
+                .one_in
+                .map_or_else(|| tr("확실", "certain").to_owned(), |n| format!("1/{n}"));
             format!("{way} {} {chance}", target.creature)
         })
         .collect();

@@ -118,13 +118,14 @@ impl Actor {
         &self,
         initial: &World<'a>,
         now: u64,
-        combat: bool,
-        tactics: bool,
-        advanced: bool,
-        effects: bool,
+        rules: &World<'_>,
         // A wall can stand now where a creature in a carrier was caught.
         carried: bool,
     ) -> Result<Monster<'a>> {
+        let combat = rules.combat_enabled();
+        let tactics = rules.monster_tactics_enabled();
+        let advanced = rules.advanced_tactics_enabled();
+        let effects = rules.combat_effects_enabled();
         let data = initial.map.catalog();
         let index = initial
             .zombies
@@ -366,15 +367,7 @@ impl Area {
                 "invalid monster webbing"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
-            let restored = actor.restore(
-                &initial,
-                self.paused_at,
-                world.combat_enabled(),
-                world.monster_tactics_enabled(),
-                world.advanced_tactics_enabled(),
-                world.combat_effects_enabled(),
-                false,
-            )?;
+            let restored = actor.restore(&initial, self.paused_at, world, false)?;
             #[cfg(feature = "lua")]
             {
                 let scripted = restored.definition.filter(|def| {
@@ -436,15 +429,7 @@ impl Area {
                 "invalid creature in a carrier"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
-            let restored = actor.restore(
-                initial,
-                saved.caught_at,
-                world.combat_enabled(),
-                world.monster_tactics_enabled(),
-                world.advanced_tactics_enabled(),
-                world.combat_effects_enabled(),
-                true,
-            )?;
+            let restored = actor.restore(initial, saved.caught_at, world, true)?;
             world.validate_restored(&restored, &initial.map, saved.caught_at)?;
             let occupant = Occupant {
                 zone: self.id.clone(),

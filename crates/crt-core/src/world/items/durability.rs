@@ -111,7 +111,9 @@ impl World<'_> {
         }
         // If every adjacent square is blocked, leave the occupied carrier
         // at maximum damage until there is room to escape.
-        if !self.release_before_breaking(id) {
+        if let Some((uid, _)) = self.caged_cat(id) {
+            self.spill_caged_cat(uid)?;
+        } else if !self.release_before_breaking(id) {
             return Some(false);
         }
         if self.items.weapon == Some(id) {

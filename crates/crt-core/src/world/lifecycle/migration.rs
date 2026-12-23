@@ -244,8 +244,8 @@ impl<'a> World<'a> {
                                 .as_ref()
                                 .is_some_and(|p| p.at >= home.born
                                     && (stair_pet
-                                    || original.is_animal_mount()
-                                    || self.in_wave(gates::ANIMAL_CARRIER)))),
+                                        || original.is_animal_mount()
+                                        || self.in_wave(gates::ANIMAL_CARRIER)))),
                     "changed native spawn order"
                 );
                 let mut actor = original.clone();
