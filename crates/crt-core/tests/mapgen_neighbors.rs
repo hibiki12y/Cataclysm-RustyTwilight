@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 
 use crt_core::overmap::{BridgePart, Frontier, RegionCoord, RegionKind};
 use crt_core::{
-    Action, Catalog, Direction::*, GeneratedMap, Map, MapLibrary, Neighbors, Point, Wave, World,
-    WorldSnapshot,
+    Action, Catalog, Direction::*, GeneratedMap, Map, MapLibrary, Neighbors, Point, Surroundings,
+    Wave, World, WorldSnapshot,
 };
 use serde_json::{json, Value};
 
@@ -462,4 +462,30 @@ fn a_bridgehead_can_roll_the_minefield() {
         .map(|extra| extra.id)
         .collect();
     assert_eq!(rolled, BTreeSet::from(["mx_minefield".to_owned()]));
+}
+
+/// What: the blood of BN's drug deal arrives with the extra, but not in earlier games. Why:
+/// `mx_drugdeal` puts `fd_blood` into its nested chunks, which earlier maps drop. How: apply
+/// the extra to a field with the rules of 0.209.0 and with the current ones.
+#[test]
+fn an_extra_keeps_the_blood_of_its_chunks() {
+    let (data, maps) = checkout();
+    let base = maps.build_populated(data, "hayfield_end", 3).unwrap();
+    let bloody = |wave: Wave| {
+        (0..24).any(|seed| {
+            let extra = crt_core::MapExtra {
+                id: "mx_drugdeal".into(),
+                seed,
+            };
+            let made = maps
+                .apply_extra(data, &base, &extra, Surroundings::default(), wave)
+                .unwrap();
+            made.is_some_and(|made| {
+                let fields = made.map.initial_fields();
+                fields.iter().any(|f| f.kind == crt_core::FieldKind::Blood)
+            })
+        })
+    };
+    assert!(bloody(Wave::CURRENT));
+    assert!(!bloody(wave_of("0.209.0").unwrap()));
 }

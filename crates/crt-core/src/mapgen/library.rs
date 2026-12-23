@@ -124,6 +124,11 @@ impl MapLibrary {
     }
 
     /// The nested maps and palettes of the start index, which extras draw with.
+    /// The nested maps of the new rules, for an extra that draws them.
+    pub(super) fn ruled_maps(&self) -> Option<&nested::Library> {
+        self.rules.as_ref().map(|index| &index.nested)
+    }
+
     pub(super) fn nested_maps(&self) -> Option<&nested::Library> {
         self.starts.as_ref().map(|index| &index.nested)
     }

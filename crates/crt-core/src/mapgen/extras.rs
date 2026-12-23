@@ -361,10 +361,13 @@ impl MapLibrary {
         around: Surroundings,
         wave: Wave,
     ) -> Result<Option<GeneratedMap<'a>>> {
-        let Some(library) = self
-            .nested_maps()
-            .filter(|_| wave.reaches(gates::W_EXTRAS_CORE))
-        else {
+        // `W_MAPGEN_RULES` keeps the fields of nested chunks, such as the blood of a deal.
+        let maps = if wave.reaches(gates::W_MAPGEN_RULES) {
+            self.ruled_maps()
+        } else {
+            self.nested_maps()
+        };
+        let Some(library) = maps.filter(|_| wave.reaches(gates::W_EXTRAS_CORE)) else {
             return Ok(None);
         };
         match self.extras.kinds.get(&extra.id) {
