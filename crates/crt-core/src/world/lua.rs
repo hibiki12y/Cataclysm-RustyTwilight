@@ -35,7 +35,7 @@ impl World<'_> {
             .flat_map(|s| s.messages().iter().map(String::as_str))
     }
     pub(super) fn start_lua_session(&mut self, runtime: &LuaRuntime) -> Result<()> {
-        let Some(session) = Session::new(runtime)? else {
+        let Some(session) = Session::new(runtime, self.lua_calls())? else {
             return Ok(());
         };
         ensure!(
