@@ -268,7 +268,14 @@ fn possible_pair(attack: &AttackReport, lined: bool) -> bool {
         && attack.source == AttackSource::Projectile
         && attack.trajectory.is_none()
         && attack.part.is_some() == struck
-        && (struck || attack.damage.is_empty());
+        && (struck || attack.damage.is_empty())
+        // A person has size 0.5: below 500 is a hit, from 500 on a dodge.
+        && attack.attack_roll == 500
+        && match attack.result {
+            HitResult::Hit | HitResult::Critical => (0..500).contains(&attack.dodge_roll),
+            HitResult::Dodge => attack.dodge_roll >= 500,
+            HitResult::Miss => attack.dodge_roll >= 0,
+        };
     let shot = plain && attack.source == AttackSource::Projectile && attack.trajectory.is_some();
     // The simple rules between people always hit, see AttackReport::landed.
     let blow = plain
@@ -385,6 +392,18 @@ fn validate_path(
             );
             round.shot.range
         } else {
+            // A glob that strikes a resident wounds a part with its one
+            // unit of acid. Bile never strikes a bystander.
+            if matches!(attack.defender, Combatant::Resident(_)) {
+                let hit = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+                ensure!(
+                    attack.part.is_some() == hit
+                        && (!hit
+                            || matches!(attack.damage[..], [ref row]
+                                if row.kind == crate::DamageType::Acid)),
+                    "invalid special projectile at a resident"
+                );
+            }
             [(SpitSap, 12), (Acid, 10), (AcidAccurate, 10), (Boomer, 3)]
                 .into_iter()
                 .find_map(|(kind, range)| def.tactics.timing(kind, true, true).map(|_| range))

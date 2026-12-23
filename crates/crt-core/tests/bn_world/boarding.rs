@@ -476,5 +476,21 @@ fn a_native_resident_keeps_their_saved_dexterity() {
         w = start(&save);
         w.restore_snapshot(&state, |_| unreachable!()).unwrap();
         assert_eq!(snapshot(&w), serde_json::to_value(state).unwrap());
+
+        // An import that 0.209.0 stored has no dexterity and still opens.
+        // One with the field and those rules is forged.
+        let mut old = serde_json::to_value(&save).unwrap();
+        rewind(&mut old, "0.209.0");
+        let old: BnSave = serde_json::from_value(old.clone()).unwrap();
+        start(&old);
+        let mut forged = serde_json::to_value(&save).unwrap();
+        forged["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        let forged: BnSave = serde_json::from_value(forged).unwrap();
+        let mut w = forged.build_nearby(data()).unwrap();
+        w.import_bn_save(&forged).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), forged.calendar())
+            .unwrap();
+        let error = forged.populate_nearby(&mut w).unwrap_err();
+        assert!(format!("{error:#}").contains("dexterity"), "{error:#}");
     }
 }

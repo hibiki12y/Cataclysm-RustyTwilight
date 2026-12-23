@@ -185,7 +185,7 @@ mod tests {
         vehicles::{VehicleAction, VehicleCatalog},
         world::{
             combat::{Impact, Target},
-            ranged::flight::dodge_share,
+            ranged::flight::{dodge_share, person_avoid},
         },
         Action, AttackReport, BodyPart, Calendar, Catalog, Combatant, DamageType, DamageUnit,
         Direction::{self, East, SouthEast},
@@ -358,6 +358,13 @@ mod tests {
                     .unwrap()
                     .remove("part");
                 assert!(load(start(), &forged).is_err());
+                // A person has size 500 and no hit is that far off.
+                for (field, value) in [("attack_roll", 400), ("dodge_roll", 500), ("dodge_roll", -5)]
+                {
+                    let mut forged = saved.clone();
+                    forged["combat"]["report"]["attacks"][last][field] = json!(value);
+                    assert!(load(start(), &forged).is_err(), "{field} {value}");
+                }
             }
             assert!(!w.npc(1).unwrap().hostile);
             assert!(!save(&w).to_string().contains("grudge"));
@@ -511,6 +518,9 @@ mod tests {
                 w.monster_projectile(0, SpecialAttack::Acid, 0);
                 let report = attacks(&w).pop().unwrap();
                 if report.defender == Combatant::Resident(1) {
+                    if struck == 0 {
+                        check_saved_glob(&w, seed, dressed);
+                    }
                     struck += 1;
                 } else {
                     passed += 1;
@@ -522,6 +532,29 @@ mod tests {
         let (held, past_held) = count(true);
         assert!(free < held, "{free} of {held}");
         assert!(past_free > past_held);
+    }
+
+    fn check_saved_glob(w: &World<'_>, seed: u64, dressed: bool) {
+        let start = || {
+            let mut start = range(Some(Wave::CURRENT), seed);
+            if dressed {
+                for _ in 0..3 {
+                    dress(&mut start, "coat_winter");
+                }
+            }
+            start.spawn_monster(at(6, 10), "mon_zombie_spitter").unwrap();
+            start
+        };
+        let saved = save(w);
+        assert_eq!(save(&load(start(), &saved).unwrap()), saved);
+        for field in ["part", "damage"] {
+            let mut forged = saved.clone();
+            forged["combat"]["report"]["attacks"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(load(start(), &forged).is_err(), "{field}");
+        }
     }
 
     /// The garments over the struck part take their resistance, less the
@@ -616,6 +649,12 @@ mod tests {
         let theirs = w.reputation("wasteland_scavengers").unwrap();
         w.npc_mut(1).duty = Duty::Settled;
         w.anger(1);
+        let saved = save(&w);
+        let mut again = load(range(Some(Wave::CURRENT), 1), &saved).unwrap();
+        assert_eq!(self::save(&again), saved);
+        assert!(again.npc(1).unwrap().hostile);
+        again.anger(1);
+        assert_eq!(self::save(&again), saved);
         let after = w.reputation("your_followers").unwrap();
         assert_eq!(after.likes, (own.likes / 2 + 10).max(0));
         assert_eq!(after.respect, own.respect - 5);
@@ -693,6 +732,171 @@ mod tests {
         assert_eq!(w.apply(Action::Shoot(seat)), Outcome::Fired);
         assert!(w.npc(1).unwrap().hostile);
         assert!(!w.is_vehicle_passenger(1) || !w.npc(1).unwrap().alive());
+        let saved = save(&w);
+        let mut start = field(Some(Wave::CURRENT), at(1, 1), 4);
+        start.spawn_vehicle("car", at(10, 17), East, 0).unwrap();
+        assert_eq!(save(&load(start, &saved).unwrap()), saved);
+    }
+
+    /// The shot proved a free exit, but what it did filled every square around
+    /// the car. The angry passenger still leaves the seat, to the nearest free
+    /// square farther away, and the game saves.
+    #[test]
+    fn an_angry_passenger_leaves_even_when_the_exits_fill_up() {
+        let crowded = || {
+            let mut w = field(Some(Wave::CURRENT), at(1, 1), 4);
+            w.spawn_vehicle("car", at(10, 17), East, 0).unwrap();
+            let car = w.vehicle(1).unwrap().clone();
+            let driver = car
+                .parts
+                .iter()
+                .find(|p| p.part.starts_with("controls"))
+                .and_then(|p| car.position(p.offset))
+                .unwrap();
+            w.player = driver;
+            w.spawn_npc(BROKER, at(20, 20)).unwrap();
+            let waits = Point {
+                x: driver.x,
+                y: driver.y - 2,
+            };
+            w.npc_mut(1).duty = Duty::Follow;
+            w.npc_mut(1).position = waits;
+            for part in &car.parts {
+                let mount = car.position(part.offset).unwrap();
+                for p in Direction::ALL.into_iter().filter_map(|d| mount.neighbor(d)) {
+                    if w.vehicle_at(p).is_none() && w.npc_at(p).is_none() && p != w.player {
+                        let _ = w.spawn_monster(p, "mon_zombie");
+                    }
+                }
+            }
+            w.spawn_monster(at(3, 3), "mon_zombie").unwrap();
+            w
+        };
+        let mut w = crowded();
+        let waited = w.npc(1).unwrap().position;
+        w.vehicle_action(1, VehicleAction::Board).unwrap();
+        assert!(w.is_vehicle_passenger(1));
+        // The square that the passenger left is taken too.
+        w.zombies.last_mut().unwrap().position = waited;
+        w.anger(1);
+        assert!(w.clone().release_hostile_riders().is_err());
+        w.set_down_angry(Some(1));
+        assert!(!w.is_vehicle_passenger(1));
+        let at = w.npc(1).unwrap().position;
+        assert!(w.vehicle_at(at).is_none() && w.zombies.iter().all(|m| m.position != at));
+        let saved = save(&w);
+        assert_eq!(save(&load(crowded(), &saved).unwrap()), saved);
+    }
+
+    /// Missions have earned 7 with the faction. BN lowers the number that the
+    /// survivor sees, so the shown standing falls to -15 all the same, and the
+    /// campaign keeps it without what the missions have earned.
+    #[test]
+    fn anger_lowers_the_shown_standing_that_missions_have_raised() {
+        let mut w = field(Some(Wave::CURRENT), HOME, 1);
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_standing(1).unwrap();
+        w.spawn_npc(BROKER, at(10, 10)).unwrap();
+        w.earn_standing("wasteland_scavengers", 7);
+        let shown = |w: &World<'_>| {
+            let r = w.reputation("wasteland_scavengers").unwrap();
+            (r.likes, r.respect)
+        };
+        assert_eq!(shown(&w), (7, 7));
+        w.anger(1);
+        assert_eq!(shown(&w), (-15, -15));
+    }
+
+    /// Pellets have no error of their own (ranged.cpp fire_gun): each one that
+    /// ends on the square of the resident meets them squarely, with a miss
+    /// distance of 0, and a fast pellet cannot be dodged.
+    #[test]
+    fn a_pellet_on_the_square_of_a_resident_meets_them_squarely() {
+        let mut squarely = 0;
+        for seed in 0..10 {
+            let mut w = field(Some(Wave::CURRENT), HOME, seed);
+            w.spawn_npc(BROKER, at(8, 10)).unwrap();
+            let beside = at(14, 10);
+            let ids = ["remington_870", "shot_00"]
+                .map(|name| w.place_single_by_id(beside, name).unwrap());
+            for id in ids {
+                assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+            }
+            assert!(matches!(
+                w.apply(Action::ToggleInstance(ids[0])),
+                Outcome::Wielded(_)
+            ));
+            assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+            assert_eq!(w.apply(Action::Shoot(at(8, 10))), Outcome::Fired);
+            squarely += on_resident(&w)
+                .iter()
+                .filter(|a| a.dodge_roll == 0 && a.result != HitResult::Miss)
+                .count();
+        }
+        assert!(squarely > 2, "{squarely}");
+    }
+
+    /// Dexterity 8, no skill and a torso encumbrance of 2 give a dodge of 1.8.
+    /// BN multiplies it by five as a float, which is 9, and then cuts.
+    #[test]
+    fn the_avoid_roll_of_a_person_is_multiplied_as_a_float() {
+        assert_eq!(person_avoid(2.0 - 2.0 / 10.0), 9.0);
+        assert_eq!(person_avoid(1.19), 5.0);
+    }
+
+    /// BN map::clear_path refuses a step between the walls of a turned car, so
+    /// a spitter on foot does not spit across the closed corner.
+    #[test]
+    fn a_spitter_does_not_spit_through_a_closed_corner() {
+        let ready = |turned: bool| {
+            let mut w = field(Some(Wave::CURRENT), at(1, 1), 9);
+            if turned {
+                w.spawn_vehicle("car", at(10, 17), SouthEast, 0).unwrap();
+            }
+            w.player = at(9, 15);
+            w.spawn_monster(at(5, 19), "mon_zombie_spitter").unwrap();
+            let def = w.monster_definition(w.zombies[0].kind).unwrap();
+            w.can_use_special(0, SpecialAttack::Acid, 4, 0, def)
+        };
+        assert!(ready(false));
+        assert!(!ready(true));
+    }
+
+    /// Each garment takes its share from a real bullet: of the survivor and of
+    /// a turret. The report and the lost health agree, and some bullets that
+    /// hit the torso are stopped in part.
+    #[test]
+    fn real_bullets_go_through_the_armor_of_a_resident() {
+        let (mut mine, mut theirs) = (0, 0);
+        for seed in 0..80 {
+            for turret in [false, true] {
+                let mut w = range(Some(Wave::CURRENT), seed);
+                dress(&mut w, "kevlar");
+                if turret {
+                    w.spawn_monster(at(6, 10), TURRET).unwrap();
+                    let gun = &data().0.monster_guns().unwrap().for_kind(TURRET)[0];
+                    let round = gun.rounds.iter().find(|r| r.id == "9mmfmj").unwrap();
+                    w.fire_at(0, Target::Resident(1), gun, round, 0, 0);
+                } else {
+                    w = armed(w);
+                    assert_eq!(w.apply(Action::Shoot(at(10, 10))), Outcome::Fired);
+                }
+                let lost = w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().hp;
+                let Some(report) = on_resident(&w).pop() else {
+                    continue;
+                };
+                assert_eq!(report.damage.iter().map(|r| r.dealt).sum::<u16>(), lost);
+                let stopped = report.damage.iter().any(|r| r.blocked > 0);
+                if report.part == Some(BodyPart::Torso) && stopped {
+                    if turret {
+                        theirs += 1;
+                    } else {
+                        mine += 1;
+                    }
+                }
+            }
+        }
+        assert!(mine > 0 && theirs > 3, "{mine} {theirs}");
     }
 
     /// A giver who dies from a stray shot fails the job by the usual rule.

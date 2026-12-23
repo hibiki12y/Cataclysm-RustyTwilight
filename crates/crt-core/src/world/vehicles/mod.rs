@@ -267,16 +267,25 @@ impl Vehicle {
             .filter(|p| p.hp > 0)
             .map(|p| (p, &data.parts()[&p.part]))
     }
+    /// The working parts with a flag. Whether a mount blocks movement and
+    /// whether it closes a corner is asked here, so that both stay alike.
+    fn flagged<'a>(
+        &'a self,
+        data: &'a VehicleCatalog,
+        flag: &'a str,
+    ) -> impl Iterator<Item = &'a VehiclePart> {
+        self.working(data)
+            .filter(move |(_, d)| d.flags.contains(flag))
+            .map(|(p, _)| p)
+    }
     /// Whether walls of this vehicle close the diagonal step between these two
     /// squares. BN blocks it when the walls sit on neighbouring mounts and one
     /// end of the step belongs to the vehicle.
     fn closes(&self, data: &VehicleCatalog, walls: [Point; 2], step: [Point; 2]) -> bool {
         let mounts = |at: Point| {
-            self.working(data)
-                .filter(move |(p, d)| {
-                    d.flags.contains("OBSTACLE") && self.position(p.offset) == Some(at)
-                })
-                .map(|(p, _)| p.offset)
+            self.flagged(data, "OBSTACLE")
+                .filter(move |p| self.position(p.offset) == Some(at))
+                .map(|p| p.offset)
         };
         step.iter().any(|&p| self.occupies(p))
             && mounts(walls[0])
@@ -399,9 +408,9 @@ impl World<'_> {
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle.working(data).any(|(part, def)| {
-                vehicle.position(part.offset) == Some(p) && def.flags.contains(flag)
-            })
+            vehicle
+                .flagged(data, flag)
+                .any(|part| vehicle.position(part.offset) == Some(p))
         })
     }
 

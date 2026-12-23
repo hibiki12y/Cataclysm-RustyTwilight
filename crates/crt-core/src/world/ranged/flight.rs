@@ -91,6 +91,12 @@ pub(in crate::world) fn partial_dodge(dodge: f32, speed: u16, rolls: &mut Random
     dodge_share(f64::from(dodge) * 5.0, speed, rolls)
 }
 
+/// BN multiplies the dodge of a person by five as a float and cuts the result
+/// to a whole number (melee.cpp dodge_roll, creature.cpp avoid_roll).
+pub(in crate::world) fn person_avoid(dodge: f32) -> f64 {
+    f64::from((dodge * 5.0).trunc())
+}
+
 /// The same for an avoid roll that is already known. BN cuts the roll of a
 /// person to a whole number before this division.
 pub(in crate::world) fn dodge_share(avoid: f64, speed: u16, rolls: &mut Random) -> f64 {
@@ -186,7 +192,8 @@ impl World<'_> {
             landing: from,
             contacts: Vec::new(),
         };
-        let aim = self.aim_miss(target, error, wide);
+        // BN aims each pellet of a shell at a square of its own (`end`).
+        let aim = self.aim_miss(if wide { end } else { target }, error, wide);
         for point in self.projectile_path(end) {
             flight.path.push(point);
             flight.impact = point;
@@ -223,21 +230,24 @@ impl World<'_> {
                 }
             } else if let Some(id) = self.resident_in_line(from, point, target) {
                 // The miss distance in parts of the size of a person.
-                let mut miss = if point == target {
-                    error / 0.5
-                } else {
-                    stray_miss(aim, 0.5, rolls.uniform())
+                // A pellet has no error of its own, so it meets whoever
+                // stands on its square squarely (ranged.cpp fire_gun).
+                let own = point == if wide { end } else { target };
+                let mut miss = match (own, wide) {
+                    (true, true) => 0.0,
+                    (true, false) => error / 0.5,
+                    (false, _) => stray_miss(aim, 0.5, rolls.uniform()),
                 };
                 let mut result = HitResult::Miss;
                 if miss < 1.0 {
-                    let avoid = (f64::from(self.resident_dodge(id)) * 5.0).trunc();
+                    let avoid = person_avoid(self.resident_dodge(id));
                     miss += dodge_share(avoid, speed, rolls);
                     result = if miss >= 1.0 {
                         HitResult::Dodge
                     } else {
                         HitResult::Hit
                     };
-                } else if point != target {
+                } else if !own {
                     continue;
                 }
                 flight.contacts.push(resident_contact(id, result, miss));
@@ -413,11 +423,32 @@ impl World<'_> {
     }
 
     /// An angry passenger leaves the seat after the last round.
-    fn set_down_angry(&mut self, aimed: Option<u32>) {
-        if aimed.is_some() {
-            self.release_dead_riders();
-            // A clone proved before the shot that an exit is free.
-            let _ = self.release_hostile_riders();
+    pub(in crate::world) fn set_down_angry(&mut self, aimed: Option<u32>) {
+        let Some(id) = aimed else {
+            return;
+        };
+        self.release_dead_riders();
+        // A clone proved before the shot that an exit is free, but the shot
+        // itself can fill it. The passenger is then already off the seat
+        // list, and a save refuses them in the car: take the nearest square.
+        if self.release_hostile_riders().is_err() {
+            let Some(seat) = self.npc(id).map(|n| n.position) else {
+                return;
+            };
+            let free = (0..self.map.height())
+                .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+                .filter(|&p| {
+                    p != self.player
+                        && self.map.standing_cost(p).is_some()
+                        && self.npc_at(p).is_none()
+                        && self.vehicle_at(p).is_none()
+                        && !self.zombies.iter().any(|m| m.position == p)
+                })
+                .min_by_key(|&p| (self.distance_to(seat, p), p.y, p.x));
+            if let Some(free) = free {
+                self.npc_mut(id).position = free;
+                self.enter_resident_web(id);
+            }
         }
     }
 

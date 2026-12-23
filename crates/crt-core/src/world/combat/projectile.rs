@@ -12,7 +12,7 @@ use crate::gates::COMBAT_LINE_OF_FIRE;
 use crate::{
     world::ranged::{
         angle,
-        flight::{dodge_share, normal_dispersion, partial_dodge},
+        flight::{dodge_share, person_avoid, normal_dispersion, partial_dodge},
     },
     BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
     MOVES_PER_TURN,
@@ -499,8 +499,7 @@ impl World<'_> {
                     1.0
                 }
             } else if person {
-                let avoid = (f64::from(dodge) * 5.0).trunc();
-                miss + dodge_share(avoid, shot.speed(), rng)
+                miss + dodge_share(person_avoid(dodge), shot.speed(), rng)
             } else {
                 miss + partial_dodge(dodge, shot.speed(), rng)
             };
