@@ -131,7 +131,6 @@ pub(super) const CHOP_PLANKS: Job = Job {
     turn: sound,
     finish: saw,
     check: |world, work| check(world, work, Kind::Planks),
-    ..Job::PLAIN
 };
 
 /// What BN reads of a worker.
