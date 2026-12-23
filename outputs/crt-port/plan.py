@@ -29,6 +29,7 @@ def load():
     global plan, pk, cfg
     plan = json.loads(DATA.read_text())
     pk, cfg = plan["packages"], plan["policy"]
+    clash.cache_clear()
 
 
 def save():
@@ -37,48 +38,55 @@ def save():
     new.replace(DATA)  # atomic, because jobs.py and flow.py read it at any time
 
 
-load()
-
-
 def gate_name(k):
     """The constant of the package in crates/crt-core/src/world/gates.rs."""
     return k.upper().replace("-", "_")
 
 
-def conflicts(k, others):
+@functools.lru_cache(None)
+def clash(k, o):
+    """Why two packages cannot be in work together."""
+    p, q = pk[k], pk[o]
+    mine, theirs, regions, areas = writes(p), writes(q), p.get("regions", {}), q.get("regions", {})
+    uses, others = set(p["seam_files"]), set(q["seam_files"])
+    own = mine - set(regions)
+    found = [f"{o} must stay apart"] if [k, o] in cfg.get("apart", []) or [o, k] in cfg.get("apart", []) else []
+    # A file with regions has no single owner: there only the same function clashes. A name with + is a list with one entry per line.
+    found += [f"{o} owns {f}" for f in sorted((own | uses) & (theirs - set(areas)))]
+    found += [f"{o} uses {f}" for f in sorted(own & others - theirs)]
+    found += [f"{o} changes {name} in {f}" for f in sorted(set(regions) & set(areas))
+              for name in sorted(set(regions[f]) & set(areas[f])) if not name.startswith("+")]
+    return found
+
+
+def users_of(ids):
+    """How many packages add to each shared file."""
+    return collections.Counter(f for k in ids for f in set(pk[k]["seam_files"]))
+
+
+def conflicts(k, others, users=None):
     """Why package k cannot be in work together with the others: one reason per clash, none when it can."""
-    p, found, users = pk[k], [], collections.Counter()
-    mine, regions, hooks = writes(p), p.get("regions", {}), set(cfg.get("hook_files", []))
-    own, uses = mine - set(regions), set(p["seam_files"])
-    pairs = {frozenset(pair) for pair in cfg.get("apart", [])}
-    for o in others:
-        if o == k:
-            continue
-        q = pk[o]
-        theirs, areas = writes(q), q.get("regions", {})
-        if {k, o} in pairs:
-            found.append(f"{o} must stay apart")
-        # A file with regions has no single owner: there only the same function clashes. A name with + is a list with one entry per line.
-        found += [f"{o} owns {f}" for f in sorted((own | uses) & (theirs - set(areas)))]
-        found += [f"{o} uses {f}" for f in sorted(own & set(q["seam_files"]) - theirs)]
-        found += [f"{o} changes {name} in {f}" for f in sorted(set(regions) & set(areas))
-                  for name in sorted(set(regions[f]) & set(areas[f])) if not name.startswith("+")]
-        users.update(uses & set(q["seam_files"]))
-    return found + [f"{n} packages use {f}" for f, n in sorted(users.items()) if n >= (cfg["hook_users"] if f in hooks else cfg["seam_users"])]
+    users = users_of(o for o in others if o != k) if users is None else users
+    most = lambda f: cfg["hook_users"] if f in cfg.get("hook_files", []) else cfg["seam_users"]
+    return [why for o in others if o != k for why in clash(k, o)] + [f"{users[f]} packages use {f}" for f in pk[k]["seam_files"] if users[f] >= most(f)]
+
+
+load()
 
 
 def survey(merged, working, stopped=()):
     """{id: reasons} for each package of policy.order that is not in work, by value. Those without a reason can all start together."""
-    around, found = set(working), {}
+    around, users, found = set(working), users_of(working), {}
     for k in cfg["order"]:
         if k in merged or k in working or k in stopped or pk[k]["status"] != "todo":
             continue
         # A package may start against a merged contract. It merges only after finish_after, so those must at least be on their way.
         why = [f"needs {n}" for n in pk[k]["needs"] if n not in merged]
         why += [f"finishes after {n}" for n in pk[k].get("finish_after", []) if n not in merged and n not in around]
-        found[k] = why or conflicts(k, around)
+        found[k] = why or conflicts(k, around, users)
         if not found[k]:
             around.add(k)
+            users += users_of([k])
     return found
 
 

@@ -715,7 +715,10 @@
    "lease_min": 60,
    "rounds": 5,
    "tries": 3,
-   "second_review": "high"
+   "second_review": "high",
+   "take": [
+    "crt-port/wave-02"
+   ]
   }
  },
  "merged_waves": 2,

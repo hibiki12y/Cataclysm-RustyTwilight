@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""The state of the wide run with the real plan, simulated agents, a false clock and a false git. No builds.
+
+Run: python3 -B outputs/crt-port/tests/flow_test.py
+"""
+import contextlib, heapq, io, json, os, pathlib, random, shutil, sys, tempfile, types, unittest
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+ROOT = pathlib.Path(tempfile.mkdtemp(prefix="flow-test-", dir="/dev/shm" if os.access("/dev/shm", os.W_OK) else None))
+unittest.addModuleCleanup(shutil.rmtree, ROOT)
+os.environ |= {"CRT_FLOW_ROOT": str(ROOT), "CRT_POOL": json.dumps({"room": str(ROOT / "jobs"), "meminfo": str(ROOT / "meminfo")})}
+import flow, jobs, plan
+
+lane = types.ModuleType("lane")
+sys.modules["lane"] = lane
+WAVE_2 = sorted(plan.status("todo") - set(plan.cfg["order"]))
+REAL = {name: getattr(flow, name) for name in ("git", "machine", "clock")}
+
+
+class Git:
+    """Commits as sets of their ancestors. It knows the commands that flow.py uses."""
+
+    def __init__(self):
+        self.above, self.refs, self.heads, self.texts, self.dirty = {}, {}, {}, {}, set()
+
+    def commit(self, *parents, text=""):
+        c = f"c{len(self.above):05}"
+        self.above[c] = {c}.union(*(self.above[self.tip(p)] for p in parents))
+        self.texts[c] = text
+        return c
+
+    def tip(self, name):
+        name = name.removesuffix("^{commit}").removeprefix("refs/heads/")
+        return self.refs.get(name, name if name in self.above else None)
+
+    def __call__(self, *words, at=None, ok=False):
+        words = [str(w) for w in words if w not in ("-q", "--verify")]
+        cmd, rest = words[0], words[1:]
+        if cmd == "rev-parse":
+            return self.tip(self.heads[str(at)] if rest == ["HEAD"] else rest[0])
+        if cmd == "merge-base":
+            a, b = (self.above[self.tip(x)] for x in rest[-2:])
+            if rest[0] == "--is-ancestor":
+                return "" if self.tip(rest[1]) in b else None
+            return max(a & b, key=lambda c: len(self.above[c]))
+        if cmd == "status":
+            return "?? left" if str(at) in self.dirty else ""
+        if cmd == "diff":
+            return "crates/crt/src/view/x.rs\ncrates/crt-core/src/y.rs" if int(rest[-1][-5:]) % 3 == 0 else "crates/crt-core/src/y.rs"
+        if cmd == "for-each-ref":
+            return "\n".join(r for r in self.refs if r.startswith("crt-port/release-"))
+        if cmd == "log":
+            old, new = (self.above[self.tip(x)] for x in rest[-1].split(".."))
+            return "\n".join(self.texts[c] for c in new - old)
+        if cmd == "branch":
+            self.refs[rest[0]] = self.tip(rest[1])
+            return ""
+        if cmd == "update-ref":
+            assert len(rest) < 3 or self.tip(rest[0]) == rest[2]
+            self.refs[rest[0].removeprefix("refs/heads/")] = rest[1]
+            return ""
+        if cmd == "merge-tree":
+            return "tree"
+        if cmd == "commit-tree":
+            return self.commit(*(rest[i + 1] for i, w in enumerate(rest) if w == "-p"))
+        raise AssertionError(words)
+
+
+def report(role, **more):
+    lists = {"build": "acceptance unplanned_files deviations left_out brief_findings", "review": "problems", "confirm": "confirmed refuted", "train": "merged rejected conflicts",
+             "check": "not_run failures", "capture": "captures", "settle": "changed open", "docs": ""}
+    same = {"fix": "build", "second": "review", "play": "check"}
+    return {"status": "complete", "summary": "", "commit": "", "tests": "", "text_ko": "", "gpt": "missing", "accept": True, "passed": True} | {k: [] for k in lists[same.get(role, role)].split()} | more
+
+
+bad = lambda text, severity="blocker", **more: {"severity": severity, "where": "x.rs:1", "problem": text, "what": text, "evidence": "seen"} | more
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        for path in ROOT.iterdir():
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        self.git, self.now, self.room, self.disk, self.made = Git(), 1798016400., 57, 200, []  # 23 December 18:00
+        lane.make_seed, lane.evict, lane.stop = self.made.append, lambda path: True, lambda work: None
+        lane.drop = lambda path: ""
+        flow.git, flow.clock = self.git, lambda: self.now
+        flow.machine = lambda: {"now": self.now, "room": self.room, "width": max(8, min(48, self.room - 30)), "waiting": 0, "running": 0, "disk": self.disk, "ahead": flow.ahead(), "answers": flow.answers()}
+        flow.POLL, flow.CALL, flow.ROLES = 1, 0, ROOT / "roles"
+        flow.ROLES.mkdir()
+        for role in "COMMON build fix review second confirm train capture settle docs play check-tests check-saves check-diff".split():
+            (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
+        plan.load()
+        self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
+        plan.cfg["flow"] |= {"width_max": 48, "last_cut": None, "last_start": None, "last_train": None}
+        self.base = self.git.commit()
+        self.git.refs |= {"rusty-twilight": self.base, "crt-port/wave-02": self.git.commit(self.base)}
+
+    def tearDown(self):
+        plan.load = self.load
+        for name, value in REAL.items():
+            setattr(flow, name, value)
+
+    def begin(self, *landed):
+        with contextlib.redirect_stdout(io.StringIO()):
+            flow.init("crt-port/wave-02", 3)
+            flow.main(["landed", *(landed or WAVE_2)])
+
+    def call(self, *words):
+        """Output and exit code of a command."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = flow.main([str(w) for w in words])
+        return out.getvalue(), code
+
+    def take(self, run, place=0):
+        """The lease that a place gets, or None."""
+        self.call("task", run, place)
+        return flow.holds(flow.load(), run, place)
+
+    def finish(self, l, result):
+        path = ROOT / "result.json"
+        path.write_text(json.dumps(result))
+        out, code = self.call("finish", l["token"], path)
+        return (json.loads(out.splitlines()[-1]) if not code else out), code
+
+    def write_code(self, l):
+        """What a build agent leaves behind: a commit on its branch and a green ready record."""
+        tip = self.git.refs[l["branch"]] = self.git.commit(self.git.tip(l["branch"]) or l["base"])
+        self.git.heads[l["lane"]] = l["branch"]
+        flow.write(flow.RUN / "ready" / f"{l['ids'][0]}.json", json.dumps({"commit": tip, "passed": True}))
+        return tip
+
+    def merge(self, l, ids):
+        """What a train agent leaves behind."""
+        s, start = flow.load(), l["base"]
+        if l.get("cut"):
+            self.git.refs[l["cut"]["branch"]] = start
+            start = self.git.commit(start)
+        tip = self.git.commit(start, *l["take"].values(), *(s["packages"][k]["commit"] for k in ids))
+        flow.write(flow.RUN / "verify" / f"{tip}.json", json.dumps({"commit": tip, "passed": True}))
+        return tip
+
+    def to_accepted(self, l):
+        self.write_code(l)
+        self.finish(l, report("build"))
+
+    # --- single rules ---
+
+    def test_train_never_blocks(self):
+        """The first 20 accepted packages all merge only after the 21st. A train that takes the first 20 and drops the early ones would stay empty for ever."""
+        self.begin()
+        after = [k for k in plan.cfg["order"] if "f-site-work" in plan.pk[k].get("finish_after", [])][:20]
+        state = {k: {"state": "accepted", "accepted": self.now, "commit": self.base, "branch": "", "base": self.base, "round": 1, "files": []} for k in after}
+        with flow.change() as s:
+            s["packages"] = dict(state)
+            self.assertEqual(flow.passengers(s, 20), [], "without f-site-work nobody can go")
+            s["packages"]["f-site-work"] = dict(state[after[0]])
+            chosen = flow.passengers(s, 20)
+        self.assertEqual((chosen[0], len(chosen)), ("f-site-work", 20))
+        self.start("trunk")
+        l = self.take("trunk.1")
+        self.assertEqual(l["ids"], chosen)
+        tip = self.merge(l, chosen[1:])
+        out, code = self.finish(l, report("train", commit=tip, merged=chosen[1:], rejected=[{"id": "f-site-work", "reason": "red"}]))
+        self.assertEqual(code, 1)
+        self.assertIn("finish_after", out)
+        self.assertIn("rejected", self.finish(l, report("train", commit=tip, merged=chosen[1:]))[0])
+        got, code = self.finish(l, report("train", commit=self.merge(l, chosen), merged=chosen))
+        self.assertEqual((code, len(flow.in_state(flow.load(), "merged"))), (0, 20))
+
+    def start(self, name, *more):
+        return json.loads(self.call("start", name, *more)[0])
+
+    def test_arguments(self):
+        """plan.py start prints what crt-port-flow.js expects. A second run of a living track needs --force and ends the tasks of the first."""
+        self.begin()
+        a = self.start("port-a")
+        self.assertEqual({k: type(v).__name__ for k, v in a.items()}, {"version": "int", "run": "str", "track": "str", "name": "str", "places": "int", "max_agents": "int", "max_dead": "int", "flow": "str", "root": "str"})
+        self.assertEqual((a["version"], a["run"], a["track"], a["places"]), (1, "port-a.1", "port", 16))
+        l = self.take("port-a.1")
+        with self.assertRaises(SystemExit):
+            self.call("start", "port-a")
+        b = self.start("port-a", "--force", "--places", "3")
+        self.assertEqual((b["run"], b["places"]), ("port-a.2", 3))
+        with self.assertRaises(SystemExit) as stop:
+            flow.lease(l["token"])
+        self.assertIn("another owner", str(stop.exception))
+        self.assertEqual(self.finish(l, report(l["role"]))[0]["state"], "stop")
+        self.assertIn('"stop"', self.call("task", "port-a.1", 0)[0])
+        self.assertEqual([x["name"] for x in json.loads(self.call("up")[0])], ["port-b", "trunk"])
+
+    def builder(self, run="port-a.1", place=1):
+        """The next build; captures go to another place first."""
+        while (l := self.take(run, place)) and l["role"] != "build":
+            place += 1
+        return l
+
+    def test_place_keeps_its_task(self):
+        """A dead agent leaves its task to the next one of the same place. After three deaths the package waits for a decision."""
+        self.begin()
+        self.start("port-a")
+        l = self.builder()
+        for _ in range(2):
+            self.now += 600
+            again = self.take("port-a.1", l["place"])
+            self.assertEqual(again["token"], l["token"])
+        self.now += 60
+        self.assertEqual(self.take("port-a.1", l["place"])["tries"], 3, "a call that was cut off is not a death")
+        self.now += 600
+        self.assertNotEqual(self.take("port-a.1", l["place"])["token"], l["token"])
+        self.assertEqual(flow.load()["packages"][l["ids"][0]]["state"], "parked")
+        self.call("unpark", l["ids"][0])
+        self.assertEqual(flow.load()["packages"][l["ids"][0]]["state"], "building")
+
+    def test_silent_agent(self):
+        """Without a sign of life for an hour somebody else gets the task. The late result is not used, but its agent's place goes on."""
+        self.begin()
+        self.start("port-a")
+        l = self.builder()
+        self.now += 50 * 60
+        flow.lease(l["token"])
+        self.now += 50 * 60
+        self.take("port-a.1", 14)
+        self.assertIn(l["token"], flow.load()["leases"])
+        self.now += 61 * 60
+        new = self.take("port-a.1", 15)
+        self.assertNotIn(l["token"], flow.load()["leases"])
+        self.assertNotEqual(new["token"], l["token"])
+        self.write_code(l)
+        got, code = self.finish(l, report("build"))
+        self.assertEqual((code, got["state"]), (0, "go"))
+        self.assertIn("another owner", got["note"])
+
+    def test_facts_decide(self):
+        """An agent cannot call a package complete: the checkout must be clean, the branch must have commits and "ready" must be green for them."""
+        self.begin()
+        self.start("port-a")
+        l = self.builder()
+        k = l["ids"][0]
+        self.git.refs[l["branch"]] = l["base"]
+        self.git.heads[l["lane"]] = l["branch"]
+        said = lambda **more: self.finish(l, report("build", **more))[0]
+        r = report("build")
+        del r["left_out"]
+        self.assertIn("left_out is missing", self.finish(l, r)[0])
+        self.assertIn("criterion, met, evidence", said(acceptance=[{"criterion": "x"}]))
+        self.assertIn("no commit", said())
+        self.write_code(l)
+        self.git.dirty.add(l["lane"])
+        self.assertIn("uncommitted", said())
+        self.git.dirty.clear()
+        self.assertIn("Not met: ['x']", said(acceptance=[{"criterion": "x", "met": False, "evidence": ""}]))
+        self.git.refs[l["branch"]] = self.git.commit(l["branch"])
+        self.assertIn("no green \"ready\"", said())
+        self.assertFalse((ROOT / "gpt/in" / f"diff-{k}.md").exists())
+        self.write_code(l)
+        self.assertEqual(said()["next"], f"review:{k}")
+        self.assertIn("VERDICT", (ROOT / "gpt/in" / f"diff-{k}.md").read_text())
+        review = self.take("port-a.1", l["place"])
+        self.assertIn("exactly when", self.finish(review, report("review", problems=[bad("x")]))[0])
+        got, _ = self.finish(review, report("review", accept=False, problems=[bad("x")]))
+        self.assertEqual(got["next"], f"fix:{k}")
+
+    def test_late_findings(self):
+        """An answer of the other model after the review gets its own check. A true finding sends an accepted package back and makes a repair of a merged one."""
+        self.begin()
+        self.start("port-a")
+        self.start("trunk")
+        packages = {}
+        for state in ("accepted", "merged"):
+            l = self.builder()
+            packages[state] = l["ids"][0]
+            self.to_accepted(l)
+            self.finish(self.take("port-a.1", l["place"]), report("review"))
+        train = self.take("trunk.1") or self.fail("no train")
+        self.finish(train, report("train", commit=self.merge(train, [packages["merged"]]), merged=[packages["merged"]],
+                                  rejected=[{"id": k, "reason": "red"} for k in train["ids"] if k != packages["merged"]]) if len(train["ids"]) > 1 else report("train", status="partial"))
+        with flow.change() as s:
+            s["packages"][packages["accepted"]] |= {"state": "accepted", "accepted": self.now}
+            s["packages"][packages["merged"]] |= {"state": "merged", "merged": self.now}
+        for k in packages.values():
+            flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems\n")
+        for _ in packages:
+            l = next(l for n in range(20, 40) if (l := self.take("port-a.1", n)) and l["role"] == "confirm")
+            self.assertEqual((l["branch"], l["base"]), ("", flow.load()["packages"][l["ids"][0]]["commit"]))
+            self.finish(l, report("confirm", confirmed=[bad("true"), bad("little", "minor")]))
+        s = flow.load()
+        self.assertEqual(s["packages"][packages["accepted"]]["state"], "fixing")
+        self.assertEqual(s["packages"][packages["merged"]]["state"], "merged")
+        self.assertEqual([p["title"] for k, p in s["packages"].items() if k.startswith("r-")], [f"{packages['merged']}: GPT finding, confirmed"])
+        self.assertEqual(len(s["minor"]), 2)
+
+    def test_limits(self):
+        """The number of building lanes follows the memory that the owner leaves. Little disk stops new packages first and then every build."""
+        self.begin()
+        machine = REAL["machine"]
+        (ROOT / "jobs").mkdir(exist_ok=True)
+        for gib, width in ((36, 8), (40, 10), (45, 15), (57, 27), (85, 48)):
+            (ROOT / "jobs/samples.jsonl").unlink(missing_ok=True)
+            (ROOT / "meminfo").write_text(f"MemAvailable: {gib << 20} kB\n")
+            self.assertEqual(machine()["width"], width)
+        self.start("port-a", "--places", "16")
+        self.start("port-b")
+        self.room = 40
+        roles = [self.take(run, n) for run in ("port-a.1", "port-b.1") for n in range(16)]
+        self.assertEqual(sum(bool(l) and l["role"] == "build" for l in roles), 10)
+        self.room = 85
+        self.disk = 55
+        self.assertIsNone(self.take("port-b.1", 15))
+        l = next(l for l in roles if l and l["role"] == "build")
+        self.finish(l, report("build", status="partial"))
+        self.assertEqual(self.take(l["run"], l["place"])["role"], "build", "a package in work goes on")
+        self.disk = 39
+        l = flow.holds(flow.load(), l["run"], l["place"])
+        self.assertEqual(self.finish(l, report("build", status="partial"))[0]["state"], "wait")
+        self.disk = 200
+        flow.machine = lambda real=flow.machine: real() | {"waiting": 30}
+        self.assertEqual(self.take("port-b.1", 15)["ids"], l["ids"], "the pool is full: only packages in work")
+        self.assertIsNone(self.take("port-b.1", 14))
+
+    def test_times(self):
+        """Near the deadline no new package starts that could not merge any more, the last hour for a cut makes one release, and then no train runs."""
+        plan.cfg["flow"] |= {"last_cut": "2026-12-24T19:30+09:00", "last_start": "2026-12-24T21:00+09:00", "last_train": "2026-12-24T22:15+09:00"}
+        self.begin()
+        when = lambda text: flow.datetime.datetime.fromisoformat(f"2026-12-24T{text}+09:00").timestamp()
+        may = lambda text: flow.may_start(flow.load(), flow.machine() | {"now": when(text)})
+        self.assertEqual(may("19:00"), "")
+        self.assertIn("last train", may("19:30"))
+        with flow.change() as s:
+            s["packages"] = {f"x{i}": {"state": "accepted", "started": 1, "accepted": 1200} for i in range(3)}
+        self.assertEqual(may("20:50"), "", "packages take 20 minutes here")
+        self.assertIn("last train", may("21:01"))
+        with flow.change() as s:
+            s["packages"] = {plan.cfg["order"][0]: {"state": "merged", "merged": 1}}
+        cut = lambda text: flow.cut_due(flow.load(), flow.machine() | {"now": when(text)})
+        self.assertIsNone(cut("19:00"))
+        self.assertEqual((cut("19:31")["version"], cut("19:31")["gates"]), ("0.210.0", ["F_SITE_WORK"]))
+        with flow.change() as s:
+            s["last_cut"] = True
+        self.assertIsNone(cut("20:00"))
+
+    def test_release(self):
+        """A cut happens while other packages are in work. Failures become repairs on the release branch, the failed checks run again, then the documents follow."""
+        self.begin()
+        plan.cfg["flow"]["release_min"] = 2
+        self.start("port-a")
+        self.start("trunk")
+        for k in plan.cfg["order"][:2]:
+            with flow.change() as s:
+                s["packages"][k] = {"state": "merged", "merged": self.now, "branch": "", "base": self.base, "commit": s["trunk"], "round": 1, "files": [], "report": report("build")}
+        inwork = self.builder()
+        train = self.take("trunk.1")
+        self.assertEqual((train["role"], train["cut"]["release"], train["cut"]["branch"], train["cut"]["ids"]), ("train", 3, "crt-port/release-3", sorted(plan.cfg["order"][:2])))
+        got, _ = self.finish(train, report("train", commit=self.merge(train, [])))
+        s = flow.load()
+        self.assertEqual((s["wave"], s["release"]["round"], got["next"]), (4, 0, "check:release-3-tests"))
+        self.assertEqual(s["packages"][inwork["ids"][0]]["state"], "building")
+        first = [self.take("trunk.1", n) for n in range(6)]
+        self.assertEqual({l["ids"][0] for l in first}, {f"release-3-{x}" for x in ("tests", "saves", "diff-1", "diff-2", "diff-3", "diff-4")})
+        self.assertEqual({l["base"] for l in first}, {s["release"] and self.git.refs["crt-port/release-3"]})
+        for l in first:
+            no = l["ids"][0].endswith("saves")
+            self.finish(l, report("check", passed=not no, failures=[bad("lost", package="unknown")] if no else [bad("ugly", "minor", package="unknown")]))
+        l = next(l for l in flow.load()["leases"].values() if l["ids"] == ["r-01"])
+        self.assertEqual((l["role"], l["base"]), ("fix", self.git.refs["crt-port/release-3"]))
+        self.to_accepted(l)
+        old = self.git.refs["crt-port/release-3"]
+        review = next(l for l in flow.load()["leases"].values() if l["role"] == "review")
+        self.finish(review, report("review"))
+        self.assertIn(old, self.git.above[self.git.refs["crt-port/release-3"]] - {self.git.refs["crt-port/release-3"]}, "the repair is on the release branch")
+        s = flow.load()
+        self.assertEqual({k for k, t in s["tasks"].items() if t["round"] == 1}, {"release-3-saves-again-1", "release-3-tests-again-1"} | ({"release-3-play-again-1"} if len(s["tasks"]) > 8 else set()))
+        while flow.load()["release"]:
+            open_ = [l for l in flow.load()["leases"].values() if l["role"] in ("check", "play", "docs")] or [l for n in range(11) if (l := self.take("trunk.1", n)) and l["role"] in ("check", "play", "docs")]
+            self.assertTrue(open_)
+            for l in open_:
+                self.finish(l, report(l["role"]))
+        s = flow.load()
+        self.assertEqual((s["releases"][0]["open"], sorted(flow.in_state(s, "released") - {"r-01"})), ([], sorted(plan.cfg["order"][:2])))
+        self.assertIn("crt-port/release-3", flow.ahead(), "the next train takes the repair into the trunk")
+
+    def test_more(self):
+        """The answer of finish tells how many parked places can be woken. Counting changes nothing."""
+        self.begin()
+        self.start("port-a")
+        l = self.take("port-a.1")
+        with flow.change() as s:
+            before = json.dumps(s)
+            self.assertEqual(flow.more(s, flow.machine(), "port-a.1"), 16)
+            self.assertEqual(json.dumps(s), before)
+
+    def test_trunk_keeps_a_place(self):
+        """Even when every place of the trunk could help with reviews, one stays free for the next train."""
+        self.begin()
+        self.start("trunk", "--places", "3")
+        with flow.change() as s:
+            for k in plan.cfg["order"][:9]:
+                s["packages"][k] = {"state": "review", "branch": "b", "base": self.base, "commit": self.base, "round": 0}
+        self.assertEqual([bool(self.take("trunk.1", n)) for n in range(3)], [True, True, False])
+        with flow.change() as s:
+            for k in plan.cfg["order"][4:9]:
+                s["packages"][k] |= {"state": "accepted", "accepted": self.now}
+        self.assertEqual(self.take("trunk.1", 2)["role"], "train")
+
+    def test_progress(self):
+        """58.1 % with nothing merged after wave 2, 100 % with the 477 points of the plan, and the points per hour lead to the forecast."""
+        self.assertEqual(sum(flow.size(k) for k in plan.cfg["order"]), flow.START_LOAD)
+        plan.cfg["flow"]["last_train"] = "2026-12-24T22:15+09:00"
+        self.begin()
+        self.assertIn("progress 58.1 % (0 of 477 points", self.call("progress")[0])
+        self.now += 3600
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "merged", "merged": self.now} for k in plan.cfg["order"][:10]}
+        load = sum(flow.size(k) for k in plan.cfg["order"][:10])
+        out = self.call("progress")[0]
+        self.assertIn(f"last 3 h: 10.0 packages and {load:.1f} points per hour", out)
+        self.assertIn(f"expected at the deadline: {min(100, flow.percent(load + load * 27.25)):.0f} %", out)
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "released", "merged": self.now} for k in plan.cfg["order"]}
+        self.assertIn("progress 100.0 % (477 of 477 points, 265 packages); release-checked 100.0 %", self.call("progress")[0])
+        self.call("status")
+        self.call("startable")
+
+    def test_role_texts(self):
+        """Every variable that a role text uses exists. An unknown one would reach the agents as "$name"."""
+        flow.ROLES = HERE.parent / "roles"
+        if not flow.ROLES.exists():
+            self.skipTest("no role texts yet")
+        self.begin()
+        self.start("port-a")
+        l = self.builder()
+        with flow.change() as s:
+            known = flow.variables(s, l, True)
+        for path in flow.ROLES.glob("*.md"):
+            with self.subTest(path.name):
+                flow.string.Template(path.read_text()).substitute(known)
+
+    def test_real_git(self):
+        """One package from its branch to the trunk with real git, because the other tests use a false one."""
+        repo = ROOT / "repo"
+        repo.mkdir()
+        flow.git, flow.REPO = REAL["git"], repo
+        self.addCleanup(setattr, flow, "REPO", flow.HERE.parent.parent)
+        run = lambda *words, at=repo: flow.git(*words, at=at)
+        run("init", "-q", "-b", "rusty-twilight")
+        for key, value in (("user.name", "t"), ("user.email", "t@t")):
+            run("config", key, value)
+        run("commit", "-q", "--allow-empty", "-m", "start")
+        run("switch", "-q", "-c", "side")
+        run("commit", "-q", "--allow-empty", "-m", "x")
+        run("switch", "-q", "-c", "crt-port/wave-02", "rusty-twilight")
+        run("merge", "-q", "--no-ff", "-m", "merge: b-corpses into port wave 02", "side")
+        run("switch", "-q", "--detach")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            flow.init("crt-port/wave-02", 3)
+        self.assertIn("b-corpses", flow.load()["landed"])
+        self.call("landed", *WAVE_2)
+        self.start("port-a")
+        self.start("trunk")
+        l = self.builder()
+        k = l["ids"][0]
+        run("worktree", "add", "-q", "-b", l["branch"], l["lane"], l["base"])
+        path = pathlib.Path(l["lane"])
+        (path / "a").write_text("1")
+        self.assertIn("uncommitted", self.finish(l, report("build"))[0])
+        run("add", "a", at=path)
+        run("commit", "-q", "-m", "a", at=path)
+        head = run("rev-parse", "HEAD", at=path)
+        flow.write(flow.RUN / "ready" / f"{k}.json", json.dumps({"commit": head, "passed": True}))
+        self.assertEqual(self.finish(l, report("build"))[1], 0)
+        self.finish(self.take("port-a.1", l["place"]), report("review"))
+        with flow.change() as s:  # nobody else works, so the train need not wait for more packages
+            s["leases"] = {}
+            s["packages"] = {k: s["packages"][k]}
+            self.assertEqual((s["packages"][k]["files"], s["packages"][k]["state"]), (["a"], "accepted"))
+        train = self.take("trunk.1")
+        run("worktree", "add", "-q", "-b", train["branch"], train["lane"], train["base"])
+        run("merge", "-q", "--no-ff", "-m", "m", l["branch"], at=train["lane"])
+        tip = run("rev-parse", "HEAD", at=train["lane"])
+        self.assertIn("no green verify", self.finish(train, report("train", commit=tip, merged=[k]))[0])
+        flow.write(flow.RUN / "verify" / f"{tip}.json", json.dumps({"passed": True}))
+        self.assertEqual(self.finish(train, report("train", commit=tip, merged=[k]))[1], 0)
+        self.assertEqual((run("rev-parse", flow.TRUNK), self.made, flow.load()["trunk"]), (tip, [tip], tip))
+
+    # --- the whole run ---
+
+    def work(self, l, luck):
+        """The result of a simulated agent."""
+        role, ids = l["role"], l["ids"]
+        if role in ("build", "fix"):
+            self.write_code(l)
+            return report(role) if luck.random() > .03 else report(role, status="partial")
+        if role in ("review", "second"):
+            no = luck.random() < (.35 if role == "review" else .1)
+            return report(role, accept=not no, problems=[bad("wrong")] if no else [bad("small", "minor")])
+        if role == "confirm":
+            return report(role, confirmed=[bad("true")] if luck.random() < .3 else [])
+        if role == "train":
+            if luck.random() < .1:
+                return report(role, status="partial")
+            out = {k for k in ids if luck.random() < .06}
+            while late := {k for k in ids if k not in out and set(flow.entry(k).get("finish_after", [])) & out}:
+                out |= late
+            done = [k for k in ids if k not in out]
+            return report(role, commit=self.merge(l, done), merged=done, rejected=[{"id": k, "reason": "red"} for k in sorted(out)])
+        if role in ("check", "play"):
+            no = luck.random() < .3
+            s = flow.load()
+            return report(role, passed=not no, failures=[bad("fails", package=(s["tasks"][ids[0]].get("packages") or ["unknown"])[0])] if no else [])
+        if role == "capture":
+            return report(role, captures=[{"package": k, "passed": True, "path": "", "measured": "5"} for k in ids])
+        return report(role)
+
+    def invariants(self, s):
+        """No two packages in work own one file or belong to a pair that must stay apart."""
+        working = [k for k in flow.in_state(s, *flow.WORKING) if not k.startswith("r-")]
+        owner = {}
+        for k in working:
+            for f in plan.writes(plan.pk[k]) - set(plan.pk[k].get("regions", {})):
+                self.assertNotIn(f, owner, f"{k} and {owner.get(f)}")
+                owner[f] = k
+        for a, b in plan.cfg["apart"]:
+            self.assertFalse(a in working and b in working, (a, b))
+        tasks = [(l["role"], k) for l in s["leases"].values() for k in l["ids"]]
+        self.assertEqual(len(tasks), len(set(tasks)), "each task has one agent")
+        self.assertLessEqual(sum(l["role"] == "train" for l in s["leases"].values()), 1)
+
+    def test_whole_plan(self):
+        """Three tracks work through the real plan. Agents die at random, and once all die together. Each package merges exactly once and in order."""
+        luck, minutes = random.Random(5), {"build": 60, "fix": 30, "review": 12, "train": 25, "check": 40, "capture": 30}
+        self.room = 85
+        count, flow.more = flow.more, lambda *_: 0  # it has a test of its own and would take half of the time
+        self.addCleanup(setattr, flow, "more", count)
+        self.begin()
+        for k in list(plan.cfg["order"])[::3]:  # some briefs and changes have findings of the other model
+            flow.write(ROOT / "gpt/out" / f"brief-{k}.md", "VERDICT: 2 problems")
+            flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: ok" if len(k) % 2 else "VERDICT: 3 problems")
+        beat, restarted, late, held = [], False, None, {}
+
+        def tracks():
+            for a in json.loads(self.call("up")[0]):
+                for place in range(a["places"]):
+                    heapq.heappush(beat, (self.now + place, len(held), a["run"], place))
+        tracks()
+        steps = 0
+        while beat:
+            self.now, _, run, place = heapq.heappop(beat)
+            if not restarted and self.now > 1798016400 + 9 * 3600:
+                restarted = True
+                late = next(l for l in held.values() if l["role"] == "build")
+                beat.clear()
+                self.assertEqual(self.call("up")[0], "[]\n", "all are alive")
+                self.now += 1300
+                tracks()
+                continue
+            l = held.pop((run, place), None)
+            wait = 900
+            if l and luck.random() > .04:  # else the agent died, and another one asks for the same place
+                got, code = self.finish(l, self.work(l, luck))
+                self.assertEqual(code, 0, got)
+                self.assertIn(got["state"], ("go", "wait", "end"))
+                steps += 1
+                if steps % 5 == 0:
+                    self.invariants(flow.load())
+                if got["state"] == "end":
+                    continue
+                wait = 5 if got["state"] == "go" else 120
+                new = flow.holds(flow.load(), run, place)
+            else:
+                out, _ = self.call("task", run, place)
+                if '"state": "end"' in out:
+                    continue
+                new = flow.holds(flow.load(), run, place)
+                if new:
+                    held[run, place] = new
+                    wait = 60 * minutes.get(new["role"], 10) * luck.uniform(.5, 2)
+                    if luck.random() > .02:  # its lane commands are signs of life; without them somebody else gets the task
+                        os.utime(flow.RUN / "seen" / new["token"], (self.now + wait,) * 2)
+            heapq.heappush(beat, (self.now + wait, steps, run, place))
+        s = flow.load()
+        left = {k: p["state"] for k, p in s["packages"].items() if p["state"] not in ("merged", "released")}
+        self.assertLessEqual(len(left), 6, "only packages with 3 dead or unlucky agents")
+        self.assertEqual(set(left.values()) - {"parked", "accepted"}, set(), "an accepted one waits for a parked one")
+        events = [json.loads(line) for line in (flow.RUN / "events.jsonl").read_text().splitlines()]
+        when = {}
+        for n, e in enumerate(events):
+            if e["what"] == "merged" and not e["id"].startswith("r-"):
+                self.assertNotIn(e["id"], when, "merged twice")
+                when[e["id"]] = n, e["commit"]
+        stuck = {k for k in plan.cfg["order"] if k not in when}
+        need = lambda k: set(plan.pk[k]["needs"]) | set(plan.pk[k].get("finish_after", []))
+        for k in stuck - set(left):
+            self.assertTrue(need(k) & (stuck | plan.status("hold")), k)
+        self.assertGreater(len(when), 230)
+        for k, (n, commit) in when.items():
+            for before in need(k) & set(plan.cfg["order"]):
+                self.assertTrue(when[before][0] < n or when[before][1] == commit, f"{before} must merge before {k}")
+        self.assertEqual(self.finish(late, report("build"))[0]["state"], "stop", "an agent of the run before the restart")
+        self.assertGreaterEqual(len(s["releases"]), 3)
+        self.assertEqual(self.call("up")[0], "[]\n", "nothing is left to start")
+        self.assertEqual(len({json.dumps(r["ids"]) for r in s["releases"]}), len(s["releases"]))
+        shipped = [k for r in s["releases"] for k in r["ids"]]
+        self.assertEqual(len(shipped), len(set(shipped)), "each package is in one release")
+        print(f"\nsimulated: {len(when)} packages in {(self.now - 1798016400) / 3600:.0f} h, {len(left)} parked, {steps} agents, {s['dead']} died, {len(s['releases'])} releases")
+
+
+if __name__ == "__main__":
+    unittest.main()
