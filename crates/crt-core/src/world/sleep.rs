@@ -155,8 +155,6 @@ pub(crate) struct Live {
     pub(super) trying: bool,
     /// Elapsed moves at which the sleep timer ends.
     end: u64,
-    /// The sleep began in this second, which BN checks twice.
-    fresh: bool,
     pain: u16,
     second: u64,
     noises: u32,
@@ -674,12 +672,15 @@ impl World<'_> {
         n.sleep.ended = None;
         n.sleep.attempt = None;
         n.live.end = end;
-        n.live.fresh = true;
         n.live.pain = pain;
         n.live.woken = false;
         self.running = false;
         self.reset_aim();
-        let result = self.advance_time(moves);
+        let result = if self.wakes_at_once() {
+            Ok(())
+        } else {
+            self.advance_time(moves)
+        };
         let over = self.elapsed_moves >= end;
         let n = self.needs.as_mut().expect("needs");
         n.sleeping = false;
@@ -745,12 +746,9 @@ impl World<'_> {
         if !n.sleeping {
             return self.attempt_step(whole);
         }
-        if let Some(why) = self.wake_reason(whole) {
+        if let Some(why) = self.wake_reason(whole, false) {
             self.end_sleep(why);
             return true;
-        }
-        if whole {
-            self.needs.as_mut().expect("needs").live.fresh = false;
         }
         if self.elapsed_moves >= self.needs().expect("needs").live.end {
             self.end_sleep(Wake::TimeUp);
@@ -801,8 +799,7 @@ impl World<'_> {
                 n.sleep.slept = true;
                 n.sleep.attempt = None;
                 n.live.end = night.min(attempt.until);
-                n.live.fresh = true;
-                return false;
+                return self.wakes_at_once();
             }
         }
         // The deadline comes before the question, so no save holds an
@@ -816,7 +813,20 @@ impl World<'_> {
         ask
     }
 
-    fn wake_reason(&mut self, whole: bool) -> Option<Wake> {
+    /// BN processes a new effect once when it adds it, and the turn does it
+    /// again: the wake rules run twice in the second in which sleep begins.
+    /// True when that ends the sleep.
+    fn wakes_at_once(&mut self) -> bool {
+        let why = self.wake_reason(true, true);
+        if let Some(why) = why {
+            self.end_sleep(why);
+        }
+        why.is_some()
+    }
+
+    /// `start` is the second in which the sleep begins: a hit from before it
+    /// does not count.
+    fn wake_reason(&mut self, whole: bool, start: bool) -> Option<Wake> {
         let n = self.needs().expect("needs");
         let fatigue = n.fatigue;
         let debt = n.sleep_deprivation;
@@ -840,11 +850,10 @@ impl World<'_> {
         let second = self.elapsed_moves / SECOND;
         let seed = self.environment.as_ref().expect("climate").seed;
         let n = self.needs().expect("needs");
-        let fresh = n.live.fresh;
         let rise = i32::from(self.perceived_pain().saturating_sub(n.live.pain));
         let pain = self.perceived_pain();
         self.needs.as_mut().expect("needs").live.pain = pain;
-        if self.damage_taken > 0 && !shut {
+        if self.damage_taken > 0 && !shut && !start {
             return Some(Wake::Hurt);
         }
         if rise > 0 {
@@ -859,7 +868,7 @@ impl World<'_> {
         if !whole {
             return None;
         }
-        let passes = if fresh { 2 } else { 1 };
+        let passes = if start { 2 } else { 1 };
         let seesleep = self.has_mutation("SEESLEEP");
         if seesleep && self.enemy_within(5) {
             return Some(Wake::Danger);
@@ -1046,6 +1055,36 @@ mod tests {
         w
     }
 
+    /// BN runs the wake rules in the very second in which sleep begins: a
+    /// rested survivor who passes out is awake again with no time spent.
+    #[test]
+    fn the_wake_rules_run_when_sleep_begins() {
+        let data = catalog();
+        let mut w = lying(&data, &[]);
+        w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+            .unwrap();
+        w.sleep_for(30).unwrap();
+        let report = w.sleep_report().unwrap();
+        assert_eq!((report.slept, report.ended), (true, Some(Wake::Rested)));
+        assert_eq!(w.elapsed_moves(), 0);
+    }
+
+    /// A sleeping aid counts as BN's item quality does, from inside another
+    /// item too. The test lays a bag on the square and puts a pillow in it.
+    #[test]
+    fn a_sleeping_aid_counts_from_inside_a_bag() {
+        let data = catalog();
+        let mut w = lying(&data, &[]);
+        let kind = |id: &str| data.item_kind(id).unwrap();
+        w.place_ground_stack(w.player, kind("bag_canvas"), 1)
+            .unwrap();
+        let bag = w.instances().next().unwrap().id;
+        let pillow = w.give_starting_item(kind("pillow")).unwrap();
+        let before = w.comfort_sum();
+        w.put_in(pillow, bag).unwrap();
+        assert_eq!(w.comfort_sum(), before + 2);
+    }
+
     fn asleep<'a>(data: &'a Catalog, traits: &[&str]) -> World<'a> {
         let mut w = lying(data, traits);
         w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
@@ -1090,7 +1129,7 @@ mod tests {
             let mut w = asleep(&data, &[]);
             w.needs.as_mut().unwrap().fatigue = 300;
             w.spell_pain(-rise);
-            assert_eq!(w.wake_reason(false), woken, "{rise}");
+            assert_eq!(w.wake_reason(false, false), woken, "{rise}");
         }
     }
 
@@ -1111,7 +1150,7 @@ mod tests {
             w.needs.as_mut().unwrap().fatigue = 30;
             (1..3000u64).any(|second| {
                 w.elapsed_moves = second * SECOND;
-                w.wake_reason(true) == Some(Wake::Bright)
+                w.wake_reason(true, false) == Some(Wake::Bright)
             })
         };
         assert!(woken(true));
