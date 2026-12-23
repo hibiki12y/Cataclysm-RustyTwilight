@@ -137,11 +137,11 @@ impl Ending {
         Self { end, keep: false }
     }
 
-    fn disturbed(job: &Job) -> Self {
-        Self {
-            end: WorkEnd::Disturbed,
-            keep: job.interruption != Interruption::Restart,
-        }
+    /// BN asks before it cancels, so the record stays also for a `no_resume`
+    /// job: to go on at once is the answer NO. [`Record::pass`] drops such a
+    /// record as soon as time passes without it.
+    fn disturbed() -> Self {
+        Self::kept(WorkEnd::Disturbed)
     }
 }
 
@@ -284,6 +284,59 @@ impl World<'_> {
         })
     }
 
+    /// The fake items of the implants, as BN's `crafting_inventory` holds
+    /// them: a switched implant gives its item only while it runs.
+    fn implant_tools(&self, worker: Worker) -> impl Iterator<Item = &str> + '_ {
+        self.installed_bionics()
+            .filter(move |(b, _)| {
+                worker == Worker::Survivor
+                    && (!b.flags.contains("BIONIC_TOGGLED") || self.bionic_active(&b.id))
+            })
+            .filter_map(|(b, _)| b.fake_item.as_deref())
+    }
+
+    /// The level of a quality among the implants.
+    fn implant_quality(&self, worker: Worker, quality: &str) -> Option<i16> {
+        let recipes = self.map.catalog().recipe_catalog().ok()?;
+        self.implant_tools(worker)
+            .filter_map(|item| recipes.quality(item, quality))
+            .max()
+    }
+
+    /// Whether an implant has a needed quality. It is no physical item, so
+    /// [`Order::tool`] stays empty, and it cannot serve [`Tool::Action`] or
+    /// [`Tool::Item`].
+    fn implant_fits(&self, worker: Worker, tools: &[Tool]) -> bool {
+        tools.iter().any(|tool| match *tool {
+            Tool::Quality(quality, level) => self
+                .implant_quality(worker, quality)
+                .is_some_and(|own| own >= level),
+            Tool::Action(_) | Tool::Item(_) => false,
+        })
+    }
+
+    /// Whether the chosen item of the work is still a tool for it.
+    fn item_serves(&self, job: &Job, order: &Order) -> bool {
+        order
+            .tool
+            .and_then(|id| self.held_item(order.worker, id))
+            .is_some_and(|item| self.fits(item.kind, job.tools))
+    }
+
+    /// Keep the chosen item while it serves. Else leave the work to an
+    /// implant, or choose an item if none was named, as BN does not save the
+    /// tool of every activity.
+    fn choose_tool(&self, job: &Job, order: &mut Order) {
+        if job.tools.is_empty() || self.item_serves(job, order) {
+            return;
+        }
+        if self.implant_fits(order.worker, job.tools) {
+            order.tool = None;
+        } else if order.tool.is_none() {
+            order.tool = self.tools_for(job, order).first().copied();
+        }
+    }
+
     /// One item of each kind that will do: the tool of the paused work for
     /// the same target and choice, then a carried one, then the lowest id.
     fn tools_for(&self, job: &Job, order: &Order) -> Vec<u64> {
@@ -322,15 +375,11 @@ impl World<'_> {
         if !self.target_in_reach(worker, &work.order.target) {
             return Some(out_of_reach());
         }
-        if !job.tools.is_empty() {
-            let usable = work
-                .order
-                .tool
-                .and_then(|id| self.held_item(worker, id))
-                .is_some_and(|item| self.fits(item.kind, job.tools));
-            if !usable {
-                return Some(tool_gone());
-            }
+        if !job.tools.is_empty()
+            && !self.item_serves(job, &work.order)
+            && !self.implant_fits(worker, job.tools)
+        {
+            return Some(tool_gone());
         }
         (job.ready)(self, work).err()
     }
@@ -374,8 +423,10 @@ impl World<'_> {
                 };
                 if job.tools.is_empty() {
                     offers.push(line(None, plan(None)));
-                } else if tools.is_empty() {
+                } else if tools.is_empty() && !self.implant_fits(worker, job.tools) {
                     offers.push(line(None, Err(no_tool())));
+                } else if tools.is_empty() {
+                    offers.push(line(None, plan(None)));
                 } else {
                     offers.extend(tools.iter().map(|&id| line(Some(id), plan(Some(id)))));
                 }
@@ -475,6 +526,7 @@ impl World<'_> {
         let quality = |id: &str| {
             held.iter()
                 .filter_map(|item| self.quality_level(item.kind, id))
+                .chain(self.implant_quality(worker, id))
                 .max()
                 .map_or(0, |level| i32::from(level).max(0))
         };
@@ -514,6 +566,14 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The line of the menu that an order names.
+    fn choice(&self, job: &Job, order: &Order) -> Result<Choice> {
+        (job.choices)(self, order.worker, &order.target)
+            .into_iter()
+            .find(|choice| choice.pick == order.pick)
+            .context("the job has no such choice here")
+    }
+
     pub(super) fn start_job(&mut self, job: &str, order: Order, budget: u32) -> Result<WorkReport> {
         self.may_command(budget)?;
         let job = open_job(self, job)?;
@@ -535,7 +595,9 @@ impl World<'_> {
                 }
                 work.order.tool = Some(tool);
             }
-            if work.order.answer == Answer::None {
+            if work.order.answer == Answer::None && order.answer != Answer::None {
+                let choice = self.choice(job, &order)?;
+                Self::check_answer(&choice.ask, &order.answer)?;
                 work.order.answer = order.answer;
             }
             return self.run_command(job, work, budget, false);
@@ -547,15 +609,12 @@ impl World<'_> {
             Some(tool) => self
                 .held_item(order.worker, tool)
                 .is_some_and(|item| self.fits(item.kind, job.tools)),
-            None => job.tools.is_empty(),
+            None => job.tools.is_empty() || self.implant_fits(order.worker, job.tools),
         };
         if !usable {
             return Err(refusal(no_tool()));
         }
-        let choice = (job.choices)(self, order.worker, &order.target)
-            .into_iter()
-            .find(|choice| choice.pick == order.pick)
-            .context("the job has no such choice here")?;
+        let choice = self.choice(job, &order)?;
         let plan: Plan = (job.plan)(self, &order).map_err(refusal)?;
         Self::check_answer(&choice.ask, &order.answer)?;
         let work = Work::new(self, job, order, &plan);
@@ -638,6 +697,15 @@ impl World<'_> {
         budget: u32,
         fresh: bool,
     ) -> Result<WorkReport> {
+        // Other work that is paused. BN keeps it in its backlog while this
+        // one is done, but not work that it cannot resume.
+        let paused = self
+            .current_work()
+            .filter(|old| old.zone != work.zone || !old.continues(&work.job, &work.order))
+            .filter(|old| {
+                Job::named(&old.job).is_some_and(|j| j.interruption != Interruption::Restart)
+            })
+            .cloned();
         let mut trial = self.clone();
         trial.take_work();
         // The report of harm covers this command.
@@ -664,13 +732,18 @@ impl World<'_> {
         let ending = if trial.hp == 0 {
             Ending::dropped(WorkEnd::Disturbed)
         } else if job.interruption != Interruption::Ignore && trial.hurt_since(watch) {
-            Ending::disturbed(job)
+            Ending::disturbed()
         } else {
             trial.work_on(job, &mut work, budget, &mut report)?
         };
-        report.end = ending.end;
+        report.end = ending.end.clone();
         if ending.keep && trial.hp > 0 {
             trial.record_mut().work = Some(work);
+        } else if ending.end == WorkEnd::Finished {
+            // A record that no save could load any more is given up.
+            if let Some(old) = paused.filter(|old| trial.check_work(old).is_ok()) {
+                trial.record_mut().work = Some(old);
+            }
         }
         trial.reset_aim();
         trial.running = false;
@@ -713,10 +786,7 @@ impl World<'_> {
         let mut harm = (0_u32, 0_u32);
         let mut idle = 0;
         let mut seen = self.watch().enemies;
-        if work.order.tool.is_none() && !job.tools.is_empty() {
-            // BN does not save the tool of every activity.
-            work.order.tool = self.tools_for(job, &work.order).first().copied();
-        }
+        self.choose_tool(job, &mut work.order);
         let ending = loop {
             if let Some(words) = self.blocked(job, work) {
                 break Ending::kept(WorkEnd::Stopped(words));
@@ -770,17 +840,17 @@ impl World<'_> {
                 seen = now;
                 if work.worked < work.total {
                     if self.passed_out() || !calm && job.interruption != Interruption::Ignore {
-                        break Ending::disturbed(job);
+                        break Ending::disturbed();
                     }
                     // A step without time cannot go on for ever.
                     if passed == 0 {
-                        break Ending::disturbed(job);
+                        break Ending::disturbed();
                     }
                     continue;
                 }
                 // The work is done. Only the loss of its means stops it now.
                 if self.passed_out() {
-                    break Ending::disturbed(job);
+                    break Ending::disturbed();
                 }
                 if let Some(words) = self.blocked(job, work) {
                     break Ending::kept(WorkEnd::Stopped(words));
@@ -800,7 +870,7 @@ impl World<'_> {
             idle += 1;
             ensure!(idle <= IDLE_STRETCHES, "the job {} never ends", job.id);
             if job.interruption != Interruption::Ignore && (!calm || self.hurt_since(before)) {
-                break Ending::disturbed(job);
+                break Ending::disturbed();
             }
         };
         let add = |last: u16, before: u32| {
@@ -854,9 +924,7 @@ impl World<'_> {
             said: Vec::new(),
             end: WorkEnd::Finished,
         };
-        if next.order.tool.is_none() && !job.tools.is_empty() {
-            next.order.tool = trial.tools_for(job, &next.order).first().copied();
-        }
+        trial.choose_tool(job, &mut next.order);
         let mut idle = 0;
         report.end = loop {
             if let Some(words) = trial.blocked(job, &next) {

@@ -206,7 +206,8 @@ pub enum Tool {
 pub enum Interruption {
     /// It stops and keeps the time that is left.
     Resume,
-    /// It stops and is lost, as with `no_resume` in BN.
+    /// It stops and is lost as soon as time passes without it, as with
+    /// `no_resume` in BN. To continue at once is BN's answer NO.
     Restart,
     /// It goes on.
     Ignore,
@@ -274,7 +275,8 @@ pub struct Order {
     /// [`Choice::pick`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pick: String,
-    /// The physical id of the item that matched [`Job::tools`].
+    /// The physical id of the item that matched [`Job::tools`]. None also
+    /// when an implant gives the needed quality.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<u64>,
     #[serde(default, skip_serializing_if = "no_answer")]
@@ -527,8 +529,9 @@ impl World<'_> {
     }
 
     /// Work for at most `budget` world moves. An order that the current work
-    /// [`Work::continues`] resumes it, another one replaces it. A refusal
-    /// changes nothing.
+    /// [`Work::continues`] resumes it, another one replaces it. Paused work
+    /// that is not [`Interruption::Restart`] comes back when the other one is
+    /// finished in the same command. A refusal changes nothing.
     pub fn start_work(&mut self, job: &str, order: Order, budget: u32) -> Result<WorkReport> {
         self.start_job(job, order, budget)
     }

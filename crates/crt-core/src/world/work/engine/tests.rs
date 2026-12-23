@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 
 use super::super::*;
 use crate::{
-    community::CommunityCatalog, Action, Calendar, Cell, FieldKind, Map, Wave, WorldSnapshot,
+    community::CommunityCatalog, Action, Calendar, Catalog, Cell, FieldKind, Map, Wave,
+    WorldSnapshot,
 };
 
 const HOME: Point = Point { x: 1, y: 1 };
@@ -178,10 +179,20 @@ const IGNORE: Job = Job {
     ..PROBE
 };
 
+/// A job that any hammer of this quality can do.
+const HAMMER: Job = Job {
+    id: "sample_hammer",
+    tools: &[Tool::Quality("HAMMER", 3)],
+    ..PROBE
+};
+
 /// A 16 by 3 field with rubble east of the survivor.
 fn field(wave: Option<Wave>) -> World<'static> {
-    SAMPLES.with(|rows| rows.set(&[&RUBBLE, &PROBE, &RESTART, &IGNORE]));
-    let data = crate::catalog::checkout::data();
+    field_of(crate::catalog::checkout::data(), wave)
+}
+
+fn field_of(data: &'static Catalog, wave: Option<Wave>) -> World<'static> {
+    SAMPLES.with(|rows| rows.set(&[&RUBBLE, &PROBE, &RESTART, &IGNORE, &HAMMER]));
     let cell = Cell {
         terrain: data.terrain("t_dirt").unwrap(),
         furniture: None,
@@ -414,9 +425,11 @@ fn work_that_ends_with_the_wound_is_done_and_death_drops_it() {
     assert!(dying.current_work().is_none() && dying.hp() == 0);
 }
 
-/// Why: acceptance line 3, `no_resume` work loses its progress, and work
-/// that cannot be interrupted goes on. How: the same fire, and a wait after
-/// a pause, for the three kinds.
+/// Why: acceptance line 3, `no_resume` work loses its progress once the
+/// survivor does something else, and work that cannot be interrupted goes on.
+/// BN asks before it stops (game.cpp `cancel_activity_or_ignore_query`), and
+/// its answer NO loses nothing. How: the same fire, a continued command, and a
+/// wait after a pause, for the three kinds.
 #[test]
 fn restart_work_is_lost_and_ignoring_work_goes_on() {
     let mut world = yard();
@@ -425,7 +438,21 @@ fn restart_work_is_lost_and_ignoring_work_goes_on() {
         start(&mut world, RESTART.id, "", 1000).end,
         WorkEnd::Disturbed
     );
+    assert_eq!(left(&world), Some(150));
+    let mut answered_no = load(yard(), save(&world)).unwrap();
+    assert!(answered_no.continue_work(1000).unwrap().moves > 0);
+    world.apply(Action::Wait);
     assert!(world.current_work().is_none());
+
+    let mut near = yard();
+    near.spawn_monster(Point { x: 5, y: 1 }, "mon_zombie")
+        .unwrap();
+    assert_eq!(
+        start(&mut near, RESTART.id, "", 1000).end,
+        WorkEnd::Disturbed
+    );
+    assert_eq!(near.continue_work(1000).unwrap().end, WorkEnd::Disturbed);
+    assert_eq!(near.continue_work(1000).unwrap().end, WorkEnd::Finished);
 
     let mut paused = yard();
     start(&mut paused, RESTART.id, "", 30);
@@ -444,6 +471,99 @@ fn restart_work_is_lost_and_ignoring_work_goes_on() {
     let report = start(&mut burning, IGNORE.id, "", 1000);
     assert_eq!((report.moves, report.end), (250, WorkEnd::Finished));
     assert_eq!(burning.damage_taken(), hp - burning.hp());
+}
+
+/// Why: BN keeps a paused activity in its backlog while another one is done
+/// (`Character::assign_activity`, `resume_backlog_activity`), and drops it
+/// only when the second one is cancelled. How: paused work, then a job
+/// without duration, a timed one and a queued one that all finish: the pause
+/// survives each and a reload. A second job that is interrupted takes its
+/// place, and lost `no_resume` work does not come back.
+#[test]
+fn finished_work_leaves_the_paused_work() {
+    let mut world = yard();
+    start(&mut world, PROBE.id, "", 30);
+    let paused = world.current_work().unwrap().clone();
+    for pick in ["instant", "short"] {
+        assert_eq!(
+            start(&mut world, PROBE.id, pick, 1000).end,
+            WorkEnd::Finished
+        );
+        assert_eq!(left(&world), Some(220), "{pick}");
+    }
+    let plan = Plan {
+        moves: 100,
+        note: None,
+    };
+    let queued = Work::new(&world, &PROBE, probe("short"), &plan);
+    assert_eq!(
+        world.resume_work(queued, 1000).unwrap().end,
+        WorkEnd::Finished
+    );
+    assert_eq!(world.current_work(), Some(&paused));
+    let mut copy = load(yard(), save(&world)).unwrap();
+    assert_eq!(copy.continue_work(1000).unwrap().end, WorkEnd::Finished);
+    assert!(copy.current_work().is_none());
+
+    let mut world = yard();
+    start(&mut world, PROBE.id, "", 100);
+    world.add_field(HOME, FieldKind::Fire, 1).unwrap();
+    assert_eq!(
+        start(&mut world, PROBE.id, "done", 1000).end,
+        WorkEnd::Finished
+    );
+    assert_eq!(left(&world), Some(150));
+    assert_eq!(
+        start(&mut world, PROBE.id, "again", 1000).end,
+        WorkEnd::Disturbed
+    );
+    assert_eq!(world.current_work().unwrap().order.pick, "again");
+
+    let mut lost = yard();
+    start(&mut lost, RESTART.id, "", 30);
+    start(&mut lost, PROBE.id, "instant", 100);
+    assert!(lost.current_work().is_none());
+}
+
+/// Why: work can be paused before its question was answered, as after an
+/// import from BN, and the answer of the next order must be checked like the
+/// first one, or the save cannot be loaded. How: wrong answers are refused and
+/// change nothing, a right one is stored and loads.
+#[test]
+fn an_answer_given_on_resumption_is_checked() {
+    let answered = |pick: &str, answer| Order {
+        answer,
+        ..probe(pick)
+    };
+    let mut world = yard();
+    start(&mut world, PROBE.id, "", 30);
+    let before = save(&world);
+    for answer in [
+        Answer::Amount(0),
+        Answer::Amount(3),
+        Answer::Text("x".repeat(4096)),
+    ] {
+        let result = world.start_work(PROBE.id, answered("", answer), 30);
+        assert!(result.is_err());
+        assert_eq!(save(&world), before);
+    }
+
+    let mut world = yard();
+    let work = Work::imported(&world, &PROBE, probe("ask"), 250, 250).unwrap();
+    world.resume_work(work, 30).unwrap();
+    let before = save(&world);
+    for amount in [0, 6] {
+        let order = answered("ask", Answer::Amount(amount));
+        assert!(world.start_work(PROBE.id, order, 30).is_err(), "{amount}");
+        assert_eq!(save(&world), before);
+    }
+    let order = answered("ask", Answer::Amount(5));
+    world.start_work(PROBE.id, order, 30).unwrap();
+    assert_eq!(
+        world.current_work().unwrap().order.answer,
+        Answer::Amount(5)
+    );
+    load(yard(), save(&world)).unwrap();
 }
 
 /// Why: a job may pause, end early or start another stretch. How: each choice
@@ -722,4 +842,128 @@ fn a_resident_works_without_the_clock() {
     assert!(world.carry_on(survivor, 70).is_err());
     work.order.worker = Worker::Resident(2);
     assert!(world.carry_on(&mut work, 70).is_err());
+}
+
+/// A survivor with these implants, all switched off.
+fn implanted(installed: &[&str]) -> World<'static> {
+    static DATA: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let mut data = Catalog::load_for_mission(&path).unwrap();
+        data.enable_implant_rules();
+        data
+    });
+    let mut world = field_of(data, Some(Wave::CURRENT));
+    let body = crate::Survivor::new(world.map.catalog());
+    world.set_survivor(body).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    let mut all = vec!["bio_power_storage"];
+    all.extend(installed);
+    world.enable_surgery(&all, 8000, 20).unwrap();
+    world
+}
+
+/// Why: BN's `crafting_inventory` holds the tool of each implant, of a
+/// switched one only while it runs, and both the need for a tool and the tool
+/// factor read it. How: a hammer job and the lockpick pace, without and with
+/// the implants, then the work goes on after a reload.
+#[test]
+fn an_implant_is_a_tool() {
+    let hammer = |world: &World<'_>| {
+        let mut offers = world.work_offers(Worker::Survivor, &Target::Here);
+        offers.retain(|o| o.job.id == HAMMER.id && o.order.pick.is_empty());
+        assert_eq!(offers.len(), 1);
+        offers.remove(0)
+    };
+    let mut world = implanted(&["bio_tools"]);
+    assert!(hammer(&world).plan.is_err());
+    world.set_bionic("bio_tools", true).unwrap();
+    let offer = hammer(&world);
+    assert!(offer.plan.is_ok() && offer.order.tool.is_none());
+    let report = world.start_work(HAMMER.id, offer.order, 30).unwrap();
+    assert_eq!(report.end, WorkEnd::Spent);
+    let mut fresh = implanted(&["bio_tools"]);
+    fresh.set_bionic("bio_tools", true).unwrap();
+    let mut copy = load(fresh, save(&world)).unwrap();
+    assert_eq!(copy.continue_work(30).unwrap().end, WorkEnd::Spent);
+    copy.set_bionic("bio_tools", false).unwrap();
+    let report = copy.continue_work(30).unwrap();
+    assert!(
+        matches!(report.end, WorkEnd::Stopped(_)),
+        "{:?}",
+        report.end
+    );
+
+    let pace =
+        |installed: &[&str]| implanted(installed).activity_pace("ACT_DISSECT", Worker::Survivor);
+    assert_ne!(pace(&[]), pace(&["bio_surgical_razor"]));
+}
+
+/// The Fixed rate of an activity.
+fn rate(world: &World<'_>, activity: &str, worker: Worker) -> u32 {
+    match world.activity_pace(activity, worker) {
+        Pace::Fixed(rate) => rate,
+        Pace::Worker(_) => panic!("{activity} has a pace"),
+    }
+}
+
+/// Why: acceptance line 2 names skill, stat, light and morale, so the world
+/// must hand each of them to BN's formula. How: fishing (PER, survival, light,
+/// morale, speed) for a survivor, with one of them changed at a time, and
+/// rubble (STR) for a resident with other strength.
+#[test]
+fn the_pace_reads_the_worker() {
+    let mut world = yard();
+    let body = crate::Survivor::new(world.map.catalog());
+    let mut profile = crate::character::CharacterProfile::valley(body, 1);
+    profile.skills.clear();
+    world
+        .set_survivor(profile.survivor(world.map.catalog()))
+        .unwrap();
+    world.enable_training(&profile).unwrap();
+    let fish = |world: &World<'_>| rate(world, "ACT_FISH", Worker::Survivor);
+    let plain = fish(&world);
+
+    let mut trained = world.clone();
+    let training = trained.training.as_mut().unwrap();
+    training.skills.insert("survival".into(), 5);
+    assert!(fish(&trained) > plain);
+
+    let mut sharp = world.clone();
+    sharp.training.as_mut().unwrap().stats.perception += 4;
+    assert!(fish(&sharp) > plain);
+
+    let mut glad = world.clone();
+    let training = glad.training.as_mut().unwrap();
+    (training.ledger, training.morale) = (None, 200);
+    assert!(fish(&glad) > plain);
+
+    let night = Calendar::new(0, 0, 14).unwrap();
+    let mut dark = field(Some(Wave::CURRENT));
+    dark.settlement = None;
+    dark.environment = None;
+    dark.enable_settlement(night).unwrap();
+    dark.enable_environment(night, 2).unwrap();
+    dark.enable_senses(night).unwrap();
+    dark.set_survivor(profile.survivor(dark.map.catalog()))
+        .unwrap();
+    dark.enable_training(&profile).unwrap();
+    assert!(fish(&dark) < plain);
+
+    let people = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    world.enable_community(&people).unwrap();
+    world.spawn_npc("guard", Point { x: 2, y: 0 }).unwrap();
+    let rubble = |world: &World<'_>| rate(world, "ACT_CLEAR_RUBBLE", Worker::Resident(1));
+    let weak = rubble(&world);
+    world.npc_mut(1).strength += 4;
+    assert!(rubble(&world) > weak);
 }

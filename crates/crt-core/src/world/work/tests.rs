@@ -461,3 +461,35 @@ fn only_complex_moves_follow_the_speed() {
     assert_eq!(pace("ACT_PULP"), Pace::Fixed(100));
     assert_eq!(pace("ACT_CRACKING"), Pace::Fixed(50));
 }
+
+/// Why: an activity id that BN does not have gives the pace of a plain job
+/// without any error. How: every id that the sources pass to `activity_pace`
+/// must be in BN's data.
+#[test]
+fn every_named_pace_is_an_activity_of_bn() {
+    fn ids(dir: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                ids(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(path).unwrap();
+                let calls = source.split(concat!("activity_", "pace(")).skip(1);
+                out.extend(calls.filter_map(|call| {
+                    let literal = call.trim_start().strip_prefix('"')?;
+                    Some(literal.split_once('"')?.0.to_owned())
+                }));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    ids(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    assert!(found.iter().any(|id| id == "ACT_CLEAR_RUBBLE"));
+    let data = crate::catalog::checkout::data();
+    for id in found {
+        assert!(data.activity_rule(&id).is_some(), "{id}");
+    }
+}
