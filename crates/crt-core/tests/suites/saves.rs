@@ -6,6 +6,8 @@
 mod bn_save;
 #[path = "../migration.rs"]
 mod migration;
+#[path = "../modded_rows.rs"]
+mod modded_rows;
 #[path = "../mods.rs"]
 mod mods;
 #[path = "../snapshot.rs"]

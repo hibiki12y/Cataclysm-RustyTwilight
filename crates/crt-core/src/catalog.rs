@@ -265,6 +265,7 @@ pub struct Catalog {
     injuries: InjuryRules,
     status: BTreeMap<String, ModifierRule>,
     moods: morale::Moods,
+    tolerated: Vec<String>,
     #[cfg(feature = "lua")]
     pub(crate) damaged_soul: bool,
     options: GameOptions,
@@ -509,6 +510,12 @@ impl Catalog {
     /// The highest intensity of a field.
     pub fn field_levels(&self, kind: FieldKind) -> u8 {
         self.climate.fields[&kind].levels()
+    }
+
+    /// Rows and members that only newer rules read and that could not be read.
+    /// Loading goes on without them. The shipped data has none.
+    pub fn tolerated_rows(&self) -> &[String] {
+        &self.tolerated
     }
 
     pub fn stamina_rules(&self) -> StaminaRules {
@@ -779,6 +786,7 @@ struct Sources {
     injuries: injury::Sources,
     status: BTreeMap<String, ModifierRule>,
     moods: morale::Moods,
+    tolerated: Vec<String>,
     options: options::Loader,
     stamina: stamina::Options,
     needs: food::Options,
@@ -936,11 +944,17 @@ impl Sources {
             }
             "effect_type" => {
                 let row = serde_json::from_str(text)?;
-                ModifierRule::load(&mut self.status, &row)?;
-                self.moods.add_effect(&row)?;
+                ModifierRule::load(&mut self.status, &row, &mut self.tolerated)?;
+                // Releases before wave 2 read neither of these two.
+                let mood = self.moods.add_effect(&row);
+                self.tolerate(mood, file, index);
                 return self.injuries.add_effect(&row);
             }
-            "morale_type" => return self.moods.add_type(text),
+            "morale_type" => {
+                let kind = self.moods.add_type(text);
+                self.tolerate(kind, file, index);
+                return Ok(());
+            }
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "MIGRATION" if self.layer > 0 => {
                 let row: serde_json::Value = serde_json::from_str(text)?;
@@ -1009,9 +1023,14 @@ impl Sources {
                 return optional::insert_revision(&mut self.traps, id, row);
             }
             "terrain" => &mut self.terrain,
-            "vehicle_part" => return self.benches.add_part(text),
+            "vehicle_part" => {
+                let bench = self.benches.add_part(text);
+                self.tolerate(bench, file, index);
+                return Ok(());
+            }
             "furniture" => {
-                self.benches.add_furniture(text)?;
+                let bench = self.benches.add_furniture(text);
+                self.tolerate(bench, file, index);
                 &mut self.furniture
             }
             _ => return Ok(()),
@@ -1046,6 +1065,13 @@ impl Sources {
         Ok(())
     }
 
+    fn tolerate(&mut self, read: Result<()>, file: &Path, index: usize) {
+        if let Err(e) = read {
+            let place = format!("{} entry {index}: {e:#}", file.display());
+            self.tolerated.push(place);
+        }
+    }
+
     fn resolve(mut self) -> Result<Catalog> {
         self.options.each(|name, record| {
             if name == "PLAYER_HEALING_RATE" {
@@ -1064,7 +1090,11 @@ impl Sources {
         // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
-        let items = self.items.resolve(&mut injuries)?;
+        let mut items = self.items.resolve(&mut injuries)?;
+        let mut benches = self.benches.finish();
+        let mut tolerated = self.tolerated;
+        tolerated.append(&mut items.tolerated);
+        tolerated.append(&mut benches.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
         for monster in monsters.definitions.values_mut() {
             monster
@@ -1107,7 +1137,8 @@ impl Sources {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
-            benches: self.benches.finish()?,
+            benches,
+            tolerated,
             groups: self.groups,
             item_groups: self.item_groups,
             original_groups: !self.mission_only && self.migrations.is_empty(),
