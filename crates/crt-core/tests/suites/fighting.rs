@@ -39,6 +39,8 @@ mod ranged;
 mod ranged_catalog;
 #[path = "../reach.rs"]
 mod reach;
+#[path = "../shot_grading.rs"]
+mod shot_grading;
 #[path = "../stamina.rs"]
 mod stamina;
 #[path = "../weapon_attacks.rs"]
