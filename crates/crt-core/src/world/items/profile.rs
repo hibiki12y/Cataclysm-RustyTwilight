@@ -166,10 +166,11 @@ impl World<'_> {
     pub fn tool_charges(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;
         let def = self.item_definition(batch.kind)?;
-        (def.tool_capacity > 0).then(|| {
+        let capacity = self.tool_capacity(id);
+        (capacity > 0).then(|| {
             batch
                 .stored_charges
-                .unwrap_or(def.tool_initial.min(def.tool_capacity))
+                .unwrap_or(def.tool_initial.min(capacity))
         })
     }
 
@@ -751,8 +752,9 @@ impl Outfit {
                     world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
                 }
             } else if def.tool_capacity > 0 {
-                if let Some(level) = gear.charges {
-                    world.items.isolate(id).stored_charges = Some(level.min(def.tool_capacity));
+                let capacity = world.tool_capacity(id);
+                if let Some(level) = gear.charges.filter(|_| capacity > 0) {
+                    world.items.isolate(id).stored_charges = Some(level.min(capacity));
                 }
             } else if kind != Item::Bandage && def.count_by_charges {
                 let mut left = uses;
@@ -798,6 +800,9 @@ impl Outfit {
             // The inventory models liquid and magazines as nested items. A
             // sleeve, belt, attachment or other solid remains usable separately.
             for child in &gear.contents {
+                if world.fit_starting_toolmod(id, kind, child)? {
+                    continue;
+                }
                 // BN stores a mission file inside its digital medium. Keep
                 // the medium's physical ID when the drive is moved or dropped.
                 if let Some(files) = world.items.analysis_files.as_mut().filter(|_| {

@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+pub(crate) use toolmods::{FittedTool, ToolMod};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -264,6 +265,15 @@ pub struct ItemDefinition {
     /// before it raises it to 1 ml.
     #[serde(skip)]
     pub(crate) no_volume: bool,
+    /// `tool_cells` with the magazines that are like them.
+    #[serde(skip)]
+    pub(crate) own_cells: BTreeSet<String>,
+    /// The magazine that this one can replace.
+    #[serde(skip)]
+    pub(crate) reloads_like: Option<String>,
+    /// Present for a TOOLMOD.
+    #[serde(skip)]
+    pub(crate) tool_mod: Option<Box<ToolMod>>,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -1193,6 +1203,7 @@ impl Sources {
                 .insert(item, Box::new(loaded.definition));
         }
         catalog.ranged.finish(&catalog.kinds);
+        toolmods::finish(&mut catalog.definitions);
         Ok(catalog)
     }
 }
@@ -1499,6 +1510,7 @@ impl Loaded {
                 .collect();
         }
         tags(&record, "petfood", &mut def.petfood)?;
+        toolmods::apply(&record, kind, def);
         if record.get("qualities").is_some()
             || record.edit("extend", "qualities").is_some()
             || record.edit("delete", "qualities").is_some()

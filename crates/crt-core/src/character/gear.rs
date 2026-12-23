@@ -145,6 +145,23 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub craft: Option<Box<super::UnfinishedCraft>>,
+    /// The tool modifications inside a tool, in BN's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolmods: Vec<FittedToolMod>,
+}
+
+/// A toolmod inside a tool. It has no id of its own while it is fitted.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FittedToolMod {
+    pub id: String,
+    /// BN's IRREMOVABLE tag: somebody fitted it for good.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
 }
 
 impl NativeItemState {
@@ -152,6 +169,8 @@ impl NativeItemState {
     /// importer also limits the sum over all items. A rule that writes long
     /// text during play must do the same, or the game cannot be saved.
     pub const MAX_BYTES: usize = 1 << 20;
+    /// BN fits one; Lua, debug mode or an edited save can hold more.
+    pub const MAX_TOOLMODS: usize = 16;
 
     /// The state, or None when it holds nothing.
     pub fn nonempty(self) -> Option<Self> {
@@ -173,9 +192,14 @@ impl NativeItemState {
         *self != Self::default()
             && self.fuse != Some(0)
             && self.vars.keys().all(|name| !name.is_empty())
+            && self.toolmods.len() <= Self::MAX_TOOLMODS
             && self
-                .vars
+                .toolmods
                 .iter()
+                .all(|part| !part.id.is_empty() && part.vars.keys().all(|name| !name.is_empty()))
+            && std::iter::once(&self.vars)
+                .chain(self.toolmods.iter().map(|part| &part.vars))
+                .flatten()
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())

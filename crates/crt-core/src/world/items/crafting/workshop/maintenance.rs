@@ -516,7 +516,9 @@ impl World<'_> {
                 .collect();
             copies.sort_unstable();
             for copy in copies {
-                let power = self.power_from(copy, cells);
+                // An adaptor in this copy changes what it takes.
+                let fitted = self.tool_cells(copy).filter(|_| self.toolmods_enabled());
+                let power = self.power_from(copy, fitted.unwrap_or(cells));
                 if let Some((holder, level)) = power.filter(|p| p.1 >= cost) {
                     return Ok((self.gun_repair_plan(id, name, level)?, copy, holder));
                 }

@@ -36,7 +36,7 @@ mod ranged;
 mod rest;
 pub(crate) mod riding;
 mod throws;
-mod toolmods;
+pub(crate) mod toolmods;
 pub(crate) mod transfer;
 mod turrets;
 pub(crate) mod unfinished;

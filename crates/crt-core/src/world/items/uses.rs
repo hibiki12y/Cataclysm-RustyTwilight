@@ -349,8 +349,8 @@ impl<'a> World<'a> {
         if let Some(cell) = self.running_cell(id) {
             return Some((id, cell.1));
         }
-        let kind = self.items.batch(id)?.1.kind;
-        self.power_from(id, self.cells_of(self.item_definition(kind)?))
+        self.items.batch(id)?;
+        self.power_from(id, self.tool_cells(id)?)
     }
 
     /// The same with the given cell types, for tools whose cells BN extends
@@ -490,7 +490,11 @@ impl<'a> World<'a> {
     fn strike_light(&mut self, id: u64, charges: u32) -> bool {
         let kind = self.items.batch(id).expect("carried tool").1.kind;
         let def = self.item_definition(kind).expect("checked tool");
-        if def.tool_capacity == 0 && def.tool_cells.is_empty() {
+        if self
+            .battery_cells(id)
+            .map_or(true, |cells| cells.is_empty())
+            && self.tool_capacity(id) == 0
+        {
             // BN `Character::has_fire` asks `can_use`, also for a lens.
             if self.in_wave(gates::ITEMS_FIRESTARTING) {
                 return self.fire_tool_ready(id);

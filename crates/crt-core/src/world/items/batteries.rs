@@ -81,7 +81,7 @@ impl World<'_> {
                 continue;
             };
             if d.battery_powered
-                && d.tool_capacity > 0
+                && self.tool_capacity(first) > 0
                 && batch.stored_charges.unwrap_or(d.tool_initial) > 0
                 && self.exposed(center, at, radius).is_some()
             {
@@ -346,7 +346,9 @@ impl World<'_> {
                     || self
                         .instance(id)
                         .and_then(|it| self.item_definition(it.kind))
-                        .is_some_and(|def| def.tool_capacity > 0 && charge <= def.tool_capacity)),
+                        .is_some_and(|_| {
+                            self.tool_capacity(id) > 0 && charge <= self.tool_capacity(id)
+                        })),
             "invalid starting charge"
         );
         self.items.isolate(id).stored_charges = Some(charge);

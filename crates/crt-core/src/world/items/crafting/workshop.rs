@@ -739,6 +739,7 @@ impl World<'_> {
                 let skill = report.skill.as_ref().map_or(0, |s| self.skill(s));
                 let int = self
                     .effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+                self.release_toolmods(id, false, location)?;
                 self.apply_consumption(&confirmed.use_items);
                 let mut recovery = Recovery {
                     from_craft,
@@ -870,6 +871,7 @@ impl World<'_> {
             if self.gun_upkeep() {
                 self.spill_gun(id);
             }
+            self.release_toolmods(id, true, self.player)?;
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

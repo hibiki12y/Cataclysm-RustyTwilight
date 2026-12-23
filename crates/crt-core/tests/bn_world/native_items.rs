@@ -668,3 +668,55 @@ fn native_items_import_altruism_and_the_shopkeeper() {
         .unwrap();
     assert_eq!(state(&loaded), state(&w));
 }
+
+/// BN writes a fitted toolmod into the contents of its tool. It must stay
+/// there, with or without the IRREMOVABLE tag, and not become a second item. A
+/// charge beside an adaptor is reported, and an earlier rule set refuses it.
+#[test]
+fn native_items_keep_tool_mods_inside_their_tools() {
+    let fitted = |tool: &str, part: &str, tags: Value| json!({"typeid":tool,"contents":{"items":[{"typeid":part,"item_tags":tags}]}});
+    let mut shears = fitted(
+        "elec_shears",
+        "magazine_battery_medium_mod",
+        json!(["IRREMOVABLE"]),
+    );
+    shears["charges"] = json!(5);
+    let save = source(
+        json!([shears, fitted("two_way_radio", "battery_ups", json!([]))]),
+        json!([fitted(
+            "flashlight",
+            "magazine_battery_heavy_mod",
+            json!(["IRREMOVABLE"])
+        )]),
+    );
+    assert_eq!(
+        save.warnings()
+            .iter()
+            .filter(|w| w.contains("built-in charge"))
+            .collect::<Vec<_>>(),
+        ["The elec_shears takes cells now. Its built-in charge was omitted."]
+    );
+    let w = layered(&save);
+    for (tool, part, fixed) in [
+        ("elec_shears", "magazine_battery_medium_mod", true),
+        ("two_way_radio", "battery_ups", false),
+        ("flashlight", "magazine_battery_heavy_mod", true),
+    ] {
+        let parts = w.toolmods(one(&w, tool));
+        assert_eq!(
+            parts
+                .iter()
+                .map(|p| (p.id.as_str(), p.fixed))
+                .collect::<Vec<_>>(),
+            [(part, fixed)],
+            "{tool}"
+        );
+        assert!(all(&w, part).is_empty(), "{part} is loose");
+    }
+    resume(&save, &w);
+
+    let mut raw = json!(save);
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    assert!(old.validate().is_err());
+}

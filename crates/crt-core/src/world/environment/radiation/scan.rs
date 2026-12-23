@@ -84,7 +84,7 @@ impl World<'_> {
                 }
                 self.items.batches().find_map(|(cell, c)| {
                     (c.position.is_none()
-                        && def.tool_cells.contains(self.item_id(c.kind))
+                        && self.tool_takes(meter, c.kind)
                         && self
                             .battery(cell)
                             .is_some_and(|s| s.charges >= def.charges_per_use))

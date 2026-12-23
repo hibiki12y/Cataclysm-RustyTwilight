@@ -729,6 +729,8 @@ impl BnSave {
                             && s.valid()
                             // The importer resumes no running tool yet.
                             && s.running.is_none()
+                            && (s.toolmods.is_empty()
+                                || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
                             && (s.magazine.is_none() || item.magazine.is_some())

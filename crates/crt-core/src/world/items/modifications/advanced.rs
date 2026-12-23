@@ -114,8 +114,11 @@ impl World<'_> {
             } else {
                 carried()
                     .find(|it| {
-                        self.item_id(it.kind) == "medium_battery_cell"
-                            && self.battery(it.id).is_some_and(|b| b.charges >= charges)
+                        (if self.toolmods_enabled() {
+                            self.tool_takes(kit.id, it.kind)
+                        } else {
+                            self.item_id(it.kind) == "medium_battery_cell"
+                        }) && self.battery(it.id).is_some_and(|b| b.charges >= charges)
                     })
                     .ok_or(missing)?
                     .id
