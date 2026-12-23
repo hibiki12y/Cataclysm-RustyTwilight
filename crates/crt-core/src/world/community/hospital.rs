@@ -25,6 +25,17 @@ pub struct HospitalProgress {
     recorded_at: Option<u64>,
 }
 
+impl HospitalProgress {
+    /// The data of this drive is gone with it.
+    pub(super) fn forget_download(&mut self, drive: u64) {
+        if self.download.as_ref().is_some_and(|d| d.drive == drive) {
+            self.download = None;
+            self.hospital = None;
+            self.recorded_at = None;
+        }
+    }
+}
+
 impl World<'_> {
     pub fn hospital_progress(&self) -> Option<&HospitalProgress> {
         self.community.as_ref()?.state.hospital.as_ref()

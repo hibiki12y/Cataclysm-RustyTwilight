@@ -88,10 +88,16 @@ fn robot_item_rules_must_match_the_import() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// The campaign of the walking scripts, which read exact values.
 fn start(seed: u64) -> Session<'static> {
+    started(seed, crate::mission::CampaignRules::pinned())
+}
+
+fn started(seed: u64, campaign_rules: crate::mission::CampaignRules) -> Session<'static> {
     let (data, maps) = checkout();
     let game = Start {
         campaign: true,
+        campaign_rules,
         seed: Some(seed),
         survivor: Some(Survivor {
             strength: 20,
@@ -141,7 +147,7 @@ fn a_new_campaign_keeps_its_wave_across_a_save_and_a_restart() {
     use serde_json::json;
     let (data, _) = checkout();
     let wave = json!(crt_core::Wave::CURRENT);
-    let mut run = start(42);
+    let mut run = started(42, Default::default());
     run.replay(",14!~2").unwrap();
     let bytes = checkpoint::encode(data, &run).unwrap();
     let game = &serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["game"];

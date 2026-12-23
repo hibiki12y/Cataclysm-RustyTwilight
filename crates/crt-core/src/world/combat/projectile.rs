@@ -4,13 +4,16 @@
 mod payloads;
 
 use super::{
-    AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random, Target,
+    marksmanship::{location, severity},
+    stray_miss, AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact,
+    Random, Target,
 };
 use crate::catalog::{Firearm, Round};
+use crate::gates::COMBAT_LINE_OF_FIRE;
 use crate::{
     world::ranged::{
         angle,
-        flight::{normal_dispersion, partial_dodge},
+        flight::{dodge_share, normal_dispersion, partial_dodge, person_avoid},
     },
     BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
     MOVES_PER_TURN,
@@ -144,48 +147,75 @@ impl Shot<'_> {
     }
 }
 
-/// Creature::deal_projectile_attack uses a wide hit-location variance
-/// for non-character shooters. Accuracy also limits grazing damage.
-fn hit_location(error: f64, rng: &mut Random) -> BodyPart {
-    let hit = (error + rng.uniform() * 1.8 - 0.9).abs();
-    if hit <= 0.1 {
-        return BodyPart::Head;
-    }
-    if hit <= 0.2
-        || (if hit <= 0.5 {
-            rng.below(5) != 0
-        } else if hit <= 0.8 {
-            rng.below(2) == 0
-        } else {
-            rng.below(5) == 0
-        })
-    {
-        return BodyPart::Torso;
-    }
-    [
-        BodyPart::LegL,
-        BodyPart::LegR,
-        BodyPart::ArmL,
-        BodyPart::ArmR,
-    ][rng.below(4) as usize]
+/// How a ranged hit treats the severity of its location.
+#[derive(Clone, Copy)]
+pub(in crate::world) struct WoundRules {
+    /// Accurate acid: factor 1.0, never critical.
+    pub flat: bool,
+    /// Cartridges and the survivor's shots can be critical, spit cannot.
+    pub critical: bool,
+    /// The gun caps at 1.1 and never reports a critical hit.
+    pub no_crits: bool,
+    /// BN keeps every hit on a limb at 1.25, also a critical one.
+    pub cap_all_limbs: bool,
 }
 
-fn severity(error: f64) -> f64 {
+pub(in crate::world) struct Wound {
+    pub part: BodyPart,
+    pub scale: f64,
+    pub critical: bool,
+}
+
+/// Where a hit with this miss distance strikes and how hard. A graze reduces
+/// the units here, before armor; every other hit keeps the factor for after it.
+pub(in crate::world) fn wound(
+    error: f64,
+    rules: WoundRules,
+    units: &mut [DamageUnit],
+    rolls: &mut Random,
+) -> Wound {
+    // BN's variance for a shooter that is no person.
+    let part = location(error, 0.9, Some(0.1), rolls);
+    let mut scale = severity(error);
+    let mut critical = false;
+    if rules.no_crits {
+        // The 9 mm FMJ captures deal 30-31. Round 28 x 1.1 once after armor,
+        // without a random rounding draw.
+        scale = scale.min(1.1);
+    } else if rules.critical && error <= 0.1 {
+        critical = true;
+    }
+    if rules.flat {
+        scale = 1.0;
+    }
+    if (!critical || rules.cap_all_limbs) && !matches!(part, BodyPart::Head | BodyPart::Torso) {
+        scale = scale.min(1.25);
+    }
     if error > 0.8 {
-        (4.0 * (1.0 - error)).max(0.01)
-    } else if error > 0.5 {
-        1.6 - error
-    } else if error > 0.2 {
-        1.766 - error * 4.0 / 3.0
-    } else {
-        1.5
+        for unit in units {
+            unit.amount = (f64::from(unit.amount) * scale).round() as u16;
+        }
+        scale = 1.0;
+    }
+    Wound {
+        part,
+        scale,
+        critical,
     }
 }
 
 impl World<'_> {
     pub(in crate::world) fn traces_monster_projectile(&self, kind: SpecialAttack) -> bool {
+        let spray = matches!(kind, Acid | Boomer);
         self.native_companion_actions_enabled()
-            && (kind.companion_projectile() || self.is_riding() && matches!(kind, Acid | Boomer))
+            && (kind.companion_projectile() || self.is_riding() && spray)
+            || spray && self.traces_on_foot()
+    }
+
+    /// Ordinary acid and bile fly at a survivor on foot too, past whoever
+    /// stands on the way.
+    pub(in crate::world) fn traces_on_foot(&self) -> bool {
+        self.in_wave(COMBAT_LINE_OF_FIRE) && self.combat_enabled() && self.mounts.is_some()
     }
 
     fn aim_projectile(&mut self, index: usize, kind: SpecialAttack, now: u64) -> Shot<'static> {
@@ -223,7 +253,7 @@ impl World<'_> {
         }
     }
 
-    fn projectile_dodge(&mut self, defender: Target, now: u64) -> f32 {
+    pub(super) fn projectile_dodge(&mut self, defender: Target, now: u64) -> f32 {
         match defender {
             Target::Player => {
                 let buffs = self.martial_bonuses(self.weapon(), now);
@@ -237,7 +267,8 @@ impl World<'_> {
                 m.definition
                     .map_or(0.0, |d| self.monster_dodge(m, d.combat.dodge, now).max(0.))
             }
-            // Residents have no dodge value yet, in melee as well.
+            Target::Resident(id) if self.in_wave(COMBAT_LINE_OF_FIRE) => self.resident_dodge(id),
+            // Earlier campaigns give a resident no dodge value.
             Target::Resident(_) | Target::Vehicle { .. } => 0.0,
         }
     }
@@ -355,17 +386,27 @@ impl World<'_> {
         if let (true, Combatant::Monster(id)) = (mounted, &report.defender) {
             report.aimed_mount = Some(id.clone());
         }
-        // Residents and vehicles stop every shot, but only an aimed one hits them.
+        // Vehicles stop every shot, and in earlier campaigns residents do too,
+        // but only an aimed one hits them.
+        let lined = self.in_wave(COMBAT_LINE_OF_FIRE);
         let stopper = matches!(shot.defender, Target::Resident(_) | Target::Vehicle { .. })
             .then_some(shot.aim);
         let mut contact = None;
         for p in steps {
             path.path.push(p);
+            // The corner of a turned vehicle ends the shot before its square.
+            if let Some(walls) = self.vehicle_corner(path.landing, p) {
+                if kind == Some(Boomer) && self.environment.is_some() {
+                    let wall = walls[self.combat_state().rolls.below(2) as usize];
+                    self.place_field_area(FieldKind::Bile, vec![(wall, 3)]);
+                }
+                break;
+            }
             let solid = self.map.standing_cost(p).is_none() || self.vehicle_obstacle(p);
             if kind == Some(Boomer) && self.environment.is_some() {
                 self.place_field_area(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
             }
-            if stopper != Some(p) && (solid || self.npc_at(p).is_some()) {
+            if stopper != Some(p) && (solid || !lined && self.npc_at(p).is_some()) {
                 break;
             }
             let before = std::mem::replace(&mut path.landing, p);
@@ -380,13 +421,20 @@ impl World<'_> {
             }
             let (mut defender, size, miss) = if p == shot.aim {
                 (shot.defender, shot.size, shot.miss())
-            } else if let Some(other @ Target::Monster(_)) = self.target_at(p) {
+            } else {
+                let friendly = matches!(shot.payload, Payload::Bullet { friendly: true, .. });
+                let other = match self.target_at(p) {
+                    Some(other @ Target::Monster(_)) => other,
+                    Some(other @ Target::Resident(_))
+                        if lined && !(friendly && self.spared(shot.origin, p, shot.aim)) =>
+                    {
+                        other
+                    }
+                    _ => continue,
+                };
                 let size = self.defender_size(other);
                 let random = self.combat_state().rolls.uniform();
-                let miss = ((0.1 + random * (1.4 - shot.miss())) / size).max(0.4);
-                (other, size, miss)
-            } else {
-                continue;
+                (other, size, stray_miss(shot.miss(), size, random))
             };
             if miss >= 1.0 {
                 // A shot that misses a blocking car ends at it all the same.
@@ -406,6 +454,7 @@ impl World<'_> {
                 defender = Target::Player;
             }
             let dodge = self.projectile_dodge(defender, now);
+            let person = lined && matches!(defender, Target::Resident(_));
             let rng = &mut self.combat_state().rolls;
             let total = if kind == Some(Boomer) {
                 if rng.below(11) > dodge as u64 || rng.below((dodge as u64).max(1)) == 0 {
@@ -413,6 +462,8 @@ impl World<'_> {
                 } else {
                     1.0
                 }
+            } else if person {
+                miss + dodge_share(person_avoid(dodge), shot.speed(), rng)
             } else {
                 miss + partial_dodge(dodge, shot.speed(), rng)
             };
@@ -458,42 +509,34 @@ impl World<'_> {
             self.combat_state().record(report);
             return;
         }
-        let part = hit_location(error, &mut self.combat_state().rolls);
-        let mut scale = severity(error);
-        let (mut units, cartridge) = match shot.payload {
+        let (mut units, cartridge, no_crits) = match shot.payload {
             Payload::Bullet { gun, round, .. } => {
-                if gun.no_crits {
-                    // The 9 mm FMJ captures deal 30–31. Round 28 × 1.1
-                    // once after armor, without a random rounding draw.
-                    scale = scale.min(1.1);
-                } else if error <= 0.1 {
-                    report.result = HitResult::Critical;
-                }
-                (round.shot.damage.clone(), Some(&round.shot))
+                (round.shot.damage.clone(), Some(&round.shot), gun.no_crits)
             }
-            Payload::Special { damage, .. } => {
-                if kind == Some(AcidAccurate) {
-                    scale = 1.0;
-                }
-                (
-                    vec![DamageUnit {
-                        kind: DamageType::Acid,
-                        amount: damage,
-                        penetration: 0,
-                    }],
-                    None,
-                )
-            }
+            Payload::Special { damage, .. } => (
+                vec![DamageUnit {
+                    kind: DamageType::Acid,
+                    amount: damage,
+                    penetration: 0,
+                }],
+                None,
+                false,
+            ),
         };
-        if report.result != HitResult::Critical && !matches!(part, BodyPart::Head | BodyPart::Torso)
-        {
-            scale = scale.min(1.25);
-        }
-        if error > 0.8 {
-            for unit in &mut units {
-                unit.amount = (f64::from(unit.amount) * scale).round() as u16;
-            }
-            scale = 1.0;
+        let rules = WoundRules {
+            flat: kind == Some(AcidAccurate),
+            critical: cartridge.is_some(),
+            no_crits,
+            cap_all_limbs: matches!(defender, Target::Resident(_))
+                && self.in_wave(COMBAT_LINE_OF_FIRE),
+        };
+        let Wound {
+            part,
+            scale,
+            critical,
+        } = wound(error, rules, &mut units, &mut self.combat_state().rolls);
+        if critical {
+            report.result = HitResult::Critical;
         }
         let impact = Impact {
             units: &units,

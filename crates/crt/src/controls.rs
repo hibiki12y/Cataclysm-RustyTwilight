@@ -12,7 +12,7 @@ mod diary;
 mod dormant;
 mod extraction;
 mod homestead;
-pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
+pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
 mod layers;
 mod levels;

@@ -484,6 +484,41 @@ impl World<'_> {
             .fungal_penalty = penalty;
     }
 
+    fn burn_contact(&mut self, fire: u8, mut rng: Random) {
+        let regions: &[ThermalPart] = if self.posture() == Posture::Prone {
+            &MAIN
+        } else {
+            const FIRE: [ThermalPart; 9] =
+                [HandL, HandR, ArmL, ArmR, Torso, FootL, FootR, LegL, LegR];
+            &FIRE[match fire {
+                3 => 0,
+                2 => 4,
+                _ => 5,
+            }..]
+        };
+        for &region in regions {
+            let raw = roll(&mut rng, u16::from(fire), 3 * u16::from(fire) + 3);
+            self.contact_hit(region, EnvironmentalHarm::Heat, raw, &mut rng);
+        }
+    }
+
+    /// Acid and fire on the survivor at once, for a field that appears on
+    /// them. The next second brings the usual contact.
+    pub(in crate::world) fn touch_fields(&mut self, rolls: &mut Random) {
+        if !self.hazard_fields_enabled() {
+            return;
+        }
+        let acid = self.contact_intensity(Acid);
+        if acid > 0 {
+            let second = self.elapsed_moves / u64::from(crate::MOVES_PER_TURN);
+            self.acid_contact(acid, second, Random(rolls.next()));
+        }
+        let fire = self.contact_intensity(Fire);
+        if fire > 0 {
+            self.burn_contact(fire, Random(rolls.next()));
+        }
+    }
+
     pub(super) fn contact_fields(&mut self, second: u64) {
         let acid = self.contact_intensity(Acid);
         if acid > 0 {
@@ -491,22 +526,8 @@ impl World<'_> {
         }
         let fire = self.contact_intensity(Fire);
         if fire > 0 {
-            let mut rng = self.field_rolls(second, Fire, 0);
-            let regions: &[ThermalPart] = if self.posture() == Posture::Prone {
-                &MAIN
-            } else {
-                const FIRE: [ThermalPart; 9] =
-                    [HandL, HandR, ArmL, ArmR, Torso, FootL, FootR, LegL, LegR];
-                &FIRE[match fire {
-                    3 => 0,
-                    2 => 4,
-                    _ => 5,
-                }..]
-            };
-            for &region in regions {
-                let raw = roll(&mut rng, u16::from(fire), 3 * u16::from(fire) + 3);
-                self.contact_hit(region, EnvironmentalHarm::Heat, raw, &mut rng);
-            }
+            let rng = self.field_rolls(second, Fire, 0);
+            self.burn_contact(fire, rng);
         }
         let electric = self.contact_intensity(Electricity);
         if electric > 0 {

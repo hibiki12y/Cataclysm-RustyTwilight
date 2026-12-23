@@ -76,6 +76,9 @@ const FACINGS: [Direction; 8] = [
 ];
 const MAX_VEHICLES: usize = 4096;
 const MAX_PARTS: usize = 4096;
+/// The `folded_item` of a vehicle whose package was destroyed. Item ids
+/// start at one.
+const NO_PACKAGE: u64 = 0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -266,6 +269,30 @@ impl Vehicle {
             .filter(|p| p.hp > 0)
             .map(|p| (p, &data.parts()[&p.part]))
     }
+    /// The working parts with a flag. Whether a mount blocks movement and
+    /// whether it closes a corner is asked here, so that both stay alike.
+    fn flagged<'a>(
+        &'a self,
+        data: &'a VehicleCatalog,
+        flag: &'a str,
+    ) -> impl Iterator<Item = &'a VehiclePart> {
+        self.working(data)
+            .filter(move |(_, d)| d.flags.contains(flag))
+            .map(|(p, _)| p)
+    }
+    /// Whether walls of this vehicle close the diagonal step between these two
+    /// squares. BN blocks it when the walls sit on neighbouring mounts and one
+    /// end of the step belongs to the vehicle.
+    fn closes(&self, data: &VehicleCatalog, walls: [Point; 2], step: [Point; 2]) -> bool {
+        let mounts = |at: Point| {
+            self.flagged(data, "OBSTACLE")
+                .filter(move |p| self.position(p.offset) == Some(at))
+                .map(|p| p.offset)
+        };
+        step.iter().any(|&p| self.occupies(p))
+            && mounts(walls[0])
+                .any(|a| mounts(walls[1]).any(|b| a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1))
+    }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
             .filter(|(_, d)| d.flags.contains("BOARDABLE"))
@@ -407,15 +434,22 @@ impl World<'_> {
         }
         aisle
     }
+    /// The walls of one vehicle close the step, see [`Vehicle::closes`].
+    pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
+        self.vehicle_at(walls[0]).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle.closes(data, walls, step)
+        })
+    }
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
         self.vehicle_mount_flag(p, "OBSTACLE")
     }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle.working(data).any(|(part, def)| {
-                vehicle.position(part.offset) == Some(p) && def.flags.contains(flag)
-            })
+            vehicle
+                .flagged(data, flag)
+                .any(|part| vehicle.position(part.offset) == Some(p))
         })
     }
 

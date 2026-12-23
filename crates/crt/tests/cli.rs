@@ -1505,3 +1505,20 @@ fn an_encounter_can_draw_and_fire_a_carried_arrow() {
         9
     );
 }
+
+/// A language without screen text prints the English screen. A short name
+/// that two languages share is refused with the ids to choose from.
+#[test]
+fn any_of_the_13_languages_can_be_named() {
+    let data = "../../data/json/furniture_and_terrain";
+    let frame = |lang| success(&["--data-dir", data, "--lang", lang]);
+    assert_eq!(frame("fr_FR"), frame("en"));
+    assert_eq!(frame("ko_KR"), frame("ko"));
+    let output = run(&["--lang", "es"]);
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success());
+    assert!(
+        error.contains("es_AR") && error.contains("es_ES"),
+        "{error}"
+    );
+}

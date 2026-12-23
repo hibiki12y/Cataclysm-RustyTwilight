@@ -1947,6 +1947,74 @@ mod tests {
         assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
     }
 
+    /// The report of a cut has three fields of its own: ruined, failed and
+    /// mourned. Butcher a person in a new game, save the state of the mission,
+    /// load it and compare. Then write other values into the saved state: the
+    /// load takes what the rules can report and refuses the rest.
+    #[test]
+    fn the_report_of_a_cut_survives_a_save() {
+        let (data, maps) = crate::client::tests::checkout();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor {
+                strength: 20,
+                melee: 10,
+                ..crt_core::Survivor::new(data)
+            }),
+            ..Default::default()
+        };
+        let mut mission = start.build(data, Some(maps)).unwrap();
+        let world = &mut mission.world;
+        let knife = data.item_kind("knife_butcher").unwrap();
+        world.give_starting_item(knife).unwrap();
+        let here = world.player();
+        let beside = [('d', 1, 0), ('a', -1, 0), ('s', 0, 1), ('w', 0, -1)];
+        let (toward, ..) = beside
+            .into_iter()
+            .find(|&(_, x, y)| {
+                let at = crt_core::Point {
+                    x: here.x.wrapping_add_signed(x),
+                    y: here.y.wrapping_add_signed(y),
+                };
+                world.spawn_monster(at, "mon_feral_human_pipe").is_ok()
+            })
+            .expect("a free square");
+        let initial = mission.clone();
+        let mut session = Session::new(mission);
+        for _ in 0..60 {
+            if session.mission.world.corpses().count() > 0 {
+                break;
+            }
+            session.key(toward).unwrap();
+        }
+        session.replay("@c").unwrap();
+        session.key('y').unwrap();
+        let report = session.mission.campaign.as_ref().unwrap().tactics_report;
+        assert!(report.unwrap().mourned);
+
+        let bytes = encode(data, &session).unwrap();
+        let load = |change: serde_json::Value| -> Result<_> {
+            let saved = parse(&bytes)?;
+            let mut state = serde_json::to_value(&saved.state)?;
+            for (key, value) in change.as_object().unwrap() {
+                state["tactics_report"][key] = value.clone();
+            }
+            let state: state::MissionState = serde_json::from_value(state)?;
+            let mut fresh = Session::new(initial.clone());
+            state.restore(&mut fresh, &saved, data)?;
+            Ok(fresh.mission.campaign.and_then(|c| c.tactics_report))
+        };
+        assert_eq!(load(serde_json::json!({})).unwrap(), report);
+        let ruined = load(serde_json::json!({"ruined":true,"products":0})).unwrap();
+        assert!(ruined.unwrap().ruined);
+        let failed = load(serde_json::json!({"failed":2})).unwrap();
+        assert_eq!(failed.unwrap().failed, 2);
+        assert!(load(serde_json::json!({"ruined":true})).is_err());
+        assert!(load(serde_json::json!({"ruined":true,"products":0,"failed":2})).is_err());
+    }
+
     /// Kill the prisoner, collect the loot and wait past the former 64 KiB limit.
     /// Restoring the snapshot must preserve elapsed time, actors and physical ids.
     #[test]

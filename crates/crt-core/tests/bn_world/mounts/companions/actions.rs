@@ -876,6 +876,36 @@ fn sap_interception_keeps_the_shooters_cooldown_and_never_credits_the_rider() {
     panic!("missing interception or pass-through");
 }
 
+/// A resident in the way of a spit at a mount can be hit by it. The report
+/// still names the mount that was aimed at, and the game opens again from it.
+#[test]
+fn a_resident_who_intercepts_a_shot_at_a_mount_is_saved() {
+    let raw = shooter("mon_slug_giant", "mon_horse", false, None);
+    let s = arena(raw, "t_grass");
+    let start = || {
+        let mut w = outside(&s);
+        let shooter = w.monsters().last().unwrap().position;
+        let between = shooter.neighbor(West).unwrap();
+        w.spawn_npc("survivor_camper", between).unwrap();
+        w
+    };
+    let base = start();
+    let found = (0..96).any(|seed| {
+        let mut w = base.clone();
+        w.seed_combat(seed);
+        w.advance_time(50).unwrap();
+        let hit = &w.combat_report().unwrap().attacks[0];
+        let struck = hit.defender == Combatant::Resident(1) && hit.result == HitResult::Hit;
+        if struck {
+            assert_eq!(hit.aimed_mount.as_deref(), Some("mon_horse"));
+            assert!(hit.part.is_some());
+            resume_from(start(), &w);
+        }
+        struck
+    });
+    assert!(found);
+}
+
 /// Only the actual defender gets the coating. A closed cockpit keeps
 /// the pilot safe even when a normal mount would have diverted the shot.
 #[test]

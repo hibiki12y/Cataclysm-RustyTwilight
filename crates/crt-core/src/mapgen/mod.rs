@@ -41,6 +41,7 @@ use crate::{random::Random, Catalog, Map, Point};
 pub(crate) use groups::MonsterGroups;
 pub(crate) use item_groups::ItemGroups;
 pub use item_groups::ItemSource;
+pub(crate) use item_groups::Outputs;
 use known::Known;
 pub use library::MapLibrary;
 use loot::{ItemPlacement, LootPlacement};

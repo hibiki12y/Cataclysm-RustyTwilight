@@ -220,6 +220,8 @@ pub(super) struct Source {
     bash: Option<Value>,
     transforms_into: Option<String>,
     plant_data: Option<Value>,
+    flammable: Option<bool>,
+    deconstruct: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -240,6 +242,17 @@ pub struct SiteRules {
     /// site rules.
     #[serde(skip)]
     pub(crate) plant: Option<Plant>,
+    /// The JSON member `flammable`, which overrides the flags. Bound by
+    /// `Catalog::burn_hash`, outside the hash of the site rules.
+    #[serde(skip)]
+    pub(crate) flammable: Option<bool>,
+    /// The raw BN block of a tile that can be taken apart, bound by
+    /// `Catalog::takedown_hash`.
+    #[serde(skip)]
+    pub(crate) deconstruct: Option<Value>,
+    /// Any `active` data. BN gives electronics practice for taking it apart.
+    #[serde(skip)]
+    pub(crate) powered: bool,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -296,9 +309,13 @@ impl SiteRules {
         }
         if let Some(active) = &s.active {
             self.device = Device::read(active);
+            self.powered = active[0].is_string();
         }
         if let Some(bash) = &s.bash {
             self.bash = Bash::read(bash);
+        }
+        if let Some(block) = &s.deconstruct {
+            self.deconstruct = Some(block.clone());
         }
         if let Some(next) = &s.transforms_into {
             self.transforms_into = Some(next.clone());
@@ -306,6 +323,7 @@ impl SiteRules {
         if let Some(plant) = &s.plant_data {
             self.plant = Some(Plant::read(plant));
         }
+        self.flammable = s.flammable.or(self.flammable);
     }
 }
 
@@ -323,6 +341,9 @@ pub struct Construction {
     pub post_terrain: Option<String>,
     pub post_furniture: Option<String>,
     pub requirements: Value,
+    /// Read by newer games only. `site_hash` must not record it.
+    #[serde(skip)]
+    pub rules: super::BuildRules,
 }
 
 impl Construction {
@@ -362,6 +383,7 @@ impl Construction {
             .transpose()?
             .unwrap_or_default();
         let check_empty = raw["pre_special"] == "check_empty";
+        let rules = super::BuildRules::read(&raw);
         let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
         let pre_terrain = field("pre_terrain");
         let post_terrain = field("post_terrain");
@@ -385,6 +407,7 @@ impl Construction {
             post_terrain,
             post_furniture,
             requirements: raw,
+            rules,
         }))
     }
 }
@@ -468,6 +491,23 @@ impl Catalog {
         for def in self.item_definitions() {
             if let Some(seed) = &def.ammo_seed {
                 hash.record(&(&def.id, seed))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+}
+
+impl Catalog {
+    /// Extend the site rules by what an unfinished construction of BN reads
+    /// when it is taken down: where its materials can lie, and which of them
+    /// spill.
+    pub(crate) fn unfinished_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("unfinished", site))?;
+        self.bind_drop_sites(&mut hash)?;
+        for def in self.item_definitions() {
+            if let Some(field) = def.spill_field {
+                hash.record(&(&def.id, field.id()))?;
             }
         }
         Ok(hash.finish())

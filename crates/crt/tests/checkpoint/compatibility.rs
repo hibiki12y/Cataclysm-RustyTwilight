@@ -36,7 +36,7 @@ fn queries_resolve_dependencies_and_hide_obsolete_mods() {
 /// Compare the alchemist's preview with the campaign and its saved equipment.
 #[test]
 fn selected_catalogs_reach_preview_and_campaign() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = [
         "--mods",
         "Arcana",
@@ -308,7 +308,7 @@ fn a_save_without_its_mod_directory_says_how_to_resume() {
 #[cfg(not(feature = "lua"))]
 #[test]
 fn script_execution_requires_a_lua_build() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let error = crt.run(&["--campaign", "--lua-mods", "speedydex", "--replay", ""]);
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("--features lua"));
@@ -319,7 +319,7 @@ fn script_execution_requires_a_lua_build() {
 #[cfg(feature = "lua")]
 #[test]
 fn lua_stats_require_explicit_consent_on_each_load() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let moved = crt.replay(&[
         "--campaign",
         "--dexterity",
@@ -347,7 +347,7 @@ fn lua_stats_require_explicit_consent_on_each_load() {
 #[cfg(feature = "lua")]
 #[test]
 fn lua_save_and_load_hooks_round_trip() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "saveload_lua_test";
     crt.replay(&[
         "--campaign",
@@ -423,7 +423,7 @@ fn imported_loadout_and_style_follow_the_selected_start() {
 #[cfg(feature = "lua")]
 #[test]
 fn lua_speed_reaches_non_valley_starts_and_their_saves() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = ["--lua-mods", "speedydex"];
     let start = crt.replay(
         &[
@@ -454,7 +454,7 @@ fn lua_speed_reaches_non_valley_starts_and_their_saves() {
 /// generated monsters. Keep the empty start reproducible across a reload.
 #[test]
 fn wildlife_only_removes_zombies_without_preventing_campaign_creation() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let state = crt.replay(&[
         "--mods",
         "Only_Wildlife",
@@ -472,7 +472,7 @@ fn wildlife_only_removes_zombies_without_preventing_campaign_creation() {
 /// A single copy and its learned spell must survive a fresh process.
 #[test]
 fn magical_nights_overlay_keeps_one_starter_book() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--mods",
@@ -511,7 +511,7 @@ fn alternate_graphics_slots_cannot_overwrite_the_import() {
 #[cfg(feature = "lua")]
 #[test]
 fn weather_and_skill_scripts_resume_together() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let ids = "weather_variants,skills_through_kills";
     let first = crt.replay(&[
         "--campaign",
@@ -558,7 +558,7 @@ fn weather_and_skill_scripts_resume_together() {
 #[cfg(feature = "lua")]
 #[test]
 fn npc_script_must_allow_the_interaction_before_trade() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "npc_lua_hook_test";
     let args = [
         "--campaign",
@@ -642,7 +642,7 @@ fn haircut_menu_resumes_on_the_same_tool_and_color() {
 #[cfg(feature = "lua")]
 #[test]
 fn explicit_training_robots_resume_their_separate_cooldowns() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "lua_special_attack_demo";
     let setup = ["--campaign", "--lua-mods", id, "--lua-training", "--replay"];
     crt.reject(&["--campaign", "--mods", id, "--lua-training", "--replay", ""]);
@@ -760,7 +760,9 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     fs::remove_dir_all(dir).unwrap();
     let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
     assert_eq!(moved["fields"], json!({"fd_fire":2,"fd_smoke":1}));
-    assert_eq!(moved["field_ages"], json!({"fd_fire":-13,"fd_smoke":15}));
+    // The fire burns by the second: this one gets 10 per level and 1 older on
+    // its wooden floor, and smoke still ages by the minute.
+    assert_eq!(moved["field_ages"], json!({"fd_fire":8,"fd_smoke":15}));
     assert_eq!(moved["grid"]["stored_kj"], 734);
     assert_eq!(
         direct,
@@ -1052,7 +1054,7 @@ fn tablet_scan_and_library_follow_the_imported_device() {
 #[cfg(feature = "lua")]
 #[test]
 fn civilian_options_persist_across_replay() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let flags = ["--lua-mods", "civilians"];
     let start = crt.replay(
         &[
@@ -1075,7 +1077,7 @@ fn civilian_options_persist_across_replay() {
 #[cfg(feature = "lua")]
 #[test]
 fn callback_questions_resume_without_granting_items_twice() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "callback_lua_test";
     let first = crt.replay(&[
         "--campaign",
@@ -1200,7 +1202,7 @@ fn drone_controller_and_actor_survive_resume() {
 #[cfg(feature = "lua")]
 #[test]
 fn rpg_class_menu_survives_a_process_boundary() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "rpg_system";
     let pending = crt.replay(&[
         "--campaign",
@@ -1813,7 +1815,7 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
 #[cfg(feature = "lua")]
 #[test]
 fn rpg_mage_uses_the_same_mana_rules_across_processes() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "rpg_system";
     let chosen = crt.replay(&[
         "--campaign",
@@ -1854,7 +1856,7 @@ fn rpg_mage_uses_the_same_mana_rules_across_processes() {
 #[cfg(feature = "lua")]
 #[test]
 fn rpg_trait_selection_is_stable_across_restarts() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "rpg_system";
     let initial = crt.replay(&[
         "--campaign",
@@ -1949,7 +1951,7 @@ fn imported_neighborhood_before_traps_omits_the_count() {
 #[cfg(feature = "lua")]
 #[test]
 fn rpg_scaling_survives_a_saved_nested_menu() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let id = "rpg_system";
     let open = crt.replay(&[
         "--campaign",

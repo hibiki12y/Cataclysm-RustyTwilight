@@ -7,7 +7,7 @@ use super::*;
 /// must preserve the shield, its spare and the cost of the earlier switch.
 #[test]
 fn riot_shield_selection_survives_a_process_restart() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--strength",
@@ -98,7 +98,7 @@ fn legacy_shields_keep_their_original_armor_and_weapon_wear() {
 /// unfinished row number, then resume the free technique selection.
 #[test]
 fn manual_and_technique_resume_without_charging_twice() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--melee",
@@ -135,7 +135,7 @@ fn manual_and_technique_resume_without_charging_twice() {
 /// monster's attack clock and escape roll must survive a mid-menu save.
 #[test]
 fn a_grab_keeps_the_same_deadline_and_escape_roll() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let held = crt.replay(&[
         "--campaign",
         "--seed",
@@ -168,7 +168,7 @@ fn a_grab_keeps_the_same_deadline_and_escape_roll() {
 /// a second pulp without replacing the saved result.
 #[test]
 fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@c", "--save", SAVE]);
     let body = &menu["tactics"]["corpses"][0];
     assert_eq!(body["monster"], "mon_zombie_rot");
@@ -222,7 +222,7 @@ fn an_older_eastbound_trip_keeps_its_combat_timing() {
 /// Compare actual CLI saves, retaining its original hospital spawn identity.
 #[test]
 fn a_hospital_pursuer_crosses_the_gate_after_reloading() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = ["--campaign", "--site", "hospital", "--seed", "42"];
     let first = crt.replay(&[&start[..], &["--replay", "aa...", "--save", SAVE]].concat());
     let count = first["tactics"]["pursuers"].as_u64().unwrap();
@@ -245,7 +245,7 @@ fn a_hospital_pursuer_crosses_the_gate_after_reloading() {
 /// compare against a single replay. Switching copies clears the choice.
 #[test]
 fn a_weapon_attack_can_be_selected_across_processes() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = ["--campaign", "--shelter-item", "q_staff"];
     let game = |keys: &str| crt.replay(&[&start[..], &["--replay", keys]].concat());
     let menu = crt.replay(&[&start[..], &["--replay", "w;12e@w3", "--save", SAVE]].concat());
@@ -286,7 +286,7 @@ fn a_weapon_attack_can_be_selected_across_processes() {
 /// pass its expiration, and compare reactivation with uninterrupted play.
 #[test]
 fn capoeira_selection_survives_expiry_and_a_second_process() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--freeform",
@@ -327,7 +327,7 @@ fn capoeira_selection_survives_expiry_and_a_second_process() {
 /// rolls, damage, statuses and move cost with an uninterrupted campaign.
 #[test]
 fn automatic_techniques_resume_in_the_middle_of_the_valley_fight() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--freeform",
@@ -364,7 +364,7 @@ fn automatic_techniques_resume_in_the_middle_of_the_valley_fight() {
 /// Leaving the stance must immediately restore quarterstaff techniques and damage.
 #[test]
 fn martial_stance_preserves_the_selected_staff_attack_after_restart() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let initial = [
         "--campaign",
         "--seed",
@@ -443,7 +443,7 @@ fn technique_checks_preserve_a_snatch_with_a_knife_equipped() {
 /// remaining rounds and every projectile roll must match continuous play.
 #[test]
 fn burst_fire_resumes_an_aimed_rifle_and_the_last_report() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = [
         "--campaign",
         "--seed",

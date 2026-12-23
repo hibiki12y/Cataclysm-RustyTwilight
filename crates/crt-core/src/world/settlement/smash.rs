@@ -20,6 +20,7 @@ use super::{index, overhead::Overhead, World};
 use crate::{
     overmap::{LevelCoord, Vertical},
     random::Random,
+    world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
     Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, Point, MOVES_PER_TURN,
 };
@@ -50,13 +51,16 @@ enum Blow {
     Force(u16),
     /// A blast, which only has to reach the lowest resistance.
     Pressure(u16),
+    /// One pass of a blast, at a place between the lowest and the highest
+    /// resistance that its distance gives (BN `map::bash_ter_furn`).
+    Wave { force: u16, factor: f64 },
 }
 
 /// One square of one visited floor.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct Spot {
-    zone: String,
-    at: Point,
+pub(super) struct Spot {
+    pub(super) zone: String,
+    pub(super) at: Point,
 }
 
 enum Victim {
@@ -68,7 +72,7 @@ enum Victim {
 
 /// Drawn while tiles fall and dealt when they have come to rest, because a
 /// death can roll dice and break tiles of its own.
-struct Hurt {
+pub(in crate::world) struct Hurt {
     zone: String,
     victim: Victim,
     damage: u16,
@@ -184,15 +188,46 @@ impl<'a> World<'a> {
         }
     }
 
+    /// Break at most one layer of any tile of the active floor. The caller
+    /// deals the falls with [`World::deal_in`].
+    pub(in crate::world) fn batter(
+        &mut self,
+        p: Point,
+        force: u16,
+        factor: f64,
+        rolls: &mut Random,
+    ) -> Vec<Hurt> {
+        // A tile without a result simply stands.
+        self.smash(p, Blow::Wave { force, factor }, rolls)
+            .map_or_else(|_| Vec::new(), |w| w.hurts)
+    }
+
+    /// The falls of a blast. A monster that dies of them joins the queue of
+    /// this blast, and a passenger leaves the seat.
+    pub(in crate::world) fn deal_in(&mut self, hurts: Vec<Hurt>, blasts: &mut BlastQueue) {
+        for hurt in hurts {
+            match hurt.victim {
+                Victim::Monster(slot) if hurt.zone == self.active_zone() && hurt.damage > 0 => {
+                    if let Some(i) = self.monster_index(slot) {
+                        self.hit_in(i, u32::from(hurt.damage), KillCredit::Other, blasts);
+                    }
+                }
+                _ => self.deal(vec![hurt]),
+            }
+        }
+        self.release_dead_riders();
+    }
+
     /// Break one tile of the active floor. The dice come in the order
     /// resistance, debris, collapse.
     fn smash(&mut self, p: Point, blow: Blow, rolls: &mut Random) -> Result<Wreck> {
-        let pressure = matches!(blow, Blow::Pressure(_));
+        let pressure = matches!(blow, Blow::Pressure(_) | Blow::Wave { .. });
         let (cell, bash) = self.bash_result(p, pressure)?;
         let [low, high] = self.resistance(p, bash);
         let broken = match blow {
             Blow::Force(n) => n >= low + rolls.below(1 + u64::from(high - low)) as u16,
             Blow::Pressure(n) => n >= low,
+            Blow::Wave { force, factor } => force >= low + (factor * f64::from(high - low)) as u16,
         };
         if !broken {
             return Ok(Wreck::default());
@@ -221,6 +256,23 @@ impl<'a> World<'a> {
             self.refresh_senses();
         }
         Ok(Wreck { broken, hurts })
+    }
+
+    /// Fire consumes a tile: BN sets the new terrain or furniture directly,
+    /// without debris, collapse or damage. Stairs hold, and without a
+    /// settlement record nothing can be edited.
+    pub(in crate::world) fn burn_tile(&mut self, p: Point, cell: Cell<'a>) {
+        if self.settlement.is_none()
+            || self
+                .map
+                .at(p)
+                .map_or(true, |old| stairs(old) && old.terrain.id != cell.terrain.id)
+        {
+            return;
+        }
+        let i = index(&self.map, p);
+        self.site_mut().crops.remove(&i);
+        self.edit_site(p, cell);
     }
 
     /// Resolve a data-defined transition before changing the map or rolling
@@ -356,7 +408,7 @@ impl<'a> World<'a> {
 
     /// The visited floor whose squares lie exactly above or below this one.
     /// Joined buildings and the valley place their floors differently.
-    pub(super) fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
+    pub(in crate::world) fn floor_beside(&self, zone: &str, dir: Vertical) -> Option<String> {
         let map = self.zone_map(zone)?;
         let up = dir == Vertical::Up;
         let other = if let Some(native) = &map.native {
@@ -385,7 +437,7 @@ impl<'a> World<'a> {
         aligned.then_some(other)
     }
 
-    fn cell_at(&self, spot: &Spot) -> Option<Cell<'a>> {
+    pub(super) fn cell_at(&self, spot: &Spot) -> Option<Cell<'a>> {
         self.zone_map(&spot.zone)?.resident(spot.at)
     }
 
@@ -631,7 +683,7 @@ impl<'a> World<'a> {
         }
     }
 
-    fn clear_away(&mut self, spot: &Spot, cell: Cell<'a>) {
+    pub(super) fn clear_away(&mut self, spot: &Spot, cell: Cell<'a>) {
         let stands = self
             .cell_at(spot)
             .is_some_and(|old| same_furniture(old, cell));
@@ -691,7 +743,7 @@ impl<'a> World<'a> {
         self.collapse
     }
 
-    fn actors(&self, zone: &str) -> &[Monster<'a>] {
+    pub(super) fn actors(&self, zone: &str) -> &[Monster<'a>] {
         if zone == self.active_zone() {
             &self.zombies
         } else {
@@ -742,9 +794,24 @@ impl<'a> World<'a> {
         self.drop_bodies(from, to);
     }
 
+    /// Things that came to lie over a hole of the active map fall to the
+    /// first visited floor under it. They stay if nobody has been there.
+    pub(super) fn drop_through(&mut self, at: Point) {
+        let zone = self.active_zone().to_owned();
+        let Some(below) = self.floor_beside(&zone, Vertical::Down) else {
+            return;
+        };
+        let (landing, _) = self.footing_below(&Spot { zone: below, at });
+        let (from, to) = ((&*zone, at), (&*landing.zone, at));
+        self.drop_ground(from, to);
+        if self.bodies_can_fall(&zone, at) {
+            self.drop_bodies(from, to);
+        }
+    }
+
     /// The first floor on the way down from a hole over this square, and how
     /// many storeys that is, as in BN `map::drop_items`.
-    fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
+    pub(super) fn footing_below(&self, lower: &Spot) -> (Spot, u32) {
         let (mut spot, mut storeys) = (lower.clone(), 1);
         while self.level_of(&spot.zone) != 0
             && self
@@ -789,7 +856,7 @@ impl<'a> World<'a> {
     /// Mission creatures and those about to follow the survivor stay. So does
     /// one that has lived on after the floor below came to a halt, because
     /// its timers would lie in the future there.
-    fn can_drop(&self, m: &Monster<'_>, zone: &str, landing: &Spot) -> bool {
+    pub(super) fn can_drop(&self, m: &Monster<'_>, zone: &str, landing: &Spot) -> bool {
         self.advanced_tactics_enabled()
             && self.lifecycle.is_some()
             && !self.has_pursuits()
@@ -804,7 +871,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `monster::impact` after a fall.
-    fn drop_monster(
+    pub(super) fn drop_monster(
         &mut self,
         i: usize,
         upper: &Spot,
@@ -855,7 +922,7 @@ impl<'a> World<'a> {
         Some(())
     }
 
-    fn deal(&mut self, hurts: Vec<Hurt>) {
+    pub(super) fn deal(&mut self, hurts: Vec<Hurt>) {
         for Hurt {
             zone,
             victim,

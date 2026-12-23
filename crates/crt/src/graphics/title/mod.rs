@@ -4,15 +4,15 @@
 mod paint;
 mod selection;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use super::{key_char, with_window, Storage, Window};
 use crate::{
     checkpoint::{self, Autosave, Slot},
     controls::Session,
-    view::Language,
+    translate::{Languages, Locale, LOCALES},
 };
 use anyhow::{Context, Result};
-use crt_core::{Catalog, MapLibrary};
+use crt_core::{mods::ModPlan, Catalog, MapLibrary};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::Keycode,
@@ -28,6 +28,7 @@ enum Page {
     Home,
     Create,
     Continue,
+    Language,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
@@ -36,6 +37,7 @@ enum Action {
     Back,
     Quit,
     Language,
+    Speak(usize),
     Confirm,
     Focus(usize),
     Adjust(usize, i32),
@@ -52,6 +54,8 @@ struct Title {
     confirm_overwrite: bool,
     buttons: Vec<(Rect, Action)>,
     cursor: (i32, i32),
+    /// The page and row that the language page returns to.
+    previous: (Page, usize),
 }
 
 /// Only preparation errors can return to the menu. Propagate errors from
@@ -66,13 +70,14 @@ struct Paths<'a> {
 
 pub(crate) fn run(
     data: &Path,
-    language: Language,
+    locale: Option<&'static Locale>,
     save: Option<&Path>,
     auto: Option<&Path>,
 ) -> Result<()> {
     let paths = Paths { data, save, auto };
     let manual = save.unwrap_or_else(|| Path::new("crt-save.json"));
-    with_window(data, language, manual, |window| {
+    let languages = Languages::new(data, None);
+    with_window(data, languages, locale, manual, |window| {
         Title::default().run(window, &paths)
     })
 }
@@ -83,6 +88,7 @@ impl Title {
             Page::Home => 3,
             Page::Create => Field::ALL.len(),
             Page::Continue => 4,
+            Page::Language => LOCALES.len(),
         }
     }
     fn focus(&self, delta: i32) -> Action {
@@ -151,6 +157,9 @@ impl Title {
                     Keycode::RIGHT if create => Some(Adjust(self.index, 1)),
                     Keycode::PAGEUP if create => Some(Adjust(self.index, -10)),
                     Keycode::PAGEDOWN if create => Some(Adjust(self.index, 10)),
+                    Keycode::RETURN | Keycode::KP_ENTER if self.page == Page::Language => {
+                        Some(Speak(self.index))
+                    }
                     Keycode::RETURN | Keycode::KP_ENTER => Some(Confirm),
                     _ => match key_char(k, keymod)? {
                         c @ ('0'..='9' | '\u{8}') if create && self.index == 0 => Some(Digit(c)),
@@ -165,24 +174,52 @@ impl Title {
         }
     }
 
+    /// What an action does to the menu itself. None means that it is done.
+    /// `current` is the row of the language that is in use.
+    fn begin(&mut self, mut action: Action, current: usize) -> Option<Action> {
+        use Action::*;
+        if self.page == Page::Home && action == Confirm {
+            action = [New, Load, Quit][self.index];
+        }
+        self.error = None;
+        if action != Confirm {
+            self.confirm_overwrite = false;
+        }
+        // The language page leaves the draft as it is, also a typed seed.
+        if !matches!(action, Digit(_) | Language) && self.page != Page::Language {
+            self.draft.editing = false;
+        }
+        let open = self.page == Page::Language;
+        match action {
+            Language if !open => {
+                self.previous = (self.page, self.index);
+                self.page = Page::Language;
+                self.index = current;
+                None
+            }
+            Language | Back if open => {
+                (self.page, self.index) = self.previous;
+                None
+            }
+            Speak(_) if open => {
+                (self.page, self.index) = self.previous;
+                Some(action)
+            }
+            _ => Some(action),
+        }
+    }
+
     fn run(&mut self, window: &mut Window, paths: &Paths) -> Result<()> {
         use Action::*;
         loop {
             self.draw(window)?;
-            let Some(mut action) = self.event(window.events.wait_event()) else {
+            let Some(action) = self.event(window.events.wait_event()) else {
                 continue;
             };
-            if self.page == Page::Home && action == Confirm {
-                action = [New, Load, Quit][self.index];
-            }
-            let lang = window.client.language;
-            self.error = None;
-            if action != Confirm {
-                self.confirm_overwrite = false;
-            }
-            if !matches!(action, Digit(_)) {
-                self.draft.editing = false;
-            }
+            let current = window.client.language.locale().index();
+            let Some(action) = self.begin(action, current) else {
+                continue;
+            };
             match action {
                 Quit => break,
                 Back if self.page == Page::Home => break,
@@ -190,12 +227,12 @@ impl Title {
                     self.page = Page::Home;
                     self.index = 0;
                 }
-                Language => {
-                    window.client.language = match lang {
-                        crate::view::Language::Ko => crate::view::Language::En,
-                        crate::view::Language::En => crate::view::Language::Ko,
-                    };
+                Speak(i) => {
+                    window.client.speak(i);
+                    window.client.persist();
+                    self.error = window.client.error.take();
                 }
+                Language => unreachable!("begin turns the page"),
                 New => {
                     if self.creator.is_none() {
                         self.busy(window)?;
@@ -260,7 +297,7 @@ impl Title {
         let creator = self.creator.as_ref().context("No character data")?;
         let game = creator.session(&self.draft)?;
         window.client.slots.active = 0;
-        window.campaign(paths, game, &creator.data, creator.maps(), false)
+        window.campaign(paths, game, &creator.data, creator.maps(), None, false)
     }
 
     fn resume(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
@@ -305,7 +342,7 @@ impl Title {
         crate::mod_notice::print(&data, &[], lang);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;
-        window.campaign(paths, game, &data, &maps, true)
+        window.campaign(paths, game, &data, &maps, plan.as_ref(), true)
     }
 }
 
@@ -316,6 +353,7 @@ impl Window<'_, '_, '_> {
         game: Session<'a>,
         data: &'a Catalog,
         maps: &'a MapLibrary,
+        plan: Option<&ModPlan>,
         resuming: bool,
     ) -> Result<Played> {
         let manual = self.client.slots.paths[self.client.slots.active].clone();
@@ -339,6 +377,13 @@ impl Window<'_, '_, '_> {
             maps: Some(maps),
             load,
         };
+        // Nothing after this returns to the title, so the names of the mods
+        // never show there.
+        self.client.languages.set_mods(plan);
+        let locale = self.client.language.locale();
+        let (language, notices) = self.client.languages.open(locale);
+        self.client.language = language;
+        self.client.error = super::notice_line(&notices, language).or(self.client.error.take());
         let exit = self.play(&mut game, &mut storage).and_then(|()| {
             if paths.save.is_some() {
                 slot.save(&game)?;

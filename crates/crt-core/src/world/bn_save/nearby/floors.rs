@@ -76,10 +76,17 @@ impl Nearby {
         }
         // Corrupt cargo must fail at import time, not make a creature
         // impossible to kill when the first actual drop is attempted.
-        if self.actors.states.iter().any(|row| !row.items.is_empty()) {
+        // The materials of an unfinished construction are placed only when
+        // somebody takes it down.
+        let sites = world.map.native.as_ref().map(|floor| floor.sites.clone());
+        let sites = sites.as_deref().map_or(&[][..], Vec::as_slice);
+        if self.actors.states.iter().any(|row| !row.items.is_empty()) || !sites.is_empty() {
             let mut probe = world.navigation_copy();
             for row in &self.actors.states {
                 probe.place_bn_stack(row.position, &row.items)?;
+            }
+            for (position, site) in sites {
+                probe.place_bn_stack(*position, &site.parts)?;
             }
         }
         Ok(world)

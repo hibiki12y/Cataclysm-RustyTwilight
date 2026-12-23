@@ -6,7 +6,7 @@ use super::{Inventory, Row};
 use crate::character::{NativeItemState, RobotItemState, StartingItem};
 use crate::Catalog;
 use anyhow::{ensure, Context, Result};
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, str::FromStr};
 
@@ -15,6 +15,19 @@ use std::{collections::BTreeMap, str::FromStr};
 /// holds the import and the live copy, so at most half of its size limit is
 /// used even when both importers reach theirs.
 pub(in crate::world::bn_save) const MAX_STATE_BYTES: usize = 4 << 20;
+
+impl Row<'_> {
+    /// BN `item::burnt`, which it leaves out when zero. A loose liquid has no
+    /// state in CRT, and fire never asks for the value of its charges.
+    fn burnt(&self) -> Result<u32> {
+        if self.def.liquid && self.def.count_by_charges {
+            return Ok(0);
+        }
+        let burnt = self.raw.get("burnt").map(i32::deserialize).transpose();
+        let burnt = burnt.context("invalid BN item: burnt")?;
+        Ok(burnt.unwrap_or(0).max(0) as u32)
+    }
+}
 
 /// The variables of one item. BN has written each value as a string. Numbers
 /// come from edited saves.
@@ -138,8 +151,19 @@ impl Inventory<'_> {
     /// count cannot stand for it.
     pub(in crate::world::bn_save) fn keeps_state(&self, raw: &Value) -> Result<bool> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
-        let keeps = row.conjured().is_some() || self.unread(&row).any(|(_, text)| text.is_some());
+        let keeps = row.conjured().is_some()
+            || row.burnt()? > 0
+            || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
+    }
+
+    /// How far fire has damaged this item. A body keeps its own count.
+    pub(super) fn read_burnt(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
+        let burnt = row.burnt()?;
+        if burnt > 0 {
+            gear.native.get_or_insert_with(Default::default).burnt = burnt;
+        }
+        Ok(())
     }
 
     /// Collect what no other step reads.

@@ -27,6 +27,8 @@ mod hand_armor_definitions;
 mod injuries;
 #[path = "../injury_data.rs"]
 mod injury_data;
+#[path = "../line_of_fire.rs"]
+mod line_of_fire;
 #[path = "../martial.rs"]
 mod martial;
 #[path = "../martial_buffs.rs"]
@@ -41,6 +43,8 @@ mod ranged;
 mod ranged_catalog;
 #[path = "../reach.rs"]
 mod reach;
+#[path = "../shot_grading.rs"]
+mod shot_grading;
 #[path = "../stamina.rs"]
 mod stamina;
 #[path = "../weapon_attacks.rs"]

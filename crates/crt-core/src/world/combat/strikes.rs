@@ -1110,9 +1110,13 @@ impl<'a> World<'a> {
                 self.roll_hit_part()
             }
         });
+        // The damage before armour and before rounding, times 100.
+        let mut scaled = None;
         let units = if let Some(p) = profile.filter(|p| !p.damage.is_empty()) {
             let [lo, hi] = p.scale;
             let percent = lo + self.combat_state().rolls.below(1 + u64::from(hi - lo)) as u16;
+            let sum: u64 = p.damage.iter().map(|u| u64::from(u.amount)).sum();
+            scaled = Some(sum * u64::from(percent));
             p.damage
                 .iter()
                 .copied()
@@ -1196,7 +1200,11 @@ impl<'a> World<'a> {
             self.on_melee_block(index, now, remote);
         }
         let before = self.damage_taken;
-        self.resolve_incoming(
+        let hundredths = scaled.unwrap_or_else(|| {
+            let whole: u64 = units.iter().map(|u| u64::from(u.amount)).sum();
+            whole * 100
+        });
+        let dealt = self.resolve_incoming(
             report,
             part,
             units,
@@ -1204,6 +1212,11 @@ impl<'a> World<'a> {
             profile.map(|p| p.armor_percent),
             guard,
         );
+        if self.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS)
+            && def.is_some_and(|d| d.flags.contains("IRRADIATED") && irradiates(d, special))
+        {
+            self.expose_to_strike(hundredths, dealt > 0);
+        }
         if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
             self.infect_bite(part);
         }
@@ -1221,6 +1234,22 @@ impl<'a> World<'a> {
             }
         }
         true
+    }
+}
+
+/// BN irradiates after an ordinary melee attack and after a melee actor of
+/// JSON. The other attacks in C++ deal their damage by themselves.
+fn irradiates(def: &crate::MonsterDefinition, special: Option<crate::SpecialAttack>) -> bool {
+    use crate::SpecialAttack::*;
+    let Some(special) = special else {
+        return true;
+    };
+    match special {
+        Grab | Bite | Scratch | HulkSwing | HulkLift | Impale | LesserImpale | Slam | Inject
+        | Sting | Tentacle | LongSwipe | Stretch | CutThroat | Stagger | Dropkick | Execute => true,
+        Smash => def.tactics.declared.contains_key("smash"),
+        Shriek | ShriekAlert | Howl | Rattle | ShriekStun | Leap | Lunge | Acid | AcidAccurate
+        | AcidBarf | SpitSap | Boomer | Tazer | RangedPull | GrabDrag => false,
     }
 }
 

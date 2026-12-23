@@ -241,7 +241,7 @@ impl<'a> World<'a> {
     }
 
     /// Move an outer item into the table below `into`.
-    fn nest(&mut self, item: u64, into: u64) {
+    pub(in crate::world) fn nest(&mut self, item: u64, into: u64) {
         if self.items.weapon == Some(item) {
             self.items.equip_weapon(None);
         }
@@ -317,23 +317,35 @@ impl<'a> World<'a> {
         }
         let mut all = true;
         for child in children {
-            let mut batch = self.items.nested.remove(child);
-            batch.position = Some(at);
-            self.items
-                .add_ground(at, batch.kind, u32::from(batch.count));
-            self.items.batches.insert(child, batch);
-            let drop = self.settle_overflowing(at, &[child], false);
-            if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
-                // A refused pack goes as a whole. One dismissal of a bandage
-                // pack removes one application.
-                while self.instance(child).is_some() {
-                    self.dismiss_item(child);
-                }
-                all = false;
-            }
+            self.unwrap_item(child, at);
+            all &= self.settle_unwrapped(child, at);
         }
         self.invalidate_visibility();
         all
+    }
+
+    /// Put one nested item on the square `at`, whatever lies there already.
+    /// [`World::settle_unwrapped`] then finds its place.
+    pub(in crate::world) fn unwrap_item(&mut self, child: u64, at: Point) {
+        let mut batch = self.items.nested.remove(child);
+        batch.position = Some(at);
+        self.items
+            .add_ground(at, batch.kind, u32::from(batch.count));
+        self.items.batches.insert(child, batch);
+    }
+
+    /// Answer whether the item found a square. Without one it is gone.
+    pub(in crate::world) fn settle_unwrapped(&mut self, child: u64, at: Point) -> bool {
+        let drop = self.settle_overflowing(at, &[child], false);
+        if !matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
+            return true;
+        }
+        // A refused pack goes as a whole. One dismissal of a bandage pack
+        // removes one application.
+        while self.instance(child).is_some() {
+            self.dismiss_item(child);
+        }
+        false
     }
 
     /// The square on which the contents of `item` land if it ends.

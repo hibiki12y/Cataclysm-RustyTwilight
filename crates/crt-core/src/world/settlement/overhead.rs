@@ -12,6 +12,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{index, point, smash, Site, World};
+use crate::world::gates;
 use crate::{overmap::Vertical, Cell, Construction, Definition, Map, Point};
 
 const AIR: &str = "t_open_air";
@@ -51,6 +52,7 @@ impl Site {
     /// The square is generated anew, with the ceiling of its map.
     pub(super) fn reset_overhead(&mut self, map: &mut Map<'_>, i: u32) {
         self.overhead.remove(&i);
+        map.open_sky(point(map, i), false);
         if let Some(was) = self.ceilings.remove(&i) {
             expose(map, i, was);
         }
@@ -79,14 +81,31 @@ impl Site {
 
 impl<'a> World<'a> {
     pub(super) fn record_overhead(&mut self, zone: &str, p: Point, overhead: Overhead) {
+        // A generated map has no sky mask, so newer games note the opening.
+        let open = overhead == Overhead::Open && self.takedowns_open();
         let (map, site) = self.floor_parts(zone).expect("visited floor");
+        map.open_sky(p, open);
         let i = index(map, p);
         site.set_overhead(map, i, overhead);
     }
 
     /// Place a finished construction. Building never brings down the floor
     /// above, even where the new tile carries less than the old one.
-    pub(super) fn finish_build(&mut self, p: Point, plan: &Construction, cell: Cell<'a>) {
+    pub(super) fn finish_build(
+        &mut self,
+        p: Point,
+        plan: &Construction,
+        cell: Cell<'a>,
+    ) -> Result<u32> {
+        if self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            return self.finish_with_leftovers(p, plan, cell);
+        }
+        self.place_tile(p, plan, cell);
+        self.refresh_senses();
+        Ok(0)
+    }
+
+    pub(super) fn place_tile(&mut self, p: Point, plan: &Construction, cell: Cell<'a>) {
         self.set_site_tile(p, cell);
         if self.in_wave(smash::WAVE) && plan.post_terrain.is_some() {
             self.cover_hole(p, cell.terrain);
@@ -95,7 +114,6 @@ impl<'a> World<'a> {
                 self.roof_over(p, roof);
             }
         }
-        self.refresh_senses();
     }
 
     /// A new floor over a hole is the ceiling of the square below.

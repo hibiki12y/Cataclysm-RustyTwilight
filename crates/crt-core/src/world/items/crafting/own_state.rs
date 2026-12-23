@@ -51,7 +51,10 @@ impl OwnState {
                 || state.running.is_some()
                 || state.fuse.is_some()
                 || state.corpse.is_some();
-            ensure!(state.valid() && !held, "invalid item state");
+            ensure!(
+                state.valid() && !held && (!state.singed() || w.burns_fuel()),
+                "invalid item state"
+            );
         }
         if let Some(state) = &self.robot {
             ensure!(

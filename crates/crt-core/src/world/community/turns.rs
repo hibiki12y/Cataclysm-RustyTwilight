@@ -7,8 +7,8 @@ use crate::{
         combat::{combined, Impact, Target},
         death::KillCredit,
     },
-    AttackReport, BodyPart, Combatant, DamageReport, DamageType, DamageUnit, Direction, Freshness,
-    InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
+    AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
+    Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
 };
 use anyhow::ensure;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -162,10 +162,7 @@ impl World<'_> {
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
-            #[cfg(feature = "lua")]
-            if let Some(session) = &mut self.lua_session {
-                session.notify_committed(crate::mods::Event::NpcKilled);
-            }
+            self.notify_npc_killed();
             Outcome::Killed
         }
     }
@@ -194,6 +191,14 @@ impl World<'_> {
         let practice = landed.then(|| rolls.below(11) as u32);
         self.combat_state().rolls = rolls;
         (lost, practice)
+    }
+
+    /// Tell the mods that the survivor killed a resident.
+    pub(in crate::world) fn notify_npc_killed(&mut self) {
+        #[cfg(feature = "lua")]
+        if let Some(session) = &mut self.lua_session {
+            session.notify_committed(crate::mods::Event::NpcKilled);
+        }
     }
 
     /// An adjacent survivor can be attacked even while the player is outside
@@ -227,7 +232,15 @@ impl World<'_> {
         mut report: AttackReport,
         impact: Impact<'_>,
     ) -> u16 {
-        report.damage.extend(impact.unarmored());
+        match report.part {
+            Some(part)
+                if report.source == AttackSource::Projectile
+                    && self.in_wave(crate::gates::COMBAT_LINE_OF_FIRE) =>
+            {
+                report.damage.extend(self.resident_armor(id, part, &impact));
+            }
+            _ => report.damage.extend(impact.unarmored()),
+        }
         // A blow without a known part takes the torso.
         let part = report.part.unwrap_or(BodyPart::Torso);
         let lost = report.cap_damage(self.resident(id).part_hp(part));

@@ -23,6 +23,7 @@ mod processing;
 mod save;
 mod sites;
 mod smash;
+pub(in crate::world) use smash::Hurt;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,17 +31,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{items::has_flag, World};
+use super::{gates, items::has_flag, World};
 use crate::{
     crafting::{Consumption, RecipeCatalog},
     random::Random,
     Calendar, Cell, Device, Map, Point, MOVES_PER_TURN,
 };
 pub use activities::BuildActivity;
-pub use construction::BuildReport;
+pub use construction::{
+    BuildReport, Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned,
+};
 pub(in crate::world) use crops::{epoch, epochs, growable, BnPlant};
 pub use crops::{Before, Crop, CropStage, Taint};
 pub use grid::GridPower;
+pub use sites::{BuildSite, Reclaimed, SiteReport};
 pub use smash::Collapse;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -82,6 +86,12 @@ struct Site {
     /// Squares whose crop came with the BN import.
     #[serde(skip)]
     imported: BTreeSet<u32>,
+    /// What happened to the unfinished constructions of the BN save.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    works: BTreeMap<u32, sites::Work>,
+    /// Signs of mapgen that went with a furniture that was taken apart.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    erased: BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -142,6 +152,7 @@ impl Settlement {
         site.check_fixture(i)?;
         site.set_tile(map, at, cell);
         site.changes.remove(&i);
+        site.erased.remove(&i);
         site.reset_overhead(map, i);
         Ok(())
     }
@@ -175,6 +186,7 @@ impl Settlement {
             }
         }
         site.update_fixture(i, old, cell);
+        site.erased.remove(&i);
         Ok(())
     }
 
@@ -294,6 +306,18 @@ impl<'a> World<'a> {
         }
         if self.in_wave(super::gates::B_PLANTED_CROPS) {
             rules = data.plant_hash(rules)?;
+        }
+        if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
+            rules = data.blast_hash(rules)?;
+        }
+        if self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS) {
+            rules = data.construction_hash(rules)?;
+        }
+        if self.in_wave(gates::B_PARTIAL_CONSTRUCTION) {
+            rules = data.unfinished_hash(rules)?;
+        }
+        if self.takedowns_open() {
+            rules = data.takedown_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,

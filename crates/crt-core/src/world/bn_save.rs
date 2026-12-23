@@ -707,6 +707,7 @@ impl BnSave {
                             // The importer resumes no running tool yet.
                             && s.running.is_none()
                             && (s.corpse.is_none() || save.in_wave(2))
+                            && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
                             && (s.magazine.is_none() || item.magazine.is_some()))
                         && (item.shield_side.is_none()
                             || (native

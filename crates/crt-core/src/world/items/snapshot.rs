@@ -261,6 +261,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.burns_fuel() {
+                hash.record(&definition.map(|d| &d.materials))?;
+            }
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;
             }
@@ -355,6 +358,15 @@ impl World<'_> {
                         (&d.revert_to, &d.flags, active::refusal(d)),
                     ))?;
                 }
+            }
+            if self.grades_shots() {
+                hash.record(&(
+                    data.gun_stats(kind)
+                        .map(|g| g.reliability.effects.grading()),
+                    data.ammo_stats(kind).map(|a| a.effects.grading()),
+                    self.item_definition(kind)
+                        .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
+                ))?;
             }
             self.record_uses(kind, &mut hash)?;
             self.record_relic_rules(kind, &mut hash)?;
@@ -612,6 +624,7 @@ impl World<'_> {
             ensure!(
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
+                    && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()
@@ -777,6 +790,9 @@ impl World<'_> {
             );
         }
         let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
+        // By-products of construction merge into stacks above the pack size.
+        let built = self.settlement_enabled()
+            && self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
         if rec_magazine.is_some() || rec.load.is_some() {
             let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
@@ -784,11 +800,13 @@ impl World<'_> {
                 "unexpected ammunition state"
             );
         }
+        // Taking a tile apart stacks more than a pack of rounds on one square.
+        let taken = self.settlement_enabled() && self.takedowns_open();
         if let Some(rounds) = rec.loose {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || built || taken)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data

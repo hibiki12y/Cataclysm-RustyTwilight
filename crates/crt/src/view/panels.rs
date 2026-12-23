@@ -1,6 +1,6 @@
 //! A list as data and the one painter that turns it into text rows. A list
 //! has no Mode, text panel or drawing branch of its own.
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Range};
 
 use serde::Serialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -10,7 +10,7 @@ use super::{
     fit_name,
     marks::{Mark, Shape, Tone},
     screen::{plain, unprintable, Line, Row, Span},
-    Language, View, AMBER, DIM, MINT, PALE,
+    Language, View, AMBER, DANGER, DIM, MINT, PALE,
 };
 use crate::{
     client::Command,
@@ -39,6 +39,29 @@ pub(crate) struct ListPanel {
     /// Stands in place of the rows when the filter leaves none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+    /// A text above the rows. A list that has one wraps its rows and divides
+    /// them into pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passage: Option<Passage>,
+    /// Actions that stand for the whole list, whatever row is chosen.
+    #[serde(skip)]
+    pub whole: Vec<char>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(crate) struct Passage {
+    pub paragraphs: Vec<String>,
+    /// How often the player read on.
+    pub read: u16,
+    /// What "line of the text" and "page" are called: 대사 and 쪽.
+    pub words: [String; 2],
+    /// The rows of each page. [`current`] works them out for the smallest
+    /// screen, so they are the same everywhere.
+    pub pages: Vec<Range<usize>>,
+    /// Lines of the rows area on the smallest screen.
+    pub height: usize,
+    /// The largest useful value of `read`.
+    pub last: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -48,6 +71,9 @@ pub(crate) struct PanelRow {
     pub detail: String,
     pub enabled: bool,
     pub selected: bool,
+    /// Needs a second thought: Enter does not choose it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub danger: bool,
     /// Move the cursor here. On the chosen row it confirms like Enter.
     pub command: Command,
     /// Words that the filter finds although no row shows them, such as ids.
@@ -74,7 +100,15 @@ impl ListPanel {
             edit: None,
             marks: Vec::new(),
             empty: None,
+            passage: None,
+            whole: Vec::new(),
         }
+    }
+
+    /// Offer an action that ignores the chosen row, such as leaving.
+    pub fn whole_action(&mut self, key: char, label: impl Into<String>) {
+        self.action(key, label);
+        self.whole.push(key);
     }
 
     /// Offer an action with one of the letters of `action_letter`. Enter
@@ -98,6 +132,7 @@ impl PanelRow {
             detail: String::new(),
             enabled: true,
             selected: false,
+            danger: false,
             command: Command::Stop {},
             terms: Vec::new(),
         }
@@ -166,18 +201,22 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
 /// that took its own row away.
 pub(crate) fn selected(game: &Session) -> Option<u64> {
     let ids = visible(game);
-    let row = game.panel()?.row;
+    chosen(game.panel()?.row, ids.into_iter())
+}
+
+fn chosen(row: Option<u64>, mut ids: impl Iterator<Item = u64> + Clone) -> Option<u64> {
     if row == Some(NO_ROW) {
         return None;
     }
-    row.filter(|id| ids.contains(id)).or(ids.first().copied())
+    let first = ids.clone().next();
+    row.filter(|&row| ids.any(|id| id == row)).or(first)
 }
 
 /// The open list with everything that a client shows and sends back.
 pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
     let menu = game.panel()?;
     let mut list = content(game, language)?;
-    let selected = selected(game);
+    let selected = chosen(menu.row, list.rows.iter().map(|row| row.id));
     let id = list.id;
     let choose = |row, action| Command::Choose {
         panel: id.into(),
@@ -189,18 +228,43 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
-    clean(&mut list.title);
+    tidy(&mut list);
     for row in &mut list.rows {
-        row.cells.iter_mut().for_each(clean);
-        clean(&mut row.detail);
         row.selected = Some(row.id) == selected;
-        let confirm = row.selected && row.enabled && confirms;
+        let confirm = row.selected && row.enabled && confirms && !row.danger;
         row.command = choose(row.id, if confirm { '.' } else { SELECT });
     }
+    if list.passage.is_some() {
+        // The game does not know the language of the screen, so a page must
+        // not depend on it. The files of a language can change names.
+        let plain = |language| {
+            let mut list = content(game, language)?;
+            tidy(&mut list);
+            Some(list)
+        };
+        let both = [plain(Language::Ko)?, plain(Language::En)?];
+        // The rest of a long report stands above the rows and takes their
+        // lines. The keys need the same pages, so count it here.
+        let news = [Language::Ko, Language::En].map(|language| {
+            let view = View {
+                language,
+                color: false,
+            };
+            view.report_rest(game, SMALL.0).len() as u16
+        });
+        paginate(&mut list, &both, SMALL.1 - news[0].max(news[1]));
+    }
+    // Enter does not say a dangerous reply.
+    if list.rows.iter().any(|row| row.selected && row.danger) {
+        for item in list.actions.iter_mut().filter(|a| a.key == Some('.')) {
+            item.key = Some('y');
+            item.label = language.text("그래도 말하기", "Say it anyway").to_owned();
+        }
+    }
     for item in &mut list.actions {
-        clean(&mut item.label);
         if let Some(key) = item.key {
-            item.pick = choose(selected.unwrap_or(0), key);
+            let row = selected.filter(|_| !list.whole.contains(&key));
+            item.pick = choose(row.unwrap_or(0), key);
         }
     }
     list.filter.clone_from(&menu.filter);
@@ -214,6 +278,340 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         limit: edit.limit,
     });
     Some(list)
+}
+
+fn tidy(list: &mut ListPanel) {
+    clean(&mut list.title);
+    for row in &mut list.rows {
+        row.cells.iter_mut().for_each(clean);
+        clean(&mut row.detail);
+    }
+    for item in &mut list.actions {
+        clean(&mut item.label);
+    }
+    let passage = list.passage.iter_mut();
+    passage.for_each(|p| p.paragraphs.iter_mut().for_each(clean));
+}
+
+/// The screen 56x21 gives a list this many rows.
+const SMALL: (u16, u16) = (56, 17);
+/// Lines that one press of `>` reads on.
+const STEP: usize = 5;
+
+/// The lines that each part of a list with a passage needs at one width.
+struct Measure {
+    rows: Vec<usize>,
+    detail: usize,
+    text: usize,
+    actions: usize,
+}
+
+fn row_lines(row: &PanelRow, cols: u16) -> Vec<String> {
+    wrap(&row.cells.join(" "), usize::from(cols).saturating_sub(6))
+}
+
+/// Lines of the detail that a list shows.
+const DETAIL_LINES: usize = 3;
+
+fn all_detail_lines(row: &PanelRow, width: usize) -> Vec<String> {
+    // A break between parts of a detail leaves some of the spaces behind.
+    let lines = wrap(&row.detail, width).into_iter();
+    let lines = lines.map(|line| line.trim().to_owned());
+    lines.filter(|line| !line.is_empty()).collect()
+}
+
+fn detail_lines(row: &PanelRow, width: usize) -> Vec<String> {
+    let mut detail = all_detail_lines(row, width);
+    detail.truncate(DETAIL_LINES);
+    detail
+}
+
+fn passage_lines(list: &ListPanel, cols: u16) -> Vec<String> {
+    let width = usize::from(cols).saturating_sub(2);
+    let passage = list.passage.iter();
+    let paragraphs = passage.flat_map(|p| &p.paragraphs);
+    paragraphs.flat_map(|text| wrap(text, width)).collect()
+}
+
+fn measure(list: &ListPanel, cols: u16) -> Measure {
+    let width = usize::from(cols).saturating_sub(2);
+    let details = list.rows.iter().map(|row| detail_lines(row, width).len());
+    Measure {
+        rows: list.rows.iter().map(|r| row_lines(r, cols).len()).collect(),
+        detail: details.max().unwrap_or(0),
+        text: passage_lines(list, cols).len(),
+        actions: hints(list, false, width).len(),
+    }
+}
+
+/// The larger of two measures, line by line.
+fn larger(a: Measure, b: &Measure) -> Measure {
+    Measure {
+        rows: a
+            .rows
+            .iter()
+            .zip(&b.rows)
+            .map(|(&a, &b)| a.max(b))
+            .collect(),
+        detail: a.detail.max(b.detail),
+        text: a.text.max(b.text),
+        actions: a.actions.max(b.actions),
+    }
+}
+
+/// Lines below the heading that rows and passage can share.
+fn free(height: u16, below: usize, detail: usize) -> usize {
+    usize::from(height).saturating_sub(1 + below + detail)
+}
+
+/// Pages of whole rows for the smallest screen in both languages, and the
+/// height of the rows area there. The list has `lines` lines there.
+fn pages(both: [&ListPanel; 2], lines: u16) -> (Vec<Range<usize>>, usize) {
+    let [a, b] = both.map(|list| measure(list, SMALL.0));
+    let size = larger(a, &b);
+    let free = free(lines, size.actions, size.detail);
+    let all: usize = size.rows.iter().sum();
+    // One step of reading on must not be more than the text can show.
+    let least = free.saturating_sub(STEP).clamp(1, 6);
+    let fit = |text: usize| all.min(free.saturating_sub(text).max(least));
+    let mut height = fit(size.text);
+    if size.rows.iter().any(|&row| row > height) {
+        height = fit(size.text.max(STEP));
+    }
+    let mut pages = Vec::new();
+    let (mut start, mut used) = (0, 0);
+    for (i, &row) in size.rows.iter().enumerate() {
+        let row = row.min(height);
+        if i > start && used + row > height {
+            pages.push(start..i);
+            (start, used) = (i, 0);
+        }
+        used += row;
+    }
+    if start < size.rows.len() {
+        pages.push(start..size.rows.len());
+    }
+    (pages, height)
+}
+
+/// Lines of the highest page.
+fn tallest(pages: &[Range<usize>], rows: &[usize], height: usize) -> usize {
+    let sum = |page: &Range<usize>| rows[page.clone()].iter().map(|&r| r.min(height)).sum();
+    let highest: usize = pages.iter().map(sum).max().unwrap_or(0);
+    highest.min(height)
+}
+
+/// Divide into pages, add the whole text of a selected reply that no page can
+/// hold to the passage, and find where reading on ends.
+fn paginate(list: &mut ListPanel, both: &[ListPanel; 2], lines: u16) {
+    let [ko, en] = both;
+    let (pages, height) = pages([ko, en], lines);
+    let [a, b] = [ko, en].map(|list| measure(list, SMALL.0));
+    let mut size = larger(a, &b);
+    let chosen = list.rows.iter().position(|row| row.selected);
+    if let Some(i) = chosen.filter(|&i| size.rows[i] > height) {
+        let width = usize::from(SMALL.0 - 2);
+        let text = |list: &ListPanel| list.rows[i].cells.join(" ");
+        size.text += wrap(&text(ko), width)
+            .len()
+            .max(wrap(&text(en), width).len());
+        let text = text(list);
+        if let Some(passage) = &mut list.passage {
+            passage.paragraphs.push(text);
+        }
+    }
+    // A filter without a find puts one line in the place of the rows.
+    let empty = usize::from(list.rows.is_empty());
+    let rest = free(lines, size.actions, size.detail)
+        .saturating_sub(tallest(&pages, &size.rows, height) + empty);
+    let beyond = size.text.saturating_sub(rest);
+    let last = beyond.div_ceil(STEP).min(usize::from(u16::MAX)) as u16;
+    if let Some(passage) = &mut list.passage {
+        (passage.pages, passage.height, passage.last) = (pages, height, last);
+    }
+}
+
+/// What a list with a passage shows on one screen.
+struct Layout {
+    /// Lines of the passage.
+    text: Range<usize>,
+    page: usize,
+    /// Lines of the rows area.
+    height: usize,
+}
+
+/// `below` is the number of lines of the text field or the actions.
+fn layout(list: &ListPanel, cols: u16, rows: u16, below: usize) -> Layout {
+    let size = measure(list, cols);
+    let passage = list.passage.as_ref().expect("a list with a passage");
+    let empty = usize::from(list.empty.is_some());
+    let free = free(rows, below, size.detail).saturating_sub(empty);
+    let height = tallest(&passage.pages, &size.rows, passage.height).min(free.max(1));
+    let room = free.saturating_sub(height);
+    let first = (usize::from(passage.read) * STEP).min(size.text.saturating_sub(room));
+    let chosen = list.rows.iter().position(|row| row.selected);
+    let page = chosen.and_then(|i| passage.pages.iter().position(|p| p.contains(&i)));
+    Layout {
+        text: first..(first + room).min(size.text),
+        page: page.unwrap_or(0),
+        height,
+    }
+}
+
+/// The first row of the page after or before the chosen one. The chosen row
+/// itself on the last or first page.
+pub(crate) fn page_row(game: &Session, forward: bool) -> Option<u64> {
+    let list = current(game, Language::default())?;
+    let pages = &list.passage.as_ref()?.pages;
+    let chosen = list.rows.iter().position(|row| row.selected).unwrap_or(0);
+    let page = pages.iter().position(|p| p.contains(&chosen))?;
+    let next = if forward {
+        Some(page + 1).filter(|&next| next < pages.len())
+    } else {
+        page.checked_sub(1)
+    };
+    let row = next.map_or(chosen, |next| pages[next].start);
+    list.rows.get(row).map(|row| row.id)
+}
+
+/// How often `>` can be pressed in the open list, if it has a passage.
+pub(crate) fn last_read(game: &Session) -> Option<u16> {
+    Some(current(game, Language::default())?.passage?.last)
+}
+
+/// The names of the actions, on as few lines as they need.
+fn hints(list: &ListPanel, refused: bool, width: usize) -> Vec<String> {
+    let offered = list.actions.iter();
+    let offered = offered.filter(|item| !(refused && item.key == Some('.')));
+    let hints = offered.map(|item| match item.key {
+        Some('.') => format!("Enter {}", item.label),
+        Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
+        None => item.label.clone(),
+    });
+    // Never break an action in the middle. F1 lists all of them.
+    let mut lines = vec![String::new()];
+    for hint in hints {
+        let line = lines.last_mut().expect("at least one line");
+        if line.is_empty() {
+            *line = fit_name(&hint, width);
+        } else if line.width() + 3 + hint.width() <= width {
+            line.push_str("   ");
+            line.push_str(&hint);
+        } else {
+            lines.push(fit_name(&hint, width));
+        }
+    }
+    lines.truncate(2);
+    lines
+}
+
+/// The text field, or the actions.
+fn below(list: &ListPanel, width: usize) -> Vec<Row> {
+    let indent = |text: String| format!(" {text}");
+    let lines: Vec<Line> = if let Some(edit) = &list.edit {
+        // The end of a long text is where the player types.
+        let text = wrap(&format!("{}_", edit.text), width);
+        let used = format!("{}/{}", edit.text.len(), edit.limit);
+        let label = fit_name(&edit.label, width.saturating_sub(used.width() + 3));
+        std::iter::once(format!("{label}   {used}"))
+            .chain(text.iter().skip(text.len().saturating_sub(3)).cloned())
+            .map(|text| line(indent(text), Some(MINT)))
+            .collect()
+    } else {
+        // A refused row cannot be confirmed. Its detail says why.
+        let refused = list.rows.iter().any(|row| row.selected && !row.enabled);
+        hints(list, refused, width)
+            .into_iter()
+            .map(|text| line(indent(text), Some(PALE)))
+            .collect()
+    };
+    lines.into_iter().map(plain_row).collect()
+}
+
+/// A line that cannot be clicked.
+fn plain_row(line: Line) -> Row {
+    Row {
+        line,
+        selected: false,
+        pick: None,
+    }
+}
+
+/// A list with a passage: the text, then one page of rows that wrap.
+fn paged_rows(list: &ListPanel, passage: &Passage, cols: u16, height: u16) -> Vec<Row> {
+    let width = usize::from(cols).saturating_sub(2);
+    let indent = |text: &str| format!(" {text}");
+    let below = below(list, width);
+    let at = layout(list, cols, height, below.len());
+    let text = passage_lines(list, cols);
+    let [line_word, page_word] = &passage.words;
+    let mut place = String::new();
+    if passage.pages.len() > 1 {
+        place += &format!("   {page_word} {}/{}", at.page + 1, passage.pages.len());
+    }
+    if at.text.len() < text.len() && !at.text.is_empty() {
+        let (first, end) = (at.text.start + 1, at.text.end);
+        place += &format!("   {line_word} {first}-{end}/{}", text.len());
+    }
+    let mut out = vec![plain_row(heading(list, width, &place))];
+    let key = if at.text.end < text.len() {
+        Some('>')
+    } else {
+        (at.text.start > 0).then_some('<')
+    };
+    let key = key.filter(|_| list.edit.is_none());
+    out.extend(text[at.text.clone()].iter().map(|words| Row {
+        line: line(indent(words), Some(MINT)),
+        selected: false,
+        pick: key.map(|key| Command::Key { key }),
+    }));
+    let empty = list.empty.iter();
+    out.extend(empty.map(|text| plain_row(line(format!("    {text}"), Some(DIM)))));
+    let page = passage.pages.get(at.page).cloned().unwrap_or(0..0);
+    let mut room = at.height;
+    for row in &list.rows[page] {
+        let mut words = row_lines(row, cols);
+        if words.len() > passage.height {
+            words.truncate(passage.height);
+            if let Some(last) = words.last_mut() {
+                while last.width() + 1 > width.saturating_sub(4) {
+                    last.pop();
+                }
+                last.push('…');
+            }
+        }
+        let color = match (row.enabled, row.danger, row.selected) {
+            (false, ..) => Some(DIM),
+            (true, true, _) => Some(DANGER),
+            (true, false, true) => Some(PALE),
+            (true, false, false) => None,
+        };
+        for (i, words) in words.into_iter().enumerate().take(room) {
+            let mark = match i {
+                0 => format!(
+                    "{} {} ",
+                    if row.danger { '!' } else { ' ' },
+                    if row.selected { '>' } else { ' ' }
+                ),
+                _ => "    ".to_owned(),
+            };
+            room -= 1;
+            out.push(Row {
+                line: line(format!("{mark}{words}"), color),
+                selected: row.selected,
+                pick: list.edit.is_none().then(|| row.command.clone()),
+            });
+        }
+    }
+    let chosen = list.rows.iter().find(|row| row.selected);
+    let detail = chosen.map_or(Vec::new(), |row| detail_lines(row, width));
+    out.extend(
+        detail
+            .into_iter()
+            .map(|d| plain_row(line(indent(&d), Some(DIM)))),
+    );
+    out.extend(below);
+    out
 }
 
 /// A name from a mod can contain anything.
@@ -313,10 +711,10 @@ fn line(text: impl Into<String>, fg: Option<u8>) -> Line {
     }]
 }
 
-fn heading(list: &ListPanel, width: usize) -> Line {
+fn heading(list: &ListPanel, width: usize, place_in_text: &str) -> Line {
     let place = list.rows.iter().position(|row| row.selected);
     let place = place.map_or(0, |index| index + 1);
-    let mut end = format!("   {place}/{}", list.rows.len());
+    let mut end = format!("   {place}/{}{place_in_text}", list.rows.len());
     if !list.filter.is_empty() {
         end.push_str(&format!("   / {}", fit_name(&list.filter, width / 3)));
     }
@@ -339,26 +737,20 @@ fn heading(list: &ListPanel, width: usize) -> Line {
 /// and then the text field or the actions. The first two columns of a row
 /// say which one is chosen, so it can be seen without colour.
 pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
+    if let Some(passage) = &list.passage {
+        return paged_rows(list, passage, cols, rows);
+    }
     let width = usize::from(cols).saturating_sub(2);
-    let text_row = |line| Row {
-        line,
-        selected: false,
-        pick: None,
-    };
+    let text_row = plain_row;
     let indent = |text: String| format!(" {text}");
     let chosen = list.rows.iter().position(|row| row.selected);
     let sizes = columns(&list.rows, width.saturating_sub(4));
-    let mut detail = chosen.map_or(Vec::new(), |i| wrap(&list.rows[i].detail, width));
-    // A break between parts of a detail leaves some of the spaces behind.
-    detail
-        .iter_mut()
-        .for_each(|line| *line = line.trim().into());
-    detail.retain(|line| !line.is_empty());
+    let mut detail = chosen.map_or(Vec::new(), |i| all_detail_lines(&list.rows[i], width));
     // A chosen row that is cut is written out again, so that similar names
     // can be told apart, unless the lines of its detail show all that is cut.
     let full = chosen.filter(|&i| {
         let row = &list.rows[i];
-        let shown = detail.len() <= 3;
+        let shown = detail.len() <= DETAIL_LINES;
         let mut both = row.cells.iter().zip(&sizes);
         both.any(|(cell, &size)| cell.width() > size && !(shown && row.detail.contains(cell)))
     });
@@ -369,45 +761,8 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             width,
         )
     });
-    detail.truncate(3);
-    let below: Vec<_> = if let Some(edit) = &list.edit {
-        // The end of a long text is where the player types.
-        let text = wrap(&format!("{}_", edit.text), width);
-        let used = format!("{}/{}", edit.text.len(), edit.limit);
-        let label = fit_name(&edit.label, width.saturating_sub(used.width() + 3));
-        std::iter::once(format!("{label}   {used}"))
-            .chain(text.iter().skip(text.len().saturating_sub(3)).cloned())
-            .map(|text| line(indent(text), Some(MINT)))
-            .collect()
-    } else {
-        // A refused row cannot be confirmed. Its detail says why.
-        let refused = chosen.is_some_and(|i| !list.rows[i].enabled);
-        let offered = list.actions.iter();
-        let offered = offered.filter(|item| !(refused && item.key == Some('.')));
-        let hints = offered.map(|item| match item.key {
-            Some('.') => format!("Enter {}", item.label),
-            Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
-            None => item.label.clone(),
-        });
-        // Never break an action in the middle. F1 lists all of them.
-        let mut lines = vec![String::new()];
-        for hint in hints {
-            let line = lines.last_mut().expect("at least one line");
-            if line.is_empty() {
-                *line = fit_name(&hint, width);
-            } else if line.width() + 3 + hint.width() <= width {
-                line.push_str("   ");
-                line.push_str(&hint);
-            } else {
-                lines.push(fit_name(&hint, width));
-            }
-        }
-        lines.truncate(2);
-        lines
-            .into_iter()
-            .map(|text| line(indent(text), Some(PALE)))
-            .collect()
-    };
+    detail.truncate(DETAIL_LINES);
+    let below = below(list, width);
     let room = usize::from(rows)
         .saturating_sub(1 + full.len() + detail.len() + below.len())
         .max(1);
@@ -439,7 +794,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let entries = list.rows.iter().skip(start).take(room).map(entry);
     let empty = list.empty.iter();
     let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
-    std::iter::once(text_row(heading(list, width)))
+    std::iter::once(text_row(heading(list, width, "")))
         .chain(empty)
         .chain(entries)
         .chain(
@@ -451,7 +806,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
                 .into_iter()
                 .map(|d| text_row(line(indent(d), Some(DIM)))),
         )
-        .chain(below.into_iter().map(text_row))
+        .chain(below)
         .collect()
 }
 
@@ -499,6 +854,11 @@ impl View {
             tr(
                 " Enter 완료   Backspace 한 글자 삭제   Esc 취소",
                 " Enter done   Backspace erase   Esc cancel",
+            )
+        } else if game.paged_list() {
+            tr(
+                " ↑↓ 선택  ←→ 쪽  < > 대사  F1 행동  P 저장  Esc 닫기",
+                " ↑↓ pick  ←→ page  < > line  F1 menu  P save  Esc close",
             )
         } else {
             tr(
@@ -572,5 +932,99 @@ mod tests {
         let joined = cut.replace("\n ", " ");
         assert!(joined.contains(long), "{cut}");
         assert_eq!(text("Play").matches("Play").count(), 1);
+    }
+
+    /// A list of one-line actions above rows of two 30-letter words, with a
+    /// passage of `text` lines.
+    fn paged(text: usize, tall: Option<(usize, usize)>) -> ListPanel {
+        let mut list = ListPanel::new("sample", "Sample");
+        list.action('.', "Say it");
+        list.passage = Some(Passage {
+            paragraphs: vec!["x".into(); text],
+            words: ["Line".into(), "Page".into()],
+            ..Passage::default()
+        });
+        for id in 1..=12 {
+            let words = match tall {
+                Some((row, words)) if row == id => vec!["y".repeat(48); words],
+                _ => vec!["z".repeat(30); 2],
+            };
+            list.rows.push(PanelRow::new(id as u64, [words.join(" ")]));
+        }
+        list
+    }
+
+    fn firsts(list: &mut ListPanel, cols: u16, height: u16) -> Vec<usize> {
+        let last = list.passage.as_ref().unwrap().last;
+        (0..=last)
+            .map(|read| {
+                list.passage.as_mut().unwrap().read = read;
+                layout(list, cols, height, 1).text.start
+            })
+            .collect()
+    }
+
+    /// The pages are worked out for 56x21 and are the same on a wider screen,
+    /// where only the passage gets more room. Each step of `>` reads 5 lines
+    /// on. Sizes are calculated by hand: 17 lines less heading and actions
+    /// leave 15, and a page keeps at least 6 of them for rows.
+    #[test]
+    fn pages_and_the_passage_share_the_screen() {
+        let mut list = paged(28, None);
+        list.rows[0].selected = true;
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
+        let passage = list.passage.clone().unwrap();
+        assert_eq!(passage.pages, [0..3, 3..6, 6..9, 9..12]);
+        assert_eq!((passage.height, passage.last), (6, 4));
+        assert_eq!(firsts(&mut list, 56, 17), [0, 5, 10, 15, 19]);
+        assert_eq!(firsts(&mut list, 80, 20), [0, 5, 10, 13, 13]);
+
+        let mut list = paged(1, None);
+        list.rows[0].selected = true;
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
+        assert_eq!(list.passage.as_ref().unwrap().pages, [0..7, 7..12]);
+        assert_eq!(list.passage.as_ref().unwrap().last, 0);
+    }
+
+    /// The files of a language can make a row longer, but `[` and `]` do not
+    /// know the language of the screen. How: the shown list has a tall row that
+    /// the Korean and English lists do not have, and the pages stay theirs.
+    #[test]
+    fn a_loaded_language_does_not_move_the_pages() {
+        let both = [paged(1, None), paged(1, None)];
+        let mut list = paged(1, Some((2, 20)));
+        paginate(&mut list, &both, SMALL.1);
+        assert_eq!(list.passage.unwrap().pages, [0..7, 7..12]);
+    }
+
+    /// A reply that is taller than a page has a page of its own, ends with an
+    /// ellipsis and, while it is chosen, is written out in the passage, where
+    /// reading on reaches every word of it.
+    #[test]
+    fn a_reply_taller_than_a_page_can_be_read() {
+        let mut list = paged(1, Some((1, 20)));
+        list.rows[0].selected = true;
+        let both = [list.clone(), list.clone()];
+        paginate(&mut list, &both, SMALL.1);
+        let passage = list.passage.clone().unwrap();
+        assert_eq!(passage.pages, [0..1, 1..6, 6..11, 11..12]);
+        assert_eq!((passage.height, passage.last), (10, 4));
+        assert_eq!(passage.paragraphs.len(), 2);
+        for (cols, height) in [(56, 17), (80, 20)] {
+            let mut words = 0;
+            let mut seen = BTreeSet::new();
+            for read in 0..=passage.last {
+                list.passage.as_mut().unwrap().read = read;
+                let shown = rows(&list, cols, height);
+                let text: Vec<_> = shown.iter().map(|r| plain(&r.line)).collect();
+                assert!(text.iter().any(|l| l.ends_with('…')), "{text:?}");
+                let at = layout(&list, cols, height, 1).text;
+                seen.extend(at);
+                words = words.max(passage_lines(&list, cols).len());
+            }
+            assert_eq!(seen.len(), words, "{cols}x{height}");
+        }
     }
 }
