@@ -100,6 +100,13 @@ pub(in crate::world) const CUT_UP_ALL: Job = Job {
         if order.target != Target::Square(world.player) {
             return Err(missing());
         }
+        // BN's butcher menu, the only way to this, refuses a closed shell.
+        if world.mutation_powered("SHELL2") {
+            return Err(Words::new(
+                "등딱지 안에서는 모두 자를 수 없습니다.",
+                "You can't butcher while you're in your shell.",
+            ));
+        }
         if let Some(why) = world.salvage_seat() {
             return Err(why);
         }
@@ -310,8 +317,9 @@ impl World<'_> {
     }
 
     /// What BN counts as content: things, liquid and a magazine. Rounds in a
-    /// gun are charges to BN and come back. CRT cannot hold the loose charge
-    /// of a tool, so that must be used up first.
+    /// gun are charges to BN and come back. CRT cannot hold the loose
+    /// ammunition of a tool, so that must be used up first. A tool without a
+    /// type of ammunition is cut with its charges, as BN drops nothing.
     fn salvage_filled(&self, id: u64, kind: Item) -> bool {
         let data = self.map.catalog();
         let Some(def) = self.item_definition(kind) else {
@@ -321,7 +329,9 @@ impl World<'_> {
             || self.items.ammo.installed.contains_key(&id)
             || self.items.ammo.loads.contains_key(&id) && data.magazine_stats(kind).is_some()
             || self.battery(id).is_some_and(|b| b.charges > 0)
-            || !def.flags.contains("NO_UNLOAD") && self.tool_charges(id).is_some_and(|n| n > 0)
+            || def.tool_ammo
+                && !def.flags.contains("NO_UNLOAD")
+                && self.tool_charges(id).is_some_and(|n| n > 0)
     }
 
     /// Whether the products can be made.
@@ -338,7 +348,9 @@ impl World<'_> {
                 .item_kind(name)
                 .and_then(|kind| self.items.quantities.get(&kind))
                 .map_or(0, |q| q.total);
-            f64::from(held) + f64::from(amount.floor()) > f64::from(u16::MAX)
+            let made = f64::from(amount.floor());
+            made > f64::from(u16::MAX)
+                || f64::from(held) + made > f64::from(self.quantity_limit())
         });
         too_many.then(|| {
             Words::new(
@@ -680,9 +692,11 @@ mod tests {
         assert_eq!(charges(&w, "scrap"), scrap);
     }
 
-    /// Why: CRT has no loose tool charges to give back, so a tool that still
-    /// has some is refused like a full vessel, unless it cannot be unloaded.
-    /// How: electric shears with 100 charges, and UPS with `NO_UNLOAD`.
+    /// Why: CRT has no loose tool ammunition to give back, so a tool that
+    /// still has some is refused like a full vessel, unless it cannot be
+    /// unloaded. Charges of a tool without ammunition are not content in BN.
+    /// How: electric shears with 100 charges, UPS with `NO_UNLOAD`, and a
+    /// guitar and a torch, which have charges but no ammunition.
     #[test]
     fn a_charged_tool_must_be_emptied() {
         let mut w = game();
@@ -691,5 +705,30 @@ mod tests {
         assert_eq!(w.tool_charges(shears), Some(100));
         assert!(w.salvage_fault(shears).unwrap().en.contains("empty"));
         assert_eq!(w.salvage_fault(ups), None);
+        give(&mut w, "knife_butcher");
+        for id in ["acoustic_guitar", "torch"] {
+            let tool = give(&mut w, id);
+            assert!(w.tool_charges(tool).is_some_and(|n| n > 0), "{id}");
+            assert_eq!(w.salvage_fault(tool), None, "{id}");
+            cut(&mut w, tool);
+            assert!(w.instance(tool).is_none(), "{id}");
+        }
+        assert!(charges(&w, "splinter") > 0);
+    }
+
+    /// Why: the games of this wave count one kind of item past 16 bits, so a
+    /// pile of products must not stop the work. How: cut jeans with 65535 rags
+    /// already in the world.
+    #[test]
+    fn many_products_in_the_world_do_not_refuse_the_cut() {
+        let mut w = game();
+        let rag = w.map.catalog().item_kind("rag").unwrap();
+        w.insert_items(rag, u16::MAX, Some(Point { x: 2, y: 0 }))
+            .unwrap();
+        give(&mut w, "knife_butcher");
+        let jeans = give(&mut w, "jeans");
+        assert_eq!(w.salvage_fault(jeans), None);
+        cut(&mut w, jeans);
+        assert_eq!(charges(&w, "rag"), u32::from(u16::MAX) + 7);
     }
 }

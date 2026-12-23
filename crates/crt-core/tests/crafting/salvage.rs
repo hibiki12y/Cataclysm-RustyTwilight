@@ -475,6 +475,43 @@ fn find(value: &serde_json::Value, name: &str) -> Option<String> {
     }
 }
 
+/// Why: BN refuses its butcher menu inside a closed shell, and "salvage
+/// everything" is only there. The salvage key, one item, has no such check.
+/// How: retract into the shell on a pile with the knife on the floor.
+#[test]
+fn a_closed_shell_refuses_the_whole_square_only() {
+    let mut w = shop(0, 12);
+    let ids = [lay(&mut w, 1, "knife_butcher"), lay(&mut w, 1, "jeans")];
+    let more = lay(&mut w, 1, "jeans");
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_mutations(&["SHELL2"]).unwrap();
+    w.enable_mutation_progression().unwrap();
+    w.enable_mutation_powers().unwrap();
+    assert_eq!(
+        w.apply(Action::Step(crt_core::Direction::East)),
+        Outcome::Moved
+    );
+    for id in [ids[0], ids[1], more] {
+        if w.instance(id).unwrap().position.is_none() {
+            let dropped = w.apply(Action::Drop {
+                id,
+                count: 1,
+                position: pos(1),
+            });
+            assert!(matches!(dropped, Outcome::Dropped(_)), "{dropped:?}");
+        }
+    }
+    assert_eq!(line(&w, "cut_up_all", Target::Square(pos(1))), Some(None));
+    w.use_mutation("SHELL2").unwrap();
+    let why = line(&w, "cut_up_all", Target::Square(pos(1))).unwrap();
+    assert!(why.as_deref().is_some_and(|w| w.contains("shell")), "{why:?}");
+    assert!(w
+        .start_work("cut_up_all", order(Target::Square(pos(1))), 100)
+        .is_err());
+    assert_eq!(line(&w, "cut_up", Target::Item(ids[1])), Some(None));
+}
+
 /// Why: a campaign of an earlier release must play as before. How: in a world
 /// of 0.209.0 there is no line, the order fails without a change and the save
 /// with a pile holds no job.
