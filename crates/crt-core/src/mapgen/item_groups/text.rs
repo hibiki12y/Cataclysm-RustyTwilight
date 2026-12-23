@@ -34,6 +34,7 @@ impl Entry {
             target,
             modifiers: Box::default(),
             firearm: None,
+            state: None,
             outfit: None,
             probability: probability as u32,
             count: [1, 1],

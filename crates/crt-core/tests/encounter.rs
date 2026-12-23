@@ -301,13 +301,7 @@ fn failed_dynamic_spawns_do_not_shift_loot_or_turns() {
 fn crowded_pack_reports_members_outside_the_spawn_radius() {
     let generated = GeneratedMap {
         map: map("......."),
-        spawns: vec![Spawn {
-            firearm: None,
-            kind: SpawnKind::Monster,
-            id: "still".into(),
-            position: p(0),
-            count: 5,
-        }],
+        spawns: vec![Spawn::new(SpawnKind::Monster, "still", p(0), 5)],
     };
     let world = World::from_encounter(generated, 42).unwrap();
     let occupied: Vec<_> = world.monsters().iter().map(|m| m.position).collect();
@@ -320,13 +314,7 @@ fn crowded_pack_reports_members_outside_the_spawn_radius() {
 /// starts, zero counts and markers outside the map.
 #[test]
 fn impossible_encounters_fail_before_the_player_can_take_a_turn() {
-    let marker = |id: &str, x, count| Spawn {
-        firearm: None,
-        kind: SpawnKind::Monster,
-        id: id.into(),
-        position: p(x),
-        count,
-    };
+    let marker = |id: &str, x, count| Spawn::new(SpawnKind::Monster, id, p(x), count);
     for (row, spawns) in [
         ("...", vec![]),
         (".", vec![marker("still", 0, 1)]),

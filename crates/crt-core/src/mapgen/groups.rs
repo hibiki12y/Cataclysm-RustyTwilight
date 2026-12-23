@@ -384,13 +384,12 @@ impl MonsterGroups {
             };
             results += 1;
             if count != 0 {
-                out.spawns.push(Spawn {
-                    firearm: None,
-                    kind: SpawnKind::Monster,
-                    id: id.to_owned(),
+                out.spawns.push(Spawn::new(
+                    SpawnKind::Monster,
+                    id,
                     position,
-                    count: u32::from(count),
-                });
+                    u32::from(count),
+                ));
             }
         }
         // A missed top-level ticket costs one. Also guarantee progress when every nested

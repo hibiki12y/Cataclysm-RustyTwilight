@@ -495,3 +495,19 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
         ]
     );
 }
+
+/// The amounts of map items read the global rate and one rate for each item
+/// category, also for a category that a mod adds. A changed rate must not be
+/// reported as an option without effect.
+#[test]
+fn item_spawn_rates_take_effect() {
+    let data = small(&[
+        row("ITEM_SPAWNRATE", "float", json!(0.5)),
+        row("SPAWN_RATE_food", "float", json!(2.0)),
+        row("SPAWN_RATE_arcane_components", "float", json!(3.0)),
+        row("MONSTER_SPEED", "string_input", json!("90%")),
+    ])
+    .unwrap();
+    let left = names(&data, &[]);
+    assert!(left.iter().all(|name| !name.contains("SPAWN")), "{left:?}");
+}

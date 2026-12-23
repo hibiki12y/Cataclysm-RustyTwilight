@@ -23,7 +23,8 @@ mod tests;
 pub use misfit::{OptionFault, OptionMisfit, Wanted};
 
 /// Options that change play in CRT. Add a name together with its rule.
-/// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`].
+/// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
+/// and the spawn rates of items are named in `mapgen::spawn_rates`.
 const APPLIED: [&str; 15] = [
     "DISABLE_ROBOT_RESPONSE",
     "DISPERSION_PER_GUN_DAMAGE",
@@ -136,7 +137,7 @@ impl GameOption {
                 && self.value == OptionValue::Float(0.0)
                 && self.mod_id.as_ref().is_some_and(|id| scripts.contains(id));
         }
-        APPLIED.contains(&name)
+        APPLIED.contains(&name) || crate::mapgen::spawn_rates::reads(name)
     }
 }
 

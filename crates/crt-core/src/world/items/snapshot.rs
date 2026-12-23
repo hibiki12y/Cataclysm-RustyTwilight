@@ -535,7 +535,7 @@ impl World<'_> {
                     && batch.units() == 1
                     && (slot.seals
                         || host.unseals_into.is_some()
-                        || self.items.native_inventory && host.opened_package)
+                        || self.tracks_seals() && host.opened_package)
                     && slot.watertight
                     && content.liquid
                     && content.count_by_charges

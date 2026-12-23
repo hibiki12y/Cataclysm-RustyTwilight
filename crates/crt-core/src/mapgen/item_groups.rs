@@ -2,13 +2,21 @@
 //! See Item_factory::load_item_group and Item_group::create in the BN checkout.
 
 mod text;
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{check_cycles, known::Known};
+use super::{
+    check_cycles,
+    firearms::Loot,
+    item_state::{ItemModifier, Layer},
+    known::Known,
+};
 use crate::{catalog::optional::Row, random::Random, Catalog};
 
 const EMPTY: &str = "EMPTY_GROUP";
@@ -39,6 +47,8 @@ struct Entry {
     target: Target,
     modifiers: Box<[Target]>,
     firearm: Option<Box<super::GunModifier>>,
+    /// The same modifier for other items. Without one the item is packaged.
+    state: Option<Arc<ItemModifier>>,
     // Only the optional character loader retains packaging, ammo and charges.
     outfit: Option<Box<Value>>,
     probability: u32,
@@ -89,6 +99,7 @@ impl Entry {
             let rule = self.firearm.get_or_insert_with(Default::default);
             rule.ammo = ammo;
             rule.magazine = magazine;
+            Arc::make_mut(self.state.get_or_insert_with(Default::default)).rule = (**rule).clone();
         }
     }
 
@@ -196,10 +207,14 @@ impl Entry {
         }
         let details = (outfit && matches!(target, Target::Item(_)) && value.is_object())
             .then(|| Box::new(value.clone()));
+        let firearm = super::GunModifier::read(value).map(Box::new);
         Ok(Some(Self {
             target,
             modifiers: Self::modifiers(value)?,
-            firearm: super::GunModifier::read(value).map(Box::new),
+            state: firearm
+                .as_deref()
+                .map(|rule| Arc::new(ItemModifier::read(value, rule))),
+            firearm,
             outfit: details,
             probability: probability as u32,
             count,
@@ -361,6 +376,9 @@ impl ItemGroups {
                         *id = new.to_owned();
                     }
                 }
+                if let Some(state) = &mut entry.state {
+                    Arc::make_mut(state).rename(|id| ids.get(id).map(|&new| new.to_owned()));
+                }
                 for target in std::iter::once(&mut entry.target).chain(entry.modifiers.iter_mut()) {
                     match target {
                         Target::Item(name) => {
@@ -488,6 +506,20 @@ impl ItemGroups {
         draw.named(name, 0)?;
         Ok(draw.items)
     }
+
+    /// The same draw as [`Self::roll`], with the state that BN would give
+    /// each item.
+    pub(super) fn loot(
+        &self,
+        name: &str,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Vec<Loot>> {
+        let mut draw = Draw::new(self, rng, remaining);
+        draw.states = Some(Vec::new());
+        draw.named(name, 0)?;
+        Ok(draw.into_loot())
+    }
 }
 
 impl Catalog {
@@ -573,9 +605,9 @@ impl ItemSource {
         catalog: &Catalog,
         rng: &mut Random,
         remaining: &mut usize,
-    ) -> Result<Vec<super::firearms::Loot>> {
+    ) -> Result<Vec<Loot>> {
         let mut draw = Draw::new(&catalog.item_groups, rng, remaining);
-        draw.firearm = Some(Vec::new());
+        draw.states = Some(Vec::new());
         match &self.0 {
             Source::Named(name) if !draw.groups.contains(name) && catalog.has_item(name) => {
                 draw.items.push((name.clone(), 1));
@@ -583,16 +615,12 @@ impl ItemSource {
             Source::Named(name) => draw.named(name, 0)?,
             Source::Inline(group) => draw.group(group, 0)?,
         }
-        let mut rules = draw.firearm.unwrap_or_default().into_iter();
-        Ok(draw
-            .items
-            .into_iter()
-            .map(|(id, count)| super::firearms::Loot {
-                id,
-                count,
-                modifiers: rules.next().unwrap_or_default(),
-            })
-            .collect())
+        Ok(draw.into_loot())
+    }
+
+    /// Whether the source names an item. BN adds that item without a group.
+    pub(super) fn is_item(&self, catalog: &Catalog) -> bool {
+        matches!(&self.0, Source::Named(name) if !catalog.item_groups.contains(name))
     }
 
     pub(super) fn named_group(name: String) -> Self {
@@ -612,7 +640,8 @@ struct Draw<'a> {
     rng: &'a mut Random,
     remaining: &'a mut usize,
     items: Vec<(String, u32)>,
-    firearm: Option<Vec<Vec<super::GunModifier>>>,
+    /// The modifiers of each item, inside out.
+    states: Option<Vec<(Vec<super::GunModifier>, Vec<Layer>)>>,
     outfit: Option<&'a mut Vec<(String, u32, Value)>>,
 }
 
@@ -623,9 +652,25 @@ impl<'a> Draw<'a> {
             rng,
             remaining,
             items: Vec::new(),
-            firearm: None,
+            states: None,
             outfit: None,
         }
+    }
+
+    fn into_loot(self) -> Vec<Loot> {
+        let mut states = self.states.unwrap_or_default().into_iter();
+        self.items
+            .into_iter()
+            .map(|(id, count)| {
+                let (modifiers, layers) = states.next().unwrap_or_default();
+                Loot {
+                    id,
+                    count,
+                    modifiers,
+                    layers,
+                }
+            })
+            .collect()
     }
 
     fn named(&mut self, name: &str, depth: u32) -> Result<()> {
@@ -687,10 +732,14 @@ impl<'a> Draw<'a> {
                 }
                 Target::Inline(inner) => self.group(inner, depth + 1)?,
             }
-            if let (Some(rows), Some(modifier)) = (&mut self.firearm, &entry.firearm) {
-                rows.resize_with(self.items.len(), Vec::new);
-                for row in &mut rows[start..] {
-                    row.push((**modifier).clone());
+            if let Some(rows) = &mut self.states {
+                rows.resize_with(self.items.len(), Default::default);
+                for (guns, layers) in &mut rows[start..] {
+                    guns.extend(entry.firearm.as_deref().cloned());
+                    // BN keeps no modifier for a nested collection.
+                    if !matches!(entry.target, Target::Inline(_)) {
+                        layers.push(entry.state.clone().map_or(Layer::Package, Layer::Modify));
+                    }
                 }
             }
             if !group.collection {

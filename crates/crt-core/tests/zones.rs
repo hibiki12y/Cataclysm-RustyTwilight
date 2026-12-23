@@ -140,13 +140,7 @@ fn dead_monsters_and_their_drops_do_not_respawn() {
     let encounter = World::from_encounter(
         GeneratedMap {
             map,
-            spawns: vec![Spawn {
-                firearm: None,
-                kind: SpawnKind::Monster,
-                id: "still".into(),
-                position: p(0),
-                count: 6,
-            }],
+            spawns: vec![Spawn::new(SpawnKind::Monster, "still", p(0), 6)],
         },
         42,
     )

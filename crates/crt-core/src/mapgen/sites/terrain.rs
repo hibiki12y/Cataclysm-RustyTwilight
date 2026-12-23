@@ -1,6 +1,9 @@
 //! Standalone projections of procedural starting terrains. Respect the active
 //! data directory's OMT declarations, biome weights and population groups.
-use super::super::{paint, spawn::SpawnRolls, weights::Weighted, Spawn, SpawnKind};
+use super::super::{
+    loot::place, paint, spawn::SpawnRolls, spawn_rates::RateRule, weights::Weighted, Spawn,
+    SpawnKind,
+};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Cell, GeneratedMap, Map, Point};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -54,15 +57,14 @@ fn draw_loot(
     rng: &mut Random,
     out: &mut SpawnRolls,
 ) -> Result<()> {
-    for (id, count) in data.item_groups.roll(group, rng, &mut out.group_budget)? {
-        out.reserve(1)?;
-        out.spawns.push(Spawn {
-            firearm: None,
-            kind: SpawnKind::Item,
-            id,
-            position: at,
-            count,
-        });
+    let items = data.item_groups.loot(group, rng, &mut out.group_budget)?;
+    // `place` counts every item but the first.
+    out.reserve(u16::from(!items.is_empty()))?;
+    let start = out.spawns.len();
+    place(out, at, items, data, rng, 0, RateRule::Group)?;
+    // Old campaigns find these guns without wear and rounds.
+    for spawn in &mut out.spawns[start..] {
+        spawn.firearm = None;
     }
     Ok(())
 }
@@ -180,13 +182,8 @@ fn underground<'a>(
                 y: 4 + rng.below(16) as u16,
             };
             out.reserve(1)?;
-            out.spawns.push(Spawn {
-                firearm: None,
-                kind: SpawnKind::Item,
-                id: "corpse".into(),
-                position,
-                count: 1,
-            });
+            out.spawns
+                .push(Spawn::new(SpawnKind::Item, "corpse", position, 1));
             if rng.below(100) < 60 {
                 draw_loot(data, "mon_zombie_miner_death_drops", position, rng, out)?;
             }
@@ -383,13 +380,7 @@ impl Map<'_> {
         if let Objective::Hunt { monster, .. } | Objective::Rescue { monster, .. } = &task.action {
             if task.updates.is_empty() {
                 result.push(MissionSpawn {
-                    spawn: Spawn {
-                        firearm: None,
-                        kind: SpawnKind::Monster,
-                        id: monster.clone(),
-                        position: task.at,
-                        count: 1,
-                    },
+                    spawn: Spawn::new(SpawnKind::Monster, monster, task.at, 1),
                     target: true,
                     name: None,
                 });

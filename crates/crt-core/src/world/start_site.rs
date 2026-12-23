@@ -143,6 +143,7 @@ impl<'a> World<'a> {
             for &(_, origin) in sectors.iter().take(attempts) {
                 if let Ok(next) = self.with_site(&site, origin, projected) {
                     *self = next;
+                    self.settle_found_start()?;
                     return Ok(StartSite {
                         map: id.clone(),
                         position: self.player,
@@ -198,10 +199,14 @@ impl<'a> World<'a> {
         let mut trial = self.clone();
         trial.map.install_site(origin, &site.map);
         if projected {
-            for (_, batch) in site.items.batches() {
+            let mut ids = std::collections::BTreeMap::new();
+            for (first, batch) in site.items.batches() {
                 let p = translated(origin, batch.position.context("unexpected carried item")?);
+                let id = trial.items.last_id + 1;
                 trial.place_item(p, batch.kind, batch.count)?;
+                ids.insert(first, id);
             }
+            trial.adopt_found(site, &ids);
         } else {
             for item in site.instances() {
                 let p = translated(origin, item.position.context("unexpected carried item")?);

@@ -12,6 +12,7 @@ pub(super) struct Loot {
     pub(super) id: String,
     pub(super) count: u32,
     pub(super) modifiers: Vec<GunModifier>,
+    pub(super) layers: Vec<super::item_state::Layer>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]

@@ -27,6 +27,8 @@ mod levels;
 mod library;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_loot.rs"]
+mod map_loot;
 #[path = "../mapgen.rs"]
 mod mapgen;
 #[path = "../nested_mapgen.rs"]

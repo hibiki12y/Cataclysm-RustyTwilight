@@ -134,6 +134,9 @@ pub struct ItemDefinition {
     /// have their own container and do not depend on this default.
     #[serde(skip)]
     pub default_container: Option<String>,
+    /// The category that the data names. The spawn rates of a world use it.
+    #[serde(skip)]
+    pub(crate) category: Option<String>,
     /// A factory-sealed container can preserve its saved liquid without
     /// becoming an empty, refillable vessel.
     #[serde(skip)]
@@ -1265,6 +1268,12 @@ impl Loaded {
         }
         if let Some(container) = record.get("container").and_then(Value::as_str) {
             def.default_container = (container != "null").then(|| container.to_owned());
+        }
+        if let Some(category) = record.get("category").and_then(Value::as_str) {
+            def.category = (!category.is_empty()).then(|| category.to_owned());
+        } else if record.get("comestible_type").is_some_and(|t| t == "MED") {
+            // The only automatic category that the record type does not tell.
+            def.category.get_or_insert_with(|| "drugs".into());
         }
         // BN reads text only. Earlier releases ignored the whole field, so a
         // mod with another value in it must not stop their campaigns.

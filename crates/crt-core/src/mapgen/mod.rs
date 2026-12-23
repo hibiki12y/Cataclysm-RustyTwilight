@@ -7,7 +7,10 @@ mod firearms;
 mod groups;
 pub use firearms::FoundFirearm;
 pub(crate) use firearms::GunModifier;
+pub(crate) use item_state::FoundPiece;
+pub use item_state::FoundState;
 mod item_groups;
+mod item_state;
 mod known;
 mod library;
 mod loot;
@@ -19,6 +22,7 @@ mod radiation;
 mod region;
 mod sites;
 mod spawn;
+pub(crate) mod spawn_rates;
 mod start;
 pub(crate) mod weights;
 
