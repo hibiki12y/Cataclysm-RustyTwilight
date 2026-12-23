@@ -1,10 +1,12 @@
 //! Solid items inside containers: put in, take out, limits, weight and saves.
 
 use crt_core::{
+    vehicles::{Cooling, VehicleAction},
     Action::{Pickup, ToggleInstance},
-    Calendar, Catalog, MapSpec, NestDenial, Point, Survivor, Wave, World,
+    Calendar, Catalog, Direction, MapSpec, NestDenial, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
+use std::{path::Path, sync::OnceLock};
 
 const HERE: Point = Point { x: 1, y: 0 };
 const EAST: Point = Point { x: 2, y: 0 };
@@ -78,6 +80,9 @@ fn catalog() -> Catalog {
         json!({"type":"GENERIC","id":"hammer","weight":"566 g","volume":"350 ml","bashing":8}),
         json!({"type":"GENERIC","id":"screwdriver","weight":"170 g","volume":"40 ml"}),
         json!({"type":"GENERIC","id":"2x4","weight":"2200 g","volume":"4400 ml"}),
+        json!({"type":"ARMOR","id":"shield_wooden","covers":["arm_either","hand_either"],"coverage":90,
+            "material_thickness":3,"encumbrance":15,"weight":"3 kg","volume":"3 L","flags":["RESTRICT_HANDS"]}),
+        json!({"type":"GENERIC","id":"club_box","copy-from":"box_small","bashing":1,"weight":"3158999 mg","volume":"1 L"}),
         json!({"type":"GENERIC","id":"anvil","weight":"40 kg","volume":"1 L"}),
         json!({"type":"GENERIC","id":"implant","weight":"1 g","volume":"1 ml","flags":["NO_DROP"]}),
         json!({"type":"GENERIC","id":"rocket","weight":"1 kg","volume":"1 L","bashing":1,"flags":["NO_UNWIELD"]}),
@@ -295,6 +300,15 @@ fn rigid_boxes_keep_their_volume() {
     assert_eq!(w.load().weight_mg, before.weight_mg);
     assert_eq!(w.load().volume_ml, before.volume_ml - 700);
     assert_eq!(w.count(data.item_kind("hammer").unwrap()), 0);
+    // A wielded container counts its whole weight and no volume.
+    let club = carry(&mut w, "club_box");
+    let hammer = carry(&mut w, "hammer");
+    w.put_in(hammer, club).unwrap();
+    let carried = w.load();
+    w.apply(ToggleInstance(club));
+    assert_eq!(w.weapon_instance(), Some(club));
+    assert_eq!(w.load().weight_mg, carried.weight_mg);
+    assert_eq!(w.load().volume_ml, carried.volume_ml - 1000);
 }
 
 /// Acceptance 1: the volume limit, also of a container that grows with its
@@ -387,6 +401,7 @@ fn refusals_name_their_reason_and_change_nothing() {
     let water = data.item_kind("water_clean").unwrap();
     let loose = w.place_liquid(bottle, water, 1).unwrap();
     let away = put(&mut w, FAR, "hammer");
+    let puddle = put(&mut w, EAST, "water_clean");
     let coat = w.instances().find(|it| it.equipped).unwrap().id;
     let before = save(&w);
     for (item, into, reason) in [
@@ -399,7 +414,9 @@ fn refusals_name_their_reason_and_change_nothing() {
         (coat, sack, NestDenial::Worn),
         (away, sack, NestDenial::OutOfReach),
         (999, sack, NestDenial::Gone),
+        // The id of the water in the bottle is not an item of its own.
         (loose, sack, NestDenial::Gone),
+        (puddle, sack, NestDenial::Liquid),
     ] {
         assert_eq!(
             w.put_in_preview(item, into),
@@ -412,6 +429,14 @@ fn refusals_name_their_reason_and_change_nothing() {
     w.update_item_state(rock, |s| s.conjured = Some(100))
         .unwrap();
     assert_eq!(w.put_in_preview(rock, sack), Err(NestDenial::Conjured));
+    // An imported item can be lit before the game has registered its fuse.
+    w.update_item_state(rock, |s| {
+        s.conjured = None;
+        s.fuse = Some(5);
+    })
+    .unwrap();
+    assert_eq!(w.put_in_preview(rock, sack), Err(NestDenial::Lit));
+    w.update_item_state(rock, |s| s.fuse = None).unwrap();
 
     let rocket = carry(&mut w, "rocket");
     w.apply(ToggleInstance(rocket));
@@ -577,10 +602,18 @@ fn a_nested_package_opens_when_emptied() {
     let mut saved = save(&w);
     stuff(&mut saved, pack, hammer);
     let mut w = load(&data, Wave::CURRENT, &saved).unwrap();
+    // No opened package fits while the count of its type is full.
+    let mut full = w.clone();
+    let opened = data.item_kind("bag_plastic").unwrap();
+    full.place_item(EAST, opened, u16::MAX).unwrap();
+    let unchanged = save(&full);
+    assert_eq!(full.empty_preview(pack), Err(NestDenial::TooMany));
+    assert_eq!(full.take_out_preview(hammer), Err(NestDenial::TooMany));
+    assert!(full.empty_container(pack).is_err());
+    assert_eq!(save(&full), unchanged);
     let before = elapsed(&w);
     w.empty_container(pack).unwrap();
     assert_eq!(elapsed(&w) - before, 117);
-    let opened = data.item_kind("bag_plastic").unwrap();
     assert_eq!(
         w.nested(sack).map(|it| it.kind).collect::<Vec<_>>(),
         [opened]
@@ -603,41 +636,59 @@ fn a_bad_tree_is_refused() {
     w.apply(Pickup(bottle));
     w.put_in(hammer, sack).unwrap();
     let good = save(&w);
-    let broken = |edit: &dyn Fn(&mut Value)| {
+    // Restore into a game that is under way. It must stay as it was.
+    let broken = |good: &Value, edit: &dyn Fn(&mut Value)| {
         let mut saved = good.clone();
         edit(&mut saved);
-        load(&data, Wave::CURRENT, &saved)
-            .err()
-            .map(|e| format!("{e:#}"))
+        let mut live = world(&data);
+        let before = save(&live);
+        let error = serde_json::from_value(saved)
+            .map_err(anyhow::Error::from)
+            .and_then(|s| live.restore_snapshot(&s, |_| Ok(bare(&data))))
+            .expect_err("a bad tree loaded");
+        assert_eq!(save(&live), before);
+        format!("{error:#}")
     };
     let child = |saved: &mut Value| record(saved, hammer).unwrap().clone();
-    for (name, edit) in [
-        (
-            "duplicate id",
-            &(|v: &mut Value| {
-                let row = child(v);
-                record(v, sack).unwrap()["contents"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(row);
-            }) as &dyn Fn(&mut Value),
-        ),
-        ("id above the last", &|v| {
+    let cases: [(&str, &str, &dyn Fn(&mut Value)); 6] = [
+        ("duplicate id", "overlapping or unallocated", &|v| {
+            let row = child(v);
+            record(v, sack).unwrap()["contents"]
+                .as_array_mut()
+                .unwrap()
+                .push(row);
+        }),
+        ("id above the last", "overlapping or unallocated", &|v| {
             record(v, hammer).unwrap()["object"]["id"] = json!(9999)
         }),
-        ("position", &|v| {
+        ("position", "invalid item inside another", &|v| {
             record(v, hammer).unwrap()["object"]["position"] = json!({"x":1,"y":0})
         }),
-        ("count", &|v| {
+        ("count", "invalid item with contents", &|v| {
             record(v, sack).unwrap()["object"]["count"] = json!(2)
         }),
-        ("liquid and solids", &|v| stuff(v, bottle, hammer)),
-        ("lit", &|v| {
+        ("liquid and solids", "invalid item with contents", &|v| {
+            stuff(v, bottle, hammer)
+        }),
+        ("lit", "lit explosive", &|v| {
             record(v, hammer).unwrap()["object"]["native"] = json!({"fuse":5})
         }),
-    ] {
-        assert!(broken(edit).is_some(), "{name} loaded");
+    ];
+    for (name, reason, edit) in cases {
+        let error = broken(&good, edit);
+        assert!(error.contains(reason), "{name}: {error}");
     }
+
+    // 23 bags inside each other load, and one more level does not.
+    let mut w = world(&data);
+    wear(&mut w);
+    let bags: Vec<_> = (0..25).map(|_| carry(&mut w, "bag_zipper")).collect();
+    for pair in bags.windows(2).take(23) {
+        w.put_in(pair[0], pair[1]).unwrap();
+    }
+    let deep = save(&w);
+    let error = broken(&deep, &|v| stuff(v, bags[0], bags[24]));
+    assert!(error.contains("nested too deep"), "{error}");
 }
 
 /// Acceptance 6: a campaign of 0.209.0 has no nested items. The action is
@@ -720,48 +771,259 @@ fn a_part_pack_keeps_its_charges() {
     assert_eq!(w.dimensions(w.instance(pills).unwrap()), (7_000, 9));
 }
 
-/// Food in a sack rots like loose food in the same place, in the pocket and on
-/// the ground, for one long wait and for many short ones.
+/// A shield that restricts the hands leaves a wielded container in one hand.
+/// A content that makes it two-handed (above 8 * 4 * 113 g) is refused.
+#[test]
+fn a_shield_keeps_a_wielded_container_light() {
+    let data = catalog();
+    let mut w = world(&data);
+    wear(&mut w);
+    let shield = carry(&mut w, "shield_wooden");
+    w.apply(ToggleInstance(shield));
+    assert!(w.instance(shield).unwrap().equipped);
+    let club = carry(&mut w, "club_box");
+    let hammer = carry(&mut w, "hammer");
+    let driver = carry(&mut w, "screwdriver");
+    w.apply(ToggleInstance(club));
+    assert_eq!(w.weapon_instance(), Some(club));
+    // 3,724,999 mg with the hammer, and 170 g more with the screwdriver.
+    w.put_in(hammer, club).unwrap();
+    let before = save(&w);
+    assert_eq!(w.put_in_preview(driver, club), Err(NestDenial::HandsBusy));
+    assert!(w.put_in(driver, club).is_err());
+    assert_eq!(save(&w), before);
+}
+
+/// A weapon that breaks puts its direct contents on the square of the
+/// survivor. A bag among them keeps what is inside, and the save agrees with
+/// the floor after they are picked up again.
+#[test]
+fn a_broken_weapon_spills_its_contents() {
+    let data = catalog();
+    let mut w = world(&data);
+    wear(&mut w);
+    let club = carry(&mut w, "club_box");
+    let hammer = carry(&mut w, "hammer");
+    let bag = carry(&mut w, "bag_zipper");
+    let driver = carry(&mut w, "screwdriver");
+    w.put_in(driver, bag).unwrap();
+    w.put_in(hammer, club).unwrap();
+    w.put_in(bag, club).unwrap();
+    w.apply(ToggleInstance(club));
+    for _ in 0..100 {
+        if w.damage_weapon(club) != Some(false) {
+            break;
+        }
+    }
+    assert!(w.instance(club).is_none(), "the box did not break");
+    for id in [hammer, bag] {
+        assert_eq!(w.instance(id).unwrap().position, Some(HERE));
+    }
+    assert_eq!(inside(&w, bag), [driver]);
+    let mut w = reload(&data, &w);
+    for id in [hammer, bag] {
+        w.apply(Pickup(id));
+        assert_eq!(w.instance(id).unwrap().position, None);
+    }
+    let w = reload(&data, &w);
+    assert_eq!(inside(&w, bag), [driver]);
+    assert_eq!(w.count(data.item_kind("hammer").unwrap()), 1);
+}
+
+/// The whole BN data, for a truck with a cargo box and a fridge.
+fn bn() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_for_mission(&root).unwrap()
+    })
+}
+
+fn yard() -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(40);32],"fill_ter":"t_pavement"}))
+            .unwrap();
+    World::new(spec.build(bn()).unwrap(), Point { x: 9, y: 9 }).unwrap()
+}
+
+/// A summer day, a survivor and the food clock, so that food ages at a rate
+/// that the place decides.
+fn summer() -> World<'static> {
+    let mut w = yard();
+    w.set_manual_pickup(true);
+    let calendar = Calendar::new(45, 12, 30).unwrap();
+    w.set_survivor(Survivor::new(bn())).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_food_temperature().unwrap();
+    w.enable_vehicles(bn().vehicle_catalog().unwrap(), calendar)
+        .unwrap();
+    w.enable_vehicle_refrigeration().unwrap();
+    w
+}
+
+fn resume(w: &World) -> World<'static> {
+    let mut copy = summer();
+    let saved = serde_json::from_value(save(w)).unwrap();
+    copy.restore_snapshot(&saved, |_| Ok(yard())).unwrap();
+    assert_eq!(save(&copy), save(w));
+    copy
+}
+
+/// The saved age of an item: its birth and its temperature corrections.
+fn age(w: &World, id: u64) -> (Value, Value) {
+    let mut saved = save(w);
+    let row = record(&mut saved, id).expect("saved item");
+    (
+        row["object"]["born_at"].clone(),
+        row["object"]["rot_delta"].clone(),
+    )
+}
+
+/// Acceptance 2 and food: meat in a sack has the same birth and temperature
+/// corrections as meat beside the sack: in the pocket, on the floor, on a
+/// parked floor, in a cargo box and in a fridge with and without power. The
+/// summer makes the corrections differ from zero. Each place is saved and
+/// loaded, for one long wait and for short ones. Outside the cargo the meat
+/// then comes out.
 #[test]
 fn nested_food_ages_like_loose_food() {
-    let data = catalog();
-    let start = |ground: bool| {
-        let mut w = bare(&data);
-        w.seed_combat(42);
-        w.set_survivor(Survivor::new(&data)).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
-        w.enable_injuries().unwrap();
-        w.enable_needs().unwrap();
-        let time = Calendar::new(0, 12, 14).unwrap();
-        w.enable_environment(time, 42).unwrap();
-        w.enable_settlement(time).unwrap();
-        w.enable_food_temperature().unwrap();
-        let sack = put(&mut w, EAST, "bag_canvas");
-        let meat = [
-            put(&mut w, EAST, "meat_cooked"),
-            put(&mut w, EAST, "meat_cooked"),
-        ];
-        if !ground {
-            w.apply(Pickup(sack));
-            w.apply(Pickup(meat[0]));
-            w.apply(Pickup(meat[1]));
+    #[derive(Clone, Copy, Debug)]
+    enum Place {
+        Pocket,
+        Floor,
+        Parked,
+        Cargo,
+        Fridge,
+        Unpowered,
+    }
+    use Place::*;
+    for place in [Pocket, Floor, Parked, Cargo, Fridge, Unpowered] {
+        let mut w = summer();
+        let cargo = matches!(place, Cargo | Fridge | Unpowered);
+        if cargo {
+            w.spawn_vehicle("food_truck", Point { x: 14, y: 10 }, Direction::East, 50)
+                .unwrap();
         }
-        w.put_in(meat[0], sack).unwrap();
-        (w, meat)
-    };
-    for ground in [false, true] {
-        let (mut long, meat) = start(ground);
-        let mut short = long.clone();
-        long.advance_time(3600 * 100).unwrap();
+        let item =
+            |w: &mut World, id: &str| w.give_starting_item(bn().item_kind(id).unwrap()).unwrap();
+        let sack = item(&mut w, "bag_canvas");
+        let inner = item(&mut w, "meat_cooked");
+        let loose = item(&mut w, "meat_cooked");
+        w.put_in(inner, sack).unwrap();
+        if matches!(place, Floor | Parked) {
+            for id in [sack, loose] {
+                let drop = crt_core::Action::Drop {
+                    id,
+                    count: 1,
+                    position: w.player(),
+                };
+                w.apply(drop);
+                assert!(w.instance(id).unwrap().position.is_some(), "{place:?}");
+            }
+        }
+        if cargo {
+            let name = if matches!(place, Cargo) {
+                "box"
+            } else {
+                "minifridge"
+            };
+            let part = w.cargo_holds(1);
+            let part = part.iter().find(|h| h.name == name).unwrap().part;
+            for item in [sack, loose] {
+                w.vehicle_action(1, VehicleAction::StoreAt { item, part })
+                    .unwrap();
+            }
+            if !matches!(place, Cargo) {
+                w.vehicle_action(1, VehicleAction::ToggleCooling(Cooling::Fridge))
+                    .unwrap();
+            }
+            if matches!(place, Unpowered) {
+                let mut saved = save(&w);
+                saved["vehicles"]["vehicles"][0]["battery_j"] = json!(100);
+                let mut copy = summer();
+                copy.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(yard()))
+                    .unwrap();
+                w = copy;
+            }
+        }
+        if matches!(place, Parked) {
+            w.enter_zone("forest", Some(yard())).unwrap();
+        }
+        let mut short = w.clone();
+        w.advance_time(3600 * 100).unwrap();
         for _ in 0..60 {
             short.advance_time(60 * 100).unwrap();
         }
-        let age = |w: &mut World| {
-            w.take_out(meat[0]).unwrap();
-            let ages = meat.map(|id| w.food(id).unwrap().age_seconds);
-            assert_eq!(ages[0], ages[1], "ground {ground}");
-            ages[0]
+        let loose_age = age(&w, loose);
+        assert_ne!(loose_age.1, Value::Null, "{place:?} has no correction");
+        assert_eq!(age(&w, inner), loose_age, "{place:?}");
+        assert_eq!(age(&short, inner), age(&short, loose), "{place:?} short");
+        assert_eq!(age(&short, inner), loose_age, "{place:?} steps");
+        let mut w = if matches!(place, Parked) {
+            let mut copy = summer();
+            let saved = serde_json::from_value(save(&w)).unwrap();
+            copy.restore_snapshot(&saved, |_| Ok(yard())).unwrap();
+            assert_eq!(save(&copy), save(&w));
+            copy.enter_zone("valley", None).unwrap();
+            copy
+        } else {
+            resume(&w)
         };
-        assert_eq!(age(&mut long), age(&mut short));
+        // Cargo is out of reach until it is retrieved, so the meat stays in.
+        if cargo {
+            assert_eq!(age(&w, inner), loose_age, "{place:?} loaded");
+        } else {
+            w.take_out(inner).unwrap();
+            assert_eq!(age(&w, inner).0, loose_age.0, "{place:?}");
+        }
     }
+}
+
+/// An interrupted repair of a bat that goes into a sack is saved and loaded.
+/// It cannot go on inside the sack, and goes on with the work done after the
+/// bat comes out.
+#[test]
+fn a_nested_workshop_job_is_saved_and_goes_on() {
+    use crt_core::{character::CharacterProfile, crafting::ItemWork, Item};
+    let data = bn();
+    let recipes = data.recipe_catalog().unwrap();
+    let mut start = yard();
+    let mut profile = CharacterProfile::valley(Survivor::new(data), 0);
+    profile.skills.insert("fabrication".into(), 6);
+    start.set_survivor(profile.survivor(data)).unwrap();
+    start.enable_wave(Wave::CURRENT).unwrap();
+    start.enable_training(&profile).unwrap();
+    start.enable_repair_outcomes(61).unwrap();
+    start.set_manual_pickup(true);
+    let mut w = start.clone();
+    let bat = w.give_starting_item(Item::Bat).unwrap();
+    let beside = Point { x: 10, y: 9 };
+    let kit = w.place_single_by_id(beside, "misc_repairkit").unwrap();
+    w.set_initial_charge(kit, 50).unwrap();
+    w.place_item_by_id(beside, "splinter", 6).unwrap();
+    let jacket = w.place_single_by_id(beside, "jacket_leather").unwrap();
+    let sack = w.place_single_by_id(beside, "bag_canvas").unwrap();
+    w.apply(Pickup(jacket));
+    if !w.instance(jacket).unwrap().equipped {
+        w.apply(ToggleInstance(jacket));
+    }
+    for _ in 0..2 {
+        assert_eq!(w.damage_weapon(bat), Some(false));
+    }
+    w.apply(Pickup(sack));
+    let first = w
+        .item_work_for(recipes, bat, ItemWork::Repair, 999, &Default::default())
+        .unwrap();
+    assert!(!first.completed);
+    w.put_in(bat, sack).unwrap();
+    let mut copy = start.clone();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(save(&copy), save(&w));
+    assert!(copy.item_work(recipes, bat, ItemWork::Repair).is_err());
+    copy.take_out(bat).unwrap();
+    let end = copy.item_work(recipes, bat, ItemWork::Repair).unwrap();
+    assert_eq!((end.moves, end.completed), (1, true));
 }
