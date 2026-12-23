@@ -47,6 +47,7 @@ use known::Known;
 pub use library::MapLibrary;
 use loot::{ItemPlacement, LootPlacement};
 use monster_placement::MonsterPlacement;
+pub use neighbors::Neighbors;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
 pub(crate) use sites::RECORDS as SITE_RECORDS;

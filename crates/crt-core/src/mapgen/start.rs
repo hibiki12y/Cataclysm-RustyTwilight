@@ -10,7 +10,7 @@ use crate::{random::Random, FieldKind, FieldPlacement, Point};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default)]
 pub(super) struct Fixtures {
@@ -18,6 +18,8 @@ pub(super) struct Fixtures {
     pub coordinates: Vec<Fixture>,
     /// Graffiti and vehicles, which change no tile.
     pub placed: annotations::PlacedRules,
+    /// Keys whose squares lose furniture and traps before the terrain (BN `remove_all`).
+    pub removals: BTreeSet<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,12 +87,25 @@ fn default_intensity() -> u8 {
     1
 }
 
-fn supported(name: &str, rule: &Value) -> bool {
+/// The new rules place every field kind that CRT knows.
+fn supported(name: &str, rule: &Value, ruled: bool) -> bool {
     name != "fields"
+        || ruled && FieldKind::deserialize(&rule["field"]).is_ok()
         || matches!(
             rule["field"].as_str(),
             Some("fd_fire" | "fd_smoke" | "fd_toxic_gas" | "fd_nuke_gas")
         )
+}
+
+/// BN draws a repeat such as `[-1, 3]` and then places once at least, as for zero.
+fn at_least_none(rule: &mut Value) {
+    if let Some(ends) = rule.get_mut("repeat").and_then(Value::as_array_mut) {
+        for end in ends {
+            if end.as_i64().is_some_and(|n| n < 0) {
+                *end = 0.into();
+            }
+        }
+    }
 }
 
 fn read(name: &str, mut value: Value) -> Option<Fixture> {
@@ -138,7 +153,8 @@ fn trap_symbol(value: Value) -> Option<Fixture> {
 
 /// Consume only known optional layers. Unknown map operations remain visible to
 /// the strict map parser, including predecessor maps and conditional nesting.
-pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
+/// `ruled` keeps the neighbor conditions and takes the layers of the new rules.
+pub(super) fn project(value: &mut Value, ruled: bool) -> Option<Fixtures> {
     let object = value.as_object_mut()?;
     for name in ["faction_owner", "place_npcs", "npcs", "place_zones"] {
         object.remove(name);
@@ -149,7 +165,7 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
     if let Some(nests) = object.get_mut("place_nested").and_then(Value::as_array_mut) {
         nests.retain_mut(|entry| {
             if let Some(rule) = entry.as_object_mut() {
-                if rule.remove("neighbors").is_some() {
+                if !ruled && rule.remove("neighbors").is_some() {
                     let Some(fallback) = rule.remove("else_chunks") else {return false};
                     rule.insert("chunks".into(),fallback);
                 }
@@ -167,7 +183,21 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
     // As in load_place_mapings, mapping precedes the explicit dictionary.
     if let Some(mapping) = object.get_mut("mapping").and_then(Value::as_object_mut) {
         for (key, row) in mapping {
-            if let Some(trap) = row.as_object_mut()?.remove("traps") {
+            let row = row.as_object_mut()?;
+            if ruled && row.remove("remove_all").is_some() {
+                fixtures.removals.insert(key.clone());
+            }
+            if let Some(entry) = ruled.then(|| row.remove("fields")).flatten() {
+                let list = match entry {
+                    Value::Array(list) => list,
+                    value => vec![value],
+                };
+                let rules = fixtures.symbols.entry(key.clone()).or_default();
+                for value in list.into_iter().filter(|v| supported("fields", v, ruled)) {
+                    rules.push(read("fields", value)?);
+                }
+            }
+            if let Some(trap) = row.remove("traps") {
                 fixtures
                     .symbols
                     .entry(key.clone())
@@ -175,6 +205,11 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
                     .push(trap_symbol(trap)?);
             }
         }
+    }
+    if let Some(Value::Object(keys)) = ruled.then(|| object.remove("remove_all")).flatten() {
+        fixtures
+            .removals
+            .extend(keys.into_iter().map(|(key, _)| key));
     }
     if let Some(traps) = object.remove("traps") {
         let Value::Object(entries) = traps else {
@@ -216,7 +251,7 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
                     Value::Array(list) => list,
                     value => vec![value],
                 };
-                for value in list.into_iter().filter(|v| supported(name, v)) {
+                for value in list.into_iter().filter(|v| supported(name, v, ruled)) {
                     rules.push(read(name, value)?);
                 }
             }
@@ -225,7 +260,10 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
             let Value::Array(entries) = entries else {
                 return None;
             };
-            for entry in entries.into_iter().filter(|v| supported(name, v)) {
+            for mut entry in entries.into_iter().filter(|v| supported(name, v, ruled)) {
+                if ruled {
+                    at_least_none(&mut entry);
+                }
                 fixtures.coordinates.push(read(name, entry)?);
             }
         }
