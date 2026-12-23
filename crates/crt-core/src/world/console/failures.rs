@@ -246,8 +246,7 @@ impl World<'_> {
                 if self.item_id(kind) != "usb_drive" {
                     return SampleError::WrongItem;
                 }
-                // BN asks for any contents of the drive.
-                if !self.has_recording(id) && !self.holds_items(id) {
+                if !self.has_recording(id) {
                     return SampleError::Empty;
                 }
                 self.forget_recording(id);
