@@ -918,7 +918,9 @@ impl World<'_> {
     }
 
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
-        match self.pickup_preview(id) {
+        let preview = self.pickup_preview(id);
+        let worn = matches!(preview, Outcome::Worn(_));
+        match preview {
             Outcome::Wielded(_) => self.items.equip_weapon(Some(id)),
             Outcome::Worn(kind) => {
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
@@ -928,7 +930,9 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
-        self.put_on(id);
+        if worn {
+            self.put_on(id);
+        }
         self.last_pickups.push((item.kind, item.count));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)

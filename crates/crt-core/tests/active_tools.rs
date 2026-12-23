@@ -529,3 +529,67 @@ fn a_lamp_in_a_vehicle_keeps_its_cell_in_the_hold() {
     );
     load(&w);
 }
+
+/// BN switches a restricted part on in item::on_wear only. Picked up into the
+/// pack it stays off while the main piece runs; putting it on switches it on and
+/// taking it off switches it off.
+#[test]
+fn a_part_follows_its_set_only_when_worn() {
+    let mut fresh = game(set(), Wave::CURRENT, "t_floor");
+    fresh
+        .enable_environment(Calendar::new(0, 0, 30).unwrap(), 42)
+        .unwrap();
+    fresh.enable_radiation(0).unwrap();
+    let mut w = fresh.clone();
+    let suit = wear(&mut w, "suit");
+    use_it(&mut w, suit, "set_transform");
+    let mask = w.place_single_by_id(BESIDE, "mask").unwrap();
+    let outcome = w.apply(Action::Pickup(mask));
+    assert!(matches!(outcome, Outcome::PickedUp(_)), "{outcome:?}");
+    assert_eq!(name(&w, mask), "mask");
+    assert!(!w.tool_running(mask));
+    let outcome = w.apply(Action::ToggleInstance(mask));
+    assert!(matches!(outcome, Outcome::Worn(_)), "{outcome:?}");
+    assert_eq!(name(&w, mask), "mask_on");
+    assert!(w.tool_running(mask));
+    let outcome = w.apply(Action::ToggleInstance(mask));
+    assert!(matches!(outcome, Outcome::Removed(_)), "{outcome:?}");
+    assert_eq!(name(&w, mask), "mask");
+    assert!(!w.tool_running(mask));
+}
+
+/// The oil lamp is put out by water and not by wind. It is the lamp of the
+/// flame rule: in shallow water on the floor it is off within a second, on dry
+/// ground it burns on.
+#[test]
+fn water_puts_out_an_oil_lamp() {
+    static MAP: OnceLock<MapSpec> = OnceLock::new();
+    let spec = MAP.get_or_init(|| {
+        serde_json::from_value(json!({"rows":["..~."],"fill_ter":"t_floor",
+            "terrain":{"~":"t_water_sh"}}))
+        .unwrap()
+    });
+    let mut fresh = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+    fresh.enable_wave(Wave::CURRENT).unwrap();
+    fresh.set_survivor(Survivor::new(data())).unwrap();
+    fresh.enable_injuries().unwrap();
+    fresh.enable_combat().unwrap();
+    for (position, lit) in [(BESIDE, false), (Point { x: 0, y: 0 }, true)] {
+        let mut w = fresh.clone();
+        let lamp = w.place_single_by_id(BESIDE, "oil_lamp").unwrap();
+        w.set_initial_charge(lamp, 10).unwrap();
+        fire(&mut w);
+        w.apply(Action::Pickup(lamp));
+        use_it(&mut w, lamp, "transform");
+        assert_eq!(name(&w, lamp), "oil_lamp_on");
+        let drop = Action::Drop {
+            id: lamp,
+            count: 1,
+            position,
+        };
+        assert!(matches!(w.apply(drop), Outcome::Dropped(_)));
+        wait(&mut w, 2);
+        assert_eq!(name(&w, lamp) == "oil_lamp_on", lit, "{position:?}");
+        reload(&w, fresh.clone());
+    }
+}
