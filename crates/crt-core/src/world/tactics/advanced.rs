@@ -110,7 +110,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn can_use_special(
+    pub(in crate::world) fn can_use_special(
         &self,
         index: usize,
         kind: SpecialAttack,
@@ -128,10 +128,16 @@ impl World<'_> {
             SpecialAttack::SpitSap => range <= 12,
             SpecialAttack::AcidAccurate => (2..=10).contains(&range),
             SpecialAttack::Acid if self.traces_monster_projectile(kind) => {
+                // BN map::clear_path also refuses a step between the walls
+                // of a turned vehicle, except the step onto the target.
+                let mut before = actor.position;
                 range <= 10
                     && actor.position.line_to(self.player).all(|p| {
+                        let from = std::mem::replace(&mut before, p);
                         p == self.player
-                            || self.map.standing_cost(p).is_some() && !self.vehicle_obstacle(p)
+                            || self.map.standing_cost(p).is_some()
+                                && !self.vehicle_obstacle(p)
+                                && self.vehicle_corner(from, p).is_none()
                     })
             }
             SpecialAttack::Acid => {

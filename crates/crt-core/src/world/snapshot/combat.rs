@@ -9,7 +9,7 @@ use super::super::{
     combat::CombatState, items::snapshot::resolve, ranged::RangedState, ArmorDamage, AttackReport,
     CombatReport, Combatant, World,
 };
-use crate::{random::Random, ZombieKind, MOVES_PER_TURN};
+use crate::{gates::COMBAT_LINE_OF_FIRE, random::Random, ZombieKind, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,7 +136,20 @@ impl Combat {
                                             )))
                                         && attack.part.is_none()
                                         && attack.block.is_none(),
-                                Combatant::Resident(_) | Combatant::Vehicle(_) => false,
+                                // A resident on the way to the rider.
+                                Combatant::Resident(_) =>
+                                    world.in_wave(COMBAT_LINE_OF_FIRE)
+                                        && attack.source == crate::AttackSource::Projectile
+                                        && matches!(
+                                            attack.result,
+                                            crate::HitResult::Hit | crate::HitResult::Critical
+                                        )
+                                        && attack.part.is_some()
+                                        && attack.block.is_none()
+                                        && attack.trajectory.as_ref().is_some_and(|p| p
+                                            .aim
+                                            .is_some_and(|aim| aim != p.landing)),
+                                Combatant::Vehicle(_) => false,
                             },
                         "invalid mounted hit record"
                     );
@@ -242,12 +255,29 @@ impl Combat {
 fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
     use crate::{AttackSource, HitResult};
     use Combatant::{Monster, Player, Resident, Vehicle};
-    let plain = attack.spell.is_none()
+    let unadorned = attack.spell.is_none()
         && attack.block.is_none()
         && attack.technique.is_none()
         && attack.weapon_attack.is_none()
-        && attack.aimed_mount.is_none()
         && !attack.retaliation;
+    let plain = unadorned && attack.aimed_mount.is_none();
+    let struck = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+    // Shots meet residents on their way.
+    let lined = world.in_wave(COMBAT_LINE_OF_FIRE);
+    // A shot or throw of the survivor keeps no path.
+    let survivor = lined
+        && plain
+        && attack.source == AttackSource::Projectile
+        && attack.trajectory.is_none()
+        && attack.part.is_some() == struck
+        && (struck || attack.damage.is_empty())
+        // A person has size 0.5: below 500 is a hit, from 500 on a dodge.
+        && attack.attack_roll == 500
+        && match attack.result {
+            HitResult::Hit | HitResult::Critical => (0..500).contains(&attack.dodge_roll),
+            HitResult::Dodge => attack.dodge_roll >= 500,
+            HitResult::Miss => attack.dodge_roll >= 0,
+        };
     let shot = plain && attack.source == AttackSource::Projectile && attack.trajectory.is_some();
     // The simple rules between people always hit, see AttackReport::landed.
     let blow = plain
@@ -267,8 +297,15 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => blow && attack.part.is_none(),
-        (Monster(_), Resident(_)) => shot || blow && attack.part.is_none(),
+        (Player, Resident(_)) => blow && attack.part.is_none() || survivor,
+        (Monster(_), Resident(_)) => {
+            shot || blow && attack.part.is_none()
+                // A shot at a rider, see the check of the mount.
+                || lined
+                    && unadorned
+                    && attack.source == AttackSource::Projectile
+                    && attack.trajectory.is_some()
+        }
         (Monster(_), Vehicle(_)) => shot && attack.part.is_none(),
         (Resident(_), Resident(_) | Vehicle(_)) | (Player, Vehicle(_)) | (Vehicle(_), _) => false,
     }
@@ -295,6 +332,10 @@ fn validate_path(
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
+                || world.traces_on_foot()
+                    && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
+                        .into_iter()
+                        .any(|kind| def.tactics.timing(kind, true, true).is_some())
         }) && attack.spell.is_none()
             && !attack.retaliation
             && attack.weapon_attack.is_none()
@@ -361,6 +402,18 @@ fn validate_path(
             );
             round.shot.range
         } else {
+            // A glob that strikes a resident wounds a part with its one
+            // unit of acid. Bile never strikes a bystander.
+            if matches!(attack.defender, Combatant::Resident(_)) {
+                let hit = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+                ensure!(
+                    attack.part.is_some() == hit
+                        && (!hit
+                            || matches!(attack.damage[..], [ref row]
+                                if row.kind == crate::DamageType::Acid)),
+                    "invalid special projectile at a resident"
+                );
+            }
             [(SpitSap, 12), (Acid, 10), (AcidAccurate, 10), (Boomer, 3)]
                 .into_iter()
                 .find_map(|(kind, range)| def.tactics.timing(kind, true, true).map(|_| range))

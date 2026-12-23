@@ -37,6 +37,7 @@ pub use super::console::TerminalDenial;
 pub use super::console::TerminalPage;
 pub use super::console::TerminalReport;
 pub use super::console::TerminalView;
+pub use super::combat::{Meeting, ShotLine, ShotStop};
 pub use super::death::FlameDeath;
 pub use super::death::FlameOutcome;
 pub use super::disease::Disease;
