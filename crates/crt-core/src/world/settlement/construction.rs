@@ -155,10 +155,8 @@ impl<'a> World<'a> {
         // Each layer on its own, as BN compares them.
         let furniture = cell.furniture.map_or("f_null", |f| f.id.as_str());
         ensure!(
-            plan.post_terrain
-                .as_ref()
-                .map_or(true, |t| t != &cell.terrain.id)
-                && plan.post_furniture.as_ref().map_or(true, |f| f != furniture),
+            plan.post_terrain.as_deref() != Some(cell.terrain.id.as_str())
+                && plan.post_furniture.as_deref() != Some(furniture),
             "already built"
         );
         Ok(())
@@ -174,8 +172,7 @@ impl<'a> World<'a> {
             .map(|plan| plan.duration_moves);
         match total {
             Some(total)
-                if self.current_build().is_some()
-                    && self.building_time(p, id, total).is_ok() =>
+                if self.current_build().is_some() && self.building_time(p, id, total).is_ok() =>
             {
                 Stage::Resume
             }
@@ -231,7 +228,9 @@ impl<'a> World<'a> {
             for (piece, drop) in pieces.iter().zip(drops) {
                 if let ItemDrop::Placed { at, .. } | ItemDrop::Merged { at, .. } = drop {
                     ends.push(at);
-                    let stack = data.item_definition(&piece.id).filter(|d| d.count_by_charges);
+                    let stack = data
+                        .item_definition(&piece.id)
+                        .filter(|d| d.count_by_charges);
                     leftovers += stack.map_or(1, |d| {
                         piece.charges.unwrap_or(u32::from(d.default_charges.max(1)))
                     });
@@ -257,9 +256,9 @@ impl<'a> World<'a> {
             .flat_map(|y| around(p.x).map(move |x| Point { x, y }))
             .filter(|&at| at != p)
             .filter(|&at| {
-                self.map.resident(at).is_some_and(|c| {
-                    !has_flag(c, "NOITEM") && !has_flag(c, "SEALED")
-                })
+                self.map
+                    .resident(at)
+                    .is_some_and(|c| !has_flag(c, "NOITEM") && !has_flag(c, "SEALED"))
             })
             .collect()
     }

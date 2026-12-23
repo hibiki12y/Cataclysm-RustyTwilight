@@ -171,7 +171,9 @@ impl Catalog {
                     def.flags.contains("NO_DROP"),
                     def.flags.contains("DESTROY_ON_DROP"),
                     def.spills_milk,
-                    self.item_kind(id).and_then(|k| self.ammo_stats(k)).is_some(),
+                    self.item_kind(id)
+                        .and_then(|k| self.ammo_stats(k))
+                        .is_some(),
                     def.tool_capacity,
                     def.tool_initial,
                     def.battery.map(|b| (b.capacity, b.initial)),

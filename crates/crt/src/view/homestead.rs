@@ -113,10 +113,7 @@ impl Language {
             );
         }
         if plan.rules.dark_craftable {
-            rows.push(
-                self.text("빛   어두워도 가능", "Light   not needed")
-                    .into(),
-            );
+            rows.push(self.text("빛   어두워도 가능", "Light   not needed").into());
         }
         let data = game.world.map().catalog();
         for (id, low, high) in data.byproduct_ranges(plan) {
@@ -125,7 +122,10 @@ impl Language {
             } else {
                 format!("{low}–{high}")
             };
-            rows.push(format!("{}   {id} {amount}", self.text("남는 것", "Leaves")));
+            rows.push(format!(
+                "{}   {id} {amount}",
+                self.text("남는 것", "Leaves")
+            ));
         }
         rows
     }

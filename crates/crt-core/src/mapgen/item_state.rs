@@ -12,9 +12,7 @@ use anyhow::{ensure, Result};
 use serde_json::Value;
 
 use super::{firearms::Loot, spawn_rates::Rate, GunModifier};
-use crate::{
-    character::StartingItem, random::Random, Catalog, ItemDefinition, Point, SpawnKind,
-};
+use crate::{character::StartingItem, random::Random, Catalog, ItemDefinition, Point, SpawnKind};
 
 /// Separates the draws of this module from those of [`super::FoundFirearm`].
 const STREAM: u64 = 0x6974_656d_7374_6174;

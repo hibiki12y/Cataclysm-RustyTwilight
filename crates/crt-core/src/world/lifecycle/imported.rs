@@ -194,9 +194,9 @@ impl Population {
                         birth.cause == RISEN[usize::from(body.found.damage_level()).min(3)].name
                             && birth.kind == body.found.monster
                             && (birth.position == body.position
-                                || world.in_wave(
-                                    crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS,
-                                ) && map.at(birth.position).is_some())
+                                || world
+                                    .in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS,)
+                                    && map.at(birth.position).is_some())
                             && before.revive_at.is_some_and(|due| due <= birth.at)
                             && creatures.insert(slot),
                         "another creature rose from a body"

@@ -98,7 +98,12 @@ fn packaged_group(data: &Catalog, name: &str, seen: &mut BTreeSet<String>) -> bo
             .is_some_and(|g| g.packaged(data, seen))
 }
 
-fn bind_named(data: &Catalog, name: &str, hash: &mut Fingerprint, seen: &mut Outputs) -> Result<()> {
+fn bind_named(
+    data: &Catalog,
+    name: &str,
+    hash: &mut Fingerprint,
+    seen: &mut Outputs,
+) -> Result<()> {
     hash.record(&("group", name))?;
     if seen.groups.insert(name.to_owned()) {
         if let Some(group) = data.item_groups.0.get(name) {
@@ -169,7 +174,12 @@ impl Group {
     }
 
     fn bind(&self, data: &Catalog, hash: &mut Fingerprint, seen: &mut Outputs) -> Result<()> {
-        hash.record(&(self.ammo, self.magazine, self.collection, self.entries.len()))?;
+        hash.record(&(
+            self.ammo,
+            self.magazine,
+            self.collection,
+            self.entries.len(),
+        ))?;
         for entry in &self.entries {
             hash.record(&(
                 entry.probability,
@@ -218,6 +228,10 @@ fn stack(
         return [default, default];
     }
     let low = first.max(0) as u32;
-    let high = if second < 0 { default.max(low) } else { second as u32 };
+    let high = if second < 0 {
+        default.max(low)
+    } else {
+        second as u32
+    };
     [low.min(high).max(1), low.max(high).max(1)]
 }

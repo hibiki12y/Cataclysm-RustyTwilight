@@ -148,9 +148,7 @@ fn saved(w: &World<'_>) -> Value {
 fn reload(w: &World<'_>, mut fresh: World<'static>) -> World<'static> {
     let bytes = serde_json::to_vec(&saved(w)).unwrap();
     fresh
-        .restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |_| {
-            unreachable!()
-        })
+        .restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(saved(&fresh), saved(w));
     fresh
@@ -174,11 +172,7 @@ fn build(w: &mut World<'static>, id: &str) -> anyhow::Result<crt_core::BuildRepo
     build_at(w, SITE, id)
 }
 
-fn build_at(
-    w: &mut World<'static>,
-    at: Point,
-    id: &str,
-) -> anyhow::Result<crt_core::BuildReport> {
+fn build_at(w: &mut World<'static>, at: Point, id: &str) -> anyhow::Result<crt_core::BuildReport> {
     w.construct(at, id, &BTreeMap::new(), &RecipeCatalog::default())
 }
 
@@ -220,7 +214,10 @@ fn a_finished_site_moves_its_pile_to_one_neighbour() {
         to.dedup();
         assert_eq!(to.len(), 1, "one pile");
         assert_ne!(to[0], SITE);
-        assert_eq!((count(&w, to[0], "plank"), count(&w, to[0], "anvil")), (2, 1));
+        assert_eq!(
+            (count(&w, to[0], "plank"), count(&w, to[0], "anvil")),
+            (2, 1)
+        );
         reached.insert((to[0].x, to[0].y));
         reload(&w, new_game(FLOOR));
     }
@@ -271,8 +268,18 @@ fn a_moved_item_that_breaks_on_drop_is_gone() {
     w.place_item_by_id(SITE, "shard", 3).unwrap();
     w.place_item_by_id(SITE, "anvil", 1).unwrap();
     build(&mut w, "plain").unwrap();
-    assert_eq!(w.instances().filter(|it| w.item_id(it.kind) == "shard").count(), 0);
-    assert_eq!(w.instances().filter(|it| w.item_id(it.kind) == "anvil").count(), 1);
+    assert_eq!(
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "shard")
+            .count(),
+        0
+    );
+    assert_eq!(
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "anvil")
+            .count(),
+        1
+    );
 }
 
 /// The by-products fall on the survivor's square, not on the site. The group
@@ -300,9 +307,14 @@ fn byproducts_fall_on_the_survivor_with_merged_stacks_that_reload() {
         // Spot, the pebble and anvil counts, and one chance per modified copy:
         // 6 planks, the pebble packs and the anvils.
         let packs = u64::from(pebbles / 10);
-        assert_eq!(dice(&before, &saved(&w)), 1 + 2 + 6 + packs + u64::from(anvils));
         assert_eq!(
-            w.instances().filter(|it| w.item_id(it.kind) == "pebble").count(),
+            dice(&before, &saved(&w)),
+            1 + 2 + 6 + packs + u64::from(anvils)
+        );
+        assert_eq!(
+            w.instances()
+                .filter(|it| w.item_id(it.kind) == "pebble")
+                .count(),
             1,
             "one stack"
         );
@@ -342,21 +354,45 @@ fn byproducts_overflow_from_a_full_square() {
 fn every_condition_refuses_with_its_reason() {
     let w = new_game(FLOOR);
     let with = |rows| new_game(rows);
-    assert_eq!(refusal(&with([".....", "..s..", "....."]), "post"), "construction requires diggable ground");
-    assert_eq!(refusal(&with([".....", "..m..", "....."]), "post"), "construction requires diggable ground");
-    assert_eq!(refusal(&with([".....", "..f..", "....."]), "fire"), "flammable construction site");
-    assert_eq!(refusal(&with([".....", "..r..", "....."]), "fire"), "construction requires a flat surface");
+    assert_eq!(
+        refusal(&with([".....", "..s..", "....."]), "post"),
+        "construction requires diggable ground"
+    );
+    assert_eq!(
+        refusal(&with([".....", "..m..", "....."]), "post"),
+        "construction requires diggable ground"
+    );
+    assert_eq!(
+        refusal(&with([".....", "..f..", "....."]), "fire"),
+        "flammable construction site"
+    );
+    assert_eq!(
+        refusal(&with([".....", "..r..", "....."]), "fire"),
+        "construction requires a flat surface"
+    );
     assert_eq!(refusal(&w, "on_dirt_missing"), "unsupported construction");
-    assert_eq!(refusal(&with([".....", "..s..", "....."]), "on_dirt"), "wrong construction starting tile");
+    assert_eq!(
+        refusal(&with([".....", "..s..", "....."]), "on_dirt"),
+        "wrong construction starting tile"
+    );
     // Only one equal layer refuses, even if the other would change.
-    assert_eq!(refusal(&with([".....", "..s..", "....."]), "both"), "already built");
-    assert_eq!(refusal(&with([".....", "..c..", "....."]), "both"), "already built");
+    assert_eq!(
+        refusal(&with([".....", "..s..", "....."]), "both"),
+        "already built"
+    );
+    assert_eq!(
+        refusal(&with([".....", "..c..", "....."]), "both"),
+        "already built"
+    );
     assert_eq!(refusal(&w, "unfurnish"), "already built");
     let mut w = with(FLOOR);
     w.place_item_by_id(SITE, "anvil", 1).unwrap();
     assert_eq!(refusal(&w, "flat"), "site occupied");
     // Without check_empty an item is no obstacle.
-    assert!(w.clone().construct(SITE, "plain", &BTreeMap::new(), &RecipeCatalog::default()).is_ok());
+    assert!(w
+        .clone()
+        .construct(SITE, "plain", &BTreeMap::new(), &RecipeCatalog::default())
+        .is_ok());
 }
 
 /// The light test of BN `player_can_see_to_build`: moonless midnight is too
@@ -384,16 +420,27 @@ fn a_resume_ignores_what_arrived_on_the_site_and_survives_a_save() {
     let skills = BTreeMap::new();
     let recipes = RecipeCatalog::default();
     let turn = 600 * 100;
-    let report = w.construct_for(SITE, "long", &skills, &recipes, turn).unwrap();
+    let report = w
+        .construct_for(SITE, "long", &skills, &recipes, turn)
+        .unwrap();
     assert!(!report.completed);
     w.place_item_by_id(SITE, "anvil", 1).unwrap();
     let mut w = reload(&w, mobile(()));
-    let report = w.construct_for(SITE, "long", &skills, &recipes, turn).unwrap();
+    let report = w
+        .construct_for(SITE, "long", &skills, &recipes, turn)
+        .unwrap();
     assert!(!report.completed);
-    let report = w.construct_for(SITE, "long", &skills, &recipes, turn).unwrap();
+    let report = w
+        .construct_for(SITE, "long", &skills, &recipes, turn)
+        .unwrap();
     assert!(report.completed);
     assert_eq!(count(&w, SITE, "anvil"), 0);
-    assert_eq!(w.instances().filter(|it| w.item_id(it.kind) == "anvil").count(), 1);
+    assert_eq!(
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "anvil")
+            .count(),
+        1
+    );
     reload(&w, mobile(()));
     let mut fresh = mobile(());
     fresh.place_item_by_id(SITE, "anvil", 1).unwrap();
@@ -429,7 +476,12 @@ fn a_resume_after_dusk_asks_for_light() {
 /// no die is spent, and diggable or dark flags are ignored.
 #[test]
 fn older_games_keep_the_old_rules() {
-    for wave in [older(), Wave::of_release("0.208.0"), Wave::of_release("0.207.0"), None] {
+    for wave in [
+        older(),
+        Wave::of_release("0.208.0"),
+        Wave::of_release("0.207.0"),
+        None,
+    ] {
         let mut w = game(small(), FLOOR, wave, false, 12);
         w.place_item_by_id(SITE, "anvil", 1).unwrap();
         assert_eq!(refusal(&w, "plain"), "site occupied");
@@ -502,11 +554,20 @@ fn the_ranges_and_the_construction_list_match_bn() {
     let row = |id: &str, lo, hi| (id.to_owned(), lo, hi);
     assert_eq!(
         ranges("constr_remove_wall"),
-        [row("rock", 0, 4), row("wood_panel", 1, 1), row("nail", 30, 30), row("2x4", 6, 6)]
+        [
+            row("rock", 0, 4),
+            row("wood_panel", 1, 1),
+            row("nail", 30, 30),
+            row("2x4", 6, 6)
+        ]
     );
     assert_eq!(
         ranges("constr_remove_pavement"),
-        [row("rock", 10, 30), row("pebble", 500, 2000), row("material_sand", 50, 400)]
+        [
+            row("rock", 10, 30),
+            row("pebble", 500, 2000),
+            row("material_sand", 50, 400)
+        ]
     );
     assert_eq!(ranges("constr_remove_gravel"), [row("pebble", 60, 100)]);
     assert_eq!(
@@ -520,9 +581,17 @@ fn the_ranges_and_the_construction_list_match_bn() {
             .count(),
         93
     );
-    assert!(data.construction("constr_remove_t_potential_trans").is_none());
+    assert!(data
+        .construction("constr_remove_t_potential_trans")
+        .is_none());
     let ids: Vec<_> = data.constructions().map(|c| c.id.as_str()).collect();
     assert_eq!(ids.len(), 549);
-    assert_eq!((ids[0], ids[548]), ("constr_add_grass", "quarry_rock_floor"));
-    assert_eq!((ids[165], ids[359]), ("constr_firering", "constr_remove_grass_long"));
+    assert_eq!(
+        (ids[0], ids[548]),
+        ("constr_add_grass", "quarry_rock_floor")
+    );
+    assert_eq!(
+        (ids[165], ids[359]),
+        ("constr_firering", "constr_remove_grass_long")
+    );
 }

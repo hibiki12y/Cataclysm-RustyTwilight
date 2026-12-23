@@ -257,7 +257,9 @@ fn a_finished_floor_leaves_boards_that_the_report_counts() {
     assert!(report.completed, "{report:?}");
     assert!((15..=30).contains(&report.leftovers), "{report:?}");
     let mark = format!("+{}", report.leftovers);
-    screens(&game, |_, screen| assert!(screen.contains(&mark), "{screen}"));
+    screens(&game, |_, screen| {
+        assert!(screen.contains(&mark), "{screen}")
+    });
     let (data, maps) = populated_catalog();
     let bytes = crate::checkpoint::encode(data, &game).unwrap();
     let again = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
@@ -282,7 +284,8 @@ fn a_refused_construction_names_its_reason() {
         );
         assert!(screen.contains(text), "{screen}");
     });
-    game.replay(&format!("||{d}b/constr_remove_floor.")).unwrap();
+    game.replay(&format!("||{d}b/constr_remove_floor."))
+        .unwrap();
     assert!(game.key('.').is_err());
     screens(&game, |lang, screen| {
         let text = lang.text(
@@ -296,10 +299,7 @@ fn a_refused_construction_names_its_reason() {
     game.replay(&format!("|{d}b/constr_remove_floor.."))
         .unwrap();
     let job = game.mission.world.current_build().expect("a job").target;
-    game.mission
-        .world
-        .spawn_monster(job, "mon_zombie")
-        .unwrap();
+    game.mission.world.spawn_monster(job, "mon_zombie").unwrap();
     game.key('|').unwrap();
     let commands = game.commands().to_owned();
     let elapsed = game.mission.world.elapsed_moves();
