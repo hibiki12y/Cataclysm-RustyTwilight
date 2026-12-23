@@ -285,7 +285,8 @@ impl World<'_> {
         ensure!(
             boarded == saved.boarded
                 && cargo.len() == self.items.cargo.len()
-                && packages.is_empty(),
+                // The parts of an imported folded vehicle stay in its item.
+                && (packages.is_empty() || self.items.native_inventory),
             "orphaned cargo or driver"
         );
         for (&id, &offset) in &saved.passengers {

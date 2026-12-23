@@ -570,3 +570,76 @@ fn refuses_one_carried_item_above_the_cap() {
     carry(32_768).unwrap();
     assert_eq!(limit(carry(32_769).unwrap_err()), ImportLimit::CarriedItems);
 }
+
+/// A folded bicycle is one BN item that keeps its parts in a variable. CRT
+/// has no vehicle for it, so the check of vehicles must not take it for a
+/// package whose vehicle is lost. Import with the rules of a new campaign,
+/// which include vehicle assembly, and reload.
+#[test]
+fn folded_vehicles_of_a_bn_world_import_and_reload() {
+    let parts = r#"[{"id":"frame_wood_light","mount_dx":0,"mount_dy":0,"hp":10}]"#;
+    let bike = |parts: &str| {
+        json!({"typeid":"generic_folded_vehicle","item_vars":{
+            "name":"folded bicycle","vehicle_name":"Bicycle","vehicle_id":"bicycle",
+            "weight":"9000000","volume":"20","folding_bicycle_parts":parts}})
+    };
+    let bare_item = json!({"typeid":"generic_folded_vehicle"});
+    for (pack, floor) in [
+        (json!([bike("[]")]), json!([])),
+        (json!([]), json!([bike(parts)])),
+        (
+            json!([bike(parts), bike(parts)]),
+            json!([bike(parts), bike(parts)]),
+        ),
+        (json!([bare_item]), json!([bare_item, bare_item])),
+        (
+            json!([{"typeid":"backpack","contents":{"items":[bike(parts)]}}]),
+            json!([]),
+        ),
+    ] {
+        let files = ground(if floor == json!([]) {
+            json!([])
+        } else {
+            json!([6, 5, floor])
+        });
+        edit_native(&files, "test.sav", |s| {
+            s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+            s["player"]["inv"] = pack.clone();
+        });
+        let save = files.load().unwrap();
+        assert!(save
+            .warnings()
+            .iter()
+            .any(|w| w.contains("cannot be unfolded")));
+        let start = || {
+            let mut w = save.build_nearby(data())?;
+            w.import_bn_save(&save)?;
+            w.enable_vehicles(data().vehicle_catalog()?, save.calendar())?;
+            w.enable_vehicle_assembly()?;
+            save.populate_nearby(&mut w)?;
+            anyhow::Ok(w)
+        };
+        let w = start().unwrap();
+        let total = pack.as_array().unwrap().len() + floor.as_array().unwrap().len();
+        let count = |w: &World| {
+            w.instances()
+                .filter(|it| w.item_id(it.kind) == "generic_folded_vehicle")
+                .map(|it| usize::from(it.count))
+                .sum::<usize>()
+        };
+        assert_eq!(count(&w), total);
+        assert_eq!(w.folded_vehicles().count(), 0);
+        let snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let mut other = start().unwrap();
+        other
+            .restore_snapshot(
+                &serde_json::from_value(snapshot.clone()).unwrap(),
+                |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(other.snapshot().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}
