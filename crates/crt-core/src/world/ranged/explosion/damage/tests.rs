@@ -499,6 +499,34 @@ fn a_death_blast_damages_what_is_around() {
     assert!(left[0] < 20 && left[1] == 20, "{left:?}");
 }
 
+/// The mini-tank explodes and then leaves its wreck and rounds. BN runs the
+/// death function EXPLODE before BROKEN, so its own blast, also one that
+/// follows from the survivor's, cannot set the rounds off. A later blast can.
+#[test]
+fn a_tank_drops_its_rounds_after_its_blast() {
+    let start = || {
+        let mut w = yard(Wave::CURRENT, &[]);
+        w.spawn_monster(CENTER, "mon_uafv_xm246e1").unwrap();
+        w
+    };
+    for by_blast in [false, true] {
+        let mut w = start();
+        if by_blast {
+            w.zombies[0].hp = 1;
+            set_off(&mut w, "grenade_act");
+        } else {
+            assert!(w.kill_monster(0));
+        }
+        // BN puts the rounds on the square east of the wreck.
+        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), 25, "{by_blast}");
+        assert_eq!(count(&w, CENTER, "broken_uafv_xm246e1"), 1);
+        assert!(w.zombies.is_empty());
+        reload(&w, start());
+        set_off(&mut w, "grenade_act");
+        assert_eq!(count(&w, at(1, 0), "120mm_usable_heat"), 0);
+    }
+}
+
 /// A car beside a grenade loses health in random parts of the squares that
 /// the blast reaches. An earlier campaign leaves it whole. Both reload.
 #[test]

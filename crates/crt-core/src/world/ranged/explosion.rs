@@ -8,7 +8,7 @@ mod fling;
 pub(in crate::world) use damage::{Contact, Frame};
 
 use super::{ActiveExplosive, RangedReport};
-use crate::{catalog::Burst, random::Random, world::death::KillCredit};
+use crate::{catalog::Burst, character::StartingItem, random::Random, world::death::KillCredit};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
@@ -22,6 +22,8 @@ pub(in crate::world) struct BlastQueue {
     waiting: VecDeque<Blast>,
     /// Blasts of this queue that have started.
     started: usize,
+    /// What a death leaves only when the blasts are over.
+    after: Vec<(Point, Vec<StartingItem>)>,
 }
 
 struct Blast {
@@ -86,6 +88,12 @@ impl BlastQueue {
         }
     }
 
+    /// BN runs the EXPLODE blast, and all that it sets off, before the next
+    /// death function drops its items.
+    pub(in crate::world) fn drop_after(&mut self, at: Point, items: Vec<StartingItem>) {
+        self.after.push((at, items));
+    }
+
     pub(in crate::world) fn resolve(self, world: &mut World<'_>) {
         let frame = Frame::at(world.player);
         self.resolve_at(world, frame, world.elapsed_moves);
@@ -97,6 +105,10 @@ impl BlastQueue {
                 break;
             }
             world.apply_blast(wave, now, frame, &mut self);
+        }
+        for (at, items) in self.after {
+            // The death made sure that they can be placed.
+            let _ = world.drop_monster_items(at, &[], &[], &items);
         }
     }
 }
