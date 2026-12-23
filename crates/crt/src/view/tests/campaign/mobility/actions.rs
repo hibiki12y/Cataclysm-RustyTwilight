@@ -596,3 +596,18 @@ fn enter_does_nothing_after_an_action_removed_its_row() {
     s.key('j').unwrap();
     assert!(list(&s)[0].selected, "{:?}", list(&s));
 }
+
+/// The detail of 'Deactivate' joins its parts with a dot in the middle. The
+/// time must then not end in a full stop before the first separator.
+#[test]
+fn the_detail_of_deactivate_has_no_stop_before_a_separator() {
+    let mut s = turret("separator", Start::default());
+    open(&mut s);
+    for language in [Language::Ko, Language::En] {
+        let rows = current(&s, language).expect("an open list").rows;
+        let label = language.text("로봇 끄기", "Deactivate");
+        let row = rows.iter().find(|row| row.cells[1] == label).unwrap();
+        assert!(row.detail.contains(" · "), "{}", row.detail);
+        assert!(!row.detail.contains(". ·"), "{}", row.detail);
+    }
+}

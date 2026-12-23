@@ -329,7 +329,8 @@ pub(crate) const UNLOAD: AnimalAction = AnimalAction {
 
 fn shutdown_detail(site: &Site) -> Option<String> {
     let off = site.world().robot_shutdown(site.dir)?;
-    let mut parts = vec![site.moves(off.moves)];
+    // The separator follows, so the sentence gets no full stop here.
+    let mut parts = vec![site.moves(off.moves).trim_end_matches('.').to_owned()];
     parts.push(format!(
         "{} {}",
         site.tr("로봇 자리에", "On its square:"),
