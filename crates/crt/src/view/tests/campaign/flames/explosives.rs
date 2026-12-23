@@ -1,0 +1,83 @@
+//! Import a stick of dynamite that BN had already lit. Every screen that
+//! mentions the charge must show the time that is really left.
+use super::*;
+
+fn pen(name: &str, items: Value) -> Session<'static> {
+    pen_with(name, Start::default(), |raw| {
+        raw["player"]["inv"] = items;
+        raw["active_monsters"] = json!([]);
+    })
+}
+
+/// Look at the stick in the pack, aim a throw, cancel it and walk. The
+/// warning, the pack and the aim screen follow one clock in both languages
+/// and at both sizes, also after a reload. The blast ends all of them.
+#[test]
+fn an_imported_fuse_counts_down_on_every_screen() {
+    let stick = json!({"typeid":"dynamite_act","active":true,"charges":3,"turns_active":0});
+    let mut s = pen("lit", json!([stick]));
+    let id = s.mission.world.active_explosives()[0].item.unwrap();
+    let place = |s: &Session| {
+        let p = s.mission.world.player();
+        format!("({},{})", p.x, p.y)
+    };
+    let report = crate::report(&s.mission);
+    assert_eq!(report["active_explosives"][0]["detonate_at"], 400);
+    assert_eq!(report["active_explosives"][0]["item"], id);
+    let here = place(&s);
+    shows(&s, &[("폭발까지 4.00s", "Blast in 4.00s"), (&here, &here)]);
+    s.replay(".").unwrap();
+    s = reload(&s);
+    s.replay(&format!(";{id}")).unwrap();
+    shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "radius 6")]);
+    s.replay("@").unwrap();
+    shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "Radius 6")]);
+    s.replay("*").unwrap();
+    // The charge moves with the survivor.
+    s.replay("6").unwrap();
+    let left = seconds(400 - s.mission.world.elapsed_moves());
+    let there = place(&s);
+    assert_ne!(here, there);
+    let (ko, en) = (format!("폭발까지 {left}s"), format!("Blast in {left}s"));
+    shows(&s, &[(&ko, &en), (&there, &there)]);
+    s.replay("...").unwrap();
+    assert!(s.mission.world.active_explosives().is_empty());
+    screens(&s, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("폭발까지", "Blast in")),
+            "{screen}"
+        );
+    });
+}
+
+/// Throw the stick two squares away and walk on. The sign on the map marks
+/// the square where it lies, and the saved replay leads to the same blast.
+#[test]
+fn a_thrown_imported_charge_is_marked_where_it_lies() {
+    let mut s = pen(
+        "thrown",
+        json!([{"typeid":"dynamite_act","active":true,"charges":9}]),
+    );
+    let id = s.mission.world.active_explosives()[0].item.unwrap();
+    s.replay(&format!(";{id}@66.")).unwrap();
+    let bomb = s.mission.world.active_explosives()[0].clone();
+    assert_eq!((bomb.detonate_at, bomb.item), (1_000, Some(id)));
+    assert_ne!(bomb.position, s.mission.world.player());
+    let mut copy = reload(&s);
+    for s in [&mut s, &mut copy] {
+        screens(s, |_, screen| {
+            let map = screen.lines().skip(1).filter(|line| line.contains('^'));
+            assert!(map.count() >= 2, "warning and map sign\n{screen}");
+        });
+        while s.mission.world.elapsed_moves() < bomb.detonate_at {
+            assert_eq!(s.mission.world.active_explosives().len(), 1);
+            s.replay(".").unwrap();
+        }
+        assert!(s.mission.world.active_explosives().is_empty());
+        assert_eq!(
+            s.mission.world.ranged_report().unwrap().impact,
+            bomb.position
+        );
+    }
+    assert_eq!(crate::report(&s.mission), crate::report(&copy.mission));
+}

@@ -554,10 +554,7 @@ impl View {
                     );
                     return Some(self.paint(WATER, line(&prompt)));
                 }
-                if let Some(blast) = world
-                    .explosion_stats(it.kind)
-                    .filter(|_| world.ranged_enabled())
-                {
+                if let Some(blast) = world.charge_stats(it.id).filter(|_| world.ranged_enabled()) {
                     if let Some(name) = self.pulse_label(world, it.kind) {
                         let prompt = format!(
                             "{name}  {} {}s   {} {}",
