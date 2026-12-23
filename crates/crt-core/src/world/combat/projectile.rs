@@ -9,11 +9,11 @@ use super::{
 };
 use crate::catalog::{Energy, Firearm, FlightTags, Round};
 use crate::{
+    world::gates,
     world::ranged::{
         angle,
         flight::{normal_dispersion, partial_dodge},
     },
-    world::gates,
     BodyPart, CombatCondition, DamageType, DamageUnit, FieldKind, Point, SpecialAttack, World,
     MOVES_PER_TURN,
 };
@@ -454,9 +454,7 @@ impl World<'_> {
         let mut moving = true;
         let at_vehicle = matches!(shot.defender, Target::Vehicle { .. });
         for (i, p) in steps.into_iter().enumerate() {
-            if !reach.covers(i)
-                || !(moving || energy.tags.stream)
-                || self.map.resident(p).is_none()
+            if !reach.covers(i) || !(moving || energy.tags.stream) || self.map.resident(p).is_none()
             {
                 break;
             }
@@ -493,7 +491,8 @@ impl World<'_> {
                     defender = Target::Player;
                 }
                 let dodge = self.projectile_dodge(defender, now);
-                let total = miss + partial_dodge(dodge, shot.speed(), &mut self.combat_state().rolls);
+                let total =
+                    miss + partial_dodge(dodge, shot.speed(), &mut self.combat_state().rolls);
                 let dodged = total >= 1.0;
                 if !dodged || p == shot.aim {
                     report.defender = self.combatant(defender);

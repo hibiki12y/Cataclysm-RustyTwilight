@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{index, overhead::Overhead, World};
 use crate::{
+    character::StartingItem,
     overmap::{LevelCoord, Vertical},
     random::Random,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
-    character::StartingItem, Bash, BodyPart, Cell, DamageType, DamageUnit, Definition,
-    InjuryKind, ItemSource, Point,
+    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, ItemSource, Point,
     MOVES_PER_TURN,
 };
 
@@ -391,7 +391,10 @@ impl<'a> World<'a> {
         let Some(mut cell) = self.map.resident(p) else {
             return;
         };
-        let Some(furniture) = cell.furniture.filter(|f| f.flags.contains("BASH_TRANSFORM")) else {
+        let Some(furniture) = cell
+            .furniture
+            .filter(|f| f.flags.contains("BASH_TRANSFORM"))
+        else {
             return;
         };
         let max = u64::from(self.bash_rule(furniture).map_or(0, |b| b.max)).max(1);

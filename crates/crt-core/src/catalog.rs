@@ -67,6 +67,7 @@ pub(crate) use bionics::joules;
 pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub(crate) use cover::Cover;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
@@ -98,13 +99,12 @@ pub use mutations::{
 };
 pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
-pub(crate) use cover::Cover;
 pub(crate) use ranged::GunModRules;
-pub(crate) use ranged::{Energy, FlightTags, Tire};
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub(crate) use ranged::{Energy, FlightTags, Tire};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};

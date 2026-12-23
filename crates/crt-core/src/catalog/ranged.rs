@@ -451,11 +451,7 @@ impl Catalog {
             pellets: round.pellets,
             half_angle: round.half_angle,
             explosion: self.explosion_stats(ammo),
-            flight: weapon
-                .reliability
-                .effects
-                .flight
-                .join(round.effects.flight),
+            flight: weapon.reliability.effects.flight.join(round.effects.flight),
         })
     }
 

@@ -107,9 +107,8 @@ pub(super) fn meet(
     if m.tags.stops {
         return Verdict::Struck;
     }
-    let mut draw = |[low, high]: [u16; 2]| {
-        f32::from(low) + rolls.below(1 + u64::from(high - low)) as f32
-    };
+    let mut draw =
+        |[low, high]: [u16; 2]| f32::from(low) + rolls.below(1 + u64::from(high - low)) as f32;
     if let Some(laser) = m.cover.laser.filter(|_| m.tags.laser) {
         *dam -= ((draw(laser) - *pen) * armor).max(0.0);
         return Verdict::Scorched;
@@ -256,7 +255,9 @@ impl<'a> World<'a> {
     /// Whether nothing moves through this square, BN `map::impassable` for a
     /// shot. Open air is not solid.
     pub(in crate::world) fn shot_solid(&self, p: Point) -> bool {
-        self.map.resident(p).map_or(true, |c| c.move_cost().is_none())
+        self.map
+            .resident(p)
+            .map_or(true, |c| c.move_cost().is_none())
             || self.vehicle_obstacle(p)
             || self.field_at(p, FieldKind::Foamcrete) == 1
     }

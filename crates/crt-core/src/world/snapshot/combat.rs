@@ -345,16 +345,17 @@ fn validate_path(
                     && target_ok
                     && (!hit || at_part || attack.damage.len() == round.shot.damage.len())
                     && (attack.result != HitResult::Critical || !gun.no_crits)
-                    && (at_part || attack
-                        .damage
-                        .iter()
-                        .zip(&round.shot.damage)
-                        .all(|(row, u)| {
-                            // severity() peaks at 1.5, and noncritical weapons cap at 1.1.
-                            let cap = if gun.no_crits { 1.1 } else { 1.5 };
-                            row.kind == u.kind
-                                && row.raw <= (f64::from(u.amount) * cap).round() as u16
-                        })),
+                    && (at_part
+                        || attack
+                            .damage
+                            .iter()
+                            .zip(&round.shot.damage)
+                            .all(|(row, u)| {
+                                // severity() peaks at 1.5, and noncritical weapons cap at 1.1.
+                                let cap = if gun.no_crits { 1.1 } else { 1.5 };
+                                row.kind == u.kind
+                                    && row.raw <= (f64::from(u.amount) * cap).round() as u16
+                            })),
                 "invalid firearm projectile"
             );
             round.shot.range

@@ -174,7 +174,7 @@ impl World<'_> {
                 pellets: 0,
                 thrown: None,
                 burst: None,
-            cover: None,
+                cover: None,
             });
         }
     }

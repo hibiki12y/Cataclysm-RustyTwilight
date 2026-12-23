@@ -227,13 +227,10 @@ impl World<'_> {
             let raw = self.fling_impact(index, landing, force, &mut report);
             if force > 0
                 && self.settlement_enabled()
-                && self
-                    .map
-                    .at(landing)
-                    .is_some_and(|tile| {
-                        self.bash_rule(tile.furniture.unwrap_or(tile.terrain))
-                            .is_some()
-                    })
+                && self.map.at(landing).is_some_and(|tile| {
+                    self.bash_rule(tile.furniture.unwrap_or(tile.terrain))
+                        .is_some()
+                })
             {
                 let strength = self
                     .fling_strength(index, speed)

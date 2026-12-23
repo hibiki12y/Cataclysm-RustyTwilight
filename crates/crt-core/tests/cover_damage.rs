@@ -176,7 +176,10 @@ fn a_cover_report_survives_a_save_and_is_checked() {
     ] {
         let broken = serde_json::from_str(&report.replacen(from, to, 1)).unwrap();
         let error = load(blank(), &broken).err().expect("refused");
-        assert!(format!("{error:#}").contains("invalid cover report"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("invalid cover report"),
+            "{error:#}"
+        );
     }
 }
 
@@ -208,9 +211,15 @@ fn an_earlier_campaign_stops_at_the_window() {
 fn changed_cover_values_refuse_a_save() {
     let data = fixture(10);
     let other = fixture(11);
-    for (wave, refused) in [(Some(Wave::CURRENT), true), (Wave::of_release("0.209.0"), false)] {
+    for (wave, refused) in [
+        (Some(Wave::CURRENT), true),
+        (Wave::of_release("0.209.0"), false),
+    ] {
         let saved = save(&world(&data, "..d...", wave));
-        assert_eq!(load(world(&other, "..d...", wave), &saved).is_err(), refused);
+        assert_eq!(
+            load(world(&other, "..d...", wave), &saved).is_err(),
+            refused
+        );
     }
 }
 
@@ -226,10 +235,13 @@ fn a_refused_throw_leaves_the_window() {
     // A refused action drops the news of the pickup, and nothing else.
     w.clear_action_feedback();
     let before = save(&w);
-    assert_eq!(w.apply(Throw {
+    assert_eq!(
+        w.apply(Throw {
             id: stone,
             target: p(8),
-        }), Outcome::CannotThrow);
+        }),
+        Outcome::CannotThrow
+    );
     assert_eq!(ground(&w, 2), "t_window");
     assert_eq!(save(&w), before);
 }

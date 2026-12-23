@@ -298,12 +298,16 @@ impl World<'_> {
         let (error, end) = self.aimed_square(target, shell.delta);
         let tags = shell.energy.tags;
         let open = self.zombies.iter().all(|m| m.position != target) && !self.shot_solid(target);
-        let extend = shell.range.filter(|_| error < 1.0 && !tags.no_overshoot && !open);
+        let extend = shell
+            .range
+            .filter(|_| error < 1.0 && !tags.no_overshoot && !open);
         let squares = match extend {
             Some(range) => line_beyond(self, from, end, range, true),
             None => from.line_to(end).collect(),
         };
-        let range = shell.range.unwrap_or_else(|| self.distance_to(from, target));
+        let range = shell
+            .range
+            .unwrap_or_else(|| self.distance_to(from, target));
         let squares: Vec<_> = squares
             .into_iter()
             .take_while(|&p| self.distance_to(from, p) <= range)
@@ -333,10 +337,14 @@ impl World<'_> {
             flight.impact = p;
             flight.landing = p;
             // The corner of a turned vehicle is shot at here.
-            let creature = self.zombies.iter().position(|m| m.position == p).filter(|&i| {
-                self.zombies[i].attitude(from) != MonsterAttitude::Friend
-                    || self.distance_to(from, p) > 1
-            });
+            let creature = self
+                .zombies
+                .iter()
+                .position(|m| m.position == p)
+                .filter(|&i| {
+                    self.zombies[i].attitude(from) != MonsterAttitude::Friend
+                        || self.distance_to(from, p) > 1
+                });
             if let Some(index) = creature {
                 let size = self.target_size(index, shell.wide);
                 let mut offset = if p == target {

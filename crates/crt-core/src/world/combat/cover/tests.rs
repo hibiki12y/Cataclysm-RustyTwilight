@@ -17,7 +17,8 @@ const FAR: Point = Point { x: 0, y: 2 };
 const NEAR: Point = Point { x: 4, y: 2 };
 
 fn tile(id: &str, cost: u16, flags: Value, bash: Value) -> Value {
-    let mut t = json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags});
+    let mut t =
+        json!({"type":"terrain","id":id,"name":id,"symbol":".","move_cost":cost,"flags":flags});
     if !bash.is_null() {
         t["bash"] = bash;
     }
@@ -81,9 +82,7 @@ fn cars() -> VehicleCatalog {
             "location":location,"flags":flags,"damage_reduction":{"all":armor},
             "folded_volume":"1 L","requirements":{"install":{"time":100},"removal":{"time":100}}})
     };
-    let model = |id: &str, parts: Value| {
-        json!({"type":"vehicle","id":id,"name":id,"parts":[{"x":0,"y":0,"parts":parts}]})
-    };
+    let model = |id: &str, parts: Value| json!({"type":"vehicle","id":id,"name":id,"parts":[{"x":0,"y":0,"parts":parts}]});
     let rows = json!([
         part("windshield", "center", 50, json!(["OBSTACLE"]), 0),
         part("plating", "armor", 660, json!(["ARMOR"]), 56),
@@ -132,13 +131,7 @@ struct Left {
     furn: Option<String>,
 }
 
-fn shoot(
-    w: &mut World<'static>,
-    from: Point,
-    mut shot: Energy,
-    aimed: bool,
-    seed: u64,
-) -> Left {
+fn shoot(w: &mut World<'static>, from: Point, mut shot: Energy, aimed: bool, seed: u64) -> Left {
     let mut rolls = Random(seed);
     w.shoot_square(from, AT, &mut shot, aimed, &mut rolls);
     let cell = w.map.at(AT).unwrap();
@@ -259,7 +252,10 @@ fn a_table_is_often_flown_over() {
         .all(|r| r.dam == 18.0));
     for seed in 0..50 {
         let mut w = world("t_dirt", Some("f_table"));
-        assert_eq!(shoot(&mut w, NEAR, energy(30, 0, &[]), false, seed).dam, 30.0);
+        assert_eq!(
+            shoot(&mut w, NEAR, energy(30, 0, &[]), false, seed).dam,
+            30.0
+        );
     }
 }
 

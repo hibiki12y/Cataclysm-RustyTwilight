@@ -340,7 +340,11 @@ mod tests {
             if chance {
                 // The report names the loss of the part that chance picked.
                 let after = parts(&w);
-                assert!(before.1.iter().zip(&after).any(|(a, b)| a.hp - b.hp == dealt));
+                assert!(before
+                    .1
+                    .iter()
+                    .zip(&after)
+                    .any(|(a, b)| a.hp - b.hp == dealt));
             } else {
                 assert_eq!(before.0 - health(&w, target), dealt);
             }

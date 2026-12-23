@@ -357,15 +357,17 @@ impl View {
                     ))
                 }
                 Some(Fouled) => {
-                    return Ok(if game
-                        .world
-                        .gun_condition(event.weapon)
-                        .is_some_and(|state| state.dirt > 7800)
-                    {
-                        tr("오염으로 불발. 재장전하세요.", "Fouled. Unload and reload.")
-                    } else {
-                        tr("오염으로 불발. 다시 발사하세요.", "Fouled. Try again.")
-                    })
+                    return Ok(
+                        if game
+                            .world
+                            .gun_condition(event.weapon)
+                            .is_some_and(|state| state.dirt > 7800)
+                        {
+                            tr("오염으로 불발. 재장전하세요.", "Fouled. Unload and reload.")
+                        } else {
+                            tr("오염으로 불발. 다시 발사하세요.", "Fouled. Try again.")
+                        },
+                    )
                 }
                 Some(Underwater) => {
                     return Ok(tr(
@@ -380,7 +382,10 @@ impl View {
                     ))
                 }
                 Some(Recycled) => {
-                    return Ok(tr("재생탄 불발. 다시 발사하세요.", "Reloaded round misfired."))
+                    return Ok(tr(
+                        "재생탄 불발. 다시 발사하세요.",
+                        "Reloaded round misfired.",
+                    ))
                 }
                 None if event.attachment.is_some_and(|part| part.destroyed) => {
                     return Ok(tr(
@@ -395,7 +400,10 @@ impl View {
                     ))
                 }
                 None if event.damage > 0 => {
-                    return Ok(tr("발사 중 총기가 손상됐습니다.", "Gun damaged while firing."))
+                    return Ok(tr(
+                        "발사 중 총기가 손상됐습니다.",
+                        "Gun damaged while firing.",
+                    ))
                 }
                 None if event.cycled => {
                     return Ok(tr("탄피를 빼고 발사했습니다.", "Cycled and fired."))

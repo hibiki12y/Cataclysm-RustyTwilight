@@ -1017,11 +1017,7 @@ fn bile_leaves_a_line_and_glass_intercepts_visible_attacks() {
         let occupant = (!wall).then(|| hulk(-5, -7, 480));
         let raw = shooter(kind, "mon_horse", false, occupant);
         let s = arena(raw, if wall { "t_wall_glass" } else { "t_grass" });
-        let s = if older {
-            crate::before_cover(&s)
-        } else {
-            s
-        };
+        let s = if older { crate::before_cover(&s) } else { s };
         let mut w = outside(&s);
         w.advance_time(50).unwrap();
         let w = resume_from(outside(&s), &w);
