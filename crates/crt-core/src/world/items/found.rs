@@ -206,8 +206,8 @@ impl World<'_> {
             };
             if let Some(&id) = ids.first() {
                 let kind = self.items.batch(id).expect("placed item").1.kind;
-                let damage = (put.damage * self.damage_unit(kind))
-                    .min(self.found_damage_limit(kind, false));
+                let damage =
+                    (put.damage * self.damage_unit(kind)).min(self.found_damage_limit(kind, false));
                 if damage > 0 {
                     self.items.isolate(id).damage = damage;
                 }

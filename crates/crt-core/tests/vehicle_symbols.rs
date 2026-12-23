@@ -445,11 +445,7 @@ fn a_creature_in_the_way_stops_the_vehicle() {
             json!({"place_vehicles":[request("bar", 5, 5, 0)]})
         )
     ]));
-    for (player, monster) in [
-        (p(6, 5), None),
-        (p(0, 0), Some(p(6, 5))),
-        (p(0, 0), None),
-    ] {
+    for (player, monster) in [(p(6, 5), None), (p(0, 0), Some(p(6, 5))), (p(0, 0), None)] {
         let map = d.maps.build_start(&d.data, "m", 1).unwrap().map;
         let mut w = World::new(map, player).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
@@ -520,7 +516,9 @@ fn more_than_250_frames_do_not_join() {
     ]));
     assert!(all(&populated(&d, "joins", 1))[0].is_wreck());
     let w = populated(&d, "refused", 1);
-    let [v] = all(&w)[..] else { panic!("the first") };
+    let [v] = all(&w)[..] else {
+        panic!("the first")
+    };
     assert_eq!((v.prototype.as_str(), v.is_wreck()), ("big", false));
 }
 
@@ -603,7 +601,9 @@ fn a_tank_keeps_no_fuel_that_it_does_not_take() {
     };
     let w = fresh();
     assert_eq!(all(&w).len(), 2);
-    assert!(all(&w).iter().all(|v| v.parts.iter().all(|x| x.charges == 0)));
+    assert!(all(&w)
+        .iter()
+        .all(|v| v.parts.iter().all(|x| x.charges == 0)));
     let mut restored = fresh();
     restored
         .restore_snapshot(&serde_json::from_slice(&bytes(&w)).unwrap(), |id| {
@@ -616,9 +616,8 @@ fn a_tank_keeps_no_fuel_that_it_does_not_take() {
 /// of 0 leaves a lightly damaged vehicle whole.
 #[test]
 fn the_vehicle_options_of_the_world_apply() {
-    let option = |name: &str| {
-        json!({"type":"EXTERNAL_OPTION","name":name,"stype":"float","value":0.0})
-    };
+    let option =
+        |name: &str| json!({"type":"EXTERNAL_OPTION","name":name,"stype":"float","value":0.0});
     let content = json!([map(
         "m",
         &[(5, 5, 'V'), (5, 9, 'S')],
@@ -633,7 +632,9 @@ fn the_vehicle_options_of_the_world_apply() {
     let mut damaged = false;
     for seed in 0..8 {
         let w = populated(&d, "m", seed);
-        let [v] = all(&w)[..] else { panic!("the sure one") };
+        let [v] = all(&w)[..] else {
+            panic!("the sure one")
+        };
         assert!(v.parts.iter().all(|part| part.hp == 40));
         let w = populated(&plain, "m", seed);
         damaged |= all(&w).iter().any(|v| v.parts.iter().any(|x| x.hp < 40));
@@ -684,7 +685,10 @@ fn a_saved_wreck_needs_the_rule_and_a_model() {
         };
         let error = format!("{:?}", load(&assembled).unwrap_err());
         if wave == Some(Wave::CURRENT) {
-            assert!(error.contains("an assembled vehicle is no wreck"), "{error}");
+            assert!(
+                error.contains("an assembled vehicle is no wreck"),
+                "{error}"
+            );
         }
     }
 }
@@ -961,8 +965,8 @@ fn expected(
     }
     if nested {
         for entry in object["place_vehicles"].as_array().into_iter().flatten() {
-            let [x, y] = [("x", at[0]), ("y", at[1])]
-                .map(|(key, at)| pair(&entry[key], 0).map(|n| n + at));
+            let [x, y] =
+                [("x", at[0]), ("y", at[1])].map(|(key, at)| pair(&entry[key], 0).map(|n| n + at));
             list.push(wanted(entry, x, y, pair(&entry["repeat"], 1)));
         }
     }
@@ -1056,13 +1060,7 @@ fn bundled() -> (Data, Vec<Record>, [usize; 4]) {
                     let at =
                         |i: usize| 6.min(24 - row["object"]["mapgensize"][i].as_u64().unwrap());
                     extra.push(copy);
-                    let asked = expected(
-                        &row["object"],
-                        &palettes,
-                        [0, 0],
-                        [at(0), at(1)],
-                        true,
-                    );
+                    let asked = expected(&row["object"], &palettes, [0, 0], [at(0), at(1)], true);
                     extra.push(json!({"type":"mapgen","method":"json","om_terrain":id,
                         "object":{"fill_ter":"t_floor",
                             "place_nested":[{"chunks":[format!("vn{n}")],"x":at(0),"y":at(1)}]}}));
@@ -1270,11 +1268,14 @@ fn why(d: &Data, w: &World<'_>, note: &crt_core::annotations::VehicleNote, at: P
     );
     let turns = note.rotation / 90;
     let squares = |name: &String| {
-        d.vehicles().prototypes()[name].parts.iter().map(move |part| {
-            let [x, y] = part.offset.map(i32::from);
-            let (x, y) = [(x, y), (-y, x), (-x, -y), (y, -x)][turns as usize];
-            (x + i32::from(at.x), y + i32::from(at.y))
-        })
+        d.vehicles().prototypes()[name]
+            .parts
+            .iter()
+            .map(move |part| {
+                let [x, y] = part.offset.map(i32::from);
+                let (x, y) = [(x, y), (-y, x), (-x, -y), (y, -x)][turns as usize];
+                (x + i32::from(at.x), y + i32::from(at.y))
+            })
     };
     let outside = names
         .iter()
@@ -1306,24 +1307,78 @@ fn why(d: &Data, w: &World<'_>, note: &crt_core::annotations::VehicleNote, at: P
 ///
 /// CRT refuses a part past the edge of its map. BN looks at the wrapped square and places.
 const UNPLACED: [(&str, i32); 18] = [
-    (r#"bridges bridge: not built: unknown or unsupported start map "ID""#, 1),
-    (r#"bridges bridge_road: highway | 38 of 76 models reach past the map"#, 1),
-    (r#"bridges bridge_road: highway | 48 of 76 models reach past the map"#, 1),
-    (r#"bungalow30 bungalow30: not built: unknown or unsupported start map "ID""#, 1),
-    (r#"dams dam: not built: unknown or unsupported start map "ID""#, 1),
-    (r#"dams dam_road: highway | 38 of 76 models reach past the map"#, 1),
-    (r#"dams dam_road: highway | 48 of 76 models reach past the map"#, 1),
-    (r#"farm_dairy_2 farm_dairy_twd_1: not built: unknown or unsupported start map "ID""#, 12),
-    (r#"lab_nested_medical lab_medical_9x9_N: no request on the map"#, 1),
-    (r#"mapgen-test mapgen-test: not built: unknown or unsupported start map "ID""#, 1),
-    (r#"megastore megastore_parking: city_vehicles | 14 of 81 models reach past the map"#, 1),
-    (r#"megastore megastore_parking: city_vehicles | 20 of 81 models reach past the map"#, 1),
-    (r#"megastore megastore_parking: city_vehicles | 67 of 81 models reach past the map"#, 1),
-    (r#"park park: park_playground_vehicles | 2 of 5 models reach past the map"#, 43),
-    (r#"park park: park_playground_vehicles | 3 of 5 models reach past the map"#, 66),
-    (r#"park park: park_playground_vehicles | a model covers the survivor"#, 2),
-    (r#"residential_lawn_nested res_backyard_kayaks: not built: unknown or unsupported start map "ID""#, 1),
-    (r#"retirement_community s_lot_no_sidewalk: parkinglot | 25 of 79 models reach past the map"#, 1),
+    (
+        r#"bridges bridge: not built: unknown or unsupported start map "ID""#,
+        1,
+    ),
+    (
+        r#"bridges bridge_road: highway | 38 of 76 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"bridges bridge_road: highway | 48 of 76 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"bungalow30 bungalow30: not built: unknown or unsupported start map "ID""#,
+        1,
+    ),
+    (
+        r#"dams dam: not built: unknown or unsupported start map "ID""#,
+        1,
+    ),
+    (
+        r#"dams dam_road: highway | 38 of 76 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"dams dam_road: highway | 48 of 76 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"farm_dairy_2 farm_dairy_twd_1: not built: unknown or unsupported start map "ID""#,
+        12,
+    ),
+    (
+        r#"lab_nested_medical lab_medical_9x9_N: no request on the map"#,
+        1,
+    ),
+    (
+        r#"mapgen-test mapgen-test: not built: unknown or unsupported start map "ID""#,
+        1,
+    ),
+    (
+        r#"megastore megastore_parking: city_vehicles | 14 of 81 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"megastore megastore_parking: city_vehicles | 20 of 81 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"megastore megastore_parking: city_vehicles | 67 of 81 models reach past the map"#,
+        1,
+    ),
+    (
+        r#"park park: park_playground_vehicles | 2 of 5 models reach past the map"#,
+        43,
+    ),
+    (
+        r#"park park: park_playground_vehicles | 3 of 5 models reach past the map"#,
+        66,
+    ),
+    (
+        r#"park park: park_playground_vehicles | a model covers the survivor"#,
+        2,
+    ),
+    (
+        r#"residential_lawn_nested res_backyard_kayaks: not built: unknown or unsupported start map "ID""#,
+        1,
+    ),
+    (
+        r#"retirement_community s_lot_no_sidewalk: parkinglot | 25 of 79 models reach past the map"#,
+        1,
+    ),
 ];
 
 /// Earlier rules had no note for a vehicle below its chunk, so such notes must not use up the
@@ -1339,9 +1394,16 @@ fn vehicles_below_a_chunk_do_not_crowd_out_writing() {
     many["repeat"] = json!(9000);
     let d = load(json!([
         chunk("yard", json!({"place_vehicles":[many]})),
-        chunk("wall", json!({"place_graffiti":[{"text":"here","x":1,"y":1}]})),
-        map("m", &[], json!({"place_nested":[
-            {"chunks":["yard"],"x":3,"y":3},{"chunks":["wall"],"x":12,"y":12}]})),
+        chunk(
+            "wall",
+            json!({"place_graffiti":[{"text":"here","x":1,"y":1}]})
+        ),
+        map(
+            "m",
+            &[],
+            json!({"place_nested":[
+            {"chunks":["yard"],"x":3,"y":3},{"chunks":["wall"],"x":12,"y":12}]})
+        ),
     ]));
     let w = world(&d, "m", Wave::of_release("0.209.0"), 1);
     assert!(w.map().graffiti_at(p(13, 13)).is_some());

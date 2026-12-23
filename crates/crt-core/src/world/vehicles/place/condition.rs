@@ -324,9 +324,7 @@ fn tank_charge(capacity_ml: u64, stack_size: u32, pct: i32, rate: f64, rolls: &m
         ((units as f64 * rate) as u64).min(capacity_ml)
     };
     // `ammo_set` cuts at the capacity of the tank in units.
-    let most = capacity_ml
-        .checked_div(250 / stack)
-        .unwrap_or(u64::MAX);
+    let most = capacity_ml.checked_div(250 / stack).unwrap_or(u64::MAX);
     u32::try_from(units.min(most)).unwrap_or(u32::MAX)
 }
 

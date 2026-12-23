@@ -151,8 +151,14 @@ fn a_copied_item_can_extend_and_delete_faults() {
     let data = crate::Catalog::from_json(
         &serde_json::json!([
             engine("base", serde_json::json!({"faults":["a"]})),
-            engine("less", serde_json::json!({"copy-from":"base","delete":{"faults":["a"]}})),
-            engine("kept", serde_json::json!({"copy-from":"base","extend":{"faults":[]}})),
+            engine(
+                "less",
+                serde_json::json!({"copy-from":"base","delete":{"faults":["a"]}})
+            ),
+            engine(
+                "kept",
+                serde_json::json!({"copy-from":"base","extend":{"faults":[]}})
+            ),
         ])
         .to_string(),
     )
