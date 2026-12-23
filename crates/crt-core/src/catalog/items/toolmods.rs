@@ -97,7 +97,10 @@ pub(super) fn apply(record: &impl Row, kind: &str, def: &mut ItemDefinition) {
         for pair in pairs {
             if let Some(ammo) = pair[0].as_str() {
                 let mags = text_set(&pair[1]);
-                slot.adaptor.entry(ammo.to_owned()).or_default().extend(mags);
+                slot.adaptor
+                    .entry(ammo.to_owned())
+                    .or_default()
+                    .extend(mags);
             }
         }
     }
@@ -109,12 +112,20 @@ pub(super) fn finish(definitions: &mut Definitions) {
     let mut like: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for def in definitions.values() {
         if let Some(parent) = &def.reloads_like {
-            like.entry(parent.clone()).or_default().insert(def.id.clone());
+            like.entry(parent.clone())
+                .or_default()
+                .insert(def.id.clone());
         }
     }
     let expand = |cells: &BTreeSet<String>| {
         let mut all = cells.clone();
-        all.extend(cells.iter().filter_map(|id| like.get(id)).flatten().cloned());
+        all.extend(
+            cells
+                .iter()
+                .filter_map(|id| like.get(id))
+                .flatten()
+                .cloned(),
+        );
         all
     };
     for def in definitions.values_mut() {

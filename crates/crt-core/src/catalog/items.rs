@@ -9,7 +9,6 @@ mod definitions;
 mod firestarter;
 mod members;
 mod toolmods;
-pub(crate) use toolmods::{FittedTool, ToolMod};
 pub use actions::{
     DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
     UseAction, UseActions, UseRule,
@@ -18,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+pub(crate) use toolmods::{FittedTool, ToolMod};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};

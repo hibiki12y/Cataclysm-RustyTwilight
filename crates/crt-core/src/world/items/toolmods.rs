@@ -158,10 +158,7 @@ impl<'a> World<'a> {
             }
             needs = Some(uses);
         }
-        Some(needs.map_or(
-            ToolModDenial::NoScrewdriver,
-            ToolModDenial::WeakScrewdriver,
-        ))
+        Some(needs.map_or(ToolModDenial::NoScrewdriver, ToolModDenial::WeakScrewdriver))
     }
 
     /// `item_reload_cost` of the discarded charge, halved as in `unload_item`.
@@ -204,9 +201,10 @@ impl<'a> World<'a> {
         } else if self.tool_running(id) {
             Some(ToolModDenial::Running)
         } else if self.items.ammo.installed.contains_key(&id)
-            || self
-                .nested(id)
-                .any(|child| self.item_definition(child.kind).is_some_and(|d| d.battery.is_some()))
+            || self.nested(id).any(|child| {
+                self.item_definition(child.kind)
+                    .is_some_and(|d| d.battery.is_some())
+            })
         {
             Some(ToolModDenial::HoldsCell)
         } else {
@@ -331,10 +329,7 @@ impl<'a> World<'a> {
         tool: u64,
         job: ToolModJob,
     ) -> Result<ToolModReport> {
-        ensure!(
-            self.can_work_on_toolmods(),
-            "tools cannot be modified now"
-        );
+        ensure!(self.can_work_on_toolmods(), "tools cannot be modified now");
         let offer = match job {
             ToolModJob::Fit { part } => self.fit_offer(tool, part),
             ToolModJob::Remove => self.remove_offer(recipes, tool),

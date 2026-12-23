@@ -179,9 +179,10 @@ impl NativeItemState {
             && self.fuse != Some(0)
             && self.vars.keys().all(|name| !name.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS
-            && self.toolmods.iter().all(|part| {
-                !part.id.is_empty() && part.vars.keys().all(|name| !name.is_empty())
-            })
+            && self
+                .toolmods
+                .iter()
+                .all(|part| !part.id.is_empty() && part.vars.keys().all(|name| !name.is_empty()))
             && std::iter::once(&self.vars)
                 .chain(self.toolmods.iter().map(|part| &part.vars))
                 .flatten()

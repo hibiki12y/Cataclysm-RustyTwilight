@@ -33,7 +33,11 @@ impl Definitions {
     }
 
     pub(super) fn values(&self) -> impl Iterator<Item = &ItemDefinition> {
-        self.builtin.iter().chain(&self.dynamic).flatten().map(Box::as_ref)
+        self.builtin
+            .iter()
+            .chain(&self.dynamic)
+            .flatten()
+            .map(Box::as_ref)
     }
 
     pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut ItemDefinition> {

@@ -634,9 +634,7 @@ fn native_items_allow_a_labeled_vehicle_cable() {
 /// charge beside an adaptor is reported, and an earlier rule set refuses it.
 #[test]
 fn native_items_keep_tool_mods_inside_their_tools() {
-    let fitted = |tool: &str, part: &str, tags: Value| {
-        json!({"typeid":tool,"contents":{"items":[{"typeid":part,"item_tags":tags}]}})
-    };
+    let fitted = |tool: &str, part: &str, tags: Value| json!({"typeid":tool,"contents":{"items":[{"typeid":part,"item_tags":tags}]}});
     let mut shears = fitted(
         "elec_shears",
         "magazine_battery_medium_mod",

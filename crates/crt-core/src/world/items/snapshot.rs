@@ -519,14 +519,13 @@ impl World<'_> {
             "invalid object count or installed magazine"
         );
         let parts = obj.native.as_ref().map_or(&[][..], |s| &s.toolmods);
-        let capacity = self.fitted_kind(kind, parts).map_or(0, |tool| tool.capacity);
+        let capacity = self
+            .fitted_kind(kind, parts)
+            .map_or(0, |tool| tool.capacity);
         match (obj.charges, def.and_then(|d| d.battery)) {
             (None, None) => {}
             (Some(level), Some(cell)) if level <= cell.capacity => {}
-            (Some(level), None)
-                if batch.units() == 1
-                    && capacity > 0
-                    && level <= capacity => {}
+            (Some(level), None) if batch.units() == 1 && capacity > 0 && level <= capacity => {}
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
         }
         if let Some(turn) = obj.relic_turn {
@@ -765,11 +764,7 @@ impl World<'_> {
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
         // A running tool holds the cell that powers it.
-        let parts = rec
-            .object
-            .native
-            .as_ref()
-            .map_or(&[][..], |s| &s.toolmods);
+        let parts = rec.object.native.as_ref().map_or(&[][..], |s| &s.toolmods);
         let fitted = self.fitted_kind(batch.kind, parts);
         let takes_cell = fitted.is_some_and(|t| t.capacity == 0 && !t.cells.is_empty());
         let tool = data.definition_for_item(batch.kind).filter(|_| {

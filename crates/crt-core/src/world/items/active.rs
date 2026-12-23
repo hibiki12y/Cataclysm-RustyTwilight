@@ -777,8 +777,7 @@ impl World<'_> {
             if self.holds_cell(id) && draws && !self.items.ammo.installed.contains_key(&id) {
                 let cell = holder.filter(|&cell| {
                     let batch = self.items.batch(cell);
-                    cell != id
-                        && batch.is_some_and(|(_, b)| self.tool_takes(id, b.kind))
+                    cell != id && batch.is_some_and(|(_, b)| self.tool_takes(id, b.kind))
                 })?;
                 self.install_magazine(id, cell);
             }

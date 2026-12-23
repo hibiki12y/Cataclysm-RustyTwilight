@@ -2,24 +2,28 @@
 //! numbers are those of the BN files and of a BN capture of the same items.
 
 use crt_core::{
-    character::FittedToolMod,
+    character::{CharacterOptions, FittedToolMod},
     crafting::{ItemWork, RecipeCatalog},
-    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, ToolModDenial,
-    ToolModJob, ToolModOffer, Wave, World,
+    Action, Calendar, Catalog, MapSpec, Outcome, Point, Survivor, ToolModDenial, ToolModJob,
+    ToolModOffer, Wave, World,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 const HERE: Point = Point { x: 1, y: 0 };
 const BESIDE: Point = Point { x: 2, y: 0 };
 const MEDIUM_MOD: &str = "magazine_battery_medium_mod";
 
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")
+}
+
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        Catalog::load(&root).unwrap()
-    })
+    DATA.get_or_init(|| Catalog::load(&root()).unwrap())
 }
 
 fn recipes() -> &'static RecipeCatalog {
@@ -159,7 +163,10 @@ fn a_mod_goes_into_a_compatible_tool_only() {
     let part = give(&mut w, MEDIUM_MOD);
     assert!(offer(&w, hammer).is_none());
     let found = offer(&w, lamp).unwrap();
-    assert_eq!((found.denial, found.moves, found.lost_charge), (None, 99, 0));
+    assert_eq!(
+        (found.denial, found.moves, found.lost_charge),
+        (None, 99, 0)
+    );
     let before = w.elapsed_moves();
     fit(&mut w, lamp, part);
     assert_eq!(w.elapsed_moves() - before, 99);
@@ -182,7 +189,10 @@ fn a_tool_with_a_cell_inside_takes_no_mod() {
     w.use_item(lamp, found.unwrap().slot).unwrap();
     assert!(w.tool_running(lamp));
     let part = give(&mut w, MEDIUM_MOD);
-    assert_eq!(offer(&w, lamp).unwrap().denial, Some(ToolModDenial::Running));
+    assert_eq!(
+        offer(&w, lamp).unwrap().denial,
+        Some(ToolModDenial::Running)
+    );
     let before = text(&w);
     let job = ToolModJob::Fit { part };
     assert!(w.work_on_toolmod(recipes(), lamp, job).is_err());
@@ -198,7 +208,10 @@ fn a_tool_with_a_cell_inside_takes_no_mod() {
 fn a_built_in_charge_is_unloaded_first() {
     let (mut w, [shears, phone]) = charged([("elec_shears", 100), ("smart_phone", 5)]);
     let part = give(&mut w, MEDIUM_MOD);
-    assert_eq!((w.tool_charges(shears), w.tool_capacity(shears)), (Some(100), 100));
+    assert_eq!(
+        (w.tool_charges(shears), w.tool_capacity(shears)),
+        (Some(100), 100)
+    );
     let weight = w.dimensions(w.instance(shears).unwrap());
     assert_eq!(weight, (1_200_000, 1200));
     let found = offer(&w, shears).unwrap();
@@ -249,9 +262,16 @@ fn a_mod_changes_the_cells() {
     fit(&mut w, lamp, part);
     w.apply(Action::Pickup(light));
     let dark = w.item_uses().into_iter().find(|it| it.item == lamp);
-    assert!(dark.unwrap().denial.is_some(), "a light cell no longer fits");
+    assert!(
+        dark.unwrap().denial.is_some(),
+        "a light cell no longer fits"
+    );
     w.apply(Action::Pickup(cell));
-    let lit = w.item_uses().into_iter().find(|it| it.item == lamp).unwrap();
+    let lit = w
+        .item_uses()
+        .into_iter()
+        .find(|it| it.item == lamp)
+        .unwrap();
     w.use_item(lamp, lit.slot).unwrap();
     assert!(w.tool_running(lamp));
     let mut w = reload(&w);
@@ -441,6 +461,46 @@ fn an_earlier_campaign_does_not_fit_mods() {
     assert!(old.restore_snapshot(&saved, |_| unreachable!()).is_err());
 }
 
+/// The Power Armor Soldier starts with a two_way_radio that names battery_ups
+/// as its contents. BN puts the mod into the radio without the IRREMOVABLE
+/// tag. An earlier rule set still hands out two items.
+#[test]
+fn a_profession_starts_with_its_mod_inside_the_radio() {
+    let data = Catalog::load_for_mission(&root()).unwrap();
+    let characters = data.character_catalog().unwrap();
+    let job = "power_armor_soldier";
+    let scene = characters
+        .scenarios
+        .keys()
+        .find(|scene| characters.permits(scene, job))
+        .unwrap();
+    let chosen = CharacterOptions {
+        scenario: scene.clone(),
+        profession: job.into(),
+        freeform: true,
+        ..Default::default()
+    };
+    let profile = characters.create(&data, &chosen, 42).unwrap();
+    for (wave, inside) in [
+        (Wave::CURRENT, true),
+        (Wave::of_release("0.209.0").unwrap(), false),
+    ] {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["........"],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), HERE).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.equip_profile(&profile).unwrap();
+        let radio = all(&w, "two_way_radio")[0];
+        let expected: &[_] = if inside {
+            &[("battery_ups", false)]
+        } else {
+            &[]
+        };
+        assert_eq!(mods(&w, radio), expected);
+        assert_eq!(all(&w, "battery_ups").len(), usize::from(!inside));
+    }
+}
+
 /// A damaged save can name an unknown mod, a thing that is no mod, too much
 /// damage or a mod in a thing that is no tool. Each fails as a whole.
 #[test]
@@ -452,7 +512,10 @@ fn a_broken_mod_record_does_not_load() {
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let mut replaced = 0;
     for (from, to) in [
-        (r#""id":"magazine_battery_medium_mod""#, r#""id":"no_such_mod""#),
+        (
+            r#""id":"magazine_battery_medium_mod""#,
+            r#""id":"no_such_mod""#,
+        ),
         (r#""id":"magazine_battery_medium_mod""#, r#""id":"hammer""#),
         (r#""fixed":true"#, r#""fixed":true,"damage":999999"#),
         (r#""id":"magazine_battery_medium_mod""#, r#""id":"""#),

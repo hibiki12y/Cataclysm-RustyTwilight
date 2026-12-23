@@ -35,7 +35,9 @@ fn denial(language: Language, denial: ToolModDenial) -> String {
             "소환한 물건은 개조할 수 없습니다.",
             "Conjured items cannot be modified.",
         ),
-        ToolModDenial::NoScrewdriver => ("나사를 돌릴 공구가 필요합니다.", "You need a screwdriver."),
+        ToolModDenial::NoScrewdriver => {
+            ("나사를 돌릴 공구가 필요합니다.", "You need a screwdriver.")
+        }
         ToolModDenial::WeakScrewdriver(n) => {
             return language
                 .text(
