@@ -1464,10 +1464,20 @@ impl View {
                     && game.world.can_see(z.position)
             })
             .collect();
+        let foes: Vec<_> = game
+            .world
+            .npcs()
+            .filter(|n| n.alive() && n.hostile && n.zone == game.world.active_zone())
+            .filter(|n| {
+                (left..left + width).contains(&n.position.x)
+                    && (top..top + height).contains(&n.position.y)
+                    && game.world.can_see(n.position)
+            })
+            .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
             (_, _) if mapgen_area(game) => {
-                self.encounter_sidebar(session, &visible, guide.as_ref(), &exits)
+                self.encounter_sidebar(session, (&visible, &foes), guide.as_ref(), &exits)
             }
             (_, Some(valley)) => {
                 self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible)

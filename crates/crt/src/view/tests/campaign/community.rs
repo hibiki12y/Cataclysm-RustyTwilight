@@ -445,6 +445,55 @@ fn a_resident_shows_every_state_at_once() {
     });
 }
 
+/// Stand beside a bandit. The column beside the map names him with his state
+/// and square instead of claiming that nothing is there, also with bile in the
+/// eyes of the survivor. A friend is no threat, and the blinded survivor
+/// learns nothing of a second bandit two squares away.
+#[test]
+fn a_hostile_resident_in_view_is_named_beside_the_map() {
+    let nobody = |lang: Language| lang.text("보이는 몬스터 없음", "No monsters in view");
+    for burst in [false, true] {
+        for template in ["bandit", "survivor_camper"] {
+            let mut game = neighbors_on(17, community(), &[template]);
+            if burst {
+                game = burst_boomer_after(game, |w| {
+                    w.enable_senses(Default::default()).unwrap();
+                    w.enable_advanced_tactics().unwrap();
+                    w.enable_combat_effects().unwrap();
+                });
+            }
+            let w = &mut game.mission.world;
+            if burst {
+                let far = w.spawn_npc("thug", Point { x: 2, y: 4 }).unwrap();
+                assert!(!w.can_see(w.npc(far).unwrap().position));
+            }
+            let npc = w.npc(1).unwrap().clone();
+            screens(&game, |lang, screen| {
+                assert_eq!(screen.contains(nobody(lang)), !npc.hostile, "{screen}");
+                let name = format!("X {}", npc.name);
+                assert_eq!(screen.contains(&name), npc.hostile, "{screen}");
+                let state = format!("{}   HP {}", lang.text("적대", "Hostile"), npc.hp);
+                assert_eq!(screen.contains(&state), npc.hostile, "{screen}");
+            });
+        }
+    }
+}
+
+/// With a monster in view as well, both are named: neither hides the other.
+#[test]
+fn a_hostile_resident_and_a_monster_are_both_named_beside_the_map() {
+    let mut game = neighbors_on(17, community(), &["bandit"]);
+    let w = &mut game.mission.world;
+    w.spawn_monster(Point { x: 0, y: 2 }, "mon_boomer").unwrap();
+    let name = w.npc(1).unwrap().name.clone();
+    screens(&game, |lang, screen| {
+        let place = lang.text("동 1", "E 1");
+        assert!(screen.contains(&format!("X {name}  {place}")), "{screen}");
+        let place = lang.text("서 2", "W 2");
+        assert!(screen.contains(&format!("boomer  {place}")), "{screen}");
+    });
+}
+
 /// Read the real BN inquiry and failure via paid actions and the ordinary
 /// menu. Opening and scrolling the conversation must never reapply a phase.
 #[test]
