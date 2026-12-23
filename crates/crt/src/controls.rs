@@ -4,7 +4,7 @@ mod combat;
 mod community;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
-mod console;
+pub(crate) mod console;
 mod containers;
 mod crafting;
 pub use crafting::CraftMenu;
