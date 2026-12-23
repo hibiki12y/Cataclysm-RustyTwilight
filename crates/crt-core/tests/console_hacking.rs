@@ -516,7 +516,7 @@ fn a_shock_hurts_every_part_alike() {
         for (old, (_, part)) in before.iter().zip(w.injuries().unwrap().parts()) {
             assert_eq!(old - part.hp, u16::from(loss));
         }
-        assert_eq!(u16::from(w.injuries().unwrap().pain()), u16::from(loss));
+        assert_eq!(w.injuries().unwrap().pain(), u16::from(loss));
         assert_eq!(w.elapsed_moves(), 110);
     }
     assert_eq!(losses, (1..=10).collect());
