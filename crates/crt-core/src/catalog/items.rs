@@ -226,6 +226,9 @@ pub struct ItemDefinition {
     pub durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) gun_durability: Option<DurabilityStats>,
+    /// `damage_states` of BN start at 0: nothing improves a whole item.
+    #[serde(skip)]
+    pub(crate) unimprovable: bool,
     #[serde(skip)]
     pub(crate) max_damage: u32,
     /// The item has BN faults that it can get.
@@ -289,6 +292,12 @@ pub struct ItemDefinition {
     /// BN allows reinforcement only for an eligible material and negative minimum damage.
     #[serde(skip)]
     pub(crate) reinforceable: bool,
+    /// The best chip resistance of the materials, for a broken weapon's parts.
+    #[serde(skip)]
+    pub(crate) chip_resistance: u32,
+    /// Counted by charges, but BN still wears and repairs each stack.
+    #[serde(skip)]
+    pub(crate) stackable: bool,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -871,11 +880,20 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            def.unimprovable = loaded.min_damage == Some(0);
             def.reinforceable = loaded.min_damage.unwrap_or(-1) < 0
                 && loaded
                     .materials
                     .iter()
                     .any(|m| materials.get(m).is_some_and(|x| x.reinforces));
+            def.chip_resistance = chip_resistance(
+                &loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect::<Vec<_>>(),
+                true,
+            );
             if loaded.slot["use_action"] == "FUNGICIDE" && def.kind == "COMESTIBLE" {
                 def.fungicide = loaded
                     .food
@@ -1496,6 +1514,7 @@ impl Loaded {
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;
+            def.stackable = def.count_by_charges;
         }
         if matches!(kind, "AMMO" | "COMESTIBLE") {
             def.count_by_charges = true;

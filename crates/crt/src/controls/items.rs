@@ -26,7 +26,7 @@ pub enum PowerMode {
     Discharge,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaintenanceMenu {
     pub method: GunMaintenance,
@@ -130,7 +130,7 @@ impl ItemMenu {
     fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
         match it.position {
             None => mode == Mode::Carried,
-            Some(pos) => mode == Mode::Nearby && world.can_access_items(pos),
+            Some(pos) => mode == Mode::Nearby && world.can_pick_up_at(pos),
         }
     }
 
@@ -146,13 +146,13 @@ impl ItemMenu {
                     && world.robot_deployment(id).is_some_and(|p| !p.random)
             });
         }
-        if let Some(menu) = self.maintenance {
+        if let Some(menu) = &self.maintenance {
             return self.id.is_some_and(|id| {
                 self.index(&self.rows(world, mode)).is_some()
                     && world
                         .gun_maintenance_options(id)
                         .iter()
-                        .any(|&(m, s)| menu.method == m && menu.offset < requirements(s).max(1))
+                        .any(|(m, s)| menu.method == *m && menu.offset < requirements(s).max(1))
             });
         }
         if self.gun_mods {
@@ -370,19 +370,23 @@ impl Session<'_> {
                 let n = requirements(options[index].1).max(1);
                 menu.offset = (menu.offset + if key == 'a' { n - 1 } else { 1 }) % n;
             }
-            'w' | 'k' | 's' | 'j' | '1'..='4' => {
+            'w' | 'k' | 's' | 'j' | '1'..='9' => {
                 let next = match key {
                     'w' | 'k' => (index + count - 1) % count,
                     's' | 'j' => (index + 1) % count,
                     _ => (key as u8 - b'1') as usize,
                 };
-                menu.method = options.get(next).context("select a listed method")?.0;
+                let listed = options.get(next).context("select a listed method")?;
+                menu.method = listed.0.clone();
                 menu.offset = 0;
             }
             '.' => {
                 self.mission
                     .item_work(id, ItemWork::Maintain(menu.method))?;
-                self.record_item_work(id, &format!("l{}.", index + 1));
+                // Each key is replayed alone, so a later entry is reached
+                // from the ninth with the down key.
+                let down = "s".repeat(index.saturating_sub(8));
+                self.record_item_work(id, &format!("l{}{down}.", index.min(8) + 1));
                 return Ok(());
             }
             _ => bail!("choose a maintenance method"),
@@ -442,7 +446,7 @@ impl Session<'_> {
             }
             return Ok(());
         }
-        if let Some(menu) = self.menu.maintenance {
+        if let Some(menu) = self.menu.maintenance.clone() {
             return self.maintenance_key(menu, key);
         }
         if let Some(mode) = self.menu.power {
@@ -600,14 +604,31 @@ impl Session<'_> {
             }
             (_, Some(_)) => bail!("select a destination container"),
             ('l', None) if world.gun_maintenance_enabled() && !self.mission.phase.finished() => {
-                let id = selected()?.id;
+                let shown = selected()?.id;
+                let mut id = shown;
+                if world.gun_maintenance_options(id).is_empty() {
+                    if let Some(gun) = world.gun_to_clean(id) {
+                        id = gun;
+                    } else if world.gun_cleaner(id) {
+                        self.notice = Some(super::Notice::NoGunToClean);
+                        return Ok(());
+                    }
+                }
                 let options = world.gun_maintenance_options(id);
                 let method = options
                     .iter()
-                    .find(|(m, _)| world.work_remaining(id, ItemWork::Maintain(*m)).is_some())
+                    .find(|(m, _)| {
+                        let task = ItemWork::Maintain(m.clone());
+                        world.work_remaining(id, task).is_some()
+                    })
                     .or_else(|| options.first())
                     .context("no gun faults to mend")?
-                    .0;
+                    .0
+                    .clone();
+                // Another gun than the selected tool may not match the search.
+                if id != shown {
+                    self.menu.filter.clear();
+                }
                 self.menu.id = Some(id);
                 self.menu.typing_id = false;
                 self.menu.count = None;

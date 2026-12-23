@@ -7,6 +7,7 @@ mod encounters;
 mod extras;
 mod firearms;
 mod groups;
+pub use extras::{MapExtra, Surroundings};
 pub use firearms::FoundFirearm;
 pub(crate) use firearms::GunModifier;
 pub(crate) use item_state::FoundPiece;

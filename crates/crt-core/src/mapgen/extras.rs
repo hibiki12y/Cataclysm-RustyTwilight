@@ -1,4 +1,493 @@
-//! Planned for the package `w-extras-core`.
+//! BN's map extras: the record types, the tables of the region and the choice for one finished
+//! section. BN rolls after the map of a tile is drawn (`map::generate`).
+//!
+//! An extra either paints an `update_mapgen` record (`nested/update.rs`) or calls a builder of
+//! [`FUNCTIONS`].
 
-mod nature;
-mod wrecks;
+use std::collections::BTreeMap;
+
+use anyhow::{bail, ensure, Result};
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::library::{Body, MapLibrary};
+use super::nested::{self, Update};
+use super::weights::Weighted;
+use super::GeneratedMap;
+use crate::catalog::optional::Row;
+use crate::{random::Random, world::gates, Catalog, Point, Wave};
+
+const CHOICE_STREAM: u64 = 0x6d61_7065_7874_7261;
+
+/// The extra that BN's mapgen would roll for one finished section.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MapExtra {
+    pub id: String,
+    pub seed: u64,
+}
+
+/// What lies around a region, in the order north, east, south, west.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Surroundings {
+    /// The sides of this region that a road leaves. The neighbor has the same road.
+    pub roads: [bool; 4],
+    /// The neighbors that are wilderness. CRT has no forest region; wilderness stands for
+    /// BN's forests and fields.
+    pub forest: [bool; 4],
+    pub gates: [Option<Point>; 4],
+}
+
+/// What a builder of a function extra sees and changes. It gets a copy of the map, which is
+/// dropped if it returns false.
+#[allow(dead_code)] // The builders of the next packages read it.
+pub(in crate::mapgen) struct Site<'m, 'a> {
+    pub catalog: &'a Catalog,
+    pub generated: &'m mut GeneratedMap<'a>,
+    pub rng: Random,
+    pub around: Surroundings,
+}
+
+type Builder = for<'m, 'a> fn(&mut Site<'m, 'a>) -> Result<bool>;
+
+/// A function extra of BN. `build` carries the gate of the package that wrote the builder, so
+/// that a builder that comes later does not change the maps of a running campaign.
+struct Function {
+    name: &'static str,
+    build: Option<(u16, Builder)>,
+}
+
+const fn missing(name: &'static str) -> Function {
+    Function { name, build: None }
+}
+
+/// BN's `builtin_functions` without `mx_null`, which has the method `null`.
+const FUNCTIONS: &[Function] = &[
+    // The builders of w-extras-wrecks.
+    missing("mx_roadworks"),
+    missing("mx_mayhem"),
+    missing("mx_roadblock"),
+    missing("mx_bandits_block"),
+    missing("mx_minefield"),
+    missing("mx_supplydrop"),
+    missing("mx_helicopter"),
+    missing("mx_aircraft"),
+    missing("mx_casings"),
+    missing("mx_looters"),
+    missing("mx_corpses"),
+    // The builders of w-extras-nature.
+    missing("mx_crater"),
+    missing("mx_portal"),
+    missing("mx_portal_in"),
+    missing("mx_house_spider"),
+    missing("mx_house_wasp"),
+    missing("mx_spider"),
+    missing("mx_shia"),
+    missing("mx_jabberwock"),
+    missing("mx_grove"),
+    missing("mx_shrubbery"),
+    missing("mx_clearcut"),
+    missing("mx_pond"),
+    missing("mx_clay_deposit"),
+    missing("mx_dead_vegetation"),
+    missing("mx_point_dead_vegetation"),
+    missing("mx_burned_ground"),
+    missing("mx_point_burned_ground"),
+    missing("mx_grave"),
+];
+
+fn builder(table: &[Function], name: &str, wave: Wave) -> Option<Builder> {
+    let (gate, build) = table.iter().find(|f| f.name == name)?.build?;
+    wave.reaches(gate).then_some(build)
+}
+
+fn run_function<'a>(
+    build: Builder,
+    catalog: &'a Catalog,
+    base: &GeneratedMap<'a>,
+    seed: u64,
+    around: Surroundings,
+) -> Result<Option<GeneratedMap<'a>>> {
+    let mut generated = GeneratedMap {
+        map: base.map.clone(),
+        spawns: base.spawns.clone(),
+    };
+    let mut site = Site {
+        catalog,
+        generated: &mut generated,
+        rng: Random(seed),
+        around,
+    };
+    Ok(build(&mut site)?.then_some(generated))
+}
+
+#[derive(Clone, Debug)]
+enum Kind {
+    Nothing,
+    Function(String),
+    Update(String),
+}
+
+#[derive(Clone, Debug, Default)]
+struct Group {
+    chance: u32,
+    weights: BTreeMap<String, u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Terrain {
+    extras: Option<String>,
+    parent: Option<String>,
+}
+
+/// Tables of BN's map extras for the region "default".
+#[derive(Debug, Default)]
+pub(super) struct Extras {
+    kinds: BTreeMap<String, Kind>,
+    groups: BTreeMap<String, Group>,
+    terrain: BTreeMap<String, Terrain>,
+    updates: BTreeMap<String, Body>,
+}
+
+#[derive(Deserialize)]
+struct GroupRow {
+    #[serde(default)]
+    chance: Option<i64>,
+    #[serde(default)]
+    extras: BTreeMap<String, i64>,
+}
+
+#[derive(Deserialize)]
+struct TerrainRow {
+    id: Option<Value>,
+    #[serde(rename = "abstract")]
+    base: Option<String>,
+    #[serde(rename = "copy-from")]
+    parent: Option<String>,
+    extras: Option<String>,
+}
+
+fn count(name: &str, value: i64) -> Result<u32> {
+    ensure!(value >= 0, "negative {name}");
+    Ok(u32::try_from(value.min(i64::from(u32::MAX)))?)
+}
+
+impl Extras {
+    /// A later `default` region replaces the table as a whole.
+    fn add_region(&mut self, row: &Value) -> Result<()> {
+        if row["id"] != "default" {
+            return Ok(());
+        }
+        self.groups.clear();
+        self.merge(&row["map_extras"])
+    }
+
+    fn add_overlay(&mut self, row: &Value) -> Result<()> {
+        let applies = row["regions"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|id| id == "all" || id == "default"));
+        if applies {
+            self.merge(&row["map_extras"])?;
+        }
+        Ok(())
+    }
+
+    /// BN's `load_map_extras`: `chance` only if present, each weight added or replaced.
+    fn merge(&mut self, groups: &Value) -> Result<()> {
+        for (name, value) in groups.as_object().into_iter().flatten() {
+            if name.starts_with("//") {
+                continue;
+            }
+            let row = GroupRow::deserialize(value)?;
+            let group = self.groups.entry(name.clone()).or_default();
+            if let Some(chance) = row.chance {
+                group.chance = u32::try_from(chance.clamp(0, i64::from(u32::MAX)))?;
+            }
+            for (id, weight) in row.extras {
+                if !id.starts_with("//") {
+                    group.weights.insert(id, count("extra weight", weight)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_kind(&mut self, row: &Value) -> Result<()> {
+        let id = crate::catalog::optional::id(row)?.to_owned();
+        let generator = &row["generator"];
+        if generator.is_null() {
+            let copied = row["copy-from"]
+                .as_str()
+                .and_then(|from| self.kinds.get(from))
+                .cloned();
+            self.kinds.insert(id, copied.unwrap_or(Kind::Nothing));
+            return Ok(());
+        }
+        let name = || match generator["generator_id"].as_str() {
+            Some(name) => Ok(name.to_owned()),
+            None => Err(anyhow::anyhow!("map extra {id}: missing generator_id")),
+        };
+        let kind = match generator["generator_method"].as_str() {
+            None | Some("null" | "mapgen") => Kind::Nothing,
+            Some("update_mapgen") => Kind::Update(name()?),
+            Some("map_extra_function") => {
+                let name = name()?;
+                ensure!(
+                    FUNCTIONS.iter().any(|f| f.name == name),
+                    "map extra {id}: unknown function {name}"
+                );
+                Kind::Function(name)
+            }
+            Some(method) => bail!("map extra {id}: unknown method {method}"),
+        };
+        self.kinds.insert(id, kind);
+        Ok(())
+    }
+
+    fn add_terrain(&mut self, row: TerrainRow) {
+        let ids = match row.id {
+            Some(Value::String(id)) => vec![id],
+            Some(Value::Array(ids)) => ids
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => row.base.into_iter().collect(),
+        };
+        for id in ids {
+            // A mod that changes a record copies it from itself.
+            if row.parent.as_ref() == Some(&id) {
+                if row.extras.is_some() {
+                    self.terrain.entry(id).or_default().extras = row.extras.clone();
+                }
+                continue;
+            }
+            let entry = Terrain {
+                extras: row.extras.clone(),
+                parent: row.parent.clone(),
+            };
+            self.terrain.insert(id, entry);
+        }
+    }
+
+    /// The group that `overmap_terrain` or one of its parents names.
+    fn group_name(&self, id: &str) -> Option<&str> {
+        let mut at = self.terrain.get(id)?;
+        for _ in 0..32 {
+            if let Some(extras) = &at.extras {
+                return Some(extras);
+            }
+            at = self.terrain.get(at.parent.as_deref()?)?;
+        }
+        None
+    }
+
+    /// The one roll of BN's `map::generate` for a section: `one_in(chance)`, then a weight.
+    fn choose(&self, map_id: &str, region_seed: u64) -> Option<MapExtra> {
+        let group = self.groups.get(self.group_name(map_id)?)?;
+        let mut rng = Random(region_seed ^ CHOICE_STREAM);
+        // A chance of 0 or 1 always passes.
+        if group.chance > 1 && rng.below(u64::from(group.chance)) != 0 {
+            return None;
+        }
+        let weights = group.weights.iter().filter(|(_, &n)| n > 0);
+        let choices = Weighted::from_counts(weights.map(|(id, &n)| (id, n))).ok()?;
+        let id = (*choices.pick(&mut rng)).clone();
+        Some(MapExtra {
+            id,
+            seed: rng.next(),
+        })
+    }
+
+    /// The painted record of an `update_mapgen` id, if the port can draw it.
+    fn update<'a>(
+        &self,
+        library: &nested::Library,
+        catalog: &'a Catalog,
+        base: &GeneratedMap<'a>,
+        id: &str,
+        seed: u64,
+    ) -> Result<Option<GeneratedMap<'a>>> {
+        let Some(update) = self.updates.get(id).and_then(|b| Update::read(b.value())) else {
+            return Ok(None);
+        };
+        library.overlay(&update, catalog, base, seed)
+    }
+}
+
+impl MapLibrary {
+    /// The records of the extra tables. Only the library with start maps keeps them.
+    pub(crate) fn add_extra_data(&mut self, kind: &str, input: &Row) -> Result<()> {
+        if self.nested_maps().is_none() {
+            return Ok(());
+        }
+        match kind {
+            "region_settings" => self.extras.add_region(&input.value_without(|_| false)?),
+            "region_overlay" => self.extras.add_overlay(&input.value_without(|_| false)?),
+            "map_extra" => self.extras.add_kind(&input.value_without(|_| false)?),
+            _ => {
+                let row = input.typed_without(|key| {
+                    !matches!(key, "id" | "abstract" | "copy-from" | "extras")
+                })?;
+                self.extras.add_terrain(row);
+                Ok(())
+            }
+        }
+    }
+
+    /// Only the first record of an id counts, as in BN's `run_mapgen_update_func`.
+    pub(super) fn add_update(&mut self, id: &str, body: Body) {
+        if self.nested_maps().is_some() {
+            self.extras.updates.entry(id.to_owned()).or_insert(body);
+        }
+    }
+
+    /// Whether the extra tables were read.
+    pub(crate) fn has_extras(&self) -> bool {
+        self.nested_maps().is_some()
+    }
+
+    /// The extra of the finished section `map_id`, by the group of its overmap terrain.
+    pub fn choose_extra(&self, map_id: &str, region_seed: u64) -> Option<MapExtra> {
+        self.extras.choose(map_id, region_seed)
+    }
+
+    /// The map with the extra on top. `None` if this extra does nothing under the rules of
+    /// `wave`.
+    pub fn apply_extra<'a>(
+        &self,
+        catalog: &'a Catalog,
+        base: &GeneratedMap<'a>,
+        extra: &MapExtra,
+        around: Surroundings,
+        wave: Wave,
+    ) -> Result<Option<GeneratedMap<'a>>> {
+        let Some(library) = self
+            .nested_maps()
+            .filter(|_| wave.reaches(gates::W_EXTRAS_CORE))
+        else {
+            return Ok(None);
+        };
+        match self.extras.kinds.get(&extra.id) {
+            None | Some(Kind::Nothing) => Ok(None),
+            Some(Kind::Update(id)) => self.extras.update(library, catalog, base, id, extra.seed),
+            Some(Kind::Function(name)) => match builder(FUNCTIONS, name, wave) {
+                Some(build) => run_function(build, catalog, base, extra.seed, around),
+                None => Ok(None),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn region(extras: &mut Extras, chance: i64) {
+        let row = json!({"id":"default","map_extras":{"g":{"chance":chance,"extras":{"mx_a":1}}}});
+        extras.add_region(&row).unwrap();
+        extras.add_terrain(TerrainRow {
+            id: Some("m".into()),
+            base: None,
+            parent: None,
+            extras: Some("g".into()),
+        });
+    }
+
+    /// What: an overlay changes only what it names, and a later `default` region replaces
+    /// everything. Why: mods such as DinoMod add extras, `innawoods` replaces them. How: rows
+    /// of the shapes that the data has, then the table after each.
+    #[test]
+    fn overlays_change_only_what_they_name() {
+        let mut extras = Extras::default();
+        region(&mut extras, 75);
+        let overlay = json!({"regions":["all"],"map_extras":{"g":{"extras":{"mx_b":10}},"h":{"extras":{"mx_a":1}},"//":"x"}});
+        extras.add_overlay(&overlay).unwrap();
+        let g = &extras.groups["g"];
+        assert_eq!((g.chance, g.weights.len(), g.weights["mx_b"]), (75, 2, 10));
+        // An unknown group has chance 0, which always passes.
+        assert_eq!(extras.groups["h"].chance, 0);
+        let other = json!({"regions":["desert_test"],"map_extras":{"g":{"chance":1}}});
+        extras.add_overlay(&other).unwrap();
+        assert_eq!(extras.groups["g"].chance, 75);
+        // A weight of 0 switches an extra off. No extra is left, which is no error.
+        let zero =
+            json!({"regions":["all"],"map_extras":{"g":{"chance":1,"extras":{"mx_a":0,"mx_b":0}}}});
+        extras.add_overlay(&zero).unwrap();
+        assert!(extras.choose("m", 3).is_none());
+        region(&mut extras, 0);
+        assert_eq!(extras.groups.len(), 1);
+        for seed in 0..50 {
+            assert_eq!(extras.choose("m", seed).unwrap().id, "mx_a");
+        }
+        let bad = json!({"regions":["all"],"map_extras":{"g":{"extras":{"mx_a":-1}}}});
+        assert!(extras.add_overlay(&bad).is_err());
+    }
+
+    /// What: `extras` is inherited and a mod row that copies itself keeps it. Why: BN's
+    /// `generic_factory`. How: parent, child, self-copy and an unknown parent.
+    #[test]
+    fn terrain_rows_inherit_the_group() {
+        let mut extras = Extras::default();
+        for row in [
+            json!({"abstract":"p","extras":"g"}),
+            json!({"id":["c","d"],"copy-from":"p"}),
+            json!({"id":"c","copy-from":"c"}),
+            json!({"id":"e","copy-from":"nothing"}),
+        ] {
+            extras.add_terrain(TerrainRow::deserialize(row).unwrap());
+        }
+        assert_eq!(extras.group_name("c"), Some("g"));
+        assert_eq!(extras.group_name("d"), Some("g"));
+        assert_eq!(extras.group_name("e"), None);
+    }
+
+    fn reads_around(site: &mut Site<'_, '_>) -> Result<bool> {
+        let around = site.around;
+        Ok(around.roads[0] && around.forest[1] && around.gates[2].is_some())
+    }
+
+    /// What: the table holds BN's 29 function extras, a builder runs only from its gate on and
+    /// sees the neighbors. Why: a builder of a later release must not change older games. How:
+    /// the names without a builder are pinned, and a table with one builder is asked for both
+    /// rules.
+    #[test]
+    fn missing_functions_are_listed_and_gated() {
+        let names: Vec<_> = FUNCTIONS.iter().map(|f| f.name).collect();
+        assert_eq!(names.len(), 29);
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 29);
+        let without: Vec<_> = FUNCTIONS
+            .iter()
+            .filter(|f| f.build.is_none())
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(without, names, "remove the names that got a builder");
+        let table = [Function {
+            name: "mx_a",
+            build: Some((gates::W_EXTRAS_CORE, reads_around as Builder)),
+        }];
+        assert!(builder(&table, "mx_a", Wave::CURRENT).is_some());
+        let old = Wave::of_release("0.209.0").unwrap();
+        assert!(builder(&table, "mx_a", old).is_none());
+        assert!(builder(&table, "mx_b", Wave::CURRENT).is_none());
+        let data = Catalog::from_json(
+            r#"[{"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        let rows = json!({"rows":[".."],"terrain":{".":"floor"}});
+        let spec: crate::MapSpec = serde_json::from_value(rows).unwrap();
+        let base = spec.build_populated(&data, 1).unwrap();
+        let build = builder(&table, "mx_a", Wave::CURRENT).unwrap();
+        let ran = |around| run_function(build, &data, &base, 1, around).unwrap();
+        assert!(ran(Surroundings::default()).is_none());
+        let around = Surroundings {
+            roads: [true; 4],
+            forest: [true; 4],
+            gates: [Some(Point { x: 0, y: 0 }); 4],
+        };
+        assert!(ran(around).is_some());
+    }
+}

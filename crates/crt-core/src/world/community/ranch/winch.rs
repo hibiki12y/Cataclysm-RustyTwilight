@@ -112,6 +112,8 @@ impl World<'_> {
                 blocked |= !self.clear_shutter(p, control, &row, damage);
             }
         }
+        // The shutters kill after the time of the work, so no clock follows.
+        self.settle_residents();
         // The burst of a crushed boomer can push a neighbor under a panel that
         // was already clear.
         blocked |=

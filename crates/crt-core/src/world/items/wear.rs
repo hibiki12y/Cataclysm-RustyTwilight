@@ -96,6 +96,13 @@ impl World<'_> {
             .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
             .max(self.additional_damage_limit(kind))
             .max(pet.map_or(0, |a| a.max_damage))
+            // A gun that CRT cannot fire still wears and can be repaired.
+            .max(
+                self.item_definition(kind)
+                    .filter(|d| d.kind == "GUN" && self.gun_upkeep())
+                    .and_then(|d| d.gun_durability)
+                    .map_or(0, |d| d.max_damage),
+            )
     }
 
     /// Return the accumulated damage and the last serviceable value.
@@ -197,13 +204,25 @@ impl World<'_> {
     pub(in crate::world) fn valid_rust(&self, id: u64) -> bool {
         self.gun_wear_enabled()
             && self.items.batch(id).is_some_and(|(_, b)| {
-                b.damage > 0
+                (b.damage > 0
+                    || self.spent_accuracy(id, b.kind)
+                    || self.lost_reinforcement(id, b.kind))
                     && b.position.is_none()
                     && !self.items.equipped(id)
                     && self
                         .item_definition(b.kind)
                         .is_some_and(|d| d.materials.contains("iron"))
             })
+    }
+
+    /// Rust that took only the accurized or reinforced level leaves no
+    /// damage.
+    fn spent_accuracy(&self, id: u64, kind: Item) -> bool {
+        self.gun_upkeep()
+            && !self.garment_reinforced(id)
+            && self
+                .item_definition(kind)
+                .is_some_and(|d| d.kind == "GUN" || d.reinforceable)
     }
 
     /// inventory::rust_iron_items excludes worn and wielded items. Check each
@@ -252,7 +271,20 @@ impl World<'_> {
         }
         self.wear_rolls = rolls;
         for (id, damage) in rust {
-            self.items.isolate(id).damage = damage;
+            // In BN the rust takes the accurized or reinforced level first.
+            let raised = (self.gun_upkeep()
+                || self.in_wave(super::super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                && self.garment_reinforced(id);
+            let item = self.items.isolate(id);
+            if raised {
+                self.absorb_reinforcement(id, 1);
+                #[cfg(feature = "lua")]
+                if let Some((_, batch)) = self.items.batch(id) {
+                    self.lua_reinforcement_lost(batch.kind);
+                }
+            } else {
+                item.damage = damage;
+            }
             self.last_rust.push(id);
         }
     }

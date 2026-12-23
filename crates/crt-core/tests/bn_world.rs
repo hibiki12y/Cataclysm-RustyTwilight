@@ -39,6 +39,8 @@ mod evolution;
 mod fungus;
 #[path = "bn_world/large_world.rs"]
 mod large_world;
+#[path = "bn_world/native_active_tiles.rs"]
+mod native_active_tiles;
 #[path = "bn_world/native_activities.rs"]
 mod native_activities;
 #[path = "bn_world/native_animals.rs"]
@@ -1964,7 +1966,13 @@ fn native_power_validation_keeps_old_zones_and_rejects_forged_banks() {
         );
         assert_eq!(fresh.grid(), w.grid());
     }
+    // An import from before the records of active tiles has one balance.
     let mut old = serde_json::to_value(&save).unwrap();
+    rewind(&mut old, "0.206.0");
+    old["nearby"]["conditions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("devices");
     old.as_object_mut().unwrap().remove("wiring");
     let legacy = layered(&serde_json::from_value(old).unwrap());
     assert!(!legacy.has_native_networks());
@@ -1994,6 +2002,25 @@ fn native_power_station_charges_only_ground_cells_on_its_own_square() {
     let mut top: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     let cell = |n| json!({"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":n}]}});
     top[0]["items"] = json!([6, 5, [cell(99), cell(40)], 7, 5, [cell(13)]]);
+    // The charger is up to date. With an old clock the import pays at once.
+    files.map(&top);
+    {
+        let mut late = top.clone();
+        late[0]["active_furniture"][1][1]["last_updated"] = json!(0);
+        files.map(&late);
+        let save = files.load().unwrap();
+        let w = layered(&save);
+        // The 123 seconds of the saved clock cost 73 kJ. BN takes all of
+        // it from the grid for the first cell. The others get nothing.
+        assert_eq!(w.grid().unwrap().stored_kj, 776 - 73);
+        let mut levels = w
+            .instances()
+            .filter_map(|it| Some(w.battery(it.id)?.charges))
+            .collect::<Vec<_>>();
+        levels.sort_unstable();
+        assert!(levels.contains(&40) && !levels.contains(&99), "{levels:?}");
+    }
+    top[0]["active_furniture"][1][1]["last_updated"] = json!(123);
     files.map(&top);
     let save = files.load().unwrap();
     let mut w = layered(&save);

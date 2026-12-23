@@ -10,7 +10,7 @@ use super::{
     births::{BirthCause, Newborn},
     distance,
     offspring::Side,
-    Corpse, Lifecycle, Monster, Population, SlotRange, World, HOUR, MOVES_PER_TURN,
+    Carved, Corpse, Lifecycle, Monster, Population, SlotRange, World, MOVES_PER_TURN,
 };
 use crate::{
     character::CorpseState, fingerprint::Fingerprint, random::Random, MonsterDefinition, Point,
@@ -248,10 +248,17 @@ fn check_remains(
     saved: &Lifecycle,
     shifted: Option<Point>,
 ) -> Result<()> {
+    let cut = world.butchery_methods_enabled()
+        && now.carved.follows(&before.carved, world.elapsed_moves)
+        && now.carved.check(now.died_at, world.elapsed_moves);
+    let carved = if cut { &now.carved } else { &before.carved };
     let expected = Corpse {
         position: shifted.unwrap_or(before.position),
         pulped: now.pulped,
-        revive_at: before.revive_at.filter(|_| !now.pulped),
+        revive_at: before
+            .revive_at
+            .filter(|_| !now.pulped && carved.is_empty()),
+        carved: carved.clone(),
         // Pulping is the only change of the damage after the start.
         damage: if now.pulped && saved.yield_rules.is_some() {
             4000
@@ -272,14 +279,14 @@ fn check_remains(
         _ => None,
     };
     let rots = before.age_seconds.is_some() && saved.decay_rules.is_some();
-    let elapsed = u128::from(world.elapsed_moves);
+    let elapsed = world.elapsed_moves;
     let hottest = u128::from(crate::FoodStorage::Ambient.at(41., false).rot_per_hour);
     ensure!(
-        u64::from(now.rot_remainder) < HOUR
+        u128::from(now.rot_remainder) < now.remainder_limit()
             && grown.is_some_and(|n| match (rots, world.food_temperature_enabled()) {
                 (false, _) => n == 0,
-                (true, false) => n == elapsed * 3600,
-                (true, true) => n <= elapsed * hottest,
+                (true, false) => n == now.most_rot(0, elapsed, 3600),
+                (true, true) => n <= now.most_rot(0, elapsed, hottest),
             })
             // What had rotted away in BN goes with the first moment here.
             && (!rots || elapsed == 0 || !now.rotted_away()),
@@ -292,7 +299,7 @@ impl World<'_> {
     /// Take the bodies of the BN save from the ground of this map. Only a new
     /// game does this, and a load does it again to know how it started. The
     /// contents of a body lie beside it already.
-    pub(super) fn adopt_bodies(&mut self, seed: u64, yields: bool) -> Vec<Body> {
+    pub(super) fn adopt_bodies(&mut self, seed: u64, yields: bool, cuts: bool) -> Vec<Body> {
         if !self.in_wave(WAVE) || self.elapsed_moves != 0 {
             return Vec::new();
         }
@@ -340,6 +347,11 @@ impl World<'_> {
                     age_seconds: (data.corpse_shelf_seconds(def) > 0)
                         .then_some(u64::from(state.rot)),
                     rot_remainder: 0,
+                    carved: if cuts {
+                        Carved::found(&state)
+                    } else {
+                        Carved::default()
+                    },
                 };
                 Body {
                     shifted: None,

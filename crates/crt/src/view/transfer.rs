@@ -1,1 +1,219 @@
-//! Planned for the package `ui-advanced-inventory`.
+//! The transfer list as data, and what the game says after a transfer and
+//! after hauling.
+use crt_core::{TransferPlace as Place, TransferReport, TransferStays, World};
+
+use super::{marks::Tone, panels::ListPanel, panels::PanelRow, Language, View};
+use crate::{
+    controls::{
+        transfer::{item_row, place_row, square_code, PANEL},
+        PanelMenu, Session,
+    },
+    messages::Message,
+    mission::Mission,
+};
+
+const SQUARES: [(&str, &str); 9] = [
+    ("북서", "NW"),
+    ("북", "N"),
+    ("북동", "NE"),
+    ("서", "W"),
+    ("발밑", "Floor"),
+    ("동", "E"),
+    ("남서", "SW"),
+    ("남", "S"),
+    ("남동", "SE"),
+];
+
+fn place_name(world: &World, place: Place, language: Language) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    match place {
+        Place::Bag => tr("가방", "Bag").to_owned(),
+        Place::Ground(at) => {
+            let code = square_code(world, at).wrapping_sub(1);
+            let (ko, en) = usize::try_from(code)
+                .ok()
+                .and_then(|i| SQUARES.get(i))
+                .copied()
+                .unwrap_or(("바닥", "Ground"));
+            tr(ko, en).to_owned()
+        }
+        Place::Hold { vehicle, part } => {
+            format!("{} #{vehicle}-{part}", tr("화물", "Hold"))
+        }
+    }
+}
+
+pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let mission = &game.mission;
+    let world = &mission.world;
+    let title = if world.hauling() {
+        tr("옮기기 · 끌기 켜짐", "Transfer · hauling")
+    } else {
+        tr("옮기기", "Transfer")
+    };
+    let view = View {
+        language,
+        color: false,
+    };
+    let mut list = ListPanel::new(PANEL.id, title);
+    for place in world.transfer_places() {
+        let groups = world.place_groups(place);
+        if groups.is_empty() && place != Place::Bag {
+            continue;
+        }
+        let at = place_name(world, place, language);
+        let count: u32 = groups
+            .iter()
+            .flatten()
+            .map(|&id| world.item_units(id))
+            .fold(0, u32::saturating_add);
+        let cells = [
+            tr("모두", "All").to_owned(),
+            format!("×{count}"),
+            at.clone(),
+        ];
+        let mut row = PanelRow::new(place_row(world, place), cells);
+        row.detail = tr(
+            "이곳의 물품을 모두 옮깁니다. 찾기로 숨긴 것도 옮깁니다.",
+            "Moves everything here, also what the search hides.",
+        )
+        .to_owned();
+        list.rows.push(row);
+        for group in groups {
+            let Some(id) = item_row(group[0]) else {
+                continue;
+            };
+            let count: u32 = group.iter().map(|&id| world.item_units(id)).sum();
+            let cells = [
+                name(&view, mission, group[0]),
+                format!("×{count}"),
+                at.clone(),
+            ];
+            let mut row = PanelRow::new(id, cells);
+            row.detail = format!("{} · {at}", row.cells[0]);
+            list.rows.push(row);
+        }
+    }
+    list.action('.', tr("옮기기", "Move"));
+    list.action('x', tr("다른 칸", "Square"));
+    list.action('c', tr("개수와 곳", "Count, place"));
+    list.action('v', tr("화물칸", "Hold"));
+    list.action('h', tr("끌기", "Haul"));
+    list.action('b', tr("가방", "Bag"));
+    list.action('f', tr("발밑", "Floor"));
+    list
+}
+
+fn name(view: &View, game: &Mission, id: u64) -> String {
+    let world = &game.world;
+    match world.instance(id).or_else(|| world.cargo_item(id)) {
+        Some(item) => {
+            let name = view.instance_name(game, item).to_string();
+            // Magazines of one type differ by their rounds.
+            let magazine = world.map().catalog().magazine_stats(item.kind).is_some();
+            match world.magazine_load(id) {
+                Some((_, rounds)) => format!("{name} ({rounds})"),
+                None if magazine => format!("{name} (0)"),
+                None => name,
+            }
+        }
+        None => String::new(),
+    }
+}
+
+fn reason(reason: Option<TransferStays>) -> (&'static str, &'static str) {
+    match reason {
+        Some(TransferStays::NoRoom) => ("자리가 없습니다.", "No room."),
+        Some(TransferStays::TooHeavy) => ("너무 무겁습니다.", "Too heavy."),
+        Some(TransferStays::TooMany) => ("물품이 너무 많습니다.", "Too many items."),
+        Some(TransferStays::Fixed) => ("옮길 수 없는 물품입니다.", "Cannot be moved."),
+        Some(TransferStays::Interrupted) => ("방해를 받아 멈췄습니다.", "Interrupted."),
+        None => ("옮길 물품이 없습니다.", "Nothing to move."),
+    }
+}
+
+pub(crate) fn refusal(why: Option<TransferStays>) -> &'static str {
+    reason(why).1
+}
+
+pub(crate) fn moved(world: &World, to: Place, report: TransferReport) -> Message {
+    let TransferReport {
+        moved,
+        left,
+        reason: why,
+    } = report;
+    let ko = place_name(world, to, Language::Ko);
+    let en = place_name(world, to, Language::En);
+    if left == 0 {
+        return Message::new(
+            Tone::Good,
+            &format!("{ko}: {moved}개를 옮겼습니다."),
+            &format!("Moved {moved} to {en}."),
+        );
+    }
+    let why = reason(why);
+    Message::new(
+        Tone::Warn,
+        &format!("{ko}: {moved}개를 옮기고 {left}개를 남겼습니다. {}", why.0),
+        &format!("Moved {moved}, left {left}. {}", why.1),
+    )
+}
+
+/// The answer to the switch of the transfer list.
+pub(crate) fn hauled(world: &World, on: bool) -> Message {
+    match (on, world.weapon().is_some()) {
+        (true, false) => Message::new(Tone::Good, "물품을 끌기 시작합니다.", "You start hauling."),
+        (true, true) => Message::new(
+            Tone::Warn,
+            "물품을 끌기 시작합니다. 손에 든 것이 있어 더 느립니다.",
+            "You start hauling. Your hands are full, so it is slower.",
+        ),
+        (false, _) => Message::new(Tone::Good, "물품 끌기를 멈췄습니다.", "You stop hauling."),
+    }
+}
+
+/// What the last action did to the hauled items. A plain step says nothing.
+pub(super) fn haul_news(world: &World) -> Vec<Message> {
+    let Some(report) = world.haul_report() else {
+        return Vec::new();
+    };
+    let mut news = Vec::new();
+    let mut tell = |tone, ko: String, en: String| news.push(Message::new(tone, &ko, &en));
+    let crt_core::HaulReport {
+        spilled,
+        left,
+        lost,
+        stopped,
+        ..
+    } = *report;
+    if left > 0 {
+        tell(
+            Tone::Warn,
+            format!("{left}개를 끌지 못하고 남겼습니다."),
+            format!("{left} left behind."),
+        );
+    }
+    if spilled > 0 {
+        tell(
+            Tone::Warn,
+            format!("{spilled}개가 옆 칸으로 밀려났습니다."),
+            format!("{spilled} spilled to nearby squares."),
+        );
+    }
+    if lost > 0 {
+        tell(
+            Tone::Danger,
+            format!("놓을 자리가 없어 {lost}개를 잃었습니다."),
+            format!("No room anywhere: {lost} lost."),
+        );
+    }
+    if stopped {
+        tell(
+            Tone::Warn,
+            "물품 끌기를 멈췄습니다.".into(),
+            "You stop hauling.".into(),
+        );
+    }
+    news
+}

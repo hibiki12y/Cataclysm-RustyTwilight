@@ -414,6 +414,9 @@ impl BnSave {
             items: Budget::new(ImportLimit::CarriedItems),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: items::MAX_STATE_BYTES,
+            owner: wave
+                .reaches(super::gates::UI_LOOT_SORTING)
+                .then_some(player.name.as_str()),
         };
         let mut items = vec![];
         let mut cages = Vec::new();
@@ -698,9 +701,23 @@ impl BnSave {
                             && item.container.is_none()
                             && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
-                            && !a.reinforced
-                            && (a.fitted || a.size.is_some())
-                            && item.container.is_none())
+                            && (item.container.is_none() || a.reinforced)
+                            // An accurized gun or a reinforced weapon. The type
+                            // is checked at the start.
+                            && if a.reinforced {
+                                (save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)
+                                    || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+                                    && !a.fitted
+                                    && a.size.is_none()
+                                    && item.damage.is_none()
+                            } else {
+                                a.fitted || a.size.is_some()
+                            })
+                        // A fitted mod has no fine adjustment.
+                        && !item
+                            .gun_mods
+                            .iter()
+                            .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()
@@ -708,7 +725,9 @@ impl BnSave {
                             && s.running.is_none()
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
-                            && (s.magazine.is_none() || item.magazine.is_some()))
+                            && (s.magazine.is_none() || item.magazine.is_some())
+                            && (s.faults.is_empty()
+                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

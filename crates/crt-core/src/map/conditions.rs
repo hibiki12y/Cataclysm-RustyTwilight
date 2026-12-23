@@ -12,6 +12,118 @@ use std::collections::HashSet;
 pub(crate) struct Conditions {
     pub fields: Vec<LoadedField>,
     pub batteries: Vec<Bank>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<ActiveTile>,
+}
+
+/// What BN's first update after a load starts from: the saved clock and the
+/// saved parameters of one active tile. Batteries are `Bank`s instead.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActiveTile {
+    pub position: Point,
+    pub last: i32,
+    pub state: TileState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum TileState {
+    Solar {
+        power: u32,
+    },
+    Wind {
+        power: u32,
+    },
+    Charger {
+        power: u32,
+    },
+    Steady {
+        power: i32,
+        every: u32,
+        next: Option<String>,
+    },
+    Watcher {
+        min_power: i32,
+        next: Option<String>,
+    },
+    Countdown {
+        ticks: i32,
+        timer: u32,
+        next: Option<String>,
+    },
+    /// Absolute squares of vehicle pivots, as saved.
+    Connector {
+        vehicles: Vec<[i32; 3]>,
+    },
+    GridLink {
+        linked: bool,
+        paused: bool,
+        target: Option<Target>,
+    },
+    Portal {
+        linked: bool,
+        bionic_tap: bool,
+        one_way: bool,
+        load_radius: i32,
+        item_flag: Option<String>,
+        special: Option<String>,
+        target: Option<Target>,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Target {
+    /// Empty for the main dimension.
+    pub dimension: String,
+    pub position: [i32; 3],
+}
+
+impl TileState {
+    /// Portals and links to other grids are records without a function.
+    pub fn is_link(&self) -> bool {
+        matches!(self, Self::GridLink { .. } | Self::Portal { .. })
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Solar { .. } => "solar",
+            Self::Wind { .. } => "wind",
+            Self::Charger { .. } => "charger",
+            Self::Steady { .. } => "steady_consumer",
+            Self::Watcher { .. } => "charge_watcher",
+            Self::Countdown { .. } => "countdown",
+            Self::Connector { .. } => "vehicle_connector",
+            Self::GridLink { .. } => "grid_link",
+            Self::Portal { .. } => "portal",
+        }
+    }
+
+    fn valid(&self) -> bool {
+        let text = |s: &str| s.len() <= 256 && !s.chars().any(char::is_control);
+        let next = |n: &Option<String>| n.as_deref().map_or(true, |s| !s.is_empty() && text(s));
+        let target = |linked: bool, t: &Option<Target>| {
+            linked == t.is_some() && t.as_ref().map_or(true, |t| text(&t.dimension))
+        };
+        match self {
+            Self::Solar { .. } | Self::Wind { .. } | Self::Charger { .. } => true,
+            Self::Steady { next: n, .. }
+            | Self::Watcher { next: n, .. }
+            | Self::Countdown { next: n, .. } => next(n),
+            Self::Connector { vehicles } => vehicles.len() <= 256,
+            Self::GridLink {
+                linked, target: t, ..
+            } => target(*linked, t),
+            Self::Portal {
+                linked,
+                item_flag,
+                special,
+                target: t,
+                ..
+            } => target(*linked, t) && next(item_flag) && next(special),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -53,6 +165,15 @@ impl Conditions {
                 && bank.capacity > 0
                 && bank.stored <= bank.capacity),
             "invalid or repeated BN storage battery"
+        );
+        ensure!(
+            self.devices
+                .windows(2)
+                .all(|w| (w[0].position.y, w[0].position.x) < (w[1].position.y, w[1].position.x))
+                && self.devices.iter().all(|tile| saved(tile.position)
+                    && !occupied.contains(&tile.position)
+                    && tile.state.valid()),
+            "invalid or repeated BN active furniture"
         );
         Ok(())
     }
@@ -102,6 +223,25 @@ impl Map<'_> {
                 "BN storage battery missing or capacity changed at {},{}",
                 bank.position.x,
                 bank.position.y
+            );
+        }
+        // Records of portals and grid links stay on whatever BN saved
+        // them; everything else runs as the furniture of its square.
+        for tile in state.devices.iter().filter(|t| !t.state.is_link()) {
+            let furniture = self.at(tile.position).and_then(|c| c.furniture);
+            let known = match &tile.state {
+                TileState::Steady { next, .. }
+                | TileState::Watcher { next, .. }
+                | TileState::Countdown { next, .. } => next.as_deref().map_or(true, |id| {
+                    id == "f_null" || self.catalog().furniture(id).is_some()
+                }),
+                _ => true,
+            };
+            ensure!(
+                known && furniture.and_then(|f| f.site.active_kind()) == Some(tile.state.kind()),
+                "BN active furniture missing or changed at {},{}",
+                tile.position.x,
+                tile.position.y
             );
         }
         let rules = &self.catalog().climate.fields;

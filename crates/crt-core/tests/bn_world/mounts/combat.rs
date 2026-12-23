@@ -438,3 +438,32 @@ fn mounted_combat_rechecks_the_saved_transition_against_the_source_pet() {
         assert!(bad.build_nearby(data()).is_err(), "{path}");
     }
 }
+
+/// BN hauls nothing while riding: after a ride the haul does not come back.
+#[test]
+fn mounting_ends_a_haul() {
+    let mut raw = encounter();
+    raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    raw["player"]["inv"] = json!([{"typeid":"rock","charges":1}]);
+    let s = native(raw).unwrap();
+    let mut w = game(&s);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.dismount_animal(West).unwrap();
+    let rock = w
+        .instances()
+        .find(|it| it.position.is_none() && w.item_id(it.kind) == "rock")
+        .unwrap()
+        .id;
+    let here = w.player();
+    w.apply(crt_core::Action::Drop {
+        id: rock,
+        count: 1,
+        position: here,
+    });
+    assert!(w.toggle_haul().unwrap(), "{:?}", w.haul_check());
+    w.mount_animal(East).unwrap();
+    assert!(!w.hauling());
+    w.advance_time(100).unwrap();
+    w.dismount_animal(West).unwrap();
+    assert!(!w.hauling());
+}

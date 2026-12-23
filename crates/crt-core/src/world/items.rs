@@ -13,6 +13,7 @@ mod combat_tools;
 mod commerce;
 mod crafting;
 pub(in crate::world) use crafting::Unfinished;
+pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
 mod fire;
 mod firing;
@@ -36,6 +37,7 @@ mod radio;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
 mod relocate;
+pub(in crate::world) use relocate::Spot;
 mod resident_guns;
 pub(super) mod snapshot;
 mod tailoring;
@@ -53,13 +55,17 @@ mod zones;
 pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
+pub use crafting::{Breakage, BrokenPart, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
+pub(super) use haul::Haul;
+pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
+pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub use uses::{ItemUse, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
@@ -201,6 +207,9 @@ pub(super) struct Items {
     /// Ordinary BN analysis files have no mission_id. Preserve the media
     /// and count from the import. The mission log owns subsequent removals.
     pub(super) analysis_files: Option<BTreeMap<u64, (Item, u16)>>,
+    /// A medium that came back from an abandoned craft under a new id, with
+    /// the id under which the import and the mission log know its files.
+    pub(super) moved_media: BTreeMap<u64, u64>,
     food_clock: Option<temperature::FoodClock>,
     /// A cowl may spend its last charge on activation. Rebuilt from the
     /// active flag and explicit zero charge when a checkpoint is opened.
@@ -744,6 +753,12 @@ impl World<'_> {
                 .is_some_and(|cell| !has_flag(cell, "SEALED"))
     }
 
+    /// In reach and not behind the wall of a slanted vehicle, through which
+    /// BN picks nothing up.
+    pub fn can_pick_up_at(&self, pos: Point) -> bool {
+        self.can_access_items(pos) && !self.vehicle_wall(self.player, pos)
+    }
+
     /// Character::drop also requires map::can_put_items_ter_furn at the destination.
     pub fn can_drop_at(&self, pos: Point) -> bool {
         self.can_access_items(pos)
@@ -943,7 +958,7 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0 || !item.position.is_some_and(|p| self.can_access_items(p)) {
+        if self.hp == 0 || !item.position.is_some_and(|p| self.can_pick_up_at(p)) {
             return Outcome::Blocked;
         }
         let kind = item.kind;
@@ -1322,6 +1337,7 @@ impl World<'_> {
         } else {
             self.map.catalog().weapon_stats(item)
         }
+        .or_else(|| self.held_part(item).map(|part| part.0))
     }
 
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {

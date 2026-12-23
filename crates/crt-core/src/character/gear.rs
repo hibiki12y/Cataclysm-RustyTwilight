@@ -135,6 +135,16 @@ pub struct NativeItemState {
     /// and keeps packs apart. A body counts its own in [`CorpseState`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub burnt: u32,
+    /// Faults of a gun or gunmod that `GunCondition` cannot hold.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub faults: std::collections::BTreeSet<String>,
+    /// The work inside an item of type `craft`.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub craft: Option<Box<super::UnfinishedCraft>>,
 }
 
 impl NativeItemState {
@@ -168,11 +178,12 @@ impl NativeItemState {
                 .iter()
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
+                + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
-            && self
-                .magazine
-                .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.valid())
+            && self.craft.as_ref().map_or(true, |c| c.valid())
+            && self.magazine.as_ref().map_or(true, |m| {
+                m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
+            })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
             && self.burnt <= i32::MAX as u32
             && (self.burnt == 0 || self.corpse.is_none())

@@ -1332,7 +1332,7 @@ impl<'d> World<'d> {
 
     /// Somebody who joined the player or lives in a camp, as in npc::is_ally.
     /// Guard duty does not end that. An escort for one mission never joined.
-    pub(super) fn is_ally(&self, npc: &Npc) -> bool {
+    pub(in crate::world) fn is_ally(&self, npc: &Npc) -> bool {
         let state = self.community.as_ref().map(|c| &c.state);
         npc.alive()
             && !npc.hostile
@@ -1622,7 +1622,8 @@ impl<'d> World<'d> {
         }
     }
 
-    /// A mission settled outside the talk leaves its topics behind.
+    /// A mission settled outside the talk leaves its topics behind, and
+    /// nobody goes on talking to the dead or to an enemy.
     pub(super) fn drop_mission_talk(&mut self, id: u32) {
         if self.conversing(id) {
             self.talk_mut(id).open.clear();

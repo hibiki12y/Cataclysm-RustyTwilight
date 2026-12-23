@@ -1,8 +1,10 @@
 //! Each POWER_TRANSFER part in BN has a matching remote endpoint. CRT
 //! keeps a single physical spool in the cargo registry for the pair.
 use super::{
-    towing, towing::Pull, State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS,
-    MAX_VEHICLES,
+    grid::{GridCable, GridEntry, Links},
+    towing,
+    towing::Pull,
+    State, Vehicle, VehiclePart, VehicleReport, World, MAX_PARTS, MAX_VEHICLES,
 };
 use crate::{
     catalog::duration, fingerprint::Fingerprint, world::gates, Outcome, Point, MOVES_PER_TURN,
@@ -66,6 +68,10 @@ pub(super) struct Cables {
     /// At most one line for each vehicle, in either role.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tows: Vec<TowLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) grid: Vec<GridCable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) entries: Vec<GridEntry>,
     /// A snapshot contains only physical links. Clones share the derived
     /// topology until a cable is attached, removed or dropped on departure.
     #[serde(skip)]
@@ -153,6 +159,25 @@ impl Cables {
         }
     }
 
+    pub(super) fn links(&self) -> &[VehicleCable] {
+        &self.links
+    }
+
+    /// Remove vehicle cables. A grid cable keeps its place among the parts.
+    fn unlink(&mut self, gone: impl Fn(&VehicleCable) -> bool) {
+        for grid in &mut self.grid {
+            let before = self
+                .links
+                .iter()
+                .filter(|c| c.other(grid.vehicle).is_some())
+                .take(usize::from(grid.rank))
+                .filter(|c| gone(c))
+                .count();
+            grid.rank -= before as u16;
+        }
+        self.links_mut().retain(|c| !gone(c));
+    }
+
     fn links_mut(&mut self) -> &mut Vec<VehicleCable> {
         self.index.take();
         &mut self.links
@@ -181,6 +206,15 @@ impl State {
         self.cables.as_ref().map_or(&[], |c| &c.tows)
     }
 
+    /// The vehicle cables as the start of a walk that also visits grids.
+    pub(super) fn car_links(&self) -> Links {
+        Links::new(
+            self.cables
+                .as_ref()
+                .map_or_else(Vec::new, |c| c.index().neighbors.clone()),
+        )
+    }
+
     /// The first visit wins, including in a cycle. Preserve attachment order
     /// within each depth, independent of hash iteration or the driver's id.
     pub(in crate::world) fn power_order(&self, id: u32) -> Vec<u32> {
@@ -207,7 +241,7 @@ struct Mounts {
 }
 
 impl World<'_> {
-    fn spool(&self, cable: &str) -> Option<(u32, u32)> {
+    pub(super) fn spool(&self, cable: &str) -> Option<(u32, u32)> {
         let part = self.fleet.as_ref()?.data.parts().get(cable)?;
         let item = self.map.catalog().item_definition(cable)?;
         if part.item != cable
@@ -248,6 +282,8 @@ impl World<'_> {
             rules: hash.finish(),
             links: vec![],
             tows: vec![],
+            grid: vec![],
+            entries: vec![],
             index: OnceLock::new(),
         });
         Ok(())
@@ -470,12 +506,18 @@ impl World<'_> {
             .links_mut()
     }
 
+    fn cables_state_mut(&mut self) -> &mut Cables {
+        self.fleet
+            .as_mut()
+            .and_then(|f| f.state.cables.as_mut())
+            .expect("cables enabled")
+    }
+
     pub fn vehicle_has_cables(&self, id: u32) -> bool {
         self.fleet
             .as_ref()
             .and_then(|f| f.state.cables.as_ref())
-            .and_then(|c| c.members(id))
-            .is_some()
+            .is_some_and(|c| c.members(id).is_some() || c.grid.iter().any(|g| g.vehicle == id))
     }
 
     /// The local clip must be reachable. For each other parked chassis,
@@ -552,6 +594,23 @@ impl World<'_> {
                 });
             }
         }
+        // A grid cable has no far vehicle: it names its own.
+        for c in self.grid_cables().iter().filter(|c| c.vehicle == id) {
+            let Some(from) = v.position(c.mount) else {
+                continue;
+            };
+            if from.x.abs_diff(self.player.x) <= 1 && from.y.abs_diff(self.player.y) <= 1 {
+                result.push(CableOption {
+                    other: id,
+                    item: c.item,
+                    cable: c.cable.clone(),
+                    disconnect: true,
+                    distance: 0,
+                    reach: self.spool(&c.cable).map_or(0, |s| s.0),
+                    tow: false,
+                });
+            }
+        }
         if self.vehicle_cables().len() >= MAX_VEHICLES {
             return result;
         }
@@ -612,7 +671,11 @@ impl World<'_> {
             next.tow_action(id, &option)?
         } else if option.disconnect {
             next.retrieve_cargo(option.item)?;
-            next.cables_mut().retain(|c| c.item != option.item);
+            if option.other == id {
+                next.detach_grid_cables(&[option.item]);
+            } else {
+                next.cables_state_mut().unlink(|c| c.item == option.item);
+            }
             report.produced.push(option.item);
             self.spool(&option.cable).context("invalid cable")?.1
         } else {
@@ -651,13 +714,21 @@ impl World<'_> {
             return vec![];
         };
         let zone = v.zone.clone();
-        let drops = self
+        let grid = self
+            .grid_cables()
+            .iter()
+            .filter(|c| c.vehicle == id)
+            .map(|c| (c.item, v.position(c.mount).expect("mounted cable")))
+            .collect::<Vec<_>>();
+        let mut drops = self
             .vehicle_cables()
             .iter()
             .filter(|c| c.other(id).is_some())
             .map(|c| (c.item, v.position(c.mount(id)).expect("mounted cable")))
             .collect::<Vec<_>>();
-        self.cables_mut().retain(|c| c.other(id).is_none());
+        self.detach_grid_cables(&grid.iter().map(|g| g.0).collect::<Vec<_>>());
+        drops.extend(grid);
+        self.cables_state_mut().unlink(|c| c.other(id).is_some());
         for &(item, at) in &drops {
             self.drop_stored_items(&zone, at, std::iter::once(item));
         }
@@ -756,7 +827,7 @@ impl World<'_> {
                 "invalid vehicle cable or physical spool"
             );
         }
-        Ok(())
+        self.validate_grid_links(saved, cargo)
     }
 
     fn validate_tow_lines(

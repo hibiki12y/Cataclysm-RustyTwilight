@@ -7,6 +7,8 @@ mod calendar;
 mod checkout;
 #[path = "../collapse.rs"]
 mod collapse;
+#[path = "../console_hacking.rs"]
+mod console_hacking;
 #[path = "../consoles.rs"]
 mod consoles;
 #[path = "../entrances.rs"]
@@ -29,8 +31,12 @@ mod hazard_fields;
 mod levels;
 #[path = "../library.rs"]
 mod library;
+#[path = "../look.rs"]
+mod look;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_extras.rs"]
+mod map_extras;
 #[path = "../map_loot.rs"]
 mod map_loot;
 #[path = "../mapgen.rs"]

@@ -2819,6 +2819,56 @@ fn gun_maintenance_resumes_a_partially_cleaned_rifle_and_its_menu() {
     );
 }
 
+/// A search for the cleaning tool does not hide the gun that it opens, so
+/// the game that is saved with that list on screen loads again.
+#[test]
+fn gun_list_of_a_searched_cleaning_tool_survives_a_save() {
+    let crt = Sandbox::new("");
+    let file = "searched.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["weapon"] = json!({"typeid":"m4a1","item_vars":{"dirt":"185"}});
+    player["worn"] = json!([{"typeid":"backpack"}]);
+    player["inv"] = json!([{"typeid":"pipe_cleaner"}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let opened = crt.replay(&[&args[..], &[";/pipe_cleaner.l", "--save", SAVE]].concat());
+    assert_eq!(opened, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A gun repair that a kit paid from its own charges saves and loads again.
+#[test]
+fn gun_repair_from_a_charged_kit_survives_a_save() {
+    let crt = Sandbox::new("");
+    let file = "charged.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["skills"] = json!({"mechanics":2});
+    player["weapon"] = json!({"typeid":"m4a1","damaged":1000});
+    player["worn"] = json!([{"typeid":"duffelbag"}]);
+    player["inv"] = json!([{"typeid":"fake_gridsmallgunkit","charges":1000}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let args = ["--import-bn", file, "--seed", "42", "--replay"];
+    let repaired = crt.replay(&[&args[..], &[";/m4a1.m", "--save", SAVE]].concat());
+    assert_eq!(repaired["work_report"]["completed"], true);
+    assert_eq!(repaired, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A plain mission has no recipes and does not read them, so a record that
+/// the recipe loader refuses does not keep it from starting.
+#[test]
+fn a_plain_mission_does_not_read_the_recipes() {
+    let crt = Sandbox::with_local_tiles();
+    fs::write(
+        crt.data.join("broken_recipe.json"),
+        r#"[{"type":"requirement","components":7}]"#,
+    )
+    .unwrap();
+    crt.success(&["--replay", ""]);
+}
+
 /// BN redirects the completed hunt to its giver and writes -1 for the
 /// unused kill counter. Report once, reload without the source, and verify
 /// that the local follow-up has its own slot and cannot pay a second time.

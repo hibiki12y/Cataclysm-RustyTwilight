@@ -120,7 +120,7 @@ pub struct GunStats {
     #[serde(skip)]
     pub(crate) wear_dispersion: i32,
     #[serde(skip)]
-    pub(crate) wear_level: u8,
+    pub(crate) wear_level: i8,
     pub(crate) handling: i32,
     divider: f64,
     projectile: Projectile,
@@ -438,7 +438,7 @@ impl Catalog {
         let mut impacts = damage::combine(&base.damage, ammo_damage, draw);
         if weapon.wear_level > 0 {
             for unit in &mut impacts {
-                unit.apply_wear(weapon.wear_level);
+                unit.apply_wear(weapon.wear_level as u8);
             }
         }
         let damage = impacts

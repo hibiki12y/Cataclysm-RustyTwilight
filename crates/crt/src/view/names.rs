@@ -66,7 +66,12 @@ fn written(text: &str) -> Option<String> {
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
 pub(crate) fn label(world: &World, id: u64) -> Option<String> {
-    let item = world.item_state(id).and_then(|s| s.label());
+    let state = world.item_state(id);
+    // BN names an unfinished item before it looks for a label.
+    if state.is_some_and(|s| s.craft.is_some()) {
+        return None;
+    }
+    let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
 }
@@ -180,14 +185,28 @@ impl View {
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
+        let unfinished = || {
+            let craft = state?.craft.as_deref()?;
+            Some(self.language.unfinished_name(world, craft))
+        };
         let mut item = ItemName {
-            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
+            name: label(world, id)
+                .or_else(unfinished)
+                .unwrap_or_else(|| plain.to_owned()),
             tail: world
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
         if let Some(adjective) = self.burnt(world, id) {
             item.name.insert_str(0, adjective);
+        }
+        if world.gun_accurized(id) {
+            item.tail
+                .push_str(self.language.text(" 정밀 조정됨", " accurized"));
+        }
+        if world.gun_faulty(id) {
+            item.name
+                .insert_str(0, self.language.text("고장난 ", "faulty "));
         }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemWork {
     Dismantle,
@@ -37,6 +37,9 @@ pub struct WorkReport {
     /// What taking the item apart taught about its recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lesson: Option<super::Lesson>,
+    /// A firearm repair by a kit, which has no `repair` chance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gun_repair: Option<super::GunRepairResult>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]

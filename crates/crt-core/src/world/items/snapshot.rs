@@ -11,7 +11,7 @@ use super::{
     ammunition::{Installed, Load},
     Batch, Ground, Item, Items, LiquidStack, World,
 };
-use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
+use crate::{fingerprint::Fingerprint, world::gates, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
@@ -35,6 +35,8 @@ pub(in crate::world) struct Inventory {
     craft: Option<crate::crafting::CraftActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workshop: Option<super::crafting::Workshop>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    moved_media: BTreeMap<u64, u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -195,6 +197,10 @@ impl World<'_> {
         for load in self.items.ammo.loads.values() {
             add(load.ammo);
         }
+        // Ingredients inside unfinished work may occur nowhere else.
+        for kind in self.unfinished_kinds() {
+            add(kind);
+        }
         for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
             for &(kind, _) in actor.death_loot() {
                 add(kind);
@@ -202,6 +208,11 @@ impl World<'_> {
         }
         for bomb in self.saved_ranged().iter().flat_map(|r| &r.explosives) {
             add(resolve(data, &bomb.item_id)?);
+        }
+        // Parts of a fragile weapon need their definitions, also when no
+        // loose copy is left.
+        for name in self.fragile_part_kinds() {
+            add(resolve(data, &name)?);
         }
         let mut hash = Fingerprint::new();
         if self.gun_mods_enabled() {
@@ -263,6 +274,9 @@ impl World<'_> {
             let definition = self.item_definition(kind);
             if self.burns_fuel() {
                 hash.record(&definition.map(|d| &d.materials))?;
+            }
+            if self.in_wave(super::super::gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+                hash.record(&definition.map(|d| (d.chip_resistance, d.stackable)))?;
             }
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;
@@ -465,6 +479,7 @@ impl World<'_> {
             shield_side: self.shield_side(),
             craft: self.items.craft.clone(),
             workshop: self.items.workshop.clone(),
+            moved_media: self.items.moved_media.clone(),
         }
     }
 
@@ -628,9 +643,13 @@ impl World<'_> {
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()
+                    && self.valid_faults(kind, state)
                     && state.magazine.is_none(),
                 "invalid item state"
             );
+            if state.craft.is_some() {
+                self.check_unfinished_item(kind, state)?;
+            }
             if let Some(used) = state.running {
                 self.check_running(kind, installed, used, obj.charges)?;
             }
@@ -806,7 +825,12 @@ impl World<'_> {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged || built || taken)
+                    // A transfer or a haul can merge rounds past one pack.
+                    && (((self.ranged_enabled()
+                        || salvaged
+                        || built
+                        || taken
+                        || self.in_wave(gates::UI_ADVANCED_INVENTORY))
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data
@@ -853,7 +877,8 @@ impl World<'_> {
                 self.gun_reliability_enabled() && batch.units() == 1,
                 "unexpected gun condition"
             );
-            state.validate(gun.context("condition without gun")?.reliability)?;
+            let gun = gun.context("condition without gun")?;
+            state.validate(gun.reliability, self.gun_upkeep())?;
             self.items.ammo.condition.insert(id, state);
         }
         if let Some(mode) = &rec.fire_mode {
@@ -979,6 +1004,14 @@ impl World<'_> {
                 "invalid crafting progress"
             );
         }
+        // The item that became the job is gone, but it keeps its number.
+        if let Some(id) = saved.craft.as_ref().and_then(|job| job.imported) {
+            ensure!(
+                self.in_wave(gates::B_CRAFT_IN_PROGRESS_RESUME),
+                "invalid crafting progress"
+            );
+            ids.spent(id, saved.last_id)?;
+        }
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
@@ -991,6 +1024,13 @@ impl World<'_> {
             last_id: saved.last_id,
             ..Default::default()
         };
+        for (&id, &origin) in &saved.moved_media {
+            ensure!(
+                self.keeps_records(origin) && origin < id && id <= saved.last_id,
+                "invalid moved item records"
+            );
+            self.carry_records(id, origin);
+        }
         for rec in &saved.carried {
             ensure!(
                 rec.object.position.is_none(),

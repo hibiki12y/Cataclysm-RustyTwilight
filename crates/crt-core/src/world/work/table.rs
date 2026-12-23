@@ -9,4 +9,12 @@ use super::Job;
 #[rustfmt::skip]
 pub(super) const JOBS: &[&Job] = &[
     // One row per line.
+    &crate::world::chores::sorting::SORT,
+    &crate::world::chores::tidy::TIDY,
+    &crate::world::lifecycle::butchery::QUICK,
+    &crate::world::lifecycle::butchery::FULL,
+    &crate::world::lifecycle::butchery::DRESS,
+    &crate::world::lifecycle::butchery::SKIN,
+    &crate::world::lifecycle::butchery::QUARTER,
+    &crate::world::lifecycle::butchery::DISMEMBER,
 ];
