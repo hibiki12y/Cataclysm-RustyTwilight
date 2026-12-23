@@ -32,6 +32,7 @@ mod factory;
 mod farm;
 pub use factory::MerchantCamp;
 mod features;
+mod fetched;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -106,6 +107,7 @@ const FEATURES: &[features::Feature] = &[
     bile::BILE,
     body::PROFILE,
     talk::TALK,
+    fetched::FETCHED,
     #[cfg(feature = "lua")]
     save::PROGRESS,
     #[cfg(test)]
@@ -212,6 +214,8 @@ struct Features {
     profile: Option<Box<body::Profile>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk: Option<talk::Talk>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fetched: Option<fetched::Fetched>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,

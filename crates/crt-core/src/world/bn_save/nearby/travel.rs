@@ -84,6 +84,7 @@ impl Candidate {
             warnings: &mut warnings,
             remaining: super::MAX_ITEMS,
             state_bytes: inv.state_bytes,
+            owner: inv.owner,
         };
         let Some(area) = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)? else {
             return Ok(None);

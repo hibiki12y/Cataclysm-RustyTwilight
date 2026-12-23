@@ -44,6 +44,9 @@ pub(super) struct Inventory<'a> {
     /// Room left for records of item variables. Unlike too many items, more
     /// text than this does not stop the import.
     pub(super) state_bytes: usize,
+    /// The name of the survivor, whose mark on fetched items CRT writes as
+    /// its own. None leaves every mark as BN saved it.
+    pub(super) owner: Option<&'a str>,
 }
 
 /// One saved item together with the definitions every step asks for.

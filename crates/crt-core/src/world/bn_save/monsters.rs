@@ -1435,6 +1435,7 @@ mod named_tests {
             warnings: &mut warnings,
             remaining: 16,
             state_bytes: usize::MAX,
+            owner: None,
         };
         let state = raw
             .read("bomber", Point { x: 1, y: 0 }, 0, false, &mut inventory)

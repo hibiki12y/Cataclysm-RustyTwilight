@@ -276,6 +276,11 @@ impl World<'_> {
     }
 
     pub(super) fn arrive(&mut self, target: Point) {
+        self.move_in(target, true);
+    }
+
+    /// [`Self::arrive`], or the same walk without collecting anything.
+    pub(super) fn move_in(&mut self, target: Point, collect: bool) {
         let moved = self.player != target;
         if moved {
             self.leave_scent();
@@ -285,27 +290,12 @@ impl World<'_> {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;
             self.enter_monster_web(i);
-        } else if self.collects_at(target) && self.map.faction_owner(target).is_none() {
-            let convoy = matches!(
-                self.field_target(),
-                Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
-            );
-            let surgery = self.surgery_enabled();
-            let advanced = self.implant_fuel().is_some()
-                && self
-                    .items_at(target)
-                    .iter()
-                    .any(|(kind, _)| self.item_id(*kind) == "autoclave");
-            let data = self.map.catalog();
-            let (stacks, ids) = self.items.take_at(target, |kind| {
-                convoy && data.item_id(kind) == "rmi2_corpse"
-                    || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
-                    || advanced
-                        && matches!(
-                            data.item_id(kind),
-                            "autoclave" | "medium_storage_battery" | "jug_plastic"
-                        )
-            });
+        } else if collect
+            && self.collects_at(target)
+            && self.map.faction_owner(target).is_none()
+        {
+            let stays = self.floor_fixtures(target);
+            let (stacks, ids) = self.items.take_at(target, stays);
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }
@@ -424,5 +414,32 @@ impl World<'_> {
         }
         self.mobility = Some(saved.clone());
         Ok(())
+    }
+}
+
+impl<'a> World<'a> {
+    /// Deployed equipment that stays on its square when supplies are
+    /// collected or sorted.
+    pub(super) fn floor_fixtures(&self, at: Point) -> impl Fn(crate::Item) -> bool + 'a {
+        let convoy = matches!(
+            self.field_target(),
+            Some(("MISSION_ROBOFAC_INTERCOM_2", _, _))
+        );
+        let surgery = self.surgery_enabled();
+        let advanced = self.implant_fuel().is_some()
+            && self
+                .items_at(at)
+                .iter()
+                .any(|(kind, _)| self.item_id(*kind) == "autoclave");
+        let data = self.map.catalog();
+        move |kind| {
+            convoy && data.item_id(kind) == "rmi2_corpse"
+                || surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
+                || advanced
+                    && matches!(
+                        data.item_id(kind),
+                        "autoclave" | "medium_storage_battery" | "jug_plastic"
+                    )
+        }
     }
 }

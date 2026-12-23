@@ -5,6 +5,8 @@
 mod community;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../loot_sorting.rs"]
+mod loot_sorting;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_refrigeration.rs"]

@@ -25,6 +25,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             warnings: &mut Default::default(),
             remaining,
             state_bytes: usize::MAX,
+            owner: None,
         },
     )
 }

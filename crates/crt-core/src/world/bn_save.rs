@@ -407,6 +407,9 @@ impl BnSave {
             warnings: &mut warnings,
             remaining: 4096,
             state_bytes: items::MAX_STATE_BYTES,
+            owner: wave
+                .reaches(super::gates::UI_LOOT_SORTING)
+                .then_some(player.name.as_str()),
         };
         let mut items = vec![];
         let mut cages = Vec::new();

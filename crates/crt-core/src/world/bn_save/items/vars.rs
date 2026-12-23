@@ -143,7 +143,10 @@ impl Inventory<'_> {
         let mut unreadable = false;
         for (name, text) in self.unread(row) {
             match text {
-                Some(text) => {
+                Some(mut text) => {
+                    if name == "activity_var" && self.owner == Some(text.as_str()) {
+                        text = crate::world::chores::SURVIVOR_MARK.into();
+                    }
                     vars.insert(name.clone(), text);
                 }
                 None => unreadable = true,
@@ -251,6 +254,7 @@ mod tests {
             warnings: &mut warnings,
             remaining: 0,
             state_bytes: 0,
+            owner: None,
         };
         let (mut guns, mut typed) = (0, 0);
         for id in data.item_ids() {

@@ -348,7 +348,7 @@ impl World<'_> {
             .vehicles
             .get(id.checked_sub(1)? as usize)
     }
-    fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
+    pub(in crate::world) fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
         &mut self.fleet.as_mut().expect("enabled").state.vehicles[id as usize - 1]
     }
     pub(in crate::world) fn occupied_mounts(&self) -> impl Iterator<Item = Point> + '_ {

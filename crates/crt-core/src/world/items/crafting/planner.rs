@@ -1,6 +1,7 @@
 //! Allocate complete groups before mutating the inventory. A failed branch
 //! releases every reservation, including batteries shared by several tools.
 use super::World;
+use crate::world::items::Batch;
 use crate::{
     crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
     Freshness, Item,
@@ -307,6 +308,101 @@ impl World<'_> {
         )
     }
 
+    /// The item with this id as a material and a tool, with its contents.
+    fn push_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
+        let name = self.item_id(placed.kind);
+        let spoiled = self
+            .food(id)
+            .is_some_and(|f| f.freshness == Freshness::Rotten);
+        let loaded = self.items.ammo.loads.contains_key(&id) || self.items.ammo.has_attachments(id);
+        let component = !self.items.equipped(id)
+            && self.caged_cat(id).is_none()
+            && self.conjured_seconds(id).is_none()
+            && !loaded
+            && placed.contents.is_none()
+            && !spoiled
+            && !self.needs_container(placed.kind);
+        let stored = self.items.cargo.get(&id);
+        let fuel = self
+            .tool_charges(id)
+            .or_else(|| self.battery(id).map(|b| b.charges))
+            .or_else(|| stored.and_then(|b| b.stored_charges))
+            .unwrap_or(0);
+        let charges = self
+            .pack_charges(id)
+            .or_else(|| self.pack_charges_for(self.cargo_item(id)?));
+        stock.push(Source {
+            id,
+            name,
+            vessel: None,
+            available: charges.map_or(1, u32::from),
+            fuel,
+            component,
+            tool: true,
+        });
+        if let Some(liquid) = placed.contents {
+            stock.push(Source {
+                id: liquid.id,
+                name: self.item_id(liquid.kind),
+                vessel: Some(id),
+                available: u32::from(liquid.charges),
+                fuel: 0,
+                component: !spoiled,
+                tool: false,
+            });
+        }
+    }
+
+    /// Whether these physical items, carried, on the ground or in cargo, meet
+    /// the requirements with the search of crafting. The implants belong to
+    /// the survivor alone.
+    pub(in crate::world) fn met_by(
+        &self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        ids: &[u64],
+        nearby_fire: bool,
+        implants: bool,
+    ) -> Result<bool> {
+        let mut stock = Vec::new();
+        for &id in ids {
+            let placed = self
+                .items
+                .batch(id)
+                .map(|(_, batch)| batch)
+                .or_else(|| self.items.cargo.get(&id).copied());
+            if let Some(placed) = placed {
+                self.push_source(id, placed, &mut stock);
+            }
+        }
+        stock.sort_by_key(|s| (s.fuel, s.id));
+        let mut planner = Planner {
+            recipes,
+            stock,
+            requirements,
+            batch: 1,
+            budget: 65_536,
+            nearby_fire,
+            implants: if implants {
+                self.crafting_implants()
+            } else {
+                Vec::new()
+            },
+            implant_j: if implants { self.bionic_power_j() } else { 0 },
+        };
+        Ok(planner.search(0, Plan::default())?.is_some())
+    }
+
+    fn crafting_implants(&self) -> Vec<&str> {
+        self.installed_bionics()
+            .filter(|(b, _)| {
+                matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
+                    || b.id == "bio_tools" && self.bionic_active(&b.id)
+            })
+            .filter_map(|(b, _)| b.fake_item.as_deref())
+            .collect()
+    }
+
     /// Use the same reach and sealed-storage checks as manual pickup.
     pub fn check_requirements(
         &self,
@@ -344,44 +440,8 @@ impl World<'_> {
             {
                 continue;
             }
-            let name = self.item_id(placed.kind);
             for id in first..=first + u64::from(placed.units() - 1) {
-                let spoiled = self
-                    .food(id)
-                    .is_some_and(|f| f.freshness == Freshness::Rotten);
-                let loaded =
-                    self.items.ammo.loads.contains_key(&id) || self.items.ammo.has_attachments(id);
-                let component = !self.items.equipped(id)
-                    && self.caged_cat(id).is_none()
-                    && self.conjured_seconds(id).is_none()
-                    && !loaded
-                    && placed.contents.is_none()
-                    && !spoiled
-                    && !self.needs_container(placed.kind);
-                let fuel = self
-                    .tool_charges(id)
-                    .or_else(|| self.battery(id).map(|b| b.charges))
-                    .unwrap_or(0);
-                stock.push(Source {
-                    id,
-                    name,
-                    vessel: None,
-                    available: self.pack_charges(id).map_or(1, u32::from),
-                    fuel,
-                    component,
-                    tool: true,
-                });
-                if let Some(liquid) = placed.contents {
-                    stock.push(Source {
-                        id: liquid.id,
-                        name: self.item_id(liquid.kind),
-                        vessel: Some(id),
-                        available: u32::from(liquid.charges),
-                        fuel: 0,
-                        component: !spoiled,
-                        tool: false,
-                    });
-                }
+                self.push_source(id, placed, &mut stock);
             }
         }
         // Keep charged copies available to power a later tool requirement.
@@ -393,14 +453,7 @@ impl World<'_> {
             batch,
             budget: 65_536,
             nearby_fire: self.nearby_fire(),
-            implants: self
-                .installed_bionics()
-                .filter(|(b, _)| {
-                    matches!(b.id.as_str(), "bio_surgical_razor" | "bio_razors")
-                        || b.id == "bio_tools" && self.bionic_active(&b.id)
-                })
-                .filter_map(|(b, _)| b.fake_item.as_deref())
-                .collect(),
+            implants: self.crafting_implants(),
             implant_j: self.bionic_power_j(),
         };
         planner
