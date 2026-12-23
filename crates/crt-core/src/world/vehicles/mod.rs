@@ -220,26 +220,25 @@ impl Vehicle {
         }
     }
     pub fn position(&self, [x, y]: [i16; 2]) -> Option<Point> {
-        // Advance each square ring by one eighth. Unlike independent
-        // rounding of sin/cos, this is a bijection on integer mount points.
-        let (x, y) = (i32::from(x), i32::from(y));
-        let r = x.abs().max(y.abs());
-        let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
-        use Direction::*;
-        let (dx, dy) = match self.facing {
-            East => (x, y),
-            SouthEast => (a, b),
-            South => (-y, x),
-            SouthWest => (-b, a),
-            West => (-x, -y),
-            NorthWest => (-a, -b),
-            North => (y, -x),
-            NorthEast => (b, -a),
-        };
+        let (dx, dy) = turned([i32::from(x), i32::from(y)], self.facing);
         Some(Point {
             x: (i32::from(self.origin.x) + dx).try_into().ok()?,
             y: (i32::from(self.origin.y) + dy).try_into().ok()?,
         })
+    }
+    /// The mount that lies on a square, the inverse of `position`.
+    pub fn mount_at(&self, at: Point) -> Option<[i16; 2]> {
+        let d = [
+            i32::from(at.x) - i32::from(self.origin.x),
+            i32::from(at.y) - i32::from(self.origin.y),
+        ];
+        let k = FACINGS.iter().position(|&f| f == self.facing)?;
+        let (x, y) = turned(d, FACINGS[(8 - k) % 8]);
+        Some([x.try_into().ok()?, y.try_into().ok()?])
+    }
+    /// Mapgen put several vehicles into each other. BN calls the result "Wreckage".
+    pub fn is_wreck(&self) -> bool {
+        self.systems.wreck
     }
     pub fn occupies(&self, at: Point) -> bool {
         self.folded_item.is_none()
@@ -287,6 +286,23 @@ impl Vehicle {
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
     }
 }
+/// Turn a mount by the facing. Each square ring advances by eighths, which unlike independent
+/// rounding of sin/cos is a bijection on integer mount points.
+fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
+    let r = x.abs().max(y.abs());
+    let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
+    use Direction::*;
+    match facing {
+        East => (x, y),
+        SouthEast => (a, b),
+        South => (-y, x),
+        SouthWest => (-b, a),
+        West => (-x, -y),
+        NorthWest => (-a, -b),
+        North => (y, -x),
+        NorthEast => (b, -a),
+    }
+}
 /// Dry ground with a floor, for whoever cannot float. A driving vehicle asks
 /// `World::rolling_cost`, where a system can answer first.
 pub(in crate::world) fn road(map: &Map<'_>, p: Point) -> bool {
@@ -313,6 +329,15 @@ impl World<'_> {
         for part in data.parts().values() {
             if let Some(item) = items.item_definition(&part.item) {
                 hash.record(&(&part.item, item.battery, item.container))?;
+            }
+        }
+        if self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES) {
+            // Which engines mapgen can only break outright.
+            for part in data.parts().values() {
+                if part.flags.contains("ENGINE") {
+                    let item = items.item_definition(&part.item);
+                    hash.record(&(&part.item, item.is_some_and(|i| i.faults)))?;
+                }
             }
         }
         let reads = self.systems().reads();
@@ -450,14 +475,46 @@ impl World<'_> {
                 && self.map.at(origin).is_some(),
             "invalid vehicle placement"
         );
+        let id = fleet.state.vehicles.len() as u32 + 1;
+        let mut vehicle = self.instantiate_vehicle(prototype, origin, facing, fuel_pct)?;
+        vehicle.id = id;
+        // Whether it floats depends on all of its parts.
+        for part in &vehicle.parts {
+            let at = vehicle
+                .position(part.offset)
+                .context("vehicle outside map")?;
+            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
+        }
+        self.fleet
+            .as_mut()
+            .expect("enabled")
+            .state
+            .vehicles
+            .push(vehicle);
+        self.refresh_vehicle_sight();
+        Ok(id)
+    }
+
+    /// A vehicle in working order that is not in the world yet. Its id is 0.
+    fn instantiate_vehicle(
+        &self,
+        prototype: &str,
+        origin: Point,
+        facing: Direction,
+        fuel_pct: u8,
+    ) -> Result<Vehicle> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        ensure!(
+            fuel_pct <= 100 && self.map.at(origin).is_some(),
+            "invalid vehicle placement"
+        );
         let template = fleet
             .data
             .prototypes()
             .get(prototype)
             .context("unknown vehicle")?;
         ensure!(!template.parts.is_empty(), "empty vehicle");
-        let id = fleet.state.vehicles.len() as u32 + 1;
-        let mut vehicle = Vehicle::new(id, prototype, self.active_zone(), origin, facing);
+        let mut vehicle = Vehicle::new(0, prototype, self.active_zone(), origin, facing);
         for mount in &template.parts {
             let def = &fleet.data.parts()[&mount.part];
             let fuel = mount
@@ -478,21 +535,7 @@ impl World<'_> {
         }
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
-        // Whether it floats depends on all of its parts.
-        for part in &vehicle.parts {
-            let at = vehicle
-                .position(part.offset)
-                .context("vehicle outside map")?;
-            ensure!(self.has_room(&vehicle, at), "blocked vehicle mount {at:?}");
-        }
-        self.fleet
-            .as_mut()
-            .expect("enabled")
-            .state
-            .vehicles
-            .push(vehicle);
-        self.refresh_vehicle_sight();
-        Ok(id)
+        Ok(vehicle)
     }
 }
 fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {

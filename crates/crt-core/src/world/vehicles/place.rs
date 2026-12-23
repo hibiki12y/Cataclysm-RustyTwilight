@@ -4,6 +4,8 @@ mod condition;
 mod notes;
 mod office;
 mod wreck;
+#[allow(unused_imports)] // For vehicles from mission updates.
+pub(in crate::world) use condition::{Condition, Draft};
 use super::{data::Rules, World, FACINGS};
 use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};
@@ -159,6 +161,11 @@ impl World<'_> {
             return Ok(vec![]);
         }
         let data = fleet.data.clone();
+        // Mapgen's vehicles collide as in BN, and can break walls.
+        let collide = self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES);
+        #[cfg(feature = "lua")]
+        let before = collide.then(|| self.clone());
+        let mut requests = vec![];
         let mut ids = vec![];
         office::populate(self, layout, seed, &mut ids);
         if let Some(wrecks) = self
@@ -206,6 +213,7 @@ impl World<'_> {
                         .map_err(anyhow::Error::msg)
                 })
                 .transpose()?;
+            let mut wanted = vec![];
             for section in ordinary
                 .into_iter()
                 .chain(camp.as_ref().filter(|_| tile.map == "field"))
@@ -239,25 +247,39 @@ impl World<'_> {
                         if [x / 24 * 24, y / 24 * 24] != section.origin {
                             continue;
                         }
-                        if let Ok(id) = self.spawn_mapgen_vehicle(
-                            model,
-                            tile.translate(Point {
+                        let at = tile
+                            .translate(Point {
                                 x: x % 24,
                                 y: y % 24,
                             })
-                            .context("invalid vehicle map coordinates")?,
-                            dir,
-                            fuel,
-                            wear,
-                        ) {
+                            .context("invalid vehicle map coordinates")?;
+                        if collide {
+                            wanted.push(notes::Request {
+                                model: model.to_owned(),
+                                at,
+                                facing: dir,
+                                fuel,
+                                wear,
+                            });
+                        } else if let Ok(id) =
+                            self.spawn_mapgen_vehicle(model, at, dir, fuel, wear)
+                        {
                             ids.push(id);
                         }
                     }
                 }
             }
+            requests.push((tile.clone(), wanted));
+        }
+        if collide {
+            self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
         #[cfg(feature = "lua")]
         if let Err(error) = self.lua_mapgen(&ids) {
+            if let Some(before) = before {
+                *self = before;
+                return Err(error);
+            }
             let fleet = self.fleet.as_mut().expect("enabled");
             let count = fleet.state.vehicles.len() - ids.len();
             fleet.state.vehicles.truncate(count);

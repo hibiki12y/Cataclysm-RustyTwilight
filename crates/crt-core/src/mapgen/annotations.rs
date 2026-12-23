@@ -146,7 +146,8 @@ pub struct Pump {
 pub enum VehicleSource {
     /// `place_vehicles` of the whole map, which `World::populate_vehicles` places by itself.
     Section,
-    /// `place_vehicles` of a nested map.
+    /// `place_vehicles` of a nested map. The mission convoy, which the zone places by itself, is
+    /// one of these.
     Nested,
     /// A symbol of the `vehicles` layer, in a palette or in a map.
     Symbol,
@@ -170,6 +171,10 @@ pub struct VehicleNote {
     pub status: i32,
     pub locked: Option<bool>,
     pub beyond_bounds: bool,
+    /// The repetition of its record that made it, from zero. BN repeats no symbol.
+    pub round: u32,
+    /// Made inside a nested map, also by a symbol of one.
+    pub nested: bool,
     /// For the rolls that are left, so that one vehicle cannot shift those of another.
     pub seed: u64,
 }
@@ -574,9 +579,45 @@ impl<'a> Rolls<'a> {
         Annotations(Arc::new(self.notes))
     }
 
-    /// Turn the notes since `start` from the squares of a room to those of its parent.
-    pub(super) fn relocate(&mut self, start: usize, to: impl Fn(Point) -> Option<Point>) {
-        relocate(&mut self.notes, start, to);
+    /// Turn the notes of a nested chunk into the squares of its parent. A vehicle can lie below
+    /// its chunk, because BN checks it against the whole 24x24 tile. So only `root`, the canvas
+    /// of the outermost map, drops it outside of the tile where the chunk was called.
+    pub(super) fn relocate_chunk(
+        &mut self,
+        start: usize,
+        size: Size,
+        turns: u16,
+        origin: Point,
+        canvas: Size,
+        root: bool,
+    ) {
+        let mut index = 0;
+        self.notes.retain_mut(|entry| {
+            index += 1;
+            if index <= start {
+                return true;
+            }
+            let vehicle = matches!(entry.note, Note::Vehicle(_));
+            let (x, y) = (i32::from(entry.position.x), i32::from(entry.position.y));
+            let (w, h) = (i32::from(size.0), i32::from(size.1));
+            let (x, y) = match turns % 4 {
+                1 => (h - 1 - y, x),
+                2 => (w - 1 - x, h - 1 - y),
+                3 => (y, w - 1 - x),
+                _ => (x, y),
+            };
+            let (x, y) = (x + i32::from(origin.x), y + i32::from(origin.y));
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                return false;
+            };
+            entry.position = Point { x, y };
+            let inside = x < canvas.0 && y < canvas.1;
+            if !vehicle {
+                inside
+            } else {
+                !root || inside && (x / 24, y / 24) == (origin.x / 24, origin.y / 24)
+            }
+        });
     }
 
     fn write(&mut self, text: &Text) -> Writing {
@@ -614,7 +655,7 @@ impl<'a> Rolls<'a> {
 
     /// Note graffiti or a vehicle, on the square `at` of a symbol or on its own coordinates.
     pub(super) fn place(&mut self, placed: &Placed, at: Option<Point>, size: Size, nested: bool) {
-        for _ in 0..placed.repeat.roll(&mut self.rng).max(1) {
+        for round in 0..placed.repeat.roll(&mut self.rng).max(1) {
             if self.notes.len() >= LIMIT {
                 return;
             }
@@ -645,12 +686,19 @@ impl<'a> Rolls<'a> {
                     status: rule.status,
                     locked: rule.locked,
                     beyond_bounds: rule.beyond_bounds,
+                    round,
+                    nested,
                     seed: self.rng.next(),
                 }),
                 _ => return,
             };
             // Writing without a word is no writing.
             let blank = matches!(&note, Note::Graffiti(text) if text.source.is_empty());
+            // BN checks a vehicle of a nested map against the whole tile, not against its chunk.
+            let size = match &note {
+                Note::Vehicle(_) if nested && at.is_none() => (24, 24),
+                _ => size,
+            };
             if let Some(p) = square.filter(|p| !blank && p.x < size.0 && p.y < size.1) {
                 self.push(p, note);
             }

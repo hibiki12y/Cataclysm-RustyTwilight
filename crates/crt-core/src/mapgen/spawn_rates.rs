@@ -46,6 +46,11 @@ fn option(data: &Catalog, name: &str) -> f64 {
         .map_or(1.0, |n| n.clamp(0.0, 100.0))
 }
 
+/// The rate of the fuel in the tanks of a new vehicle.
+pub(crate) fn fuel_rate(data: &Catalog) -> f64 {
+    option(data, "ITEM_SPAWNRATE") * option(data, "SPAWN_RATE_fuel")
+}
+
 fn perishable(data: &Catalog, item: &FoundPiece) -> bool {
     data.item_kind(&item.id)
         .and_then(|kind| data.food_stats(kind))

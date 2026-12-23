@@ -127,6 +127,10 @@ pub struct Bash {
     pub(crate) blocked: [Option<u16>; 2],
     #[serde(skip)]
     pub(crate) supported: [Option<u16>; 2],
+    /// The drop group as written. `debris` keeps only the entries of a list, and mapgen needs
+    /// named groups and charges too.
+    #[serde(skip)]
+    pub(crate) items: Option<Value>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -182,6 +186,7 @@ impl Bash {
             below: v["bash_below"].as_bool().unwrap_or(false),
             blocked: ["str_min_blocked", "str_max_blocked"].map(force),
             supported: ["str_min_supported", "str_max_supported"].map(force),
+            items: v.get("items").cloned(),
         })
     }
 }
@@ -379,6 +384,20 @@ impl Catalog {
             for (name, entry) in &table.entries {
                 if let Some(b) = &entry.site.bash {
                     hash.record(&(name, b.below, b.blocked, b.supported))?;
+                }
+            }
+        }
+        Ok(hash.finish())
+    }
+
+    /// Extend the site rules by the drops that a wall under a mapgen vehicle leaves.
+    pub(crate) fn clearing_hash(&self, site: u64) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("clearing", site))?;
+        for table in [&self.terrain, &self.furniture] {
+            for (name, entry) in &table.entries {
+                if let Some(items) = entry.site.bash.as_ref().and_then(|b| b.items.as_ref()) {
+                    hash.record(&(name, items))?;
                 }
             }
         }
