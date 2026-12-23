@@ -1023,6 +1023,12 @@ mod tests {
                     "vac_pump_on",
                     "wearable_atomic_light",
                     "wearable_light_on",
+                    // sm-senses: the goggles that only change sight.
+                    "goggles_ir_on",
+                    "goggles_nv_enhanced_on",
+                    "goggles_nv_on",
+                    "mil_scouter_nv_on",
+                    "scouter_nv_on",
                 ],
             ),
             (
@@ -1114,17 +1120,6 @@ mod tests {
                 ],
             ),
             (
-                Some(ToolEffect::NightSight),
-                &[
-                    "goggles_ir_on",
-                    "goggles_nv_enhanced_on",
-                    "goggles_nv_on",
-                    "mil_scouter_nv_on",
-                    "phase_immersion_suit_on",
-                    "scouter_nv_on",
-                ],
-            ),
-            (
                 Some(ToolEffect::Diving),
                 &["mask_h20survivor_on", "rebreather_on", "rebreather_xl_on"],
             ),
@@ -1140,6 +1135,7 @@ mod tests {
                     "debug_active_relic_test_on",
                     "dimensional_anchor_on",
                     "foodperson_mask_on",
+                    "phase_immersion_suit_on",
                     "rm13_armor_on",
                     "thermal_cooling_mask_on",
                     "thermal_cooling_on",
