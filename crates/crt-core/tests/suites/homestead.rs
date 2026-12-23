@@ -13,6 +13,8 @@ mod dialogue_topics;
 mod loot_sorting;
 #[path = "../metal_cutting.rs"]
 mod metal_cutting;
+#[path = "../nested_moves.rs"]
+mod nested_moves;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]

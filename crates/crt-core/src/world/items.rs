@@ -1011,6 +1011,7 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
+        self.spill_bucket(id, self.player);
         if worn {
             self.put_on(id);
         }
