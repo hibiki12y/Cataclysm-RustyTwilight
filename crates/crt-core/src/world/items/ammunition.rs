@@ -543,6 +543,30 @@ impl World<'_> {
         Ok(None)
     }
 
+    /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
+    /// rounds fall where the weapon was. Removable gunmods are destroyed with
+    /// it, and CRT has no physical mod of another kind.
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+        let Some((_, batch)) = self.items.batch(weapon) else {
+            return;
+        };
+        let place = batch.position.or(Some(self.player));
+        let rounds = self.items.ammo.loads.remove(&weapon);
+        let magazine = self.items.ammo.installed.remove(&weapon);
+        if let Some(mut part) = magazine {
+            part.batch.position = place;
+            self.items.batches.insert(part.id, part.batch);
+            self.items
+                .add_ground(place.expect("a square"), part.batch.kind, 1);
+        }
+        if let Some(load) = rounds {
+            let id = self
+                .insert_items(load.ammo, 1, place)
+                .expect("spilled rounds have room on the ground");
+            self.items.portions.insert(id, load.rounds);
+        }
+    }
+
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {
         let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;

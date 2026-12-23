@@ -226,6 +226,9 @@ pub struct ItemDefinition {
     pub durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) gun_durability: Option<DurabilityStats>,
+    /// `damage_states` of BN start at 0: nothing improves a whole item.
+    #[serde(skip)]
+    pub(crate) unimprovable: bool,
     #[serde(skip)]
     pub(crate) max_damage: u32,
     /// The item has BN faults that it can get.
@@ -871,6 +874,7 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            def.unimprovable = loaded.min_damage == Some(0);
             def.reinforceable = loaded.min_damage.unwrap_or(-1) < 0
                 && loaded
                     .materials

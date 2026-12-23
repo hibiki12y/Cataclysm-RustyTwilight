@@ -60,7 +60,10 @@ impl OwnState {
                 || state.fuse.is_some()
                 || state.corpse.is_some();
             ensure!(
-                state.valid() && !held && (!state.singed() || w.burns_fuel()),
+                state.valid()
+                    && !held
+                    && w.valid_faults(kind, state)
+                    && (!state.singed() || w.burns_fuel()),
                 "invalid item state"
             );
         }
@@ -86,7 +89,7 @@ impl OwnState {
             .context("gun state without a gun")?;
         if let Some(condition) = self.gun_condition {
             ensure!(w.gun_reliability_enabled(), "unexpected gun condition");
-            condition.validate(gun.reliability)?;
+            condition.validate(gun.reliability, w.gun_upkeep())?;
         }
         if let Some(mode) = &self.fire_mode {
             ensure!(

@@ -348,6 +348,7 @@ impl World<'_> {
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
+                && self.valid_faults(kind, s)
                 && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );

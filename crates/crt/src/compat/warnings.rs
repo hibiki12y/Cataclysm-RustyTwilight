@@ -74,6 +74,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Liquid container wear was omitted.", "액체 용기의 마모는 제외했습니다."),
     ("Unsupported item wear or reinforcement was omitted.", "지원하지 않는 물품의 마모나 보강은 제외했습니다."),
     ("Partial item wear was rounded to whole CRT increments.", "물품의 마모를 CRT 단위로 반올림했습니다."),
+    ("Unknown gun faults were omitted.", "알 수 없는 총기 결함은 제외했습니다."),
     // The map
     ("Unfinished construction {} can only be taken down.", "짓다 만 시설 {}은(는) 철거만 할 수 있습니다."),
     ("Unfinished constructions of an old BN version can only be taken down.", "옛 BN 버전의 짓다 만 시설은 철거만 할 수 있습니다."),
