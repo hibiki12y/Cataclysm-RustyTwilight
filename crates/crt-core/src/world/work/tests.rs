@@ -1,4 +1,4 @@
-use anyhow::Context;
+use anyhow::{bail, Context};
 use serde_json::json;
 
 use super::*;
@@ -135,8 +135,8 @@ fn order(target: Target) -> Order {
 }
 
 /// One entry from the menu to its effect, with a save after the first turn.
-/// The functions are called in the order that `Job` promises, because the
-/// engine is not written yet. The saved copy must end in the same game.
+/// The functions are called in the order that `Job` promises, without the
+/// engine (see `engine/tests.rs`). The saved copy must end in the same game.
 #[test]
 fn one_entry_describes_a_whole_job() {
     let mut world = yard();
@@ -290,26 +290,6 @@ fn rows_of_two_branches_merge() {
     }
 }
 
-/// Nothing in play has jobs yet, even if a table already has rows. The calls
-/// refuse and the game stays the same. The engine will replace this test.
-#[test]
-fn the_gate_is_closed() {
-    let mut world = yard();
-    let clear = order(Target::Square(HEAP));
-    let state = |world: &World<'_>| serde_json::to_value(world.snapshot().unwrap()).unwrap();
-    let before = state(&world);
-    assert!(!world.jobs_enabled());
-    assert!(world.nearby_offers().is_empty());
-    assert!(world.work_offers(clear.worker, &clear.target).is_empty());
-    assert!(world.start_work(CLEAR.id, clear.clone(), 100).is_err());
-    assert!(world.continue_work(100).is_err());
-    let mut work = Work::new(&world, &CLEAR, clear, &Plan::default());
-    assert!(world.carry_on(&mut work, 100).is_err());
-    assert!(world.resume_work(work, 100).is_err());
-    assert!(world.current_work().is_none() && world.cancel_work().is_none());
-    assert_eq!(state(&world), before);
-}
-
 /// A list finds a line by its row. The answer of the player does not move it,
 /// but another target, choice or tool is another line.
 #[test]
@@ -426,11 +406,58 @@ fn another_tool_goes_on_with_the_work_but_another_answer_does_not() {
 fn every_job_is_unique_and_open() {
     let mut ids = std::collections::BTreeSet::new();
     let mut activities = std::collections::BTreeSet::new();
+    let data = crate::catalog::checkout::data();
     for job in all() {
         assert!(!job.id.is_empty() && ids.insert(job.id), "{}", job.id);
         for activity in job.activities {
             assert!(activities.insert(activity.id), "{}", activity.id);
+            // A job stops and is lost exactly where BN does not resume it.
+            let rule = data.activity_rule(activity.id).expect(activity.id);
+            let lost = rule.no_resume || !rule.suspendable;
+            assert_eq!(
+                job.interruption == Interruption::Restart,
+                lost,
+                "{}",
+                job.id
+            );
         }
         assert_eq!(flaw(job), None, "{}", job.id);
     }
+}
+
+/// Why: the pace and the interruption of a job come from BN's records. How:
+/// the number of records in `player_activities.json`, how many have
+/// `complex_moves`, and the flags of some that jobs will use.
+#[test]
+fn the_activity_types_of_bn_are_read() {
+    let data = crate::catalog::checkout::data();
+    let file = data.source().unwrap().join("player_activities.json");
+    let rows: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let rules: Vec<_> = rows
+        .iter()
+        .map(|row| data.activity_rule(row["id"].as_str().unwrap()).unwrap())
+        .collect();
+    let paced = rules.iter().filter(|rule| rule.pace.is_some()).count();
+    assert_eq!((rules.len(), paced), (111, 59));
+    let flags = |id| {
+        let rule = data.activity_rule(id).unwrap();
+        (rule.suspendable, rule.no_resume, rule.special)
+    };
+    assert_eq!(flags("ACT_CHOP_PLANKS"), (true, true, false));
+    assert_eq!(flags("ACT_LOCKPICK"), (false, true, false));
+    assert!(flags("ACT_PULP").2);
+    assert!(data.activity_rule("ACT_NO_SUCH").is_none());
+}
+
+/// Why: acceptance line 2, an activity without `complex_moves` takes its time
+/// at any speed, and a special one does its own work. How: the pace of both
+/// kinds, and of one with `speed`, for a survivor at speed 50.
+#[test]
+fn only_complex_moves_follow_the_speed() {
+    let mut world = yard();
+    world.base_speed = Some(50);
+    let pace = |id| world.activity_pace(id, Worker::Survivor);
+    assert_eq!(pace("ACT_OXYTORCH"), Pace::Fixed(100));
+    assert_eq!(pace("ACT_PULP"), Pace::Fixed(100));
+    assert_eq!(pace("ACT_CRACKING"), Pace::Fixed(50));
 }
