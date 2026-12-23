@@ -11,6 +11,7 @@ use super::{
     ResidentRewards, World,
 };
 use crate::random::Random;
+use crate::world::SaveFault;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -254,13 +255,12 @@ pub(super) const TALK: Feature = Feature {
     name: "talk",
     wave: WAVE,
     check: Some(|case| {
-        ensure!(case.sound_memory(), "invalid memory of conversations");
-        ensure!(case.sound_variables(), "invalid variables of conversations");
+        ensure!(case.sound_memory(), SaveFault::TalkMemory);
+        ensure!(case.sound_variables(), SaveFault::TalkVariables);
         let talk = case.npc.features.talk.as_ref();
         ensure!(
             talk.map_or(true, |talk| case.sound(talk)),
-            "invalid conversation with {}",
-            case.npc.name
+            SaveFault::Conversation(case.npc.name.clone())
         );
         ensure!(
             case.world.in_wave(WAVE) || case.saved.lent(case.npc.id) == 0,

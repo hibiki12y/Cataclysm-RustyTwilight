@@ -45,7 +45,7 @@ pub use mapgen::annotations;
 pub use mapgen::{
     FoundFirearm, FoundState, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind,
 };
-pub use world::{community, vehicles};
+pub use world::{community, vehicles, SaveFault};
 pub use world::{
     Ability, AbilityOutOfRange, Action, ActiveBuff, ActiveExplosive, AnimalCare, AnimalProduct,
     AnimalWork, AnimalWorkReport, ArmorDamage, AttackPath, AttackReport, AttackSource,

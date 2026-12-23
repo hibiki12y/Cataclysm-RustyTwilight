@@ -34,6 +34,8 @@ mod needs;
 mod parasites;
 mod ranged;
 mod rules;
+mod save_fault;
+pub use save_fault::SaveFault;
 mod senses;
 mod settlement;
 mod snapshot;
