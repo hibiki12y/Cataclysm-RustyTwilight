@@ -34,7 +34,11 @@ const SYSTEMS: &[System] = &[
 #[serde(deny_unknown_fields)]
 pub struct VehicleSystems {
     /// The last backfire.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
     pub(super) noise: Option<super::noise::Backfire>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,7 +53,11 @@ pub struct PartSystems {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
     /// This loudspeaker plays.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
     pub(super) noise: Option<super::noise::Playing>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
