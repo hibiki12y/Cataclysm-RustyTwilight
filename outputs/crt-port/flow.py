@@ -612,7 +612,7 @@ def after_build(s, l, r):
     need(not unmet, f"status complete needs every criterion met; use partial or blocked. Not met: {unmet}")
     p |= {"commit": head, "base": base, "tries": 0, "report": r, "files": git("diff", "--name-only", f"{base}..{head}").split()}
     p["state"] = "review"
-    if l["role"] == "build":
+    if l["role"] == "build" and limits().get("gpt", True):
         ask_gpt(k, p)
 
 

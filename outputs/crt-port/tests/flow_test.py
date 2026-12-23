@@ -288,7 +288,7 @@ class Flow(unittest.TestCase):
         self.assertFalse((ROOT / "gpt/in" / f"diff-{k}.md").exists())
         self.write_code(l)
         self.assertNotIn("review", said()["next"], "a port track never reviews")
-        self.assertIn("VERDICT", (ROOT / "gpt/in" / f"diff-{k}.md").read_text())
+        self.assertFalse((ROOT / "gpt/in" / f"diff-{k}.md").exists(), "the owner stopped the checks by GPT")
         review = self.take("review-a.1")
         self.assertEqual((review["role"], review["ids"]), ("review", [k]))
         self.assertIn("exactly when", self.finish(review, report("review", problems=[bad("x")]))[0])

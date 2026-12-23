@@ -722,6 +722,7 @@
    "rounds": 5,
    "tries": 3,
    "second_review": "high",
+   "gpt": false,
    "models": {
     "port": "sonnet"
    },
