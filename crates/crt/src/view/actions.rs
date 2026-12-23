@@ -704,6 +704,10 @@ impl Language {
                     ('s', tr("판매", "Sell")),
                     ('d', tr("기부", "Donate")),
                 ];
+                let talks = |n| game.community.can_converse(mission, n);
+                if game.community.selected(world).is_some_and(talks) {
+                    options.insert(0, ('.', tr("대화하기", "Start talking")));
+                }
                 if game
                     .community
                     .selected(world)

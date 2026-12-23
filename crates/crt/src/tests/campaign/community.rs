@@ -811,9 +811,17 @@ fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
         "commune_prospectus"
     );
     assert!(!w.quest_contact(target));
-    let before = w.elapsed_moves();
-    assert!(run.replay("\"i.").is_err());
-    assert_eq!(run.mission.world.elapsed_moves(), before);
+    // With the paper issued the foreman is nobody's contact any more, so the
+    // dot starts an ordinary conversation. It hands out no second paper.
+    let papers = |w: &crt_core::World<'_>| {
+        let kinds = w.instances().map(|it| w.item_id(it.kind));
+        kinds.filter(|&id| id == "commune_prospectus").count()
+    };
+    run.replay("\"i.").unwrap();
+    let w = &run.mission.world;
+    assert_eq!(w.ranch().unwrap().issued, Some(id));
+    assert_eq!(papers(w), 1);
+    assert_eq!(w.talking_to(), Some(target));
 }
 
 /// Follow campaign movement and the real conversation menu, then reload
