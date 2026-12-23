@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::noise::NOISE,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
@@ -32,6 +33,9 @@ const SYSTEMS: &[System] = &[
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSystems {
+    /// The last backfire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) noise: Option<super::noise::Backfire>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -44,6 +48,9 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// This loudspeaker plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) noise: Option<super::noise::Playing>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

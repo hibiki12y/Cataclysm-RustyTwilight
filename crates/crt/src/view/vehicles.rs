@@ -8,7 +8,7 @@ use crate::controls::{devices, Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
 use crt_core::{
     vehicles::{Cooling, Vehicle},
-    World,
+    World, MOVES_PER_TURN,
 };
 
 impl Language {
@@ -119,6 +119,27 @@ impl View {
         let world = &game.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
+        // A backfire of the last action, on any vehicle of this map.
+        let banged = game.last.is_some_and(|(_, cost)| {
+            let start = world.elapsed_moves().saturating_sub(cost);
+            world
+                .vehicles()
+                .filter(|v| v.zone == world.active_zone())
+                .filter_map(|v| world.vehicle_backfire(v.id))
+                .any(|second| second * u64::from(MOVES_PER_TURN) > start)
+        });
+        let bang = || {
+            fit_name(
+                &format!(
+                    "{key}{}",
+                    tr(
+                        "역화! 엔진에서 큰 폭음이 났습니다",
+                        "Backfire! A loud bang from the engine",
+                    )
+                ),
+                width,
+            )
+        };
         if let Some(report) = game.vehicle_report() {
             let v = world.vehicle(report.id)?;
             let time = seconds(report.moves);
@@ -150,6 +171,9 @@ impl View {
                     tr("충돌", "Collision"),
                     arrow(v.facing)
                 ));
+            }
+            if banged {
+                return Some(bang());
             }
             if report.input == VehicleInput::Drive && report.produced > 0 {
                 return Some(fit_name(
@@ -223,6 +247,9 @@ impl View {
                     width,
                 ));
             }
+        }
+        if banged {
+            return Some(bang());
         }
         if let Some(v) = world.boarded_vehicle().filter(|_| place != Place::Log) {
             return Some(fit_name(
