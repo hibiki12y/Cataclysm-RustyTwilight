@@ -653,6 +653,7 @@ fn a_destroyed_drive_can_be_downloaded_again() {
         w.apply(Action::Pickup(blank)),
         Outcome::PickedUp(_)
     ));
-    solve(&mut w);
+    // The survivor still stands at the console.
+    w.interact_field().unwrap();
     assert!(w.quest_ready(1));
 }
