@@ -319,9 +319,11 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         if let Some(options) = language.zone_options(game, zone) {
             row.detail.push_str(&format!(" · {options}"));
         }
+        row.terms = vec![zone.kind().to_owned()];
         row
     };
-    list.marks = shown(game, menu).map_or(Vec::new(), |zone| marks(game, zone));
+    let chosen = shown(game, menu);
+    list.marks = chosen.map_or(Vec::new(), |zone| marks(game, zone));
     let own = || world.loot_zones().filter(|zone| zone.yours());
     let edit = menu
         .edit
@@ -342,20 +344,26 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         );
         let about = tr("칸을 골라 새 구역을 만듭니다.", &kind.description);
         row.detail = about.to_owned();
+        row.terms = vec![kind.id.clone()];
         row
     }));
-    for (key, label) in [
-        ('.', tr("칸 고르기", "Squares")),
-        ('e', tr("이름", "Name")),
-        ('t', tr("종류", "Kind")),
-        ('o', tr("옵션", "Options")),
-        ('l', tr("모양", "Layout")),
-        ('a', tr("켜기/끄기", "On/off")),
-        ('u', tr("위로", "Up")),
-        ('d', tr("아래로", "Down")),
-        ('x', tr("지우기", "Delete")),
-    ] {
-        list.action(key, label);
+    // Only what works on the chosen row. A new zone has only its squares.
+    if let Some(zone) = chosen {
+        list.action('.', tr("칸 고르기", "Squares"));
+        list.action('e', tr("이름", "Name"));
+        list.action('t', tr("종류", "Kind"));
+        if !matches!(zone.options(), ZoneOptions::None) {
+            list.action('o', tr("옵션", "Options"));
+        }
+        if matches!(zone.options(), ZoneOptions::Blueprint { .. }) {
+            list.action('l', tr("모양", "Layout"));
+        }
+        list.action('a', tr("켜기/끄기", "On/off"));
+        list.action('u', tr("위로", "Up"));
+        list.action('d', tr("아래로", "Down"));
+        list.action('x', tr("지우기", "Delete"));
+    } else if menu.row != Some(0) {
+        list.action('.', tr("칸 고르기", "Squares"));
     }
     list
 }
