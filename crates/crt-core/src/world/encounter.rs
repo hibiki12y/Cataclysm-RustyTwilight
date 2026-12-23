@@ -45,6 +45,7 @@ impl<'a> Monster<'a> {
             native: None,
             deployed: None,
             offspring: None,
+            matured: false,
             stats,
             credit: 0,
             last_seen: None,

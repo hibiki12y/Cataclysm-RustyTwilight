@@ -1,1 +1,512 @@
-//! Planned for the package `w-console-core-frame`.
+//! The terminal list as data: for each console next to the survivor a header,
+//! BN's warning, one row for each command and the screen of the last one.
+use crt_core::{
+    CommandDenial, CommandView, Direction, MissingCommand, PageText, TerminalDenial,
+    TerminalReport, TerminalScreen, TerminalView, MOVES_PER_TURN,
+};
+use unicode_width::UnicodeWidthStr;
+
+use super::{
+    fit_name,
+    marks::Tone,
+    panels::{wrap, ListPanel, PanelRow},
+    seconds, Language,
+};
+use crate::{
+    controls::{
+        console::{row, COMMANDS, HEADER, PAGE, PANEL, WARNING},
+        PanelMenu, Session,
+    },
+    messages::Message,
+};
+
+/// The columns of a row at the narrowest screen, which the list does not know.
+const ROW: usize = 50;
+
+/// Korean names for frequent commands of BN. Another name stays in English.
+const LABELS: &[(&str, &str)] = &[
+    ("Contact Us", "연락처"),
+    ("Disable External Power", "외부 전원 차단"),
+    ("Emergency Message", "비상 안내"),
+    ("Funeral Toll", "장례 종"),
+    ("Gathering Toll", "집회 종"),
+    ("Lock Door", "문 잠그기"),
+    ("Open Vault", "금고 열기"),
+    ("Unlock Door", "문 잠금 해제"),
+    ("View Research Logs", "연구 기록 보기"),
+    ("Wedding Toll", "결혼 종"),
+];
+
+fn label(language: Language, english: &str) -> String {
+    let known = LABELS
+        .iter()
+        .find(|(en, _)| en.eq_ignore_ascii_case(english));
+    let korean = known.map_or(english, |&(_, ko)| ko);
+    language.text(korean, english).to_owned()
+}
+
+/// What the rows of one terminal need besides its view.
+struct Around {
+    /// Place of its direction in [`Direction::ALL`].
+    direction: usize,
+    now: u64,
+    /// A homestead console that the old key `z` hacks.
+    homestead: bool,
+}
+
+pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let world = &game.mission.world;
+    let mut list = ListPanel::new(PANEL.id, tr("단말기", "Terminal"));
+    for view in world.terminals() {
+        let direction = Direction::ALL
+            .into_iter()
+            .position(|d| world.player().neighbor(d) == Some(view.at));
+        let Some(direction) = direction else {
+            continue;
+        };
+        let around = Around {
+            direction,
+            now: world.elapsed_moves(),
+            homestead: world.firebreak_console(view.at) || world.armory_console(view.at),
+        };
+        let page = view.page.map(|page| &page.text);
+        list.rows.extend(block(language, &view, page, &around, |m| {
+            world.elapsed_cost(m)
+        }));
+    }
+    list.action('.', tr("실행", "Run"));
+    list
+}
+
+fn block(
+    language: Language,
+    view: &TerminalView,
+    page: Option<&PageText>,
+    around: &Around,
+    elapsed: impl Fn(u32) -> u32,
+) -> Vec<PanelRow> {
+    let tr = |ko, en| language.text(ko, en);
+    let id = |slot| row(around.direction, slot);
+    let mut rows = vec![header(language, view, id(HEADER))];
+    if view.denial.is_some() {
+        return rows;
+    }
+    let text_row = |slot: u64, text: String| {
+        let mut entry = PanelRow::new(id(slot), [text]);
+        entry.enabled = false;
+        entry
+    };
+    if view.security > 0 {
+        let warning = if view.blocked_until.is_some() {
+            tr(
+                "보안 때문에 접속이 일시 차단되었습니다.",
+                "Access is temporarily blocked for security purposes.",
+            )
+        } else {
+            view.access_denied
+                .unwrap_or_else(|| tr("오류!  접근이 거부되었습니다!", "ERROR!  Access denied!"))
+        };
+        let lines = wrapped(warning).into_iter().take((PAGE - WARNING) as usize);
+        rows.extend(
+            (WARNING..)
+                .zip(lines)
+                .map(|(slot, line)| text_row(slot, line)),
+        );
+    }
+    let commands = view.commands.iter();
+    let commands = commands.filter(|c| u64::from(c.option) < COMMANDS);
+    rows.extend(commands.map(|command| {
+        let detail = detail(language, view, command, around, &elapsed);
+        command_row(language, command, id(command.option.into()), detail)
+    }));
+    let lines = page.map_or_else(Vec::new, |page| screen(language, page));
+    let lines = lines.into_iter().take((row(1, 0) - 1 - PAGE) as usize);
+    rows.extend((PAGE..).zip(lines).map(|(slot, line)| text_row(slot, line)));
+    rows
+}
+
+/// The name of the terminal and its security. The security is never cut off:
+/// only the name gives way, and the detail has all of it.
+fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
+    let tr = |ko, en| language.text(ko, en);
+    let (cell, detail) = match view.denial {
+        Some(denial) => (
+            tr("단말기", "Terminal").to_owned(),
+            refusal(language, denial),
+        ),
+        None => {
+            let bracket = if view.security > 0 {
+                format!("  [{} {}]", tr("보안", "security"), view.security)
+            } else {
+                String::new()
+            };
+            let name = fit_name(view.name, ROW - bracket.width());
+            (name + &bracket, view.name.to_owned())
+        }
+    };
+    let mut entry = PanelRow::new(id, [cell]);
+    entry.detail = detail;
+    entry.enabled = false;
+    entry
+}
+
+fn command_row(language: Language, command: &CommandView, id: u64, detail: String) -> PanelRow {
+    // Dimming alone does not show without colour.
+    let suffix = match command.denial {
+        Some(_) => language.text(" (불가)", " (no)"),
+        None => "",
+    };
+    let name = label(language, command.name);
+    let cell = fit_name(&name, ROW - suffix.width());
+    let cut = cell != name;
+    let mut entry = PanelRow::new(id, [cell + suffix]);
+    entry.enabled = command.denial.is_none();
+    entry.detail = if cut {
+        format!("{name}: {detail}")
+    } else {
+        detail
+    };
+    entry
+}
+
+fn detail(
+    language: Language,
+    view: &TerminalView,
+    command: &CommandView,
+    around: &Around,
+    elapsed: &impl Fn(u32) -> u32,
+) -> String {
+    let tr = |ko, en| language.text(ko, en).to_owned();
+    let security = view.security;
+    match command.denial {
+        None => format!(
+            "{} {}{}",
+            tr("시간", "time"),
+            seconds(elapsed(command.cost).into()),
+            tr("초", "s")
+        ),
+        Some(CommandDenial::Login) if around.homestead => tr(
+            "거점 메뉴의 Z로 이 단말기를 해킹할 수 있습니다.",
+            "Hack this terminal with Z in the homestead menu.",
+        ),
+        Some(CommandDenial::Login) => language
+            .text(
+                &format!("보안 {security} 단말기입니다. 로그인하려면 해킹해야 하며, 해킹은 아직 할 수 없습니다."),
+                &format!("Security {security}. You must hack the login, which is not possible yet."),
+            )
+            .to_owned(),
+        Some(CommandDenial::Lockout) => {
+            let left = view.blocked_until.unwrap_or(around.now).saturating_sub(around.now);
+            let minutes = left.div_ceil(60 * u64::from(MOVES_PER_TURN));
+            language
+                .text(
+                    &format!("보안 때문에 {minutes}분 동안 접속이 차단되었습니다."),
+                    &format!("Access is blocked for {minutes} more minutes."),
+                )
+                .to_owned()
+        }
+        Some(CommandDenial::Password) => tr(
+            "암호가 필요합니다. 해킹은 아직 할 수 없습니다.",
+            "Password required. Hacking is not possible yet.",
+        ),
+        Some(CommandDenial::Missing(why)) => match why {
+            MissingCommand::Maps => tr(
+                "지역 지도를 공개하는 기능이 아직 없습니다.",
+                "Revealing the area map is not possible yet.",
+            ),
+            MissingCommand::Turrets => tr(
+                "포탑을 끄는 기능이 아직 없습니다.",
+                "Switching off the turrets is not possible yet.",
+            ),
+            MissingCommand::RefugeeCenter => tr(
+                "진행 중에 난민 센터 의뢰를 받을 수 없습니다.",
+                "The refugee center mission cannot start during play.",
+            ),
+            MissingCommand::Mission => tr(
+                "의뢰용 명령입니다. 이 단말기에서는 쓸 수 없습니다.",
+                "A mission command. It does not work from this list.",
+            ),
+            MissingCommand::Laboratory | MissingCommand::Unknown => tr(
+                "아직 없는 명령입니다.",
+                "This command does not exist here yet.",
+            ),
+        },
+    }
+}
+
+fn refusal(language: Language, denial: TerminalDenial) -> String {
+    let (ko, en) = match denial {
+        TerminalDenial::Riding => (
+            "탈것에서 내려야 단말기를 쓸 수 있습니다.",
+            "You cannot use a console while mounted.",
+        ),
+        TerminalDenial::Illiterate => (
+            "컴퓨터 화면을 읽을 수 없습니다.",
+            "You can not read a computer screen!",
+        ),
+        TerminalDenial::Blind => (
+            "컴퓨터 화면이 보이지 않습니다.",
+            "You can not see a computer screen!",
+        ),
+        TerminalDenial::Farsighted => (
+            "화면을 보려면 돋보기안경을 써야 합니다.",
+            "You'll need to put on reading glasses before you can see the screen.",
+        ),
+        TerminalDenial::Blank => (
+            "화면에 알아볼 수 있는 내용이 없습니다.",
+            "The console doesn't display anything coherent.",
+        ),
+    };
+    language.text(ko, en).to_owned()
+}
+
+/// Split at the line breaks of the text first: the painter drops them.
+fn wrapped(text: &str) -> Vec<String> {
+    text.split('\n').flat_map(|line| wrap(line, ROW)).collect()
+}
+
+/// The lines of a screen. The texts of the data stay English, BN's fixed
+/// screens are written in both languages.
+fn screen(language: Language, page: &PageText) -> Vec<String> {
+    let tr = |ko, en| language.text(ko, en);
+    match page {
+        PageText::Note(Some(text)) => wrapped(text),
+        PageText::Note(None) => wrapped(tr("자료가 없습니다.", "No data found.")),
+        PageText::Recording { number, text } => {
+            let heading = language
+                .text(
+                    &format!("기록 보관소에 접속합니다.  녹음 기록 {number}번을 재생합니다."),
+                    &format!("Accessing archive.  Playing audio recording nr {number}."),
+                )
+                .to_owned();
+            wrapped(&format!("{heading}\n{text}"))
+        }
+        PageText::Fixed(TerminalScreen::Emergency) => wrapped(tr(
+            "시민 여러분, 생물학 공격이 발생하여 비상사태가\n\
+             선포되었습니다.  비상 요원이 곧 도우러 갈 것입니다.\n\
+             안전을 위해 아래 지침을 따라 주십시오.\n\
+             \n\
+             1. 당황하지 마십시오.\n\
+             2. 건물 안에 머무르십시오.\n\
+             3. 지하실로 대피하십시오.\n\
+             4. 지급된 방독면을 착용하십시오.\n\
+             5. 다음 지시를 기다리십시오.",
+            "GREETINGS CITIZEN.  A BIOLOGICAL ATTACK HAS TAKEN PLACE AND A STATE OF\n\
+             EMERGENCY HAS BEEN DECLARED.  EMERGENCY PERSONNEL WILL BE AIDING YOU\n\
+             SHORTLY.  TO ENSURE YOUR SAFETY PLEASE FOLLOW THE STEPS BELOW.\n\
+             \n\
+             1. DO NOT PANIC.\n\
+             2. REMAIN INSIDE THE BUILDING.\n\
+             3. SEEK SHELTER IN THE BASEMENT.\n\
+             4. USE PROVIDED GAS MASKS.\n\
+             5. AWAIT FURTHER INSTRUCTIONS.",
+        )),
+        PageText::Fixed(TerminalScreen::Disconnect) => wrapped(tr(
+            "오류: 네트워크 연결 끊김\n\
+             네트워크 라우터 또는 프록시에 연결할 수 없습니다.\n\
+             이 문제는 시스템 관리자에게 문의하십시오.",
+            "ERROR: NETWORK DISCONNECT\n\
+             UNABLE TO REACH NETWORK ROUTER OR PROXY.  PLEASE CONTACT YOUR\n\
+             SYSTEM ADMINISTRATOR TO RESOLVE THIS ISSUE.",
+        )),
+        PageText::Fixed(TerminalScreen::Tower) => wrapped(tr(
+            "  경고: 무선 송신탑이 응답하지 않습니다.\n\
+             \n\
+             예비 전력이 송출 요건에 미치지 못합니다.\n\
+             비상시에는 현지 주방위군 부대에 연락하여\n\
+             발전기 배치 우선권을 받으십시오.",
+            "  WARNING, RADIO TOWER IS UNRESPONSIVE.\n\
+             \n\
+             BACKUP POWER INSUFFICIENT TO MEET BROADCASTING REQUIREMENTS.\n\
+             IN THE EVENT OF AN EMERGENCY, CONTACT LOCAL NATIONAL GUARD\n\
+             UNITS TO RECEIVE PRIORITY WHEN GENERATORS ARE BEING DEPLOYED.",
+        )),
+    }
+}
+
+/// What the message log says after the command `action`, in BN's words where it
+/// has them.
+pub(crate) fn done(report: TerminalReport, action: &str) -> Message {
+    let (tone, ko, en) = match report {
+        TerminalReport::Doors { changed: 0 } => (
+            Tone::Warn,
+            "주변에 바뀐 문이 없습니다.",
+            "No door nearby changed.",
+        ),
+        TerminalReport::Doors { .. } if action == "open" => {
+            (Tone::Good, "문이 열렸습니다.", "Doors opened.")
+        }
+        TerminalReport::Doors { .. } if action == "lock" => {
+            (Tone::Good, "문을 잠갔습니다.", "Lock enabled.")
+        }
+        TerminalReport::Doors { .. } => (Tone::Good, "문 잠금을 해제했습니다.", "Lock disabled."),
+        TerminalReport::Tolled => (Tone::Warn, "뎅…  뎅…  뎅…", "Bohm…  Bohm…  Bohm…"),
+        TerminalReport::Research { first_alert: true } => (
+            Tone::Warn,
+            "자료 접근 오류가 기록되었습니다.",
+            "Local data-access error logged.",
+        ),
+        TerminalReport::Research { first_alert: false } => (
+            Tone::Warn,
+            "경고: 비정상적인 열람이 감지되었습니다.",
+            "Warning: anomalous archive access detected.",
+        ),
+        TerminalReport::Recording { alerted: true } => (
+            Tone::Warn,
+            "경고: 접근 시도가 기록되었습니다.",
+            "Warning: attempt logged.",
+        ),
+        TerminalReport::Recording { alerted: false } | TerminalReport::Screen => {
+            (Tone::Good, "기록을 읽습니다.", "You read the record.")
+        }
+    };
+    Message::new(tone, ko, en)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::{panels::rows, screen::plain};
+    use crt_core::Point;
+
+    /// BN's longest terminal name, 60 columns.
+    const BANK: &str = "High Security Consolidated Computerized Bank of the Treasury";
+    const WARNING_TEXT: &str =
+        "ERROR!  Access denied!  Unauthorized access will be met with lethal force!";
+
+    fn terminal(security: i32, access_denied: Option<&str>) -> TerminalView<'_> {
+        TerminalView {
+            at: Point { x: 1, y: 1 },
+            denial: None,
+            name: BANK,
+            access_denied,
+            security,
+            alerts: 0,
+            blocked_until: None,
+            commands: vec![CommandView {
+                option: 0,
+                name: "Open Vault",
+                action: "open",
+                cost: 0,
+                denial: Some(CommandDenial::Login),
+            }],
+            page: None,
+        }
+    }
+
+    /// The rows of one terminal as the painter shows them, with the cursor on
+    /// `chosen`, in every language and size.
+    fn frames(
+        view: &TerminalView,
+        page: Option<&PageText>,
+        chosen: impl Fn(&[PanelRow]) -> usize,
+        check: impl Fn(Language, &str),
+    ) {
+        for language in [Language::Ko, Language::En] {
+            for (cols, height) in [(56, 21), (80, 24)] {
+                let around = Around {
+                    direction: 0,
+                    now: 0,
+                    homestead: false,
+                };
+                let mut list = ListPanel::new(PANEL.id, "Terminal");
+                list.rows = block(language, view, page, &around, |moves| moves);
+                let at = chosen(&list.rows);
+                list.rows[at].selected = true;
+                let text = rows(&list, cols, height)
+                    .iter()
+                    .map(|row| plain(&row.line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                for line in text.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line}");
+                }
+                check(language, &text);
+            }
+        }
+    }
+
+    /// The security of the bank stays on screen although its name alone is
+    /// wider than the row, and the whole name is in the detail.
+    #[test]
+    fn a_long_name_never_hides_the_security() {
+        frames(
+            &terminal(4, None),
+            None,
+            |_| 0,
+            |language, text| {
+                let bracket = language.text("[보안 4]", "[security 4]");
+                assert!(text.contains(bracket), "{text}");
+                assert!(text.contains("Treasury"), "{text}");
+            },
+        );
+    }
+
+    /// The bank warns in 74 columns: two rows, down to the last word. Without a
+    /// warning of its own BN's default is shown, and during a lockout neither.
+    #[test]
+    fn the_warning_of_the_record_is_whole() {
+        let bank = terminal(4, Some(WARNING_TEXT));
+        frames(
+            &bank,
+            None,
+            |_| 1,
+            |_, text| {
+                assert!(text.contains("force!"), "{text}");
+            },
+        );
+        frames(
+            &terminal(4, None),
+            None,
+            |_| 1,
+            |language, text| {
+                let default = language.text("접근이 거부되었습니다", "ERROR!  Access denied!");
+                assert!(text.contains(default), "{text}");
+            },
+        );
+        let mut locked = terminal(4, Some(WARNING_TEXT));
+        locked.blocked_until = Some(12_001);
+        locked.commands[0].denial = Some(CommandDenial::Lockout);
+        frames(
+            &locked,
+            None,
+            |rows| rows.len() - 1,
+            |language, text| {
+                assert!(!text.contains("lethal"), "{text}");
+                let blocked = language.text("3분 동안", "3 more minutes");
+                assert!(text.contains(blocked), "{text}");
+            },
+        );
+    }
+
+    /// A note as long as BN's longest one can be read to its last word, and a
+    /// recording without a text shows its number.
+    #[test]
+    fn the_end_of_a_long_screen_can_be_reached() {
+        let note = format!("{}the last words", "the lab notes go on ".repeat(47));
+        assert!(note.len() >= 944);
+        let note = PageText::Note(Some(note));
+        let view = terminal(0, None);
+        frames(
+            &view,
+            Some(&note),
+            |rows| rows.len() - 1,
+            |_, text| {
+                assert!(text.contains("words"), "{text}");
+            },
+        );
+        let recording = PageText::Recording {
+            number: 4321,
+            text: String::new(),
+        };
+        frames(
+            &view,
+            Some(&recording),
+            |rows| rows.len() - 1,
+            |_, text| {
+                assert!(text.contains("4321"), "{text}");
+            },
+        );
+    }
+}

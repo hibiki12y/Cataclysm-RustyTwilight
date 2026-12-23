@@ -7,10 +7,11 @@ mod campaign;
 mod character;
 mod combat;
 mod community;
-mod console;
-mod containers;
+pub(crate) mod console;
+pub(crate) mod containers;
 mod crafting;
 mod diary;
+pub(crate) mod dormant;
 mod effects;
 mod encounter;
 mod events;
@@ -37,6 +38,7 @@ mod powers;
 mod preview;
 pub(crate) mod question;
 mod ranged;
+mod relics;
 mod rest;
 #[cfg(any(test, feature = "graphics"))]
 pub(crate) mod scene;
@@ -943,7 +945,7 @@ impl View {
         let report = session.report.as_ref()?;
         let game = &session.mission;
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
-        let faded = self.faded(game, since).unwrap_or_default();
+        let faded = self.ended(game, since);
         let (mut wound, guard) = self.hurt(game);
         let text = plain(&report.line(self.language));
         let room = usize::from(cols).saturating_sub(1 + faded.width());
@@ -1119,7 +1121,7 @@ impl View {
             .into();
         }
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
-        let faded = self.faded(game, since).unwrap_or_default();
+        let faded = self.ended(game, since);
         // Like an outcome: a danger comes first. Vanished items and wounds are added.
         if let Some(words) = self.report_words(session, cols) {
             // A list shows the rest of a long text in the lines below.

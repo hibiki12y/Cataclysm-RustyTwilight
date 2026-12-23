@@ -32,7 +32,7 @@ impl World<'_> {
             .instances()
             .find(|it| {
                 it.position == Some(p)
-                    && self.contents(it.id).is_none()
+                    && !self.holds_items(it.id)
                     && self
                         .item_definition(it.kind)
                         .is_some_and(|d| d.flags.contains("FIREWOOD"))

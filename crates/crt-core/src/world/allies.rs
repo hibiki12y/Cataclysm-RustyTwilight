@@ -37,7 +37,8 @@ impl World<'_> {
                     && if ally.timers.friendly_until.is_some() {
                         self.sees_actor_at(ally, actor.position, 100, now)
                     } else {
-                        self.sees(from, actor.position)
+                        (gap(actor.position) <= 1 || !ally.sightless(now))
+                            && self.sees(from, actor.position)
                     }
             })
             .min_by_key(|(_, actor)| gap(actor.position))

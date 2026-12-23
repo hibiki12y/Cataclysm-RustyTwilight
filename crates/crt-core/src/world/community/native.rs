@@ -651,6 +651,7 @@ impl World<'_> {
             && id <= self.items.last_id
             && seen.insert(id)
             && self.instance(id).is_none()
+            && !self.is_nested(id)
             && !self.items.cargo.contains_key(&id)
             && !self.zones.parked.values().any(|z| z.ground.has_object(id))
     }

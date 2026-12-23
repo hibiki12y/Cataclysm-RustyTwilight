@@ -1,5 +1,7 @@
 //! The use menu as list data, and what the game says after a use.
-use crt_core::{Item, ItemUse, UseAction, UseDenial, UseReport, UseRule, World};
+use crt_core::{
+    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
+};
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
@@ -13,6 +15,8 @@ use crate::{
 /// Korean names for the menu texts of BN. Another text stays in English.
 const LABELS: &[(&str, &str)] = &[
     ("Activate", "작동"),
+    ("Activate Flashlight", "손전등 켜기"),
+    ("Arm mininuke", "소형 핵폭탄 장전하기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
     ("Cover head", "머리 덮기"),
@@ -21,16 +25,26 @@ const LABELS: &[(&str, &str)] = &[
     ("Expand", "펼치기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
+    ("Light", "불 켜기"),
+    ("Light candy", "로켓 캔디에 불 붙이기"),
+    ("Light fuse", "도화선에 불 붙이기"),
+    ("Light rag", "천에 불 붙이기"),
+    ("Light torch", "횃불 붙이기"),
+    ("Light up", "불 붙이기"),
     ("Light wood", "장작에 불 붙이기"),
+    ("Listen to music", "음악 듣기"),
     ("Loosen", "느슨하게 하기"),
     ("Loosen Limbs", "활대 풀기"),
     ("Loosen Limbs (low)", "활대 풀기 (약)"),
     ("Loosen Limbs (medium)", "활대 풀기 (중)"),
     ("Lower", "내리기"),
     ("Plug in", "끼우기"),
+    ("Open cover", "덮개 열기"),
+    ("Pull pin", "안전핀 뽑기"),
     ("Raise", "올리기"),
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
+    ("Strike the striker", "점화하기"),
     ("Switch mode", "방식 바꾸기"),
     ("Tighten", "조이기"),
     ("Tighten Limbs (high)", "활대 조이기 (강)"),
@@ -41,6 +55,8 @@ const LABELS: &[(&str, &str)] = &[
     ("Turn off", "끄기"),
     ("Turn off flashlight", "손전등 끄기"),
     ("Turn on", "켜기"),
+    ("Turn on flashlight", "손전등 켜기"),
+    ("Turn on screen light", "화면 켜기"),
     ("Unplug", "빼기"),
     ("Unroll", "펴기"),
     ("Unwrap badge", "배지 포장 뜯기"),
@@ -109,10 +125,38 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
     list
 }
 
+/// The change of the item that the action itself makes.
+fn change(rule: &UseRule) -> Option<&Transform> {
+    match rule {
+        UseRule::Transform(rule) => Some(rule),
+        UseRule::SetTransform(set) => Some(&set.change),
+        UseRule::SetTransformed(set) => Some(&set.change),
+        UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
+        UseRule::Untyped | UseRule::Invalid(_) => None,
+    }
+}
+
+/// What a tool would do while it runs, which CRT cannot do yet.
+fn effect(effect: ToolEffect) -> (&'static str, &'static str) {
+    match effect {
+        ToolEffect::Explosion => ("폭발", "an explosion"),
+        ToolEffect::Fire => ("화염", "a fire"),
+        ToolEffect::Saw => ("톱", "a running saw"),
+        ToolEffect::Music => ("MP3 음악", "MP3 music"),
+        ToolEffect::Ups => ("UPS 전원", "UPS power"),
+        ToolEffect::NightSight => ("켜진 동안의 시야 효과", "night sight"),
+        ToolEffect::Diving => ("재호흡기", "a rebreather"),
+        ToolEffect::Heat => ("열과 연기", "heat and smoke"),
+        ToolEffect::Timer => ("시한 장치", "a timer"),
+        ToolEffect::Fuel => ("연료", "its fuel"),
+        ToolEffect::Other => ("켜진 동안의 효과", "an effect while on"),
+    }
+}
+
 /// The result, its time and its price, before the player decides.
 fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
-    let UseRule::Transform(rule) = &it.action.rule else {
+    let Some(rule) = change(&it.action.rule) else {
         return String::new();
     };
     let target = world.map().catalog().item_kind(&rule.target);
@@ -149,11 +193,7 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
 
 fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -> String {
     let item = name(world, it.kind);
-    let rule = match &it.action.rule {
-        UseRule::Transform(rule) => Some(rule),
-        UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
-        UseRule::Untyped | UseRule::Invalid(_) => None,
-    };
+    let rule = change(&it.action.rule);
     let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
     let (ko, en) = match denial {
         UseDenial::NotWorn => (
@@ -215,6 +255,17 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "내용물, 부착물 또는 손상 때문에 바꿀 수 없습니다.".to_owned(),
             "Its contents, attachments or damage prevent this.".to_owned(),
         ),
+        UseDenial::MainPiece => (
+            "본체를 작동해서 켜세요.".to_owned(),
+            "Activate via main piece.".to_owned(),
+        ),
+        UseDenial::Unsupported(what) => {
+            let (ko, en) = effect(*what);
+            (
+                format!("아직 지원하지 않습니다: {ko}"),
+                format!("Not supported yet: {en}."),
+            )
+        }
         UseDenial::Conjured => (
             "마법으로 만든 물품은 바꿀 수 없습니다.".to_owned(),
             "A conjured item cannot change.".to_owned(),
@@ -226,11 +277,9 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 /// BN's own message in English, and what happened in Korean.
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     let (before, after) = (name(world, report.before), name(world, report.after));
-    let english = match &action.rule {
-        UseRule::Transform(rule) => rule.message.as_ref().map(|text| filled(text, before)),
-        UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
-        UseRule::Untyped | UseRule::Invalid(_) => None,
-    };
+    let english = change(&action.rule)
+        .and_then(|rule| rule.message.as_ref())
+        .map(|text| filled(text, before));
     let english = english.unwrap_or_else(|| format!("{before} → {after}"));
     let korean = match action.label.as_deref() {
         Some(text) => format!("{}: {before} → {after}", label(Language::Ko, text)),

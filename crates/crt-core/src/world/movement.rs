@@ -32,6 +32,7 @@ impl StaminaRules {
             running,
             None,
             crate::MutationEffects::default(),
+            0.0,
         )
     }
 
@@ -42,6 +43,7 @@ impl StaminaRules {
         running: bool,
         injuries: Option<&Injuries>,
         traits: crate::MutationEffects,
+        burden: f32,
     ) -> u32 {
         let mut cost = base as f32;
         if diagonal {
@@ -58,6 +60,7 @@ impl StaminaRules {
         if flat {
             cost *= traits.movecost_flatground_modifier;
         }
+        cost += burden;
         if running {
             cost /= 2.0;
         }
@@ -185,7 +188,14 @@ impl World<'_> {
         self.map
             .catalog()
             .stamina_rules()
-            .adjusted_cost(base, diagonal, running, self.injuries.as_ref(), modifiers)
+            .adjusted_cost(
+                base,
+                diagonal,
+                running,
+                self.injuries.as_ref(),
+                modifiers,
+                self.split_stride(),
+            )
             .saturating_mul(self.posture().cost())
     }
 
@@ -214,25 +224,44 @@ impl World<'_> {
         } else {
             load.speed()
         };
-        let speed = loaded
-            .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
-            .saturating_add_signed(self.native_bonus(|e| e.speed))
-            .saturating_add_signed(self.current_bonuses().speed)
-            .saturating_sub(self.combat_speed_penalty())
-            .saturating_sub(u32::from(self.web_speed_penalty()))
-            .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
-        #[cfg(feature = "lua")]
-        let speed = speed
-            .saturating_add(u32::from(self.rpg_bonus(4)))
-            .saturating_sub(if self.damaged_soul_remaining() > 0 {
-                25
-            } else {
-                0
-            });
+        let terms = |loaded: u32| {
+            #[allow(clippy::let_and_return)] // The lua feature adds a step.
+            let speed = loaded
+                .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
+                .saturating_add_signed(self.native_bonus(|e| e.speed))
+                .saturating_add_signed(self.current_bonuses().speed)
+                .saturating_sub(self.combat_speed_penalty())
+                .saturating_sub(u32::from(self.web_speed_penalty()))
+                .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
+            #[cfg(feature = "lua")]
+            let speed = speed
+                .saturating_add(u32::from(self.rpg_bonus(4)))
+                .saturating_sub(if self.damaged_soul_remaining() > 0 {
+                    25
+                } else {
+                    0
+                });
+            speed
+        };
+        let speed = terms(loaded);
         let bonus = self
             .installed_bionics()
             .map(|(b, _)| b.speed_bonus)
             .sum::<f32>();
+        let floor = ((base + 2) / 4).max(1);
+        // The same terms far above zero, where none of them can be cut off.
+        let signed = || {
+            const OFFSET: u32 = 1 << 30;
+            let whole = if self.base_speed.is_some() {
+                base
+            } else {
+                crate::MOVES_PER_TURN
+            };
+            let start = (OFFSET + whole).saturating_sub(load.speed_penalty());
+            i64::from(terms(start)) - i64::from(OFFSET)
+        };
+        let factor = self.mutation_effects().speed_modifier;
+        let speed = self.relic_speed(speed, signed, factor, floor);
         let scaled = speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus);
         // Creature::get_speed rounds both the multiplier and its quarter-base
         // floor. Legacy saves keep their original multiplier truncation.
@@ -243,7 +272,7 @@ impl World<'_> {
         };
         (speed as u32)
             .saturating_add_signed(self.spell_bonus(|r| r.speed))
-            .max(((base + 2) / 4).max(1))
+            .max(floor)
     }
 
     /// Preview the time for an action with the current load and pain.

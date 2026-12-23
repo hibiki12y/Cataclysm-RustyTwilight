@@ -287,6 +287,15 @@ impl Map<'_> {
         })
     }
 
+    /// The terminal that mapgen placed here, also when its tile is gone since.
+    pub(crate) fn placed_console(&self, at: Point) -> Option<&Console> {
+        let here = self.annotations.0.iter().filter(|e| e.position == at);
+        here.map(|e| &e.note).find_map(|note| match note {
+            Note::Console(console) => Some(console.as_ref()),
+            _ => None,
+        })
+    }
+
     pub fn pump_at(&self, at: Point) -> Option<&Pump> {
         self.notes_at(at).find_map(|note| match note {
             Note::Pump(pump) => Some(pump),
@@ -338,12 +347,16 @@ impl<'a> World<'a> {
     }
 }
 
-/// The texts that signs and graffiti take from a category.
+/// The texts that signs, graffiti and terminals take from a category.
 #[derive(Debug, Default)]
-pub(super) struct Snippets(BTreeMap<String, Vec<String>>);
+pub(crate) struct Snippets(BTreeMap<String, Vec<String>>);
 
 impl Snippets {
-    pub(super) fn add(&mut self, row: &Value) {
+    pub(crate) fn get(&self, category: &str) -> &[String] {
+        self.0.get(category).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn add(&mut self, row: &Value) {
         let Some(category) = row["category"].as_str() else {
             return;
         };

@@ -104,6 +104,13 @@ pub struct RecipeCatalog {
     tools: capabilities::Tools,
 }
 
+impl RecipeCatalog {
+    /// The id that a `MIGRATION` record gives an obsolete item.
+    pub(crate) fn replacement(&self, id: &str) -> Option<&str> {
+        self.tools.migrations.get(id).map(String::as_str)
+    }
+}
+
 fn ensure_reversible(recipe: &Recipe) -> Result<()> {
     anyhow::ensure!(
         recipe.time_moves > 0 && recipe.byproducts.is_empty(),

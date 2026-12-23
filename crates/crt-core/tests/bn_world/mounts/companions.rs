@@ -620,6 +620,27 @@ fn mech_melee_uses_frame_cost_and_spends_power_on_misses() {
     }
 }
 
+/// The blow of a piloted mech takes the hit penalty of its states, as any
+/// monster blow in BN. Slime costs 2 hit, which is 10 on the same roll.
+#[test]
+fn a_slimed_mech_hits_worse() {
+    let mut raw = hostile("mon_mech_recon", false, true);
+    raw["active_monsters"][1]["moves"] = json!(0);
+    let base = game(&native(raw).unwrap());
+    let roll = |seed, slimed| {
+        let mut w = base.clone();
+        w.seed_combat(seed);
+        if slimed {
+            w.afflict_monster(0, crt_core::MonsterCondition::Slimed, 60, 0)
+                .unwrap();
+        }
+        w.apply(Action::Step(East));
+        w.combat_report().unwrap().attacks[0].attack_roll
+    };
+    let lost: Vec<_> = (0..24).map(|s| roll(s, false) - roll(s, true)).collect();
+    assert!(lost.contains(&10), "{lost:?}");
+}
+
 /// Two maps may both use native slot zero. Travel twice with a loaded
 /// combat frame and ensure the parked lifter never pays for its steps.
 #[test]

@@ -72,6 +72,7 @@ macro_rules! slots {
 
 slots! {
     attacks: super::tactics::AttackStates,
+    conditions: super::conditions::Conditions,
     retreat: super::chase::gait::Retreat,
     shoved: super::chase::gait::Shoved,
     buried: super::chase::gait::Buried,

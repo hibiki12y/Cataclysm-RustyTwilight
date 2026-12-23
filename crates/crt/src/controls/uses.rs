@@ -238,7 +238,13 @@ mod tests {
     /// way back says so before the player chooses it.
     #[test]
     fn a_long_result_is_whole_and_a_refused_key_answers() {
-        let items = ["LAW_Packed", "wrapped_rad_badge", "compbow", "atomic_lamp"];
+        let items = [
+            "LAW_Packed",
+            "wrapped_rad_badge",
+            "compbow",
+            "goggles_nv_on",
+            "atomic_lamp",
+        ];
         let (mut game, ids) = game(CampaignRules::default(), &items);
         game.open_panel(PANEL.id).unwrap();
         let text = |ko: &str, en: &str, language: Language| language.text(ko, en).to_owned();
@@ -276,8 +282,8 @@ mod tests {
             let enter = language.text("Enter 사용", "Enter Use");
             assert!(!frame.contains(enter), "{frame}");
         }
-        let lamp = row_of(&game, ids[3], "transform");
-        game.pick(PANEL.id, lamp, SELECT).unwrap();
+        let goggles = row_of(&game, ids[3], "transform");
+        game.pick(PANEL.id, goggles, SELECT).unwrap();
         check_frames(&game, |language| {
             vec![text(
                 "이 메뉴로는 되돌릴 수 없습니다.",
@@ -289,6 +295,18 @@ mod tests {
         let one_way = |item| uses.iter().find(|it| it.item == item).unwrap().one_way;
         assert!(one_way(ids[3]));
         assert!(!one_way(ids[2]), "a bow can be strung again");
+        assert!(!one_way(ids[4]), "a lamp can be uncovered again");
+    }
+
+    /// What: a covered lamp cannot be opened again in a campaign of 0.209.0,
+    /// so its menu still says that. Why: only a later wave switches things on.
+    /// How: the same lamp under the rules of that release.
+    #[test]
+    fn an_earlier_campaign_cannot_uncover_a_lamp() {
+        let older = CampaignRules::Wave(Wave::of_release("0.209.0").unwrap());
+        let (game, ids) = game(older, &["atomic_lamp"]);
+        let uses = game.mission.world.item_uses();
+        assert!(uses.iter().any(|it| it.item == ids[0] && it.one_way));
     }
 
     /// Every transformation of BN that a campaign can offer, one item at a
@@ -342,5 +360,67 @@ mod tests {
         assert!(game.replay(&format!("{{use-item:{row}:.}}")).is_err());
         assert_eq!(name(&game, ids[0]), "baton");
         assert_same(&game, &reload(&game), "older");
+    }
+
+    /// A lamp is switched on from the menu and saved while it burns. Its cell
+    /// goes into it, the news of its end is on the status line, and a tool
+    /// whose effect CRT lacks says why. All of it fits both sizes.
+    #[test]
+    fn a_lamp_is_switched_on_and_runs_out() {
+        let items = ["light_battery_cell", "flashlight", "smart_phone"];
+        let (mut game, ids) = game(CampaignRules::default(), &items);
+        game.mission.world.set_initial_charge(ids[0], 2).unwrap();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let music = row_of(&game, ids[2], "music_player");
+        game.pick(PANEL.id, music, SELECT).unwrap();
+        check_frames(&game, |language| {
+            let text = language.text(
+                "아직 지원하지 않습니다: MP3 음악",
+                "Not supported yet: MP3 music.",
+            );
+            vec![text.to_owned()]
+        });
+        let lamp = row_of(&game, ids[1], "transform");
+        game.pick(PANEL.id, lamp, SELECT).unwrap();
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": lamp, "action": "."}),
+            &mut game,
+        );
+        assert_eq!(name(&game, ids[1]), "flashlight_on");
+        assert!(game.mission.world.instance(ids[0]).is_none());
+        assert_same(&game, &reload(&game), "while it burns");
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        // One charge is left, which lasts 100 s at 10 W.
+        game.mission.world.advance_time(100 * 100).unwrap();
+        assert_eq!(name(&game, ids[1]), "flashlight");
+        check_frames(&game, |language| {
+            vec![language.text("방전", "ran out").to_owned()]
+        });
+    }
+
+    /// Crafting leaves no outcome of an action behind. A tool that goes out
+    /// during it must still be on the status line after a save and a load, so
+    /// the save has to keep when the action began.
+    #[test]
+    fn news_of_an_action_without_an_outcome_survives_a_load() {
+        let items = ["light_battery_cell", "flashlight"];
+        let (mut game, ids) = game(CampaignRules::default(), &items);
+        game.mission.world.set_initial_charge(ids[0], 2).unwrap();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let lamp = row_of(&game, ids[1], "transform");
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": lamp, "action": "."}),
+            &mut game,
+        );
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        game.mission.last = None;
+        game.mission.world.advance_time(100 * 100).unwrap();
+        let told = |language: Language| vec![language.text("방전", "ran out").to_owned()];
+        check_frames(&game, told);
+        check_frames(&reload(&game), told);
     }
 }

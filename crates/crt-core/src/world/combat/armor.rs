@@ -67,6 +67,8 @@ impl World<'_> {
         }
     }
 
+    /// Returns how much the survivor's relics raised the damage, which the
+    /// caller adds to the incoming damage before it counts what was blocked.
     /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
     /// comes from gloves and shields. Ordinary attacks hit the selected part.
     pub(in crate::world) fn protect(
@@ -75,45 +77,56 @@ impl World<'_> {
         unit: &mut DamageUnit,
         hand: Option<Side>,
         armor_percent: u16,
-    ) {
+    ) -> u16 {
         let mut rolls = self.combat_state().armor;
-        self.protect_layers(unit, armor_percent, &mut rolls, |armor, shield| {
+        let added = self.protect_layers(unit, armor_percent, &mut rolls, |armor, shield| {
             hand.map_or_else(
-                || armor.covers_on(part, shield),
-                |side| armor.covers_hand(side, shield),
+                || {
+                    armor
+                        .covers_on(part, shield)
+                        .then(|| armor.coverage_on(part))
+                },
+                |side| {
+                    armor
+                        .covers_hand(side, shield)
+                        .then(|| armor.coverage_hand(side))
+                },
             )
         });
         self.combat_state().armor = rolls;
+        added
     }
 
     /// The contact determines which garment covers the hit. Field contacts
     /// have their own random stream, independent of subsequent melee rolls.
+    /// Returns how much relics raised the damage, as `protect` does.
     pub(in crate::world) fn protect_layers(
         &mut self,
         unit: &mut DamageUnit,
         armor_percent: u16,
         rolls: &mut Random,
-        covered: impl Fn(crate::ArmorStats, Option<Side>) -> bool,
-    ) {
+        covered: impl Fn(crate::ArmorStats, Option<Side>) -> Option<u8>,
+    ) -> u16 {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
-            return;
+            return 0;
         }
+        let mut added = self.relic_protect(unit);
         let mut layers: Vec<_> = self
             .worn_armor_ids()
             .filter_map(|id| {
                 let item = self.instance(id)?.kind;
                 let armor = self.armor_stats(item)?;
-                if !covered(armor, self.shield_side()) {
-                    return None;
-                }
-                Some((id, item, armor.coverage, self.armor_profile(item)?))
+                let coverage = covered(armor, self.shield_side())?;
+                Some((id, item, coverage, self.armor_profile(item)?))
             })
             .collect();
         layers.sort_by_key(|(_, _, _, profile)| profile.layer);
         for (id, item, coverage, profile) in layers.into_iter().rev() {
+            added = added.saturating_add(self.relic_item_armor(id, unit));
+            // A later layer's relic can raise the damage from zero again.
             if unit.amount == 0 {
-                break;
+                continue;
             }
             if rolls.below(100) >= u64::from(coverage) {
                 continue;
@@ -130,6 +143,7 @@ impl World<'_> {
             }
             self.wear_armor(id, item, profile, increment);
         }
+        added
     }
 
     /// Blocking with a shield and absorbing a hit both wear the same copy.
@@ -194,7 +208,7 @@ impl World<'_> {
         let mut blocked = 0_u16;
         let buffs = self.current_bonuses();
         for mut unit in impact.units.iter().copied() {
-            let raw = unit.amount;
+            let mut raw = unit.amount;
             let hand = if report.retaliation && unit.kind == DamageType::Acid {
                 Some(if part == BodyPart::ArmL {
                     Side::Left
@@ -220,7 +234,7 @@ impl World<'_> {
                 }
             });
             guard.apply(&mut unit, percent);
-            self.protect(part, &mut unit, hand, percent);
+            raw = raw.saturating_add(self.protect(part, &mut unit, hand, percent));
             self.implant_protect(part, &mut unit, percent);
             self.shell_protect(part, &mut unit, percent);
             unit.mitigate(u32::from(self.mutation_armor(unit.kind)) * u32::from(percent) / 100);
@@ -253,13 +267,11 @@ impl World<'_> {
         self.worn_armor_ids().any(|id| {
             let item = self.instance(id).expect("worn item").kind;
             self.armor_stats(item).is_some_and(|armor| {
-                armor.coverage >= 95
-                    && [Side::Left, Side::Right]
-                        .into_iter()
-                        .any(|side| armor.covers_hand(side, self.shield_side()))
-                    && self
-                        .item_definition(item)
-                        .is_some_and(|def| !def.conductive)
+                [Side::Left, Side::Right].into_iter().any(|side| {
+                    armor.covers_hand(side, self.shield_side()) && armor.coverage_hand(side) >= 95
+                }) && self
+                    .item_definition(item)
+                    .is_some_and(|def| !def.conductive)
             })
         })
     }
@@ -313,3 +325,6 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod split_tests;

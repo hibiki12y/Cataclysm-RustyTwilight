@@ -45,6 +45,10 @@ impl Inventory<'_> {
             .or_else(|| def.fist_weapon.map(|(_, d)| d))
             .map_or(0, |d| d.max_damage)
             .max(data.armor_profile(row.kind).map_or(0, |d| d.max_damage))
+            .max(
+                data.split_armor(row.kind)
+                    .map_or(0, |s| s.profile.max_damage),
+            )
             .max(def.gun_durability.map_or(0, |d| d.max_damage))
             .max(def.pet_armor.as_ref().map_or(0, |a| a.max_damage))
             .max(

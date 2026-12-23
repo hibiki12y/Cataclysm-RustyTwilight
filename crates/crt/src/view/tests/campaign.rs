@@ -19,6 +19,7 @@ mod native_tracker;
 mod native_travel;
 mod needs;
 mod powers;
+mod relics;
 mod senses;
 mod tactics;
 mod vehicles;

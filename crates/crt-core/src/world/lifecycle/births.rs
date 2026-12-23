@@ -129,6 +129,7 @@ static BIRTHS: &[&BirthCause] = &[
     &imported::RISEN[1],
     &imported::RISEN[2],
     &imported::RISEN[3],
+    &super::breeding::LITTER,
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -181,6 +182,7 @@ impl Birth {
             side: self.side,
             born_at: self.at,
             source,
+            pet: false,
         };
         actor.offspring = Some(origin);
         actor.timers.friendly_until = origin.truce();

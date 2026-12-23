@@ -52,10 +52,13 @@ pub(super) struct MissionState {
     committed: usize,
 }
 
-/// Whether the world holds news with a time of its own: a storm or a conjured
-/// item that vanished. The screen tells of them if they came with the last action.
+/// Whether the world holds news with a time of its own: a storm, a conjured
+/// item that vanished or a tool that went out. The screen tells of them if they
+/// came with the last action.
 fn dated(world: &crt_core::World) -> bool {
-    world.storm_report().is_some() || !world.faded_items().is_empty()
+    world.storm_report().is_some()
+        || !world.faded_items().is_empty()
+        || !world.stopped_tools().is_empty()
 }
 
 /// The resident can offer a successor immediately after either response.
@@ -237,7 +240,20 @@ impl MissionState {
                                         .world
                                         .boarded_vehicle()
                                         .is_some_and(|v| v.id == report.id)
-                                    && report.produced < game.world.vehicles().count(),
+                                    && (report.produced < game.world.vehicles().count()
+                                        // A tower drops the power cables of both
+                                        // ends, and its line if it snaps.
+                                        || (report.produced + 2
+                                            <= 2 * game.world.vehicles().count()
+                                            && (game
+                                                .world
+                                                .vehicle_tows()
+                                                .iter()
+                                                .any(|t| t.tower == report.id)
+                                                || game.world.instances().any(|i| {
+                                                    i.position.is_some()
+                                                        && game.world.is_tow_cable(i.id)
+                                                })))),
                             VehicleInput::Remove | VehicleInput::Fold | VehicleInput::Cables =>
                                 report.produced == 1,
                             _ => false,

@@ -10,7 +10,8 @@ mod firestarter;
 mod members;
 mod toolmods;
 pub use actions::{
-    DrugUse, EffectDose, Instrument, SkillPractice, Transform, UseAction, UseActions, UseRule,
+    DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
+    UseAction, UseActions, UseRule,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -168,6 +169,15 @@ pub struct ItemDefinition {
     /// Turns that an active tool runs on one charge. Zero burns no charges.
     #[serde(skip)]
     pub(crate) turns_per_charge: u32,
+    /// Power that a running tool draws, in mW.
+    #[serde(skip)]
+    pub(crate) power_draw: u32,
+    /// The type that a tool becomes when its power is gone.
+    #[serde(skip)]
+    pub(crate) revert_to: Option<String>,
+    /// An effect of a running tool that only its data names.
+    #[serde(skip)]
+    pub(crate) unknown_effect: Option<crate::ToolEffect>,
     #[serde(skip)]
     pub(crate) shear_quality: u16,
     /// Bound separately so existing item and trap fingerprints remain stable.
@@ -338,6 +348,9 @@ pub(super) struct ItemCatalog {
     definitions: definitions::Definitions,
     /// Sparse index for the fast path between global charging ticks.
     timed_cells: Vec<(Item, u64)>,
+    /// `relic_data.passive_effects`, those of the parents first, and whether
+    /// the type is the powered form of a tool, which has `revert_to`.
+    pub(super) passives: BTreeMap<Item, (Vec<Value>, bool)>,
     #[cfg(feature = "lua")]
     callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -348,6 +361,7 @@ pub(super) struct ItemCatalog {
     // Helmet respirators use the new campaign rules and their own fingerprint.
     filter_hoods: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
+    pub(super) split: BTreeMap<Item, super::SplitArmor>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
@@ -442,8 +456,12 @@ impl Catalog {
         start
             .checked_add(u32::try_from(count)?)
             .context("spellbook key overflow")?;
+        let mut passives = BTreeMap::new();
         for (i, (old, def)) in extra.definitions.into_entries().enumerate() {
             let key = Item::Dynamic(start + i as u32);
+            if let Some(effects) = extra.passives.remove(&old) {
+                passives.insert(key, effects);
+            }
             // Legacy standalone books were registered as generic items only.
             if equipment {
                 if let Some(piece) = extra.blockers.remove(&old) {
@@ -470,12 +488,19 @@ impl Catalog {
                 if let Some(profile) = extra.profiles.remove(&old) {
                     self.items.profiles.insert(key, profile);
                 }
+                if let Some(split) = extra.split.remove(&old) {
+                    self.items.split.insert(key, split);
+                }
             }
             if self.items.kinds.insert(def.id.clone(), key).is_none() {
                 self.late.items.insert(def.id.clone());
             }
             self.items.definitions.insert(key, def);
         }
+        // The named enchantments of these files are not loaded. An effect that
+        // names one is listed by that name in the item information.
+        self.relics
+            .extend(super::enchantments::resolve(&passives, &Default::default()));
         Ok(count)
     }
 
@@ -575,6 +600,8 @@ struct Loaded {
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
     relic: Value,
+    passives: Vec<Value>,
+    powered: bool,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
     min_damage: Option<i32>,
@@ -884,6 +911,16 @@ impl Sources {
                     )?;
                     catalog.filter_hoods.insert(item, (stats, profile, filter));
                 }
+                let split = super::SplitArmor::read(
+                    def,
+                    &loaded.slot,
+                    &cloth,
+                    loaded.max_damage.unwrap_or(4),
+                )
+                .with_context(|| format!("{}: {id}", loaded.location))?;
+                if let Some(split) = split {
+                    catalog.split.insert(item, split);
+                }
                 if armor.is_none() {
                     if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
                         if let Ok(profile) = ArmorProfile::read(
@@ -1027,6 +1064,11 @@ impl Sources {
                 catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
+            if !loaded.passives.is_empty() {
+                catalog
+                    .passives
+                    .insert(item, (loaded.passives, loaded.powered));
+            }
             catalog
                 .definitions
                 .insert(item, Box::new(loaded.definition));
@@ -1381,15 +1423,27 @@ impl Loaded {
                     *target = u32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
             }
-            // Releases before wave 2 did not read this member, so a mod is
-            // not refused for it. The item keeps what it inherited.
-            let turns = i64::from(def.turns_per_charge);
-            match assigned(&record, "turns_per_charge", turns, Value::as_i64)
-                .and_then(|n| n.map(u32::try_from).transpose().map_err(Into::into))
-            {
-                Ok(n) => def.turns_per_charge = n.unwrap_or(def.turns_per_charge),
-                Err(e) => tolerated.push(format!("{id}: turns_per_charge: {e:#}")),
+            // Releases before wave 2 did not read these members, so a mod is
+            // not refused for them. The item keeps what it inherited.
+            for (key, target) in [
+                ("turns_per_charge", &mut def.turns_per_charge),
+                ("power_draw", &mut def.power_draw),
+            ] {
+                match assigned(&record, key, i64::from(*target), Value::as_i64)
+                    .and_then(|n| n.map(u32::try_from).transpose().map_err(Into::into))
+                {
+                    Ok(n) => *target = n.unwrap_or(*target),
+                    Err(e) => tolerated.push(format!("{id}: {key}: {e:#}")),
+                }
             }
+        }
+        if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
+                def.revert_to = Some(id.to_owned());
+            }
+        }
+        if let Some(effect) = actions::hidden_effect(record.row) {
+            def.unknown_effect = effect;
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;
@@ -1466,6 +1520,11 @@ impl Loaded {
                 }
             }
         }
+        // relic::load appends to the effects that a child inherits.
+        self.powered |= record.get("revert_to").is_some();
+        let passives = &record["relic_data"]["passive_effects"];
+        self.passives
+            .extend(passives.as_array().into_iter().flatten().cloned());
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(relic) = record.get("relic_data") {
                 self.relic = relic.clone();
@@ -1496,17 +1555,12 @@ impl Loaded {
                 self.slot[key] = n.into();
             }
         }
-        for key in [
-            "covers",
-            "use_action",
-            "resistance",
-            "armor_portion_data",
-            "consumed_slots",
-        ] {
+        for key in ["covers", "use_action", "resistance", "consumed_slots"] {
             if let Some(value) = record.get(key) {
                 self.slot[key] = value.clone();
             }
         }
+        super::protection::inherit(&mut self.slot, &record)?;
         Ok(())
     }
 }

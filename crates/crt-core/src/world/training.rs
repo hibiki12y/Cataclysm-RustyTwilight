@@ -156,6 +156,7 @@ impl World<'_> {
         let base = self.rpg_attribute(base, 3);
         (i32::from(base)
             + self.implant_stat("PER")
+            + self.relic_stat("PERCEPTION", base)
             + self.native_bonus(|e| e.perception)
             + self.spell_bonus(|r| r.perception))
         .clamp(1, self.stat_limit(20).into()) as u8

@@ -234,7 +234,12 @@ impl<'a> World<'a> {
             let covered = l.restricts_gear.iter().any(|part| match part.as_str() {
                 "hand_l" => armor.covers_hand(Side::Left, None),
                 "hand_r" => armor.covers_hand(Side::Right, None),
-                "mouth" => self.respirator(kind).is_some(),
+                "mouth" => {
+                    self.respirator(kind).is_some() || armor.is_split() && armor.covers_mouth()
+                }
+                // Single-value boots stay allowed, as before this wave.
+                "foot_l" => armor.is_split() && armor.covers_foot(Side::Left),
+                "foot_r" => armor.is_split() && armor.covers_foot(Side::Right),
                 id => BodyPart::from_id(id).is_some_and(|part| armor.covers(part)),
             });
             if !covered {
@@ -243,7 +248,8 @@ impl<'a> World<'a> {
             if def.flags.contains("OVERSIZE") || def.flags.contains("resized_large") {
                 return l.allowed_items_only;
             }
-            !(l.allow_soft_gear && def.soft)
+            let soft = def.soft || self.split_armor(kind).is_some_and(|s| s.soft);
+            !(l.allow_soft_gear && soft)
         })
     }
     pub(super) fn displace_mutation_gear(&mut self) {

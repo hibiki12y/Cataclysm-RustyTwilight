@@ -85,6 +85,7 @@ mod zones;
 pub use exports::*;
 
 use anyhow::{ensure, Context, Result};
+pub(crate) use console::TERMINAL_TEXTS;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
 
@@ -314,6 +315,9 @@ pub struct Monster<'a> {
     /// Set on every creature born in play, from a death or another cause.
     /// Rebuilt from the source population, independent of the current zone and slot.
     offspring: Option<lifecycle::Offspring>,
+    /// It grew from a species without a date of offspring into one with a
+    /// date. A load replays the growth, so this is not saved.
+    matured: bool,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,
@@ -350,6 +354,8 @@ pub struct World<'a> {
     cataclysm: Option<i64>,
     loot_zones: loot_zones::LootZones,
     features: features::Features,
+    /// The screen of the last terminal command. Never saved.
+    terminal_page: Option<Box<console::TerminalPage>>,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
     lua_stats: Option<movement::LuaStats>,
@@ -460,6 +466,7 @@ impl<'a> World<'a> {
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
+            terminal_page: None,
             community: None,
             fleet: None,
             lua_stats: None,
@@ -754,6 +761,7 @@ impl<'a> World<'a> {
             state.report = None;
             state.gun_event = None;
         }
+        self.terminal_page = None;
         self.last_weapon_wear = None;
         self.last_rust.clear();
         self.rising = None;

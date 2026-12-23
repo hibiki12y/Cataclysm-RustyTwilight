@@ -87,10 +87,27 @@ fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
     }
 }
 
+/// BN migrates old ids of an item when it loads it. Only split armor is
+/// taken over: other migrations also change contents, charges or flags.
+pub(super) fn current_id<'r>(data: &'r Catalog, id: &'r str) -> &'r str {
+    if data.item_kind(id).is_some() {
+        return id;
+    }
+    data.recipe_catalog()
+        .ok()
+        .and_then(|recipes| recipes.replacement(id))
+        .filter(|new| {
+            data.item_kind(new)
+                .is_some_and(|kind| data.split_armor(kind).is_some())
+        })
+        .unwrap_or(id)
+}
+
 impl<'r> Row<'r> {
     fn read(raw: &'r Value, data: &'r Catalog, native_world: bool, depth: u8) -> Result<Self> {
         let vars = Vars::read(raw);
         let id = raw["typeid"].as_str().context("missing BN item typeid")?;
+        let id = current_id(data, id);
         let def = data
             .item_definition(id)
             .with_context(|| format!("unknown BN item {id}"))?;

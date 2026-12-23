@@ -98,6 +98,10 @@ impl<'a> Monster<'a> {
             self.forget_feeding();
             self.timers.pet_play = None;
             self.timers.allegiance = None;
+            if let Some(origin) = self.offspring.as_mut().filter(|o| o.pet) {
+                origin.pet = false;
+                origin.side = super::Side::Wild;
+            }
             if let Some(native) = &mut self.native {
                 let n = std::sync::Arc::make_mut(native);
                 n.mood.friendly = false;

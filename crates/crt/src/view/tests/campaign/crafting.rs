@@ -753,3 +753,56 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
         assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
     }
 }
+
+/// A split garment shows each group of parts with its own values, in both
+/// languages at both widths, and a long item id drops words, never a group.
+/// Open the item list on the vest and a wetsuit, then ask the line itself.
+#[test]
+fn split_armor_lists_every_group_of_parts() {
+    let mut game = shelter();
+    let (data, _) = populated_catalog();
+    let world = &mut game.mission.world;
+    let [vest, suit] = ["ballistic_vest_heavy", "wetsuit_spring"].map(|name| {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap()
+    });
+    for (id, ko, en) in [
+        (
+            vest,
+            "몸통 100%/13  양팔·양다리 40%/6",
+            "Torso 100%/13  Arms·Legs 40%/6",
+        ),
+        (
+            suit,
+            "몸통·양팔 90%/5  양다리 30%/0",
+            "Torso·Arms 90%/5  Legs 30%/0",
+        ),
+    ] {
+        let mut list = reload(&game);
+        list.key(';').unwrap();
+        for _ in 0..40 {
+            if frame(&list, Language::En).contains(en) {
+                break;
+            }
+            list.key('s').unwrap();
+        }
+        screens(&list, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}")
+        });
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let armor = game.mission.world.armor_instance_stats(id).unwrap();
+            for number in [id, 1_234_567] {
+                for cols in [MIN_COLS, 80] {
+                    let cols = usize::from(cols);
+                    let line = view.split_status(number, armor, "", "", cols);
+                    assert!(line.contains(language.text(ko, en)), "{line}");
+                    assert!(line.width() <= cols, "{line}");
+                }
+            }
+        }
+    }
+}

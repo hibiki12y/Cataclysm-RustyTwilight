@@ -1,6 +1,7 @@
 //! Store physical batches, not the derived inventory counts, ground piles or
 //! load. Rebuild those indexes from checked disjoint ranges on restoration.
 
+use super::active;
 use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
@@ -96,6 +97,9 @@ pub(in crate::world) struct Record {
     load: Option<(String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loose: Option<u16>,
+    /// Solid items inside, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    contents: Vec<Record>,
 }
 
 /// Track ranges, never allocate by id. A long game may have very few live
@@ -173,6 +177,7 @@ impl World<'_> {
                     .flatten()
                     .map(|part| &part.batch),
             )
+            .chain(self.items.nested.batches().map(|(_, b)| b))
         {
             add(batch.kind);
             if self.gun_mods_enabled() {
@@ -262,7 +267,11 @@ impl World<'_> {
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
             }
-            if self.tracks_seals() {
+            if let Some(split) = self.split_armor(kind) {
+                let cloth = definition.map(|d| (d.wet_loss, d.wind_resist));
+                hash.record(&("BN split armor", split.soft, cloth))?;
+            }
+            if self.tracks_seals() || !self.items.nested.is_empty() {
                 hash.record(&definition.map(|d| {
                     (
                         d.preserves,
@@ -337,7 +346,18 @@ impl World<'_> {
                         .map(|m| (&m.modes, m.mode_difficulty)),
                 ))?;
             }
+            if self.active_tools_enabled() {
+                if let Some(d) = definition.filter(|d| active::is_tool(d)) {
+                    hash.record(&(
+                        "BN running tool",
+                        (d.turns_per_charge, d.power_draw, d.charges_per_use),
+                        (d.tool_capacity, d.tool_initial, &d.tool_cells),
+                        (&d.revert_to, &d.flags, active::refusal(d)),
+                    ))?;
+                }
+            }
             self.record_uses(kind, &mut hash)?;
+            self.record_relic_rules(kind, &mut hash)?;
             if self.ranged_enabled() {
                 hash.record(&(
                     data.gun_stats(kind),
@@ -399,6 +419,16 @@ impl World<'_> {
                 .get(&holder)
                 .map(|load| (self.item_id(load.ammo).to_owned(), load.rounds)),
             loose: self.items.portions.get(&id).copied(),
+            contents: self
+                .items
+                .nested
+                .children(id)
+                .iter()
+                .map(|&child| {
+                    let batch = *self.items.nested.get(child).expect("listed child");
+                    self.save_record((child, batch))
+                })
+                .collect(),
         }
     }
 
@@ -588,6 +618,9 @@ impl World<'_> {
                     && state.magazine.is_none(),
                 "invalid item state"
             );
+            if let Some(used) = state.running {
+                self.check_running(kind, installed, used, obj.charges)?;
+            }
             self.items.native.insert(obj.id, state.clone());
         }
         if let Some(history) = &obj.provenance {
@@ -601,15 +634,151 @@ impl World<'_> {
         Ok(batch)
     }
 
+    /// A state of a running tool that play can reach.
+    pub(super) fn check_running(
+        &self,
+        kind: Item,
+        installed: bool,
+        used: u32,
+        charges: Option<u32>,
+    ) -> Result<()> {
+        let def = self.item_definition(kind).context("running non-item")?;
+        ensure!(
+            self.active_tools_enabled()
+                && !installed
+                && active::is_tool(def)
+                && active::cannot_run(def).is_none()
+                && active::left_running(self.map.catalog(), self.item_id(kind)),
+            "this item cannot run"
+        );
+        let most = if def.turns_per_charge > 0 {
+            def.turns_per_charge
+        } else if def.power_draw > 0 {
+            999_999
+        } else {
+            0
+        };
+        ensure!(used <= most, "invalid used part of a charge");
+        ensure!(
+            def.tool_capacity == 0 || charges.is_some(),
+            "a running tool without its charge"
+        );
+        Ok(())
+    }
+
     fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
+        let batch = self.restore_outer(rec, ids)?;
+        self.restore_contents(rec, batch, 0, ids)?;
+        Ok(batch)
+    }
+
+    /// The items inside `rec`, which is at `level`. Only the shape is checked,
+    /// because BN writes overfull containers, contents in items without a
+    /// container slot, buckets, sealed packages and digital media.
+    fn restore_contents(
+        &mut self,
+        rec: &Record,
+        parent: Batch,
+        level: usize,
+        ids: &mut Ids,
+    ) -> Result<()> {
+        if rec.contents.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            self.in_wave(crate::gates::ITEMS_NESTED_STORAGE_CORE),
+            "items inside items need the rules of wave {}",
+            crate::gates::ITEMS_NESTED_STORAGE_CORE
+        );
+        let id = rec.object.id;
+        ensure!(
+            level + 1 < super::nesting::MAX_LEVEL,
+            "items are nested too deep"
+        );
+        ensure!(
+            parent.units() == 1
+                && parent.contents.is_none()
+                && !self
+                    .item_definition(parent.kind)
+                    .is_some_and(|d| d.count_by_charges),
+            "invalid item with contents"
+        );
+        for child in &rec.contents {
+            let batch = self.restore_outer(child, ids)?;
+            let loose = self
+                .item_definition(batch.kind)
+                .is_some_and(|d| d.liquid && d.count_by_charges);
+            ensure!(
+                batch.position.is_none() && batch.units() == 1 && !loose,
+                "invalid item inside another"
+            );
+            ensure!(
+                child
+                    .object
+                    .native
+                    .as_ref()
+                    .map_or(true, |s| s.fuse.is_none()),
+                "a lit explosive cannot be inside another item"
+            );
+            ensure!(
+                !self.tool_running(child.object.id),
+                "a running tool cannot be inside another item"
+            );
+            // A nested item is not in the pocket.
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("restored item")
+                .carried -= batch.count;
+            self.items.nested.insert(id, child.object.id, batch);
+            self.restore_contents(child, batch, level + 1, ids)?;
+        }
+        Ok(())
+    }
+
+    fn restore_outer(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
         let batch = self.restore_object(&rec.object, ids, false)?;
         let id = rec.object.id;
         let data = self.map.catalog();
         // A death can place rounds or a detached, loaded magazine even
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
-        if rec.magazine.is_some() || rec.load.is_some() {
-            let detached = rec.magazine.is_none() && data.magazine_stats(batch.kind).is_some();
+        // A running tool holds the cell that powers it.
+        let tool = data.definition_for_item(batch.kind).filter(|d| {
+            active::takes_cell(d)
+                && rec
+                    .object
+                    .native
+                    .as_ref()
+                    .is_some_and(|s| s.running.is_some())
+        });
+        let draws = tool
+            .is_some_and(|d| d.power_draw > 0 || d.turns_per_charge > 0 || d.charges_per_use > 0);
+        ensure!(
+            !draws || rec.magazine.is_some(),
+            "a running tool without its cell"
+        );
+        if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
+            ensure!(
+                batch.units() == 1 && rec.load.is_none() && rec.loose.is_none(),
+                "unexpected ammunition state"
+            );
+            let cell = self.restore_object(mag, ids, true)?;
+            ensure!(
+                def.tool_cells.contains(&mag.kind) && cell.stored_charges.is_some(),
+                "invalid cell of a running tool"
+            );
+            self.items.ammo.installed.insert(
+                id,
+                Installed {
+                    id: mag.id,
+                    batch: cell,
+                },
+            );
+        }
+        let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
+        if rec_magazine.is_some() || rec.load.is_some() {
+            let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
                 (self.ranged_enabled() || salvaged && detached) && batch.units() == 1,
                 "unexpected ammunition state"
@@ -681,7 +850,7 @@ impl World<'_> {
         }
         let mut holder = id;
         let mut magazine = None;
-        if let Some(mag) = &rec.magazine {
+        if let Some(mag) = rec_magazine {
             let gun = gun.context("magazine without gun")?;
             let inserted = self.restore_object(mag, ids, true)?;
             ensure!(

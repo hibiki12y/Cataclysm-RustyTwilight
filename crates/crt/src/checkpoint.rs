@@ -936,6 +936,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
                     data.item_definition(id).map(|d| d.conductive),
                 ),
             )?;
+            if let Some(split) = initial.world.split_armor(kind) {
+                serde_json::to_writer(&mut bytes, &("split armor", id, split))?;
+            }
         }
     }
     if let Some(hash) = initial.world.trap_rules_hash() {
