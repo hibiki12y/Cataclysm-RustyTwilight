@@ -2612,6 +2612,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 state.insert("perceived_pain".into(), game.world.perceived_pain().into());
             }
             visible["speed_penalty"] = needs.speed_penalty().into();
+            if let Some(debt) = game.world.deprivation() {
+                visible["sleep_deprived"] = json!({
+                    "level": debt.intensity, "strength": debt.strength,
+                    "dexterity": debt.dexterity, "perception": debt.perception,
+                    "intelligence": debt.intelligence, "speed": debt.speed,
+                });
+            }
             result["needs"] = visible;
         }
         if let Some(calendar) = game.calendar() {
