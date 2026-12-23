@@ -197,5 +197,4 @@ impl World<'_> {
 }
 
 #[cfg(test)]
-#[path = "practice_tests.rs"]
 mod tests;
