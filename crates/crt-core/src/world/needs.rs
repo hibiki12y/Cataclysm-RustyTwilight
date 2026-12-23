@@ -373,7 +373,6 @@ impl World<'_> {
         }
         if self.in_wave(super::gates::SM_SLEEP) {
             self.map.catalog().check_mutation_traits()?;
-            needs.sleep_data = Some(self.sleep_data());
         }
         self.needs = Some(needs);
         self.resize_reserve();
@@ -452,6 +451,10 @@ impl World<'_> {
             n.sleep.attempt_over();
         }
         n.live.lost_moves = 0;
+        if n.sleep_data.is_none() {
+            let data = Some(self.sleep_data());
+            self.needs.as_mut().expect("needs enabled").sleep_data = data;
+        }
         // Each second in BN's order, so that a long action and many short
         // ones give the same result.
         let end = self.elapsed_moves;

@@ -77,19 +77,22 @@ fn refused_food_and_carried_drinks_preserve_physical_ids() {
 }
 
 /// Dehydration on the fifth day stops a requested 24-hour wait exactly
-/// at the lethal tick. A second process can inspect the same death.
+/// at the lethal tick. Naps of sleep debt end some of the waits early. A second process can inspect the same death.
 #[test]
 fn dehydration_stops_time_and_survives_reload() {
     let crt = Sandbox::new("");
-    let alive = crt.replay(&["--campaign", "--replay", "~7~7~7~7", "--save", SAVE]);
-    assert_eq!(alive["needs"]["thirst"], 1152);
+    let alive = crt.replay(&["--campaign", "--replay", &"~7".repeat(11), "--save", SAVE]);
+    assert_eq!(alive["needs"]["thirst"], 1123);
     let dead = crt.replay(&["--load", SAVE, "--replay", "~7", "--save", SAVE]);
     assert_eq!(dead["phase"], "dead");
     assert_eq!(dead["hp"], 0);
     assert_eq!(dead["needs"]["death"], "dehydration");
     assert_eq!(dead["elapsed_moves"], 36_000_000);
     assert_eq!(dead, crt.replay(&["--load", SAVE, "--replay", ""]));
-    assert_eq!(dead, crt.replay(&["--campaign", "--replay", "~7~7~7~7~7"]));
+    assert_eq!(
+        dead,
+        crt.replay(&["--campaign", "--replay", &"~7".repeat(12)])
+    );
 }
 
 /// Re-saving an actual pre-metabolism game must not create rations,
