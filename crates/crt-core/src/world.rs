@@ -438,6 +438,8 @@ pub struct World<'a> {
     charger: Option<Point>,
     items: items::Items,
     last_pickups: Vec<(Item, u32)>,
+    /// See [`World::haul_report`].
+    haul_report: Option<HaulReport>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -548,6 +550,7 @@ impl<'a> World<'a> {
             charger: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
+            haul_report: None,
             own_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
@@ -774,6 +777,7 @@ impl<'a> World<'a> {
         self.blocked_damage = 0;
         self.last_hit = None;
         self.last_pickups.clear();
+        self.haul_report = None;
         self.own_pickups.clear();
         self.healed = 0;
         self.last_treated = None;
@@ -820,6 +824,7 @@ impl<'a> World<'a> {
         let mut silent = false;
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
             && matches!(action, Action::Step(_) | Action::Wait);
+        let mut haul_from = None;
         let result = match action {
             Action::Step(_) if self.knocked_down() => {
                 self.try_stand();
@@ -1025,6 +1030,7 @@ impl<'a> World<'a> {
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
                             self.spend_mech_power(self.mech_step_cost());
+                            haul_from = self.haul_step(target);
                             self.arrive(target);
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
@@ -1085,6 +1091,9 @@ impl<'a> World<'a> {
             load,
             matches!(action, Action::Reach(_)),
         );
+        if let Some(old) = haul_from {
+            self.follow_haul(old);
+        }
         result
     }
 

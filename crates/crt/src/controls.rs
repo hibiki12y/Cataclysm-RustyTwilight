@@ -36,7 +36,7 @@ mod rest;
 pub(crate) mod riding;
 mod throws;
 mod toolmods;
-mod transfer;
+pub(crate) mod transfer;
 mod turrets;
 mod unfinished;
 pub(crate) mod uses;
@@ -296,6 +296,8 @@ pub struct Session<'a> {
     pub powers: PowersMenu,
     pub tactics: TacticsMenu,
     pub character_page: usize,
+    /// The length of the history when a change of pace last ended a haul.
+    haul_ended: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
@@ -348,6 +350,7 @@ impl<'a> Session<'a> {
             powers: PowersMenu::default(),
             tactics: TacticsMenu::default(),
             character_page: 0,
+            haul_ended: 0,
             character_offset: 0,
             aim: None,
             menu: ItemMenu::default(),
@@ -418,6 +421,14 @@ impl<'a> Session<'a> {
         );
         self.commands = commands.to_owned();
         self.committed = committed;
+        // A haul may have ended at any change of pace before the save, and
+        // the game does not tell which. Keep all of those changes.
+        let hauls = crt_core::gates::UI_ADVANCED_INVENTORY;
+        self.haul_ended = if self.mission.world.in_wave(hauls) {
+            committed
+        } else {
+            0
+        };
         Ok(())
     }
 
@@ -441,7 +452,9 @@ impl<'a> Session<'a> {
         // Older action-only files are limited to 1 MiB and must be compared
         // verbatim on upgrade. Trim longer live histories in blocks.
         if self.commands.len() > 1024 * 1024 {
-            self.commands.drain(..history_offset(&self.commands));
+            let trimmed = history_offset(&self.commands);
+            self.commands.drain(..trimmed);
+            self.haul_ended = self.haul_ended.saturating_sub(trimmed);
         }
         self.committed = self.commands.len();
         self.report = None;
@@ -571,8 +584,12 @@ impl<'a> Session<'a> {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
                 // Between paid actions, three successful toggles are equivalent to one.
                 // Keep a pair when the last message reports a return to the original pace.
+                // The change that ended a haul must stay in the history.
+                if self.mission.world.haul_report().is_some_and(|r| r.stopped) {
+                    self.haul_ended = self.commands.len();
+                }
                 let changes = pace_changes(&self.commands);
-                if changes > 2 {
+                if changes > 2 && self.haul_ended <= self.commands.len() - 2 {
                     self.commands.truncate(self.commands.len() - 2);
                 }
                 self.commit(Told::Pace { again: changes > 1 });
@@ -1155,6 +1172,7 @@ impl<'a> Session<'a> {
                 self.legacy_pickup = None;
                 self.commands.clear();
                 self.committed = 0;
+                self.haul_ended = 0;
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();

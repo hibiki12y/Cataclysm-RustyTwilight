@@ -15,4 +15,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &mobility::actions::PANEL,
     &zones::PANEL,
     &dormant::PANEL,
+    &transfer::PANEL,
 ];

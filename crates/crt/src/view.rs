@@ -54,7 +54,7 @@ mod tactics;
 #[cfg(test)]
 mod tests;
 mod toolmods;
-mod transfer;
+pub(crate) mod transfer;
 mod traps;
 mod treatment;
 mod unfinished;

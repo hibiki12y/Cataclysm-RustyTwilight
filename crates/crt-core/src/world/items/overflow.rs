@@ -58,7 +58,7 @@ impl crate::Catalog {
 }
 
 /// BN mapbuffer.cpp MAX_ITEM_IN_SQUARE.
-const MAX_ITEMS_IN_SQUARE: usize = 4096;
+pub(super) const MAX_ITEMS_IN_SQUARE: usize = 4096;
 /// add_item_or_charges searches this far for overflow.
 const OVERFLOW_RADIUS: i32 = 2;
 /// pathfinding_settings max_length: 4 times the radius.
@@ -321,7 +321,7 @@ impl World<'_> {
     }
 
     /// Volume and item count already on a square, leaving out `moving`.
-    fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
+    pub(super) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
         self.instances()
             .filter(|it| it.position == Some(at) && !moving.contains(&it.id))
             .fold((0, 0), |(volume, count), it| {

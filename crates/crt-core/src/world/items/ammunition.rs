@@ -156,9 +156,12 @@ impl World<'_> {
     /// A detached magazine retains the same rounds when dropped or reinserted.
     pub fn magazine_load(&self, id: u64) -> Option<(Item, u16)> {
         let load = self.items.ammo.loads.get(&id)?;
-        self.map
-            .catalog()
-            .magazine_stats(self.items.batch(id)?.1.kind)?;
+        // A magazine in a cargo hold is not among the batches.
+        let kind = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => self.items.batch(id)?.1.kind,
+        };
+        self.map.catalog().magazine_stats(kind)?;
         Some((load.ammo, load.rounds))
     }
 
