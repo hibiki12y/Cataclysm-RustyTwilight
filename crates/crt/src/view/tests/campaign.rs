@@ -42,6 +42,20 @@ fn campaign(kit: Option<&str>) -> Session<'static> {
     Session::new(start.build(data, Some(maps)).unwrap())
 }
 
+/// A campaign of 0.209.0, where the jacket does not slow a dodge yet. The
+/// walks to the city rely on the blows of that release.
+fn released() -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
 /// Match the CLI startup path so the checkpoint can reconstruct its BN input.
 fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'static> {
     let (data, maps) = populated_catalog();
@@ -222,7 +236,7 @@ fn cycling_exits_updates_both_maps_and_does_not_move_the_survivor() {
 /// round trip marks both regions as visited and a restart clears the chart.
 #[test]
 fn arrival_gate_and_selected_direction_survive_a_round_trip() {
-    let mut game = campaign(None);
+    let mut game = released();
     let initial = frame(&game, Language::En);
     // A guard interrupts the initial walk. Equip the bat and jacket, then
     // resume after each contact until the east gate is reachable.
@@ -273,7 +287,7 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
 /// valley. The local map name, address and trail connections all change.
 #[test]
 fn a_third_region_keeps_previous_visits_and_marks_trails() {
-    let mut game = campaign(None);
+    let mut game = released();
     game.replay("aeddvag>>>>>>>>d>d").unwrap();
     screens(&game, |lang, screen| {
         assert!(
