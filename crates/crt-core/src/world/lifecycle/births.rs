@@ -182,6 +182,7 @@ impl Birth {
             side: self.side,
             born_at: self.at,
             source,
+            pet: false,
         };
         actor.offspring = Some(origin);
         actor.timers.friendly_until = origin.truce();

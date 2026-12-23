@@ -85,6 +85,7 @@ impl Monster<'_> {
         if let Some(origin) = self.offspring {
             return Allegiance {
                 friendly: origin.friendly(),
+                pet: origin.pet().then_some(1),
                 ..Default::default()
             };
         }

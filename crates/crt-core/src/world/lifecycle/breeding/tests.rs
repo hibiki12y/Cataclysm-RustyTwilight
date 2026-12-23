@@ -209,8 +209,8 @@ fn young_are_born_near_their_parent() {
     assert_eq!(baby.spawn_index, super::super::SlotRange::Births.start());
 }
 
-/// A pet's young are friendly without the pet effect, and its eggs carry
-/// SPAWN_FRIENDLY. A NO_BREED species never bears but keeps its date.
+/// A pet's young are pets, as map::spawn_monsters makes them, and its eggs
+/// carry SPAWN_FRIENDLY. A NO_BREED species never bears but keeps its date.
 #[test]
 fn pets_have_friendly_young_and_no_breed_species_none() {
     for id in ["cow", "hen"] {
@@ -227,7 +227,7 @@ fn pets_have_friendly_young_and_no_breed_species_none() {
                 .iter()
                 .find(|m| m.kind.id() == "young")
                 .unwrap();
-            assert!(baby.bn_friendly() && !baby.bn_pet_effect());
+            assert!(baby.bn_friendly() && baby.bn_pet_effect());
         } else {
             let egg = w.instances().find(|i| w.item_id(i.kind) == "egg").unwrap();
             assert!(w.friendly_egg(egg.id));
@@ -245,6 +245,224 @@ fn pets_have_friendly_young_and_no_breed_species_none() {
         reach(&mut w, midnight_after(PERIOD));
         assert_eq!((young(&w), next_date(&w)), (0, 2 * PERIOD));
     }
+}
+
+const HOME: Point = Point { x: 4, y: 4 };
+
+/// A campaign of BN's data with everything that riding animals need, and one
+/// animal of `id` next to the survivor, who carries cattle fodder.
+fn farm(id: &str, seed: u64) -> World<'static> {
+    let data = crate::catalog::checkout::data();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".........";9],"fill_ter":"t_floor"})).unwrap();
+    let map = spec.build(data).unwrap();
+    let mut w = World::from_frontier(
+        crate::GeneratedMap {
+            map,
+            spawns: vec![crate::Spawn::new(SpawnKind::Monster, id, HOME, 1)],
+        },
+        seed,
+        at(3, 4),
+    )
+    .unwrap();
+    let survivor = crate::Survivor::new(data);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(survivor).unwrap();
+    let mut profile = crate::character::CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("survival".into(), 5);
+    w.enable_training(&profile).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(seed).unwrap();
+    let calendar = crate::Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_animal_care().unwrap();
+    let food = w.place_single_by_id(HOME, "cattlefodder").unwrap();
+    assert!(matches!(w.pickup(food), crate::Outcome::PickedUp(_)));
+    w
+}
+
+fn farm_load(id: &str, seed: u64, saved: Value) -> World<'static> {
+    let saved: WorldSnapshot = serde_json::from_value(saved).unwrap();
+    let mut fresh = farm(id, seed);
+    fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    fresh
+}
+
+/// The first midnight at or after `moves` of this world's own calendar.
+fn night(w: &World<'_>, moves: u64) -> u64 {
+    let calendar = w.companion_calendar();
+    let second = calendar.seconds(moves);
+    moves + (second.div_ceil(DAY_SECONDS) * DAY_SECONDS - second) * SECOND
+}
+
+fn first_date(w: &World<'_>) -> u64 {
+    *w.features.breeding.as_ref().unwrap().next[w.active_zone()]
+        .values()
+        .next()
+        .unwrap()
+}
+
+/// A cow tamed with pet food is BN's pet: its calf is a pet too, and stays
+/// one after a save and load. Without the food the calf is wild.
+#[test]
+fn a_fed_cow_has_a_pet_calf() {
+    for fed in [true, false] {
+        let mut born = 0;
+        for seed in 0..12 {
+            let mut w = farm("mon_cow", seed);
+            if fed {
+                w.feed_animal(crate::Direction::East).unwrap();
+            } else {
+                w.advance_time(1).unwrap();
+            }
+            let midnight = night(&w, first_date(&w));
+            reach(&mut w, midnight);
+            let calves: Vec<_> = w
+                .monsters()
+                .iter()
+                .filter(|m| m.kind.id() == "mon_cow_calf")
+                .collect();
+            if calves.is_empty() {
+                continue;
+            }
+            born += 1;
+            for calf in calves {
+                assert_eq!(
+                    (calf.bn_friendly(), calf.bn_pet_effect(), calf.leash_pet()),
+                    (fed, fed, fed)
+                );
+            }
+            let back = farm_load("mon_cow", seed, save(&w));
+            assert_eq!(save(&back), save(&w));
+            assert!(back
+                .monsters()
+                .iter()
+                .filter(|m| m.kind.id() == "mon_cow_calf")
+                .all(|m| m.bn_pet_effect() == fed));
+        }
+        assert!(born > 0);
+    }
+}
+
+/// The pup of a fed dog is a pet of a mountable species without any food of
+/// its own, so it has the pet rules of riding animals at once.
+#[test]
+fn a_pet_born_animal_counts_as_tamed() {
+    let mut pups = 0;
+    for seed in 0..12 {
+        let mut w = farm("mon_dog", seed);
+        let now = w.elapsed_moves;
+        w.zombies[0].accept_food(now);
+        w.advance_time(1).unwrap();
+        let midnight = night(&w, first_date(&w));
+        reach(&mut w, midnight);
+        for pup in w.monsters().iter().filter(|m| m.kind.id() == "mon_dog_pup") {
+            assert!(pup.is_animal_mount());
+            pups += 1;
+        }
+    }
+    assert!(pups > 0);
+}
+
+/// The saved birth time of the item with this id.
+fn born_at(value: &Value, id: u64) -> Option<i64> {
+    let rows: Box<dyn Iterator<Item = &Value>> = match value {
+        Value::Object(map) if map.get("id") == Some(&id.into()) && map.contains_key("born_at") => {
+            return map["born_at"].as_i64();
+        }
+        Value::Object(map) => Box::new(map.values()),
+        Value::Array(rows) => Box::new(rows.iter()),
+        _ => return None,
+    };
+    rows.into_iter().find_map(|row| born_at(row, id))
+}
+
+/// BN lays the egg with the date as its birthday. A hen whose date passed
+/// some days before the call leaves an egg of that age.
+#[test]
+fn a_laid_egg_is_as_old_as_its_date() {
+    let mut eggs = 0;
+    for seed in 0..12 {
+        let mut w = farm("mon_chicken", seed);
+        w.advance_time(1).unwrap();
+        let due = first_date(&w);
+        let midnight = night(&w, due + 3 * DAYS);
+        reach(&mut w, midnight);
+        for egg in w
+            .instances()
+            .filter(|i| w.item_id(i.kind) == "egg_chicken")
+        {
+            let born = born_at(&save(&w), egg.id).expect("saved egg");
+            // The age is whole seconds, measured in the second that ends here.
+            assert!(born.abs_diff(due as i64) < SECOND, "{born} {due}");
+            eggs += 1;
+        }
+    }
+    assert!(eggs > 0);
+}
+
+/// A parent that ate in the last day raises the largest litter by 30 percent.
+#[test]
+fn a_fed_parent_in_a_world_has_the_larger_litter() {
+    let most = |fed: bool| {
+        (0..60)
+            .map(|seed| {
+                let mut w = yard("herd", seed);
+                let midnight = midnight_after(PERIOD);
+                if fed {
+                    w.zombies[0].accept_food(midnight - SECOND);
+                }
+                reach(&mut w, midnight);
+                young(&w)
+            })
+            .max()
+            .unwrap()
+    };
+    assert!(most(false) <= 20);
+    assert!((21..=26).contains(&most(true)));
+}
+
+/// monster::on_load acts on a date that passed while the survivor was away,
+/// without waiting for midnight, and a save in between changes nothing.
+#[test]
+fn a_return_acts_on_a_passed_date_at_once() {
+    let seed = seed_for("hen", true);
+    let mut w = yard("hen", seed);
+    reach(&mut w, PERIOD - 7200 * SECOND);
+    w.enter_zone("far", Some(empty())).unwrap();
+    reach(&mut w, PERIOD + 7200 * SECOND);
+    assert!(PERIOD + 7200 * SECOND < midnight_after(PERIOD));
+    w.enter_zone("valley", None).unwrap();
+    let mut back = load(yard("hen", seed), save(&w)).unwrap();
+    assert_eq!(save(&back), save(&w));
+    w.advance_time(1).unwrap();
+    back.advance_time(1).unwrap();
+    assert!(eggs(&w) > 0);
+    assert_eq!(next_date(&w), 2 * PERIOD);
+    assert_eq!(save(&back), save(&w));
+}
+
+/// A dead creature keeps no date.
+#[test]
+fn the_dead_lose_their_dates() {
+    let mut w = yard("cow", 0);
+    w.advance_time(1).unwrap();
+    assert_eq!(next_date(&w), PERIOD);
+    w.kill_monster(0);
+    w.advance_time(1).unwrap();
+    assert!(w.features.breeding.as_ref().unwrap().next["valley"].is_empty());
+    let saved = save(&w);
+    assert_eq!(save(&load(yard("cow", 0), saved.clone()).unwrap()), saved);
 }
 
 /// A SUMMER species bears nothing for a spring date and can for a summer one.
@@ -344,6 +562,13 @@ fn restores_reject_impossible_dates() {
     reject(&|v| v["features"]["breeding"]["next"]["valley"]["0"] = u64::MAX.into());
     reject(&|v| v["features"]["breeding"]["next"]["nowhere"] = json!({"0": 1}));
     reject(&|v| v["features"]["breeding"]["friendly_eggs"] = json!([99]));
+    // A date before any interval has passed, one sooner than the parent is
+    // old enough for, a birth that never happened and a map never left.
+    reject(&|v| v["features"]["breeding"]["next"]["valley"]["0"] = 0.into());
+    reject(&|v| v["features"]["breeding"]["next"]["valley"]["0"] = (PERIOD - 1).into());
+    let unborn = (super::super::SlotRange::Births.start() + 90).to_string();
+    reject(&|v| v["features"]["breeding"]["next"]["valley"][unborn.as_str()] = PERIOD.into());
+    reject(&|v| v["features"]["breeding"]["returned"] = "nowhere".into());
 }
 
 /// A campaign of 0.209.0 keeps its rules: no date, no young, no new field.

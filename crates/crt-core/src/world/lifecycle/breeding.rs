@@ -21,12 +21,17 @@ const DAY_SECONDS: u64 = 86_400;
 /// reproduce takes a square at most this far from the parent for each baby.
 const REACH: i32 = 3;
 
-/// The young of a living parent. Its maker is the parent species.
+/// The young of a living parent. Its maker is the parent species. A friendly
+/// one is the young of a pet and is a pet itself (SpawnDisp_Pet).
 pub(in crate::world) static LITTER: BirthCause = BirthCause {
     name: "litter",
     wave: gates::ANIMAL_BREEDING,
     allows: |data, birth| litter_of(data, birth),
-    shape: |_, _| {},
+    shape: |young, birth| {
+        if let Some(origin) = &mut young.offspring {
+            origin.pet = birth.side == Side::Friendly;
+        }
+    },
 };
 
 fn litter_of(data: &Catalog, birth: &Birth) -> bool {
@@ -54,6 +59,14 @@ pub(in crate::world) struct State {
     /// Item ids of eggs that a pet laid: BN's SPAWN_FRIENDLY item flag.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     friendly_eggs: BTreeSet<u64>,
+    /// The map that was entered again after time away. Its next step acts on
+    /// every date that has passed, as monster::on_load does.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    returned: Option<String>,
 }
 
 /// One living creature with a date.
@@ -114,6 +127,49 @@ impl World<'_> {
             .is_some_and(|s| s.friendly_eggs.contains(&id))
     }
 
+    /// The survivor came back to a map that was left at `paused_at`.
+    pub(in crate::world) fn breed_on_return(&mut self, paused_at: u64) {
+        if paused_at < self.elapsed_moves {
+            let zone = self.active_zone().to_owned();
+            if let Some(state) = &mut self.features.breeding {
+                state.returned = Some(zone);
+            }
+        }
+    }
+
+    /// Drop the dates of the creatures that died on this map.
+    fn forget_dead_parents(&mut self) {
+        let zone = self.zones.active.as_deref().unwrap_or("valley");
+        let (Some(state), Some(population)) = (
+            self.features.breeding.as_mut(),
+            self.lifecycle.as_ref().and_then(|l| l.zones.get(zone)),
+        ) else {
+            return;
+        };
+        for (&slot, _) in population.changed.iter().filter(|(_, fate)| fate.dead) {
+            let (home, original, _) = migration::origin(&population.visitors, zone, slot, 0);
+            if let Some(dates) = state.next.get_mut(home) {
+                dates.remove(&original);
+            }
+        }
+    }
+
+    /// The shortest and the longest time between two dates, in moves.
+    fn breeding_intervals(&self) -> (u64, u64) {
+        let scaling = self.breeding_scaling();
+        let season = self.companion_calendar().season_days();
+        let all = self.map.catalog().monster_definitions().filter_map(|d| {
+            d.life
+                .breeding
+                .interval(d.flags.contains("ANIMAL"), scaling, season)
+        });
+        let (short, long) = all.fold((u64::MAX, 0), |(a, b), n| (a.min(n), b.max(n)));
+        (
+            short.saturating_mul(SECOND),
+            long.saturating_mul(SECOND),
+        )
+    }
+
     fn breeding_parents(&self) -> Vec<Parent> {
         let Some(population) = self
             .lifecycle
@@ -160,7 +216,11 @@ impl World<'_> {
         if !rule.bears() || parent.has_monster_flag("NO_BREED") {
             return;
         }
-        let pet = parent.bn_friendly() && parent.bn_pet_effect();
+        // BN's is_pet. Food and mission gifts make a pet without a record
+        // of its allegiance.
+        let pet = parent.tamed_by_feeding()
+            || parent.mission_pet.is_some()
+            || parent.bn_friendly() && parent.bn_pet_effect();
         let count = rule.litter_size(parent.well_fed_until() > self.elapsed_moves, rolls);
         let at = parent.position;
         if let Some(young) = &rule.monster {
@@ -246,6 +306,15 @@ impl Subsystem for State {
         if world.hp == 0 {
             return;
         }
+        world.forget_dead_parents();
+        let zone = world.active_zone().to_owned();
+        let returned = world
+            .features
+            .breeding
+            .as_mut()
+            .filter(|s| s.returned.as_deref() == Some(zone.as_str()))
+            .and_then(|s| s.returned.take())
+            .is_some();
         let parents = world.breeding_parents();
         if parents.is_empty() {
             return;
@@ -283,7 +352,14 @@ impl Subsystem for State {
                 let from = if parent.grown { now } else { parent.born };
                 from.saturating_add(interval)
             });
-            if calendar.seconds(next) > midnight {
+            // A loaded creature waits for midnight; one that the survivor
+            // comes back to does not.
+            let waits = if returned {
+                next > now
+            } else {
+                calendar.seconds(next) > midnight
+            };
+            if waits {
                 continue;
             }
             let mut hash = Fingerprint::new();
@@ -315,29 +391,57 @@ impl Subsystem for State {
             self.rules == world.breeding_rules(),
             "reproduction rules changed"
         );
-        let data = world.map.catalog();
-        let scaling = world.breeding_scaling();
-        let season = world.companion_calendar().season_days();
-        let longest = data
-            .monster_definitions()
-            .filter_map(|d| {
-                d.life
-                    .breeding
-                    .interval(d.flags.contains("ANIMAL"), scaling, season)
-            })
-            .max()
-            .unwrap_or(0)
-            .saturating_mul(SECOND);
+        let (shortest, longest) = world.breeding_intervals();
         let latest = world.elapsed_moves.saturating_add(longest);
         for (home, dates) in &self.next {
-            ensure!(life.zones.contains_key(home), "date on a map never visited");
+            let population = life.zones.get(home).context("date on a map never visited")?;
+            let births = super::SlotRange::Births.start();
             ensure!(
-                dates.iter().all(
-                    |(&slot, &next)| slot < super::SlotRange::Summons.start() && next <= latest
-                ),
+                dates.iter().all(|(&slot, &next)| {
+                    slot < super::SlotRange::Summons.start()
+                        && (super::SlotRange::of(slot) != super::SlotRange::Births
+                            || slot - births < population.births.len())
+                        && (shortest..=latest).contains(&next)
+                }),
                 "impossible date of offspring"
             );
         }
+        // A first date is one interval after its creature appeared.
+        let maps = std::iter::once((world.active_zone(), &world.zombies)).chain(
+            world
+                .zones
+                .parked
+                .iter()
+                .map(|(id, zone)| (id.as_str(), &zone.monsters)),
+        );
+        for (zone, monsters) in maps {
+            let Some(population) = life.zones.get(zone) else {
+                continue;
+            };
+            for m in monsters {
+                let slot = m.spawn_index;
+                let (home, original, born) = migration::origin(
+                    &population.visitors,
+                    zone,
+                    slot,
+                    population.born(slot),
+                );
+                let born = m.mission_pet.as_ref().map_or(born, |p| p.at);
+                ensure!(
+                    self.next
+                        .get(home)
+                        .and_then(|dates| dates.get(&original))
+                        .map_or(true, |&next| next >= born.saturating_add(shortest)),
+                    "offspring due before its parent"
+                );
+            }
+        }
+        ensure!(
+            self.returned
+                .as_ref()
+                .map_or(true, |zone| life.zones.contains_key(zone)),
+            "return to a map never visited"
+        );
         ensure!(
             self.friendly_eggs
                 .iter()

@@ -57,11 +57,19 @@ pub(in crate::world) struct Offspring {
     /// The first instant from which this creature can earn moves.
     pub(in crate::world) born_at: u64,
     pub(super) source: u64,
+    /// The young of a pet: friendly with the permanent `pet` effect. The
+    /// cause of the birth sets it, so a load finds it again.
+    #[serde(skip)]
+    pub(super) pet: bool,
 }
 
 impl Offspring {
     pub(in crate::world) fn friendly(self) -> bool {
         self.side == Side::Friendly
+    }
+
+    pub(in crate::world) fn pet(self) -> bool {
+        self.pet
     }
 
     pub(in crate::world) fn truce(self) -> Option<u64> {
@@ -189,6 +197,7 @@ impl Birth {
                 side: young.side,
                 born_at: self.at,
                 source,
+                pet: false,
             };
             let mut child = Monster::spawned(slot, p, def, data, source)?;
             if let Some(mass) = young.mass {
