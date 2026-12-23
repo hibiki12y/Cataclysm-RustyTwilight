@@ -14,7 +14,7 @@ fn guide(crt: &Sandbox, keys: &str, args: &[&str]) -> Value {
 /// contract by its item number, so check that the errand is paid at the end.
 #[test]
 fn the_trade_route_keys_still_complete_the_errand() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let state = guide(
         &crt,
         include_str!("../../../docs/scrap-trade.keys"),
@@ -28,7 +28,7 @@ fn the_trade_route_keys_still_complete_the_errand() {
 /// the outer winch in a second process as the guide shows it.
 #[test]
 fn the_garage_keys_still_reach_the_winch() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = ["--strength", "20", "--dexterity", "20", "--melee", "10"];
     let state = guide(
         &crt,

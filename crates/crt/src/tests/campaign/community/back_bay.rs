@@ -31,6 +31,7 @@ fn back_bay_campaign_reopens_only_after_the_merchant_report() {
     let mut run = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             quest_giver: Some("evac_merchant"),
             survivor: Some(Survivor {

@@ -31,9 +31,20 @@ use crate::checkpoint::imported_by;
 use crate::mission::{CampaignRules, Start};
 
 fn campaign(kit: Option<&str>) -> Session<'static> {
+    started(kit, Default::default())
+}
+
+/// The same campaign for a script that walks past monsters and then reads
+/// exact values. A new rule of a fight does not reach it.
+fn pinned_campaign(kit: Option<&str>) -> Session<'static> {
+    started(kit, crate::mission::CampaignRules::pinned())
+}
+
+fn started(kit: Option<&str>, campaign_rules: crate::mission::CampaignRules) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let start = Start {
         campaign: true,
+        campaign_rules,
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         ranged_kit: kit,
@@ -222,7 +233,7 @@ fn cycling_exits_updates_both_maps_and_does_not_move_the_survivor() {
 /// round trip marks both regions as visited and a restart clears the chart.
 #[test]
 fn arrival_gate_and_selected_direction_survive_a_round_trip() {
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     let initial = frame(&game, Language::En);
     // A guard interrupts the initial walk. Equip the bat and jacket, then
     // resume after each contact until the east gate is reachable.
@@ -273,7 +284,7 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
 /// valley. The local map name, address and trail connections all change.
 #[test]
 fn a_third_region_keeps_previous_visits_and_marks_trails() {
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>d>d").unwrap();
     screens(&game, |lang, screen| {
         assert!(

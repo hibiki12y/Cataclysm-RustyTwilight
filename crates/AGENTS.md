@@ -1097,3 +1097,7 @@
 - `flame_deaths` covers the last action, like the combat log. One long wait
   and the same wait in parts can differ there after a fire death; compare
   the rest of the snapshot.
+- A client test with a fixed key script and exact numbers, whose subject is not
+  a new rule, plays by an earlier release: `Sandbox::pinned` in
+  `tests/checkpoint.rs`, `CampaignRules::pinned()` in unit tests. The release is
+  in `crt/tests/common/pinned.rs`. A test of a new rule must not pin.

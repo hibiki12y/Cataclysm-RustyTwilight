@@ -216,7 +216,22 @@ pub enum CampaignRules {
     Wave(crt_core::Wave),
 }
 
+#[cfg(test)]
+#[path = "../../tests/common/pinned.rs"]
+mod pinned;
+
 impl CampaignRules {
+    /// The rules that `release` gave to a new campaign, if it has a wave.
+    pub fn of_release(release: &str) -> Option<Self> {
+        crt_core::Wave::of_release(release).map(Self::Wave)
+    }
+
+    /// The rules of the fixed key scripts of the tests.
+    #[cfg(test)]
+    pub fn pinned() -> Self {
+        Self::of_release(pinned::PINNED_RELEASE).unwrap()
+    }
+
     /// The wave of a campaign started after 0.206.0.
     pub fn wave(self) -> Option<crt_core::Wave> {
         match self {

@@ -123,6 +123,7 @@ fn at_bike() -> Session<'static> {
     let mut game = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             ..Default::default()
@@ -263,7 +264,7 @@ fn other_news_after_a_wheel_contact_can_be_saved() {
         part("wheel_bicycle_rear","wheel_bicycle",-1)
     ]}]);
     let traps = json!([[7, 6, "tr_shotgun_2"]]);
-    let mut ride = parked_among(CampaignRules::default(), 123, json!([]), bike, traps, 8);
+    let mut ride = parked_among(CampaignRules::pinned(), 123, json!([]), bike, traps, 8);
     let start = ride.mission.clone();
     ride.replay("$b$ew").unwrap();
     // With seed 8 the wheel does not slip past the trap.

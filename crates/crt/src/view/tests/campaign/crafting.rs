@@ -317,7 +317,7 @@ fn a_short_status_line_keeps_the_name_of_the_product() {
 #[test]
 fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
     use crt_core::Direction::{East, West};
-    let mut game = shelter();
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>").unwrap();
     let gate = game.mission.region_exit(East).unwrap();
     assert_eq!(game.mission.world.player(), gate);

@@ -309,7 +309,7 @@ fn animal_care_panel_tracks_food_skill_weight_and_remounted_tack() {
 #[test]
 fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
     use crt_core::Direction::{East, West};
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>").unwrap();
     let gate = game.mission.region_exit(East).unwrap();
     let west = gate.neighbor(West).unwrap();
