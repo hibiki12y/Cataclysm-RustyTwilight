@@ -233,6 +233,8 @@ impl World<'_> {
             .installed_bionics()
             .map(|(b, _)| b.speed_bonus)
             .sum::<f32>();
+        let floor = ((base + 2) / 4).max(1);
+        let speed = self.relic_speed(speed, self.mutation_effects().speed_modifier, floor);
         let scaled = speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus);
         // Creature::get_speed rounds both the multiplier and its quarter-base
         // floor. Legacy saves keep their original multiplier truncation.
@@ -243,7 +245,7 @@ impl World<'_> {
         };
         (speed as u32)
             .saturating_add_signed(self.spell_bonus(|r| r.speed))
-            .max(((base + 2) / 4).max(1))
+            .max(floor)
     }
 
     /// Preview the time for an action with the current load and pain.

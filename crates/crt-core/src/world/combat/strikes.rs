@@ -1,6 +1,7 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
 use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
+use crate::world::enchantments::MeleeRelic;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
     random::Random, BodyPart, DamageType, Item, MonsterCombat, Outcome, Survivor, World,
@@ -84,6 +85,7 @@ struct Weapon<'a> {
     empty: bool,
     natural: NaturalDamage,
     condition_multiplier: f32,
+    relic: MeleeRelic,
 }
 
 fn cutting_scale(skill: u8) -> f32 {
@@ -110,7 +112,14 @@ impl Weapon<'_> {
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
-                let penetration = penetration
+                // BN raises the penetration of the attack before buffs add to it.
+                let attack = self
+                    .profile
+                    .and_then(|p| p.unit(kind))
+                    .map_or(0, |u| u32::from(u.penetration));
+                let penetration = self
+                    .relic
+                    .penetration(kind, penetration.saturating_add(attack))
                     .saturating_add(
                         if technique
                             .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
@@ -120,12 +129,7 @@ impl Weapon<'_> {
                             0
                         },
                     )
-                    .saturating_add_signed(bonus.penetration)
-                    .saturating_add(
-                        self.profile
-                            .and_then(|p| p.unit(kind))
-                            .map_or(0, |u| u32::from(u.penetration)),
-                    );
+                    .saturating_add_signed(bonus.penetration);
                 let armor_multiplier = armor_multiplier
                     * self
                         .profile
@@ -169,6 +173,7 @@ impl Weapon<'_> {
         }
         let floor = (strength / 20.0).min(1.0) * weapon;
         let amount = floor + (weapon - floor) * fraction() + f32::from(self.natural.bash);
+        let amount = self.relic.damage(DamageType::Bash, amount);
         if crit {
             scale *= 1.5;
         }
@@ -205,6 +210,7 @@ impl Weapon<'_> {
                 self.natural.stab
             };
             let amount = i32::from(base) + i32::from(extra) + buffs.damage(edge).flat;
+            let amount = self.relic.damage(edge, amount as f32) as i32;
             if amount <= 0 {
                 continue;
             }
@@ -227,11 +233,15 @@ impl Weapon<'_> {
             if matches!(kind, DamageType::Bash | DamageType::Cut | DamageType::Stab) {
                 continue;
             }
-            if self.profile.is_none() && !matches!(kind, DamageType::Heat | DamageType::Electric) {
+            if self.profile.is_none()
+                && !matches!(kind, DamageType::Heat | DamageType::Electric)
+                && !self.relic.adds(kind)
+            {
                 continue;
             }
             let base = self.profile.map_or(0, |p| p.amount(kind, self.level));
             let amount = i32::from(base) + buffs.damage(kind).flat;
+            let amount = self.relic.damage(kind, amount as f32) as i32;
             if amount > 0 {
                 let mult = if crit && self.profile.is_some() {
                     1.5
@@ -335,6 +345,7 @@ impl<'a> World<'a> {
                 condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
             }
         }
+        let relic = self.relic_melee(weapon.and_then(|k| self.preferred_gear_id(k)));
         let Some(kind) = weapon else {
             let [bash, cutting, piercing] = if current {
                 [0; 3]
@@ -355,6 +366,7 @@ impl<'a> World<'a> {
                     Default::default()
                 },
                 condition_multiplier,
+                relic,
                 to_hit: 0,
                 bash,
                 piercing,
@@ -438,6 +450,7 @@ impl<'a> World<'a> {
                 Default::default()
             },
             condition_multiplier,
+            relic,
         }
     }
 
@@ -1151,6 +1164,7 @@ mod tests {
             empty: true,
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
+            relic: Default::default(),
         };
         for (dexterity, perception, glancing, clean) in [
             (8, 8, 0.06125, 0.215625),

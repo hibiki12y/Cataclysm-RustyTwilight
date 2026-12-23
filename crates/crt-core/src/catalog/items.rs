@@ -333,6 +333,9 @@ pub(super) struct ItemCatalog {
     definitions: definitions::Definitions,
     /// Sparse index for the fast path between global charging ticks.
     timed_cells: Vec<(Item, u64)>,
+    /// `relic_data.passive_effects`, those of the parents first, and whether
+    /// the type is the powered form of a tool, which has `revert_to`.
+    pub(super) passives: BTreeMap<Item, (Vec<Value>, bool)>,
     #[cfg(feature = "lua")]
     callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -570,6 +573,8 @@ struct Loaded {
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
     relic: Value,
+    passives: Vec<Value>,
+    powered: bool,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
     min_damage: Option<i32>,
@@ -1012,6 +1017,11 @@ impl Sources {
                 catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
+            if !loaded.passives.is_empty() {
+                catalog
+                    .passives
+                    .insert(item, (loaded.passives, loaded.powered));
+            }
             catalog
                 .definitions
                 .insert(item, Box::new(loaded.definition));
@@ -1437,6 +1447,11 @@ impl Loaded {
                 }
             }
         }
+        // relic::load appends to the effects that a child inherits.
+        self.powered |= record.get("revert_to").is_some();
+        let passives = &record["relic_data"]["passive_effects"];
+        self.passives
+            .extend(passives.as_array().into_iter().flatten().cloned());
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(relic) = record.get("relic_data") {
                 self.relic = relic.clone();

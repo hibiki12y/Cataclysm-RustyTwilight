@@ -99,6 +99,7 @@ impl World<'_> {
             unit.amount = 0;
             return;
         }
+        self.relic_protect(unit);
         let mut layers: Vec<_> = self
             .worn_armor_ids()
             .filter_map(|id| {
@@ -112,6 +113,7 @@ impl World<'_> {
             .collect();
         layers.sort_by_key(|(_, _, _, profile)| profile.layer);
         for (id, item, coverage, profile) in layers.into_iter().rev() {
+            self.relic_item_armor(id, unit);
             if unit.amount == 0 {
                 break;
             }
