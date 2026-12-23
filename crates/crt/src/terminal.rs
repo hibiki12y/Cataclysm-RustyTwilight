@@ -1,4 +1,5 @@
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -303,6 +304,22 @@ impl Drop for Screen {
     }
 }
 
+/// A terminal can go away without a hang-up signal, when the game has no
+/// controlling terminal. Reading it then never ends and takes a whole core,
+/// so end the program. Nothing is left to restore or to show.
+fn watch_terminal() {
+    if !io::stdin().is_terminal() {
+        return;
+    }
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_secs(1));
+        // A terminal that was hung up does not answer as one any more.
+        if !io::stdin().is_terminal() {
+            std::process::exit(1);
+        }
+    });
+}
+
 pub(crate) fn play<'a>(
     session: &mut Session<'a>,
     view: View,
@@ -310,6 +327,7 @@ pub(crate) fn play<'a>(
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
+    watch_terminal();
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
