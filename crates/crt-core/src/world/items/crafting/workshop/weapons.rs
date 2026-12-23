@@ -343,21 +343,6 @@ impl World<'_> {
             }
         }
     }
-
-    /// A broken tool drops the cell or magazine that was in it.
-    pub(in crate::world::items) fn eject_magazine(&mut self, id: u64) {
-        if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
-            return;
-        }
-        let Some(mut mag) = self.items.ammo.installed.remove(&id) else {
-            return;
-        };
-        let kind = mag.batch.kind;
-        mag.batch.position = Some(self.player);
-        self.items.batches.insert(mag.id, mag.batch);
-        self.items.add_ground(self.player, kind, 1);
-        self.settle_overflowing(self.player, &[mag.id], false);
-    }
 }
 
 #[cfg(test)]

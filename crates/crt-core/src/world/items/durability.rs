@@ -120,7 +120,6 @@ impl World<'_> {
         }
         #[cfg(feature = "lua")]
         self.lua_weapon_destroyed(item.kind, limit);
-        self.eject_magazine(id);
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }
