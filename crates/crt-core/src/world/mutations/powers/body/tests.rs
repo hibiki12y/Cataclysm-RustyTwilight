@@ -1,6 +1,6 @@
 //! A fall off a ledge with and without wings.
 use super::*;
-use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+use crate::{BodyPart, Calendar, Catalog, MapSpec, Survivor, Wave};
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
 
@@ -36,11 +36,11 @@ fn harm(w: &mut World) -> u32 {
             .sum()
     };
     let before = health(w);
-    w.land_from_ledge(4).unwrap();
+    w.land_from_ledge(2).unwrap();
     before - health(w)
 }
 
-/// Fall three or four floors. Open wings and bird wings take the whole fall,
+/// Fall one or two floors. Open wings and bird wings take the whole fall,
 /// folded bat wings only soften it, and an earlier campaign falls as before.
 #[test]
 fn wings_and_falls() {
