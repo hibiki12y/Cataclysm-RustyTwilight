@@ -630,7 +630,10 @@ impl World<'_> {
         if seconds.is_empty() || !away && !present(&e.here) {
             return;
         }
-        let clock = e.field_clock(self.map.catalog(), seconds);
+        let mut clock = e.field_clock(self.map.catalog(), seconds);
+        if fuel && self.weather_passes_by() {
+            clock.rain = 0;
+        }
         let mut out = Turn {
             fuel,
             ..Turn::default()
@@ -655,6 +658,9 @@ impl World<'_> {
             } else {
                 Vec::new()
             };
+            if fuel {
+                e.here.rain_fires(&self.map, &now);
+            }
             e.here.turn(&self.map, now, &mut out);
             if fuel {
                 for target in std::mem::take(&mut out.sparks) {

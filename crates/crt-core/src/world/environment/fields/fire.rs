@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     character::NativeItemState,
-    overmap::Vertical,
+    overmap::{LevelCoord, Vertical},
     random::Random,
     world::{
         gates,
@@ -190,6 +190,43 @@ impl Fields {
             }
             Some(_) => {}
             None => self.set(i, Fire, fire),
+        }
+    }
+
+    /// BN `mod_field_intensity`, by which a burning corpse or a spell adds
+    /// fire: the levels rise and the stored fuel stays.
+    pub(super) fn raise(&mut self, map: &Map<'_>, i: u32, levels: u8) {
+        if lava(map, point(map, i)) {
+            return;
+        }
+        match self.fire(i) {
+            Some(_) => self.change(i, Fire, |c| {
+                c.intensity = c.intensity.saturating_add(levels).min(3);
+            }),
+            None => {
+                let fire = Cloud {
+                    intensity: levels,
+                    age: 0,
+                };
+                self.set(i, Fire, fire);
+            }
+        }
+    }
+
+    /// The rain of one second on the fires that were there when it began. BN
+    /// adds it before any field acts, so a newer fire stays a newborn.
+    pub(super) fn rain_fires(&mut self, map: &Map<'_>, clock: &Clock) {
+        let divisor = i64::from(rules(map, Fire).nature.rain_divisor);
+        if clock.rain == 0 || divisor <= 0 {
+            return;
+        }
+        for (&i, cell) in &mut self.cells {
+            let p = point(map, i);
+            if let Some(fire) = cell.get_mut(&Fire) {
+                if map.outdoors(p) && !lava(map, p) {
+                    fire.grow_older(clock.rain / divisor);
+                }
+            }
         }
     }
 
@@ -485,6 +522,13 @@ impl<'a> World<'a> {
         self.in_wave(gates::W_FIRE_FUEL)
     }
 
+    /// BN has no weather while the survivor is under water or below ground.
+    pub(super) fn weather_passes_by(&self) -> bool {
+        let z = LevelCoord::on_map(self.active_zone(), &self.map)
+            .map_or(self.map.elevation(), |c| c.z);
+        self.oxygen().is_some() || z < 0
+    }
+
     /// The terrain above, on a visited floor of a layered game.
     fn floor_at(&self, p: Point, dir: Vertical) -> Option<(String, &'a Definition)> {
         if !self.layered_floors_enabled() {
@@ -536,15 +580,9 @@ impl<'a> World<'a> {
         let mut piles = None;
         for &i in held {
             let p = point(&self.map, i);
-            let outdoors = self.map.outdoors(p);
             let e = self.environment.as_mut().expect("enabled");
             if e.here.fire(i).is_none() || lava(&self.map, p) {
                 continue;
-            }
-            let divisor = i64::from(rules(&self.map, Fire).nature.rain_divisor);
-            if outdoors && divisor > 0 {
-                e.here
-                    .change(i, Fire, |c| c.grow_older(clock.rain / divisor));
             }
             if e.here.fire(i).is_some_and(|c| c.age != 0) && self.fire_alive(i) {
                 changed |= self.step_fire(clock, i, &mut piles, aged);
@@ -860,7 +898,14 @@ impl<'a> World<'a> {
             let Some(item) = self.instance(id) else {
                 return (0, false);
             };
-            let (mass, _) = self.physical_dimensions(id, item.kind, item.count, None);
+            let (mut mass, _) = self.physical_dimensions(id, item.kind, item.count, None);
+            // BN `weight(false)` has a magazine outside a gun without rounds.
+            if data.gun_stats(item.kind).is_none() {
+                if let Some((round, n)) = self.magazine_load(id) {
+                    let rounds = data.item_definition(self.item_id(round));
+                    mass = mass.saturating_sub(rounds.map_or(0, |d| d.weight_for(n)));
+                }
+            }
             self.destroy_burnt_item(id, p);
             return (mass, true);
         }
@@ -898,6 +943,7 @@ mod tests {
         let map = spec.build(data()).unwrap();
         let mut world = World::new(map, Point { x: 0, y: 0 }).unwrap();
         world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
         world.enable_environment(Calendar::default(), 9).unwrap();
         world
     }
@@ -956,6 +1002,66 @@ mod tests {
         assert!(tinder("t_floor").hard && !tinder("t_floor").basic());
         assert!(tinder("t_door_c").ash);
         assert!(!tinder("t_rock_floor").any);
+    }
+
+    /// BN raises a fire from a burning corpse or a spell with
+    /// `mod_field_intensity`: more levels, the same stored fuel. The test
+    /// places such an area on a burning tile and on a free one.
+    #[test]
+    fn a_released_fire_raises_the_fire_there() {
+        let mut world = floor("t_rock_floor");
+        world.add_field(HERE, Fire, 1).unwrap();
+        world.advance_time(500).unwrap();
+        assert_eq!(fire(&world, HERE), (1, 5));
+        let beside = Point { x: 3, y: 2 };
+        world.place_field_area(Fire, vec![(HERE, 2), (beside, 2)]);
+        assert_eq!(fire(&world, HERE), (3, 5));
+        assert_eq!(fire(&world, beside), (2, 0));
+    }
+
+    /// How often one second of fire takes a tile of each kind of fuel: BN
+    /// draws one in 200 - 50 I, after one in 3 for the hard kind. The test
+    /// runs the fire step of one tile many times and counts what burns away.
+    #[test]
+    fn each_kind_of_fuel_burns_away_at_its_rate() {
+        const TRIES: u32 = 60_000;
+        for (terrain, chair, level, parts) in [
+            ("t_wall_wood", false, 2, [(Char::Terrain, 600), (Char::FurnitureToAsh, 0)]),
+            ("t_door_c", false, 3, [(Char::Terrain, 1200), (Char::FurnitureToAsh, 0)]),
+            ("t_floor", false, 2, [(Char::Terrain, 200), (Char::FurnitureToAsh, 0)]),
+            ("t_floor", false, 3, [(Char::Terrain, 400), (Char::FurnitureToAsh, 0)]),
+            // A failed roll for the hard floor falls through to the chair.
+            ("t_floor", true, 2, [(Char::Terrain, 200), (Char::FurnitureToAsh, 400)]),
+        ] {
+            let mut world = floor(terrain);
+            if chair {
+                let mut cell = world.map.at(HERE).unwrap();
+                cell.furniture = data().furniture("f_chair");
+                world.burn_tile(HERE, cell);
+                assert!(world.map.at(HERE).unwrap().furniture.is_some());
+            }
+            let i = index(&world.map, HERE);
+            let mut rng = Random(7);
+            let mut burnt = Vec::new();
+            for _ in 0..TRIES {
+                let e = world.environment.as_mut().unwrap();
+                e.here.cells.clear();
+                let fire = Cloud {
+                    intensity: level,
+                    age: 0,
+                };
+                e.here.set(i, Fire, fire);
+                let flames = e.here.blaze(&world.map, i, 0, [false; 8], &mut rng);
+                burnt.extend(flames.burnt);
+            }
+            for (part, expected) in parts {
+                let n = burnt.iter().filter(|&&p| p == part).count();
+                assert!(
+                    n.abs_diff(expected) <= expected / 7,
+                    "{terrain} {chair} {level} {part:?} {n}"
+                );
+            }
+        }
     }
 
     /// `roll_remainder` draws only for a fraction, also the tiny one that

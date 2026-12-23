@@ -28,9 +28,9 @@ fn map(marks: &[(Point, char)]) -> World<'static> {
         "rows": rows,
         "fill_ter": "t_rock_floor",
         "terrain": {".": "t_rock_floor", "W": "t_wall_wood", "F": "t_floor", "O": "t_open_air",
-            "S": "t_wood_stairs_up", "C": "t_concrete"},
+            "S": "t_wood_stairs_up", "C": "t_concrete", "D": "t_door_c", "T": "t_floor"},
         "furniture": {"b": "f_brazier", "t": "f_table", "c": "f_chair", "a": "f_ash",
-            "k": "f_crate_c"},
+            "k": "f_crate_c", "T": "f_table"},
     }))
     .unwrap();
     World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap()
@@ -532,4 +532,238 @@ fn a_burnt_bottle_spills_its_liquid() {
     }
     assert_eq!(held(&world, HERE, "water_clean"), 2);
     reload(&world, filled().0);
+}
+
+/// A game with vehicles, a folding frame beside the survivor and no fire yet.
+fn garage() -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(20); 20], "fill_ter": "t_rock_floor",
+        "terrain": {".": "t_rock_floor"},
+    }))
+    .unwrap();
+    let start = Point { x: 9, y: 10 };
+    let mut world = World::new(spec.build(data()).unwrap(), start).unwrap();
+    world.set_manual_pickup(true);
+    world
+        .set_survivor(crt_core::Survivor::new(data()))
+        .unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world
+        .enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    world.enable_vehicle_assembly().unwrap();
+    world.enable_environment(Calendar::default(), 4).unwrap();
+    world
+        .place_single_by_id(Point { x: 8, y: 9 }, "foldframe")
+        .unwrap();
+    world
+}
+
+/// A folded vehicle is all in its package, as in BN, so it burns with it. The
+/// vehicle record then belongs to no item, and the game still saves and loads.
+#[test]
+fn a_burnt_package_takes_its_vehicle() {
+    let mut world = garage();
+    let recipes = data().recipe_catalog().unwrap();
+    let (id, _) = world
+        .build_vehicle(
+            Point { x: 10, y: 9 },
+            "folding_frame",
+            recipes,
+            &Default::default(),
+        )
+        .unwrap();
+    let item = world.fold_vehicle(id).unwrap().produced[0];
+    let at = world.instance(item).unwrap().position.unwrap();
+    world.add_field(at, Fire, 1).unwrap();
+    pass(&mut world, 2);
+    assert!(world.instance(item).is_none());
+    let loaded = reload(&world, garage());
+    assert!(loaded.folded_vehicles().next().is_none());
+    assert!(loaded.vehicles().next().is_none());
+}
+
+/// Petrol is no food and keeps no age. After some time with needs, a burnt
+/// bottle spills it, and the game still saves and loads.
+#[test]
+fn a_burnt_bottle_spills_petrol_that_loads() {
+    let filled = || {
+        let mut world = map(&[(HERE, 'b')]);
+        world
+            .set_survivor(crt_core::Survivor::new(data()))
+            .unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_needs().unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
+        world
+            .enable_environment(Calendar::default(), 42)
+            .unwrap();
+        world.place_item_by_id(HERE, "bottle_plastic", 1).unwrap();
+        world
+    };
+    let mut world = filled();
+    pass(&mut world, 3);
+    let bottle = world.instances().next().unwrap().id;
+    let petrol = data().item_kind("gasoline").unwrap();
+    world.place_liquid(bottle, petrol, 2).unwrap();
+    world.add_field(HERE, Fire, 2).unwrap();
+    while world.instance(bottle).is_some() {
+        pass(&mut world, 1);
+    }
+    assert!(world.instances().any(|it| it.kind == petrol));
+    reload(&world, filled());
+}
+
+/// BN `weight(false)` leaves the rounds out of a magazine that is in no gun,
+/// so its 181 g of plastic and steel make one charge of scrap, loaded or not.
+/// The rounds fall out whole.
+#[test]
+fn a_burnt_magazine_leaves_scrap_for_its_own_mass() {
+    for rounds in [false, true] {
+        let mut world = map(&[]);
+        world
+            .set_survivor(crt_core::Survivor::new(data()))
+            .unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
+        world.enable_environment(Calendar::default(), 42).unwrap();
+        let item = |id| data().item_kind(id).unwrap();
+        // The rounds go into the magazine through a rifle.
+        let rifle = world.give_starting_item(item("m4a1")).unwrap();
+        let magazine = world.give_starting_item(item("stanag40")).unwrap();
+        if rounds {
+            world.give_starting_item(item("223")).unwrap();
+            world.wield_starting_item(rifle).unwrap();
+            for action in [crt_core::Action::Reload, crt_core::Action::Unload] {
+                world.apply(action);
+            }
+        }
+        let loaded = world.magazine_load(magazine).map_or(0, |(_, n)| n);
+        assert_eq!(loaded > 0, rounds);
+        world.apply(crt_core::Action::Drop {
+            id: magazine,
+            count: 1,
+            position: Point { x: 1, y: 1 },
+        });
+        let at = world.instance(magazine).unwrap().position.unwrap();
+        world.add_field(at, Fire, 3).unwrap();
+        for _ in 0..100 {
+            if world.instance(magazine).is_none() {
+                break;
+            }
+            pass(&mut world, 1);
+        }
+        assert!(world.instance(magazine).is_none());
+        assert_eq!(held(&world, at, "scrap"), 1, "{loaded}");
+        if rounds {
+            assert_eq!(held(&world, at, "223"), u32::from(loaded));
+        }
+    }
+}
+
+/// The first seed whose first minute rains on an open tile.
+fn rainy_seed(make: impl Fn(u64) -> World<'static>) -> u64 {
+    (1..500)
+        .find(|&seed| {
+            let weather = make(seed);
+            let weather = weather.weather().unwrap();
+            weather.rain && weather.precipitation > 0
+        })
+        .expect("a rainy start")
+}
+
+/// BN applies the rain to the fires that are there when the second begins. A
+/// fire that a puddle catches from in this second stays a newborn until the
+/// next, also on a tile that comes later.
+#[test]
+fn rain_leaves_a_fire_of_this_second_alone() {
+    let east = Point { x: 5, y: 4 };
+    let make = |seed| game(&[(HERE, 'C'), (east, 'C')], Some(Wave::CURRENT), seed);
+    let mut world = make(rainy_seed(make));
+    world.add_field(HERE, Fire, 1).unwrap();
+    pass(&mut world, 1);
+    world.place_field(east, "fd_oil", 1).unwrap();
+    pass(&mut world, 1);
+    assert_eq!(fire(&world, east), (2, 1));
+}
+
+/// BN has no weather effects while the survivor is under water or below the
+/// ground, so fires then age one second in each second, also in the rain.
+#[test]
+fn no_rain_falls_on_a_fire_under_water_or_below_ground() {
+    let east = Point { x: 1, y: 0 };
+    let dive = |seed| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".~.C"], "fill_ter": "t_dirt",
+            "terrain": {".": "t_dirt", "~": "t_water_cube", "C": "t_concrete"},
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        world
+            .set_survivor(crt_core::Survivor::new(data()))
+            .unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_senses(Calendar::default()).unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
+        world.enable_mobility(0).unwrap();
+        world.enable_environment(Calendar::default(), seed).unwrap();
+        world
+    };
+    let pyre = Point { x: 3, y: 0 };
+    let mut world = dive(rainy_seed(dive));
+    world.apply(crt_core::Action::Step(crt_core::Direction::East));
+    assert_eq!(world.player(), east);
+    assert!(world.oxygen().is_some());
+    world.add_field(pyre, Fire, 1).unwrap();
+    pass(&mut world, 10);
+    assert_eq!(fire(&world, pyre), (1, 10));
+
+    let make = |seed| {
+        let mut world = map(&[(HERE, 'C')]);
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_senses(Calendar::default()).unwrap();
+        world.enable_settlement(Calendar::default()).unwrap();
+        world.enable_environment(Calendar::default(), seed).unwrap();
+        world.enable_layered_floors(None).unwrap();
+        world
+    };
+    let mut world = make(rainy_seed(make));
+    world.add_field(HERE, Fire, 1).unwrap();
+    let start = Point { x: 0, y: 0 };
+    world
+        .enter_zone_at(LOWER, Some(map(&[])), start)
+        .unwrap();
+    pass(&mut world, 10);
+    assert_eq!(parked(&world, "valley")["age"], 10);
+}
+
+/// A table burns before the hard floor under it, and that floor stays. A hard
+/// floor and an ash door without furniture burn to dirt.
+#[test]
+fn every_kind_of_fuel_burns_away() {
+    let mut table = game(&[(HERE, 'T')], Some(Wave::CURRENT), 7);
+    table.add_field(HERE, Fire, 3).unwrap();
+    while furniture(&table, HERE).is_some() {
+        pass(&mut table, 1);
+    }
+    assert_eq!(terrain(&table, HERE), "t_floor");
+    let mut world = pyre('F', 3, &[]);
+    assert_eq!(terrain(&world, HERE), "t_floor");
+    let mut door = pyre('D', 3, &[]);
+    for world in [&mut world, &mut door] {
+        for _ in 0..3000 {
+            pass(world, 1);
+            if terrain(world, HERE) == "t_dirt" {
+                break;
+            }
+            world.add_field(HERE, Fire, 3).unwrap();
+        }
+        assert_eq!(terrain(world, HERE), "t_dirt");
+    }
 }

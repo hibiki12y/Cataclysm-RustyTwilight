@@ -524,7 +524,11 @@ impl World<'_> {
             .as_mut()
             .expect("fields require an environment");
         for (p, intensity) in cells {
-            e.here.put(&self.map, p, kind, intensity, fuel);
+            if fuel && kind == FieldKind::Fire {
+                e.here.raise(&self.map, index(&self.map, p), intensity);
+            } else {
+                e.here.put(&self.map, p, kind, intensity, fuel);
+            }
         }
         if kind == FieldKind::Web {
             self.resolve_resident_webs();

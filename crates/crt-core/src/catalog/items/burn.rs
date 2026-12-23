@@ -338,7 +338,7 @@ impl Catalog {
                 hash.record(&(kind, rules.half_life, rules.levels(), &rules.nature))
                     .context("field rules")?;
             } else if matches!(kind, FieldKind::Water | FieldKind::SoapyWater) {
-                hash.record(&(kind, rules.levels()))?;
+                hash.record(&(kind, rules.levels(), &rules.nature))?;
             } else if rules.nature.flammable {
                 hash.record(&kind)?;
             }
@@ -418,5 +418,19 @@ mod tests {
         assert!(data.flammable(def("paper"), 0));
         assert!(!data.flammable(def("rock"), 0));
         assert!(!data.flammable(def("water"), 0));
+    }
+
+    /// A fire burns water that is flammable as fuel, so the checksum of the
+    /// rules has to see it. The test changes only that in a catalog.
+    #[test]
+    fn the_checksum_sees_flammable_water() {
+        let before = data().burn_hash(0).unwrap();
+        for kind in [FieldKind::Water, FieldKind::SoapyWater] {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            let mut changed = Catalog::load(&root).unwrap();
+            let rules = changed.climate.fields.get_mut(&kind).unwrap();
+            rules.nature.flammable = true;
+            assert_ne!(changed.burn_hash(0).unwrap(), before, "{kind:?}");
+        }
     }
 }

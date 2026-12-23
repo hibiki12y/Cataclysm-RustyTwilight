@@ -137,6 +137,7 @@ impl World<'_> {
                 self.items.ammo.mods.insert(id, kept);
             }
         }
+        self.forget_package(id);
         self.dismiss_item(id);
         for part in parts {
             let mut batch = part.batch;
@@ -148,9 +149,11 @@ impl World<'_> {
             self.drop_burn_product(at, load.ammo, u64::from(load.rounds), true);
         }
         if let Some((stack, (born_at, rot_delta))) = liquid {
-            if let Ok(packs) = self.place_loose_liquid(at, stack.kind, stack.charges, Some(born_at))
-            {
-                for pack in packs {
+            // Only food keeps an age when it lies loose.
+            let food = self.map.catalog().food_stats(stack.kind).is_some();
+            let born_at = food.then_some(born_at);
+            if let Ok(packs) = self.place_loose_liquid(at, stack.kind, stack.charges, born_at) {
+                for pack in packs.filter(|_| food) {
                     self.items.isolate(pack).rot_delta = rot_delta;
                 }
             }

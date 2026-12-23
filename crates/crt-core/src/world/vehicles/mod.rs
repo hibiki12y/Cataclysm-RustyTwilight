@@ -76,6 +76,9 @@ const FACINGS: [Direction; 8] = [
 ];
 const MAX_VEHICLES: usize = 4096;
 const MAX_PARTS: usize = 4096;
+/// The `folded_item` of a vehicle whose package was destroyed. Item ids
+/// start at one.
+const NO_PACKAGE: u64 = 0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
