@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
 use super::optional::{Layers, Selection};
@@ -94,8 +94,8 @@ fn read(row: &Value) -> Result<ActivityRule> {
             light: flag(moves, "light", false),
             morale: flag(moves, "morale", false),
             stats: needs(&moves["stats"], 1., 8, stat)?,
-            skills: needs(&moves["skills"], 1., 0, |id| Ok(id.to_owned()))?,
-            qualities: needs(&moves["qualities"], 10., 0, |id| Ok(id.to_owned()))?
+            skills: needs(&moves["skills"], 1., 0, |id| Some(id.to_owned()))?,
+            qualities: needs(&moves["qualities"], 10., 0, |id| Some(id.to_owned()))?
                 .into_iter()
                 // BN keeps this factor in an `int`.
                 .map(|need| Need {
@@ -113,33 +113,55 @@ fn read(row: &Value) -> Result<ActivityRule> {
     })
 }
 
-fn stat(name: &str) -> Result<Stat> {
-    Ok(match name {
+fn stat(name: &str) -> Option<Stat> {
+    Some(match name {
         "STR" => Stat::Strength,
         "DEX" => Stat::Dexterity,
         "INT" => Stat::Intelligence,
         "PER" => Stat::Perception,
-        _ => bail!("unknown stat {name}"),
+        _ => return None,
     })
 }
 
-/// Lists of `[name, factor, threshold]`, the last two optional.
+/// Lists of `[name, factor, threshold]`, the last two optional. An entry
+/// whose name `name` does not know is left out, as BN does with a stat.
 fn needs<T>(
     list: &Value,
     factor: f64,
     threshold: i64,
-    name: impl Fn(&str) -> Result<T>,
+    name: impl Fn(&str) -> Option<T>,
 ) -> Result<Vec<Need<T>>> {
     let Some(list) = list.as_array() else {
         return Ok(Vec::new());
     };
     list.iter()
-        .map(|entry| {
-            Ok(Need {
-                of: name(entry[0].as_str().context("need without a name")?)?,
+        .filter_map(|entry| {
+            let Some(id) = entry[0].as_str() else {
+                return Some(Err(anyhow::anyhow!("need without a name")));
+            };
+            Some(Ok(Need {
+                of: name(id)?,
                 factor: entry[1].as_f64().unwrap_or(factor) as f32,
                 threshold: entry[2].as_i64().unwrap_or(threshold) as i32,
-            })
+            }))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Why: BN reports an unknown stat, skips that entry and keeps the rest
+    /// (`activity_type::load`). One such record of a mod must not take the
+    /// pace from all jobs. How: a record with one good and one unknown stat.
+    #[test]
+    fn an_unknown_stat_is_skipped() {
+        let row = json!({"id": "ACT_X", "complex_moves":
+            {"speed": true, "stats": [["LUCK", 3], ["STR", 2]]}});
+        let rule = super::read(&row).unwrap();
+        let stats = rule.pace.unwrap().stats;
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].of, super::Stat::Strength);
+    }
 }
