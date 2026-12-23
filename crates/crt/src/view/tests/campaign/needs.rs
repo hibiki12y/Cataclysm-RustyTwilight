@@ -22,7 +22,8 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
             ("포만 300s", "Full 300s"),
         ],
     );
-    game.key('!').unwrap();
+    // A survivor who is not thirsty is asked before the water is wasted.
+    game.replay("!.").unwrap();
     shows(
         &game,
         &[("먹음  사과", "Ate  apple"), ("갈증 -3", "Thirst -3")],
@@ -69,7 +70,7 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
         .find(|it| it.position.is_none() && game.mission.world.contents(it.id).is_some())
         .unwrap()
         .id;
-    game.key('!').unwrap();
+    game.replay("!.").unwrap();
     shows(&game, &[("마심  깨끗한 물", "Drank  clean water")]);
     game.replay(&format!(";{canteen}")).unwrap();
     shows(
@@ -82,9 +83,9 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
 }
 
 /// Add a perishable BN fish to the shelter. Waiting past its shelf life
-/// replaces the meal shortcut with a warning, preserving the raw-food risks.
+/// adds the rot to the warnings about raw food. The meal stays possible.
 #[test]
-fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
+fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
     let (data, maps) = populated_catalog();
     let mut mission = Start {
         campaign: true,
@@ -113,10 +114,10 @@ fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
         ],
     );
     game.replay(&format!(",~7~75,{id}")).unwrap();
-    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
-    screens(&game, |lang, screen| {
-        assert!(!screen.contains(lang.text("! 먹기", "! Eat")), "{screen}");
-    });
+    shows(
+        &game,
+        &[("부패", "Rotten"), ("! 먹기", "! Eat"), ("썩음", "Rotten")],
+    );
 }
 
 /// Use a seed that rolls parasites on the first serving of raw fish. The
@@ -128,7 +129,7 @@ fn parasites_are_visible_after_a_risky_meal() {
     let tile = mission.world.player().neighbor(Direction::North).unwrap();
     let id = mission.world.place_single_by_id(tile, "fish").unwrap();
     let mut game = Session::new(mission);
-    game.replay(&format!(",{id}!")).unwrap();
+    game.replay(&format!(",{id}!.")).unwrap();
     shows(&game, &[("질병", "Sick")]);
     game.key('~').unwrap();
     shows(&game, &[("질병", "Sick")]);
@@ -225,7 +226,7 @@ fn legacy_campaign_keeps_the_clock_without_metabolism_or_sleep() {
 }
 
 /// Inspect imported milk and a rotten apple through normal inventory keys.
-/// Both languages must identify the seal and refuse the spoiled serving.
+/// Both languages must identify the seal and warn about the spoiled serving.
 #[test]
 fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     let (data, maps) = populated_catalog();
@@ -254,7 +255,9 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
         ],
     );
     game.replay(";;/apple.").unwrap();
-    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
+    shows(&game, &[("부패", "Rotten"), ("썩음", "Rotten")]);
+    game.key('!').unwrap();
+    shows(&game, &[("썩어서 악취가 납니다.", "It is rotten and smells awful.")]);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 
@@ -304,7 +307,7 @@ fn water_source_and_treatment_use_the_selected_bottle() {
         .build(data, Some(maps))
         .unwrap(),
     );
-    game.replay("aeddvawssssssssssssss;58!|4f").unwrap();
+    game.replay("aeddvawssssssssssssss;58!.|4f").unwrap();
     shows(
         &game,
         &[("오염 확률 1/3", "Poison risk 1/3"), ("#58", "#58")],
@@ -378,7 +381,7 @@ fn disease_cure_preview_follows_the_selected_parasite_treatment() {
         .world
         .place_single_by_id(tile, "antiparasitic")
         .unwrap();
-    game.replay(&format!(",{fish}!,{drug}")).unwrap();
+    game.replay(&format!(",{fish}!.,{drug}")).unwrap();
     shows(
         &game,
         &[("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")],

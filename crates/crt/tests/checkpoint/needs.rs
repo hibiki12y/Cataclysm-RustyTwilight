@@ -43,11 +43,11 @@ fn a_meal_and_a_pending_sleep_resume_at_the_next_tick() {
 #[test]
 fn refused_food_and_carried_drinks_preserve_physical_ids() {
     let crt = Sandbox::new("");
-    let full = crt.replay(&["--campaign", "--replay", ",17!,17!", "--save", SAVE]);
+    let full = crt.replay(&["--campaign", "--replay", ",17!.,17!", "--save", SAVE]);
     assert_eq!(full["elapsed_moves"], 250);
     assert_eq!(instance(&full, 17)["food"]["portions"], 7);
     assert_eq!(full, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let carried = crt.replay(&["--load", SAVE, "--replay", "rw;14!"]);
+    let carried = crt.replay(&["--load", SAVE, "--replay", "rw;14!."]);
     assert_eq!(carried["elapsed_moves"], 350);
     assert_eq!(carried["load"]["speed"], 100);
     assert!(instance(&carried, 51)["position"].is_array());
@@ -137,6 +137,6 @@ fn frozen_food_has_a_paused_countdown_across_processes() {
     assert_eq!(food["age_seconds"], 0);
     assert!(food["remaining_seconds"].is_null());
     assert_eq!(winter, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let eaten = crt.replay(&["--load", SAVE, "--replay", "!"]);
+    let eaten = crt.replay(&["--load", SAVE, "--replay", "!."]);
     assert_eq!(eaten["needs"]["stomach_kcal"], 95);
 }

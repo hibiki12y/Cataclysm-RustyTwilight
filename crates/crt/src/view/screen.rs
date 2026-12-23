@@ -75,7 +75,8 @@ pub(crate) fn scrollable(game: &Session) -> bool {
         return false;
     }
     if game.mode.item_list() {
-        return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying;
+        return game.menu.power.is_none() && !game.menu.aiming && !game.menu.deploying
+            && !game.menu.confirm_meal;
     }
     match game.mode {
         Mode::Character | Mode::Homestead => true,

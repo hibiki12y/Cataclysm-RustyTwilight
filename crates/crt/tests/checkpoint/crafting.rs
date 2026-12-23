@@ -99,7 +99,7 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
         "--load",
         SAVE,
         "--replay",
-        &format!(",58!,{product}!"),
+        &format!(",58!.,{product}!."),
         "--save",
         SAVE,
     ]);
@@ -109,7 +109,7 @@ fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
         "--load",
         SAVE,
         "--replay",
-        &format!("~2,{product}!"),
+        &format!("~2,{product}!."),
         "--save",
         SAVE,
     ]);

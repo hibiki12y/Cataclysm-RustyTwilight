@@ -354,6 +354,31 @@ impl View {
             "Esc 취소   P 저장   R 재시작   Q 종료",
             "Esc cancel   P save   R restart   Q quit",
         );
+        if let Some(meal) = selected
+            .filter(|_| menu.confirm_meal)
+            .and_then(|it| world.meal_preview(it.id))
+        {
+            let drink = selected
+                .and_then(|it| world.food(it.id))
+                .is_some_and(|food| food.stats.drink);
+            for warning in meal.warnings {
+                let (ko, en) = super::needs::warning_words(warning);
+                lines.push(self.paint(DANGER, line(tr(ko, en))));
+            }
+            lines.push(self.paint(
+                AMBER,
+                line(if drink {
+                    tr(
+                        "그래도 마실까요?  Enter 마시기",
+                        "Drink it anyway?  Enter drink",
+                    )
+                } else {
+                    tr("그래도 먹을까요?  Enter 먹기", "Eat it anyway?  Enter eat")
+                }),
+            ));
+            lines.push(line(shortcuts));
+            return lines;
+        }
         if let Some(plan) = deploy.filter(|_| menu.deploying) {
             lines.push(self.paint(WATER, line(&deploy_line(plan))));
             lines.push(self.paint(

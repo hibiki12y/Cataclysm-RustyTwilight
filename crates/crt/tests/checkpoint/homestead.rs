@@ -224,7 +224,7 @@ fn water_source_roll_and_purification_resume_on_the_same_liquid() {
         "--shelter-item",
         "pur_tablets",
         "--replay",
-        "aeddvawssssssssssssss;58!|4f",
+        "aeddvawssssssssssssss;58!.|4f",
         "--save",
         SAVE,
     ]);
@@ -272,7 +272,7 @@ fn water_source_poison_survives_drinking_and_reloading() {
         "--shelter-item",
         "bottle_plastic",
         "--replay",
-        "aeddvawssssssssssssss|4f.;12!",
+        "aeddvawssssssssssssss|4f.;12!.",
         "--save",
         SAVE,
     ]);

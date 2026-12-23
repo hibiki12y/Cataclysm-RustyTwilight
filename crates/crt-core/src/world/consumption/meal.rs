@@ -16,7 +16,7 @@ use crate::{
 
 /// What one serving would do. A client shows it, and asks before it eats if
 /// there are warnings.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct MealPreview {
     pub refusal: Option<MealRefusal>,
     pub warnings: Vec<MealWarning>,

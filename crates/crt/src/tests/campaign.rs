@@ -142,14 +142,14 @@ fn a_new_campaign_keeps_its_wave_across_a_save_and_a_restart() {
     let (data, _) = checkout();
     let wave = json!(crt_core::Wave::CURRENT);
     let mut run = start(42);
-    run.replay(",14!~2").unwrap();
+    run.replay(",14!.~2").unwrap();
     let bytes = checkpoint::encode(data, &run).unwrap();
     let game = &serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["game"];
     assert_eq!(game["campaign_rules"], json!({ "wave": wave }));
     assert_eq!(game["state"]["world"]["wave"], wave);
     let mut resumed = resume(&run);
     for session in [&mut run, &mut resumed] {
-        session.replay("17!~1aedd").unwrap();
+        session.replay("17!.~1aedd").unwrap();
         assert!(session.mission.world.in_wave(0));
     }
     assert_eq!(
@@ -263,7 +263,7 @@ fn verify_crossing(seed: u64, n: usize) {
         assert!(w.can_access_items(bench));
         assert_eq!(w.map().at(bench).unwrap().furniture.unwrap().id, "f_bench");
     }
-    run.replay(",14!~2,17!").unwrap();
+    run.replay(",14!.~2,17!.").unwrap();
     assert_eq!(run.mission.world.food(14).unwrap().portions, 5);
     assert_eq!(run.mission.world.food(17).unwrap().portions, 7);
     run = resume(&run);
