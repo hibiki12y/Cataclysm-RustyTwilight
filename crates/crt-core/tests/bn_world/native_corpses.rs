@@ -698,3 +698,102 @@ fn native_corpses_of_an_earlier_release_stay_items() {
         w = resume(&old, &w);
     }
 }
+
+/// One deer that BN left two hours dead, cut up in a game of this release
+/// after a save and a load. The result is the charges of each product.
+fn cut_deer(more: Value) -> std::collections::BTreeMap<String, u32> {
+    let mut row = json!({"rot":4000});
+    for (key, value) in more.as_object().unwrap() {
+        row[key] = value.clone();
+    }
+    let files = yard(&[(1, 0, body("mon_deer", 2 * HOUR, row))]);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([{"typeid":"knife_butcher"}]);
+    });
+    let save = files.load().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let recipes = RecipeCatalog::load(&root).unwrap();
+    let mut w = resume(&save, &play(&save));
+    assert!(w.yields_enabled());
+    let slot = corpse(&w, 1, 0).unwrap().slot;
+    let report = w.butcher(slot, 5, &recipes).unwrap();
+    assert!(report.completed && !report.ruined, "{report:?}");
+    let w = resume(&save, &w);
+    assert!(corpse(&w, 1, 0).is_none());
+    let mut got = std::collections::BTreeMap::new();
+    for id in report.produced {
+        let name = w.item_id(w.instance(id).unwrap().kind).to_owned();
+        if name == "meat" {
+            assert!(w.food(id).unwrap().age_seconds >= 4000);
+        }
+        *got.entry(name).or_insert(0) += u32::from(w.pack_charges(id).unwrap_or(1));
+    }
+    got
+}
+
+/// The tags and the damage of an imported body change what this release takes
+/// from it. Each body is the same deer in the same place, so the dice agree and
+/// only the tag makes the difference.
+#[test]
+fn native_corpses_give_less_after_earlier_work() {
+    let plain = cut_deer(json!({}));
+    let tagged = |tag: &str| cut_deer(json!({"item_tags":[tag]}));
+    let of = |got: &std::collections::BTreeMap<String, u32>, id: &str| {
+        got.get(id).copied().unwrap_or(0)
+    };
+    for part in ["meat", "bone", "liver", "raw_leather"] {
+        assert!(of(&plain, part) > 0, "{part} {plain:?}");
+    }
+    let dressed = tagged("FIELD_DRESS");
+    assert_eq!(of(&dressed, "liver"), 0);
+    assert_eq!(of(&dressed, "meat"), of(&plain, "meat"));
+    // BN keeps half of each bone and draws up to the whole again on top.
+    assert!(of(&dressed, "bone") > of(&plain, "bone"), "{dressed:?}");
+    let botched = tagged("FIELD_DRESS_FAILED");
+    assert_eq!(of(&botched, "liver"), 0);
+    assert!(of(&botched, "meat") < of(&plain, "meat"), "{botched:?}");
+    let skinned = tagged("SKINNED");
+    assert_eq!(of(&skinned, "raw_leather"), 0);
+    assert!(of(&skinned, "meat") < of(&plain, "meat"), "{skinned:?}");
+    let quartered = tagged("QUARTERED");
+    assert_eq!(of(&quartered, "raw_leather"), 0);
+    assert_eq!(of(&quartered, "liver"), 0);
+    assert!(of(&quartered, "meat") < of(&plain, "meat") / 2);
+    let bled = tagged("BLED");
+    assert!(of(&bled, "meat") < of(&plain, "meat"), "{bled:?}");
+    let torn = cut_deer(json!({"damaged":2667,"item_tags":["GIBBED"]}));
+    assert!(of(&torn, "meat") < of(&plain, "meat") / 2, "{torn:?}");
+}
+
+/// Pulping an imported body brings it to the most damage, and the save of
+/// that game loads again.
+#[test]
+fn native_corpses_keep_the_damage_of_pulping() {
+    let save = yard(&[(1, 0, body("mon_zombie", HOUR, json!({})))])
+        .load()
+        .unwrap();
+    let mut w = play(&save);
+    let slot = corpse(&w, 1, 0).unwrap().slot;
+    w.pulp_corpse(slot).unwrap();
+    assert_eq!(corpse(&w, 1, 0).unwrap().damage, 4000);
+    resume(&save, &w);
+}
+
+/// An import of an older game does not see the mark BLED: its bodies keep the
+/// dice and the record that 0.209.0 gave them.
+#[test]
+fn native_corpses_of_an_earlier_game_ignore_bled() {
+    let import = |tags: Value| {
+        let files = yard(&[(1, 0, body("mon_zombie", HOUR, json!({"item_tags":tags})))]);
+        let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
+        old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        let save: BnSave = serde_json::from_value(old).unwrap();
+        let w = play(&save);
+        let found = state(&resume(&save, &w));
+        (corpse(&w, 1, 0).unwrap().revive_at, found["lifecycle"].clone())
+    };
+    let bare = import(json!([]));
+    assert!(!bare.1.is_null());
+    assert_eq!(import(json!(["BLED"])), bare);
+}
