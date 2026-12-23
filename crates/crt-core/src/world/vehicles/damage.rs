@@ -186,7 +186,7 @@ impl World<'_> {
     /// part that the action broke.
     pub(super) fn release_blows(&mut self) -> Vec<BrokenPart> {
         for aim in self.breakage().held.take().into_iter().flatten() {
-            self.land(aim);
+            self.land(aim, None);
         }
         self.settle_broken_parts()
     }
@@ -281,14 +281,14 @@ impl World<'_> {
         };
         if contact.is_some() {
             // The wheel sweep has put its copy back and reads this result.
-            self.land(aim);
+            self.land(aim, contact);
         } else {
             self.blow_from_outside(aim);
         }
     }
 
     /// A cargo part that breaks spills what it holds on its square.
-    fn spill_broken_cargo(&mut self, vehicle: u32, before: &[u16]) {
+    fn spill_broken_cargo(&mut self, vehicle: u32, before: &[u16], contact: Option<Contact>) {
         let fleet = self.fleet.as_ref().expect("enabled");
         let v = self.vehicle(vehicle).expect("checked");
         let spilled: Vec<_> = v
@@ -298,7 +298,15 @@ impl World<'_> {
             .filter(|&(i, p)| {
                 p.hp == 0 && before[i] > 0 && fleet.data.parts()[&p.part].flags.contains("CARGO")
             })
-            .filter_map(|(i, p)| Some((i, v.position(p.offset)?)))
+            .filter_map(|(i, p)| {
+                let at = v.position(p.offset)?;
+                // A wheel blast hit the vehicle where it was at the contact.
+                let at = match contact.filter(|c| c.vehicle == vehicle) {
+                    Some(c) => c.place(at)?,
+                    None => at,
+                };
+                Some((i, at))
+            })
             .collect();
         let zone = v.zone.clone();
         for (part, at) in spilled {
@@ -376,11 +384,11 @@ impl World<'_> {
             held.push(aim);
             return vec![];
         }
-        self.land(aim);
+        self.land(aim, None);
         self.settle_broken_parts()
     }
 
-    fn land(&mut self, aim: Aim) {
+    fn land(&mut self, aim: Aim, contact: Option<Contact>) {
         let Aim {
             vehicle,
             part,
@@ -396,7 +404,7 @@ impl World<'_> {
         }
         *self.vehicle_mut(vehicle) = v;
         if self.blast_damage_enabled() {
-            self.spill_broken_cargo(vehicle, &before);
+            self.spill_broken_cargo(vehicle, &before, contact);
         }
         self.reconcile_vehicle_power();
         self.refresh_vehicle_sight();
@@ -438,3 +446,6 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
