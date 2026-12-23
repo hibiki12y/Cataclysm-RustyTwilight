@@ -35,6 +35,8 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let balance = npc.balance();
+        // The frame has its title, place and vitals above this panel.
+        let rows = usize::from(rows).saturating_sub(3);
         let mut lines = vec![
             self.paint(
                 RUST,
@@ -152,18 +154,14 @@ impl View {
         if menu.input == crate::controls::CommunityInput::Sell && !labelled.is_empty() {
             let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
             // Leave three rows for the goods and three for the lines below.
-            let limit = usize::from(rows)
-                .saturating_sub(lines.len() + refusal.len() + 5)
-                .max(1);
+            let limit = rows.saturating_sub(lines.len() + refusal.len() + 5).max(1);
             for text in wrap(title, &labelled, width, limit) {
                 lines.push(self.paint(DIM, line(&text)));
             }
         }
         let goods = menu.goods(world, npc);
         // The refusal, the hint and the close line stay below the list.
-        let space = usize::from(rows)
-            .saturating_sub(lines.len() + refusal.len() + 2)
-            .max(1);
+        let space = rows.saturating_sub(lines.len() + refusal.len() + 2).max(1);
         if goods.is_empty() {
             lines.push(line(tr("거래할 물품이 없습니다.", "No eligible items.")));
         }
