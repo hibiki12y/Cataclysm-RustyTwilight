@@ -224,8 +224,10 @@ impl Inventory<'_> {
             if capacity == 0 {
                 // Only Lua or an edited save keeps a charge beside an adaptor.
                 if fuel > 0 {
-                    self.warnings
-                        .insert(format!("{}: built-in charge omitted", row.id));
+                    self.warnings.insert(format!(
+                        "The {} takes cells now. Its built-in charge was omitted.",
+                        row.id
+                    ));
                 }
                 gear.charges = None;
             } else {

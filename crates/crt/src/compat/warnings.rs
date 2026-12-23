@@ -53,6 +53,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Items buried with a planted crop were omitted.", "심어 둔 작물과 함께 묻힌 물품은 제외했습니다."),
     ("Plants without a seed were removed.", "씨앗이 없는 식물은 없앴습니다."),
     ("{}: nested solid items separated", "{}: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
+    ("The {} takes cells now. Its built-in charge was omitted.", "{}: 이제 전지를 쓰므로 내장 충전량은 제외했습니다."),
     ("Installed magazine wear was omitted.", "장착한 탄창의 마모는 제외했습니다."),
     ("Unavailable BN firing mode was reset.", "쓸 수 없는 BN 발사 방식을 초기화했습니다."),
     ("Temperature, moisture and non-food contamination tags are not simulated.", "온도, 수분과 음식이 아닌 물품의 오염은 계산하지 않습니다."),
