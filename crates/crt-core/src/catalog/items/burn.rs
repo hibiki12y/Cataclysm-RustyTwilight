@@ -328,15 +328,16 @@ impl Catalog {
                 }
             }
         }
+        // Of the other kinds, a fire reads how strong water must be to put
+        // it out, and which puddles catch.
         for (kind, rules) in &self.climate.fields {
-            let read = matches!(
-                kind,
-                FieldKind::Fire | FieldKind::Web | FieldKind::Water | FieldKind::SoapyWater
-            );
-            if read || rules.nature.flammable {
-                let levels = rules.levels();
-                hash.record(&(kind, rules.half_life, levels, &rules.nature))
+            if *kind == FieldKind::Fire {
+                hash.record(&(kind, rules.half_life, rules.levels(), &rules.nature))
                     .context("field rules")?;
+            } else if matches!(kind, FieldKind::Water | FieldKind::SoapyWater) {
+                hash.record(&(kind, rules.levels()))?;
+            } else if rules.nature.flammable {
+                hash.record(&kind)?;
             }
         }
         Ok(hash.finish())
