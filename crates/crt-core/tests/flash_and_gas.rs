@@ -34,10 +34,9 @@ fn yard(wave: Wave, walls: &[(i16, i16)], seed: u64) -> World<'static> {
         rows[usize::from(p.y)][usize::from(p.x)] = '#';
     }
     let rows: Vec<String> = rows.into_iter().map(|r| r.into_iter().collect()).collect();
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":rows,"fill_ter":"t_floor","terrain":{"#":"t_wall"}}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":rows,"fill_ter":"t_floor","terrain":{"#":"t_wall"}}))
+            .unwrap();
     let mut w = World::new(spec.build(data()).unwrap(), HOME).unwrap();
     let noon = Calendar::new(0, 12, 14).unwrap();
     w.seed_combat(seed);
@@ -109,9 +108,10 @@ fn saved(w: &World<'_>) -> Value {
 
 fn load(mut start: World<'static>, state: &Value) -> World<'static> {
     start
-        .restore_snapshot(&serde_json::from_value(state.clone()).unwrap(), |_| {
-            unreachable!()
-        })
+        .restore_snapshot(
+            &serde_json::from_value(state.clone()).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
     start
 }
@@ -129,7 +129,10 @@ fn carry(w: &mut World<'_>, id: &str) -> u64 {
 fn wear(w: &mut World<'_>, id: &str) {
     let item = carry(w, id);
     let done = w.apply(Action::ToggleInstance(item));
-    assert!(w.worn_armor_ids().any(|worn| worn == item), "{id}: {done:?}");
+    assert!(
+        w.worn_armor_ids().any(|worn| worn == item),
+        "{id}: {done:?}"
+    );
 }
 
 /// The measured scene of BN: a flashbang three squares east of the survivor and
@@ -235,7 +238,10 @@ fn gas_bombs_fill_the_measured_squares() {
         release(&mut w, id, at(6, 0));
         let cells = cloud(&w, kind);
         assert_eq!(cells.len(), squares, "{id}");
-        assert!(cells.iter().all(|&(_, n)| (low..=high).contains(&n)), "{id}");
+        assert!(
+            cells.iter().all(|&(_, n)| (low..=high).contains(&n)),
+            "{id}"
+        );
         assert!(cells
             .iter()
             .all(|&(p, _)| p.x.abs_diff(at(6, 0).x) <= reach && p.y.abs_diff(HOME.y) <= reach));

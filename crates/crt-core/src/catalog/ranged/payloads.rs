@@ -127,7 +127,7 @@ pub(super) struct Payloads {
 
 /// The first action of a `use_action`, which may be one or a list, that
 /// `wanted` accepts.
-fn actions<'a>(data: &'a Value) -> impl Iterator<Item = &'a Value> {
+fn actions(data: &Value) -> impl Iterator<Item = &Value> {
     let list = &data["use_action"];
     list.as_array()
         .map_or_else(|| std::slice::from_ref(list), Vec::as_slice)
@@ -295,13 +295,13 @@ impl Catalog {
     /// The `FLASH_PROTECTION` rows of an item and whether the type is its
     /// switched on form.
     pub(crate) fn item_flash_rows(&self, item: Item) -> (Vec<FlashRow>, bool) {
-        self.items.passives.get(&item).map_or_else(
-            Default::default,
-            |(effects, powered)| {
+        self.items
+            .passives
+            .get(&item)
+            .map_or_else(Default::default, |(effects, powered)| {
                 let effects = Value::Array(effects.clone());
                 (flash_rows(&effects), *powered)
-            },
-        )
+            })
     }
 
     pub(crate) fn payload_rules(&self, before: u64) -> Result<u64> {
@@ -340,7 +340,14 @@ impl Catalog {
             .map(|m| (m.id.as_str(), &m.flash))
             .collect();
         let mut hash = Fingerprint::new();
-        hash.record(&("payloads", tools, &payloads.unknown, guards, implants, traits))?;
+        hash.record(&(
+            "payloads",
+            tools,
+            &payloads.unknown,
+            guards,
+            implants,
+            traits,
+        ))?;
         let rules = *payloads.rules.get_or_init(|| hash.finish());
         let mut hash = Fingerprint::new();
         hash.record(&(before, rules))?;

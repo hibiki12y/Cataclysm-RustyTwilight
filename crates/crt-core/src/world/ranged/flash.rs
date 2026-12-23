@@ -11,9 +11,7 @@ use crate::{
     catalog::FLASH_RANGE,
     fingerprint::Fingerprint,
     random::Random,
-    world::{
-        death::seeps_through, gates, senses::square, MonsterCondition,
-    },
+    world::{death::seeps_through, gates, senses::square, MonsterCondition},
     BodyPart, Dose, Flash, GasCloud, Item, Payload, PayloadTool, Point, World, MOVES_PER_TURN,
 };
 use std::collections::BTreeSet;
@@ -28,7 +26,9 @@ const STUN_LIMIT: u64 = 255;
 pub enum BombSource {
     Survivor,
     /// The monster of this spawn slot.
-    Monster { slot: usize },
+    Monster {
+        slot: usize,
+    },
 }
 
 /// Seconds of the states that a flash gives a monster.
@@ -192,13 +192,7 @@ impl World<'_> {
     }
 
     /// One flash with its noise, for bombs, implants, spells and ammunition.
-    pub(in crate::world) fn flashbang(
-        &mut self,
-        center: Point,
-        flash: Flash,
-        salt: u64,
-        now: u64,
-    ) {
+    pub(in crate::world) fn flashbang(&mut self, center: Point, flash: Flash, salt: u64, now: u64) {
         if !self.payloads_enabled() {
             return;
         }
@@ -209,8 +203,7 @@ impl World<'_> {
             .zombies
             .iter()
             .filter(|m| {
-                m.definition
-                    .is_some_and(|d| !d.species.contains("ROBOT"))
+                m.definition.is_some_and(|d| !d.species.contains("ROBOT"))
                     && self.distance_to(m.position, center) <= FLASH_RANGE
             })
             .map(|m| m.spawn_index)
@@ -266,8 +259,8 @@ impl World<'_> {
         if glare.stun > 0 && !immune && self.advanced_tactics_enabled() {
             // BN adds the seconds to the time left.
             let second = u64::from(MOVES_PER_TURN);
-            let until = self.zombies[index].stunned_until().max(now)
-                + u64::from(glare.stun) * second;
+            let until =
+                self.zombies[index].stunned_until().max(now) + u64::from(glare.stun) * second;
             self.zombies[index].timers.stunned_until = until.min(now + STUN_LIMIT * second);
         }
         let mut states = BTreeSet::new();
@@ -322,13 +315,15 @@ impl World<'_> {
         }
         let squares: Vec<_> = square(&self.map, center, cloud.radius)
             .filter(|&p| {
-                self.map.resident(p).is_some_and(|c| c.move_cost().is_some())
+                self.map
+                    .resident(p)
+                    .is_some_and(|c| c.move_cost().is_some())
                     && !self.vehicle_obstacle(p)
                     && (p == center
                         || self.distance_to(center, p) <= cloud.radius
-                            && center.line_to(p).all(|q| {
-                                q == p || !self.obstacle(q) && !self.vehicle_obstacle(q)
-                            }))
+                            && center
+                                .line_to(p)
+                                .all(|q| q == p || !self.obstacle(q) && !self.vehicle_obstacle(q)))
             })
             .collect();
         let levels = self.map.catalog().field_levels(cloud.kind);

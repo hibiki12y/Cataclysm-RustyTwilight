@@ -108,13 +108,13 @@ pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValu
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use protection::{CoverPart, SplitArmor};
 pub(crate) use ranged::Burst;
-pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
-pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub(crate) use ranged::GunModRules;
+pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
     MagazineStats, PulseRadii, PulseTool, ShotStats,
 };
+pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};

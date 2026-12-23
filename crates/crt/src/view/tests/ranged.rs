@@ -400,9 +400,7 @@ fn flash_and_gas_bombs_are_named_in_the_throw_panel() {
         world.enable_injuries().unwrap();
         world.enable_combat().unwrap();
         world.enable_ranged().unwrap();
-        let bomb = world
-            .place_single_by_id(Point { x: 5, y: 6 }, id)
-            .unwrap();
+        let bomb = world.place_single_by_id(Point { x: 5, y: 6 }, id).unwrap();
         assert!(matches!(
             world.apply(crt_core::Action::Pickup(bomb)),
             Outcome::PickedUp(_)
