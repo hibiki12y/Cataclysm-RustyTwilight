@@ -337,7 +337,7 @@ fn nested_contents_cells_serve_every_powered_rule() {
         qualities: vec![],
     };
     let recipes = data().recipe_catalog().unwrap();
-    let used = w.consume_requirements(&recipes, &needs, 1).unwrap();
+    let used = w.consume_requirements(recipes, &needs, 1).unwrap();
     assert_eq!(
         used.tools
             .iter()
@@ -346,7 +346,7 @@ fn nested_contents_cells_serve_every_powered_rule() {
         [(iron, 5)]
     );
     assert_eq!(w.battery(iron).unwrap().charges, 2);
-    assert!(w.consume_requirements(&recipes, &needs, 1).is_err());
+    assert!(w.consume_requirements(recipes, &needs, 1).is_err());
     let mut next = start();
     next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
