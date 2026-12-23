@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::generators::ROW,
     WRECK,
     #[cfg(test)]
     tests::IDLE,
@@ -48,6 +49,8 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    #[serde(default, skip_serializing_if = "super::generators::Generator::is_empty")]
+    pub(super) generator: super::generators::Generator,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

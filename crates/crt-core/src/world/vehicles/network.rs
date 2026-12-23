@@ -171,6 +171,7 @@ impl Fleet {
             return false;
         };
         let systems = world.systems();
+        let generators = world.in_wave(crate::world::gates::VEH_GENERATORS);
         let mut darkened = false;
         let mut capacities = Vec::new();
         let second = u64::from(MOVES_PER_TURN);
@@ -196,11 +197,19 @@ impl Fleet {
                     });
                 }
             }
-            if !panels.is_empty() {
+            let reactors = component
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    let v = &self.state.vehicles[id as usize - 1];
+                    generators && super::generators::running(v, &self.data)
+                })
+                .collect::<Vec<_>>();
+            if !panels.is_empty() || !reactors.is_empty() {
                 self.capacities(world, component, &mut capacities);
             }
             let mut time = start;
-            while time < end && !(loads.is_empty() && panels.is_empty()) {
+            while time < end && !(loads.is_empty() && panels.is_empty() && reactors.is_empty()) {
                 let minute = time / 60 * 60;
                 let next = if panels.is_empty() {
                     end
@@ -223,27 +232,50 @@ impl Fleet {
                     .collect::<Vec<_>>();
                 let mut reserve = self.state.reserve(component, Flow::Draw);
                 let generation = given.iter().any(|&w| w > 0);
-                if !generation && loads.is_empty() {
+                if !generation && loads.is_empty() && reactors.is_empty() {
                     time = next;
                     continue;
                 }
                 while time < next {
                     // With a single source or load, bulk work gives exactly
                     // the same battery order and cutoff as individual ticks.
-                    let span = if !generation && loads.len() == 1 {
+                    let span = if !reactors.is_empty() {
+                        1
+                    } else if !generation && loads.len() == 1 {
                         (next - time).min(reserve.div_ceil(loads[0].watts).max(1))
                     } else if loads.is_empty() && panels.len() <= 1 {
                         next - time
                     } else {
                         1
                     };
+                    let mut short = 0_u64;
                     for load in &loads {
                         let draw = load.watts.saturating_mul(span);
-                        Flow::Draw.apply(&mut self.state.vehicles, &load.order, draw);
+                        short = short.saturating_add(Flow::Draw.apply(
+                            &mut self.state.vehicles,
+                            &load.order,
+                            draw,
+                        ));
                         reserve = reserve.saturating_sub(draw);
                     }
                     time += span;
-                    if reserve == 0 && !loads.is_empty() {
+                    // A reactor first covers what the batteries could not.
+                    let mut made = 0_u64;
+                    for &id in &reactors {
+                        let missing = component.iter().fold(short, |sum, &other| {
+                            let v = &self.state.vehicles[other as usize - 1];
+                            sum.saturating_add(Flow::Store(&capacities).available(v))
+                        });
+                        let v = &mut self.state.vehicles[id as usize - 1];
+                        let given = super::generators::react(v, &self.data, missing);
+                        made = made.saturating_add(given);
+                        let order = self.state.power_order(id);
+                        let charge = given.saturating_sub(short);
+                        let left =
+                            Flow::Store(&capacities).apply(&mut self.state.vehicles, &order, charge);
+                        reserve = reserve.saturating_add(charge - left);
+                    }
+                    if reserve == 0 && !loads.is_empty() && (made == 0 || made < short) {
                         for &id in component {
                             let v = &mut self.state.vehicles[id as usize - 1];
                             darkened |= v.lights_on;
@@ -267,7 +299,7 @@ impl Fleet {
                         );
                         reserve = reserve.saturating_add(charge - left);
                     }
-                    if !generation && loads.is_empty() {
+                    if !generation && loads.is_empty() && reactors.is_empty() {
                         break;
                     }
                 }

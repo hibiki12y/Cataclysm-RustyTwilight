@@ -198,6 +198,7 @@ impl World<'_> {
         let second = u64::from(MOVES_PER_TURN);
         let end = self.elapsed_moves / second;
         let systems = self.systems();
+        let generators = self.in_wave(crate::world::gates::VEH_GENERATORS);
         let mut darkened = fleet.advance_networks(self, start / second, end, &mut blackouts);
         let cables = fleet.state.cables.as_ref();
         let data = &fleet.data;
@@ -212,22 +213,43 @@ impl World<'_> {
             let mut load = v.accessory_watts(data, systems);
             let panels = v.panel_watts(self, data);
             let steady = panels == 0 && systems.supply(self, v, data, time / 60 * 60).is_none();
-            if steady && load == 0 {
+            let capacity = v.capacity(data, self.map.catalog());
+            let reactor = generators && super::generators::running(v, data);
+            if steady && load == 0 && !(reactor && v.battery_j < capacity) {
                 continue;
             }
-            let capacity = v.capacity(data, self.map.catalog());
+            let mut sampled = None;
             while time < end {
                 let minute = time / 60 * 60;
-                let next = if steady { end } else { end.min(minute + 60) };
-                let solar = if panels == 0 {
-                    0
+                // A reactor follows the battery second by second.
+                let burning = reactor && (load > 0 || v.battery_j < capacity);
+                let next = if burning {
+                    time + 1
+                } else if steady {
+                    end
                 } else {
-                    (panels as f64 * f64::from(fleet.calendar.at(minute * second).solar_light)
-                        / 100.)
-                        .round() as u64
+                    end.min(minute + 60)
                 };
-                let supply = systems.supply(self, v, data, minute).unwrap_or(0);
-                let power = solar.saturating_add(supply);
+                let given = match sampled {
+                    Some((at, watts)) if at == minute => watts,
+                    _ => {
+                        let solar = if panels == 0 {
+                            0
+                        } else {
+                            let light = fleet.calendar.at(minute * second).solar_light;
+                            (panels as f64 * f64::from(light) / 100.).round() as u64
+                        };
+                        let supply = systems.supply(self, v, data, minute).unwrap_or(0);
+                        sampled = Some((minute, solar.saturating_add(supply)));
+                        solar.saturating_add(supply)
+                    }
+                };
+                let power = if burning {
+                    let demand = capacity.saturating_sub(v.battery_j).saturating_add(load);
+                    given.saturating_add(super::generators::react(v, data, demand))
+                } else {
+                    given
+                };
                 let span = next - time;
                 if power >= load {
                     v.battery_j = v

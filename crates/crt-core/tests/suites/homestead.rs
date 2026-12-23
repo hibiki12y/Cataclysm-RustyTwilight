@@ -11,6 +11,8 @@ mod deconstruct;
 mod dialogue_topics;
 #[path = "../settlement.rs"]
 mod settlement;
+#[path = "../vehicle_generators.rs"]
+mod vehicle_generators;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_systems.rs"]

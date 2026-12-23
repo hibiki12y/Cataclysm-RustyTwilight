@@ -73,6 +73,21 @@ impl Language {
         status
     }
 
+    /// The watts of each generator, as BN's vehicle screen shows them.
+    fn power_sources(self, world: &World, id: u32) -> Option<String> {
+        let now = world.vehicle_power_sources(id)?;
+        let parts = [
+            (self.text("태양", "Solar"), now.solar),
+            (self.text("풍력", "Wind"), now.wind),
+            (self.text("수차", "Water"), now.water_wheel),
+            (self.text("원자로", "Reactor"), now.reactor),
+        ]
+        .into_iter()
+        .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
+        .collect::<Vec<_>>();
+        (!parts.is_empty()).then(|| format!("{} {}", self.text("발전", "Power"), parts.join("  ")))
+    }
+
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
         let tr = |ko, en| self.text(ko, en);
         let engine = if v.engine_on {
@@ -389,11 +404,14 @@ impl View {
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
+            let sources = lang.power_sources(world, v.id);
+            let sources = sources.map(|text| line(&text));
             if world.wheel_hit().is_some_and(|hit| hit.vehicle == v.id) {
                 if let Some(text) = self.vehicle_feedback(game, width) {
                     lines[4] = self.paint(RUST, line(&text));
                 }
             }
+            lines.extend(sources);
             if world.passenger_only() {
                 lines.push(self.paint(AMBER, line(tr("B 하차   L 조명", "B exit   L lights"))));
             } else {

@@ -5,4 +5,6 @@ use super::*;
 
 pub(super) const DEVICES: &[&Device] = &[
     // One entry on each line.
+    &generators::SWITCH,
+    &generators::FUEL,
 ];
