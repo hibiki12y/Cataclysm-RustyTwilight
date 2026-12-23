@@ -38,6 +38,10 @@ fn an_imported_fuse_counts_down_on_every_screen() {
     s = reload(&s);
     s.replay(&format!(";{id}")).unwrap();
     shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "radius 6")]);
+    // The line under the list names the charge as the row does.
+    screens(&s, |_, screen| {
+        assert!(!screen.contains("dynamite_act"), "{screen}");
+    });
     s.replay("@").unwrap();
     shows(&s, &[("신관 3s", "Fuse 3s"), ("반경 6", "Radius 6")]);
     s.replay("*").unwrap();
