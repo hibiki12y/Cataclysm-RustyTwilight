@@ -396,7 +396,48 @@ fn furniture_on_a_distant_square_is_named() {
     let list = shown(&game, Language::En);
     let row = list.rows.iter().find(|row| row.cells[0] == "Furniture");
     let row = row.unwrap_or_else(|| panic!("{}", words(&list)));
-    assert!(!row.detail.is_empty(), "{}", words(&list));
+    // The text is the `description` of the furniture in the data.
+    let cell = game.mission.world.map().at(at).unwrap();
+    let id = cell.furniture.unwrap().id.as_str();
+    let text = written_description(id).expect("a described furniture");
+    assert!(row.detail.contains(&text), "{id}: {}", words(&list));
+}
+
+/// The `description` of a furniture, read from the JSON of the checkout
+/// and not through the catalog that the page uses.
+fn written_description(id: &str) -> Option<String> {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/json/furniture_and_terrain");
+    std::fs::read_dir(folder).ok()?.find_map(|file| {
+        let text = std::fs::read_to_string(file.ok()?.path()).ok()?;
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+        let row = rows.iter().find(|row| row["id"] == id)?;
+        row["description"].as_str().map(str::to_owned)
+    })
+}
+
+/// BN writes nothing about a fire in a pit that is no fire container.
+#[test]
+fn a_fire_in_a_pit_has_no_line() {
+    let square = at(6, 4);
+    for (ground, shown) in [("t_pavement", true), ("t_pit", false)] {
+        let mut rows = HALL;
+        if ground == "t_pit" {
+            rows[4] = "......p..";
+        }
+        let game = room(&rows, at(2, 4), |world| {
+            world.enable_injuries().unwrap();
+            world.enable_combat().unwrap();
+            world.enable_ranged().unwrap();
+            world
+                .enable_environment(Calendar::new(0, 12, 30).unwrap(), 7)
+                .unwrap();
+            world.add_field(square, FieldKind::Fire, 1).unwrap();
+        });
+        let list = square_page(&game, square, 0);
+        let fire = list.rows.iter().any(|row| row.cells[0] == "Field");
+        assert_eq!(fire, shown, "{}", words(&list));
+    }
 }
 
 /// A campaign in a built room, so that a test chooses every square.
@@ -404,7 +445,7 @@ fn room(rows: &[&str], start: Point, setup: impl FnOnce(&mut World<'static>)) ->
     let mut mission = campaign(Default::default(), None).mission.clone();
     let (data, _) = checkout();
     let spec: MapSpec = serde_json::from_value(json!({"rows":rows,"fill_ter":"t_pavement",
-        "terrain":{"#":"t_wall","o":"t_open_air"},"furniture":{"C":"f_crate_c"}}))
+        "terrain":{"#":"t_wall","o":"t_open_air","p":"t_pit"},"furniture":{"C":"f_crate_c","R":"f_smoking_rack"}}))
     .unwrap();
     let mut world = World::new(spec.build(data).unwrap(), start).unwrap();
     world.set_survivor(Survivor::new(data)).unwrap();
@@ -497,6 +538,29 @@ fn vehicles_stand_by_distance() {
         })
         .collect();
     assert_eq!(far, [3, 10], "{}", words(&list));
+}
+
+/// BN lists no vehicle beyond its view distance of 60, measured in circles,
+/// although a diagonal square that far is still in sight.
+#[test]
+fn a_far_vehicle_is_not_listed() {
+    for (square, listed) in [(at(31, 31), true), (at(50, 50), false)] {
+        let game = room(&["........................................................"; 56], at(1, 1), |world| {
+            world
+                .enable_vehicles(
+                    checkout().0.vehicle_catalog().unwrap(),
+                    Calendar::new(0, 12, 30).unwrap(),
+                )
+                .unwrap();
+            world
+                .spawn_vehicle("bicycle", square, Direction::South, 0)
+                .unwrap();
+        });
+        assert!(game.mission.world.can_see(square), "{square:?}");
+        let list = shown_list(&game);
+        let found = list.rows.iter().any(|r| r.cells[0] == "Vehicle");
+        assert_eq!(found, listed, "{}", words(&list));
+    }
 }
 
 /// BN shows a vehicle by its nearest part in view, and 'Show on map' goes
@@ -661,29 +725,61 @@ fn a_peek_draws_the_view_from_the_corner() {
     let lost = squares()
         .find(|&p| floor(p) && !gaze.sees(p) && world.can_see(p) && p != start)
         .expect("a square that only the survivor sees");
-    let build = |items: bool| {
+    let build = |item: Option<(Point, &str)>| {
         let mut game = room(&rows, start, |world| {
-            if items {
-                world.place_item_by_id(gained, "hammer", 1).unwrap();
-                world.place_item_by_id(lost, "tuba", 1).unwrap();
+            if let Some((square, id)) = item {
+                world.place_item_by_id(square, id, 1).unwrap();
             }
         });
         game.mission.world.peek(corner).unwrap();
         game
     };
-    let (empty, full) = (build(false), build(true));
-    let text = words(&shown_list(&full));
-    assert!(text.contains("hammer") && !text.contains("tuba"), "{text}");
+    let empty = build(None);
+    let seen = build(Some((gained, "hammer")));
+    let hidden = build(Some((lost, "tuba")));
+    assert!(words(&shown_list(&seen)).contains("hammer"));
+    assert!(!words(&shown_list(&hidden)).contains("tuba"));
     let view = View {
         language: Language::En,
         color: false,
     };
-    assert_ne!(view.frame(&empty, 80, 24), view.frame(&full, 80, 24));
-    let scene = scene_value(&full);
+    let frame = |game: &Session| view.frame(game, 80, 24);
+    assert_ne!(frame(&empty), frame(&seen));
+    assert_eq!(frame(&empty), frame(&hidden));
+    assert_eq!(scene_value(&empty), scene_value(&hidden));
+    let scene = scene_value(&seen);
     assert!(
         named(&scene, gained)["contents"]["item"].is_number(),
         "{scene}"
     );
+}
+
+/// In BN a corpse is an item, so a closed container hides it. The scene of the
+/// graphical client must not name it, as the list and the map do not.
+#[test]
+fn a_corpse_in_a_container_stays_out_of_the_scene() {
+    let square = at(6, 4);
+    for (crated, bodies) in [(false, 1), (true, 0)] {
+        let mut rows = HALL;
+        if crated {
+            rows[4] = "......R..";
+        }
+        let mut game = room(&rows, at(5, 4), |world| {
+            world.enable_injuries().unwrap();
+            world.enable_combat().unwrap();
+            world.enable_lifecycle(51).unwrap();
+            world.spawn_monster(square, "mon_zombie").unwrap();
+        });
+        for _ in 0..60 {
+            if game.mission.world.corpses().count() == 0 {
+                game.key('d').unwrap();
+            }
+        }
+        assert_eq!(game.mission.world.corpses().count(), 1);
+        let scene = scene_value(&game);
+        let shown = scene["bodies"].as_array().map_or(0, Vec::len);
+        assert_eq!(shown, bodies, "{scene}");
+    }
 }
 
 /// A ledge needs sight to be known. Seen only from the corner, the client

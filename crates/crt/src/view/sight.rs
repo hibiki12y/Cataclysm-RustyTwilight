@@ -209,7 +209,8 @@ impl<'s, 'a> Seen<'s, 'a> {
 
     pub fn bodies(&self) -> impl Iterator<Item = Body> + '_ {
         let corpses = self.world().corpses();
-        corpses.filter(|c| self.sees(c.position)).map(|c| Body {
+        let shown = corpses.filter(|c| self.gaze.sees_items(c.position));
+        shown.map(|c| Body {
             at: c.position,
             id: self.id(&c.monster),
             rises: c.revive_at.is_some() && !c.pulped,

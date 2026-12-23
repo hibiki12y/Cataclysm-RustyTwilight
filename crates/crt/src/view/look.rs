@@ -493,6 +493,14 @@ impl<'w, 'a> Look<'w, 'a> {
         }
         let mut fields: Vec<_> = world.fields_at(at).collect();
         fields.sort_unstable();
+        // BN `print_fields_info` asks `get_fire_fuel_string` for a fire in a
+        // pit, which is empty without a fire container.
+        let bare_pit = matches!(cell.terrain.id.as_str(), "t_pit" | "t_pit_shallow")
+            && !cell.terrain.flags.contains("FIRE_CONTAINER")
+            && !cell
+                .furniture
+                .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"));
+        fields.retain(|&(kind, _)| kind != FieldKind::Fire || !bare_pit);
         for (kind, level) in fields {
             lines.push(self.field_line(at, kind, level));
         }
