@@ -1,7 +1,15 @@
 //! Drive permanent map edits and local power through the same save slot.
 use super::*;
 
-const CARPENTER: &[&str] = &["--campaign", "--skill", "fabrication:2"];
+/// The shelter is an unlit basement and a chair needs light: take the
+/// flashlight from the square to the north, step back and switch it on.
+const CARPENTER: &[&str] = &[
+    "--campaign",
+    "--skill",
+    "fabrication:2",
+    "--shelter-item",
+    "flashlight",
+];
 const GARDEN: &str = "aeddvawssssssssssssss|6t.|6s*2.";
 
 /// A search includes reserved keys. Resume while entering its last letters,
@@ -10,10 +18,10 @@ const GARDEN: &str = "aeddvawssssssssssssss|6t.|6s*2.";
 fn restore_a_search_then_build_move_and_break_a_chair() {
     let crt = Sandbox::new("");
     let mut args = CARPENTER.to_vec();
-    args.extend(["--replay", "aeddva|1b/constr_ch", "--save", SAVE]);
+    args.extend(["--replay", "ws^aeddva|1b/constr_ch", "--save", SAVE]);
     let search = crt.replay(&args);
     assert_eq!(search["homestead"]["editing"], true);
-    assert_eq!(search["elapsed_moves"], 600);
+    assert_eq!(search["elapsed_moves"], 900);
     assert_eq!(search, crt.replay(&["--load", SAVE, "--replay", ""]));
     let first = crt.replay(&["--load", SAVE, "--replay", "air..", "--save", SAVE]);
     assert_eq!(first["current_build"]["blueprint"], "constr_chair");
@@ -40,7 +48,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     let built = crt.replay(&["--load", SAVE, "--replay", "|>|1", "--save", SAVE]);
     assert!(built["current_build"].is_null());
     assert_eq!(built["homestead_report"]["completed"], true);
-    assert_eq!(built["elapsed_moves"], 180_600);
+    assert_eq!(built["elapsed_moves"], 180_900);
     assert_eq!(built["homestead"]["furniture"], "f_chair");
     assert_eq!(built["homestead_report"]["moves"], 60_000);
     assert_eq!(built["grid"]["stored_kj"], 127);
@@ -62,7 +70,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     assert_eq!(debris["homestead_report"]["completed"], true);
     assert_eq!(debris, crt.replay(&["--load", SAVE, "--replay", ""]));
     let mut args = CARPENTER.to_vec();
-    args.extend(["--replay", "aeddva|1b/constr_chair..|>|>|1m4.|4x.|4"]);
+    args.extend(["--replay", "ws^aeddva|1b/constr_chair..|>|>|1m4.|4x.|4"]);
     assert_eq!(debris, crt.replay(&args));
 }
 
