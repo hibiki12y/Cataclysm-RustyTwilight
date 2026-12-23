@@ -26,6 +26,7 @@ pub(crate) mod uses;
 mod vehicles;
 pub(crate) use vehicles::{devices, install_suffix};
 pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
+mod zones;
 
 pub(crate) use combat::CombatPage;
 pub use items::{ItemMenu, PowerMode, Sort};
@@ -43,6 +44,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &vehicles::DEVICE_LIST,
     &messages::PANEL,
     &mobility::actions::PANEL,
+    &zones::PANEL,
     #[cfg(test)]
     &panels::tests::SAMPLE,
     #[cfg(test)]

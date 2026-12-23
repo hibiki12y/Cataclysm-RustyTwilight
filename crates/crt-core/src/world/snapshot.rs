@@ -72,6 +72,12 @@ pub struct WorldSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     unfinished_craft: Option<super::items::Unfinished>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    loot_zones: Option<super::loot_zones::LootZones>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -284,6 +290,7 @@ impl<'a> World<'a> {
             active: self.active_zone().to_owned(),
             wave: self.wave,
             unfinished_craft: self.unfinished_craft(),
+            loot_zones: (!self.loot_zones.is_empty()).then(|| self.loot_zones.clone()),
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
@@ -629,6 +636,7 @@ impl<'a> World<'a> {
         next.validate_work_site()?;
         next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
         next.restore_animal_work(self, s.animal_work)?;
+        next.restore_loot_zones(s.loot_zones.as_ref())?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"

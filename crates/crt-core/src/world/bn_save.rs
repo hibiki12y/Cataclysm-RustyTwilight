@@ -15,7 +15,7 @@ mod nearby;
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod progress;
-use super::World;
+use super::{loot_zones::LootZones, World};
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -43,6 +43,8 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) wave: Option<super::rules::Wave>,
+    #[serde(default, skip_serializing_if = "LootZones::is_empty")]
+    loot_zones: LootZones,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -476,6 +478,7 @@ impl BnSave {
         Ok(Self {
             version,
             wave: Some(wave),
+            loot_zones: LootZones::default(),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
@@ -851,6 +854,7 @@ impl BnSave {
             self.wave.is_none() || self.nearby.is_none() || self.death_blasts,
             "invalid BN wave revision"
         );
+        self.loot_zones.validate(self.in_wave(2))?;
         ensure!(
             self.has_known_fields(),
             "BN fields need the rules of wave 1"
@@ -1066,6 +1070,7 @@ impl World<'_> {
         save.validate()?;
         let mut next = self.clone();
         next.adopt_wave(save)?;
+        next.import_loot_zones(&save.loot_zones);
         next.base_speed = save.base_speed;
         if save.includes_native_pet_feeding() {
             next.native_avatar_id = save.avatar_id();

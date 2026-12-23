@@ -19,6 +19,7 @@ mod environment;
 mod injuries;
 mod items;
 mod lifecycle;
+mod loot_zones;
 #[cfg(feature = "lua")]
 mod lua;
 mod magic;
@@ -80,6 +81,11 @@ pub use items::{
     WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, DeployedRobot, HordeSighting, RobotDeployment};
+pub(crate) use loot_zones::LOOT_RECORDS;
+pub use loot_zones::{
+    Blueprint, BlueprintLayout, LootCatalog, LootItem, LootZone, ZoneGroup, ZoneOptions,
+    ZoneSearch, ZoneSquare, ZoneType, YOUR_FOLLOWERS, ZONE_FILTER_LIMIT, ZONE_NAME_LIMIT,
+};
 pub use magic::{
     PendingSpellStudy, SpellHit, SpellPracticeDuration, SpellPreview, SpellProgress, SpellReach,
     SpellReport, SpellStatus,
@@ -360,6 +366,7 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     wave: Option<rules::Wave>,
+    loot_zones: loot_zones::LootZones,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
     lua_stats: Option<movement::LuaStats>,
@@ -464,6 +471,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             wave: None,
+            loot_zones: Default::default(),
             community: None,
             fleet: None,
             lua_stats: None,

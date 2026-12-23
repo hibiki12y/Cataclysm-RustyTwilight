@@ -1,0 +1,372 @@
+//! The zone manager through the commands and the data of the clients.
+use crt_core::{Point, Wave};
+use serde_json::Value;
+
+use super::*;
+use crate::{
+    checkpoint,
+    client::{
+        tests::{assert_same, checkout, encode, Table},
+        Command, Input, Refused,
+    },
+    controls::panels::tests::{frames, game, reload, replayed, stocked},
+    mission::CampaignRules,
+    view::{
+        marks::{Mark, Shape},
+        panels::{current, ListPanel},
+        snapshot::Snapshot,
+    },
+};
+
+fn open() -> Command {
+    Command::Panel { id: ID.into() }
+}
+
+fn act(row: u64, action: char) -> Command {
+    Command::Choose {
+        panel: ID.into(),
+        row,
+        action,
+    }
+}
+
+fn list(game: &Session) -> ListPanel {
+    current(game, Language::En).unwrap()
+}
+
+/// The first two cells and the kind of every zone of the player.
+fn zones(game: &Session) -> Vec<String> {
+    let rows = list(game).rows;
+    let own = rows.iter().filter(|row| row.cells[0] != "+");
+    own.map(|row| row.cells[..3].join("|")).collect()
+}
+
+fn template(game: &Session, kind: &str) -> u64 {
+    game.mission.world.next_loot_zone(kind)
+}
+
+fn tints(game: &Session) -> Vec<Mark> {
+    let marks = Snapshot::new(game, crate::client::status::Status::default(), Language::Ko)
+        .scene
+        .marks;
+    marks
+        .into_iter()
+        .filter(|m| m.shape == Shape::Fill)
+        .collect()
+}
+
+/// Make a zone of 2×3 squares west of the player with the keys.
+fn add(table: &mut Table, game: &mut Session<'static>, kind: &str) -> u64 {
+    let id = template(game, kind);
+    table.done(act(id, '.'), game);
+    table.press(Input::Left, game);
+    table.press(Input::Enter, game);
+    table.press(Input::Left, game);
+    table.press(Input::Up, game);
+    table.press(Input::Up, game);
+    table.press(Input::Enter, game);
+    id
+}
+
+fn enter(table: &mut Table, game: &mut Session<'static>, text: &str) {
+    table.done(Command::Text { text: text.into() }, game);
+    table.press(Input::Enter, game);
+}
+
+/// Open the list with ')', choose a kind and mark its squares. The campaign is
+/// saved and loaded after every key, also between the two corners, and must
+/// end as the one that was never saved. The new zone is chosen, and its
+/// squares are shown in both languages at both sizes.
+#[test]
+fn a_zone_is_made_across_a_save() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let player = game.mission.world.player();
+    table.press(Input::Char(')'), &mut game);
+    assert!(zones(&game).is_empty() && tints(&game).is_empty());
+    let id = template(&game, "LOOT_FOOD");
+    table.done(act(id, '.'), &mut game);
+    let mut saved = reload(&game);
+    let steps = [
+        Input::Left,
+        Input::Enter,
+        Input::Left,
+        Input::Up,
+        Input::Up,
+        Input::Enter,
+    ];
+    for key in steps {
+        table.press(key, &mut game);
+        table.press(key, &mut saved);
+        saved = reload(&saved);
+        assert_same(&game, &saved, format!("{key:?}"));
+        assert_eq!(frames(&game), frames(&saved));
+    }
+    assert_eq!(zones(&game), ["on|Loot: Food|Loot: Food"]);
+    assert_eq!(game.panel().unwrap().row, Some(id));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let [a, b] = [(2, 2), (1, 0)].map(|(x, y)| Point {
+        x: player.x - x,
+        y: player.y - y,
+    });
+    let record = format!("{{zones:{id}:@{}.{}-{}.{}}}", a.x, a.y, b.x, b.y);
+    assert_eq!(game.commands(), record);
+    let tints = tints(&game);
+    assert_eq!(tints.len(), 6);
+    assert!(tints.iter().all(|mark| mark.tone == Tone::Good));
+    for (frame, words) in frames(&game).iter().zip([
+        ["구역 관리자", "새 구역: 물품: 음식"],
+        ["구역 관리자", "새 구역: 물품: 음식"],
+        ["Zone manager", "New zone: Loot: Food"],
+        ["Zone manager", "New zone: Loot: Food"],
+    ]) {
+        for word in words {
+            assert!(frame.contains(word), "{word}\n{frame}");
+        }
+    }
+    game.cancel();
+    assert_same(&game, &replayed(&game), "replayed");
+    // The squares are shown only while the list is open.
+    assert!(self::tints(&game).is_empty());
+}
+
+/// Rename a zone, change its kind, switch it off, move it, put it elsewhere
+/// and delete it. Loading and replaying the campaign must give the same.
+#[test]
+fn a_zone_is_changed_and_deleted() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let first = add(&mut table, &mut game, "LOOT_FOOD");
+    let second = add(&mut table, &mut game, "LOOT_GUNS");
+    assert_ne!(first, second);
+
+    table.done(act(first, 'e'), &mut game);
+    enter(&mut table, &mut game, "부엌 qpr");
+    assert_eq!(zones(&game)[0], "on|부엌 qpr|Loot: Food");
+    // A part of a Korean name finds the kind. The first Enter completes it
+    // and the second one confirms, so the history has the stored id.
+    table.done(act(first, 't'), &mut game);
+    table.done(Command::Text { text: "책".into() }, &mut game);
+    let found = list(&game);
+    assert_eq!(found.rows[0].detail, "Enter: Loot: Books");
+    assert_eq!(found.rows[1].cells[2], "LOOT_BOOKS");
+    assert!(!found.rows[1].enabled);
+    let before = game.commands().to_owned();
+    table.press(Input::Enter, &mut game);
+    assert_eq!(game.text_field().unwrap().text, "LOOT_BOOKS");
+    assert_eq!(game.commands(), before);
+    let mut game = reload(&game);
+    frames(&game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(zones(&game)[0], "on|부엌 qpr|Loot: Books");
+
+    table.done(act(first, 'a'), &mut game);
+    assert_eq!(zones(&game)[0], "off|부엌 qpr|Loot: Books");
+    assert!(tints(&game).iter().all(|mark| mark.tone == Tone::Muted));
+    table.done(act(first, 'd'), &mut game);
+    let order = ["on|Loot: Guns|Loot: Guns", "off|부엌 qpr|Loot: Books"];
+    assert_eq!(zones(&game), order);
+    // It is the last one already. The history must not grow.
+    let before = game.commands().to_owned();
+    table.done(act(first, 'd'), &mut game);
+    assert_eq!(
+        (zones(&game), game.commands()),
+        (order.map(String::from).to_vec(), &*before)
+    );
+
+    // The cursor starts in the corner of the zone.
+    let corner = tints(&game)[0].at;
+    table.done(act(first, '.'), &mut game);
+    assert_eq!(game.map_cursor().unwrap().at, corner);
+    table.press(Input::Enter, &mut game);
+    table.press(Input::Enter, &mut game);
+    assert_eq!(tints(&game).len(), 1);
+
+    table.done(act(second, 'x'), &mut game);
+    assert_eq!(zones(&game), [order[1]]);
+    table.refused(act(second, 'x'), &mut game, Refused::Gone);
+    let loaded = reload(&game);
+    assert_same(&game, &loaded, "loaded");
+    assert_eq!(frames(&game), frames(&loaded));
+    table.done(act(first, 'x'), &mut game);
+    assert!(zones(&game).is_empty());
+    // A removed zone gives its number to no other.
+    let third = add(&mut table, &mut game, "LOOT_FOOD");
+    assert!(third > second);
+    table.done(Command::Back {}, &mut game);
+    assert_same(&game, &replayed(&game), "replayed");
+}
+
+/// Set the options of all four kinds that have some: a filter, a seed, a
+/// construction with its layout, and several categories.
+#[test]
+fn options_are_typed_and_shown() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let detail = |game: &Session, id: u64| {
+        let rows = list(game).rows;
+        rows.into_iter().find(|row| row.id == id).unwrap().detail
+    };
+
+    let custom = add(&mut table, &mut game, "LOOT_CUSTOM");
+    assert!(detail(&game, custom).contains("every item"));
+    table.done(act(custom, 'o'), &mut game);
+    enter(&mut table, &mut game, "c:food,-apple");
+    assert!(detail(&game, custom).contains("filter: c:food,-apple"));
+    assert!(zones(&game)[0].contains("|c:food,-apple|"));
+
+    let bench = add(&mut table, &mut game, "CONSTRUCTION_BLUEPRINT");
+    table.done(act(bench, 'o'), &mut game);
+    enter(&mut table, &mut game, "build_chair");
+    assert!(detail(&game, bench).contains("filled rectangle"));
+    table.done(act(bench, 'l'), &mut game);
+    assert!(detail(&game, bench).contains("rectangle border"));
+    let ZoneOptions::Blueprint { index, mark, .. } = game
+        .mission
+        .world
+        .loot_zone(bench)
+        .unwrap()
+        .options()
+        .clone()
+    else {
+        panic!("a blueprint");
+    };
+    assert_eq!((&*index, &*mark), ("constr_chair", "f_chair"));
+
+    let shed = add(&mut table, &mut game, "LOOT_CATEGORIES");
+    for (text, count) in [("books", 2), ("LOOT_MAP", 1), ("books", 2), ("books", 0)] {
+        table.done(act(shed, 'o'), &mut game);
+        enter(&mut table, &mut game, text);
+        let zone = game.mission.world.loot_zone(shed).unwrap();
+        let ZoneOptions::Categories(kinds) = zone.options() else {
+            panic!("categories");
+        };
+        assert_eq!(kinds.len(), count, "{text} {kinds:?}");
+    }
+
+    // There is no seed to choose, but an empty answer is allowed.
+    let field = add(&mut table, &mut game, "FARM_PLOT");
+    table.done(act(field, 'o'), &mut game);
+    table.done(
+        Command::Text {
+            text: "wheat".into(),
+        },
+        &mut game,
+    );
+    table.refused(
+        Command::Press { key: Input::Enter },
+        &mut game,
+        Refused::NotNow,
+    );
+    table.press(Input::Esc, &mut game);
+    table.done(act(field, 'o'), &mut game);
+    table.press(Input::Enter, &mut game);
+    assert!(detail(&game, field).contains("seed: not set"));
+
+    frames(&game);
+    table.refused(act(field, 'l'), &mut game, Refused::NotNow);
+    table.done(Command::Back {}, &mut game);
+    assert_same(&game, &reload(&game), "loaded");
+    assert_same(&game, &replayed(&game), "replayed");
+}
+
+/// A row for a new zone has only one action, and its number is used once. A
+/// late command with the old number then reaches the zone it made.
+#[test]
+fn a_kind_cannot_be_edited_before_it_has_squares() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let kind = template(&game, "LOOT_FOOD");
+    let before = encode(&game);
+    for key in "etoalxud".chars() {
+        table.refused(act(kind, key), &mut game, Refused::NotNow);
+    }
+    table.refused(act(kind + 1, '.'), &mut game, Refused::Gone);
+    assert!(encode(&game) == before);
+    let id = add(&mut table, &mut game, "LOOT_FOOD");
+    assert_eq!(id, kind);
+    table.done(act(id, 'a'), &mut game);
+    assert_eq!(zones(&game), ["off|Loot: Food|Loot: Food"]);
+}
+
+/// The zones of another group come from a BN save. The player must not learn
+/// about them: neither the rows nor the marks nor any text names one, and no
+/// command reaches it.
+#[test]
+fn zones_of_other_groups_stay_hidden() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let id = add(&mut table, &mut game, "LOOT_FOOD");
+    table.done(act(id, 'e'), &mut game);
+    enter(&mut table, &mut game, "Secret");
+    // The next report replaces the one with the name.
+    let own = add(&mut table, &mut game, "LOOT_GUNS");
+    let mut file: Value = serde_json::from_slice(&encode(&game)).unwrap();
+    let zone = file["game"]["state"]["world"]["loot_zones"]["zones"].get_mut(0);
+    zone.unwrap()["faction"] = "free_merchants".into();
+    let (data, maps) = checkout();
+    let bytes = checkpoint::signed(file).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(game.mission.world.loot_zones().count(), 2);
+    assert_eq!(zones(&game), ["on|Loot: Guns|Loot: Guns"]);
+    for language in [Language::Ko, Language::En] {
+        let shown = serde_json::to_string(&Snapshot::new(
+            &game,
+            crate::client::status::Status::default(),
+            language,
+        ))
+        .unwrap();
+        assert!(!shown.contains("Secret"));
+    }
+    table.refused(act(id, 'x'), &mut game, Refused::Gone);
+    table.done(act(own, 'x'), &mut game);
+    assert!(zones(&game).is_empty() && tints(&game).is_empty());
+}
+
+/// A campaign that started before this wave has no zone manager: no button,
+/// no key, no command. Its save and its frames stay as they were.
+#[test]
+fn an_earlier_campaign_has_no_zone_manager() {
+    let wave = Wave::of_release("0.208.0").unwrap();
+    let mut old = stocked(CampaignRules::Wave(wave));
+    let mut table = Table::new(&old);
+    let before = (encode(&old), frames(&old));
+    table.refused(open(), &mut old, Refused::Gone);
+    table.refused(Command::Key { key: ')' }, &mut old, Refused::Gone);
+    let id = template(&old, "LOOT_FOOD");
+    assert!(old.replay(&format!("{{zones:{id}:@5.5-6.6}}")).is_err());
+    let offered = |game: &Session| {
+        let choices = Language::En.choices(game);
+        choices.iter().any(|item| item.pick == open())
+    };
+    assert!(offered(&game()) && !offered(&old));
+    assert!((encode(&old), frames(&old)) == before);
+    let file: Value = serde_json::from_slice(&before.0).unwrap();
+    assert!(file["game"]["state"]["world"].get("loot_zones").is_none());
+}
+
+/// A text finds a kind by its id, by its whole name and then by a part of a
+/// name in either language, in this order.
+#[test]
+fn a_text_finds_the_closest_name() {
+    let mut game = game();
+    let player = game.mission.world.player();
+    let world = &mut game.mission.world;
+    let id = world.add_loot_zone("LOOT_FOOD", player, player).unwrap();
+    let zone = game.mission.world.loot_zone(id).unwrap();
+    for (text, first) in [
+        ("LOOT_DRINK", "LOOT_DRINK"),
+        ("loot: drink", "LOOT_DRINK"),
+        ("상하는 음료", "LOOT_PDRINK"),
+        ("물품: 음식", "LOOT_FOOD"),
+        ("deconstruct", "VEHICLE_DECONSTRUCT"),
+    ] {
+        let found = matching(choices(&game, zone, KIND), text);
+        assert_eq!(found[0].id, first, "{text}");
+    }
+    assert!(matching(choices(&game, zone, KIND), "없는 이름").is_empty());
+}

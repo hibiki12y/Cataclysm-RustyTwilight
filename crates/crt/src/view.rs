@@ -44,6 +44,7 @@ pub(crate) mod uses;
 mod valley;
 mod vehicles;
 mod weather;
+pub(crate) mod zones;
 
 use std::fmt::Display;
 

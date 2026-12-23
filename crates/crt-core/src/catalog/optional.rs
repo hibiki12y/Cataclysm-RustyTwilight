@@ -132,6 +132,7 @@ impl DataFiles {
             crate::character::RECORDS.kinds,
             crate::community::RECORDS.kinds,
             crate::vehicles::RECORDS.kinds,
+            crate::world::LOOT_RECORDS.kinds,
             crate::mapgen::SITE_RECORDS.kinds,
         ];
         if used.iter().any(|&only| file.holds(only)) {
