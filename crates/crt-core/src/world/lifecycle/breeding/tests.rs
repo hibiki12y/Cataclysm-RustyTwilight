@@ -28,7 +28,11 @@ fn data() -> &'static Catalog {
                 {"type":"material","id":"flesh","rotting":true,"chip_resist":1},
                 {"type":"COMESTIBLE","id":"egg","weight":"57 g","volume":"50 ml","calories":80,
                  "spoils_in":"7 days","comestible_type":"FOOD"},
+                // As the gum of My Sweet Cataclysm: food that nobody can eat.
+                {"type":"COMESTIBLE","id":"gum","weight":"1 g","volume":"5 ml","comestible_type":"FOOD",
+                 "flags":["NO_INGEST"]},
                 beast("young", json!({})),
+                beast("gummer", json!({"reproduction":{"baby_egg":"gum","baby_count":1,"baby_timer":2}})),
                 beast("hen", json!({"reproduction":lays(3)})),
                 beast("cow", json!({"reproduction":bears(1)})),
                 beast("herd", json!({"reproduction":bears(20)})),
@@ -427,6 +431,44 @@ fn a_fed_parent_in_a_world_has_the_larger_litter() {
     };
     assert!(most(false) <= 20);
     assert!((21..=26).contains(&most(true)));
+}
+
+/// A yard of a campaign that ages its food.
+fn larder(id: &str, seed: u64) -> World<'static> {
+    let mut w = yard(id, seed);
+    w.set_survivor(crate::Survivor::new(data())).unwrap();
+    w.enable_needs().unwrap();
+    w
+}
+
+/// What: a save with a laid egg loads again, whether the egg is food or not.
+/// Why: only food has an age, and a load refuses a birth time on any other
+/// item. How: a hen and a gum layer bear some hours after their date in a
+/// campaign with needs; the egg is as old as its date, the gum has no age.
+#[test]
+fn laid_items_with_and_without_food_data_load_again() {
+    for (id, item) in [("hen", "egg"), ("gummer", "gum")] {
+        let seed = (0..200)
+            .find(|&seed| {
+                let mut w = larder(id, seed);
+                reach(&mut w, midnight_after(PERIOD));
+                let laid = w.instances().any(|i| w.item_id(i.kind) == item);
+                laid
+            })
+            .unwrap();
+        let mut w = larder(id, seed);
+        reach(&mut w, midnight_after(PERIOD));
+        let laid = w.instances().find(|i| w.item_id(i.kind) == item).unwrap();
+        let saved = save(&w);
+        let born = born_at(&saved, laid.id).unwrap_or(0);
+        if item == "egg" {
+            assert!(born.abs_diff(PERIOD as i64) < SECOND, "{born}");
+        } else {
+            assert_eq!(born, 0);
+        }
+        let back = load(larder(id, seed), saved.clone()).unwrap();
+        assert_eq!(save(&back), saved);
+    }
 }
 
 /// monster::on_load acts on a date that passed while the survivor was away,

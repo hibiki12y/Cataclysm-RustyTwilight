@@ -316,7 +316,8 @@ impl World<'_> {
             }))
     }
 
-    /// The eggs are as old as their date. One that BN would already find
+    /// Eggs that are food are as old as their date. Other items have no age,
+    /// and a save cannot hold one for them. One that BN would already find
     /// rotted away, at twice its shelf life, is not laid.
     fn lay(
         &mut self,
@@ -341,6 +342,11 @@ impl World<'_> {
         };
         let zone = self.active_zone().to_owned();
         let count = u16::try_from(count).unwrap_or(u16::MAX);
+        let age = if data.food_stats(kind).is_some() {
+            age
+        } else {
+            0
+        };
         self.place_remains(&zone, at, kind, count, age);
         // map::add_item_or_charges: a full or unfit square passes them on.
         let ids: Vec<_> = (first..=self.items.last_id).collect();
