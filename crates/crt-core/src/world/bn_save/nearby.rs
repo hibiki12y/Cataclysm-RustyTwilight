@@ -5,6 +5,7 @@ pub(super) use actors::ContainedCat;
 mod boarding;
 mod consoles;
 mod daylight;
+mod extras;
 mod fixtures;
 mod husbandry;
 mod journal;
@@ -55,6 +56,12 @@ pub(super) struct Nearby {
     boarding: Option<boarding::Boarding>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    extras: Option<extras::Extras>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +118,8 @@ struct Raw {
     fields: Vec<Value>,
     #[serde(default)]
     active_furniture: Vec<Value>,
+    #[serde(flatten)]
+    extras: extras::Rows,
 }
 
 /// A BN submap serializes radiation as alternating intensity and count,
@@ -284,6 +293,9 @@ impl Nearby {
                 "invalid or duplicate BN stack"
             );
         }
+        if let Some(extras) = &self.extras {
+            extras.validate(saved)?;
+        }
         Ok(())
     }
 
@@ -302,8 +314,10 @@ impl Nearby {
             actors: Default::default(),
             boarding: None,
             fleet: vec![],
+            extras: None,
         };
         let mut conditions = Conditions::default();
+        let mut extras = extras::Extras::default();
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -328,6 +342,7 @@ impl Nearby {
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
                     conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
+                    extras.read_submap(at, sm.extras)?;
                     let terrain = sm
                         .terrain
                         .into_iter()
@@ -371,6 +386,7 @@ impl Nearby {
         }
         conditions.fields.sort_unstable_by_key(LoadedField::key);
         area.conditions = Some(conditions);
+        area.extras = extras.finish()?;
         if !starting && area.chunks.is_empty() {
             return Ok(None);
         }
@@ -668,6 +684,9 @@ impl BnSave {
             info["fields"] = json!(initial.fields.len());
             info["batteries"] = json!(initial.batteries.len());
             info["stored_kj"] = json!(initial.stored_kj());
+        }
+        if let Some(counts) = self.tile_vars_info() {
+            info["tile_vars"] = counts;
         }
         if self.radiation().is_some() {
             let mut counts = std::collections::BTreeMap::<i32, u64>::new();

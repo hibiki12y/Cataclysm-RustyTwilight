@@ -175,6 +175,7 @@ STAGES = {
     "cowl": ("last", "primed", "empty", "layered", "ready", "spent"),
     "cables": ("isolated", "cycle", "draw", "separated", "detached"),
     "tanks": ("start", "mixed", "siphon_1", "siphon_2"),
+    "tile_vars": ("tile_vars", "tile_vars_changed"),
     "wolves": ("offer", "assigned", "decoy", "nearby", "slain", "reported"),
     "cats": ("offer", "assigned", "decoy", "nearby", "reported"),
     "dog": ("offer", "assigned", "decoy", "nearby", "reported"),
@@ -545,6 +546,7 @@ def generate(binary, root, case):
         "pet_training",
         "pet_play",
         "pet_food",
+        "tile_vars",
     ):
         (home / "gfx").symlink_to(
             (ROOT / "data").resolve(strict=True).parent / "gfx",
@@ -634,6 +636,10 @@ def copy_world(source, target, case):
                 x, y, _ = map(int, Path(key).stem.split("."))
                 if (x, y) != (100, 100) and max(abs(x - 100), abs(y - 100)) <= 2:
                     cells.extend(read(key))
+        if case == "tile_vars":
+            # The room covers four map records. Two more tiles lie south of it.
+            for name in ("99.99", "100.99", "99.100", "100.101"):
+                cells.extend(read(f"maps/3.3.0/{name}.0.map"))
         return read("o.0.0")["npcs"], cells
 
 
@@ -6771,6 +6777,50 @@ def continue_tank(play, initial):
     check(play("again", ["--load", "drained"], "") == drained, "tank reload")
 
 
+def native_tile_vars(stage, report, cells, slot):
+    """Match every text on every square, and expect no text anywhere else."""
+    imported = json.loads(slot.read_bytes())["game"]["compatibility"]["imported"]
+    area = imported["nearby"]
+    ox, oy, _ = area["origin"]
+    counts = {}
+    for layer in ("furniture", "terrain"):
+        native = {}
+        for cell in cells:
+            x, y, _ = cell["coordinates"]
+            rows = cell[f"{layer}_vars"]
+            for (dx, dy), texts in zip(rows[::2], rows[1::2]):
+                native[x * 12 + dx, y * 12 + dy] = texts
+        kept = area["extras"][f"{layer}_vars"]
+        check(
+            {(ox + p["x"], oy + p["y"]): texts for p, texts in kept} == native,
+            f"{stage} {layer} variables",
+        )
+        counts[layer] = len(native)
+    furniture, terrain = (7, 5) if stage == "tile_vars" else (5, 4)
+    check(
+        counts == {"furniture": furniture, "terrain": terrain}
+        and report["bn_import"]["world"]["tile_vars"] == counts,
+        f"{stage} number of squares with variables",
+    )
+
+
+def continue_tile_vars(play, initial, folder):
+    """The texts stay as BN wrote them while the game goes on."""
+
+    def extras(slot):
+        game = json.loads((folder / slot).read_bytes())["game"]
+        return game["compatibility"]["imported"]["nearby"]["extras"]
+
+    for stage in initial:
+        waited = play("waited", ["--load", stage], "..")
+        check(
+            waited["elapsed_moves"] > 0
+            and extras("waited") == extras(stage)
+            and play("again", ["--load", "waited"], "") == waited,
+            f"{stage} variables after waiting and a reload",
+        )
+
+
 def compare(case, args, folder, say):
     def play(slot, start, keys):
         command = [args.crt, "--data-dir", ROOT / "data/json", *start]
@@ -6783,7 +6833,8 @@ def compare(case, args, folder, say):
         say(f"Generating BN {case} saves")
         raw = generate(args.bn_tests, root, case)
         for stage in STAGES[case]:
-            source, copied = raw / stage, root / stage
+            # A stage can have the name of its case, which is a folder in root.
+            source, copied = raw / stage, root / "copies" / stage
             before = hashes(source)
             people, cells = copy_world(source, copied, case)
             (avatar,) = copied.glob("*.sav")
@@ -6941,6 +6992,8 @@ def compare(case, args, folder, say):
                 native_cables(stage, report, cells)
             elif case == "tanks":
                 native_tank(stage, report, player, cells)
+            elif case == "tile_vars":
+                native_tile_vars(stage, report, cells, folder / stage)
             elif case == "doctor" or people:
                 (resident,) = people
                 (actor,) = report["npcs"]
@@ -7086,6 +7139,8 @@ def compare(case, args, folder, say):
         continue_cowl(play, initial)
     if case == "tanks":
         continue_tank(play, initial)
+    if case == "tile_vars":
+        continue_tile_vars(play, initial, folder)
     if case == "doctor":
         # Before native_provision the reward was placed on the ground.
         version = json.loads((folder / "before").read_bytes())["game"]["version"]

@@ -770,6 +770,7 @@ impl BnSave {
             "invalid BN item records"
         );
         self.validate_floor_set()?;
+        self.validate_extras()?;
         self.validate_wiring()?;
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
