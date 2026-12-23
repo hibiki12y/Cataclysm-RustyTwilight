@@ -97,6 +97,14 @@ impl World<'_> {
             );
         }
         let condition = if method == GunMaintenance::Wipe {
+            // The checksum of the released methods leaves this one out.
+            let own = self.map.catalog().recipe_catalog()?;
+            ensure!(
+                std::ptr::eq(own, recipes)
+                    || serde_json::to_value(own.gun_service(method))?
+                        == serde_json::to_value(recipes.gun_service(method))?,
+                "gun maintenance is unavailable or rules changed"
+            );
             ensure!(
                 self.in_wave(ITEMS_GUN_UPKEEP_CLOG) && self.dusty(id),
                 "gun does not have this fault"

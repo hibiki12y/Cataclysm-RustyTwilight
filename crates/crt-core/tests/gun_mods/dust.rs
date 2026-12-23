@@ -272,3 +272,107 @@ fn a_saved_wipe_resumes_and_forged_faults_are_refused() {
         assert!(bad.map_or(true, |s| s.validate().is_err()), "{wrong}");
     }
 }
+
+/// An import with a clean or dusty pistol in the hands and a sight that is
+/// loose in the bag.
+fn with_loose_sight(on_gun: bool) -> String {
+    let faults = if on_gun { vec![DUSTY] } else { Vec::new() };
+    let raw = held(gun("glock_19", &faults, json!([])));
+    let mut row: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    row["player"]["inv"] = json!([{"typeid":"red_dot_sight","faults":[DUSTY]}]);
+    row["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    format!("# version 30\n{row}")
+}
+
+fn pause(w: &mut World<'_>, id: u64) {
+    let report = w
+        .item_work_for(recipes(), id, Maintain(Wipe), 40, &Default::default())
+        .unwrap();
+    assert_eq!(report.remaining, Some(60));
+}
+
+/// Taking off the only dusty part leaves a paused wipe of the gun with no
+/// fault, and fitting a sight takes a paused wipe of that sight out of reach.
+/// Either job could not be loaded again, so the change drops it. A gun that
+/// stays dusty keeps its job. Each game must reload after the change.
+#[test]
+fn a_change_of_attachments_drops_a_wipe_that_lost_its_target() {
+    for on_gun in [false, true] {
+        let sight = json!({"typeid":"red_dot_sight","faults":[DUSTY]});
+        let faults = if on_gun { vec![DUSTY] } else { Vec::new() };
+        let raw = held(gun("glock_19", &faults, json!([sight])));
+        let mut w = bench(&raw);
+        let id = w.weapon_instance().unwrap();
+        let part = w.gun_mods(id).next().unwrap().0;
+        pause(&mut w, id);
+        let outcome = w.apply(RemoveGunMod(part));
+        assert!(matches!(outcome, Outcome::GunModRemoved(_)), "{outcome:?}");
+        assert_eq!(w.work_remaining(id, Maintain(Wipe)), on_gun.then_some(60));
+        let copy = restore(&raw, &saved(&w)).unwrap();
+        assert_eq!(saved(&copy), saved(&w));
+    }
+
+    let raw = with_loose_sight(false);
+    let mut w = bench(&raw);
+    let id = w.weapon_instance().unwrap();
+    let part = physical(&w, "red_dot_sight");
+    pause(&mut w, part);
+    let outcome = w.apply(InstallGunMod(part));
+    assert!(
+        matches!(outcome, Outcome::GunModInstalled(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(w.work_remaining(part, Maintain(Wipe)), None);
+    assert!(w.dusty(id));
+    let copy = restore(&raw, &saved(&w)).unwrap();
+    assert_eq!(saved(&copy), saved(&w));
+}
+
+/// CRT keeps the parts of a gun that it cannot fire as separate items, so the
+/// dust of a sight on an M134 stays on the sight and is wiped there.
+#[test]
+fn the_sight_of_a_gun_that_cannot_fire_keeps_its_own_dust() {
+    let sight = json!({"typeid":"red_dot_sight","faults":[DUSTY]});
+    let raw = held(gun("m134", &[], json!([sight])));
+    let w = bench(&raw);
+    let (id, part) = (physical(&w, "m134"), physical(&w, "red_dot_sight"));
+    assert_eq!((w.dusty(id), w.dusty(part)), (false, true));
+    let mut copy = restore(&raw, &saved(&w)).unwrap();
+    assert!(options(&copy, id).is_empty());
+    assert_eq!(options(&copy, part), [Wipe]);
+    only_wiped(&mut copy, part);
+}
+
+/// Only a gun or a gun mod can be dusty. A forged checkpoint that puts the
+/// fault on a magazine in a gun or on a hammer does not load, and the game
+/// refuses to write it there. The same record with a label is the control.
+#[test]
+fn magazines_and_other_things_are_never_dusty() {
+    let magazine = json!({"typeid":"stanag30"});
+    let raw = held(gun("m4a1", &[], json!([magazine])));
+    let mut w = bench(&raw);
+    let magazine = w.wielded_ranged().unwrap().magazine_id.unwrap();
+    let hammer = w
+        .place_single_by_id(Point { x: 2, y: 0 }, "hammer")
+        .unwrap();
+    for id in [magazine, hammer] {
+        let before = saved(&w);
+        let change = w.update_item_state(id, |s| {
+            s.faults.insert(DUSTY.into());
+        });
+        assert!(change.is_err());
+        assert_eq!(saved(&w), before);
+        let mut marked = w.clone();
+        marked
+            .update_item_state(id, |s| {
+                s.vars.insert("item_label".into(), "marked".into());
+            })
+            .unwrap();
+        let good = saved(&marked);
+        let text = good.to_string();
+        let part = r#""vars":{"item_label":"marked"}"#;
+        assert!(text.contains(part) && restore(&raw, &good).is_ok());
+        let bad = text.replace(part, r#""faults":["fault_gun_clogged"]"#);
+        assert!(restore(&raw, &serde_json::from_str(&bad).unwrap()).is_err());
+    }
+}

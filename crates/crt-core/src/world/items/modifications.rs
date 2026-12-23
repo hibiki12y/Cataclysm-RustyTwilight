@@ -10,7 +10,10 @@ use std::borrow::Cow;
 use anyhow::{ensure, Result};
 
 use super::{ammunition::Installed, Item, Outcome, World};
-use crate::{GunModError, GunStats, Point, ShotStats};
+use crate::{
+    crafting::{GunMaintenance, ItemWork},
+    GunModError, GunStats, Point, ShotStats,
+};
 
 struct Change {
     weapon: u64,
@@ -276,6 +279,28 @@ impl<'a> World<'a> {
                 Outcome::GunModInstalled(kind)
             }
         };
+        if matches!(
+            outcome,
+            Outcome::GunModRemoved(_) | Outcome::GunModInstalled(_)
+        ) {
+            self.drop_stale_wipe(weapon, id);
+        }
         Ok((outcome, moves))
+    }
+
+    /// A paused wipe needs a dusty item outside of any gun. A change of
+    /// attachments can end either, and such a job could not be loaded.
+    fn drop_stale_wipe(&mut self, weapon: u64, part: u64) {
+        let wipe = ItemWork::Maintain(GunMaintenance::Wipe);
+        let clean = !self.dusty(weapon);
+        let fitted = self.gun_mods(weapon).any(|(id, _)| id == part);
+        if let Some(workshop) = &mut self.items.workshop {
+            if clean {
+                workshop.forget_work(weapon, wipe);
+            }
+            if fitted {
+                workshop.forget_work(part, wipe);
+            }
+        }
     }
 }

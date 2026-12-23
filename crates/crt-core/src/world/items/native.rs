@@ -233,7 +233,12 @@ impl World<'_> {
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
-                && dust::faults_allowed(s, self.in_wave(ITEMS_GUN_UPKEEP_CLOG))),
+                && dust::item_faults_allowed(
+                    self.map.catalog(),
+                    kind,
+                    s,
+                    self.in_wave(ITEMS_GUN_UPKEEP_CLOG)
+                )),
             "invalid item state"
         );
         if self.instance(id).is_some() {

@@ -49,7 +49,9 @@ impl OwnState {
                 state.valid()
                     && state.magazine.is_none()
                     && state.conjured.is_none()
-                    && crate::world::items::native::dust::faults_allowed(
+                    && crate::world::items::native::dust::item_faults_allowed(
+                        data,
+                        kind,
                         state,
                         w.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_CLOG)
                     ),

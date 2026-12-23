@@ -587,7 +587,9 @@ impl World<'_> {
                     && !loose_liquid
                     && state.valid()
                     && state.magazine.is_none()
-                    && super::native::dust::faults_allowed(
+                    && super::native::dust::item_faults_allowed(
+                        data,
+                        batch.kind,
                         state,
                         self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_CLOG)
                     ),

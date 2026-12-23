@@ -335,7 +335,7 @@ type Case = (
 /// the fault is taken out of the dusty one.
 #[test]
 fn a_dusty_gun_shoots_and_draws_like_a_clean_one() {
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         ("bp_223", 0, &[], &[], false, 1),
         ("223", 10_000, &[], &[], false, 42),
         ("223", 0, &[], &[], true, 7),
@@ -343,40 +343,66 @@ fn a_dusty_gun_shoots_and_draws_like_a_clean_one() {
         ("bp_223", 0, &[], &[], false, 308),
         ("223", 7150, &[], &["fault_gun_unlubricated"], false, 1),
         ("223", 0, &[], &["fault_gun_chamber_spent"], false, 3),
+        ("223", 0, &["red_dot_sight"], &[], false, 3),
     ];
     for (round, dirt, parts, faults, wet, seed) in cases {
+        // A case with a sight has the fault on the sight alone.
         let mut dusty_faults = faults.to_vec();
-        dusty_faults.push("fault_gun_clogged");
+        if parts.is_empty() {
+            dusty_faults.push("fault_gun_clogged");
+        }
         let mut plain = rifle(&source(round, dirt, parts, faults), wet);
-        let mut dusty = rifle(&source(round, dirt, parts, &dusty_faults), wet);
+        let mut dusty = rifle(
+            &dusty_parts(&source(round, dirt, parts, &dusty_faults)),
+            wet,
+        );
         assert!(dusty.dusty(dusty.weapon_instance().unwrap()));
         for trigger in 0..2 {
             for w in [&mut plain, &mut dusty] {
                 if trigger == 0 {
                     w.seed_combat(seed);
+                    // The heavy fouling case wears the gun in a single shot.
+                    if dirt == 7150 {
+                        w.cycle_fire_mode().unwrap();
+                    }
                 }
             }
             let outcomes = [plain.apply(Shoot(TARGET)), dusty.apply(Shoot(TARGET))];
             assert_eq!(outcomes[0], outcomes[1], "{round} {dirt} {seed}");
             let mut left = serde_json::to_value(dusty.snapshot().unwrap()).unwrap();
-            strip_dust(&mut left);
+            // Only the planted record differs: nothing else became dusty.
+            assert_eq!(strip_dust(&mut left), 1, "{round} {dirt} {seed}");
             let right = serde_json::to_value(plain.snapshot().unwrap()).unwrap();
             assert_eq!(left, right, "{round} {dirt} {seed}");
         }
         assert!(dusty.dusty(dusty.weapon_instance().unwrap()));
+        if dirt == 7150 {
+            let id = dusty.weapon_instance().unwrap();
+            assert_eq!(dusty.weapon_condition(id).unwrap().level, 1);
+        }
     }
 }
 
-/// Remove the records that hold only the obsolete fault.
-fn strip_dust(value: &mut Value) {
+/// Give every fitted sight of this import the obsolete fault.
+fn dusty_parts(raw: &str) -> String {
+    raw.replace(
+        r#""typeid":"red_dot_sight""#,
+        r#""faults":["fault_gun_clogged"],"typeid":"red_dot_sight""#,
+    )
+}
+
+/// Remove the records that hold only the obsolete fault and count them.
+fn strip_dust(value: &mut Value) -> usize {
     match value {
         Value::Object(fields) => {
+            let mut found = 0;
             if fields.get("native") == Some(&json!({"faults":["fault_gun_clogged"]})) {
                 fields.remove("native");
+                found += 1;
             }
-            fields.values_mut().for_each(strip_dust);
+            found + fields.values_mut().map(strip_dust).sum::<usize>()
         }
-        Value::Array(rows) => rows.iter_mut().for_each(strip_dust),
-        _ => {}
+        Value::Array(rows) => rows.iter_mut().map(strip_dust).sum(),
+        _ => 0,
     }
 }

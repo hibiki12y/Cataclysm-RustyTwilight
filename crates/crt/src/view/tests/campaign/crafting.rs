@@ -817,3 +817,118 @@ fn dusty_guns_are_named_and_wiped_clean() {
         assert_eq!(world.elapsed_moves(), 100);
     }
 }
+
+/// An import with this weapon in the hands and these things in the bag.
+fn dusty_session(weapon: serde_json::Value, inv: serde_json::Value) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"backpack"}],"inv":inv,"weapon":weapon}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut mission = start.prepare(data, Some(maps)).unwrap();
+    // A checkpoint records the setup of the import.
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save.clone()))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    Session::new(mission)
+}
+
+fn load_again(session: &Session<'_>) -> anyhow::Result<Session<'static>> {
+    let (data, maps) = populated_catalog();
+    let bytes = crate::checkpoint::encode(data, session)?;
+    crate::checkpoint::decode_with_maps(&bytes, data, maps)
+}
+
+/// A rifle with four other faults offers Dusty as the fifth method, so key 5
+/// must choose it. The recorded command replays to the same result.
+#[test]
+fn dust_is_the_fifth_kind_of_maintenance() {
+    let weapon = serde_json::json!({"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":[
+        "fault_gun_blackpowder","fault_gun_chamber_spent","fault_gun_unlubricated",
+        "fault_gun_clogged"]});
+    let mut game = dusty_session(weapon, serde_json::json!([]));
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    game.replay(&format!(";{id}l5")).unwrap();
+    shows(&game, &[("먼지 닦기", "Wipe clean"), ("1.00s", "1.00s")]);
+    game.key('.').unwrap();
+    assert_eq!(game.commands(), format!(";{id}l5."));
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for world in [&game.mission.world, &replay.mission.world] {
+        assert!(!world.dusty(id));
+        assert!(world.gun_condition(id).unwrap().spent);
+        assert_eq!(world.elapsed_moves(), 100);
+    }
+}
+
+/// The status of the pistol in the item list says Dusty, before and after a reload
+/// and not after wiping. A spare sight says it in its detail line. A report
+/// of a wipe that used something, or of a gun that is still dusty, is not
+/// loaded; the report that the game wrote is.
+#[test]
+fn dusty_status_survives_a_reload_and_forged_reports_do_not_load() {
+    let dust = ["fault_gun_clogged"];
+    let game = dusty_session(
+        serde_json::json!({"typeid":"glock_19","faults":dust}),
+        serde_json::json!([{"typeid":"red_dot_sight","faults":dust}]),
+    );
+    let id = game.mission.world.weapon_instance().unwrap();
+    let data = &populated_catalog().0;
+    let kind = data.item_kind("red_dot_sight").unwrap();
+    let mut instances = game.mission.world.instances();
+    let sight = instances.find(|it| it.kind == kind).unwrap().id;
+    let word = |lang: Language| lang.text("  먼지", "  Dusty");
+    // The status of the selected gun is the row with its number and no count.
+    let status = |session: &Session<'_>, dusty: bool| {
+        let mut list = Session::new(session.mission.clone());
+        list.replay(&format!(";{id}")).unwrap();
+        screens(&list, |lang, screen| {
+            let number = format!("#{id}  ");
+            let mut rows = screen.lines();
+            let row = rows.find(|row| row.contains(&number) && !row.contains('×'));
+            let row = row.unwrap_or_else(|| panic!("{screen}"));
+            assert_eq!(row.contains(word(lang)), dusty, "{screen}");
+        });
+    };
+    status(&game, true);
+    status(&load_again(&game).unwrap(), true);
+    let mut detail = Session::new(game.mission.clone());
+    detail.replay(&format!(";{sight}")).unwrap();
+    screens(&detail, |lang, screen| {
+        assert!(screen.contains(word(lang)), "{screen}")
+    });
+
+    let mut wiped = Session::new(game.mission.clone());
+    wiped.replay(&format!(";{id}l.")).unwrap();
+    assert!(!wiped.mission.world.dusty(id));
+    status(&wiped, false);
+    assert!(load_again(&wiped).is_ok());
+
+    let report = |session: &mut Session<'_>| {
+        session
+            .mission
+            .campaign
+            .as_mut()
+            .unwrap()
+            .work_report
+            .clone()
+    };
+    let true_report = report(&mut wiped);
+    let mut used = Session::new(wiped.mission.clone());
+    let campaign = used.mission.campaign.as_mut().unwrap();
+    let consumption = &mut campaign.work_report.as_mut().unwrap().consumption;
+    consumption.implant_j = 1;
+    assert!(load_again(&used).is_err());
+    // The same report beside the game in which the pistol is still dusty.
+    let mut early = Session::new(game.mission.clone());
+    early.mission.campaign.as_mut().unwrap().work_report = true_report;
+    assert!(load_again(&early).is_err());
+}

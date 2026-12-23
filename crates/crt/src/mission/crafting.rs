@@ -250,7 +250,9 @@ impl<'a> Mission<'a> {
                                 .world
                                 .instance(r.item)
                                 .is_some_and(|i| self.world.item_id(i.kind) == r.kind))
-                        && (r.completed || r.consumption == Default::default()),
+                        // Wiping has no requirements.
+                        && (r.completed && method != crt_core::crafting::GunMaintenance::Wipe
+                            || r.consumption == Default::default()),
                     "invalid gun maintenance report"
                 );
             }

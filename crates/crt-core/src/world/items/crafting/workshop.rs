@@ -56,6 +56,15 @@ impl Workshop {
             self.job = None;
         }
     }
+    pub(in crate::world::items) fn forget_work(&mut self, id: u64, action: ItemWork) {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|j| j.item == id && j.action == action)
+        {
+            self.job = None;
+        }
+    }
     fn begin_attempt(&mut self) -> Result<Random> {
         let stream = Random(
             self.seed ^ 0x7265_7061_6972_5f31 ^ self.attempts.wrapping_mul(0xd134_2543_de82_ef95),
