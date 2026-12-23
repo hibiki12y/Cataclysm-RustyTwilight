@@ -569,9 +569,10 @@ fn a_record_that_play_cannot_write_is_refused() {
         load(save, &HALL)
     };
     assert!(record(&|_| ()).is_ok());
-    for (name, value) in [("passed", json!(["ground", u64::MAX]))] {
-        assert!(record(&|work| work["notes"]["source"][name] = value.clone()).is_err());
-    }
+    assert!(record(&|work| {
+        work["notes"]["source"]["passed"] = json!(["ground", u64::MAX]);
+    })
+    .is_err());
     assert!(record(&|work| {
         work["total"] = json!(0);
         work["worked"] = json!(0);
