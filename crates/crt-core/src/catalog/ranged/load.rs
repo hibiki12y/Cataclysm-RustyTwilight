@@ -12,8 +12,8 @@ use super::super::{
     positive, string_set, weapon, OptionFault, Wanted,
 };
 use super::{
-    damage, AmmoStats, DamageType, DamageUnit, ExplosionStats, GunStats, Item, ItemDefinition,
-    MagazineStats, Projectile,
+    damage, AmmoStats, Burst, Cookoff, DamageType, DamageUnit, ExplosionStats, GunStats, Item,
+    ItemDefinition, MagazineStats, Projectile,
 };
 
 #[derive(Default)]
@@ -24,6 +24,8 @@ pub(in crate::catalog) struct Rules {
     times: BTreeMap<String, u32>,
     attack_times: BTreeMap<String, (u32, u32)>,
     effects: BTreeMap<String, ExplosionStats>,
+    /// Effects whose explosion leaves fire.
+    fiery: BTreeSet<String>,
 }
 
 impl Rules {
@@ -40,6 +42,9 @@ impl Rules {
             if let Some(blast) = ExplosionStats::read(&record["explosion"])? {
                 let id = record["id"].as_str().context("missing ammo_effect id")?;
                 self.effects.insert(id.to_owned(), blast);
+                if record["explosion"]["fire"] == true {
+                    self.fiery.insert(id.to_owned());
+                }
             }
         } else if record["type"] == "skill" {
             if let Some(info) = record.get("time_to_attack") {
@@ -107,6 +112,9 @@ pub(in crate::catalog) struct Items {
     pub(super) timed: BTreeMap<Item, Option<ExplosionStats>>,
     pub(super) pulses: super::pulses::Pulses,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
+    pub(super) fiery_rounds: BTreeSet<Item>,
+    /// What sets each item off, until the item loader has its materials.
+    pub(in crate::catalog) cookoffs: BTreeMap<Item, Cookoff>,
     transforms: Vec<(Item, String, Option<u16>)>,
     aliases: BTreeMap<String, BTreeSet<String>>,
 }
@@ -268,6 +276,7 @@ impl Items {
         slot: Slot,
         rules: &Rules,
     ) -> Result<()> {
+        self.read_cookoff(item, def, data, &slot.effects, rules);
         if let Some(damage) = slot.thrown {
             self.thrown.insert(item, damage);
         }
@@ -423,6 +432,16 @@ impl Items {
                 };
                 if let Some(blast) = blast {
                     self.explosions.insert(item, blast);
+                    let fiery = if slot.effects.contains("CUSTOM_EXPLOSION") {
+                        data["explosion"]["fire"] == true
+                    } else {
+                        slot.effects.iter().any(|id| {
+                            rules.effects.get(id) == Some(&blast) && rules.fiery.contains(id)
+                        })
+                    };
+                    if fiery {
+                        self.fiery_rounds.insert(item);
+                    }
                 }
             }
             "MAGAZINE" if def.battery.is_none() && data.get("ammo_type").is_some() => {
@@ -457,7 +476,8 @@ impl Items {
                 let action = &data["use_action"];
                 if action["type"] == "explosion" {
                     let pressure = ExplosionStats::read(&action["explosion"])?;
-                    let blast = pressure.or_else(|| ExplosionStats::from_power(action));
+                    let blast =
+                        pressure.or_else(|| ExplosionStats::legacy(&action["explosion"]));
                     self.timed.insert(item, blast);
                     self.pulses.add(item, def, action, pressure);
                     if let Some(blast) = pressure {
@@ -479,6 +499,65 @@ impl Items {
             _ => {}
         }
         Ok(())
+    }
+
+    fn read_cookoff(
+        &mut self,
+        item: Item,
+        def: &ItemDefinition,
+        data: &Value,
+        effects: &BTreeSet<String>,
+        rules: &Rules,
+    ) {
+        const COOKOFF: [&str; 2] = ["INCENDIARY", "COOKOFF"];
+        const SPECIAL: [&str; 11] = [
+            "EXPLOSIVE",
+            "EXPLOSIVE_BIG",
+            "EXPLOSIVE_HUGE",
+            "EXPLOSIVE_SMALL",
+            "FLASHBANG",
+            "FRAG",
+            "NAPALM",
+            "NAPALM_BIG",
+            "SMOKE",
+            "SMOKE_BIG",
+            "TOXICGAS",
+        ];
+        let explosion = &data["explosion"];
+        // A record that the firing rules refuse stays without a blast here.
+        let slot = ExplosionStats::read(explosion)
+            .ok()
+            .flatten()
+            .or_else(|| ExplosionStats::legacy(explosion))
+            .map(|stats| Burst {
+                stats,
+                fiery: explosion["fire"] == true,
+            });
+        let ammo = def.kind == "AMMO";
+        let special = ammo && SPECIAL.iter().any(|&tag| effects.contains(tag));
+        let rounds = special || ammo && COOKOFF.iter().any(|&tag| effects.contains(tag));
+        let bursts = if special {
+            effects
+                .iter()
+                .filter_map(|id| {
+                    rules.effects.get(id).map(|&stats| Burst {
+                        stats,
+                        fiery: rules.fiery.contains(id),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let cookoff = Cookoff {
+            explode_in_fire: data["explode_in_fire"] == true,
+            rounds,
+            slot,
+            bursts,
+        };
+        if cookoff.triggers() || cookoff.slot.is_some() {
+            self.cookoffs.insert(item, cookoff);
+        }
     }
 
     pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>) {
@@ -514,16 +593,24 @@ impl Items {
 
 impl ExplosionStats {
     /// load_explosion_data converts a record with the older `power` into a
-    /// damage, a radius and fragments. Only charges that BN had lit use it: a
-    /// survivor who could throw these bombs would change earlier campaigns.
-    fn from_power(action: &Value) -> Option<Self> {
-        let data = &action["explosion"];
-        let damage = data["power"].as_f64()? as f32 * (2. / 15.);
-        let factor = data["distance_factor"].as_f64().unwrap_or(0.8) as f32;
+    /// damage, a radius and fragments. Charges that BN had lit and items that
+    /// a blast sets off use it. A survivor who could throw these bombs would
+    /// change earlier campaigns.
+    fn legacy(data: &Value) -> Option<Self> {
+        let shrapnel = &data["shrapnel"];
+        Some(Self::from_power(
+            data["power"].as_f64()?,
+            data["distance_factor"].as_f64().unwrap_or(0.8),
+            shrapnel.is_i64() || shrapnel.is_object(),
+        ))
+    }
+
+    pub(crate) fn from_power(power: f64, distance_factor: f64, shrapnel: bool) -> Self {
+        let damage = power as f32 * (2. / 15.);
+        let factor = distance_factor as f32;
         let radius = f64::from(damage).powf(0.25) as f32 * (0.75_f32.ln() / factor.ln());
         let blast = Self::pressure(damage as u16, radius as u16);
-        let shrapnel = &data["shrapnel"];
-        Some(if shrapnel.is_i64() || shrapnel.is_object() {
+        if shrapnel {
             Self {
                 fragment_damage: blast.damage,
                 fragment_range: (2. * radius) as u16,
@@ -532,7 +619,7 @@ impl ExplosionStats {
             }
         } else {
             blast
-        })
+        }
     }
 
     fn read(data: &Value) -> Result<Option<Self>> {

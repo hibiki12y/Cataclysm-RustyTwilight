@@ -29,7 +29,7 @@ impl World<'_> {
     }
 }
 
-use super::{distance, Assignment, Duty, Goal, Npc, Objective, QuestEvidence, QuestStatus, State};
+use super::{distance, native, Assignment, Duty, Goal, Npc, Objective, QuestEvidence, QuestStatus, State};
 use crate::{MonsterAttitude, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -352,6 +352,29 @@ impl World<'_> {
         }
         *self = next;
         Ok(())
+    }
+
+    /// A blast destroyed the drive that held the data of an active mission.
+    /// The console accepts a new drive again, as in BN, where the download
+    /// stays in the menu.
+    pub(in crate::world) fn forget_destroyed_file(&mut self, drive: u64) {
+        let Some(state) = self.community.as_mut().map(|c| &mut c.state) else {
+            return;
+        };
+        for n in &mut state.npcs {
+            for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {
+                if matches!(&q.evidence, Some(QuestEvidence::Field {
+                    progress: FieldProgress::Terminal { download: Some(d) }, ..
+                }) if d.drive == drive)
+                {
+                    q.evidence = None;
+                }
+            }
+        }
+        if let Some(hospital) = &mut state.hospital {
+            hospital.forget_download(drive);
+        }
+        native::forget_download(&mut state.native_actions, drive);
     }
 
     fn perform_field(&mut self) -> Result<()> {

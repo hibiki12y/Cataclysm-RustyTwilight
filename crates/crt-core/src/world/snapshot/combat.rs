@@ -208,7 +208,7 @@ impl Combat {
                     "invalid unseen attacker"
                 );
                 ensure!(
-                    possible_pair(attack),
+                    possible_pair(world, attack),
                     "invalid attack by or on a resident or vehicle"
                 );
             }
@@ -239,7 +239,7 @@ impl Combat {
 /// Whether a rule makes such an attack by or on a resident or a vehicle. A
 /// new kind of attack on them adds its form here. `validate_path` checks the
 /// details of a shot.
-fn possible_pair(attack: &AttackReport) -> bool {
+fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
     use crate::{AttackSource, HitResult};
     use Combatant::{Monster, Player, Resident, Vehicle};
     let plain = attack.spell.is_none()
@@ -254,8 +254,16 @@ fn possible_pair(attack: &AttackReport) -> bool {
         && attack.source == AttackSource::Melee
         && attack.trajectory.is_none()
         && attack.result == HitResult::Hit;
+    // A blast reaches residents from the rule that names it.
+    let blast = plain
+        && attack.source == AttackSource::Blast
+        && attack.trajectory.is_none()
+        && attack.result == HitResult::Hit
+        && attack.part.is_none()
+        && world.blast_damage_enabled();
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
+        (Player | Monster(_), Resident(_)) if blast => true,
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
@@ -421,6 +429,12 @@ pub(super) fn validate_ranged(
         ensure!(
             target != w.player && w.map.at(target).is_some() && w.wielded_ranged().is_some(),
             "invalid aim target"
+        );
+    }
+    if let Some(toll) = &state.toll {
+        ensure!(
+            w.blast_damage_enabled() && toll.destroyed > 0 && resolve(data, &toll.first).is_ok(),
+            "invalid blast toll"
         );
     }
     let mut previous = 0;

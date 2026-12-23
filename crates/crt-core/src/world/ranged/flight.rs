@@ -395,7 +395,8 @@ impl World<'_> {
                 });
             }
             if let Some(stats) = shot.stats.explosion {
-                self.blast(flight.landing, stats);
+                let fiery = self.map.catalog().fiery_round(shot.ammo);
+                self.fired_blast(flight.landing, stats, fiery);
             } else if pellets == 1 {
                 let chance = catalog
                     .ammo_stats(shot.ammo)

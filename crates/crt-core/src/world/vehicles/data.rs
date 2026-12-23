@@ -152,6 +152,9 @@ pub struct PartDefinition {
     pub bash_resist: u16,
     #[serde(skip)]
     pub bullet_resist: u16,
+    /// Bound with the blast rules.
+    #[serde(skip)]
+    pub(crate) rotor_diameter: u16,
     pub flags: BTreeSet<String>,
     pub size_ml: u64,
     /// Included in the assembly rules fingerprint, separately from v31.
@@ -340,6 +343,7 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
     };
     Ok(PartDefinition {
         bash_resist: protection("bash")?,
+        rotor_diameter: u16::try_from(integer("rotor_diameter")?)?,
         bullet_resist: protection("bullet")?,
         item: row["item"].as_str().context("missing part item")?.into(),
         location: text(&row["location"]).into(),

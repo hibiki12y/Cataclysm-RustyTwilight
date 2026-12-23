@@ -744,6 +744,7 @@ impl<'a> World<'a> {
         }
         if let Some(state) = &mut self.ranged {
             state.report = None;
+            state.toll = None;
             state.gun_event = None;
         }
         self.last_weapon_wear = None;

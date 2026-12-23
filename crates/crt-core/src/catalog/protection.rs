@@ -49,7 +49,7 @@ const RESISTS: [&str; 5] = [
     "fire_resist",
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Material {
     pub(super) chip: i32,
     pub(super) conductive: bool,

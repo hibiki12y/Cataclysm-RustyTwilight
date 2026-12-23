@@ -136,6 +136,7 @@ pub use super::needs::NeedDeath;
 pub use super::needs::Needs;
 pub use super::parasites::Infestation;
 pub use super::ranged::ActiveExplosive;
+pub use super::ranged::BlastToll;
 pub use super::ranged::BurstReport;
 pub use super::ranged::RangedPreview;
 pub use super::ranged::RangedReport;

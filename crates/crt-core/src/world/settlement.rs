@@ -23,6 +23,7 @@ mod processing;
 mod save;
 mod sites;
 mod smash;
+pub(in crate::world) use smash::Hurt;
 mod tiles;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -284,6 +285,9 @@ impl<'a> World<'a> {
         let mut rules = data.site_hash(calendar)?;
         if self.in_wave(smash::WAVE) {
             rules = data.smash_hash(rules)?;
+        }
+        if self.in_wave(super::gates::COMBAT_BLAST_BREACH) {
+            rules = data.blast_hash(rules)?;
         }
         self.settlement = Some(Settlement {
             calendar,
