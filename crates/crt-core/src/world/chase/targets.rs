@@ -349,14 +349,23 @@ impl World<'_> {
         }
         let other = &self.zombies[best?.1];
         let (morale, anger) = self.temper(actor, None);
-        // monster::is_fleeing also gives way to a survivor who is close.
+        // monster::is_fleeing also gives way to a survivor who is close, but
+        // never for a monster with 100 of anger or morale.
         let shies = survivor.is_some()
+            && anger < 100
+            && morale < 100
             && match actor.attitude(self.player) {
                 MonsterAttitude::Flee => true,
                 MonsterAttitude::Follow => gap <= 4,
                 _ => false,
             };
-        let mood = if shies || flees(morale, anger, actor.hp, actor.stats.hp) {
+        // The end of monster::attitude. BN measures to its goal, which for a
+        // monster that hunts or flees is as far as the quarry.
+        let keeps_away = morale >= 0
+            && anger >= 10
+            && actor.has_monster_flag("KEEP_DISTANCE")
+            && self.distance_to(actor.position, other.position) < def.tracking_distance;
+        let mood = if shies || keeps_away || flees(morale, anger, actor.hp, actor.stats.hp) {
             Mind::Flees
         } else if self.attitude_to_monster(actor, other) == Stance::Hostile {
             Mind::Attacks
@@ -406,6 +415,10 @@ impl World<'_> {
         }
         match quarry.mood {
             Mind::Flees => {
+                if self.zombies[index].has_monster_flag("STATIONARY") {
+                    self.zombies[index].credit = 0;
+                    return Hunt::Waits;
+                }
                 let Some((next, cost)) = self.flee_step(&self.zombies[index], quarry.square) else {
                     self.zombies[index].credit = 0;
                     return Hunt::Waits;
@@ -438,11 +451,17 @@ impl World<'_> {
 
     fn walk_to(&mut self, index: usize, goal: Point, now: u64) -> Hunt {
         let actor = &self.zombies[index];
-        if actor.has_monster_flag("STATIONARY") || actor.credit < 50 * SCALE {
+        if actor.credit < 50 * SCALE {
             return Hunt::Waits;
         }
         if let Some(hunt) = self.strike_blocker(index, goal, now) {
             return hunt;
+        }
+        // It strikes a hostile monster ahead, but takes no step. BN lets it
+        // idle, so no moves are stored for the blows to come.
+        if self.zombies[index].has_monster_flag("STATIONARY") {
+            self.zombies[index].credit = 0;
+            return Hunt::Waits;
         }
         let Some((next, cost)) = self.pursuit_step(&self.zombies[index], goal) else {
             if self.monster_bash(index, goal, now) {
@@ -502,6 +521,7 @@ impl World<'_> {
         }
         if !actor.has_monster_flag("ATTACKMON")
             || actor.has_monster_flag("PUSH_MON")
+            || actor.has_monster_flag("STATIONARY")
             || actor.on_survivors_side()
         {
             return None;

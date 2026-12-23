@@ -55,6 +55,15 @@ fn data() -> &'static Catalog {
             beast("clever", "hunters", json!({"flags":["SEES","PRIORITIZE_TARGETS"]})),
             beast("brute", "hunters", json!({"flags":["SEES","ATTACKMON"]})),
             beast("bully", "hunters", json!({"flags":["SEES","ATTACKMON","PUSH_MON"]})),
+            beast("rooted", "hunters", json!({"flags":["SEES","STATIONARY"]})),
+            beast("frozen", "hunters",
+                json!({"morale":-7,"aggression":-99,"flags":["SEES","STATIONARY"]})),
+            beast("walker", "prey", json!({"melee_dice":0})),
+            beast("steady", "haters", json!({"aggression":5})),
+            beast("shy", "hunters", json!({"tracking_distance":20,
+                "flags":["SEES","KEEP_DISTANCE"]})),
+            beast("bold", "hunters", json!({"tracking_distance":4,
+                "flags":["SEES","KEEP_DISTANCE"]})),
             rock("prey", "prey", 20),
             rock("stone", "prey", 200),
             rock("mate", "hunters", 200),
@@ -237,6 +246,54 @@ fn a_frightened_monster_runs_from_its_quarry() {
     for x in 9..14 {
         second(&mut w);
         assert_eq!((x_of(&w, 0), w.monster_quarry(0)), (x, None));
+    }
+}
+
+/// A STATIONARY monster stores no moves while its enemy is away. The walker
+/// comes to it in five seconds, and then each second brings one blow, not all
+/// the blows of the time before. A frightened one stays where it is.
+#[test]
+fn a_stationary_monster_stores_no_moves() {
+    let mut w = corridor(&[("rooted", 8), ("walker", 14)]);
+    let mut health = Vec::new();
+    for _ in 0..9 {
+        second(&mut w);
+        assert_eq!(x_of(&w, 0), 8);
+        health.push(hp_of(&w, 1));
+    }
+    assert_eq!(x_of(&w, 1), 9);
+    assert!(health.windows(2).all(|h| h[0] - h[1] <= 5), "{health:?}");
+    assert!(health[8] < 200, "{health:?}");
+    load(corridor(&[("rooted", 8), ("walker", 14)]), save(&w)).unwrap();
+
+    let mut w = corridor(&[("frozen", 8), ("stone", 3)]);
+    for _ in 0..3 {
+        second(&mut w);
+    }
+    assert_eq!(x_of(&w, 0), 8);
+}
+
+/// monster::is_fleeing ignores a near survivor when morale is 100. The hater
+/// with anger 5 only follows the survivor 4 squares west, and goes on to the
+/// hated monster 3 squares east.
+#[test]
+fn high_morale_does_not_shy_from_a_near_survivor() {
+    let mut w = corridor(&[("steady", 4), ("stone", 7)]);
+    second(&mut w);
+    assert_eq!((x_of(&w, 0), w.monster_quarry(0)), (5, Some(1)));
+}
+
+/// KEEP_DISTANCE: a monster moves away from a quarry nearer than its tracking
+/// distance, and walks up to one that is farther. A wall hides the survivor,
+/// so only the quarry counts.
+#[test]
+fn keep_distance_keeps_away_from_a_near_quarry() {
+    for (kind, x) in [("shy", 7), ("bold", 9)] {
+        let behind_wall = "..#...........................";
+        let monsters = [(kind, 8), ("stone", 14)];
+        let mut w = world(data(), new_game(), &[behind_wall], &monsters);
+        second(&mut w);
+        assert_eq!(x_of(&w, 0), x, "{kind}");
     }
 }
 
