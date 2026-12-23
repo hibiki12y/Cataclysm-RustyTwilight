@@ -839,6 +839,8 @@ impl<'a> World<'a> {
             f.peeked.map_or(true, |at| {
                 self.in_wave(super::gates::UI_LOOK)
                     && self.hp > 0
+                    // A peek is kept only after its moves are paid.
+                    && self.elapsed_moves > 0
                     && self.map.at(at).is_some()
                     && at != self.player
                     && at.x.abs_diff(self.player.x) <= 1

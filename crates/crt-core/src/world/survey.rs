@@ -5,9 +5,12 @@ use anyhow::{bail, ensure, Result};
 
 use super::{community::Npc, items::has_flag, lifecycle::Corpse, vehicles::Vehicle, World};
 use crate::{
-    DamageType, Direction, ItemDefinition, ItemInstance, MonsterAttitude, Point, Side,
-    SpecialAttack, Trap,
+    DamageType, Direction, FoodStorage, FoodTemperature, Freshness, ItemDefinition, ItemInstance,
+    MonsterAttitude, Point, Side, SpecialAttack, Trap,
 };
+
+/// BN `g_max_view_distance`: the farthest vehicle part that the list shows.
+const LIST_RADIUS: u16 = 60;
 
 /// The moves that a look around a corner costs, `game::peek`.
 const PEEK_MOVES: u32 = 200;
@@ -565,7 +568,7 @@ impl<'a> World<'a> {
                     .parts
                     .iter()
                     .filter_map(|p| v.position(p.offset))
-                    .filter(|&p| gaze.sees(p))
+                    .filter(|&p| distance(from, p) <= LIST_RADIUS && gaze.sees(p))
                     .min_by_key(|&p| (distance(from, p), p.y, p.x))?;
                 Some(Sighting {
                     id: u64::from(v.id),
@@ -852,7 +855,7 @@ impl<'a> World<'a> {
             .or_else(|| self.cargo_item(id))
             .and_then(|item| self.pack_charges_for(item))
             .map_or(1, |n| u64::from(n).max(1));
-        self.food_figures(item.kind, charges, &mut add);
+        self.food_figures(id, item.kind, charges, &mut add);
         self.round_figures(id, item.kind, &mut add);
         self.melee_figures(id, cargo, def, (weight_mg, volume_ml, charges), &mut add);
         if def.storage_ml > 0 {
@@ -863,7 +866,10 @@ impl<'a> World<'a> {
             );
         }
         if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
-            let fitted = self.armor_instance_stats(id).unwrap_or(stats);
+            let fitted = self
+                .armor_instance_stats(id)
+                .or_else(|| self.cargo_armor_stats(id))
+                .unwrap_or(stats);
             add(FigureKind::Coverage, false, f64::from(fitted.coverage));
             add(
                 FigureKind::Encumbrance,
@@ -901,9 +907,10 @@ impl<'a> World<'a> {
     }
 
     /// BN `item::med_info` for medicine and `item::food_info` for food and
-    /// drink.
+    /// drink. Rot changes the calories and the joy of the item itself.
     fn food_figures(
         &self,
+        id: u64,
         kind: crate::Item,
         charges: u64,
         add: &mut impl FnMut(FigureKind, bool, f64),
@@ -916,15 +923,37 @@ impl<'a> World<'a> {
             return;
         }
         let serving = &food.serving;
-        let kcal = serving.effective_kcal();
+        // The warmth changes how fast food rots, not how old it is now.
+        let kept = FoodTemperature {
+            storage: FoodStorage::Ambient,
+            temperature_c: 18,
+            rot_per_hour: 3600,
+        };
+        let meal = self.food_for_npc(id).or_else(|| self.cargo_food(id, kept));
+        let rotten = meal.is_some_and(|meal| meal.freshness == Freshness::Rotten);
+        // BN `compute_default_effective_kcal`, which cuts the fraction once.
+        let mut kcal = serving.kcal as f32;
+        if serving.raw {
+            kcal *= 0.75;
+        }
+        if rotten && !self.has_trait("SAPROPHAGE") {
+            kcal *= 0.5;
+        }
+        let kcal = kcal as i32;
+        // BN `Character::fun_for`.
+        let fun = if rotten {
+            food.fun.saturating_sub(5).min(-10)
+        } else {
+            food.fun
+        };
         if !medicine && (kcal != 0 || serving.quench != 0) {
             add(FigureKind::Calories, false, f64::from(kcal));
             add(FigureKind::Quench, true, f64::from(serving.quench));
         } else if medicine && serving.quench != 0 {
             add(FigureKind::Quench, false, f64::from(serving.quench));
         }
-        if food.fun != 0 {
-            add(FigureKind::Enjoyability, false, f64::from(food.fun));
+        if if medicine { food.fun } else { fun } != 0 {
+            add(FigureKind::Enjoyability, false, f64::from(fun));
         }
         let spared = serving.healthy < 0 && self.has_trait("PROJUNK2");
         if !medicine && serving.healthy != 0 && !spared {
@@ -941,7 +970,10 @@ impl<'a> World<'a> {
         add: &mut impl FnMut(FigureKind, bool, f64),
     ) {
         let data = self.map.catalog();
-        let loaded = self.magazine_load(id).map(|(ammo, _)| ammo);
+        let loaded = self
+            .magazine_load(id)
+            .map(|(ammo, _)| ammo)
+            .or_else(|| self.cargo_magazine_ammo(id));
         let Some(round) = data.ammo_stats(kind).or_else(|| data.ammo_stats(loaded?)) else {
             return;
         };
@@ -950,17 +982,19 @@ impl<'a> World<'a> {
         };
         use FigureKind::*;
         let flat = part.shot.damage > 0.0;
+        // BN `get_ranged_pierce` returns an int.
+        let pierce = part.shot.penetration.trunc();
         let scaled = part.shot.factor != 1.0;
         if flat {
-            add(RoundDamage, false, f64::from(part.total.trunc()));
+            add(RoundDamage, false, f64::from(part.total));
         }
         if scaled {
             add(RoundFactor, false, f64::from(part.shot.factor));
         }
         // BN joins two spaces to the name after a damage figure.
         let spaced = flat || scaled;
-        if part.shot.penetration != 0.0 {
-            add(RoundPierce, spaced, f64::from(part.shot.penetration));
+        if pierce != 0.0 {
+            add(RoundPierce, spaced, f64::from(pierce));
         }
         if part.shot.armor != 1.0 {
             add(RoundArmorMult, spaced, f64::from(part.shot.armor));
@@ -1101,7 +1135,8 @@ impl<'a> World<'a> {
         a.damage = gun.worn_damage(a.damage);
         add(ShotGun, false, f64::from(a.damage));
         add(ShotAmmo, false, f64::from(b.damage));
-        add(ShotTotal, false, f64::from(a.damage + b.damage));
+        // BN keeps the sum in an int, but not its two terms.
+        add(ShotTotal, false, f64::from((a.damage + b.damage).trunc()));
         if shot.pellets > 1 {
             add(Pellets, false, f64::from(shot.pellets));
         }
@@ -1113,9 +1148,11 @@ impl<'a> World<'a> {
             .instance(id)
             .and_then(|item| self.map.catalog().gun_stats(item.kind))
             .map_or(a.penetration, |g| g.shot_part().penetration);
+        // BN adds the two penetrations after it cuts each to an int.
+        let (bare, round_pierce) = (bare.trunc(), b.penetration.trunc());
         add(PierceGun, false, f64::from(bare));
-        add(PierceAmmo, false, f64::from(b.penetration));
-        add(PierceTotal, false, f64::from(bare + b.penetration));
+        add(PierceAmmo, false, f64::from(round_pierce));
+        add(PierceTotal, false, f64::from(bare + round_pierce));
         if a.factor != 1.0 || b.factor != 1.0 {
             add(FactorGun, false, f64::from(a.factor));
             add(FactorAmmo, false, f64::from(b.factor));
@@ -1137,5 +1174,60 @@ impl<'a> World<'a> {
         }
         let kind = if gun.reload_one { ReloadRound } else { Reload };
         add(kind, false, f64::from(gun.reload_time.max(25)));
+    }
+}
+
+#[cfg(test)]
+mod cargo_tests {
+    use super::*;
+    use crate::{Action, Catalog, FigureKind, MapSpec, Outcome, Survivor};
+    use serde_json::json;
+
+    /// BN shows an item in cargo as it shows it anywhere else: a magazine has
+    /// the figures of its round, and a garment keeps its fit. The test loads
+    /// a magazine and moves both items into cargo, where the queries of
+    /// carried items no longer find them.
+    #[test]
+    fn cargo_keeps_the_figures_of_the_item() {
+        let rows = json!([
+            {"type":"terrain","id":"ground","name":"ground","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
+            {"type":"ammunition_type","id":"test","name":"test","default":"round"},
+            {"type":"AMMO","id":"round","ammo_type":"test","weight":"10 g","volume":"1 ml","count":4,"range":14,"damage":{"damage_type":"bullet","amount":31}},
+            {"type":"MAGAZINE","id":"mag","ammo_type":"test","capacity":10,"weight":"100 g","volume":"100 ml"},
+            {"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","skill":"pistol","magazines":[["test",["mag"]]],"magazine_well":"1 L","ranged_damage":{"damage_type":"bullet","amount":10}},
+            {"type":"ARMOR","id":"shirt","weight":"100 g","volume":"250 ml","covers":["torso"],"coverage":90,"encumbrance":20,"material_thickness":1,"flags":["VARSIZE","FIT"]}
+        ]);
+        // The tailoring rules read the recipes, which need a data directory.
+        let root = std::env::temp_dir().join(format!("crt-look-cargo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("rows.json"), rows.to_string()).unwrap();
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....","...."],"fill_ter":"ground"})).unwrap();
+        let start = Point { x: 0, y: 0 };
+        let mut world = World::new(spec.build(&data).unwrap(), start).unwrap();
+        world.set_survivor(Survivor::new(&data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world.enable_repair_outcomes(7).unwrap();
+        world.enable_tailoring_adjustments().unwrap();
+        let kind = |id| data.item_kind(id).unwrap();
+        let gun = world.give_starting_item(kind("pistol")).unwrap();
+        let mag = world.give_starting_item(kind("mag")).unwrap();
+        world.give_starting_item(kind("round")).unwrap();
+        let shirt = world.give_starting_item(kind("shirt")).unwrap();
+        world.wield_starting_item(gun).unwrap();
+        assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
+        assert_eq!(world.apply(Action::Unload), Outcome::Unloaded);
+        let carried = (world.figures(mag), world.figures(shirt));
+        let fit = carried.1.iter().find(|f| f.kind == FigureKind::Encumbrance);
+        assert!(fit.is_some_and(|f| f.value < 20.0), "{:?}", carried.1);
+        let has = |list: &[Figure], kind| list.iter().any(|f| f.kind == kind);
+        assert!(has(&carried.0, FigureKind::RoundDamage), "{:?}", carried.0);
+        world.store_cargo(mag).unwrap();
+        world.store_cargo(shirt).unwrap();
+        assert_eq!((world.figures(mag), world.figures(shirt)), carried);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

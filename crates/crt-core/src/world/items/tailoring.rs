@@ -100,6 +100,18 @@ impl World<'_> {
         Some(stats)
     }
 
+    /// The same for a garment in cargo.
+    pub(in crate::world) fn cargo_armor_stats(&self, id: u64) -> Option<ArmorStats> {
+        let kind = self.items.cargo.get(&id)?.kind;
+        let mut stats = self.armor_stats(kind)?;
+        if self.tailoring_enabled() {
+            let altered = self.items.alterations.get(&id).copied();
+            stats.encumbrance = self
+                .garment_encumbrance(stats.encumbrance, self.adjustments_of(kind, altered)?);
+        }
+        Some(stats)
+    }
+
     pub(super) fn valid_alterations(&self, kind: Item, damage: u32, a: Alterations) -> bool {
         if !self.tailoring_enabled() {
             return false;

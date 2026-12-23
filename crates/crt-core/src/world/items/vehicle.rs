@@ -1,12 +1,18 @@
 //! Cargo lives outside carried/ground indexes. Detaching a single batch
 //! preserves nested liquid, ammunition, age, damage and the instance id.
 use super::{Outcome, World};
-use crate::ItemInstance;
+use crate::{Item, ItemInstance};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
     pub fn cargo_item(&self, id: u64) -> Option<ItemInstance> {
         Some(self.items.cargo.get(&id)?.instance(id, false))
+    }
+    /// The kind of the rounds in a magazine that lies in cargo.
+    pub(in crate::world) fn cargo_magazine_ammo(&self, id: u64) -> Option<Item> {
+        let kind = self.items.cargo.get(&id)?.kind;
+        self.map.catalog().magazine_stats(kind)?;
+        Some(self.items.ammo.loads.get(&id)?.ammo)
     }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)

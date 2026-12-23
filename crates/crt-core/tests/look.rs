@@ -109,6 +109,12 @@ fn data() -> &'static Catalog {
             {"type":"COMESTIBLE","id":"bread","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":200,"quench":-2,"fun":1,"healthy":1,"charges":3},
             {"type":"COMESTIBLE","id":"soup","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":100,"quench":10,"fun":4},
             {"type":"COMESTIBLE","id":"pill","comestible_type":"MED","weight":"1 g","volume":"1 ml","quench":-1,"charges":20,"stackable":true},
+            {"type":"COMESTIBLE","id":"loaf","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":84,"fun":1,"spoils_in":"1 minute"},
+            {"type":"COMESTIBLE","id":"keeper","comestible_type":"FOOD","weight":"100 g","volume":"100 ml","calories":84,"fun":1,"spoils_in":"2 days"},
+            {"type":"mutation","id":"SAPROPHAGE","name":{"str":"Saprophage"},"points":0,"description":"x"},
+            {"type":"ammunition_type","id":"odd","name":"odd","default":"odd_round"},
+            {"type":"AMMO","id":"odd_round","ammo_type":"odd","weight":"10 g","volume":"1 ml","count":4,"damage":{"damage_type":"bullet","amount":24.8,"armor_penetration":5.5}},
+            {"type":"GUN","id":"odd_gun","weight":"1 kg","volume":"1 L","ammo":"odd","clip_size":4,"skill":"pistol","ranged_damage":{"damage_type":"bullet","amount":10.4,"armor_penetration":1.6},"durability":8},
             {"type":"GENERIC","id":"blade","weight":"100 g","volume":"100 ml","cutting":16},
             {"type":"GENERIC","id":"club","weight":"100 g","volume":"100 ml","bashing":6,"cutting":21},
             {"type":"MONSTER","id":"worm","name":"worm","hp":1,"speed":0,"flags":["IMMOBILE"]},
@@ -364,4 +370,89 @@ fn a_loaded_gun_shows_the_numbers_of_bn() {
     ] {
         assert_eq!(value(&list, kind), Some(number), "{kind:?}: {list:?}");
     }
+}
+
+/// BN halves the calories of rotten food and makes it unpleasant, unless the
+/// survivor is a saprophage. After a wait one of two loaves is rotten.
+#[test]
+fn rotten_food_shows_its_own_figures() {
+    use FigureKind::*;
+    for (traits, kcal) in [(&[][..], 42.0), (&["SAPROPHAGE"][..], 84.0)] {
+        let mut world = hall();
+        world.enable_mutations(traits).unwrap();
+        let old = world.place_single_by_id(at(5, 4), "loaf").unwrap();
+        for _ in 0..90 {
+            world.apply(Action::Wait);
+        }
+        let new = world.place_single_by_id(at(5, 4), "keeper").unwrap();
+        let (rotten, fresh) = (world.figures(old), world.figures(new));
+        assert_eq!(value(&rotten, Calories), Some(kcal), "{traits:?}");
+        assert_eq!(value(&rotten, Enjoyability), Some(-10.0));
+        assert_eq!(value(&fresh, Calories), Some(84.0));
+        assert_eq!(value(&fresh, Enjoyability), Some(1.0));
+        let joy = fresh.iter().find(|f| f.kind == Enjoyability).unwrap();
+        assert_eq!(look_verdict(joy, &rotten), Verdict::Better);
+    }
+}
+
+/// BN rounds the damage of a round when it prints it, but keeps a penetration
+/// and the total damage of a gun in an int, which cuts the fraction.
+#[test]
+fn fractions_of_damage_and_penetration_follow_bn() {
+    use FigureKind::*;
+    let (_, round) = figures("odd_round");
+    assert_eq!(value(&round, RoundDamage).map(|v| format!("{v:.0}")), Some("25".into()));
+    assert_eq!(value(&round, RoundPierce), Some(5.0));
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["....","...."],"fill_ter":"ground"})).unwrap();
+    let d = data();
+    let mut world = World::new(spec.build(d).unwrap(), at(0, 0)).unwrap();
+    world.set_survivor(Survivor::new(d)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let kind = |id| d.item_kind(id).unwrap();
+    let gun = world.give_starting_item(kind("odd_gun")).unwrap();
+    world.give_starting_item(kind("odd_round")).unwrap();
+    world.wield_starting_item(gun).unwrap();
+    assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
+    let list = world.figures(gun);
+    for (kind, number) in [
+        (ShotTotal, 35.0),
+        (PierceGun, 1.0),
+        (PierceAmmo, 5.0),
+        (PierceTotal, 6.0),
+    ] {
+        assert_eq!(value(&list, kind), Some(number), "{kind:?}: {list:?}");
+    }
+}
+
+/// A peek is kept only after its moves are paid, so a save that names a peeked
+/// square at the start of the game is refused. The same edit after one turn
+/// loads.
+#[test]
+fn a_save_with_an_unpaid_peek_is_refused() {
+    for (turns, loads) in [(0, false), (1, true)] {
+        let mut world = room(Wave::CURRENT);
+        for _ in 0..turns {
+            world.apply(Action::Wait);
+        }
+        let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+        assert!(edit(&mut saved, &json!({"x":3,"y":5})), "{saved}");
+        let saved = serde_json::from_value(saved).unwrap();
+        let restored = room(Wave::CURRENT).restore_snapshot(&saved, |_| panic!("one zone"));
+        assert_eq!(restored.is_ok(), loads, "{restored:?}");
+    }
+}
+
+/// Add the peeked square to the part of a save that holds the last action.
+fn edit(value: &mut serde_json::Value, square: &serde_json::Value) -> bool {
+    let Some(map) = value.as_object_mut() else {
+        return false;
+    };
+    if map.contains_key("stopped_running") {
+        map.insert("peeked".into(), square.clone());
+        return true;
+    }
+    map.values_mut().any(|v| edit(v, square))
 }
