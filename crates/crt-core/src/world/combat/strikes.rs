@@ -735,13 +735,7 @@ impl<'a> World<'a> {
             report.result = HitResult::Critical;
         }
         let technique = technique.filter(|t| crit || !t.effects.critical_only);
-        let swings = used.swings(
-            survivor,
-            crit,
-            Some(&mut rolls),
-            technique.as_ref(),
-            &buffs,
-        );
+        let swings = used.swings(survivor, crit, Some(&mut rolls), technique.as_ref(), &buffs);
         self.combat_state().rolls = rolls;
         (report, swings)
     }

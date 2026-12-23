@@ -8,7 +8,12 @@ use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
 /// chip a garment uses incoming damage, even when all of it was absorbed.
-pub(in crate::world) fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit, reinforced: bool) -> u32 {
+pub(in crate::world) fn wear(
+    rolls: &mut Random,
+    armor: ArmorProfile,
+    unit: DamageUnit,
+    reinforced: bool,
+) -> u32 {
     if armor.unbreakable
         || armor.garment_resistance(unit.kind, reinforced) > 1000
         || rolls.below(u64::from(armor.covered_parts.max(1))) != 0

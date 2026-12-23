@@ -1261,12 +1261,20 @@ fn a_blow_at_a_resident_shows_a_dodge_or_the_part() {
             let tr = |ko, en| lang.text(ko, en);
             let wanted = match (attack.part, &attack.result) {
                 (Some(part), _) => {
-                    format!("{} 1   {}", tr("공격 횟수", "Attacks"), lang.body_part(part))
+                    format!(
+                        "{} 1   {}",
+                        tr("공격 횟수", "Attacks"),
+                        lang.body_part(part)
+                    )
                 }
                 (None, HitResult::Dodge) => {
                     format!("{} 1   {}", tr("공격 횟수", "Attacks"), tr("회피", "Dodge"))
                 }
-                (None, _) => format!("{} 1   {}", tr("공격 횟수", "Attacks"), tr("빗나감", "Miss")),
+                (None, _) => format!(
+                    "{} 1   {}",
+                    tr("공격 횟수", "Attacks"),
+                    tr("빗나감", "Miss")
+                ),
             };
             assert!(screen.contains(&wanted), "{wanted}: {screen}");
         });

@@ -221,7 +221,11 @@ impl World<'_> {
         // BN cuts the spread towards zero, so a narrow hit is also a dodge.
         if attack <= dodge.ceil() as i32 {
             let turn = now / u64::from(MOVES_PER_TURN);
-            let state = self.npc_mut(id).features.defense.get_or_insert_default();
+            let state = self
+                .npc_mut(id)
+                .features
+                .defense
+                .get_or_insert_with(Default::default);
             let spent = state.dodges.filter(|&(t, _)| t == turn).map_or(0, |d| d.1);
             state.dodges = Some((turn, spent.saturating_add(1)));
         }
@@ -246,7 +250,8 @@ impl World<'_> {
         let disarmed = actor.disarmed();
         let size = self.monster_defenses(actor).map_or(0, |s| s.size_penalty);
         let savage = def.is_some_and(|d| d.flags.contains("BLEED"));
-        let attack = crate::world::combat::hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
+        let attack =
+            crate::world::combat::hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
         // BN rolls the damage also for a miss.
         let bash = self.roll_melee_dice(stats);
         let mut report = self.face(id, Combatant::Monster(kind), attack, size, now);
@@ -304,7 +309,13 @@ impl World<'_> {
     }
 
     /// The wear of one hit, and the end of a garment past its last step.
-    pub(in crate::world) fn wear_resident(&mut self, id: u32, worn: u64, profile: ArmorProfile, unit: DamageUnit) {
+    pub(in crate::world) fn wear_resident(
+        &mut self,
+        id: u32,
+        worn: u64,
+        profile: ArmorProfile,
+        unit: DamageUnit,
+    ) {
         let reinforced = self.garment_reinforced(worn);
         let mut rolls = self.combat_state().armor;
         let steps = wear(&mut rolls, profile, unit, reinforced);
@@ -328,7 +339,7 @@ impl World<'_> {
         }
         npc.features
             .defense
-            .get_or_insert_default()
+            .get_or_insert_with(Default::default)
             .ruined
             .push(worn);
         self.discard_cargo(worn, at);

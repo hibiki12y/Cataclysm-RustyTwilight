@@ -490,8 +490,8 @@ fn same_effects(saved: &Profile, start: &Profile, now: u64) -> bool {
             .all(|a| (&a[0].id, &a[0].part) < (&a[1].id, &a[1].part))
         && have.iter().all(|a| {
             let first = had.iter().find(|b| b.part == a.part);
-            let level = (1..=3).contains(&a.intensity)
-                || first.is_some_and(|b| b.intensity == a.intensity);
+            let level =
+                (1..=3).contains(&a.intensity) || first.is_some_and(|b| b.intensity == a.intensity);
             let main = BodyPart::MAIN.iter().any(|p| p.id() == a.part);
             (main || first.is_some())
                 && level

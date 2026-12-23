@@ -186,7 +186,8 @@ impl HitWeights {
         }
         let mut weights = [0; BodyPart::ALL.len()];
         for (i, part) in BodyPart::ALL.into_iter().enumerate() {
-            weights[i] = self.same[i].with_context(|| format!("missing body_part {}", part.id()))?;
+            weights[i] =
+                self.same[i].with_context(|| format!("missing body_part {}", part.id()))?;
         }
         ensure!(
             weights.iter().any(|&n| n != 0),

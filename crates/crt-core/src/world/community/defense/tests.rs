@@ -212,19 +212,43 @@ fn sleep_and_snares_take_the_dodge() {
 fn only_the_garment_over_the_wound_helps() {
     let mut w = yard(Some(Wave::CURRENT), &["chainmail_vest"]);
     let full = w.npc(1).unwrap().hp;
-    assert_eq!(blow(&mut w, BodyPart::Torso, &[swing(DamageType::Cut, 40.0)], false), 22);
+    assert_eq!(
+        blow(
+            &mut w,
+            BodyPart::Torso,
+            &[swing(DamageType::Cut, 40.0)],
+            false
+        ),
+        22
+    );
     let row = w.combat_report().unwrap().attacks.last().unwrap().damage[0];
     assert_eq!((row.raw, row.blocked, row.dealt), (40, 18, 22));
     assert_eq!(health(&w, BodyPart::Torso), full - 22);
     let torso = w.npc(1).unwrap().hp;
     let armor = w.combat_state().armor.0;
-    assert_eq!(blow(&mut w, BodyPart::LegL, &[swing(DamageType::Cut, 40.0)], false), 40);
+    assert_eq!(
+        blow(
+            &mut w,
+            BodyPart::LegL,
+            &[swing(DamageType::Cut, 40.0)],
+            false
+        ),
+        40
+    );
     assert_eq!(w.combat_state().armor.0, armor, "no garment, no draw");
     assert_eq!(health(&w, BodyPart::LegL), full - 40);
     assert_eq!(w.npc(1).unwrap().hp, torso);
 
     let mut w = yard(Some(Wave::CURRENT), &["fencing_jacket", "chainmail_vest"]);
-    assert_eq!(blow(&mut w, BodyPart::Torso, &[swing(DamageType::Bash, 30.0)], false), 6);
+    assert_eq!(
+        blow(
+            &mut w,
+            BodyPart::Torso,
+            &[swing(DamageType::Bash, 30.0)],
+            false
+        ),
+        6
+    );
 }
 
 /// A deep cut starts one bleed of 1 to `dealt` minutes on the main part, a
@@ -232,14 +256,24 @@ fn only_the_garment_over_the_wound_helps() {
 #[test]
 fn wounds_start_bleeding() {
     let mut w = open();
-    blow(&mut w, BodyPart::LegL, &[swing(DamageType::Cut, 40.0)], false);
+    blow(
+        &mut w,
+        BodyPart::LegL,
+        &[swing(DamageType::Cut, 40.0)],
+        false,
+    );
     let [first] = bleeding(&w)[..] else {
         panic!("{:?}", bleeding(&w))
     };
     assert_eq!((first.part.as_str(), first.intensity), ("leg_l", 1));
     assert!((60..=2400).contains(&first.seconds) && first.seconds % 60 == 0);
     let seconds = first.seconds;
-    blow(&mut w, BodyPart::LegL, &[swing(DamageType::Cut, 20.0)], false);
+    blow(
+        &mut w,
+        BodyPart::LegL,
+        &[swing(DamageType::Cut, 20.0)],
+        false,
+    );
     let [second] = bleeding(&w)[..] else {
         panic!("{:?}", bleeding(&w))
     };
@@ -258,7 +292,12 @@ fn wounds_start_bleeding() {
     }
     // The head bleeds for a blow at the eyes.
     let mut w = open();
-    blow(&mut w, BodyPart::Eyes, &[swing(DamageType::Stab, 20.0)], false);
+    blow(
+        &mut w,
+        BodyPart::Eyes,
+        &[swing(DamageType::Stab, 20.0)],
+        false,
+    );
     assert_eq!(bleeding(&w)[0].part, "head");
 }
 
@@ -269,7 +308,12 @@ fn wounds_start_bleeding() {
 fn a_long_wait_bleeds_like_many_short_ones() {
     let start = || {
         let mut w = open();
-        blow(&mut w, BodyPart::LegR, &[swing(DamageType::Bash, 1.0)], false);
+        blow(
+            &mut w,
+            BodyPart::LegR,
+            &[swing(DamageType::Bash, 1.0)],
+            false,
+        );
         for _ in 0..3 {
             w.start_bleeding(1, BodyPart::LegR, 120, 0);
         }
@@ -300,7 +344,12 @@ fn a_fight_survives_a_reload() {
     for _ in 0..3 {
         w.strike_resident(0, 1, w.elapsed_moves);
     }
-    blow(&mut w, BodyPart::Torso, &[swing(DamageType::Cut, 30.0)], true);
+    blow(
+        &mut w,
+        BodyPart::Torso,
+        &[swing(DamageType::Cut, 30.0)],
+        true,
+    );
     w.npc_mut(1).features.defense = None;
     w.face(1, Combatant::Player, 0, 0, w.elapsed_moves);
     let saved = save(&w);
@@ -333,7 +382,12 @@ fn a_ruined_garment_stays_gone() {
         if w.cargo_item(id).is_none() {
             break;
         }
-        blow(&mut w, BodyPart::Torso, &[swing(DamageType::Bash, 3.0)], false);
+        blow(
+            &mut w,
+            BodyPart::Torso,
+            &[swing(DamageType::Bash, 3.0)],
+            false,
+        );
         w.npc_mut(1).hp = w.npc(1).unwrap().max_hp();
         w.npc_mut(1).features.profile = None;
     }
@@ -390,7 +444,12 @@ fn an_imported_bleeder_bleeds() {
 #[test]
 fn a_forged_defense_is_refused() {
     let mut w = open();
-    blow(&mut w, BodyPart::Torso, &[swing(DamageType::Cut, 20.0)], false);
+    blow(
+        &mut w,
+        BodyPart::Torso,
+        &[swing(DamageType::Cut, 20.0)],
+        false,
+    );
     w.face(1, Combatant::Player, 0, 0, 0);
     let saved = save(&w);
     load(open(), saved.clone()).unwrap();
@@ -421,7 +480,12 @@ fn a_forged_defense_is_refused() {
 #[test]
 fn a_blow_report_must_agree_with_its_rolls() {
     let mut w = open();
-    blow(&mut w, BodyPart::Torso, &[swing(DamageType::Bash, 5.0)], false);
+    blow(
+        &mut w,
+        BodyPart::Torso,
+        &[swing(DamageType::Bash, 5.0)],
+        false,
+    );
     let saved = save(&w);
     load(open(), saved.clone()).unwrap();
     for (field, value) in [
@@ -449,7 +513,9 @@ fn an_unseen_fight_is_not_told() {
         w.strike_resident(0, 1, 0);
     }
     assert!(w.combat_report().is_none());
-    assert!(w.npc(1).unwrap().hp < w.npc(1).unwrap().max_hp() || w.npc(1).unwrap().profile().is_some());
+    assert!(
+        w.npc(1).unwrap().hp < w.npc(1).unwrap().max_hp() || w.npc(1).unwrap().profile().is_some()
+    );
 }
 
 /// A campaign of an earlier release keeps the old rules: the survivor and a
@@ -463,7 +529,10 @@ fn an_earlier_campaign_strikes_as_before() {
     let mut cost = 0;
     assert_eq!(w.strike_npc(at(10, 10), &mut cost), Outcome::Hit);
     let report = w.combat_report().unwrap().attacks.last().unwrap().clone();
-    assert_eq!((report.part, report.attack_roll, report.dodge_roll), (None, 0, 0));
+    assert_eq!(
+        (report.part, report.attack_roll, report.dodge_roll),
+        (None, 0, 0)
+    );
     assert_eq!((full - w.npc(1).unwrap().hp, cost), (expected, 0));
     let text = save(&w).to_string();
     assert!(!text.contains("features"), "{text}");

@@ -334,9 +334,7 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Resident(_), Player) => blow && attack.part.is_some(),
         // Only a fight that the survivor saw is on record.
         (Resident(_), Monster(_)) => blow && attack.part.is_none() && !attack.unseen_attacker,
-        (Player, Resident(_)) => {
-            melee || !defends && blow && attack.part.is_none() || survivor
-        }
+        (Player, Resident(_)) => melee || !defends && blow && attack.part.is_none() || survivor,
         (Monster(_), Resident(_)) => {
             melee
                 || shot
