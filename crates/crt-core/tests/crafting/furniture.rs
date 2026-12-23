@@ -71,6 +71,8 @@ fn pack() -> &'static Catalog {
                 "weight":"500 g","volume":"250 ml","bashing":8},
             {"type":"recipe","result":"blade","time":"1 m","skill_used":"fabrication",
                 "difficulty":3,"components":[[["scrap",1]]]},
+            {"type":"recipe","result":"box","id_suffix":"plain","time":"1 m",
+                "components":[[["plank",1]]]},
             {"type":"recipe","result":"box","time":"1 m","tools":[[["fake_weld",40]]],
                 "components":[[["plank",1]]]},
         ]);
@@ -376,16 +378,17 @@ fn a_repair_at_the_welder_uses_the_grid() {
     assert_eq!(note.ko, "성공 18.0%  손상 0.0%");
     let known = ["blade".to_owned()].into();
     let ordinary = w.repair_preview(recipes(), blade, &known).unwrap();
-    assert_eq!((ordinary.tool.as_str(), ordinary.success), ("fake_weld", 1800));
+    assert_eq!(
+        (ordinary.tool.as_str(), ordinary.success),
+        ("fake_weld", 1800)
+    );
     let mut whole = w.clone();
     let report = whole
         .start_work("furniture_repair", offer.order.clone(), 10_000)
         .unwrap();
     assert_eq!((report.moves, report.end), (500, WorkEnd::Finished));
     assert_eq!(energy(&whole), 95);
-    let part = w
-        .start_work("furniture_repair", offer.order, 200)
-        .unwrap();
+    let part = w.start_work("furniture_repair", offer.order, 200).unwrap();
     assert_eq!(part.end, WorkEnd::Spent);
     let mut resumed = restore(
         &smith(Wave::CURRENT).0,
@@ -410,4 +413,37 @@ fn no_repair_without_charges_or_in_an_earlier_campaign() {
     assert_eq!(refused.en, "Not enough charges: 4/5");
     let (w, _) = smith(earlier());
     assert!(repair_offer(&w).is_none());
+}
+
+/// Only a game with this rule, and only a craft that could owe, can hold the
+/// mark of payment in parts.
+#[test]
+fn a_forged_mark_of_owing_is_refused() {
+    for wave in [earlier(), Wave::CURRENT] {
+        let mut w = empty(wave);
+        w.place_item_by_id(SIDE, "plank", 1).unwrap();
+        w.enable_repair_outcomes(1).unwrap();
+        // This recipe has no tool, so nothing can be owed.
+        w.craft_for(recipes(), "box_plain", 1, 100).unwrap();
+        let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(mark_owing(&mut state), "no job");
+        let mut new = empty(wave);
+        new.enable_repair_outcomes(1).unwrap();
+        assert!(new
+            .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+            .is_err());
+    }
+}
+
+/// Set the mark on the record of the ingredients, wherever it is kept.
+fn mark_owing(value: &mut Value) -> bool {
+    match value {
+        Value::Object(map) if map.contains_key("groups") && map.contains_key("rolls") => {
+            map.insert("owing".into(), json!(true));
+            true
+        }
+        Value::Object(map) => map.values_mut().any(mark_owing),
+        Value::Array(list) => list.iter_mut().any(mark_owing),
+        _ => false,
+    }
 }

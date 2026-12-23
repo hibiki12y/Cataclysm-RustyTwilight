@@ -418,9 +418,10 @@ impl<'a> Mission<'a> {
             });
             ensure!(
                 self.knows_recipe(&r.recipe)
-                    && self
-                        .world
-                        .furniture_report_fits(&r.consumption, r.outcome.as_ref().and_then(|o| o.stop))
+                    && self.world.furniture_report_fits(
+                        &r.consumption,
+                        r.outcome.as_ref().and_then(|o| o.stop)
+                    )
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.moves <= 600 * MOVES_PER_TURN
                     && r.outcome.as_ref().map_or(true, |outcome| {

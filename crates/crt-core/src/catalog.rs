@@ -75,6 +75,7 @@ pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
 pub(crate) use food::duration;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};
+pub(crate) use furniture_tools::FurnitureTools;
 pub use injury::{BandageTreatment, InjuryRules};
 pub(crate) use items::RobotUse;
 pub use items::{
@@ -116,7 +117,6 @@ pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
-pub(crate) use furniture_tools::FurnitureTools;
 pub(crate) use workbench::Workbench;
 
 use crate::mapgen::{

@@ -162,9 +162,7 @@ impl World<'_> {
     /// settlement.
     pub(in crate::world) fn grid_store(&self, p: Point) -> Option<(Option<[i32; 3]>, u64)> {
         if self.has_native_networks() {
-            return self
-                .native_store(p)
-                .map(|(root, kj)| (Some(root), kj));
+            return self.native_store(p).map(|(root, kj)| (Some(root), kj));
         }
         self.grid_at(p).map(|grid| (None, grid.stored_kj))
     }

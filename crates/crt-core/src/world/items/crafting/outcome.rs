@@ -3,8 +3,8 @@
 use super::{history::Part, Delivery, World};
 use crate::{
     crafting::{
-        instalments, Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop, Recipe,
-        RecipeCatalog, Requirements,
+        instalments, Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop,
+        Recipe, RecipeCatalog, Requirements,
     },
     gates,
     random::Random,
@@ -359,8 +359,8 @@ impl World<'_> {
     ) -> Result<(Consumption, bool)> {
         let needs = &recipe.requirements;
         let full = self.check_requirements(recipes, needs, batch);
-        let parts = self.in_wave(gates::ITEMS_FURNITURE_TOOLS)
-            && instalments::divisible(needs, batch);
+        let parts =
+            self.in_wave(gates::ITEMS_FURNITURE_TOOLS) && instalments::divisible(needs, batch);
         match full {
             Err(_) if parts => {}
             full => return Ok((full?, false)),
@@ -381,11 +381,7 @@ impl World<'_> {
                     .collect::<Result<_>>()
             })
             .collect::<Result<_>>()?;
-        let qualities = needs
-            .qualities
-            .iter()
-            .map(|group| group.to_vec())
-            .collect();
+        let qualities = needs.qualities.iter().map(|group| group.to_vec()).collect();
         let start = Requirements {
             components,
             tools: instalments::tools(needs, batch, instalments::at_start)?,
@@ -398,8 +394,7 @@ impl World<'_> {
     /// hand still does. For a preview.
     pub fn craft_instalments(&self, recipes: &RecipeCatalog, id: &str, batch: u16) -> bool {
         if let Some(job) = self.current_craft().filter(|job| job.recipe == id) {
-            return job.batch == batch
-                && self.items.unfinished.as_ref().is_some_and(|h| h.owing);
+            return job.batch == batch && self.items.unfinished.as_ref().is_some_and(|h| h.owing);
         }
         recipes.get(id).is_some_and(|recipe| {
             self.start_payment(recipes, recipe, batch)

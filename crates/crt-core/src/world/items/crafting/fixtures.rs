@@ -41,7 +41,10 @@ pub(super) struct Fixed<'a> {
 pub(super) enum Store {
     /// Only presence and qualities.
     Nothing,
-    Grid { store: GridId, kj: u32 },
+    Grid {
+        store: GridId,
+        kj: u32,
+    },
     /// The stacks of fuel on the square, by id.
     Fuel(Vec<u64>),
 }
@@ -295,7 +298,10 @@ impl<'a> World<'a> {
         let Some(cell) = self.map.at(at) else {
             return 0;
         };
-        let Some(def) = data.item_kind(fuel).and_then(|k| data.definition_for_item(k)) else {
+        let Some(def) = data
+            .item_kind(fuel)
+            .and_then(|k| data.definition_for_item(k))
+        else {
             return 0;
         };
         let max = cell
@@ -313,7 +319,12 @@ impl<'a> World<'a> {
 
     /// Move at most `amount` charges of fuel onto the square. Returns how many
     /// moved.
-    pub(in crate::world) fn load_fuel(&mut self, at: Point, fuel: &str, amount: u32) -> Result<u32> {
+    pub(in crate::world) fn load_fuel(
+        &mut self,
+        at: Point,
+        fuel: &str,
+        amount: u32,
+    ) -> Result<u32> {
         let kind = self.map.catalog().item_kind(fuel).context("unknown fuel")?;
         let amount = amount.min(self.fuel_room(at, fuel));
         let mut left = amount;
@@ -408,5 +419,154 @@ impl<'a> World<'a> {
         self.collect(item);
         self.note_own_pickups([id]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        work::{Order, Target, WorkEnd, Worker},
+        Calendar, Catalog, MapSpec, Wave,
+    };
+    use serde_json::json;
+    use std::{path::Path, sync::OnceLock};
+
+    fn game() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_for_mission(&root).unwrap()
+        })
+    }
+
+    /// A row of floor with this furniture on the second square.
+    fn beside(furniture: &str, survivor: u16, wave: Wave) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":[".A..."],"fill_ter":"t_floor","furniture":{"A":furniture}
+        }))
+        .unwrap();
+        let at = Point { x: survivor, y: 0 };
+        let mut w = World::new(spec.build(game()).unwrap(), at).unwrap();
+        w.enable_wave(wave).unwrap();
+        w
+    }
+
+    const AT: Point = Point { x: 1, y: 0 };
+
+    fn present(w: &World, tool: &str) -> bool {
+        let needs = Requirements {
+            components: Vec::new(),
+            tools: vec![vec![crate::crafting::Component {
+                id: tool.into(),
+                count: -1,
+                recoverable: false,
+            }]],
+            qualities: Vec::new(),
+        };
+        let recipes = game().recipe_catalog().unwrap();
+        w.check_requirements(recipes, &needs, 1).is_ok()
+    }
+
+    /// The real data: 85 furniture lend 58 tools, copies included, and each of
+    /// them counts beside the furniture without power or fuel, not two
+    /// squares away and not in an earlier campaign.
+    #[test]
+    fn every_furniture_of_the_game_lends_its_tools() {
+        let table = game().furniture_tools();
+        let furniture: Vec<_> = table.furniture().collect();
+        assert_eq!(furniture.len(), 85);
+        let tools: BTreeSet<_> = furniture.iter().flat_map(|f| table.of(f)).collect();
+        assert_eq!(tools.len(), 58);
+        assert!(tools.iter().all(|id| game().item_kind(id).is_some()));
+        assert_eq!(
+            table.of("f_welderrig").collect::<Vec<_>>(),
+            ["fake_gridsolderingiron", "fake_gridwelder"]
+        );
+        let examined = furniture.iter().filter(|id| {
+            let row = game().furniture(id);
+            row.is_some_and(|f| f.site.examine.as_deref() == Some("use_furn_fake_item"))
+        });
+        assert_eq!(examined.count(), 33);
+        let earlier = Wave::of_release("0.209.0").unwrap();
+        for id in furniture {
+            let near = beside(id, 0, Wave::CURRENT);
+            let far = beside(id, 3, Wave::CURRENT);
+            let old = beside(id, 0, earlier);
+            for tool in table.of(id) {
+                // A carried or lying item of the same id cannot confuse this:
+                // the map holds no items.
+                assert!(present(&near, tool), "{id} {tool}");
+                assert!(!present(&far, tool), "{id} {tool}");
+                assert!(!present(&old, tool), "{id} {tool}");
+            }
+        }
+    }
+
+    /// The fuels of the real forge are BN's default ammo of charcoal and coal,
+    /// and the mounted fish makes its noise in 100 moves.
+    #[test]
+    fn the_real_forge_and_fish() {
+        let forge = beside("f_forge", 0, Wave::CURRENT);
+        assert_eq!(forge.furniture_fuels(AT), ["charcoal", "coal_lump"]);
+        let mut fish = beside("f_billybass", 0, Wave::CURRENT);
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(AT),
+            pick: String::new(),
+            tool: None,
+            answer: Default::default(),
+        };
+        let report = fish.start_work("furniture_noise", order, 10_000).unwrap();
+        assert_eq!((report.moves, report.end), (100, WorkEnd::Finished));
+    }
+
+    /// What the package of another action builds on: the tools of an action,
+    /// their charges from the grid and the payment. Without the furniture
+    /// there is nothing.
+    #[test]
+    fn another_action_finds_charges_and_pays() {
+        let data = Box::leak(Box::new(
+            Catalog::from_json(
+                &json!([
+                    {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                    {"type":"furniture","id":"f_store","name":"battery","symbol":"B",
+                        "move_cost_mod":0,"required_str":5,"active":["battery",{"max_stored":100}]},
+                    {"type":"furniture","id":"f_game","name":"arcade","symbol":"G",
+                        "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_game"},
+                    {"type":"TOOL","id":"fake_game","name":"game","flags":["USES_GRID_POWER"],
+                        "charges_per_use":1,"use_action":["PLAY_GAME"]}
+                ])
+                .to_string(),
+            )
+            .unwrap(),
+        ));
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":[".GB"],"fill_ter":"t_floor","furniture":{"G":"f_game","B":"f_store"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let calendar = Calendar::new(0, 12, 14).unwrap();
+        w.enable_senses(calendar).unwrap();
+        w.enable_settlement(calendar).unwrap();
+        let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        state["settlement"]["zones"]["valley"]["stored_kj"] = json!(10);
+        let mut fresh = w.clone();
+        fresh
+            .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+            .unwrap();
+        let mut w = fresh;
+        let found = w.furniture_tools_for(AT, "PLAY_GAME");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].charges, 10);
+        w.pay_furniture(AT, "fake_game", 3).unwrap();
+        assert_eq!(w.furniture_charges(AT, "fake_game"), Some(7));
+        assert!(w.pay_furniture(AT, "fake_game", 8).is_err());
+        let mut cell = w.map().at(AT).unwrap();
+        cell.furniture = None;
+        w.edit_site(AT, cell);
+        assert_eq!(w.furniture_charges(AT, "fake_game"), None);
+        assert!(w.furniture_tools_for(AT, "PLAY_GAME").is_empty());
     }
 }

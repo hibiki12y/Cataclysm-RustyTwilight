@@ -398,13 +398,9 @@ impl World<'_> {
         );
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
-            if placed
-                .position
-                .is_some_and(|p| {
-                    matches!(reach, Reach::Underfoot) && p != self.player
-                        || !self.can_access_items(p)
-                })
-            {
+            if placed.position.is_some_and(|p| {
+                matches!(reach, Reach::Underfoot) && p != self.player || !self.can_access_items(p)
+            }) {
                 continue;
             }
             let name = self.item_id(placed.kind);

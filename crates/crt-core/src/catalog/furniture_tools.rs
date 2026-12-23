@@ -25,6 +25,12 @@ impl FurnitureTools {
             .flatten()
             .map(String::as_str)
     }
+
+    /// The furniture that has tools.
+    #[cfg(test)]
+    pub(crate) fn furniture(&self) -> impl Iterator<Item = &str> {
+        self.rows.keys().map(String::as_str)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +120,9 @@ impl Loader {
             match self.resolve(id, row) {
                 Ok(tools) if !tools.is_empty() => _ = table.rows.insert(id.clone(), tools),
                 Ok(_) => {}
-                Err(e) => table.tolerated.push(format!("furniture {id} {MEMBER}: {e:#}")),
+                Err(e) => table
+                    .tolerated
+                    .push(format!("furniture {id} {MEMBER}: {e:#}")),
             }
         }
         table

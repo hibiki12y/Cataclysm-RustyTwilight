@@ -614,3 +614,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "crafting/furniture_tests.rs"]
+mod furniture_tests;
