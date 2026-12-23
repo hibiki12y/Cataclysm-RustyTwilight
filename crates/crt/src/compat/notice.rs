@@ -349,7 +349,10 @@ mod tests {
             let refused = LimitExceeded { limit, max };
             let english = refused.to_string();
             let korean = translate(refused.clone().into(), Language::Ko).to_string();
-            assert!(korean.contains(number) && !korean.ends_with('.'), "{korean}");
+            assert!(
+                korean.contains(number) && !korean.ends_with('.'),
+                "{korean}"
+            );
             assert!(korean.contains("BN"), "{korean}");
             let same = translate(refused.into(), Language::En).to_string();
             assert_eq!(same, english);

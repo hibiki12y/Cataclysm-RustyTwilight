@@ -219,7 +219,10 @@ fn imports_more_than_64_connected_areas() {
     let save = files.load().unwrap();
     let w = try_start(&save).unwrap();
     assert_eq!(w.visited_zones().count(), 66);
-    assert!(!save.warnings().iter().any(|s| s.contains("connected BN areas")));
+    assert!(!save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("connected BN areas")));
     let again = reload(&save, &w);
     assert_eq!(again.visited_zones().count(), 66);
     assert!(serde_json::to_string(&again.snapshot().unwrap())
@@ -236,7 +239,10 @@ fn imports_at_most_256_areas() {
     row(&files, -6, 2563, |_, _| {});
     let save = files.load().unwrap();
     assert_eq!(try_start(&save).unwrap().visited_zones().count(), 256);
-    assert!(warned(&save, "Only the first 256 connected BN areas were imported."));
+    assert!(warned(
+        &save,
+        "Only the first 256 connected BN areas were imported."
+    ));
 }
 
 fn charged(id: &str, charges: i64) -> Value {
@@ -314,8 +320,8 @@ fn places_a_large_load_of_liquid() {
     let gas = json!([charged("gasoline", 100_000)]);
     let drum = json!([{"typeid":"55gal_drum","contents":{"items":[charged("gasoline", 100_000)]}}]);
     let files = ground(json!([0, 0, gas, 1, 0, gas, 2, 0, drum]));
-    let mut map: Value = serde_json::from_str(&fs::read_to_string(files.0.join(MAP)).unwrap())
-        .unwrap();
+    let mut map: Value =
+        serde_json::from_str(&fs::read_to_string(files.0.join(MAP)).unwrap()).unwrap();
     map[0]["furniture"] = json!([[0, 0, "f_bathtub"]]);
     files.map(&map);
     let save = files.load().unwrap();
@@ -361,7 +367,10 @@ fn a_vehicle_tank_is_never_cut() {
             &save,
             "Liquid beyond 65535 charges in one vessel was omitted."
         ));
-        assert_eq!(reload(&save, &w).vehicle(1).unwrap().parts[1].charges, charges);
+        assert_eq!(
+            reload(&save, &w).vehicle(1).unwrap().parts[1].charges,
+            charges
+        );
     }
     assert!(tank(200_001).load().is_err());
 }
@@ -371,9 +380,7 @@ fn a_vehicle_tank_is_never_cut() {
 /// How: load each shape and read the result.
 #[test]
 fn charges_follow_bn_while_an_item_loads() {
-    let cell = |child: Value| {
-        json!({"typeid":"light_battery_cell","contents":{"items":[child]}})
-    };
+    let cell = |child: Value| json!({"typeid":"light_battery_cell","contents":{"items":[child]}});
     let magazine = json!({"typeid":"glockmag","contents":{"items":[{"typeid":"9mm"}]}});
     let drum = json!({"typeid":"55gal_drum","contents":{"items":[charged("gasoline", -1)]}});
     let files = ground(json!([

@@ -38,9 +38,8 @@ impl Inventory<'_> {
             u32::from(content.default_charges).min(u32::try_from(room).unwrap_or(u32::MAX))
         });
         let n = u16::try_from(named).unwrap_or_else(|_| {
-            self.warnings.insert(
-                "Liquid beyond 65535 charges in one vessel was omitted.".into(),
-            );
+            self.warnings
+                .insert("Liquid beyond 65535 charges in one vessel was omitted.".into());
             u16::MAX
         });
         item.charges = Some(u32::from(n));

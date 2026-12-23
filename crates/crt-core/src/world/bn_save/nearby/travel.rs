@@ -1,6 +1,8 @@
 //! Walk the saved BN graph, without generating any new map data. Each area
 //! covers exactly five overmap tiles per axis, even at negative coordinates.
-use super::{Abs, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE};
+use super::{
+    Abs, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
+};
 use crate::{overmap::Vertical, Direction};
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

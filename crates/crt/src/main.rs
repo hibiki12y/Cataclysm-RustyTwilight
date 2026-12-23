@@ -478,10 +478,7 @@ fn replay_file(path: &Path) -> Result<String> {
     file.take(MAX_REPLAY + 1)
         .read_to_string(&mut text)
         .with_context(|| format!("cannot read UTF-8 replay {}", path.display()))?;
-    ensure!(
-        text.len() as u64 <= MAX_REPLAY,
-        "replay file too large"
-    );
+    ensure!(text.len() as u64 <= MAX_REPLAY, "replay file too large");
     if text.starts_with('\u{feff}') {
         text.remove(0);
     }

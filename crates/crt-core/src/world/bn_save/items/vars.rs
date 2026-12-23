@@ -169,7 +169,10 @@ impl Inventory<'_> {
             "Variables saved on a liquid were omitted."
         } else if !state.valid() {
             "Oversized item variables were omitted."
-        } else if let Some(left) = self.state_bytes.checked_sub(state_size(row, self.data, &state)) {
+        } else if let Some(left) = self
+            .state_bytes
+            .checked_sub(state_size(row, self.data, &state))
+        {
             self.state_bytes = left;
             return Some(state);
         } else {

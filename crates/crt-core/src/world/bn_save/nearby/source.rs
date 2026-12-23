@@ -1,6 +1,8 @@
 //! Source paths come exclusively from the player's coordinates. Only committed
 //! SQLite pages are safe to read with immutable=1, which suppresses all sidecars.
-use super::limits::{check_values, ImportLimit, LimitExceeded, MAX_MAP_RECORD, MAX_REGION_RECORD, MAX_TOTAL};
+use super::limits::{
+    check_values, ImportLimit, LimitExceeded, MAX_MAP_RECORD, MAX_REGION_RECORD, MAX_TOTAL,
+};
 use anyhow::{ensure, Context, Result};
 use std::{
     fs,

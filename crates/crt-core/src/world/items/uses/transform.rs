@@ -188,7 +188,11 @@ impl<'a> World<'a> {
         old.total -= 1;
         old.carried -= 1;
         self.items.add_total(to, 1, limit)?;
-        self.items.quantities.get_mut(&to).expect("reserved kind").carried += 1;
+        self.items
+            .quantities
+            .get_mut(&to)
+            .expect("reserved kind")
+            .carried += 1;
         // A half finished repair was work on the old type.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.forget(id);

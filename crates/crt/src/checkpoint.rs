@@ -872,19 +872,19 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     serde_json::to_writer(
         &mut bytes,
         &(
-        data.terrains().collect::<Vec<_>>(),
-        data.furnishings().collect::<Vec<_>>(),
-        data.battery_capacity(),
-        data.bandage(),
-        data.stamina_rules(),
-        Item::WEAPONS.map(|item| (data.item_id(item), data.weapon_stats(item))),
-        Item::ARMORS.map(|item| (data.item_id(item), data.armor_stats(item))),
-        BodyPart::ALL.map(BodyPart::id),
-        data.hit_weights(),
-        ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
-        map.width(),
-        map.height(),
-        initial.limit,
+            data.terrains().collect::<Vec<_>>(),
+            data.furnishings().collect::<Vec<_>>(),
+            data.battery_capacity(),
+            data.bandage(),
+            data.stamina_rules(),
+            Item::WEAPONS.map(|item| (data.item_id(item), data.weapon_stats(item))),
+            Item::ARMORS.map(|item| (data.item_id(item), data.armor_stats(item))),
+            BodyPart::ALL.map(BodyPart::id),
+            data.hit_weights(),
+            ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
+            map.width(),
+            map.height(),
+            initial.limit,
         ),
     )?;
     for y in 0..map.height() {
@@ -1096,10 +1096,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         direct || bytes.len() as u64 <= LEGACY_MAX_BYTES,
         "legacy save file too large"
     );
-    ensure!(
-        stored == checksum_of(&game)?,
-        "save checksum mismatch"
-    );
+    ensure!(stored == checksum_of(&game)?, "save checksum mismatch");
     ensure!(
         game.clock.is_some() == (game.campaign && revision >= Revision::Calendar),
         "invalid campaign calendar"

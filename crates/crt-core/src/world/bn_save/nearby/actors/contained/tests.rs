@@ -1,7 +1,7 @@
 //! Exercise the same serialized monster and shared item budget as BN.
 use super::*;
-use crate::world::bn_save::nearby::{Budget, ImportLimit};
 use crate::catalog::checkout::data as catalog;
+use crate::world::bn_save::nearby::{Budget, ImportLimit};
 use crate::SpecialAttack;
 use serde_json::json;
 

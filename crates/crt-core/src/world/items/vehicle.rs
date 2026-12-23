@@ -46,7 +46,8 @@ impl World<'_> {
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {
-            self.items.remove_ground(p, batch.kind, u32::from(batch.count));
+            self.items
+                .remove_ground(p, batch.kind, u32::from(batch.count));
         } else {
             self.items
                 .quantities
@@ -134,7 +135,8 @@ impl World<'_> {
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);
-        self.items.add_ground(self.player, batch.kind, u32::from(batch.count));
+        self.items
+            .add_ground(self.player, batch.kind, u32::from(batch.count));
         self.items.batches.insert(id, batch);
         ensure!(
             matches!(self.pickup(id), Outcome::PickedUp(_)),

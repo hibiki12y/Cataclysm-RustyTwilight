@@ -154,8 +154,10 @@ impl World<'_> {
                 .find(|&p| self.can_drop_at(p))
                 .context("no space for mission supply")?;
             self.items.isolate(id).position = Some(dest);
-            self.items.remove_ground(self.player, item.kind, u32::from(item.count));
-            self.items.add_ground(dest, item.kind, u32::from(item.count));
+            self.items
+                .remove_ground(self.player, item.kind, u32::from(item.count));
+            self.items
+                .add_ground(dest, item.kind, u32::from(item.count));
         }
         Ok(())
     }
@@ -980,7 +982,9 @@ pub(in crate::world) fn state_text(data: &Catalog, gear: &StartingItem) -> u64 {
     gear.gun_mods
         .iter()
         .chain(&gear.contents)
-        .fold(own, |sum, child| sum.saturating_add(state_text(data, child)))
+        .fold(own, |sum, child| {
+            sum.saturating_add(state_text(data, child))
+        })
 }
 
 impl World<'_> {

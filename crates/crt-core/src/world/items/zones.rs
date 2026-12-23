@@ -168,7 +168,8 @@ impl World<'_> {
                 continue;
             };
             let pos = batch.position.expect("batch on the floor");
-            self.items.remove_ground(pos, batch.kind, u32::from(batch.count));
+            self.items
+                .remove_ground(pos, batch.kind, u32::from(batch.count));
             Items::add_to_stacks(
                 ground.stacks.entry(pos).or_default(),
                 batch.kind,
