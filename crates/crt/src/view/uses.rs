@@ -151,6 +151,7 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
     let item = name(world, it.kind);
     let rule = match &it.action.rule {
         UseRule::Transform(rule) => Some(rule),
+        UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
         UseRule::Untyped | UseRule::Invalid(_) => None,
     };
     let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
@@ -227,6 +228,7 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     let (before, after) = (name(world, report.before), name(world, report.after));
     let english = match &action.rule {
         UseRule::Transform(rule) => rule.message.as_ref().map(|text| filled(text, before)),
+        UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
         UseRule::Untyped | UseRule::Invalid(_) => None,
     };
     let english = english.unwrap_or_else(|| format!("{before} → {after}"));

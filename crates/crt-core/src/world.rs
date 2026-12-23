@@ -844,7 +844,7 @@ impl<'a> World<'a> {
             }
             Action::Pickup(id) => self.pickup(id),
             Action::Consume(id) => {
-                cost = 250;
+                cost = self.food(id).map_or(250, |f| self.consume_moves(f.kind));
                 match self.consume_food(id) {
                     Ok(item) => Outcome::Consumed(item),
                     Err(reason) => return reason,

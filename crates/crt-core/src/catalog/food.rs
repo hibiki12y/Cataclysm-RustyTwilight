@@ -2,6 +2,10 @@
 //! BN interprets numeric spoilage values in hours, and strings as durations.
 
 mod details;
+pub use details::FoodDetails;
+pub(super) use details::Nutrition;
+
+use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -191,10 +195,21 @@ pub(super) struct Slot {
     parasites: i32,
     contamination: Option<u8>,
     spoilage: i64,
+    // The rest only feeds `FoodDetails`.
+    present: bool,
+    addiction: Option<String>,
+    addiction_potential: i32,
+    /// None keeps BN's default of 2.
+    monotony: Option<i32>,
+    tool: Option<String>,
+    vitamins: BTreeMap<String, i32>,
+    /// A `relative` number raises every vitamin, also those not listed.
+    vitamin_bonus: Option<i32>,
 }
 
 impl Slot {
     pub(super) fn apply(&mut self, record: Members) -> Result<()> {
+        self.apply_details(&record);
         if let Some(tool) = record.get("tool") {
             self.requires_tool = !matches!(tool.as_str(), Some("null" | ""));
         }
@@ -295,7 +310,13 @@ impl Slot {
         if flags.contains("INEDIBLE") || flags.contains("NO_INGEST") {
             return None;
         }
-        Some(FoodStats {
+        Some(self.stats(def))
+    }
+
+    /// The numbers of the slot, whether or not the item can be eaten.
+    fn stats(&self, def: &ItemDefinition) -> FoodStats {
+        let flags = &def.flags;
+        FoodStats {
             kcal: self.kcal,
             quench: self.quench,
             portions: def.default_charges.max(1),
@@ -312,6 +333,6 @@ impl Slot {
                 self.parasites as u32
             },
             contamination: self.contamination.unwrap_or(0),
-        })
+        }
     }
 }

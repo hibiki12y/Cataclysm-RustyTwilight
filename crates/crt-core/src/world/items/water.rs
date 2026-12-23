@@ -121,7 +121,7 @@ impl World<'_> {
 
     /// consumption.cpp applies one half-hour of food poisoning per level.
     /// A second roll can also cause acute poison for one minute per level.
-    pub(super) fn consume_water_poison(&mut self, poison: u8) {
+    pub(in crate::world) fn consume_water_poison(&mut self, poison: u8) {
         if self.mutations().any(|m| m.food_poison_immune)
             || self.installed_bionics().any(|(b, _)| b.food_poison_immune)
         {
