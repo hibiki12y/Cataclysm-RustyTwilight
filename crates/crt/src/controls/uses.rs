@@ -98,7 +98,7 @@ mod tests {
         mission::{CampaignRules, Start},
         view::{panels::current, snapshot::Snapshot, Language, View},
     };
-    use crt_core::{Survivor, UseRule, Wave};
+    use crt_core::{Direction, Survivor, UseRule, Wave};
     use serde_json::json;
     use unicode_width::UnicodeWidthStr;
 
@@ -491,5 +491,89 @@ mod tests {
         let told = |language: Language| vec![language.text("방전", "ran out").to_owned()];
         check_frames(&game, told);
         check_frames(&reload(&game), told);
+    }
+
+    /// Catch a cat from the list and set it down on a chosen square, through
+    /// JSON commands. The only adjacent creature is taken at once, a release
+    /// asks for the square, and a replay of the record ends in the same game.
+    #[test]
+    fn a_creature_is_caught_and_set_down_and_replayed() {
+        let start = || {
+            let (mut game, ids) = game(CampaignRules::default(), &["pet_carrier"]);
+            let world = &mut game.mission.world;
+            let player = world.player();
+            let way = [Direction::East, Direction::West, Direction::North, Direction::South]
+                .into_iter()
+                .find(|&way| {
+                    player
+                        .neighbor(way)
+                        .is_some_and(|p| world.spawn_monster(p, "mon_cat").is_ok())
+                })
+                .expect("a free square");
+            (game, ids[0], way)
+        };
+        let (mut game, carrier, way) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, carrier, "CAPTURE_MONSTER_ACT");
+        let choose = |action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(SELECT), &mut game);
+        check_frames(&game, |language| {
+            let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
+            vec![text("가두기/내려놓기", "Capture/place"), "cat 1/10".into()]
+        });
+        for _ in 0..40 {
+            if game.mission.world.holds_animal(carrier) {
+                break;
+            }
+            send(&mut table, choose('.'), &mut game);
+            assert!(game.panel().unwrap().cursor.is_none(), "taken at once");
+        }
+        assert!(game.mission.world.holds_animal(carrier));
+        let cats = |game: &Session| {
+            let all = game.mission.world.monsters();
+            all.iter().filter(|m| m.kind.id() == "mon_cat").count()
+        };
+        assert_eq!(cats(&game), 0);
+        check_frames(&game, |language| {
+            vec![
+                "pet carrier (cat)".into(),
+                language
+                    .text("놓을 방향 선택", "Choose where to place the cat")
+                    .into(),
+            ]
+        });
+        let before = game.mission.world.elapsed_moves();
+        send(&mut table, choose('.'), &mut game);
+        assert!(game.panel().unwrap().cursor.is_some(), "a release asks");
+        let key = match way {
+            Direction::East => "6",
+            Direction::West => "4",
+            Direction::North => "8",
+            _ => "2",
+        };
+        send(&mut table, json!({"cmd": "key", "key": key}), &mut game);
+        send(&mut table, json!({"cmd": "key", "key": "."}), &mut game);
+        assert!(!game.mission.world.holds_animal(carrier));
+        assert_eq!(cats(&game), 1);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        check_frames(&game, |language| {
+            vec![language
+                .text("cat을(를) 놓아주었습니다.", "You release the cat.")
+                .into()]
+        });
+        let (mut copy, ..) = start();
+        copy.replay(game.commands()).unwrap();
+        assert_eq!(
+            serde_json::to_value(copy.mission.world.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+        );
     }
 }
