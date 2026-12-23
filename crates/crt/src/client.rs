@@ -904,7 +904,8 @@ pub(crate) mod tests {
     /// The session letter p of older replay files still means the same.
     #[test]
     fn plus_persuades_and_the_physical_p_saves() {
-        let mut game = campaign(CampaignRules::default(), Some("MISSION_SCIENCE_REP_1"));
+        // Residents who judge foes change the walk to the scavenger.
+        let mut game = campaign(CampaignRules::pinned(), Some("MISSION_SCIENCE_REP_1"));
         let mut table = Table::new(&game);
         let mut keys = String::from("\"a.aeddvag");
         table.type_keys(&keys, &mut game);

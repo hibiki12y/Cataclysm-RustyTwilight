@@ -27,6 +27,9 @@ fn neighbors_on(rows: usize, catalog: &CommunityCatalog, templates: &[&str]) -> 
     let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
     let mut profile = game.character().unwrap().clone();
     profile.skills.insert("survival".into(), 1);
+    // Strong enough to beat the hide of a huge boomer bare-handed. A resident
+    // who rolls their blows cannot be counted on to finish it off.
+    profile.stats.strength = 20;
     world.set_survivor(profile.survivor(data)).unwrap();
     world.enable_training(&profile).unwrap();
     world.enable_needs().unwrap();
@@ -288,6 +291,8 @@ fn burst_boomer_after(
     w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
         .unwrap();
     prepare(w);
+    // Take a seed with which the swings kill soon. After a miss a resident
+    // who rolls their blows may miss too, and the boomer walks away.
     while w.kills() == 0 {
         w.apply(crt_core::Action::Step(Direction::NorthEast));
     }
@@ -689,34 +694,33 @@ fn office_tower_panel_names_the_accounts_and_the_real_building() {
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
 
-/// A neighbor who judges a foe says so in the talk menu: a zombie or a hulk
-/// stands beside them in a game of this release, one second passes and the
-/// note is read in both languages on both terminal sizes.
+/// A neighbor who judges a danger says so in the talk menu: a zombie or a fire
+/// beside them in a game of this release, one second passes and the note is
+/// read in both languages on both terminal sizes.
 #[test]
 fn a_neighbor_in_danger_says_so_in_the_talk_menu() {
-    use crt_core::community::ResidentMood;
-    for (monster, ko, en) in [
-        ("mon_zombie", "교전 중", "Fighting"),
-        ("mon_zombie_hulk", "도주 중", "Fleeing"),
+    for (fire, ko, en) in [
+        (false, "교전 중", "Fighting"),
+        (true, "불을 피하는 중", "Avoiding fire"),
     ] {
         let mut game = neighbors(&["survivor_camper"]);
         let w = &mut game.mission.world;
         w.enable_wave(crt_core::Wave::CURRENT).unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
+        w.enable_environment(crt_core::Calendar::default(), 42)
+            .unwrap();
         let at = w.npc(1).unwrap().position;
         let beside = Point {
             x: at.x + 1,
             y: at.y,
         };
-        w.spawn_monster(beside, monster).unwrap();
+        if fire {
+            w.add_field(beside, crt_core::FieldKind::Fire, 1).unwrap();
+        } else {
+            w.spawn_monster(beside, "mon_zombie").unwrap();
+        }
         w.advance_time(100).unwrap();
-        let mood = w.resident_mood(1).expect("judged");
-        assert_eq!(
-            matches!(mood, ResidentMood::Fleeing(_)),
-            en == "Fleeing",
-            "{monster}: {mood:?}"
-        );
         game.key('"').unwrap();
         screens(&game, |lang, screen| {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");

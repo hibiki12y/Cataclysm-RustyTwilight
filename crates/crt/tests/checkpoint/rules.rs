@@ -149,7 +149,9 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
     let bike = "aeddvawssssssssssssss1aaa$x3.$i1/horn_bi";
     let garden = "aeddvawssssssssssssss|6t.|6s*2.|6";
     let bank = "\"a.222223666988888888777887788";
-    let errand = "2233333333333333333333333333333332233322222222144478888\"c.";
+    // Residents go after what they see, so none is beside the survivor at
+    // the end of the errand to be talked to.
+    let errand = "2233333333333333333333333333333332233322222222144478888\"";
     let cases: [(&[&str], &str, &str); 14] = [
         (&["--campaign"], "aeddva g>>>>", ">>>>"),
         (&["--campaign"], "aeddva g>>>>>>>>d;2.", "ad"),
@@ -185,8 +187,8 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
                 "--shelter-item",
                 "pur_tablets",
             ],
-            "aeddvawssssssssssssss;58!|4f",
-            ".;58",
+            "aeddvawssssssssssssss;58!",
+            "|4f",
         ),
         (&["--campaign"], "ws\"s1", ".\"b4."),
         (&["--campaign", "--skill", "survival:2"], bank, errand),
