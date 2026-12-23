@@ -1,7 +1,7 @@
 pub(crate) mod conditions;
 pub(crate) mod radiation;
 mod route;
-mod sites;
+pub(crate) mod sites;
 mod snapshot;
 
 pub(crate) use snapshot::MapDelta;
@@ -111,6 +111,9 @@ pub(crate) struct NativeFloor {
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
     /// Saved ceiling exposure, one 12-bit row per submap row.
     pub(crate) sky: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
+    /// Constructions that BN had begun, by rows and then columns. Behind an
+    /// own `Arc`, because each roof change copies the floor.
+    pub(crate) sites: std::sync::Arc<Vec<(Point, sites::SavedSite)>>,
 }
 
 /// Regenerated from an update_mapgen id. Only the resulting terrain

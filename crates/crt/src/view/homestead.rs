@@ -3,14 +3,14 @@
 
 mod work;
 
-use crt_core::{gates, Construction, CropStage, Point};
+use crt_core::{gates, Construction, CropStage, Direction, Point};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name, seconds, valley::arrow, weather::field_rows, Language, Place, View, AMBER, DANGER,
     DIM, MINT, RUST, WATER,
 };
-use crate::controls::{HomesteadInput, Session};
+use crate::controls::{step_key, HomesteadInput, HomesteadReport, Session};
 use crate::mission::Mission;
 
 impl Language {
@@ -88,6 +88,19 @@ impl Language {
                 "아직 지원하지 않는 건설입니다.",
                 "This construction is not supported.",
             ),
+            "unfinished construction here" => self.text(
+                "짓다 만 시설이 있습니다. > 로 계속하세요.",
+                "Unfinished work here. Press > to resume it.",
+            ),
+            "unreachable unfinished construction" => self.text(
+                "짓다 만 시설에 손이 닿지 않습니다.",
+                "The unfinished work is out of reach.",
+            ),
+            "unsupported unfinished construction" => self.text(
+                "이어서 지을 수 없는 시설입니다. 철거만 됩니다.",
+                "Cannot be finished yet. Only taking down works.",
+            ),
+            "dismount first" => self.text("먼저 내리세요.", "Dismount first."),
             "return to the same building site or cancel" => self.text(
                 "건설 현장으로 돌아가거나 작업을 포기하세요.",
                 "Return to the building site or abandon the job.",
@@ -147,7 +160,147 @@ impl Language {
     }
 }
 
+impl Language {
+    /// The news of work on an unfinished construction. None for other work.
+    fn site_result(self, game: &Mission, report: &HomesteadReport) -> Option<String> {
+        if let Some(back) = report.reclaimed {
+            let mut text = match (back.lost, self.text("ko", "en")) {
+                (0, "ko") => format!("철거했습니다. 재료 {}개를 발밑에 놓았습니다.", back.placed),
+                (0, _) => format!("Taken down. {} items are at your feet.", back.placed),
+                (lost, "ko") => {
+                    format!("철거. 재료 {}개는 발밑, {lost}개는 자리 없음.", back.placed)
+                }
+                (lost, _) => format!(
+                    "Taken down. {} at your feet, {lost} found no room.",
+                    back.placed
+                ),
+            };
+            if back.spilled > 0 {
+                let n = back.spilled;
+                text.push_str(&match self.text("ko", "en") {
+                    "ko" => format!(" 쏟음 {n}개"),
+                    _ => format!(" {n} spilled"),
+                });
+            }
+            return Some(text);
+        }
+        if report.input != HomesteadInput::Build || report.completed {
+            return None;
+        }
+        let site = game.world.build_site(report.target)?;
+        let skills = &game.training()?.skills;
+        if report.moves > 0 && !game.world.site_skills(report.target, skills) {
+            return Some(
+                self.text(
+                    "기술이 부족해 더 지을 수 없습니다.",
+                    "You lack the skill to go on.",
+                )
+                .into(),
+            );
+        }
+        let player = game.world.player();
+        let direction = Direction::ALL
+            .into_iter()
+            .find(|&d| player.neighbor(d) == Some(report.target))?;
+        let left = site.left.map_or(0, u64::from);
+        Some(format!(
+            "|{}> {}   {}s   {}",
+            step_key(direction),
+            self.text("건설 계속", "resume build"),
+            seconds(left),
+            site.plan.unwrap_or_default()
+        ))
+    }
+}
+
 impl View {
+    /// What the panel says about the unfinished construction on the selected
+    /// square: the header line with its commands.
+    fn site_header(&self, session: &Session, at: Point) -> Option<String> {
+        let world = &session.mission.world;
+        let lang = self.language;
+        let site = world.build_site(at)?;
+        if session.homestead.confirm {
+            // A trap under the site is tried on the way. BN does not say so;
+            // only a trap that the survivor knows is named here. CRT has no
+            // fall from a ledge.
+            let trap = world
+                .known_trap(at)
+                .filter(|t| (t.difficulty > 0 || t.avoidance > 0) && t.action != "ledge");
+            let (korean, english) = match trap.map(|t| t.action.as_str()) {
+                Some("pit" | "pit_spikes" | "pit_glass" | "sinkhole") => (
+                    "- 한 번 더: 철거 (구덩이에 떨어집니다)",
+                    "- again: take down (you will fall in)",
+                ),
+                Some(_) => (
+                    "- 한 번 더: 철거 (함정이 작동할 수 있습니다)",
+                    "- again: take down (may set off the trap)",
+                ),
+                None => (
+                    "- 한 번 더: 철거   다른 키: 유지",
+                    "- again: take down   other key: keep",
+                ),
+            };
+            return Some(lang.text(korean, english).into());
+        }
+        let ready = world.check_build_site(at).is_ok();
+        let mut text = String::from(if ready {
+            lang.text("> 계속   - 철거", "> resume   - take down")
+        } else {
+            lang.text("- 철거", "- take down")
+        });
+        text.push_str(&format!("   {}%", site.percent));
+        if let Some(left) = site.left.filter(|_| ready) {
+            text.push_str(&format!("   {}s", seconds(u64::from(left))));
+        }
+        Some(text)
+    }
+
+    /// Plan, materials and whether work can go on.
+    fn site_lines(&self, game: &Mission, at: Point) -> Option<[(Option<u8>, String); 3]> {
+        let world = &game.world;
+        let lang = self.language;
+        let site = world.build_site(at)?;
+        let parts: Vec<_> = site
+            .parts
+            .iter()
+            .map(|(id, n)| format!("{id} ×{n}"))
+            .collect();
+        let skills = &game.training()?.skills;
+        let third = match world.check_build_site(at) {
+            Err(error) => (Some(DANGER), lang.build_problem(&error.to_string()).into()),
+            Ok(()) if !world.site_skills(at, skills) => (
+                Some(AMBER),
+                lang.build_problem("insufficient construction skills")
+                    .into(),
+            ),
+            Ok(()) => (
+                Some(MINT),
+                lang.text("재료를 더 쓰지 않습니다.", "Needs no more materials.")
+                    .into(),
+            ),
+        };
+        Some([
+            (
+                Some(AMBER),
+                format!(
+                    "{}: {}",
+                    lang.text("짓다 만 시설", "Unfinished"),
+                    site.plan.unwrap_or("?")
+                ),
+            ),
+            (
+                None,
+                format!(
+                    "{}: {}",
+                    lang.text("들어간 재료", "Materials inside"),
+                    parts.join(", ")
+                ),
+            ),
+            third,
+        ])
+    }
+
     pub(super) fn homestead_feedback(
         &self,
         game: &Mission,
@@ -157,6 +310,9 @@ impl View {
         let width = place.width();
         let report = game.homestead_report()?;
         let lang = self.language;
+        if let Some(text) = lang.site_result(game, report) {
+            return Some(fit_name(&text, width));
+        }
         if place != Place::Log && report.input == HomesteadInput::Build && !report.completed {
             if let Some(job) = game.world.current_build() {
                 return Some(fit_name(
@@ -228,6 +384,9 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
         let target = menu.square(game).expect("adjacent work site");
         let grid = world.grid_at(target).unwrap_or_default();
+        // An unfinished construction on the selected neighbour, if that is
+        // the square that the panel shows.
+        let site = menu.site_square(game).filter(|&p| p == target);
         // The row for the fields of the square, and what lies there.
         let mut here = None;
         let mut lines = vec![
@@ -273,7 +432,12 @@ impl View {
                 "T 경작  S 파종  H 수확  F 물  V 전원  X 강타",
                 "T till  S sow  H harvest  F fill  V switch  X bash",
             )),
-            if let Some(job) = world.current_build() {
+            if let Some(header) = menu
+                .site_square(game)
+                .and_then(|p| self.site_header(session, p))
+            {
+                self.paint(AMBER, line(&header))
+            } else if let Some(job) = world.current_build() {
                 let prompt = if job.zone == world.active_zone() && job.origin == world.player() {
                     tr("> 계속   - 포기", "> resume   - abandon")
                 } else {
@@ -529,6 +693,19 @@ impl View {
                     "소지한 설치 도구가 없습니다.",
                     "No carried trap tools.",
                 )));
+            }
+        } else if let Some(rows) = site
+            .filter(|_| matches!(menu.input, Inspect | Disarm))
+            .and_then(|p| self.site_lines(game, p))
+        {
+            lines.push(line("7 ↖   8 ↑   9 ↗"));
+            lines.push(line("4 ←    @    6 →"));
+            lines.push(line("1 ↙   2 ↓   3 ↘"));
+            for (color, text) in rows {
+                lines.push(match color {
+                    Some(color) => self.paint(color, line(&text)),
+                    None => line(&text),
+                });
             }
         } else {
             if world.has_native_networks() {

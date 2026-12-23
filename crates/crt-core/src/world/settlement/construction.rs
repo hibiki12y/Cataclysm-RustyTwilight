@@ -44,6 +44,7 @@ impl<'a> World<'a> {
         stage: Stage,
     ) -> Result<(&'a Construction, Cell<'a>)> {
         let mut cell = self.work_square(p)?;
+        ensure!(self.build_site(p).is_none(), "unfinished construction here");
         let data = self.map.catalog();
         let plan = data.construction(id).context("unsupported construction")?;
         ensure!(
@@ -76,6 +77,17 @@ impl<'a> World<'a> {
                 "site occupied"
             );
         }
+        cell = self.built_cell(plan, cell)?;
+        ensure!(
+            gated || Tile::from(cell) != Tile::from(self.map.at(p).expect("site")),
+            "already built"
+        );
+        Ok((plan, cell))
+    }
+
+    /// The tile that a finished `plan` leaves of `cell`.
+    pub(super) fn built_cell(&self, plan: &Construction, mut cell: Cell<'a>) -> Result<Cell<'a>> {
+        let data = self.map.catalog();
         if let Some(id) = &plan.post_terrain {
             cell.terrain = data.terrain(id).context("unknown construction terrain")?;
         }
@@ -89,11 +101,7 @@ impl<'a> World<'a> {
                 )
             };
         }
-        ensure!(
-            gated || Tile::from(cell) != Tile::from(self.map.at(p).expect("site")),
-            "already built"
-        );
-        Ok((plan, cell))
+        Ok(cell)
     }
 
     /// BN `can_construct` and `check_empty`. A resume asks only for the tile

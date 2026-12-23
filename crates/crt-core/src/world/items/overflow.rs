@@ -3,7 +3,8 @@
 //!
 //! The port leaves out what CRT does not model:
 //! - Vehicles neither block the route nor hold the item.
-//! - An item's drop hook (item::on_drop) never runs; no robot drop has one.
+//! - An item's drop hook (item::on_drop) runs only for loose liquid, which
+//!   turns into its spill field. No robot drop has a hook.
 //! - A non-benign trap on a NO_FLOOR tile closes the tile. BN closes it
 //!   too when mapbuffer::valid_move lets it fly down from there. The
 //!   lower point that BN then queues costs at least 10, so it cannot end
@@ -80,6 +81,15 @@ pub(in crate::world) enum ItemDrop {
 enum DropEffect {
     Breaks,
     Spills,
+}
+
+/// Where loose liquid that falls on the ground went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::world) enum LiquidDrop {
+    Placed,
+    /// It became its field.
+    Spilled,
+    Refused,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,6 +176,16 @@ fn offset(p: Point, dx: i32, dy: i32) -> Option<Point> {
         x: u16::try_from(i32::from(p.x) + dx).ok()?,
         y: u16::try_from(i32::from(p.y) + dy).ok()?,
     })
+}
+
+/// Whether the flags of a square let a dropped item lie on it. `ring` marks
+/// the squares around the one that the item was dropped on.
+fn open_to_items(cell: Cell<'_>, liquid: bool, ring: bool) -> bool {
+    let noitem = has_flag(cell, "NOITEM");
+    !(has_flag(cell, "DESTROY_ITEM")
+        || (liquid && has_flag(cell, "SWIMMABLE"))
+        || (ring && (noitem || has_flag(cell, "SEALED")))
+        || (noitem && !(liquid && has_flag(cell, "LIQUIDCONT"))))
 }
 
 /// closest_points_first(p, 2) without the centre: the first ring from
@@ -316,20 +336,67 @@ impl World<'_> {
             .filter_map(|&id| self.instance(id))
             .map(|it| self.dimensions(it).1)
             .sum();
-        let noitem = has_flag(cell, "NOITEM");
-        if has_flag(cell, "DESTROY_ITEM")
-            || (liquid && has_flag(cell, "SWIMMABLE"))
-            || (ring && (noitem || has_flag(cell, "SEALED")))
-            || (noitem && !(liquid && has_flag(cell, "LIQUIDCONT")))
-        {
-            return false;
-        }
+        open_to_items(cell, liquid, ring) && self.square_has_room(cell, at, ids, volume)
+    }
+
+    fn square_has_room(&self, cell: Cell<'_>, at: Point, ids: &[u64], volume: u64) -> bool {
         // The rules refuse a catalog with an unknown volume.
         let Some(max) = cell.furniture.unwrap_or(cell.terrain).max_volume_ml else {
             return false;
         };
         let (stored, count) = self.square_load(at, ids);
         stored <= max && volume <= max - stored && count < MAX_ITEMS_IN_SQUARE
+    }
+
+    /// Date new batches, for a BN item that was fresh at the import.
+    pub(in crate::world) fn date_items(&mut self, ids: &[u64], born_at: i128) {
+        for &id in ids {
+            self.items.isolate(id).born_at = born_at;
+        }
+    }
+
+    /// map::add_item_or_charges for loose liquid. A liquid with a spill field
+    /// becomes that field on any square without `LIQUIDCONT`. BN runs that
+    /// hook after the volume check on `origin` and before it elsewhere.
+    pub(in crate::world) fn drop_loose_liquid(
+        &mut self,
+        origin: Point,
+        kind: crate::Item,
+        amount: u16,
+        born_at: Option<i128>,
+    ) -> Result<LiquidDrop> {
+        let def = self.item_definition(kind).context("unknown liquid")?;
+        let volume = def.volume_for(amount);
+        let spill = def.spill_field.filter(|_| self.environment.is_some());
+        let open = |w: &Self, p: Point, ring: bool| {
+            let cell = if ring {
+                w.map.resident(p)?
+            } else {
+                w.map.at(p)?
+            };
+            if !open_to_items(cell, true, ring) {
+                return None;
+            }
+            let field = spill.filter(|_| !has_flag(cell, "LIQUIDCONT"));
+            ((ring && field.is_some()) || w.square_has_room(cell, p, &[], volume))
+                .then_some((p, field))
+        };
+        let target = open(self, origin, false).or_else(|| {
+            overflow_squares(origin)
+                .filter(|&p| self.overflow_route(origin, p))
+                .find_map(|p| open(self, p, true))
+        });
+        match target {
+            None => Ok(LiquidDrop::Refused),
+            Some((at, Some(field))) => {
+                self.spill_field(at, field, volume)?;
+                Ok(LiquidDrop::Spilled)
+            }
+            Some((at, None)) => {
+                self.place_loose_liquid(at, kind, amount, born_at)?;
+                Ok(LiquidDrop::Placed)
+            }
+        }
     }
 
     /// item::merge_charges into the first stack on the square that BN

@@ -355,7 +355,7 @@ impl Nearby {
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
                     conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
-                    extras.read_submap(at, sm.extras)?;
+                    extras.read_submap(at, sz, sm.extras, inventory)?;
                     ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
                     extras.add_crops(crops::take_seeds(
                         at,
@@ -494,6 +494,11 @@ impl Nearby {
                     .filter(|c| c.temperature != 0)
                     .map(|c| ((c.at.x / SUB, c.at.y / SUB), c.temperature))
                     .collect(),
+                sites: std::sync::Arc::new(
+                    self.extras
+                        .as_ref()
+                        .map_or_else(Vec::new, |extras| extras.sites.clone()),
+                ),
             }));
         }
         map.initial_traps = traps;
@@ -713,6 +718,9 @@ impl BnSave {
         }
         if let Some(count) = self.crops_info() {
             info["crops"] = json!(count);
+        }
+        if let Some(count) = self.unfinished_count() {
+            info["unfinished"] = json!(count);
         }
         if self.radiation().is_some() {
             let mut counts = std::collections::BTreeMap::<i32, u64>::new();

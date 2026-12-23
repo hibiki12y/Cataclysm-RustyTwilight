@@ -29,7 +29,7 @@ mod modifications;
 mod native;
 mod nesting;
 mod overflow;
-pub(super) use overflow::ItemDrop;
+pub(super) use overflow::{ItemDrop, LiquidDrop};
 mod profile;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;

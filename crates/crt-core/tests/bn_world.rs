@@ -45,6 +45,8 @@ mod native_activities;
 mod native_animals;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
+#[path = "bn_world/native_construction.rs"]
+mod native_construction;
 #[path = "bn_world/native_corpses.rs"]
 mod native_corpses;
 #[path = "bn_world/native_crops.rs"]

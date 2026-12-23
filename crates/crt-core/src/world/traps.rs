@@ -148,6 +148,9 @@ impl State {
     }
 }
 
+/// The trap that BN puts on a construction without another one.
+pub(super) const MARKER: &str = "tr_unfinished_construction";
+
 fn removable(t: &Trap) -> bool {
     t.difficulty < 99
         && (effects::active(t) || t.avoidance == 0 && t.difficulty == 0 || t.action == "none")
@@ -363,6 +366,10 @@ impl<'a> World<'a> {
         recovered: u16,
         effect: Option<TrapEffect>,
     ) {
+        // A disarming attempt can meet such a trap under a construction.
+        if trap.always_invisible {
+            return;
+        }
         let state = self.traps.as_mut().expect("enabled");
         if (outcome == TrapOutcome::Spotted || monster.is_some())
             && state
@@ -525,6 +532,8 @@ impl<'a> World<'a> {
             && self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
             && !self.zombies.iter().any(|m| m.position == p)
+            // Its materials would be lost. Take the construction down instead.
+            && self.build_site(p).is_none()
     }
 
     /// map::disarm_trap distinguishes a near miss from setting off the trap.
@@ -536,44 +545,58 @@ impl<'a> World<'a> {
         next.clear_action_feedback();
         next.reset_aim();
         next.running = false;
-        let skill = u32::from(next.skill("traps"));
+        let easy = trap.difficulty == 0 && trap.avoidance == 0;
+        let result = next.attempt_disarm(p, trap)?;
+        if !easy {
+            let cost = self.elapsed_cost(MOVES_PER_TURN);
+            next.advance_clock(super::Outcome::Waited, 0, cost, self.load());
+        }
+        *self = next;
+        Ok(result)
+    }
+
+    /// The rolls, loot, morale and practice of one disarming attempt, without
+    /// the checks and the time of [`Self::disarm_trap`].
+    pub(super) fn attempt_disarm(&mut self, p: Point, trap: &'a Trap) -> Result<TrapOutcome> {
+        let skill = u32::from(self.skill("traps"));
         let diff = u32::from(trap.difficulty);
         let easy = diff == 0 && trap.avoidance == 0;
         let mut roll = if easy {
             0
         } else {
-            next.roll_trap(skill, 4 * skill)
+            self.roll_trap(skill, 4 * skill)
         };
-        let dex = u32::from(next.survivor.map_or(8, |s| s.dexterity));
+        let dex = u32::from(self.survivor.map_or(8, |s| s.dexterity));
         while !easy
             && roll < 50
-            && (next.roll_trap(5, 20) < u32::from(next.perception()) || next.roll_trap(1, 20) < dex)
+            && (self.roll_trap(5, 20) < u32::from(self.perception()) || self.roll_trap(1, 20) < dex)
         {
             roll += 1;
         }
         let result = if roll >= diff {
-            let recovered = next.trap_drops(p, &trap.drops)?;
+            let recovered = self.trap_drops(p, &trap.drops)?;
             for at in super::senses::square(&self.map, p, u16::from(trap.trap_radius)) {
-                next.trap_area_mut().remove(index(&self.map, at));
+                let key = index(&self.map, at);
+                self.trap_area_mut().remove(key);
             }
-            next.trap_note(p, trap, TrapOutcome::Disarmed, None, recovered, None);
+            self.trap_note(p, trap, TrapOutcome::Disarmed, None, recovered, None);
             TrapOutcome::Disarmed
         } else if 5 * roll >= 4 * diff {
-            next.trap_note(p, trap, TrapOutcome::Failed, None, 0, None);
+            self.trap_note(p, trap, TrapOutcome::Failed, None, 0, None);
             TrapOutcome::Failed
         } else {
-            next.trigger_trap(p, trap, None, true, next.elapsed_moves);
+            self.trigger_trap(p, trap, None, true, self.elapsed_moves);
             TrapOutcome::Misfire
         };
         if !easy {
             let morale = match result {
                 TrapOutcome::Disarmed => {
-                    (trap.avoidance * 2 / 5 + diff + next.roll_trap(0, 4)).min(40) as i16
+                    (trap.avoidance * 2 / 5 + diff + self.roll_trap(0, 4)).min(40) as i16
                 }
-                TrapOutcome::Failed => -(next.roll_trap(6, 18) as i16),
-                _ => -(next.roll_trap(12, 24) as i16),
+                TrapOutcome::Failed => -(self.roll_trap(6, 18) as i16),
+                _ => -(self.roll_trap(12, 24) as i16),
             };
-            next.adjust_morale(morale);
+            self.adjust_morale(morale);
             let reward = diff + trap.avoidance;
             let practice = match result {
                 TrapOutcome::Misfire => reward / 4,
@@ -582,12 +605,26 @@ impl<'a> World<'a> {
                 _ => reward,
             };
             if practice > 0 {
-                next.practice("traps", practice, 10);
+                self.practice("traps", practice, 10);
             }
-            let cost = self.elapsed_cost(MOVES_PER_TURN);
-            next.advance_clock(super::Outcome::Waited, 0, cost, self.load());
         }
-        *self = next;
         Ok(result)
+    }
+
+    /// Remove the marker that BN leaves on a construction without another
+    /// trap. A trap of the terrain stays.
+    pub(super) fn clear_site_marker(&mut self, p: Point) {
+        if self.has_site_marker(p) {
+            self.clear_mission_trap(p);
+        }
+    }
+
+    pub(super) fn has_site_marker(&self, p: Point) -> bool {
+        self.active_trap(p).is_some_and(|t| t.id == MARKER)
+    }
+
+    /// The trap on a square of the active floor, seen or not.
+    pub(super) fn active_trap(&self, p: Point) -> Option<&'a Trap> {
+        self.trap_area()?.active(&self.map, p)
     }
 }

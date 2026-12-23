@@ -376,6 +376,7 @@ impl Session<'_> {
                 harvested: 0,
                 leftovers: 0,
                 winch: None,
+                reclaimed: None,
             });
         }
         if world.hp() == 0 {

@@ -232,6 +232,9 @@ pub struct ItemDefinition {
     /// An inherited fd_milk spill turns a pour into a field on ordinary ground.
     #[serde(skip)]
     pub(crate) spills_milk: bool,
+    /// The field of `spill_field`, for liquid that falls on the ground.
+    #[serde(skip)]
+    pub(crate) spill_field: Option<crate::FieldKind>,
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
     #[serde(skip)]
     pub conductive: bool,
@@ -1311,6 +1314,7 @@ impl Loaded {
         }
         if let Some(spill) = record.get("spill_field") {
             def.spills_milk = spill == "fd_milk";
+            def.spill_field = spill.as_str().and_then(crate::FieldKind::from_id);
         }
         if let Some(phase) = record.get("phase") {
             def.liquid = match phase.as_str() {

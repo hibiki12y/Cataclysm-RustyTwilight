@@ -120,6 +120,9 @@ pub struct HomesteadReport {
     pub leftovers: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winch: Option<crt_core::community::WinchResult>,
+    /// Set when an unfinished construction of BN was taken down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reclaimed: Option<crt_core::Reclaimed>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -137,6 +140,9 @@ pub struct HomesteadMenu {
     number: Option<usize>,
     #[serde(skip)]
     pub blocked: bool,
+    /// `-` asked once about the construction on the selected square.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub confirm: bool,
 }
 
 impl Default for HomesteadMenu {
@@ -152,6 +158,7 @@ impl Default for HomesteadMenu {
             detail: 0,
             number: None,
             blocked: false,
+            confirm: false,
         }
     }
 }
@@ -170,6 +177,13 @@ impl HomesteadMenu {
         } else {
             neighbor(game, self.target)
         }
+    }
+
+    /// The selected neighbour with an unfinished construction that the
+    /// survivor sees. `>` and `-` act on it, before any paused job.
+    pub fn site_square(&self, game: &Mission) -> Option<Point> {
+        neighbor(game, self.target)
+            .filter(|&p| game.world.can_see(p) && game.world.build_site(p).is_some())
     }
 
     pub fn destination_square(&self, game: &Mission) -> Option<Point> {
@@ -311,6 +325,7 @@ impl HomesteadMenu {
                 .chars()
                 .all(|c| c == ' ' || c.is_ascii_graphic())
             || (self.editing && (self.number.is_some() || self.index != 0 || self.detail != 0))
+            || (self.confirm && self.site_square(game).is_none())
         {
             return false;
         }
@@ -366,7 +381,7 @@ impl HomesteadMenu {
     }
 }
 
-impl Mission<'_> {
+impl<'a> Mission<'a> {
     pub(crate) fn ranch_winch(&self, at: Point) -> bool {
         self.campaign
             .as_ref()
@@ -525,18 +540,65 @@ impl Mission<'_> {
             target
         };
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
+        self.finish_homestead(
+            next,
+            HomesteadReport {
+                input: menu.input,
+                target,
+                destination,
+                moves,
+                completed,
+                harvested,
+                leftovers,
+                winch,
+                reclaimed: None,
+            },
+        )
+    }
+
+    /// Finish the unfinished construction at `target`, or take it down.
+    fn work_site(&mut self, target: Point, take_down: bool) -> Result<()> {
+        let skills = &self.training().context("missing skills")?.skills;
+        let mut next = self.world.clone();
+        let mut completed = false;
+        let mut leftovers = 0;
+        let mut reclaimed = None;
+        if take_down {
+            reclaimed = Some(next.cancel_site(target)?);
+        } else {
+            let budget = 600 * crt_core::MOVES_PER_TURN;
+            let report = next.resume_site(target, skills, budget)?;
+            completed = report.completed;
+            leftovers = report.leftovers;
+        }
+        if completed && self.levels_enabled() {
+            self.check_passages(&next, target)?;
+        }
+        let moves = next.elapsed_moves() - self.world.elapsed_moves();
+        self.finish_homestead(
+            next,
+            HomesteadReport {
+                input: HomesteadInput::Build,
+                target,
+                destination: None,
+                moves,
+                completed,
+                harvested: 0,
+                leftovers,
+                winch: None,
+                reclaimed,
+            },
+        )
+    }
+
+    fn finish_homestead(
+        &mut self,
+        next: crt_core::World<'a>,
+        report: HomesteadReport,
+    ) -> Result<()> {
         self.clear_work_reports();
         let campaign = self.campaign.as_mut().context("no campaign")?;
-        campaign.homestead_report = Some(HomesteadReport {
-            input: menu.input,
-            target,
-            destination,
-            moves,
-            completed,
-            harvested,
-            leftovers,
-            winch,
-        });
+        campaign.homestead_report = Some(report);
         self.world = next;
         self.last = None;
         if self.world.hp() == 0 {
@@ -552,6 +614,17 @@ impl Session<'_> {
         let menu = &self.homestead;
         let mut details = json!(menu);
         let game = &self.mission;
+        if let Some(site) = menu
+            .site_square(game)
+            .and_then(|p| game.world.build_site(p))
+        {
+            details["site"] = json!({
+                "plan": site.plan,
+                "percent": site.percent,
+                "left": site.left,
+                "parts": site.parts,
+            });
+        }
         if let Some(pos) = menu.square(game) {
             let cell = game.world.map().at(pos).expect("validated menu square");
             details["position"] = json!(pos);
@@ -654,8 +727,10 @@ impl Session<'_> {
 
     pub(super) fn homestead_key(&mut self, key: char) -> Result<()> {
         use HomesteadInput::*;
+        let site = self.homestead.site_square(&self.mission);
         let menu = &mut self.homestead;
         menu.blocked = false;
+        let asked = std::mem::take(&mut menu.confirm);
         if menu.editing {
             match key {
                 '.' | '/' => menu.editing = false,
@@ -670,7 +745,35 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '-' if site.is_some() && !asked => menu.confirm = true,
+            '>' | '-' if site.is_some() => {
+                let command = format!("|{}{key}", step_key(menu.target));
+                let command = match key {
+                    '-' => command + "-",
+                    _ => command,
+                };
+                if let Err(error) = self
+                    .mission
+                    .work_site(site.expect("visible site"), key == '-')
+                {
+                    menu.blocked = true;
+                    return Err(error);
+                }
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&command);
+                self.commit_commands();
+            }
             '>' | '-' if self.mission.world.current_build().is_some() => {
+                // A panel that is opened again selects the first neighbour,
+                // which may hold a construction of BN. Record the selected
+                // direction, so that a replay means the job again.
+                let direction = self
+                    .mission
+                    .world
+                    .has_build_sites()
+                    .then(|| step_key(menu.target));
                 let job = self.mission.world.current_build().expect("active job");
                 if key == '-' {
                     self.mission.world.cancel_build();
@@ -711,7 +814,9 @@ impl Session<'_> {
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
-                self.commands.extend(['|', key]);
+                self.commands.push('|');
+                self.commands.extend(direction);
+                self.commands.push(key);
                 self.commit_commands();
                 // Older games replay without the words.
                 if key == '-' && self.mission.world.in_wave(2) {
