@@ -411,7 +411,7 @@ mod tests {
     fn a_weather_wait_stops_at_the_change() {
         let (data, _) = checkout();
         for keys in ["", "y"] {
-            let mut game = campaign(CampaignRules::default(), None);
+            let mut game = campaign(CampaignRules::pinned(), None);
             game.replay(keys).unwrap();
             let calendar = game.mission.calendar().unwrap();
             let now = game.mission.world.elapsed_moves();
