@@ -434,6 +434,14 @@ fn a_stain_hides_nothing_from_the_inspection_line() {
         if at == empty {
             assert_eq!(ko, format!("핏자국 1 / {}", clear[0]));
             assert_eq!(en, format!("Blood 1 / {}", clear[1]));
+        } else if at == body {
+            // The zombie bled when it died, as in BN mdeath::normal.
+            let named = |line: &str, stain: &str| {
+                let name = line.strip_suffix(&format!(" / {stain} 1")).unwrap();
+                format!("{name} / {stain} 2")
+            };
+            assert_eq!(ko, named(&clear[0], "핏자국"));
+            assert_eq!(en, named(&clear[1], "Blood"));
         } else {
             assert_eq!(ko, format!("{} / 핏자국 1", clear[0]));
             assert_eq!(en, format!("{} / Blood 1", clear[1]));
