@@ -742,10 +742,16 @@ impl<'a> World<'a> {
         let modifiers = self.mutation_modifiers();
         let strength = self.body_strength();
         self.injuries = s.injuries.clone();
+        let care = self.dressing_care();
         if let Some(health) = &mut self.injuries {
             let strength = strength.context("missing injured survivor")?;
             ensure!(
-                health.restore_mutated_health(strength, data.injury_rules(), modifiers)? == s.hp,
+                health.restore_mutated_health(
+                    strength,
+                    data.injury_rules(),
+                    modifiers,
+                    care.as_ref(),
+                )? == s.hp,
                 "invalid vital health"
             );
         }

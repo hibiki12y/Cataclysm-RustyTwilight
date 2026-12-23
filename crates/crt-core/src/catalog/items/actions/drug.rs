@@ -25,7 +25,7 @@ const PARTS: [&str; 12] = [
 ];
 
 impl EffectDose {
-    fn read(value: &Value) -> Result<Self> {
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let part = field::<String>(value, "bp")?.unwrap_or_default();
         Ok(Self {
             id: required(value, "id")?,

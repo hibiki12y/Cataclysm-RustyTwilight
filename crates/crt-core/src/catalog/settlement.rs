@@ -196,6 +196,7 @@ pub(super) struct Source {
     active: Option<Value>,
     bash: Option<Value>,
     transforms_into: Option<String>,
+    crafting_pseudo_item: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -212,10 +213,23 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// BN `crafting_pseudo_item`: the tools that the furniture stands for.
+    #[serde(skip)]
+    pub pseudo_tools: Vec<String>,
 }
 
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        if let Some(tools) = &s.crafting_pseudo_item {
+            let list = tools.as_array().map_or_else(
+                || std::slice::from_ref(tools),
+                Vec::as_slice,
+            );
+            self.pseudo_tools = list
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect();
+        }
         if let Some(grid) = &s.fluid_grid {
             self.tank_ml = (grid["role"] == "tank"
                 && grid["allow_input"] == true

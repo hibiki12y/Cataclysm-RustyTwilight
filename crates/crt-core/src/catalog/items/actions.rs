@@ -43,6 +43,8 @@ pub enum UseRule {
     Practice(Box<SkillPractice>),
     /// `musical_instrument`. No rule yet.
     Instrument(Box<Instrument>),
+    Heal(Box<crate::Heal>),
+    Cauterize(crate::Cauterize),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -94,6 +96,27 @@ pub(super) fn apply(record: &Value, uses: &mut UseActions) {
     for (key, action) in list.iter().filter_map(read) {
         uses.entry(key).or_insert(action);
     }
+    add_cauterize(uses);
+}
+
+/// BN's item factory gives every HOTPLATE item a `cauterize` action without
+/// flame. The odd key keeps the places of the other actions, which old
+/// histories name.
+const HOTPLATE_CAUTERIZE: &str = "~cauterize";
+
+fn add_cauterize(uses: &mut UseActions) {
+    uses.remove(HOTPLATE_CAUTERIZE);
+    if uses.contains_key("HOTPLATE") && !uses.contains_key("cauterize") {
+        let action = UseAction {
+            action: "cauterize".to_owned(),
+            label: None,
+            rule: UseRule::Cauterize(crate::Cauterize {
+                cost: None,
+                flame: false,
+            }),
+        };
+        uses.insert(HOTPLATE_CAUTERIZE.to_owned(), action);
+    }
 }
 
 fn read(value: &Value) -> Option<(String, UseAction)> {
@@ -125,6 +148,8 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "consume_drug" => UseRule::Drug(Box::new(DrugUse::read(value)?)),
         "train_skill" => UseRule::Practice(Box::new(SkillPractice::read(value)?)),
         "musical_instrument" => UseRule::Instrument(Box::new(Instrument::read(value)?)),
+        "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
+        "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
         _ => UseRule::Untyped,
     })
 }

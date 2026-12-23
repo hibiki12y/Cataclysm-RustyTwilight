@@ -38,6 +38,7 @@ pub mod gates;
 mod hallucinations;
 mod hygiene;
 mod injuries;
+pub use injuries::CareReport;
 mod instruments;
 mod items;
 mod lifecycle;
@@ -84,6 +85,7 @@ mod zones;
 
 pub use exports::*;
 
+use injuries::splints::SPLINT_OFF_MOVES;
 use anyhow::{ensure, Context, Result};
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
@@ -837,7 +839,16 @@ impl<'a> World<'a> {
             },
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => self.toggle_gear(item),
-            Action::ToggleInstance(id) => self.toggle_instance(id),
+            Action::ToggleInstance(id) => {
+                if let Some(moves) = self.splint_moves(id) {
+                    cost = if self.splints().iter().any(|&(worn, _)| worn == id) {
+                        SPLINT_OFF_MOVES
+                    } else {
+                        moves
+                    };
+                }
+                self.toggle_instance(id)
+            }
             Action::SetShieldSide(id, side) => {
                 cost = 250;
                 self.set_shield_side(id, side)

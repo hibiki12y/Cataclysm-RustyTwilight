@@ -10,7 +10,7 @@ use super::{
     ammunition::{Installed, Load},
     Batch, Ground, Item, Items, LiquidStack, World,
 };
-use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
+use crate::{fingerprint::Fingerprint, BodyPart, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
@@ -30,10 +30,19 @@ pub(in crate::world) struct Inventory {
     attack: Option<String>,
     worn: Vec<u64>,
     shield_side: Option<Side>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    splints: Vec<WornSplint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     craft: Option<crate::crafting::CraftActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workshop: Option<super::crafting::Workshop>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WornSplint {
+    item: u64,
+    limb: BodyPart,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -254,6 +263,10 @@ impl World<'_> {
                 }
             }
         }
+        if self.in_wave(crate::gates::SM_TREATMENT) && self.injuries.is_some() {
+            // A dressing whose last pack is used up still binds its rules.
+            self.record_treatment_rules(&mut hash)?;
+        }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
             if self.tailoring_enabled() {
@@ -422,6 +435,11 @@ impl World<'_> {
             attack: self.items.attack.clone(),
             worn: self.worn_armor_ids().collect(),
             shield_side: self.shield_side(),
+            splints: self
+                .splints()
+                .iter()
+                .map(|&(item, limb)| WornSplint { item, limb })
+                .collect(),
             craft: self.items.craft.clone(),
             workshop: self.items.workshop.clone(),
         }
@@ -848,6 +866,24 @@ impl World<'_> {
                 ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
                 self.items.worn = self.wearing(id, stats);
             }
+        }
+        for &WornSplint { item, limb } in &saved.splints {
+            let batch = self
+                .items
+                .batches
+                .get(&item)
+                .context("missing worn splint")?;
+            ensure!(
+                batch.units() == 1 && !self.items.equipped(item),
+                "item equipped twice or shared"
+            );
+            let splint = self.map.catalog().splint(batch.kind).filter(|splint| {
+                self.in_wave(crate::gates::SM_TREATMENT)
+                    && splint.arm == matches!(limb, BodyPart::ArmL | BodyPart::ArmR)
+                    && (splint.arm || matches!(limb, BodyPart::LegL | BodyPart::LegR))
+            });
+            ensure!(splint.is_some() && !self.splinted(limb), "invalid worn splint");
+            self.items.worn = self.items.worn.splinted_with(item, limb);
         }
         if let Some(id) = &saved.attack {
             ensure!(

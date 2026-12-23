@@ -9,4 +9,5 @@ use super::Job;
 #[rustfmt::skip]
 pub(super) const JOBS: &[&Job] = &[
     // One row per line.
+    &super::super::injuries::remedies::CAUTERIZE_AT,
 ];

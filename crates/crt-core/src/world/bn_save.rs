@@ -1128,12 +1128,18 @@ impl World<'_> {
         if let Some(actors) = &save.actors {
             actors.apply(&mut next, save)?;
         }
+        let care = next.dressing_care();
         let survivor = next.survivor.as_mut().expect("equipped");
         survivor.stamina = save.stamina;
         survivor.validate_with_max(next.map.catalog().stamina_rules().maximum)?;
+        let rules = *next.map.catalog().injury_rules();
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
-        next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;
+        next.hp = injuries.restore_health(
+            survivor.strength,
+            &rules,
+            care.as_ref(),
+        )?;
         let needs = next.needs.as_mut().expect("enabled");
         needs.stored_kcal = save.stored_kcal;
         needs.stomach_kcal = save.stomach_kcal;

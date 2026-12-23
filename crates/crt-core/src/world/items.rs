@@ -955,7 +955,9 @@ impl World<'_> {
         if self.needs_container(item.kind) {
             return Err(Outcome::CannotDrop);
         }
-        if item.equipped && self.armor_stats(item.kind).is_some() {
+        if item.equipped
+            && (self.armor_stats(item.kind).is_some() || self.splint_kind(item.kind).is_some())
+        {
             if self.limited_inventory()
                 && !self.fits_equipment(
                     self.weapon_instance(),
@@ -1100,6 +1102,24 @@ impl World<'_> {
             } else {
                 Outcome::Wielded(kind)
             }
+        } else if self.splint_kind(kind).is_some() {
+            let worn = if item.equipped {
+                self.items.worn.without(id)
+            } else {
+                let Some(limb) = self.splint_place(kind) else {
+                    return Outcome::Blocked;
+                };
+                self.items.worn.splinted_with(id, limb)
+            };
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), &worn, None)
+            {
+                return Outcome::NoStorage;
+            }
+            if item.equipped {
+                Outcome::Removed(kind)
+            } else {
+                Outcome::Worn(kind)
+            }
         } else if let Some(stats) = self.armor_stats(kind) {
             let worn = if item.equipped {
                 self.items.worn.without(id)
@@ -1129,7 +1149,10 @@ impl World<'_> {
             }
             Outcome::Worn(kind) => {
                 self.items.isolate(id);
-                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
+                self.items.worn = match self.splint_place(kind) {
+                    Some(limb) => self.items.worn.splinted_with(id, limb),
+                    None => self.wearing(id, self.armor_stats(kind).expect("wearable item")),
+                };
             }
             Outcome::Stowed(_) => self.items.equip_weapon(None),
             Outcome::Removed(_) => self.items.worn.remove(id),
