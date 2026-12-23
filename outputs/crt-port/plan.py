@@ -8,8 +8,9 @@ plan.py args [--lanes N]   print the arguments of the next wave for the workflow
 plan.py show ID            print one package in full
 plan.py diff ID BASE REF   compare the files changed in a checkout with the package's write set
 plan.py done|todo ID...    record merged packages, or reopen them
-plan.py start TRACK [--places N]   print the arguments of a track (port-a, port-b, trunk) for the workflow crt-port-flow
-plan.py progress           how far the port is, how fast, and what to expect at the deadline
+plan.py start TRACK [--places N]   print the arguments of a track (port-a, port-b, review-a, trunk) for the workflow crt-port-flow
+plan.py up                 the arguments of all tracks that do not work, as a JSON list
+plan.py progress           how far the port is, how fast, what to expect at the deadline, and how often work was sent back
 plan.py startable          the packages that can start now, and what holds back each other one
 """
 import collections, functools, graphlib, json, os, pathlib, re, subprocess, sys
@@ -160,6 +161,9 @@ def graph_errors():
     errors += [f"{k} is a part of {p['part_of']}, which is still a package" for k, p in pk.items() if p.get("part_of") in pk]
     errors += [f"{k} has regions in {f}, which it does not name" for k, p in pk.items()
                for f in p.get("regions", {}) if f not in writes(p) | set(p["seam_files"])]
+    # A wrong word would leave the hard packages to the wrong model without a sign.
+    errors += [f"policy.flow.opus_build is none or hard, not {word}" for word in [cfg.get("flow", {}).get("opus_build", "none")] if word not in ("none", "hard")]
+    errors += [f"policy.flow.models names the unknown track {kind}" for kind in cfg.get("flow", {}).get("models", {}) if kind not in ("port", "review", "trunk")]
     if errors:
         return errors
     try:
@@ -254,7 +258,7 @@ def main():
             plan["merged_waves"] += 1
         save()
         print(cmd, *rest)
-    elif cmd in ("start", "progress", "startable"):
+    elif cmd in ("start", "up", "progress", "startable"):
         sys.dont_write_bytecode = True
         import flow  # the state of the wide run
         return flow.main([cmd, *rest])

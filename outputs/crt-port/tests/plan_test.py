@@ -57,6 +57,8 @@ class Plan(unittest.TestCase):
             f"policy.order names {A} 2 times": lambda pk, policy: policy["order"].append(A),
             "cycle over needs and finish_after": lambda pk, policy: (pk[A].update(needs=[B]), pk[B].update(needs=[], finish_after=[A])),
             "has regions in x.rs": lambda pk, policy: pk[A].setdefault("regions", {}).update({"x.rs": ["f"]}),
+            "opus_build is none or hard, not Hard": lambda pk, policy: policy["flow"].update(opus_build="Hard"),
+            "names the unknown track ports": lambda pk, policy: policy["flow"].update(models={"ports": "sonnet"}),
             "both create x.rs": lambda pk, policy: [pk[k]["new_files"].append("x.rs") for k in (A, B)],
         }
         for text, change in cases.items():

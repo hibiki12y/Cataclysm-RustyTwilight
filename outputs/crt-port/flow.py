@@ -2,8 +2,9 @@
 """The state of the wide port run: which package is where, who works on what, and what comes next. All of it is on disk.
 
 flow.py init --trunk COMMIT [--wave N]     begin a run; crt-port/trunk starts at this commit
-flow.py start NAME [--places N] [--force]  a new run of the track port-a, port-b, .. or trunk: prints the arguments of crt-port-flow
+flow.py start NAME [--places N] [--force]  a new run of a track (port-a, port-b, .., review-a, .. or trunk): prints the arguments of crt-port-flow
 flow.py up                 the arguments of every track without a sign of life for 20 minutes, as a JSON list
+flow.py wait RUN PLACE [PLACE...]  wait until there are tasks and reserve them for these places (for the agents)
 flow.py task RUN PLACE     the task of this place (for the agents)
 flow.py finish TOKEN FILE  take the result of a task and reserve the next one (for the agents)
 flow.py status | progress | startable
@@ -13,8 +14,11 @@ flow.py add TEXT           a repair by hand, for example after playing the clien
 
 Packages: todo > building > review > (fixing > review) > accepted > merged > released, or parked and blocked.
 Who holds a task is only in "leases": when a lease goes, its task is free again.
+An agent learns its task only after it has started, so each kind of track has its own tasks (KINDS) and its own model:
+port builds and repairs, review reads what they built, trunk merges and releases. policy.flow of packages.json is read at every step:
+models names the model of a kind of track (none: that of the session), and opus_build "hard" gives the hard packages without a brief to the review tracks.
 """
-import collections, contextlib, datetime, fcntl, json, os, pathlib, re, shutil, statistics, string, subprocess, sys, time
+import collections, contextlib, copy, datetime, fcntl, json, os, pathlib, re, shutil, statistics, string, subprocess, sys, time
 
 sys.dont_write_bytecode = True
 import jobs, plan
@@ -24,8 +28,8 @@ ROOT = pathlib.Path(os.environ.get("CRT_FLOW_ROOT") or plan.cfg["root"])
 REPO = pathlib.Path(os.environ.get("CRT_FLOW_REPO") or HERE.parent.parent)
 RUN, ROLES = ROOT / "run", HERE / "roles"
 TRUNK = "crt-port/trunk"
-PLACES = {"port-a": 16, "port-b": 16, "trunk": 12}
-POLL, CALL, CALLS = 10, 260, 10  # seconds between two looks, seconds of one call, calls until the place is told to wait
+PLACES = {"port-a": 16, "port-b": 16, "review-a": 16, "trunk": 12}
+POLL, CALL, CALLS = 10, 260, 10  # seconds between two looks, seconds of one call, calls until another agent looks
 SILENT = 20 * 60                 # a run without a sign of life for so long is dead
 WORKING = ("building", "review", "fixing", "accepted")
 SERIOUS = ("blocker", "major")
@@ -118,6 +122,30 @@ def rank(k):
     return -1 if k.startswith("r-") else plan.cfg["order"].index(k) if k in plan.cfg["order"] else len(plan.pk)
 
 
+def brief(k):
+    """The brief of a package, or None: a file that begins with "Deferred:" is none."""
+    path = ROOT / "briefs" / f"{k}.md"
+    text = path.read_text(errors="replace").lstrip("# *\n") if path.exists() else ""
+    return path if text and not text.startswith("Deferred:") else None
+
+
+def builder(k):
+    """The kind of track that builds and repairs a package. The owner can change it at any time: whoever has a task finishes it."""
+    hard = limits().get("opus_build") == "hard" and (entry(k).get("risk") == "high" or entry(k).get("size") == "L")
+    return "review" if hard and not brief(k) else "port"
+
+
+def living(s, kind):
+    """The names of the tracks of this kind that work."""
+    return [n for n, r in s["runs"].items() if r["track"] == kind and clock() - seen(r["run"]) < SILENT]
+
+
+def build_places(s, name):
+    """How many more packages a review track may build. Half of its places stay free, because a build takes an hour and reviews must go on."""
+    row = s["runs"][name]
+    return max(1, row["places"] // 2) - sum(l["run"] == row["run"] and l["role"] in ("build", "fix") for l in s["leases"].values())
+
+
 def survey(s):
     working = in_state(s, *WORKING, "waiting")
     return plan.survey(merged(s), working - repairs(working), in_state(s, "parked", "blocked"))
@@ -160,14 +188,18 @@ def usual_seconds(s):
     return statistics.median(took) if len(took) >= 3 else 3 * 3600
 
 
-def may_start(s, m):
-    """Why no new package may start now, or ""."""
-    active = len(in_state(s, "building", "fixing"))
-    end = m["now"] + usual_seconds(s)
+def late(s, m):
+    """A package that starts now would miss the last train."""
+    return m["now"] >= at("last_start") or m["now"] + usual_seconds(s) > at("last_train")
+
+
+def may_start(s, m, kept=0):
+    """Why no new package may start now, or "". kept: building lanes that another track is about to take."""
+    active = len(in_state(s, "building", "fixing")) + kept
     return (f"{active} packages are being built, {m['width']} fit" if active >= m["width"] else
             f"{m['waiting']} commands wait for the pool" if m["waiting"] >= max(6, m["width"] / 2) else
             f"only {m['disk']:.0f} GiB of disk are free" if m["disk"] < limits()["disk_new"] else
-            "a new package would not end before the last train" if m["now"] >= at("last_start") or end > at("last_train") else "")
+            "a new package would not end before the last train" if late(s, m) else "")
 
 
 # --- the choice of the next task. Each function returns the lease or None ---
@@ -182,22 +214,18 @@ def aside(s, role, k):
     return package_task(s, role, k, lane=str(ROOT / "lanes" / f"{k}-{role}"), branch="", base=s["packages"][k]["commit"], compare=s["packages"][k]["base"])
 
 
-def next_of(s, state, role):
+def next_of(s, state, role, kind=None):
+    """The first package in this state without an agent; with a kind of track only one that this kind builds."""
     ready = sorted(in_state(s, state) - held(s, "build", "review", "fix", "train"), key=rank)
-    return lambda only=None: next((package_task(s, role, k) for k in ready if not only or k in only), None)
-
-
-def take_repair(s, m):
-    ready = repairs(in_state(s, "fixing"))
-    return m["disk"] >= limits()["disk_stop"] and next_of(s, "fixing", "fix")(ready) if ready else None
+    return next((package_task(s, role, k) for k in ready if not kind or builder(k) == kind), None)
 
 
 def take_review(s, m):
-    return next_of(s, "review", "review")()
+    return next_of(s, "review", "review")
 
 
-def take_fix(s, m):
-    return next_of(s, "fixing", "fix")() if m["disk"] >= limits()["disk_stop"] else None
+def take_fix(s, m, kind="port"):
+    return next_of(s, "fixing", "fix", kind) if m["disk"] >= limits()["disk_stop"] else None
 
 
 def take_confirm(s, m):
@@ -212,7 +240,7 @@ def take_confirm(s, m):
 
 def take_capture(s, m):
     """Up to 6 BN captures for one agent. One at a time, because all use the one BN build. It needs no trunk."""
-    if held(s, "capture") or m["disk"] < limits()["disk_stop"]:
+    if held(s, "capture") or m["disk"] < limits()["disk_stop"] or late(s, m):
         return None
     left = [k for k in plan.cfg["order"] if entry(k)["native_capture"] == "new" and k not in s["captures"] and k not in merged(s)]
     ready = [k for k, why in survey(s).items() if not why]
@@ -220,23 +248,36 @@ def take_capture(s, m):
     return {"role": "capture", "ids": ids, "lane": "", "branch": "", "base": s["trunk"]} if ids else None
 
 
-def take_build(s, m):
+def take_build(s, m, kind="port"):
     if m["disk"] < limits()["disk_stop"]:
         return None
-    lost = next_of(s, "building", "build")()  # an earlier agent did not finish it
+    lost = next_of(s, "building", "build", kind)  # an earlier agent did not finish it
     if lost or may_start(s, m):
         return lost
-    ready = [k for k, why in survey(s).items() if not why and k not in held(s, "settle")]
+    settling = held(s, "settle")
     # A package whose BN values are not measured yet comes later, but it does not wait when nothing else is left.
-    k = min(ready, key=lambda k: entry(k)["native_capture"] == "new" and k not in s["captures"], default=None)
+    ready = sorted((k for k, why in survey(s).items() if not why and k not in settling), key=lambda k: entry(k)["native_capture"] == "new" and k not in s["captures"])
+    k = next((k for k in ready if builder(k) == kind), None)
+    if k and kind == "port":
+        # A place that ends a build takes the next one at once, so the review tracks would never see a free lane. Leave them those that come before k.
+        before = sum(builder(o) != kind for o in ready[:ready.index(k)])
+        if before and may_start(s, m, min(before, sum(max(0, build_places(s, n)) for n in living(s, "review")))):
+            return None
     if k:
         s["packages"][k] = {"state": "building", "branch": f"crt-port/p/{k}", "base": s["trunk"], "round": 0, "tries": 0, "started": m["now"]}
-        event("started", id=k)
+        event("started", id=k, brief=bool(brief(k)))
         return package_task(s, "build", k)
+
+
+def take_hard(s, m):
+    """What the owner took from the port tracks (opus_build)."""
+    return take_fix(s, m, "review") or take_build(s, m, "review")
 
 
 def take_settle(s, m):
     """Correct the brief of a package that starts soon. Needs no build."""
+    if late(s, m):
+        return None
     gone = {*s["settled"], *s["packages"], *held(s, "settle"), *merged(s)}
     k = next((k for k in plan.cfg["order"] if k not in gone and f"brief-{k}" in m["answers"] and gpt(f"brief-{k}") == "problems"), None)
     return {"role": "settle", "ids": [k], "lane": "", "branch": "", "base": s["trunk"]} if k else None
@@ -275,7 +316,7 @@ def take_train(s, m):
         return None
     ids, cut = passengers(s, 4 if s["red"] >= 2 else lim["train_max"]), cut_due(s, m)
     waited = m["now"] - min([s["packages"][k]["accepted"] for k in ids], default=m["now"])
-    idle = not held(s, "build", "fix", "review")
+    idle = not in_state(s, *WORKING[:3])  # also without an agent: a review may have to wait for a place of another track
     old = m["now"] - s["trained"] >= 60 * lim["train_wait_min"]
     if not (cut or len(ids) >= lim["train_min"] or ids and (idle or waited >= 60 * lim["train_wait_min"]) or m["ahead"] and (idle or old)):
         return None
@@ -289,9 +330,9 @@ def take_task(s, m):
             return {"role": t["role"], "ids": [name], "lane": str(ROOT / "lanes" / name), "branch": t.get("branch", ""), "base": t["commit"]}
 
 
-PORT = (take_repair, take_review, take_fix, take_confirm, take_capture, take_build, take_settle, take_second)
-# These places keep themselves free for the release: they help with short tasks only.
-SHORT = (take_task, take_repair, take_review, take_confirm, take_settle, take_second)
+# What each kind of track does. The trunk helps with the short tasks of the reviews, so they go on when a review track dies.
+KINDS = {"port": (take_fix, take_capture, take_build), "review": (take_review, take_confirm, take_hard, take_settle, take_second),
+         "trunk": (take_train, take_task, take_review, take_confirm, take_settle, take_second)}
 
 
 def wake(s):
@@ -306,13 +347,15 @@ def wake(s):
 def choose(s, m, run, place):
     """Take the next task for this place, or None."""
     wake(s)
-    track = s["runs"][run.rsplit(".", 1)[0]]
+    name = run.rsplit(".", 1)[0]
+    track = s["runs"][name]
+    kinds = KINDS[track["track"]]
     if track["track"] == "trunk":
         # One place always stays free for the train, so that accepted packages never wait for an agent.
         busy = sum(l["run"] == run and l["role"] != "train" for l in s["leases"].values())
-        kinds = (take_train,) + (SHORT if busy < max(1, track["places"] - 1) else ())
-    else:
-        kinds = PORT
+        kinds = kinds if busy < max(1, track["places"] - 1) else (take_train,)
+    elif track["track"] == "review" and build_places(s, name) < 1:
+        kinds = [kind for kind in kinds if kind != take_hard]
     for kind in kinds:
         if lease := kind(s, m):
             s["count"] += 1
@@ -322,13 +365,15 @@ def choose(s, m, run, place):
             return lease
 
 
-def more(s, m, run):
-    """How many further tasks could be taken now."""
-    s, n = s | {"packages": {k: dict(p) for k, p in s["packages"].items()}, "leases": dict(s["leases"])}, 0
+def unserved(s, m):
+    """{task: kind of track} for the tasks that wait although no living track takes them."""
+    served, found = {kind for name in KINDS if living(s, name) for kind in KINDS[name]}, {}
     with muted():
-        while n < 16 and choose(s, m, run, 99):
-            n += 1
-    return n
+        for name, kinds in KINDS.items():
+            for kind in () if living(s, name) else kinds:
+                if kind not in served and (lease := kind(copy.deepcopy(s), m)):
+                    found.setdefault(name_of(lease), name)
+    return found
 
 
 @contextlib.contextmanager
@@ -348,9 +393,10 @@ def over(s, m):
     # An accepted package can wait for one that is parked. It stays for the next run.
     if s["leases"] or in_state(s, *WORKING[:3]) or passengers(s, 1) or s["release"] or any("result" not in t for t in s["tasks"].values()):
         return False
-    if cut_due(s, m) or m["ahead"]:
+    # A port track must not end while a check of another track can still send work back to it.
+    if cut_due(s, m) or m["ahead"] or take_confirm(s, m) or take_second(s, m):
         return False
-    if m["now"] >= at("last_start") or m["now"] + usual_seconds(s) > at("last_train"):
+    if late(s, m):
         return True
     outside = plan.status("todo") - set(plan.cfg["order"]) - merged(s)  # still on their way from wave 2
     return not any(not why or any(w.removeprefix("needs ") in outside for w in why) for why in survey(s).values())
@@ -786,8 +832,7 @@ def variables(s, l, again):
     k = l["ids"][0] if l["ids"] else ""
     p, t, rel, e = s["packages"].get(k, {}), s["tasks"].get(k, {}), s["release"] or {}, entry(k)
     show = lambda data: json.dumps(data, ensure_ascii=False, indent=1)
-    brief, me = ROOT / "briefs" / f"{k}.md", str(HERE / "flow.py")
-    written = brief.exists() and brief.stat().st_size > 1000
+    me = str(HERE / "flow.py")
     asked = "brief" if l["role"] in ("build", "settle") else "diff"
     ids = t.get("packages") or l["ids"]
     reports = {i: {f: s["packages"][i]["report"].get(f) for f in ("summary", "deviations", "left_out", "tests", "unplanned_files")}
@@ -805,7 +850,7 @@ def variables(s, l, again):
         "id": k, "ids": " ".join(ids), "title": p.get("title") or e.get("title") or t.get("part", ""), "role": l["role"], "attempt": str(l["tries"]), "token": l["token"], "lane": l["lane"],
         "x": f"python3 -B {HERE / 'lane.py'} {l['token']}", "result": str(RUN / "results" / f"{l['token']}.json"),
         "finish": f"python3 -B {me} finish {l['token']} {RUN / 'results' / l['token']}.json",
-        "brief": str(brief) if written else "there is no brief: read the BN source yourself", "gpt": str(ROOT / "gpt/out" / f"{asked}-{k}.md"),
+        "brief": str(brief(k) or (ROOT / "briefs" / f"{k}.md" if l["role"] == "settle" else "there is no brief: read the BN source yourself")), "gpt": str(ROOT / "gpt/out" / f"{asked}-{k}.md"),
         "package": show({i: entry(i) for i in ids if entry(i)}), "findings": show(p.get("findings") or findings.get(l["role"]) or need_capture or []), "previous": said or "nothing",
         "measured": show(capture) if capture else "a BN capture is planned but not measured yet: work from the BN source and say so under left_out" if e.get("native_capture") == "new" else "no new BN capture is planned",
         "base": l.get("compare") or (rel.get("base") if t.get("release") else None) or l["base"], "branch": l["branch"] or l["base"], "gate": plan.gate_name(k) if e else "none: a repair keeps the gate of the rule that it repairs",
@@ -823,38 +868,64 @@ def answer(state, next_="", n=0, note=""):
     return 0
 
 
+def replaced(s, run):
+    """Whether a newer run took the place of this one. Otherwise its call is a sign of life."""
+    if s["runs"].get(run.rsplit(".", 1)[0], {}).get("run") != run:
+        return True
+    seen(run, mark=True)
+    expire(s)
+    return False
+
+
 def task(run, place):
-    """Print the task of the place. Without one, wait for one; after some calls the place is told to wait outside."""
-    end, asks = time.time() + CALL, RUN / "seen" / f"{run}.{place}.asks"
+    """Print the task of the place. Without one the place hears at once that it must wait: "wait" looks for all free places together."""
+    plan.load()
+    with change() as s:
+        if replaced(s, run):
+            return answer("stop", note="this run was replaced by a newer one")
+        l, again = holds(s, run, place), False
+        if l and l.get("printed"):
+            # The agent before this one is dead, or its call was cut off. Only the first counts.
+            again = True
+            if clock() - l["given"] > 180:
+                l["tries"] += 1
+                s["dead"] += 1
+            if l["tries"] > limits()["tries"]:
+                give_up(s, l)
+                l, again = None, False
+        m = None if l else machine()
+        l = l or choose(s, m, run, place)
+        if not l:
+            return answer("end", note="nothing is left to do") if over(s, m) else answer("wait")
+        l |= {"printed": True, "given": clock()}
+        seen(l["token"], mark=True)
+        text = render(s, l, again or name_of(l) in s["lost"])
+    print(text)
+    return 0
+
+
+def wait(run, places):
+    """Wait until a place of this run can have a task, and reserve one for each of the places as long as there are some.
+
+    The answer names them in the order of the places: "next" holds all names, and "more" counts those after the first.
+    Reserved tasks cannot be lost: the place gets its own when it asks, and nobody else does."""
+    end, asks = time.time() + CALL, RUN / "seen" / f"{run}.asks"
     while True:
         plan.load()
         with change() as s:
-            if s["runs"].get(run.rsplit(".", 1)[0], {}).get("run") != run:
+            if replaced(s, run):
                 return answer("stop", note="this run was replaced by a newer one")
-            seen(run, mark=True)
-            expire(s)
-            l, again = holds(s, run, place), False
-            if l and l.get("printed"):
-                # The agent before this one is dead, or its call was cut off. Only the first counts.
-                again = True
-                if clock() - l["given"] > 180:
-                    l["tries"] += 1
-                    s["dead"] += 1
-                if l["tries"] > limits()["tries"]:
-                    give_up(s, l)
-                    l, again = None, False
-            m = None if l else machine()
-            l = l or choose(s, m, run, place)
-            if l:
-                l |= {"printed": True, "given": clock()}
-                seen(l["token"], mark=True)
-                text = render(s, l, again or name_of(l) in s["lost"])
-            elif over(s, m):
+            m, names = machine(), []
+            for place in places:
+                if not (l := holds(s, run, place) or choose(s, m, run, place)):
+                    break
+                names.append(name_of(l))
+            if names:
+                asks.unlink(missing_ok=True)
+                return answer("go", ", ".join(names), len(names) - 1)
+            if over(s, m):
                 return answer("end", note="nothing is left to do")
-        if l:
-            asks.unlink(missing_ok=True)
-            print(text)
-            return 0
+            stuck = unserved(s, m) if time.time() + POLL > end else {}
         if m["disk"] < limits()["disk_evict"]:
             evict()
         if time.time() + POLL > end:
@@ -863,7 +934,7 @@ def task(run, place):
     calls = 1 + (int(asks.read_text()) if asks.exists() else 0)
     if calls >= CALLS:
         asks.unlink(missing_ok=True)
-        return answer("wait", note=f"nothing was ready for {CALLS * CALL // 60} minutes")
+        return answer("wait", note=f"nothing was ready for {CALLS * CALL // 60} minutes" + f"; no living track takes {', '.join(stuck)}: flow.py up" * bool(stuck))
     write(asks, str(calls))
     print("Nothing is ready yet. Run the same command again.")
     return 0
@@ -889,12 +960,12 @@ def finish(token, path):
             stop_commands(token)
             s["lost"] = [x for x in s["lost"] if x != name_of(l)]
             write(RUN / "results" / f"{token}.json", json.dumps(r, ensure_ascii=False, indent=1))
-            event("finished", token=token, role=l["role"], ids=l["ids"], status=r["status"], minutes=round((clock() - l["at"]) / 60))
+            event("finished", token=token, role=l["role"], ids=l["ids"], status=r["status"], minutes=round((clock() - l["at"]) / 60), **{f: r[f] for f in ("accept",) if f in r})
             note = f"{l['role']} {' '.join(l['ids'])}: {r['status']}" + (f", {'accepted' if r['accept'] else 'not accepted'}" if "accept" in r else "")
         m = machine()
         new = holds(s, run, int(place)) or choose(s, m, run, int(place))
-        n = more(s, m, run) if new else 0
-    return answer("go", name_of(new), n, note) if new else answer("end" if over(s, m) else "wait", note=note)
+    # Tasks for other places are not counted here: the place that waits finds them, and two calls for one task would start agents for nothing.
+    return answer("go", name_of(new), 0, note) if new else answer("end" if over(s, m) else "wait", note=note)
 
 
 # --- for the main session ---
@@ -916,8 +987,8 @@ def init(trunk, wave):
 
 def start(name, places=None, force=False):
     """A new run of a track. Tasks of the run before it are free again, and its commands end."""
-    if not re.fullmatch(r"port-[a-z]|trunk", name):
-        sys.exit("a track is port-a, port-b, .. or trunk")
+    if not re.fullmatch(r"(port|review)-[a-z]|trunk", name):
+        sys.exit("a track is port-a, port-b, .., review-a, .. or trunk")
     with change() as s:
         old = s["runs"].get(name)
         if old and not force and clock() - seen(old["run"]) < SILENT:
@@ -930,7 +1001,7 @@ def start(name, places=None, force=False):
         seen(row["run"], mark=True)
         event("start", run=row["run"])
     return {"version": 1, "run": row["run"], "track": row["track"], "name": name, "places": row["places"], "max_agents": 900, "max_dead": 5,
-            "flow": f"python3 -B {HERE / 'flow.py'}", "root": str(ROOT)}
+            "flow": f"python3 -B {HERE / 'flow.py'}", "root": str(ROOT)} | ({"model": model} if (model := limits().get("models", {}).get(row["track"])) else {})
 
 
 def up():
@@ -976,6 +1047,34 @@ def progress():
     return 0
 
 
+def history():
+    """Lines about the tasks that ended, and how many reviews a package needed: whether the work of a model passes."""
+    events = [json.loads(line) for line in (RUN / "events.jsonl").read_text().splitlines()]
+    ended, back = collections.Counter(), 0
+    briefs, tracks, reviews, first = {}, {}, collections.Counter(), {}
+    for e in events:
+        k = e.get("id") or (e.get("ids") or [""])[0]
+        if e["what"] == "started":
+            briefs[k] = e.get("brief")
+        elif e["what"] == "accepted":  # comes before the end of its review. Later ones follow a train or a late finding
+            first.setdefault(k, reviews[k] + 1)
+        elif e["what"] == "finished":
+            ended[e["role"]] += 1
+            if e["role"] in ("build", "fix"):
+                tracks.setdefault(k, e["token"].split(".")[0].split("-")[0])
+            if e["role"] == "review":
+                reviews[k] += 1
+                back += e.get("accept") is False
+    group = lambda k: "repairs" if k.startswith("r-") else f"{tracks.get(k, 'port')} track, {'with' if briefs.get(k) else 'without'} a brief"
+    rows = collections.defaultdict(list)
+    for k, n in first.items():
+        rows[group(k)].append(n)
+    lines = [f"tasks ended: {', '.join(f'{n} {role}' for role, n in ended.most_common()) or 'none'}" + f" ({back} of {ended['review']} reviews sent the package back)" * bool(ended["review"])]
+    lines += [f"reviews until acceptance, {name}: {', '.join(f'{c} packages after {n}' for n, c in sorted(collections.Counter(ns).items()))}; mean {statistics.mean(ns):.1f}" for name, ns in sorted(rows.items())]
+    hard = sorted(((n, k) for k, n in reviews.items() if n >= 2 and k not in first), reverse=True)
+    return lines + [f"not accepted after 2 reviews or more: {', '.join(f'{k} ({n})' for n, k in hard)}"] * bool(hard)
+
+
 def status_lines(s, m):
     count = collections.Counter(p["state"] for p in s["packages"].values())
     roles = collections.Counter(l["role"] for l in s["leases"].values())
@@ -985,7 +1084,13 @@ def status_lines(s, m):
             f"trains: {len(trains)}, {sum(t['status'] == 'complete' for t in trains)} green; trunk {s['trunk'][:10]}" + (f"; to take over: {' '.join(m['ahead'])}" if m["ahead"] else ""),
             f"releases ready: {' '.join(r['version'] for r in s['releases']) or 'none'}" + (f"; {rel['version']} in {rel['state']}, round {rel['round']}" if rel else ""),
             f"memory for us {m['room']:.0f} GiB, {m['width']} building lanes allowed, {m['running']} commands run, {m['waiting']} wait; disk {m['disk']:.0f} GiB free",
-            f"new packages: {may_start(s, m) or 'may start'}"]
+            f"new packages: {may_start(s, m) or 'may start'}; hard ones without a brief: {'review' if limits().get('opus_build') == 'hard' else 'port'} tracks",
+            f"tracks: {', '.join(tracks(s)) or 'none'}"] + [f"NOBODY TAKES {name}: start a {kind} track (flow.py up)" for name, kind in unserved(s, m).items()] + history()
+
+
+def tracks(s):
+    for r in s["runs"].values():
+        yield f"{r['run']} ({limits().get('models', {}).get(r['track'], 'session model')}, last sign {(clock() - seen(r['run'])) / 60:.0f} min ago)"
 
 
 def status():
@@ -1014,6 +1119,8 @@ def main(argv):
     value = lambda name: rest[rest.index(name) + 1] if name in rest else None
     if cmd == "task" and len(rest) == 2:
         return task(rest[0], int(rest[1]))
+    if cmd == "wait" and len(rest) > 1:
+        return wait(rest[0], [int(n) for n in rest[1:]])
     if cmd == "finish" and len(rest) == 2:
         try:
             return finish(*rest)

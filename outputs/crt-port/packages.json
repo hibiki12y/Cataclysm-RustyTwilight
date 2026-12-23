@@ -723,6 +723,10 @@
    "rounds": 5,
    "tries": 3,
    "second_review": "high",
+   "models": {
+    "port": "sonnet"
+   },
+   "opus_build": "none",
    "take": [
     "crt-port/wave-02"
    ]

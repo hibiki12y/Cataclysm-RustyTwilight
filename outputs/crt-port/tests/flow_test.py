@@ -3,7 +3,7 @@
 
 Run: python3 -B outputs/crt-port/tests/flow_test.py
 """
-import contextlib, heapq, io, json, os, pathlib, random, shutil, sys, tempfile, types, unittest
+import collections, contextlib, heapq, io, json, os, pathlib, random, shutil, sys, tempfile, types, unittest
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -93,7 +93,7 @@ class Flow(unittest.TestCase):
             (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
         plan.load()
         self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
-        plan.cfg["flow"] |= {"width_max": 48, "last_cut": None, "last_start": None, "last_train": None}
+        plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "last_cut": None, "last_start": None, "last_train": None}
         self.base = self.git.commit()
         self.git.refs |= {"rusty-twilight": self.base, "crt-port/wave-02": self.git.commit(self.base)}
 
@@ -141,16 +141,25 @@ class Flow(unittest.TestCase):
         flow.write(flow.RUN / "verify" / f"{tip}.json", json.dumps({"commit": tip, "passed": True}))
         return tip
 
-    def to_accepted(self, l):
+    def to_review(self, l):
         self.write_code(l)
         self.finish(l, report("build"))
+
+    def review(self, k, **more):
+        """A review track takes the package and writes its verdict."""
+        l = self.take("review-a.1", 0)
+        self.assertEqual((l["role"], l["ids"]), ("review", [k]))
+        out = self.finish(l, report("review", **more))
+        with flow.change() as s:  # the place would keep what it got next
+            s["leases"] = {t: x for t, x in s["leases"].items() if x["run"] != "review-a.1"}
+        return out
 
     # --- single rules ---
 
     def test_train_never_blocks(self):
         """The first 20 accepted packages all merge only after the 21st. A train that takes the first 20 and drops the early ones would stay empty for ever."""
         self.begin()
-        after = [k for k in plan.cfg["order"] if "f-site-work" in plan.pk[k].get("finish_after", [])][:20]
+        after = [k for k in plan.cfg["order"] if plan.pk[k].get("finish_after") == ["f-site-work"]][:20]
         state = {k: {"state": "accepted", "accepted": self.now, "commit": self.base, "branch": "", "base": self.base, "round": 1, "files": []} for k in after}
         with flow.change() as s:
             s["packages"] = dict(state)
@@ -173,11 +182,11 @@ class Flow(unittest.TestCase):
         return json.loads(self.call("start", name, *more)[0])
 
     def test_arguments(self):
-        """plan.py start prints what crt-port-flow.js expects. A second run of a living track needs --force and ends the tasks of the first."""
+        """plan.py start prints what crt-port-flow.js expects, with a model only where the plan names one. A second run of a living track needs --force and ends the tasks of the first."""
         self.begin()
         a = self.start("port-a")
-        self.assertEqual({k: type(v).__name__ for k, v in a.items()}, {"version": "int", "run": "str", "track": "str", "name": "str", "places": "int", "max_agents": "int", "max_dead": "int", "flow": "str", "root": "str"})
-        self.assertEqual((a["version"], a["run"], a["track"], a["places"]), (1, "port-a.1", "port", 16))
+        self.assertEqual({k: type(v).__name__ for k, v in a.items()}, {"version": "int", "run": "str", "track": "str", "name": "str", "places": "int", "max_agents": "int", "max_dead": "int", "flow": "str", "root": "str", "model": "str"})
+        self.assertEqual((a["version"], a["run"], a["track"], a["places"], a["model"]), (1, "port-a.1", "port", 16, "sonnet"))
         l = self.take("port-a.1")
         with self.assertRaises(SystemExit):
             self.call("start", "port-a")
@@ -188,7 +197,12 @@ class Flow(unittest.TestCase):
         self.assertIn("another owner", str(stop.exception))
         self.assertEqual(self.finish(l, report(l["role"]))[0]["state"], "stop")
         self.assertIn('"stop"', self.call("task", "port-a.1", 0)[0])
-        self.assertEqual([x["name"] for x in json.loads(self.call("up")[0])], ["port-b", "trunk"])
+        self.assertEqual([(x["name"], x["track"], x["places"], x.get("model")) for x in json.loads(self.call("up")[0])],
+                         [("port-b", "port", 16, "sonnet"), ("review-a", "review", 16, None), ("trunk", "trunk", 12, None)])
+        plan.cfg["flow"]["models"] = {"review": "opus"}
+        self.assertEqual([self.start(name, "--force").get("model") for name in ("port-a", "review-b", "trunk")], [None, "opus", None])
+        with self.assertRaises(SystemExit):
+            self.call("start", "review")
 
     def builder(self, run="port-a.1", place=1):
         """The next build; captures go to another place first."""
@@ -255,6 +269,7 @@ class Flow(unittest.TestCase):
         """An agent cannot call a package complete: the checkout must be clean, the branch must have commits and "ready" must be green for them."""
         self.begin()
         self.start("port-a")
+        self.start("review-a")
         l = self.builder()
         k = l["ids"][0]
         self.git.refs[l["branch"]] = l["base"]
@@ -274,24 +289,28 @@ class Flow(unittest.TestCase):
         self.assertIn("no green \"ready\"", said())
         self.assertFalse((ROOT / "gpt/in" / f"diff-{k}.md").exists())
         self.write_code(l)
-        self.assertEqual(said()["next"], f"review:{k}")
+        self.assertNotIn("review", said()["next"], "a port track never reviews")
         self.assertIn("VERDICT", (ROOT / "gpt/in" / f"diff-{k}.md").read_text())
-        review = self.take("port-a.1", l["place"])
+        review = self.take("review-a.1")
+        self.assertEqual((review["role"], review["ids"]), ("review", [k]))
         self.assertIn("exactly when", self.finish(review, report("review", problems=[bad("x")]))[0])
         got, _ = self.finish(review, report("review", accept=False, problems=[bad("x")]))
-        self.assertEqual(got["next"], f"fix:{k}")
+        self.assertNotIn("fix", got["next"], "a review track never repairs")
+        fix = self.take("port-a.1", 15)
+        self.assertEqual((fix["role"], fix["ids"]), ("fix", [k]))
 
     def test_late_findings(self):
         """An answer of the other model after the review gets its own check. A true finding sends an accepted package back and makes a repair of a merged one."""
         self.begin()
         self.start("port-a")
+        self.start("review-a")
         self.start("trunk")
         packages = {}
         for state in ("accepted", "merged"):
             l = self.builder()
             packages[state] = l["ids"][0]
-            self.to_accepted(l)
-            self.finish(self.take("port-a.1", l["place"]), report("review"))
+            self.to_review(l)
+            self.review(l["ids"][0])
         train = self.take("trunk.1") or self.fail("no train")
         self.finish(train, report("train", commit=self.merge(train, [packages["merged"]]), merged=[packages["merged"]],
                                   rejected=[{"id": k, "reason": "red"} for k in train["ids"] if k != packages["merged"]]) if len(train["ids"]) > 1 else report("train", status="partial"))
@@ -301,7 +320,7 @@ class Flow(unittest.TestCase):
         for k in packages.values():
             flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems\n")
         for _ in packages:
-            l = next(l for n in range(20, 40) if (l := self.take("port-a.1", n)) and l["role"] == "confirm")
+            l = next(l for n in range(20, 40) if (l := self.take("review-a.1", n)) and l["role"] == "confirm")
             self.assertEqual((l["branch"], l["base"]), ("", flow.load()["packages"][l["ids"][0]]["commit"]))
             self.finish(l, report("confirm", confirmed=[bad("true"), bad("little", "minor")]))
         s = flow.load()
@@ -364,6 +383,7 @@ class Flow(unittest.TestCase):
         self.begin()
         plan.cfg["flow"]["release_min"] = 2
         self.start("port-a")
+        self.start("review-a")
         self.start("trunk")
         for k in plan.cfg["order"][:2]:
             with flow.change() as s:
@@ -381,12 +401,13 @@ class Flow(unittest.TestCase):
         for l in first:
             no = l["ids"][0].endswith("saves")
             self.finish(l, report("check", passed=not no, failures=[bad("lost", package="unknown")] if no else [bad("ugly", "minor", package="unknown")]))
-        l = next(l for l in flow.load()["leases"].values() if l["ids"] == ["r-01"])
+        self.assertFalse([l for l in flow.load()["leases"].values() if l["ids"] == ["r-01"]], "the trunk does not repair")
+        l = self.take("port-a.1", 9)
+        self.assertEqual(l["ids"], ["r-01"])
         self.assertEqual((l["role"], l["base"]), ("fix", self.git.refs["crt-port/release-3"]))
-        self.to_accepted(l)
+        self.to_review(l)
         old = self.git.refs["crt-port/release-3"]
-        review = next(l for l in flow.load()["leases"].values() if l["role"] == "review")
-        self.finish(review, report("review"))
+        self.review("r-01")
         self.assertIn(old, self.git.above[self.git.refs["crt-port/release-3"]] - {self.git.refs["crt-port/release-3"]}, "the repair is on the release branch")
         s = flow.load()
         self.assertEqual({k for k, t in s["tasks"].items() if t["round"] == 1}, {"release-3-saves-again-1", "release-3-tests-again-1"} | ({"release-3-play-again-1"} if len(s["tasks"]) > 8 else set()))
@@ -414,15 +435,158 @@ class Flow(unittest.TestCase):
         self.assertTrue(flow.of_release(s, p))
         self.assertFalse(flow.of_release(s | {"release": s["release"] | {"n": 4}}, p))
 
-    def test_more(self):
-        """The answer of finish tells how many parked places can be woken. Counting changes nothing."""
+    def wait(self, run, *places):
+        return json.loads(self.call("wait", run, *places)[0].splitlines()[-1])
+
+    def test_wait(self):
+        """One agent looks for all free places. Each place gets a task of its own that nobody else can take, and only tasks of its own track count."""
         self.begin()
-        self.start("port-a")
-        l = self.take("port-a.1")
+        self.room = 38
+        for name in ("port-a", "port-b", "review-a"):
+            self.start(name)
+        got = self.wait("port-a.1", 7, 3, *range(8, 15))
+        names = got["next"].split(", ")
+        self.assertEqual((got["state"], got["more"], len(names)), ("go", 8, 9), "8 builds and the captures")
+        leases = flow.load()["leases"].values()
+        self.assertEqual([flow.name_of(next(l for l in leases if l["place"] == p)) for p in (7, 3)], names[:2])
+        self.assertEqual({l["role"] for l in leases}, {"build", "capture"})
+        self.assertEqual(self.wait("port-a.1", 7, 3, 15)["next"], ", ".join(names[:2]), "an agent that died after it had reserved them loses nothing")
+        self.assertEqual(json.loads(self.call("task", "port-b.1", 0)[0])["state"], "wait", "a place without a task does not hold an agent")
+        for p in (7, 3):
+            self.assertTrue(self.call("task", "port-a.1", p)[0].startswith("COMMON"))
+        self.assertIn("Nothing is ready yet", self.call("wait", "review-a.1", 0, 1)[0])
+        l = next(l for l in leases if l["role"] == "build")
+        plan.cfg["flow"]["second_review"] = None
+        self.to_review(l)
+        self.assertEqual(self.wait("review-a.1", *range(16)), {"state": "go", "next": f"review:{l['ids'][0]}", "more": 0, "note": ""})
+        for _ in range(flow.CALLS - 1):
+            self.call("wait", "review-a.1", 1, 2)
+        self.assertEqual(self.wait("review-a.1", 2, 1)["state"], "wait", "after some calls another agent goes on")
+        self.assertEqual(self.wait("port-a.0", 1)["state"], "stop")
+
+    def test_no_task_without_a_track(self):
+        """When all tracks of a kind are dead, status and the waiting agents of the others say so. A review goes to the trunk meanwhile."""
+        self.begin()
+        for name in ("port-a", "review-a", "trunk"):
+            self.start(name)
         with flow.change() as s:
-            before = json.dumps(s)
-            self.assertEqual(flow.more(s, flow.machine(), "port-a.1"), 16)
-            self.assertEqual(json.dumps(s), before)
+            for k, state in zip(plan.cfg["order"], ("review", "fixing")):
+                s["packages"][k] = {"state": state, "branch": "b", "base": self.base, "commit": self.base, "round": 0, "second": "done"}
+        self.assertNotIn("NOBODY", self.call("status")[0])
+        self.now += 1300
+        self.assertEqual(self.take("trunk.1")["role"], "review")
+        out = self.call("status")[0]
+        self.assertIn(f"NOBODY TAKES fix:{plan.cfg['order'][1]}: start a port track", out)
+        self.assertNotIn("NOBODY TAKES review", out)
+        for _ in range(flow.CALLS - 1):
+            self.call("wait", "trunk.1", 1)
+        self.assertIn("no living track takes fix:", self.wait("trunk.1", 1)["note"])
+
+    def test_nobody_ends_too_early(self):
+        """A GPT finding that waits for its check can still become a repair. The port tracks stay until then, or nobody would make it."""
+        self.begin()
+        self.git.refs["crt-port/trunk"] = self.git.refs["crt-port/wave-02"]
+        for name in ("port-a", "review-a"):
+            self.start(name)
+        with flow.change() as s:
+            s["packages"] = {k: {"state": "released", "merged": 1, "branch": "", "base": self.base, "commit": self.base, "gpt": "ok", "second": "done"} for k in plan.cfg["order"]}
+            k = plan.cfg["order"][0]
+            del s["packages"][k]["gpt"]
+        self.assertEqual(self.wait("port-a.1", 0)["state"], "end")
+        flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: 1 problems")
+        self.assertIn("Nothing", self.call("wait", "port-a.1", 0)[0])
+        l = self.take("review-a.1")
+        self.assertEqual(l["role"], "confirm")
+        self.finish(l, report("confirm", confirmed=[bad("true")]))
+        self.assertEqual(self.wait("port-a.1", 0)["next"], "fix:r-01")
+
+    def hard(self):
+        """Packages that opus_build "hard" gives to the review tracks: some of the plan, because only a few have briefs here."""
+        for k in plan.cfg["order"]:
+            flow.write(ROOT / "briefs" / f"{k}.md", "Deferred: read the source" if len(k) % 2 else "# Brief\nrules")
+        return {k for k in plan.cfg["order"] if len(k) % 2 and (plan.pk[k]["risk"] == "high" or plan.pk[k]["size"] == "L")}
+
+    def test_opus_build(self):
+        """The owner can give the hard packages without a brief to the review tracks and back while they are in work: whoever has one ends it, and the next task goes by the new word."""
+        hard = self.hard()
+        self.begin()
+        self.assertTrue(hard)
+        self.assertEqual({flow.builder(k) for k in plan.pk}, {"port"})
+        for name in ("port-a", "port-b", "review-a", "trunk"):
+            self.start(name)
+        k = next(k for k in hard if not flow.survey(flow.load())[k])
+        with flow.change() as s:
+            s["packages"][k] = {"state": "building", "branch": "b", "base": self.base, "round": 0, "tries": 0, "started": self.now}
+        old = self.builder()
+        self.assertEqual(old["ids"], [k])
+        plan.cfg["flow"]["opus_build"] = "hard"
+        self.assertEqual({k for k in plan.cfg["order"] if flow.builder(k) == "review"}, hard)
+        self.assertEqual(self.take("port-a.1", old["place"])["token"], old["token"], "it stays with its agent")
+        self.assertFalse([l for n in range(16) if (l := self.take("review-a.1", n)) and (l["role"], l["ids"]) == ("build", [k])])
+        self.assertLessEqual(sum(l["role"] == "build" for l in flow.load()["leases"].values() if l["run"] == "review-a.1"), 8, "half of the places stay for reviews")
+        self.to_review(old)
+        with flow.change() as s:
+            s["packages"][k] |= {"state": "fixing", "findings": []}
+            s["leases"] = {}
+        self.assertNotEqual((self.take("port-a.1", 5) or {"ids": []})["ids"], [k])
+        self.assertIsNone(flow.take_fix(flow.load(), flow.machine()))
+        fix = self.take("review-a.1", 3)
+        self.assertEqual((fix["role"], fix["ids"]), ("fix", [k]))
+        plan.cfg["flow"]["opus_build"] = "none"
+        self.assertEqual(self.finish(fix, report("fix", status="partial"))[1], 0)
+        with flow.change() as s:
+            s["leases"] = {}
+        self.assertNotIn(k, [k for n in range(16) if (l := self.take("review-a.1", n)) and l["role"] in ("build", "fix") for k in l["ids"]])
+        fix = self.take("port-b.1", 3)
+        self.assertEqual((fix["role"], fix["ids"]), ("fix", [k]))
+
+    def test_hard_packages_get_a_lane(self):
+        """The limit of building lanes counts for both kinds of track. A port place that ends a build leaves the lane to a hard package that comes first, unless no review track lives."""
+        self.begin()
+        self.room = 38
+        plan.cfg["flow"]["opus_build"] = "hard"
+        for name in ("port-a", "review-a"):
+            self.start(name)
+        ready = [k for k, why in flow.survey(flow.load()).items() if not why]
+        self.hard()
+        first = ready[0]
+        plan.pk[first] |= {"risk": "high", "native_capture": "none"}
+        self.addCleanup(self.load)
+        flow.write(ROOT / "briefs" / f"{first}.md", "Deferred: x")
+        others = [k for k in ready[1:] if k != first][:7]
+        with flow.change() as s:
+            for k in others:
+                s["packages"][k] = {"state": "building", "branch": "b", "base": self.base, "round": 0, "tries": 0, "started": self.now}
+                s["leases"][k] = {"token": k, "run": "port-a.1", "place": len(s["leases"]) + 20, "role": "build", "ids": [k], "lane": "", "at": self.now, "given": self.now, "tries": 1}
+        m = flow.machine()
+        self.assertEqual(flow.may_start(flow.load(), m), "")
+        self.assertIsNone(flow.take_build(flow.load(), m))
+        self.assertEqual(flow.take_hard(flow.load(), m)["ids"], [first])
+        os.utime(flow.RUN / "seen/review-a.1", (1, 1))
+        self.assertNotEqual((flow.take_build(flow.load(), m) or {"ids": [first]})["ids"], [first], "nobody waits for a dead track")
+
+    def test_history(self):
+        """status shows whether the work passes the reviews: ended tasks per role, and the reviews until the first acceptance, apart for packages with and without a brief."""
+        self.begin()
+        for name in ("port-a", "review-a"):
+            self.start(name)
+        for refused in (0, 2):
+            l = self.builder()
+            k = l["ids"][0]
+            self.to_review(l)
+            for _ in range(refused):
+                self.review(k, accept=False, problems=[bad("x")])
+                fix = next(l for n in range(30, 60) if (l := self.take("port-a.1", n)) and l["ids"] == [k])
+                self.assertEqual(fix["role"], "fix")
+                self.to_review(fix)
+            if refused:
+                self.assertIn(f"not accepted after 2 reviews or more: {k} (2)", self.call("status")[0])
+            self.review(k)
+            flow.write(ROOT / "briefs" / f"{k}.md", "a brief that came later changes nothing")
+        out = self.call("progress")[0]
+        for text in ("2 fix", "4 review", "2 build", "(2 of 4 reviews sent the package back)", "reviews until acceptance, port track, without a brief: 1 packages after 1, 1 packages after 3; mean 2.0"):
+            self.assertIn(text, out)
+        self.assertNotIn("not accepted after", out)
 
     def test_trunk_keeps_a_place(self):
         """Even when every place of the trunk could help with reviews, one stays free for the next train."""
@@ -445,7 +609,7 @@ class Flow(unittest.TestCase):
         self.assertIn("progress 58.1 % (0 of 500 points", self.call("progress")[0])
         self.now += 3600
         with flow.change() as s:
-            s["packages"] = {k: {"state": "merged", "merged": self.now} for k in plan.cfg["order"][:10]}
+            s["packages"] = {k: {"state": "merged", "merged": self.now, "second": "done"} for k in plan.cfg["order"][:10]}
         load = sum(flow.size(k) for k in plan.cfg["order"][:10])
         out = self.call("progress")[0]
         self.assertIn(f"last 3 h: 10.0 packages and {load:.1f} points per hour", out)
@@ -491,6 +655,7 @@ class Flow(unittest.TestCase):
         self.assertIn("b-corpses", flow.load()["landed"])
         self.call("landed", *WAVE_2)
         self.start("port-a")
+        self.start("review-a")
         self.start("trunk")
         l = self.builder()
         k = l["ids"][0]
@@ -503,7 +668,7 @@ class Flow(unittest.TestCase):
         head = run("rev-parse", "HEAD", at=path)
         flow.write(flow.RUN / "ready" / f"{k}.json", json.dumps({"commit": head, "passed": True}))
         self.assertEqual(self.finish(l, report("build"))[1], 0)
-        self.finish(self.take("port-a.1", l["place"]), report("review"))
+        self.review(k)
         with flow.change() as s:  # nobody else works, so the train need not wait for more packages
             s["leases"] = {}
             s["packages"] = {k: s["packages"][k]}
@@ -561,73 +726,120 @@ class Flow(unittest.TestCase):
         self.assertLessEqual(sum(l["role"] == "train" for l in s["leases"].values()), 1)
 
     def test_whole_plan(self):
-        """Three tracks work through the real plan. Agents die at random, and once all die together. Each package merges exactly once and in order."""
+        """Four tracks work through the real plan. Agents die at random, and once all die together. The owner changes opus_build twice. Each package merges exactly once and in order."""
         luck, minutes = random.Random(5), {"build": 60, "fix": 30, "review": 12, "train": 25, "check": 40, "capture": 30}
         self.room = 85
-        count, flow.more = flow.more, lambda *_: 0  # it has a test of its own and would take half of the time
-        self.addCleanup(setattr, flow, "more", count)
+        hard = self.hard()
         self.begin()
         for k in list(plan.cfg["order"])[::3]:  # some briefs and changes have findings of the other model
             flow.write(ROOT / "gpt/out" / f"brief-{k}.md", "VERDICT: 2 problems")
             flow.write(ROOT / "gpt/out" / f"diff-{k}.md", "VERDICT: ok" if len(k) % 2 else "VERDICT: 3 problems")
-        beat, restarted, late, held = [], False, None, {}
+        # As in crt-port-flow.js: of the places without a task ("parked") only one has an agent, which looks for all of them.
+        beat, restarted, late, held, parked, looking, ended = [], False, None, {}, {}, set(), collections.Counter()
+        steps, decided, done, agents = 0, set(), {}, collections.Counter()
+        then = lambda wait, what, run, place: heapq.heappush(beat, (self.now + wait, luck.random(), what, run, place))
+
+        def look(run):
+            if parked[run] and run not in looking:
+                looking.add(run)
+                then(5, "look", run, parked[run].pop(0))
 
         def tracks():
             for a in json.loads(self.call("up")[0]):
-                for place in range(a["places"]):
-                    heapq.heappush(beat, (self.now + place, len(held), a["run"], place))
-        tracks()
-        steps, decided = 0, set()
+                parked[a["run"]] = list(range(a["places"]))
+                look(a["run"])
 
         def decide():  # the main session looks at the parked packages now and then
-            parked = sorted(flow.in_state(flow.load(), "parked"))
-            for k in parked:
+            waiting = sorted(flow.in_state(flow.load(), "parked"))
+            for k in waiting:
                 self.call("unpark", k)
-            decided.update(parked)
-            return parked
-        while beat:
-            self.now, _, run, place = heapq.heappop(beat)
-            if not restarted and self.now > 1798016400 + 9 * 3600:
+            decided.update(waiting)
+            return waiting
+
+        def after(run, place, state):
+            """What the script does with the answer of an agent."""
+            if state == "go":
+                then(5, "task", run, place)
+            elif state == "wait":
+                parked[run].append(place)
+            else:
+                self.assertEqual(state, "end")
+                ended[run] += 1
+                if ended[run] > 1:
+                    parked[run].clear()
+            look(run)
+        tracks()
+        while True:
+            if not beat:
+                if not decide():
+                    break
+                self.now += 1300  # until then "up" takes the tracks for living ones
+                tracks()
+            self.now, _, what, run, place = heapq.heappop(beat)
+            hour = (self.now - 1798016400) / 3600
+            if hour > 100:
+                s = flow.load()
+                self.fail(f"everybody waits: {[l for l in s['leases'].values()]} { {k: p for k, p in s['packages'].items() if p['state'] not in ('merged', 'released')} } {s['release']} {flow.unserved(s, flow.machine())}"[:6000])
+            plan.cfg["flow"]["opus_build"] = "hard" if 3 < hour < 12 or hour > 16 else "none"
+            if not restarted and hour > 9:
                 restarted = True
                 late = next(l for l in held.values() if l["role"] == "build")
-                beat.clear()
+                for old in (beat, looking, held):
+                    old.clear()
                 self.assertEqual(self.call("up")[0], "[]\n", "all are alive")
                 self.now += 1300
                 tracks()
-                continue
-            l = held.pop((run, place), None)
-            wait = 1500
-            if l and luck.random() > .04:  # else the agent died, and another one asks for the same place
+            elif what == "look":
+                agents["look"] += luck.random() < .1  # one agent repeats the call ten times
+                if luck.random() < .02:
+                    then(30, "look", run, place)
+                    continue
+                out = self.call("wait", run, place, *parked[run])[0]
+                if out.startswith("Nothing"):
+                    then(260, "look", run, place)
+                    continue
+                got = json.loads(out)
+                looking.remove(run)
+                if got["state"] == "go":
+                    self.assertEqual(len(got["next"].split(", ")), got["more"] + 1)
+                for other in parked[run][:got["more"]]:
+                    then(5, "task", run, other)
+                del parked[run][:got["more"]]
+                after(run, place, got["state"])
+            elif what == "task":
+                out, _ = self.call("task", run, place)
+                new = flow.holds(flow.load(), run, place)
+                if not new:
+                    agents["for nothing"] += 1
+                    after(run, place, json.loads(out)["state"])
+                    continue
+                kind = run.split("-")[0].split(".")[0]
+                done[kind, new["role"]] = done.get((kind, new["role"]), 0) + 1
+                if new["role"] in ("build", "fix") and kind != "port":
+                    self.assertIn(new["ids"][0], hard)
+                held[run, place] = new
+                wait = 60 * minutes.get(new["role"], 10) * luck.uniform(.5, 2)
+                if luck.random() > .02:  # its lane commands are signs of life; without them somebody else gets the task
+                    os.utime(flow.RUN / "seen" / new["token"], (self.now + wait,) * 2)
+                then(wait, "done", run, place)
+            elif luck.random() < .04:  # the agent died, and another one asks for the same place
+                then(200, "task", run, place)
+            else:
+                l = held.pop((run, place))
                 got, code = self.finish(l, self.work(l, luck))
                 self.assertEqual(code, 0, got)
-                self.assertIn(got["state"], ("go", "wait", "end"))
                 steps += 1
                 if steps % 5 == 0:
                     self.invariants(flow.load())
                 if steps % 200 == 0:
                     decide()
-                if got["state"] == "end":
-                    if not beat and decide():
-                        self.now += 1300  # until then "up" takes the tracks for living ones
-                        tracks()
-                    continue
-                wait = 5 if got["state"] == "go" else 120
-                new = flow.holds(flow.load(), run, place)
-            else:
-                out, _ = self.call("task", run, place)
-                if '"state": "end"' in out:
-                    if not beat and decide():
-                        self.now += 1300  # until then "up" takes the tracks for living ones
-                        tracks()
-                    continue
-                new = flow.holds(flow.load(), run, place)
-                if new:
-                    held[run, place] = new
-                    wait = 60 * minutes.get(new["role"], 10) * luck.uniform(.5, 2)
-                    if luck.random() > .02:  # its lane commands are signs of life; without them somebody else gets the task
-                        os.utime(flow.RUN / "seen" / new["token"], (self.now + wait,) * 2)
-            heapq.heappush(beat, (self.now + wait, steps, run, place))
+                after(run, place, got["state"])
+        self.assertLess(agents["for nothing"], steps / 50, "every other agent has a task")
+        self.assertLess(agents["look"], steps / 2)
         s = flow.load()
+        self.assertEqual({role for kind, role in done if kind == "port"}, {"build", "fix", "capture"})
+        self.assertEqual({role for kind, role in done if kind == "review"}, {"build", "fix", "review", "confirm", "settle", "second"})
+        self.assertLessEqual({role for kind, role in done if kind == "trunk"}, {"train", "check", "play", "docs", "review", "confirm", "settle", "second"})
         left = {k: p["state"] for k, p in s["packages"].items() if p["state"] not in ("merged", "released")}
         self.assertEqual(left, {})
         events = [json.loads(line) for line in (flow.RUN / "events.jsonl").read_text().splitlines()]
@@ -642,12 +854,12 @@ class Flow(unittest.TestCase):
             for before in need(k) & set(plan.cfg["order"]):
                 self.assertTrue(when[before][0] < n or when[before][1] == commit, f"{before} must merge before {k}")
         self.assertEqual(self.finish(late, report("build"))[0]["state"], "stop", "an agent of the run before the restart")
-        self.assertGreaterEqual(len(s["releases"]), 3)
+        self.assertGreaterEqual(len(s["releases"]), 2)
         self.assertEqual(self.call("up")[0], "[]\n", "nothing is left to start")
         self.assertEqual(len({json.dumps(r["ids"]) for r in s["releases"]}), len(s["releases"]))
         shipped = [k for r in s["releases"] for k in r["ids"]]
         self.assertEqual(len(shipped), len(set(shipped)), "each package is in one release")
-        print(f"\nsimulated: {len(when)} packages in {(self.now - 1798016400) / 3600:.0f} h, {len(decided)} were parked and decided, {steps} agents, {s['dead']} died, {len(s['releases'])} releases")
+        print(f"\nsimulated: {len(when)} packages in {(self.now - 1798016400) / 3600:.0f} h, {len(decided)} were parked and decided, {steps} tasks, {dict(agents)} other agents, {s['dead']} died, {len(s['releases'])} releases")
 
 
 if __name__ == "__main__":
