@@ -1,10 +1,15 @@
 use super::*;
+use crate::controls::{VehicleFeedback, VehicleInput};
 use serde_json::json;
 use std::fs;
 
 /// An electric bicycle next to the survivor, hung on the grid connector of
 /// the same submap.
 fn plugged(name: &str) -> Session<'static> {
+    bicycle(name, true)
+}
+
+fn bicycle(name: &str, cabled: bool) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-grid-cable-{name}-{}", std::process::id()));
     let path = dir.join("test.sav");
@@ -25,6 +30,9 @@ fn plugged(name: &str) -> Session<'static> {
             "target_first_x":-10,"target_first_y":-10,"target_first_z":0,
             "target_second_x":-10,"target_second_y":-10,"target_second_z":0}]});
     bike["parts"][6]["base"]["charges"] = json!(125);
+    if !cabled {
+        bike["parts"].as_array_mut().unwrap().pop();
+    }
     let cells = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],
         "furniture":[[2,2,"f_cable_connector"],[3,2,"f_battery"]],
         "active_furniture":[
@@ -83,4 +91,37 @@ fn a_checkpoint_keeps_the_drop_of_a_grid_cable() {
     s.replay("$b$ew").unwrap();
     assert!(s.mission.world.grid_cables().is_empty());
     assert!(resumed(&s).mission.world.grid_cables().is_empty());
+}
+
+/// What: a report that names its own vehicle counts only where the import
+/// placed a grid cable. Why: such a report was always refused before, and
+/// earlier campaigns must go on refusing it. How: the same report with a
+/// carried spool, after a recovered grid cable and in a campaign without one.
+#[test]
+fn a_report_of_a_grid_cable_needs_an_imported_one() {
+    for cabled in [true, false] {
+        let mut s = bicycle(if cabled { "report" } else { "forged" }, cabled);
+        let item = if cabled {
+            let item = s.mission.world.grid_cables()[0].item;
+            s.replay("$=.").unwrap();
+            item
+        } else {
+            let data = s.mission.world.map().catalog();
+            let kind = data.item_kind("jumper_cable").unwrap();
+            s.mission.world.give_starting_item(kind).unwrap()
+        };
+        let report = VehicleFeedback {
+            id: 1,
+            input: VehicleInput::Cables,
+            moves: 500,
+            moved: 0,
+            collision: false,
+            transferred: 0,
+            produced: 1,
+            cooler: None,
+            cable: serde_json::from_value(json!({"other":1,"item":item})).unwrap(),
+            tank: None,
+        };
+        assert_eq!(report.valid_cable(&s.mission.world), cabled, "{cabled}");
+    }
 }

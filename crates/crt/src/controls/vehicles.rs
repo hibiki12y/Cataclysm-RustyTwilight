@@ -306,6 +306,7 @@ impl VehicleFeedback {
         // A grid cable names its own vehicle and can only be taken off.
         if self.id == cable.other {
             return self.input == VehicleInput::Cables
+                && world.imported_grid_cables() > 0
                 && self.produced == 1
                 && world.is_vehicle_cable(cable.item)
                 && world.grid_cables().iter().all(|c| c.item != cable.item)
