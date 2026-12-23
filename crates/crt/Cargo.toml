@@ -26,11 +26,11 @@ serde_json.workspace = true
 unicode-width.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "0.38", features = ["stdio"] }
+rustix = { version = "0.38", features = ["stdio", "termios"] }
 signal-hook = "0.3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "0.38", features = ["process", "pty", "termios"] }
+rustix = { version = "0.38", features = ["process", "pty"] }
 
 [lints]
 workspace = true

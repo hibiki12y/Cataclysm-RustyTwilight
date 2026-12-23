@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{kill_process, Pid, Signal};
 use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
+use rustix::termios::{tcgetattr, LocalModes};
 
 /// Every frame of the client starts by clearing the screen.
 const CLEAR: &[u8] = b"\x1b[2J";
@@ -191,18 +192,54 @@ fn a_hang_up_signal_saves_as_q_does() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// What it checks: a window that closes while the game still loads ends it.
-/// Why: no hang-up signal reaches it, and no key is ever read. How: drop the
+/// What it checks: SIGHUP also ends the game, with the save of Q and a
+/// restored terminal, after half of an arrow key and after a sequence that
+/// crossterm does not know (keypad 5). Why: crossterm then reads on until a
+/// key is complete, and the game could not see the signal. How: keep the
+/// window open, send the bytes and then the signal.
+#[test]
+fn a_hang_up_inside_a_key_sequence_saves_as_q_does() {
+    let dir = folder("sequence");
+    let save = dir.join("q.json");
+    let mut game = played(&save);
+    game.window.write_all(b"q").unwrap();
+    assert_eq!(game.ends(Duration::from_secs(60)), Some(0));
+    let expected = fs::read(&save).unwrap();
+    for (name, keys) in [("half", "\x1b["), ("unknown", "\x1b[E")] {
+        let save = dir.join(format!("{name}.json"));
+        let mut game = played(&save);
+        game.window.write_all(keys.as_bytes()).unwrap();
+        sleep(Duration::from_millis(500));
+        kill_process(Pid::from_child(&game.child), Signal::Hup).unwrap();
+        assert_eq!(game.ends(Duration::from_secs(10)), Some(0), "{name}");
+        assert!(fs::read(&save).unwrap() == expected, "{name}");
+        let mode = tcgetattr(&game.window).unwrap();
+        assert!(mode.local_modes.contains(LocalModes::ICANON), "{name}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// What it checks: a window that closes while the game still loads ends it,
+/// with the save that Q writes at the start. Why: no hang-up signal reaches
+/// it, and the game used to print a frame and panic instead. How: drop the
 /// window right after the start.
 #[test]
-fn a_terminal_lost_while_loading_ends_the_game() {
+fn a_terminal_lost_while_loading_saves_as_q_does() {
     let dir = folder("loading");
-    let mut game = start(&dir.join("a.json"));
+    let save = dir.join("q.json");
+    let mut game = start(&save);
+    game.frame();
+    game.window.write_all(b"q").unwrap();
+    assert_eq!(game.ends(Duration::from_secs(60)), Some(0));
+    let expected = fs::read(&save).unwrap();
+    let save = dir.join("lost.json");
+    let mut game = start(&save);
     sleep(Duration::from_millis(100));
     drop(std::mem::replace(
         &mut game.window,
         File::open("/dev/null").unwrap(),
     ));
-    assert!(game.ends(Duration::from_secs(120)).is_some());
+    assert_eq!(game.ends(Duration::from_secs(120)), Some(0));
+    assert!(fs::read(&save).unwrap() == expected);
     fs::remove_dir_all(dir).unwrap();
 }

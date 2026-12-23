@@ -1,7 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -291,10 +290,28 @@ impl Keyboard {
     }
 }
 
-struct Screen;
+struct Screen {
+    /// The terminal, in case the watcher has put a socket in place of stdin.
+    #[cfg(unix)]
+    stdin: std::os::fd::OwnedFd,
+}
+
+impl Screen {
+    fn open() -> io::Result<Self> {
+        #[cfg(unix)]
+        let stdin = rustix::io::dup(io::stdin())?;
+        terminal::enable_raw_mode()?;
+        Ok(Self {
+            #[cfg(unix)]
+            stdin,
+        })
+    }
+}
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = rustix::stdio::dup2_stdin(&self.stdin);
         let _ = execute!(
             io::stdout(),
             ResetColor,
@@ -312,16 +329,46 @@ type HangUp = Arc<AtomicBool>;
 /// How often a loss of the terminal is looked for.
 const TICK: Duration = Duration::from_millis(100);
 
+/// Let each read of the terminal return after a tenth of a second without a
+/// byte. Inside a key sequence that is unfinished or unknown, crossterm reads
+/// on until a key is complete. A read that waits for ever does not see the
+/// socket that replaces stdin.
+#[cfg(unix)]
+fn end_each_read() -> io::Result<()> {
+    use rustix::termios::{tcgetattr, tcsetattr, OptionalActions, SpecialCodeIndex};
+
+    let mut mode = tcgetattr(io::stdin())?;
+    mode.special_codes[SpecialCodeIndex::VMIN] = 0;
+    mode.special_codes[SpecialCodeIndex::VTIME] = 1;
+    tcsetattr(io::stdin(), OptionalActions::Now, &mode)?;
+    Ok(())
+}
+
+/// Return after `limit` in a row in which no command ran.
+#[cfg(unix)]
+fn idle_for(busy: &AtomicBool, limit: Duration) {
+    let mut since = Instant::now();
+    while since.elapsed() < limit {
+        std::thread::sleep(TICK);
+        if busy.load(Ordering::Relaxed) {
+            since = Instant::now();
+        }
+    }
+}
+
 /// A terminal can go away without a hang-up signal, when the game has no
 /// controlling terminal. The reader of crossterm then repeats an empty read
 /// for ever. If that holds the game, give it an idle socket to read instead,
-/// so that it gets back to its loop and saves.
+/// so that it gets back to its loop and saves. `busy` is set while a command
+/// runs, which may take any time.
 #[cfg(unix)]
-fn watch_terminal() -> io::Result<HangUp> {
+fn watch_terminal(busy: Arc<AtomicBool>) -> io::Result<HangUp> {
     use std::os::unix::net::UnixStream;
+    use std::thread;
 
     let lost = HangUp::default();
     signal_hook::flag::register(signal_hook::consts::SIGHUP, Arc::clone(&lost))?;
+    end_each_read()?;
     let (idle, open) = UnixStream::pair()?;
     idle.set_nonblocking(true)?;
     let seen = Arc::clone(&lost);
@@ -334,8 +381,8 @@ fn watch_terminal() -> io::Result<HangUp> {
         // The game usually sees the loss itself and puts the terminal back.
         thread::sleep(Duration::from_millis(500));
         let _ = rustix::stdio::dup2_stdin(&idle);
-        // The last resort, far longer than any command and its save take.
-        thread::sleep(Duration::from_secs(60));
+        // The last resort, for a game that is stuck outside its commands.
+        idle_for(&busy, Duration::from_secs(60));
         drop(open);
         std::process::exit(1);
     });
@@ -343,7 +390,7 @@ fn watch_terminal() -> io::Result<HangUp> {
 }
 
 #[cfg(not(unix))]
-fn watch_terminal() -> io::Result<HangUp> {
+fn watch_terminal(_busy: Arc<AtomicBool>) -> io::Result<HangUp> {
     Ok(HangUp::default())
 }
 
@@ -377,9 +424,9 @@ fn interact<'a>(
     view: View,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
-    terminal::enable_raw_mode()?;
-    let _screen = Screen;
-    let lost = watch_terminal()?;
+    let _screen = Screen::open()?;
+    let busy = Arc::new(AtomicBool::new(false));
+    let lost = watch_terminal(Arc::clone(&busy))?;
     let mut out = io::stdout().lock();
     execute!(out, EnterAlternateScreen, Hide, DisableLineWrap)?;
     let mut keyboard = Keyboard::default();
@@ -424,7 +471,10 @@ fn interact<'a>(
             walk: &mut walk,
             storage: &mut *storage,
         };
-        if matches!(client::apply(cmd, session, desk), Reply::Quit) {
+        busy.store(true, Ordering::Relaxed);
+        let reply = client::apply(cmd, session, desk);
+        busy.store(false, Ordering::Relaxed);
+        if matches!(reply, Reply::Quit) {
             break;
         }
     }
@@ -435,6 +485,22 @@ fn interact<'a>(
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// What it checks: the last resort of a lost terminal does not end the
+    /// game while a command runs, however long it takes. Why: a long wait in a
+    /// large world would be lost without a save. How: give the wait a short
+    /// limit and see that it ends only after the command is over.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_command_holds_off_the_last_resort() {
+        let busy = Arc::new(AtomicBool::new(true));
+        let seen = Arc::clone(&busy);
+        let wait = std::thread::spawn(move || idle_for(&seen, Duration::from_millis(300)));
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!wait.is_finished());
+        busy.store(false, Ordering::Relaxed);
+        wait.join().unwrap();
+    }
 
     /// The session key that a real terminal key stands for, if any.
     fn session_key(session: &Session, code: KeyCode) -> Option<char> {
