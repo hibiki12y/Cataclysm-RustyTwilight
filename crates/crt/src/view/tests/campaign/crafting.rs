@@ -806,3 +806,56 @@ fn split_armor_lists_every_group_of_parts() {
         }
     }
 }
+
+/// A report can name what a tool of furniture paid. The save keeps it and the
+/// reason of the stop, and a load refuses a payment that no craft writes, and
+/// any such payment in a campaign of an earlier release.
+#[test]
+fn a_report_keeps_what_furniture_paid() {
+    let (data, maps) = populated_catalog();
+    for (mut game, new) in [(shelter(), true), (earlier(), false)] {
+        game.replay("+/pointy_stick.*13.").unwrap();
+        assert!(game.mission.world.current_craft().is_some());
+        let at = serde_json::to_value(game.mission.world.player()).unwrap();
+        let before = encode(&game);
+        let load = |tool: &str, kj: u32| {
+            let mut file: serde_json::Value = serde_json::from_slice(&before).unwrap();
+            let report = &mut file["game"]["state"]["craft_report"];
+            report["consumption"]["fixtures"] =
+                serde_json::json!([{"at": at, "tool": tool, "kj": kj}]);
+            report["outcome"] = serde_json::json!({"stop": "charges"});
+            let bytes = crate::checkpoint::signed(file).unwrap();
+            crate::checkpoint::decode_with_maps(&bytes, data, maps)
+        };
+        let loaded = load("fake_gridwelder", 5);
+        assert_eq!(loaded.is_ok(), new, "{:?}", loaded.err());
+        assert!(load("fake_gridwelder", 0).is_err());
+        assert!(load("rock", 5).is_err());
+        if let Ok(copy) = load("fake_gridwelder", 5) {
+            let report = copy.mission.craft_report().unwrap();
+            assert_eq!(report.consumption.fixtures[0].kj, 5);
+            assert_eq!(
+                report.outcome.as_ref().and_then(|o| o.stop),
+                Some(crt_core::crafting::CraftStop::Charges)
+            );
+            assert_eq!(encode(&copy), encode(&reload(&copy)));
+        }
+    }
+}
+
+/// Fifteen pieces of meat need more heat than the shelter has, but not more
+/// than a twentieth of it at the start. The preview says that the charges are
+/// paid in parts, on both screen sizes and in both languages.
+#[test]
+fn the_preview_says_that_charges_are_paid_in_parts() {
+    let mut game = shelter();
+    game.replay("^,56b").unwrap();
+    let world = &mut game.mission.world;
+    let shelf = world.instance(19).unwrap().position.unwrap();
+    world.place_item_by_id(shelf, "meat", 15).unwrap();
+    game.replay("+/meat_cooked.*15").unwrap();
+    screens(&game, |lang, screen| {
+        let line = lang.text("충전량을 5%마다 나눠 씀", "Charges paid per 5%");
+        assert!(screen.contains(line), "{screen}");
+    });
+}

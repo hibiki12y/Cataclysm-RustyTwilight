@@ -45,6 +45,9 @@ fn pack() -> &'static Catalog {
             furniture("f_forge", "F", json!({"crafting_pseudo_item":"char_forge",
                 "examine_action":"reload_furniture",
                 "flags":["TRANSPARENT","SEALED","NOITEM"]})),
+            furniture("f_small", "s", json!({"crafting_pseudo_item":"char_forge",
+                "examine_action":"reload_furniture","max_volume":"2 L",
+                "flags":["TRANSPARENT","SEALED","NOITEM"]})),
             furniture("f_fish", "S", json!({"crafting_pseudo_item":"fake_fish",
                 "examine_action":"use_furn_fake_item"})),
             tool("fake_weld", json!({"qualities":[["WELD",2]],"charges_per_use":5,
@@ -52,8 +55,23 @@ fn pack() -> &'static Catalog {
                     "materials":["steel"],"skill":"fabrication","cost_scaling":1,
                     "tool_quality":10,"move_cost":500}})),
             tool("fake_iron", json!({})),
-            tool("fake_fish", json!({"flags":[],"use_action":["manualnoise"]})),
-            tool("char_forge", json!({"flags":[],"sub":"forge","ammo":["charcoal","coal"]})),
+            tool("fake_fish", json!({"charges_per_use":1,
+                "use_action":[{"type":"manualnoise","moves":100,"noise":50}]})),
+            tool("char_forge", json!({"flags":[],"sub":"forge","ammo":["charcoal","coal"],
+                "charges_per_use":8,
+                "use_action":{"type":"repair_item","item_action_type":"repair_metal",
+                    "materials":["steel"],"skill":"fabrication","move_cost":500}})),
+            // Carried tools: one nearly empty, one empty and one full.
+            tool("kit", json!({"flags":[],"max_charges":100,"initial_charges":39})),
+            tool("spare_kit", json!({"flags":[],"max_charges":100,"initial_charges":0})),
+            tool("last_kit", json!({"flags":[],"max_charges":100,"initial_charges":1})),
+            tool("full_kit", json!({"flags":[],"max_charges":100,"initial_charges":100})),
+            {"type":"recipe","result":"box","id_suffix":"mixed","time":"1 m",
+                "tools":[[["fake_weld",50],["spare_kit",10],["last_kit",10]]],
+                "components":[[["plank",1]]]},
+            {"type":"recipe","result":"box","id_suffix":"carried","time":"1 m",
+                "tools":[[["kit",40],["full_kit",40]]],
+                "components":[[["plank",1]]]},
             tool("forge", json!({"flags":[]})),
             tool("welder", json!({"flags":[]})),
             {"type":"ammunition_type","id":"charcoal","name":"charcoal","default":"charcoal"},
@@ -98,9 +116,9 @@ fn empty(wave: Wave) -> World<'static> {
 
 fn standing(wave: Wave, at: Point) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({
-        "rows":[".B....", "FxW...", "......"],"fill_ter":"t_floor",
+        "rows":[".B....", "FxW...", "s....."],"fill_ter":"t_floor",
         "terrain":{"x":"t_floor"},
-        "furniture":{"B":"f_store","W":"f_weld","F":"f_forge"}
+        "furniture":{"B":"f_store","W":"f_weld","F":"f_forge","s":"f_small"}
     }))
     .unwrap();
     let mut w = World::new(spec.build(pack()).unwrap(), at).unwrap();
@@ -328,6 +346,7 @@ fn fuel_goes_in_and_comes_out() {
     assert_eq!(report.said[0].en, "It contains 55 charcoal.");
     assert_eq!(report.said[0].ko, "charcoal 55개가 들어 있습니다.");
     assert!(meets(&w, &tools(&[("char_forge", 55)])));
+    assert_saves(&w, &empty(Wave::CURRENT));
     let stack = w
         .work_offers(Worker::Survivor, &Target::Square(FORGE))
         .into_iter()
@@ -336,6 +355,24 @@ fn fuel_goes_in_and_comes_out() {
     w.start_work("furniture_unload", stack.order, 10_000)
         .unwrap();
     assert!(!meets(&w, &tools(&[("char_forge", 1)])));
+    let carried: u32 = w
+        .instances()
+        .filter(|it| it.position.is_none() && w.item_id(it.kind) == "charcoal")
+        .map(|it| u32::from(w.pack_charges(it.id).unwrap()))
+        .sum();
+    assert_eq!(carried, 55);
+    assert_saves(&w, &empty(Wave::CURRENT));
+}
+
+/// A save of this world loads and gives the same bytes again.
+fn assert_saves(w: &World<'static>, recipient: &World<'static>) -> World<'static> {
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let new = restore(recipient, state);
+    assert_eq!(
+        serde_json::to_vec(&new.snapshot().unwrap()).unwrap(),
+        serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
+    );
+    new
 }
 
 /// A survivor of fabrication 4 beside the welder with 100 kJ, a blade with
@@ -447,3 +484,254 @@ fn mark_owing(value: &mut Value) -> bool {
         _ => false,
     }
 }
+
+fn crafting(wave: Wave, kj: u64, carried: &[&str]) -> World<'static> {
+    let mut w = room(wave, kj);
+    for id in carried {
+        w.give_starting_item(pack().item_kind(id).unwrap()).unwrap();
+    }
+    w
+}
+
+/// BN keeps the tool that it selected at the start and charges it at each
+/// twentieth, although another tool of the group would cost nothing there:
+/// the welder pays 50/20 = 2 kJ and the kit 10/20 = 0. So an empty grid stops
+/// the work. A resumed craft selects another tool only if that one has a
+/// charge. A save keeps the selection, and a forged one is refused.
+#[test]
+fn only_the_selected_tool_pays_and_a_new_one_needs_a_charge() {
+    let mut w = crafting(Wave::CURRENT, 30, &["spare_kit"]);
+    w.craft_for(recipes(), "box_mixed", 1, 600).unwrap();
+    assert_eq!(energy(&w), 30 - 12 - 2 * 2);
+    let mut w = assert_saves(&w, &empty(Wave::CURRENT));
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let text = state.to_string();
+    assert!(text.contains(r#""tools":["fake_weld"]"#), "{text}");
+    let forged = text.replace(r#""tools":["fake_weld"]"#, r#""tools":["kit"]"#);
+    assert!(empty(Wave::CURRENT)
+        .restore_snapshot(&serde_json::from_str(&forged).unwrap(), |_| unreachable!())
+        .is_err());
+    let stopped = w.craft(recipes(), "box_mixed", 1).unwrap();
+    assert_eq!(stopped.outcome.unwrap().stop, Some(CraftStop::Charges));
+    assert!(!stopped.completed);
+    assert!(w.craft(recipes(), "box_mixed", 1).is_err());
+    w.place_single_by_id(SIDE, "last_kit").unwrap();
+    assert!(w.craft(recipes(), "box_mixed", 1).unwrap().completed);
+}
+
+/// The payment in parts is a rule of this package also for carried tools: an
+/// earlier campaign refuses a craft of 40 charges with 39, and it cannot hold
+/// the mark of a craft that owes.
+#[test]
+fn an_earlier_campaign_pays_carried_tools_at_once() {
+    let mut old = crafting(earlier(), 0, &["kit"]);
+    assert!(old.craft_for(recipes(), "box_carried", 1, 100).is_err());
+    let mut new = crafting(Wave::CURRENT, 0, &["kit"]);
+    new.craft_for(recipes(), "box_carried", 1, 100).unwrap();
+    assert!(serde_json::to_string(&new.snapshot().unwrap())
+        .unwrap()
+        .contains("\"owing\":true"));
+    for wave in [earlier(), Wave::CURRENT] {
+        let mut w = crafting(wave, 0, &["full_kit"]);
+        w.enable_repair_outcomes(1).unwrap();
+        w.craft_for(recipes(), "box_carried", 1, 100).unwrap();
+        let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(mark_owing(&mut state), "no job");
+        let state = state
+            .to_string()
+            .replace(r#""owing":true"#, r#""owing":true,"tools":["full_kit"]"#);
+        let state: Value = serde_json::from_str(&state).unwrap();
+        let mut recipient = empty(wave);
+        recipient.enable_repair_outcomes(1).unwrap();
+        let loaded =
+            recipient.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!());
+        assert_eq!(loaded.is_ok(), wave == Wave::CURRENT, "{loaded:?}");
+    }
+}
+
+/// BN offers no repair at a forge: its examination only takes fuel. So there
+/// is no job for it, and the ordinary repair does not burn its coal.
+#[test]
+fn a_forge_offers_no_repair() {
+    let (w, blade) = smith(Wave::CURRENT);
+    let mut w = charged(&w, 0);
+    w.place_single_by_id(FORGE, "charcoal").unwrap();
+    assert!(meets(&w, &tools(&[("char_forge", 8)])));
+    let jobs: Vec<_> = w
+        .work_offers(Worker::Survivor, &Target::Square(FORGE))
+        .into_iter()
+        .map(|o| o.job.id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(jobs, ["furniture_fuel", "furniture_unload"]);
+    let known = ["blade".to_owned()].into();
+    let preview = w.repair_preview(recipes(), blade, &known);
+    assert!(preview.map_or(true, |p| p.tool != "char_forge"));
+}
+
+fn forge_save(w: &World<'static>, change: impl Fn(&mut Value)) -> Value {
+    let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(find_work(&mut state, &change), "no work in the save");
+    state
+}
+
+fn find_work(value: &mut Value, change: &impl Fn(&mut Value)) -> bool {
+    match value {
+        Value::Object(map) if map.contains_key("job") && map.contains_key("order") => {
+            change(value);
+            true
+        }
+        Value::Object(map) => map.values_mut().any(|v| find_work(v, change)),
+        Value::Array(list) => list.iter_mut().any(|v| find_work(v, change)),
+        _ => false,
+    }
+}
+
+fn loads(recipient: &World<'static>, state: Value) -> bool {
+    recipient
+        .clone()
+        .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .is_ok()
+}
+
+/// A saved job holds only what its job can write. A stack or a fuel that is
+/// no longer on the furniture is refused when the work goes on.
+#[test]
+fn a_forged_job_of_furniture_is_refused() {
+    let mut w = empty(Wave::CURRENT);
+    w.place_single_by_id(FORGE, "charcoal").unwrap();
+    let plank = w.place_single_by_id(SIDE, "plank").unwrap();
+    let unload = w
+        .work_offers(Worker::Survivor, &Target::Square(FORGE))
+        .into_iter()
+        .find(|o| o.job.id == "furniture_unload")
+        .unwrap();
+    w.start_work("furniture_unload", unload.order, 50).unwrap();
+    let fresh = empty(Wave::CURRENT);
+    assert!(loads(&fresh, forge_save(&w, |_| {})));
+    for (path, value) in [
+        ("/total", json!(1)),
+        ("/order/pick", json!("plank")),
+        ("/order/pick", json!("999")),
+        ("/order/answer", json!({"amount":1})),
+        ("/job", json!("furniture_closed")),
+        ("/job", json!("furniture_noise")),
+        ("/job", json!("furniture_repair")),
+        ("/job", json!("furniture_fuel")),
+    ] {
+        let state = forge_save(&w, |work| {
+            match work.pointer_mut(path) {
+                Some(old) => *old = value.clone(),
+                None => work["order"]["answer"] = value.clone(),
+            };
+        });
+        assert!(!loads(&fresh, state), "{path} {value}");
+    }
+    let other = forge_save(&w, |work| work["order"]["pick"] = json!(plank.to_string()));
+    let mut other = restore(&fresh, other);
+    let _ = other.continue_work(10_000);
+    assert!(other
+        .instances()
+        .any(|it| it.id == plank && it.position == Some(SIDE)));
+}
+
+/// Two litres hold 80 charges of charcoal, so 30 leave room for 50. A stack
+/// that the survivor cannot take with him stays on the forge.
+#[test]
+fn the_furniture_and_the_hands_limit_the_fuel() {
+    const SMALL: Point = Point { x: 0, y: 2 };
+    let mut w = empty(Wave::CURRENT);
+    w.place_single_by_id(SMALL, "charcoal").unwrap();
+    w.place_item_by_id(SIDE, "charcoal", 3).unwrap();
+    let fuel = w
+        .work_offers(Worker::Survivor, &Target::Square(SMALL))
+        .into_iter()
+        .find(|o| o.job.id == "furniture_fuel")
+        .unwrap();
+    assert_eq!(fuel.ask, crt_core::work::Ask::Amount { most: 50 });
+    let (mut w, _) = smith(Wave::CURRENT);
+    w.set_manual_pickup(true);
+    w.place_item_by_id(FORGE, "charcoal", 200).unwrap();
+    let unload = w
+        .work_offers(Worker::Survivor, &Target::Square(FORGE))
+        .into_iter()
+        .find(|o| o.job.id == "furniture_unload")
+        .unwrap();
+    assert!(unload.plan.is_err(), "{:?}", unload.plan);
+}
+
+/// A stored report names only payments that a craft can write: energy of a
+/// grid tool or fuel of a fuel tool, never of an ordinary item, both or none.
+/// An earlier campaign has none of them.
+#[test]
+fn a_report_holds_only_possible_payments_of_furniture() {
+    let mut w = room(Wave::CURRENT, 20);
+    w.place_single_by_id(FORGE, "charcoal").unwrap();
+    let needs = tools(&[("fake_weld", 5), ("char_forge", 5)]);
+    let paid = w.consume_requirements(recipes(), &needs, 1).unwrap();
+    assert_eq!(paid.fixtures.len(), 2);
+    assert!(w.furniture_report_fits(&paid, Some(CraftStop::Charges)));
+    assert!(!room(earlier(), 0).furniture_report_fits(&paid, None));
+    assert!(!room(earlier(), 0).furniture_report_fits(&Default::default(), Some(CraftStop::Tool)));
+    let index = |tool: &str| paid.fixtures.iter().position(|f| f.tool == tool).unwrap();
+    let (grid, fuel) = (index("fake_weld"), index("char_forge"));
+    let fuel_used = paid.fixtures[fuel].fuel[0].clone();
+    let refused = |change: &dyn Fn(&mut crt_core::crafting::Consumption)| {
+        let mut forged = paid.clone();
+        change(&mut forged);
+        assert!(!w.furniture_report_fits(&forged, None), "{forged:?}");
+    };
+    refused(&|p| p.fixtures[grid].tool = "plank".into());
+    refused(&|p| p.fixtures[grid].tool = "welder".into());
+    refused(&|p| p.fixtures[grid].kj = 0);
+    refused(&|p| p.fixtures[grid].fuel = vec![fuel_used.clone()]);
+    refused(&|p| p.fixtures[fuel].kj = 1);
+    refused(&|p| p.fixtures[fuel].fuel.clear());
+    refused(&|p| p.fixtures[fuel].fuel[0].count = 0);
+    refused(&|p| p.fixtures[fuel].fuel[0].id = 0);
+    refused(&|p| p.fixtures[fuel].fuel[0].kind = "plank".into());
+    refused(&|p| p.fixtures.push(p.fixtures[0].clone()));
+    let mut huge = paid.clone();
+    huge.fixtures[grid].kj = u32::MAX;
+    assert_eq!(huge.total_charges(), u64::from(u32::MAX) + 5);
+    assert_eq!(huge.charges(), u32::MAX);
+}
+
+/// The noise of the mounted fish costs a charge and is heard at its square.
+/// Without the charge it is refused before any time passes.
+#[test]
+fn the_noise_costs_a_charge_and_is_heard() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[".BS"],"fill_ter":"t_floor","furniture":{"B":"f_store","S":"f_fish"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(pack()).unwrap(), ME_FISH).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let calendar = Calendar::new(0, 12, 14).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    let at = Point { x: 2, y: 0 };
+    let press = order(at, "", Answer::None);
+    assert!(w
+        .start_work("furniture_noise", press.clone(), 1000)
+        .is_err());
+    let mut state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    state["settlement"]["zones"]["valley"]["stored_kj"] = json!(3);
+    let mut w = restore(&w, state);
+    let report = w.start_work("furniture_noise", press, 1000).unwrap();
+    assert_eq!((report.moves, report.end), (100, WorkEnd::Finished));
+    assert_eq!(w.grid_at(at).unwrap().stored_kj, 2);
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let sounds = state["senses"]["zones"]["valley"]["sounds"]
+        .as_array()
+        .unwrap();
+    assert!(
+        sounds
+            .iter()
+            .any(|s| s["position"] == json!({"x":2,"y":0}) && s["volume"] == 50),
+        "{sounds:?}"
+    );
+}
+
+const ME_FISH: Point = Point { x: 1, y: 0 };
