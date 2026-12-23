@@ -728,6 +728,10 @@ impl<'a> World<'a> {
         let primary = cost.is_some();
         // What the blow was made with: a kick drops the weapon.
         let mut used = weapon;
+        // A throw writes its records during the blow. The blow goes before them.
+        let records = self.combat_report().map_or(0, |log| log.attacks.len());
+        let stood = self.player;
+        let mut thrown = false;
         let outcome = if report.result == HitResult::Hit {
             let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
             let chance = critical_chance(survivor, self.perception(), weapon, clean);
@@ -769,7 +773,22 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            if let Some(t) = active.filter(|t| self.throws(index, t)) {
+                thrown = true;
+                self.throwing_blow(
+                    index,
+                    &mut report,
+                    super::knockback::ThrowingBlow {
+                        technique: t,
+                        now,
+                        primary,
+                    },
+                    &mut rolls,
+                    &mut blasts,
+                )
+            } else {
+                self.damage_monster(index, &mut report, &mut blasts)
+            }
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -778,7 +797,7 @@ impl<'a> World<'a> {
             self.last_target = Some(kind);
             Outcome::Missed
         };
-        if outcome == Outcome::Hit {
+        if outcome == Outcome::Hit && !thrown {
             if let Some(t) = technique.filter(|t| {
                 self.martial_selection_enabled()
                     || !t.effects.critical_only
@@ -825,6 +844,10 @@ impl<'a> World<'a> {
                 self.practice_swing(lesson, false);
                 self.trigger_buffs(BuffEvent::Miss, now, completion);
             } else {
+                // game::on_move_effects, after a throw that took the survivor along.
+                if self.player != stood {
+                    self.trigger_buffs(BuffEvent::Move, now, completion);
+                }
                 self.trigger_buffs(BuffEvent::Hit, now, completion);
                 // The extra targets of a sweep teach first, as in BN.
                 if extra.is_empty() {
@@ -840,7 +863,12 @@ impl<'a> World<'a> {
             self.trigger_buffs(BuffEvent::Attack, now, completion);
             let state = self.combat_state();
             state.rolls = rolls;
-            state.record(report);
+            if thrown {
+                let log = state.report.get_or_insert_with(Default::default);
+                log.attacks.insert(records.min(log.attacks.len()), report);
+            } else {
+                state.record(report);
+            }
             blasts.resolve(self);
             if !extra.is_empty() {
                 if self.hp > 0 {

@@ -29,6 +29,8 @@ mod hand_armor_definitions;
 mod injuries;
 #[path = "../injury_data.rs"]
 mod injury_data;
+#[path = "../knockback.rs"]
+mod knockback;
 #[path = "../line_of_fire.rs"]
 mod line_of_fire;
 #[path = "../martial.rs"]

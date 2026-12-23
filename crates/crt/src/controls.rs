@@ -685,6 +685,7 @@ impl<'a> Session<'a> {
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::Throw { .. }
+                | Action::Hurl { .. }
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
