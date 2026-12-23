@@ -142,20 +142,28 @@ impl World<'_> {
             }
         }
         if zone != self.active_zone() {
-            self.items.remove_ground(pos, kind, count);
-            let floor = self.zones.parked.get_mut(zone).expect("corpse location");
-            let ground = &mut std::sync::Arc::make_mut(floor).ground;
-            Items::add_to_stacks(ground.stacks.entry(pos).or_default(), kind, count);
-            let ids: Vec<_> = self
-                .items
-                .batches
-                .range(first..=last)
-                .map(|(&id, _)| id)
-                .collect();
-            for id in ids {
-                let batch = self.items.batches.remove(&id).expect("new remains");
-                ground.batches.insert(id, batch);
-            }
+            self.send_to_zone(zone, first..=last);
+        }
+    }
+
+    /// Move new items from this floor to the same squares of a parked map.
+    /// Name every item of a pile, because piles move whole.
+    pub(super) fn send_to_zone(&mut self, zone: &str, ids: impl IntoIterator<Item = u64>) {
+        let floor = self.zones.parked.get_mut(zone).expect("visited zone");
+        let ground = &mut std::sync::Arc::make_mut(floor).ground;
+        for id in ids {
+            // Only the first number of a pile finds it.
+            let Some(batch) = self.items.batches.remove(&id) else {
+                continue;
+            };
+            let pos = batch.position.expect("batch on the floor");
+            self.items.remove_ground(pos, batch.kind, batch.count);
+            Items::add_to_stacks(
+                ground.stacks.entry(pos).or_default(),
+                batch.kind,
+                batch.count,
+            );
+            ground.batches.insert(id, batch);
         }
     }
 }

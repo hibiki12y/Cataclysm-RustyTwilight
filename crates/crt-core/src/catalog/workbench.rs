@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::weapon::{mass_mg, volume_ml};
@@ -12,7 +12,7 @@ use super::weapon::{mass_mg, volume_ml};
 const MOST_MASS_MG: u64 = 1_000_000_000;
 const MOST_VOLUME_ML: u64 = 1_000_000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) struct Workbench {
     pub multiplier: f32,
     mass_mg: u64,
@@ -38,7 +38,7 @@ impl Workbench {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) struct Benches {
     pub hands: Workbench,
     pub ground: Workbench,

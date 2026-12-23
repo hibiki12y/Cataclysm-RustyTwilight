@@ -1,6 +1,6 @@
 //! Reversible crafts keep the actual inputs of each physical copy. A
 //! charge-counted output may merge with another stack, so BN skips it.
-use super::World;
+use super::{own_state::OwnState, World};
 use crate::{
     crafting::{Consumption, Recipe, RecipeCatalog, Usage},
     Item, Point,
@@ -30,6 +30,12 @@ pub(super) struct Part {
     prior: Option<History>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) alterations: Option<crate::crafting::Alterations>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    own: Option<Box<OwnState>>,
 }
 
 impl Part {
@@ -43,6 +49,7 @@ impl Part {
             age_seconds: None,
             prior: None,
             alterations: None,
+            own: None,
         }
     }
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
@@ -73,6 +80,9 @@ impl Part {
             if let Some(entry) = self.prior {
                 world.items.provenance.insert(id, entry);
             }
+        }
+        if let Some(own) = &self.own {
+            world.return_own_state(&ids[start..], own);
         }
         Ok(())
     }
@@ -138,6 +148,9 @@ impl Part {
                     w.valid_alterations(kind, part.damage, altered),
                     "invalid altered component"
                 );
+            }
+            if let Some(own) = &part.own {
+                own.validate(w, kind, part.charges)?;
             }
             if let Some(prior) = &part.prior {
                 prior.validate(w, recipes, &part.kind, depth)?;
@@ -283,6 +296,8 @@ impl World<'_> {
         let mut part = Part::plain(used.kind.clone(), used.count);
         part.recoverable = used.recoverable;
         part.age_seconds = self.ingredient_rot(used).map(|rot| rot.seconds);
+        // Liquids never come back.
+        part.own = self.own_state(used.id).filter(|_| !def.liquid);
         if !def.count_by_charges {
             let (_, source) = self
                 .items

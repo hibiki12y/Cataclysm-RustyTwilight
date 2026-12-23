@@ -50,6 +50,9 @@ fn pack() -> &'static Catalog {
             {"type":"GENERIC","id":"glow","weight":"1 g","volume":"1 ml","flags":["LIGHT_6"]},
             {"type":"furniture","id":"f_table","name":"table","symbol":"T","move_cost_mod":2,"flags":["TRANSPARENT"],
                 "workbench":{"multiplier":1.25,"mass":"200 kg","volume":"75L"}},
+            {"type":"mutation","id":"PAWS","name":"Paws","craft_skill_bonus":[["fabrication",-2]]},
+            {"type":"mutation","id":"CLUMPS","name":"Clumps","craft_skill_bonus":[["fabrication",-99],["tailor",5]]},
+            {"type":"mutation","id":"SHELL","name":"Shell","crafting_speed_modifier":0.5},
             {"type":"GENERIC","id":"plank","weight":"1 g","volume":"1 ml"},
             {"type":"GENERIC","id":"anvil","weight":"400 kg","volume":"1 ml"},
             {"type":"GENERIC","id":"boulder","weight":"2000 kg","volume":"5 L"},
@@ -623,6 +626,133 @@ fn abandoned_work_never_drops_its_ingredients_into_nothing() {
     w.cancel_craft().unwrap().unwrap();
     assert_eq!((loose(&w, "plank"), held(&w, "plank")), (4, 0));
     reload(&room, &w);
+}
+
+/// Two rooms with a job in the first one, seen from the second one.
+fn from_next_door(rows: &'static str) -> (Room, World<'static>) {
+    let room = Room::default();
+    let mut w = room.empty();
+    w.place_item_by_id(pos(1), "plank", 4).unwrap();
+    w.place_item_by_id(pos(1), "glue", 1).unwrap();
+    w.place_item_by_id(pos(1), "saw", 1).unwrap();
+    w.place_item_by_id(pos(1), "lamp", 1).unwrap();
+    w.craft_for(recipes(), "box", 1, 1).unwrap();
+    let next = Room {
+        rows,
+        ..Room::default()
+    };
+    w.enter_zone("cellar", Some(next.empty())).unwrap();
+    (room, w)
+}
+
+/// Abandon a job from another map. The ingredients must lie where the work
+/// was, not vanish and not follow the survivor. Save on both sides and count
+/// them after the walk back.
+#[test]
+fn work_abandoned_from_another_map_leaves_its_ingredients_there() {
+    let (room, mut w) = from_next_door(".T..");
+    let job = w.current_craft().unwrap().clone();
+    let inside = [held(&w, "plank"), held(&w, "glue")];
+    assert_eq!(inside, [4, 5]);
+    // The first map never sees the second one, so load on top of it.
+    let again = |w: &World<'static>| {
+        let mut new = room.empty();
+        new.restore_snapshot(&serde_json::from_slice(&bytes(w)).unwrap(), |id| {
+            assert_eq!(id, "cellar");
+            Ok(Room::default().empty())
+        })
+        .unwrap();
+        assert_eq!(bytes(&new), bytes(w));
+        new
+    };
+    let mut w = again(&{
+        w.cancel_craft().unwrap().unwrap();
+        w
+    });
+    assert!(w.current_craft().is_none());
+    assert_eq!((loose(&w, "plank"), loose(&w, "glue")), (0, 0));
+    w.enter_zone("valley", None).unwrap();
+    // Half of the glue never went into the job.
+    assert_eq!((loose(&w, "plank"), loose(&w, "glue")), (4, 10));
+    let planks: Vec<_> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "plank")
+        .collect();
+    assert!(planks.iter().all(|it| it.position == Some(job.origin)));
+    let mut w = again(&w);
+    assert!(w.craft(recipes(), "box_easy", 1).unwrap().completed);
+}
+
+/// The place of the work on the other map lost its room for items. The
+/// ingredients then land beside the survivor on this map. Without room here
+/// either, the request is refused and the job keeps everything.
+#[test]
+fn work_abandoned_from_another_map_needs_room_somewhere() {
+    for (rows, there) in [(".T..", true), ("xxxx", false)] {
+        let (room, mut w) = from_next_door(rows);
+        let mut state = save(&w);
+        // Nothing lies beyond the edge of the first map.
+        state["inventory"]["craft"]["origin"] = json!(pos(9));
+        let next = Room {
+            rows,
+            ..Room::default()
+        };
+        w = room.empty();
+        w.restore_snapshot(
+            &serde_json::from_value(state).unwrap(),
+            |_| Ok(next.empty()),
+        )
+        .unwrap();
+        let before = bytes(&w);
+        let result = w.cancel_craft();
+        if there {
+            result.unwrap().unwrap();
+            assert_eq!(loose(&w, "plank"), 4);
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert_eq!(error, "no place for products");
+            assert_eq!(bytes(&w), before);
+            assert_eq!(held(&w, "plank"), 4);
+        }
+    }
+}
+
+/// Paws take dice from the success roll and a heavy shell halves the speed,
+/// in every build. With no dice left the first turn fails, as without any
+/// skill. A game before wave 2 ignores both.
+#[test]
+fn mutations_change_the_dice_and_the_speed() {
+    let mutant = |wave, traits: &[&str]| {
+        let room = Room {
+            wave,
+            ..Room::default()
+        };
+        let mut w = room.stocked();
+        w.enable_mutations(traits).unwrap();
+        w
+    };
+    let new = Some("0.209.0");
+    let w = mutant(new, &["PAWS"]);
+    assert_eq!(
+        ["fabrication", "tailor"].map(|skill| w.craft_dice(skill)),
+        [-2, 0]
+    );
+    let mut w = mutant(new, &["PAWS", "CLUMPS", "SHELL"]);
+    assert_eq!(
+        ["fabrication", "tailor"].map(|skill| w.craft_dice(skill)),
+        [-101, 5]
+    );
+    let speed = w.craft_speed(recipes(), "box", 1).unwrap();
+    assert_eq!((speed.traits, speed.rate()), (0.5, 5_000));
+    let report = w.craft_for(recipes(), "box", 1, 100).unwrap();
+    assert!(!report.outcome.unwrap().lost.is_empty());
+
+    let mut slow = mutant(new, &["SHELL"]);
+    let report = slow.craft(recipes(), "box_easy", 1).unwrap();
+    assert_eq!((report.moves, report.completed), (TOTAL * 2, true));
+    let mut old = mutant(None, &["CLUMPS", "SHELL"]);
+    let report = old.craft(recipes(), "box", 1).unwrap();
+    assert_eq!((report.moves, report.completed), (TOTAL, true));
 }
 
 /// A game that began before wave 2 keeps the ingredients on the floor until

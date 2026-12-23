@@ -26,7 +26,8 @@ fn every_field() -> Value {
         "mut_enchantments":[{"special_vision":["INFRARED"]}],
         "flags":["ONE","TWO"],
         "ugliness":3, "visibility":2, "kcal_scale":0.5, "bodytemp_sleep":100,
-        "scent_modifier":0.5
+        "scent_modifier":0.5, "crafting_speed_modifier":0.5,
+        "craft_skill_bonus":[["tailor",-2],["cooking",1]]
     })
 }
 
@@ -129,6 +130,8 @@ fn shipped_records_are_complete() {
     assert_eq!(count(|t| !t.vitamin_rates.is_empty()), 1);
     assert_eq!(count(|t| !t.vitamins_absorb_multi.is_empty()), 6);
     assert_eq!(count(|t| !t.special_vision.is_empty()), 4);
+    assert_eq!(count(|t| t.values.crafting_speed_modifier != 1.), 2);
+    assert_eq!(count(|t| !t.craft_skill_bonus.is_empty()), 3);
     // One record sets the default, so compare the records themselves.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let records = ["mutations/mutations.json", "obsoletion/mutations.json"]
@@ -209,6 +212,13 @@ fn shipped_values() {
         .special_vision
         .contains("ELECTROSENSE"));
     assert!(traits("CANNIBAL").flags.contains("CANNIBAL"));
+    assert_eq!(traits("CHIMERAARMOR").values.crafting_speed_modifier, 0.5);
+    assert_eq!(traits("PAWS").craft_skill_bonus["tailor"], -2);
+    let large = &traits("PAWS_LARGE").craft_skill_bonus;
+    assert_eq!(
+        (large.len(), large["tailor"], large["cooking"]),
+        (9, -4, -2)
+    );
 }
 
 /// Resolve copies of copies, declared before their parents. Entries by body
@@ -230,10 +240,11 @@ fn copies_combine_with_their_ancestors() {
          "wet_protection":[{"part":"torso","good":1}],
          "vitamin_rates":[["vitC",5]],
          "vitamins_absorb_multi":[["milk",[["iron",0.5]]]],
+         "craft_skill_bonus":[["tailor",9],["traps",3]],
          "can_only_eat":["honey"], "scent_mask":-5, "enchantments":[],
          "mut_enchantments":[{"id":"sonar"},{"condition":"ACTIVE","special_vision":["DRONE_CAM"]}],
          "proportional":{"ugliness":0.5,"kcal_scale":2},
-         "relative":{"bodytemp_sleep":-20,"scent_modifier":0.25}},
+         "relative":{"bodytemp_sleep":-20,"crafting_speed_modifier":0.25,"scent_modifier":0.25}},
         {"type":"enchantment","id":"sonar","condition":"ALWAYS","special_vision":["SONAR"]},
         {"type":"enchantment","id":"named","special_vision":["NAMED"]},
         base,
@@ -277,6 +288,10 @@ fn copies_combine_with_their_ancestors() {
     // BN cuts off the fraction: half of three is one.
     assert_eq!((v.ugliness, v.kcal_scale), (1, 1.));
     assert_eq!((v.bodytemp_sleep, v.scent_modifier), (80, 0.75));
+    assert_eq!(v.crafting_speed_modifier, 0.75);
+    // BN puts new skills into the inherited map but never replaces one.
+    let dice = &middle.craft_skill_bonus;
+    assert_eq!((dice["tailor"], dice["cooking"], dice["traps"]), (-2, 1, 3));
     assert!(middle.special_vision.iter().eq(["INFRARED", "SONAR"]));
     let plain = &data.mutation("plain").unwrap().traits;
     assert!(plain.special_vision.iter().eq(["INFRARED", "NAMED"]));
@@ -321,6 +336,11 @@ fn malformed_fields_are_refused_only_by_the_check() {
         ("bodytemp_modifiers", json!([5, 4])),
         ("ugliness", json!(1.5)),
         ("kcal_scale", json!(1e300)),
+        // A Lua build also reads these as RPG perks and refuses the data.
+        #[cfg(not(feature = "lua"))]
+        ("crafting_speed_modifier", json!(-1)),
+        #[cfg(not(feature = "lua"))]
+        ("craft_skill_bonus", json!([["tailor"]])),
         ("vitamin_rates", json!({"vitC":1})),
         ("can_only_eat", json!([1])),
     ] {

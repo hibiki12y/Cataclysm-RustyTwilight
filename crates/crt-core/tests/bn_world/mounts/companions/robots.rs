@@ -8,6 +8,8 @@ use crt_core::{
     RobotShutdown,
 };
 
+#[path = "craft_parts.rs"]
+mod craft_parts;
 #[path = "gunfire.rs"]
 mod gunfire;
 #[path = "pulses.rs"]

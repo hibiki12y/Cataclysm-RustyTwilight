@@ -3,6 +3,7 @@
 mod freshness;
 mod history;
 mod outcome;
+mod own_state;
 mod speed;
 mod workshop;
 pub(super) use history::History;
@@ -164,14 +165,12 @@ impl World<'_> {
     pub fn validate_craft(&self, recipes: &RecipeCatalog) -> Result<()> {
         if let Some(job) = self.current_craft() {
             let recipe = recipes.get(&job.recipe).context("missing saved recipe")?;
-            let mut hash = Fingerprint::new();
-            hash.record(recipe)?;
             ensure!(
                 self.zone_map(&job.zone)
                     .and_then(|map| map.at(job.origin))
                     .is_some()
                     && recipe.batch_time(job.batch)? == job.total
-                    && hash.finish() == job.rules,
+                    && self.job_rules(recipe)? == job.rules,
                 "invalid saved work site or recipe rules"
             );
             recipe.output(self.map.catalog(), job.batch)?;
@@ -306,14 +305,34 @@ impl World<'_> {
         Ok(report)
     }
 
+    /// The recipe and, from wave 2 on, the data that decides how fast and how
+    /// well the work goes. A job cannot go on with other rules.
+    fn job_rules(&self, recipe: &Recipe) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(recipe)?;
+        if self.in_wave(2) {
+            let data = self.map.catalog();
+            data.check_mutation_traits()?;
+            hash.record(data.benches())?;
+            for m in data.mutations() {
+                let (speed, dice) = (
+                    m.traits.values.crafting_speed_modifier,
+                    &m.traits.craft_skill_bonus,
+                );
+                if speed != 1. || !dice.is_empty() {
+                    hash.record(&(&m.id, speed, dice))?;
+                }
+            }
+        }
+        Ok(hash.finish())
+    }
+
     /// The job at hand, or a new one at this place. It must still be the same
     /// recipe, batch and square.
     fn open_job(&self, recipe: &Recipe, batch: u16) -> Result<CraftActivity> {
         recipe.output(self.map.catalog(), batch)?;
         let total = recipe.batch_time(batch)?;
-        let mut hash = Fingerprint::new();
-        hash.record(recipe)?;
-        let rules = hash.finish();
+        let rules = self.job_rules(recipe)?;
         let Some(job) = self.current_craft() else {
             return Ok(CraftActivity {
                 recipe: recipe.id.clone(),

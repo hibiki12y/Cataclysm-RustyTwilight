@@ -1,5 +1,9 @@
 //! Crafting speed from light, workplace, morale, mutations and the state of
 //! the survivor. BN reads all of them again on every turn of the work.
+//!
+//! Two factors of BN are missing: fast tools (crafting_tools_speed_multiplier
+//! with `crafting_speed_modifier` and `crafting_speed_bonus_per_level`) and
+//! companions who assist.
 use super::World;
 use crate::{
     catalog::Mutation,
@@ -160,7 +164,7 @@ impl World<'_> {
 
     fn craft_traits(&self) -> f32 {
         self.craft_mutations()
-            .filter_map(speed_modifier)
+            .map(|m| m.traits.values.crafting_speed_modifier)
             .product::<f32>()
     }
 
@@ -256,16 +260,6 @@ impl World<'_> {
         let two_hands = mass_mg / 113_000 > u64::from(strength) * 4;
         self.load().capacity_mg >= mass_mg && !(two_hands && self.hands_restricted())
     }
-}
-
-#[cfg(feature = "lua")]
-fn speed_modifier(m: &Mutation) -> Option<f32> {
-    m.perks.crafting_speed_modifier
-}
-
-#[cfg(not(feature = "lua"))]
-fn speed_modifier(_: &Mutation) -> Option<f32> {
-    None
 }
 
 #[cfg(test)]

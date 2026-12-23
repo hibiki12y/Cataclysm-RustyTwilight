@@ -480,22 +480,36 @@ impl View {
         } else {
             lines.push(self.paint(
                 AMBER,
-                line(if world.craft_spills() {
-                    tr(
-                        "> 10분까지 계속   X 포기 (액체는 버림)",
-                        "> Resume up to 10 min   X abandon (spills liquid)",
-                    )
-                } else if active.is_some() {
-                    tr(
-                        "> 10분까지 계속   X 작업 포기",
-                        "> Resume up to 10 min   X abandon",
-                    )
-                } else {
-                    tr(
-                        "J/K 선택   [ ] 수량   * 직접 입력   . 제작",
-                        "J/K select  [ ] batch  * set batch  . craft",
-                    )
-                }),
+                line(
+                    if active.is_some_and(|job| job.zone != world.active_zone()) {
+                        if world.craft_spills() {
+                            tr(
+                                "X 포기 (액체는 버리고 나머지는 작업한 곳에 남음)",
+                                "X abandon (liquid is lost, the rest stays there)",
+                            )
+                        } else {
+                            tr(
+                                "X 포기 (재료는 작업한 곳에 남음)",
+                                "X abandon (parts stay at the work site)",
+                            )
+                        }
+                    } else if world.craft_spills() {
+                        tr(
+                            "> 10분까지 계속   X 포기 (액체는 버림)",
+                            "> Resume up to 10 min   X abandon (spills liquid)",
+                        )
+                    } else if active.is_some() {
+                        tr(
+                            "> 10분까지 계속   X 작업 포기",
+                            "> Resume up to 10 min   X abandon",
+                        )
+                    } else {
+                        tr(
+                            "J/K 선택   [ ] 수량   * 직접 입력   . 제작",
+                            "J/K select  [ ] batch  * set batch  . craft",
+                        )
+                    },
+                ),
             ));
             lines.push(line(tr(
                 "+ / Esc 닫기   P 저장   R 재시작   Q 종료",

@@ -328,7 +328,8 @@ pub enum WorkPlace {
     Bench,
 }
 
-/// The multipliers of crafting speed. One is normal speed.
+/// The multipliers of crafting speed. One is normal speed. The factors of BN
+/// for fast tools and for assistants are not part of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CraftSpeed {
     pub light: f32,

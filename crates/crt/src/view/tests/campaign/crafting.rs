@@ -280,6 +280,49 @@ fn unfinished_work_keeps_its_ingredients_across_a_save() {
     assert_eq!(encode(&game), encode(&copy));
 }
 
+/// Start work at the valley gate and walk on into the city. The menu there
+/// must say that the parts stay behind, and after X they lie at the gate,
+/// also in a save and in a replay.
+#[test]
+fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
+    use crt_core::Direction::{East, West};
+    let mut game = shelter();
+    game.replay("aeddvag>>>>>>>>").unwrap();
+    let gate = game.mission.region_exit(East).unwrap();
+    assert_eq!(game.mission.world.player(), gate);
+    let world = &mut game.mission.world;
+    let beside = gate.neighbor(West).unwrap();
+    for (id, count) in [("stick", 13), ("knife_combat", 1)] {
+        world.place_item_by_id(beside, id, count).unwrap();
+    }
+    let (start, walked) = (game.mission.clone(), game.commands().len());
+    let all = sticks(&game);
+    game.replay("+/pointy_stick.*13.").unwrap();
+    assert!(game.mission.world.current_craft().is_some());
+    game.replay("d").unwrap();
+    assert_eq!(game.mission.world.active_zone(), "frontier/1/0");
+    game.replay("+").unwrap();
+    shows(
+        &game,
+        &[(
+            "X 포기 (재료는 작업한 곳에 남음)",
+            "X abandon (parts stay at the work site)",
+        )],
+    );
+    game.key('x').unwrap();
+    assert!(game.mission.world.current_craft().is_none());
+    assert_eq!(sticks(&game), 0);
+    let copy = reload(&game);
+    assert_eq!(encode(&game), encode(&copy));
+    let mut replay = Session::new(start);
+    replay.replay(&game.commands()[walked..]).unwrap();
+    for mut session in [game, copy, replay] {
+        session.replay("a").unwrap();
+        assert_eq!(session.mission.world.active_zone(), "valley");
+        assert_eq!(sticks(&session), all);
+    }
+}
+
 /// Liver and onions is a hard dish from a book. Without cooking skill the
 /// first turn destroys an ingredient. The report and the menu name it, the
 /// request refuses without a replacement, and a save keeps all of this. An

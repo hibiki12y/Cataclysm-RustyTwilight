@@ -172,18 +172,9 @@ impl World<'_> {
 
     /// Mutations give or take dice, see crafting_success_roll.
     pub fn craft_dice(&self, skill: &str) -> i16 {
-        #[cfg(feature = "lua")]
-        {
-            self.craft_mutations()
-                .flat_map(|m| &m.perks.craft_skill_bonus)
-                .filter(|(id, _)| id == skill)
-                .fold(0, |n: i16, (_, more)| n.saturating_add(*more))
-        }
-        #[cfg(not(feature = "lua"))]
-        {
-            let _ = skill;
-            0
-        }
+        self.craft_mutations()
+            .filter_map(|m| m.traits.craft_skill_bonus.get(skill))
+            .fold(0, |sum, &more| sum.saturating_add(more))
     }
 
     pub(super) fn craft_time_left(&self, job: &CraftActivity) -> Option<u32> {
@@ -323,6 +314,9 @@ impl World<'_> {
         Ok(work)
     }
 
+    /// The charges of the tools are paid in full here. BN takes them with
+    /// each twentieth of the work unless they are prepaid, so abandoned or
+    /// ruined work costs more in CRT, and work after a setback costs less.
     fn take_ingredients(
         &mut self,
         recipes: &RecipeCatalog,
@@ -552,26 +546,29 @@ impl World<'_> {
         )
     }
 
-    /// Take the work apart. Solid ingredients stay at its place, or beside
-    /// the survivor when that place has no room. Liquids are gone. Work in
-    /// another zone is left behind with everything in it.
+    /// Take the work apart. Solid ingredients stay at its place, even in
+    /// another zone, or land beside the survivor when that place has no room.
+    /// Liquids are gone.
     pub(super) fn release_parts(&mut self, job: &CraftActivity, held: Unfinished) -> Result<()> {
-        if job.zone != self.active_zone() {
-            return Ok(());
-        }
-        let place = match self.drop_square(job.origin) {
+        let site = self.drop_square(&job.zone, job.origin);
+        let place = match site {
             Some(place) => place,
             None => self.product_square()?,
         };
+        let mut ids = Vec::new();
         for part in held.groups.into_iter().flat_map(|g| g.parts) {
             if !self.is_liquid(&part.kind) {
-                part.drop_part(self, place, &mut Vec::new())?;
+                part.drop_part(self, place, &mut ids)?;
             }
+        }
+        if site.is_some() && job.zone != self.active_zone() {
+            self.send_to_zone(&job.zone, ids);
         }
         Ok(())
     }
 
-    fn drop_square(&self, origin: Point) -> Option<Point> {
+    fn drop_square(&self, zone: &str, origin: Point) -> Option<Point> {
+        let map = self.zone_map(zone)?;
         std::iter::once(origin)
             .chain(
                 Direction::ALL
@@ -579,8 +576,8 @@ impl World<'_> {
                     .filter_map(|d| origin.neighbor(d)),
             )
             .find(|&p| {
-                self.map().at(p).is_some_and(|cell| {
-                    self.map().supported(cell)
+                map.at(p).is_some_and(|cell| {
+                    map.supported(cell)
                         && !super::super::has_flag(cell, "NOITEM")
                         && !super::super::has_flag(cell, "SEALED")
                 })

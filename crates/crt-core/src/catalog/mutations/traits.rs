@@ -1,4 +1,4 @@
-//! Armor, attacks, senses and diet of a mutation. No existing fingerprint
+//! Armor, attacks, senses, diet and handicraft of a mutation. No existing fingerprint
 //! covers them: a rule that starts to use a field adds it to its own.
 //! A bad value does not stop an older campaign from loading. The new rule
 //! calls [`Catalog::check_mutation_traits`] when it is enabled.
@@ -127,6 +127,7 @@ pub struct TraitValues {
     pub overmap_sight: f32,
     pub overmap_multiplier: f32,
     pub local_detail_sight: f32,
+    pub crafting_speed_modifier: f32,
 }
 
 impl Default for TraitValues {
@@ -144,6 +145,7 @@ impl Default for TraitValues {
             overmap_sight: 0.,
             overmap_multiplier: 1.,
             local_detail_sight: 0.,
+            crafting_speed_modifier: 1.,
         }
     }
 }
@@ -176,6 +178,8 @@ pub struct MutationTraits {
     /// Kinds of `enchantment_vision` that work all the time, such as INFRARED.
     pub special_vision: BTreeSet<String>,
     pub flags: BTreeSet<String>,
+    /// Dice added to the success roll of recipes for this skill.
+    pub craft_skill_bonus: BTreeMap<String, i16>,
 }
 
 fn one() -> f32 {
@@ -302,9 +306,11 @@ impl TraitValues {
                 self.overmap_sight,
                 self.overmap_multiplier,
                 self.local_detail_sight,
+                self.crafting_speed_modifier,
             ]
             .iter()
-            .all(|n| n.is_finite()),
+            .all(|n| n.is_finite())
+                && self.crafting_speed_modifier >= 0.,
             "invalid mutation value"
         );
         Ok(())
@@ -399,6 +405,11 @@ impl Draft {
         for pair in list(row, "vitamin_rates")? {
             let (vitamin, turns) = parse(pair, "vitamin_rates")?;
             t.vitamin_rates.insert(vitamin, turns);
+        }
+        for pair in list(row, "craft_skill_bonus")? {
+            let (skill, dice) = parse(pair, "craft_skill_bonus")?;
+            // BN keeps the inherited number of a skill that a copy repeats.
+            t.craft_skill_bonus.entry(skill).or_insert(dice);
         }
         for pair in list(row, "vitamins_absorb_multi")? {
             let (material, factors): (_, Vec<(String, f64)>) =
