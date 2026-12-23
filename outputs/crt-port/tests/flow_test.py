@@ -94,7 +94,7 @@ class Flow(unittest.TestCase):
             (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
         plan.load()
         self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
-        plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "last_start": None, "last_train": None, "deadline": None, "take": ["crt-port/wave-02"]}
+        plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "second_review": "high", "play": True, "last_start": None, "last_train": None, "deadline": None, "take": ["crt-port/wave-02"]}
         self.base = self.git.commit()
         self.git.refs |= {"rusty-twilight": self.base, "crt-port/wave-02": self.git.commit(self.base)}
 
@@ -463,6 +463,13 @@ class Flow(unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             self.call("status")
         self.assertIn("releases must be false", str(stop.exception))
+
+    def test_no_play(self):
+        """The owner can switch the checks by play off to save the limit. Take the same open task with both values."""
+        s = {"tasks": {"play-1": {"role": "play", "commit": "abc"}}, "leases": {}}
+        self.assertEqual(flow.take_task(s, {})["ids"], ["play-1"])
+        plan.cfg["flow"]["play"] = False
+        self.assertIsNone(flow.take_task(s, {}))
 
     def test_after_the_last_train(self):
         """After last_train nothing can be merged: no build, repair, review, brief or check of GPT is handed out, also not one that a dead agent held. Play and second reviews go on until the deadline."""

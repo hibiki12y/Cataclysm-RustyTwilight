@@ -704,7 +704,7 @@
   "flow": {
    "deadline": "2026-12-25T00:00+09:00",
    "releases": false,
-   "last_start": "2026-12-24T21:00+09:00",
+   "last_start": "2026-12-24T08:45+09:00",
    "last_train": "2026-12-24T22:15+09:00",
    "reserve": 30,
    "shed": 22,
@@ -721,7 +721,8 @@
    "lease_min": 60,
    "rounds": 5,
    "tries": 3,
-   "second_review": "high",
+   "second_review": "none",
+    "play": false,
    "gpt": false,
    "models": {
     "port": "sonnet"

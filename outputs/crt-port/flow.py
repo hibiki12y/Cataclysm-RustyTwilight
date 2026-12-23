@@ -344,7 +344,9 @@ def take_train(s, m):
 
 
 def take_task(s, m):
-    """Play what a train merged."""
+    """Play what a train merged. The owner can switch it off to save the limit; the tasks stay open for a later run."""
+    if not limits().get("play", True):
+        return None
     for name, t in s["tasks"].items():
         if "result" not in t and name not in held(s, "play"):
             return {"role": t["role"], "ids": [name], "lane": str(ROOT / "lanes" / name), "branch": "", "base": t["commit"]}
