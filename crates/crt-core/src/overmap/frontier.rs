@@ -1,8 +1,11 @@
 //! A coordinate selects one reproducible map. Planning and generation never
 //! depend on how many other regions have already been visited.
 
+mod bridges;
 mod reveal;
 pub(super) mod roads;
+
+pub use bridges::BridgePart;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -319,6 +322,25 @@ impl Frontier {
                 roads,
             });
         }
+        let bridge = self.bridge(coord);
+        // Without the tables a restore would build other maps than the game did.
+        ensure!(
+            !self.wave.is_some_and(|w| w.reaches(gates::W_MAPGEN_RULES)) || maps.has_rules(),
+            "the maps of this game need the start maps"
+        );
+        // No entrance leads to the water under a bridge, so nothing has to be joined.
+        if let Some(part @ BridgePart::Under { .. }) = bridge {
+            return Ok(FrontierRegion {
+                coord,
+                seed,
+                kind,
+                map_id: part.id().to_owned(),
+                generated: self.site_map(catalog, maps, coord, part.id())?,
+                modified: Vec::new(),
+                extra: None,
+                roads,
+            });
+        }
         let mut rng = Random(seed ^ 0x6275_696c_6469_6e67);
         let mut candidates = kind.candidates().to_vec();
         for n in (2..=candidates.len()).rev() {
@@ -327,12 +349,19 @@ impl Frontier {
         if !candidates.contains(&"4way_road") {
             candidates.push("4way_road");
         }
+        if let Some(part) = bridge {
+            candidates = vec![part.id()];
+        }
         let mut failure = None;
         for id in candidates {
             let attempt = || -> Result<_> {
-                let mut generated = maps.build_populated(catalog, id, seed)?;
+                let mut generated = self.site_map(catalog, maps, coord, id)?;
                 let gates = SIDES.map(|d| self.gate(coord, d));
-                let modified = roads::connect(&mut generated, gates, roads)?;
+                // BN's bridgehead brings its own road to the edge.
+                let modified = match bridge {
+                    Some(_) => Vec::new(),
+                    None => roads::connect(&mut generated, gates, roads)?,
+                };
                 let first = gates.into_iter().flatten().next().context("no entrances")?;
                 // Check actual placements, including stack overflow and pack
                 // spreading, before committing to an id. No side gets priority.

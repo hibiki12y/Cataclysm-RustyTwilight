@@ -31,6 +31,9 @@ fn edge(direction: Direction, lane: u16, side: u16) -> Option<Point> {
 impl Frontier {
     pub(super) fn gate(&self, coord: RegionCoord, direction: Direction) -> Option<Point> {
         let other = coord.neighbor(direction)?;
+        if self.waterlogged(coord, direction) {
+            return None;
+        }
         let key = coord.min(other);
         let salt = if coord.x == other.x {
             0x6e73_6761_7465
