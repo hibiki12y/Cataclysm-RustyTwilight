@@ -655,7 +655,7 @@ impl<'a> World<'a> {
             "invalid saved stamina"
         );
         next.validate_mana()?;
-        next.validate_features()?;
+        next.validate_features(self)?;
         *self = next;
         Ok(())
     }

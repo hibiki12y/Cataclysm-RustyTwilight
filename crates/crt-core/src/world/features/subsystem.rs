@@ -27,15 +27,44 @@ pub(in crate::world) trait Subsystem {
         None
     }
 
-    /// Refuse a state that play cannot reach. The world is restored already,
-    /// the other subsystems included.
+    /// Refuse a state that play cannot reach from `initial`, the world that
+    /// restores the save: the fresh import or the start of a scenario. Its
+    /// `features` hold the imported state, which the save must not change in
+    /// ways that play cannot. `world` is restored already, the other
+    /// subsystems included.
     ///
     /// The state itself is in place from the start of the restore, so that
     /// weights and limits are checked with it. Code that the restore calls
     /// therefore must not trust it yet. A subsystem that others need checked
     /// before the maps, items or residents are restored keeps its own field
     /// in the world and in the snapshot, outside of this table.
-    fn validate(&self, world: &World<'_>) -> Result<()>;
+    fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()>;
+
+    /// Refuse a save without this state, if play cannot have dropped what
+    /// `initial` has. Asked only in games with the rules of the wave. The
+    /// default suits a subsystem that imports no state.
+    fn validate_missing(_world: &World<'_>, _initial: &World<'_>) -> Result<()>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
+}
+
+// Unused only until the first line that is not a test.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn check<T: Subsystem>(
+    name: &str,
+    state: Option<&T>,
+    world: &World<'_>,
+    initial: &World<'_>,
+) -> Result<()> {
+    match state {
+        Some(state) => state.validate(world, initial),
+        None if world.in_wave(T::wave()) => T::validate_missing(world, initial),
+        None => Ok(()),
+    }
+    .with_context(|| format!("invalid state of {name}"))
 }
 
 /// One used line of the table: its name, its wave and its state.
@@ -72,6 +101,13 @@ macro_rules! subsystems {
         }
 
         impl Features {
+            #[allow(unused_variables)] // while the table has test lines only
+            fn validate(&self, world: &super::World<'_>, initial: &super::World<'_>) -> anyhow::Result<()> {
+                $($(#[cfg($cfg)])?
+                subsystem::check(stringify!($name), self.$name.as_deref(), world, initial)?;)*
+                Ok(())
+            }
+
             fn rows(&self) -> impl Iterator<Item = subsystem::Row<'_>> {
                 subsystem::used([$($(#[cfg($cfg)])?
                     self.$name.as_deref().map(|state| {
@@ -122,11 +158,7 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(in crate::world) fn validate_features(&self) -> Result<()> {
-        self.features.rows().try_for_each(|(name, _, state)| {
-            state
-                .validate(self)
-                .with_context(|| format!("invalid state of {name}"))
-        })
+    pub(in crate::world) fn validate_features(&self, initial: &World<'_>) -> Result<()> {
+        self.features.validate(self, initial)
     }
 }

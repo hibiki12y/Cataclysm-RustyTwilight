@@ -30,8 +30,19 @@ impl Subsystem for Bell {
     fn due(&self) -> Option<u64> {
         Some(self.at)
     }
-    fn validate(&self, world: &World<'_>) -> Result<()> {
+    /// A world may start with a bell, as an import does. Play cannot move
+    /// it, and it goes only by ringing.
+    fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         ensure!(self.at > world.elapsed_moves, "late bell");
+        let first = initial.features.bell.as_ref();
+        ensure!(first.map_or(true, |b| b.at == self.at), "moved bell");
+        Ok(())
+    }
+    fn validate_missing(world: &World<'_>, initial: &World<'_>) -> Result<()> {
+        ensure!(
+            initial.features.bell.is_none() || world.features.tally.is_some(),
+            "lost bell"
+        );
         Ok(())
     }
 }
@@ -47,7 +58,7 @@ impl Subsystem for Tally {
     fn wave() -> u16 {
         1
     }
-    fn validate(&self, world: &World<'_>) -> Result<()> {
+    fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
         ensure!(!self.rung.is_empty(), "empty tally");
         ensure!(world.features.bell.is_none(), "the only bell has rung");
         Ok(())
@@ -155,4 +166,32 @@ fn impossible_state_is_refused() {
     );
     assert!(refused(now, json!({"later":{}})).contains("unknown field `later`"));
     assert!(refused(now, json!({"bell":null})).contains("null"));
+}
+
+/// A save is checked against the world that loads it, which holds what was
+/// imported. A save that lost the imported bell or moved it is refused, also
+/// when it has no subsystem state left at all.
+#[test]
+fn imported_state_cannot_be_lost_or_changed() {
+    let imported = || {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.features.bell = Some(Box::new(Bell { at: 250 }));
+        w
+    };
+    let mut w = imported();
+    w.advance_time(100).unwrap();
+    let kept = save(&w);
+    assert!(load(imported(), kept.clone()).is_ok());
+    let refused = |saved| {
+        let error = load(imported(), saved).map(drop).unwrap_err();
+        error.root_cause().to_string()
+    };
+    let mut lost = kept.clone();
+    lost.as_object_mut().unwrap().remove("features");
+    assert_eq!(refused(lost), "lost bell");
+    let mut moved = kept;
+    moved["features"]["bell"]["at"] = json!(5000);
+    assert_eq!(refused(moved), "moved bell");
+    w.advance_time(200).unwrap();
+    assert!(load(imported(), save(&w)).is_ok());
 }
