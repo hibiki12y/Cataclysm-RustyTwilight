@@ -1445,7 +1445,11 @@ impl Loaded {
                 def.seed = Some(super::Seed::read(seed)?);
             }
         } else if let Some(seed) = record.get("seed_data") {
-            def.ammo_seed = Some(super::Seed::read(seed)?);
+            // A mod may give only the members that differ from its parent.
+            // Such a slot keeps the inherited seed instead of failing the load.
+            if let Ok(seed) = super::Seed::read(seed) {
+                def.ammo_seed = Some(seed);
+            }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
         if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {

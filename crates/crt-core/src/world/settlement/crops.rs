@@ -469,4 +469,49 @@ mod tests {
             }
         }
     }
+
+    /// What: only a chain with every remaining stage in order can grow.
+    /// Why: a mod can skip a stage, loop, leave the chain or set a multiplier,
+    /// and growth would then have no furniture to use.
+    /// How: load such furniture from a small catalog and ask for each. The
+    /// catalog also has a mod's seed that only changes a part of its parent's
+    /// slot, which must load.
+    #[test]
+    fn growable_needs_every_following_stage() {
+        let row = |id: &str, flag: &str, plant: serde_json::Value| {
+            serde_json::json!({"type":"furniture","id":id,"name":id,"symbol":"#",
+                "move_cost_mod":0,"flags":["PLANT", flag],"plant_data":plant})
+        };
+        let to = |id: &str| serde_json::json!({ "transform": id });
+        let rows = serde_json::json!([
+            row("f_ripe", "GROWTH_HARVEST", to("f_null")),
+            row("f_mature", "GROWTH_MATURE", to("f_ripe")),
+            row("f_good", "GROWTH_SEEDLING", to("f_mature")),
+            row("f_skips", "GROWTH_SEED", to("f_mature")),
+            row("f_loops", "GROWTH_SEED", to("f_loops")),
+            row("f_lost", "GROWTH_MATURE", to("f_nowhere")),
+            row("f_fast", "GROWTH_MATURE",
+                serde_json::json!({"transform":"f_ripe","growth_multiplier":2.0})),
+            row("f_two", "GROWTH_SEED", to("f_good")),
+            {"type":"GENERIC","id":"part_seed","name":"part seed","symbol":",",
+             "weight":"1 g","volume":"1 ml",
+             "seed_data":{"plant_name":"x","fruit":"part_seed","grow":"1 day"}},
+            {"type":"GENERIC","id":"part_child","copy-from":"part_seed","name":"child",
+             "seed_data":{"harvest_inherit_flags":["HIDDEN_ITEM"]}},
+        ]);
+        let folder = std::env::temp_dir().join(format!("crt-crops-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("furniture.json"), rows.to_string()).unwrap();
+        let data = Catalog::load(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        let data = data.unwrap();
+        assert!(data.planted_seed("part_child").is_some());
+        let grows = |id| growable(&data, data.furniture(id).unwrap());
+        for id in ["f_ripe", "f_mature", "f_good", "f_two"] {
+            assert!(grows(id), "{id}");
+        }
+        for id in ["f_skips", "f_loops", "f_lost", "f_fast"] {
+            assert!(!grows(id), "{id}");
+        }
+    }
 }
