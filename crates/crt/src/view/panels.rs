@@ -36,6 +36,9 @@ pub(crate) struct ListPanel {
     pub edit: Option<EditView>,
     /// Squares that the player chose or knows, such as those of a zone.
     pub marks: Vec<Mark>,
+    /// Stands in place of the rows when the filter leaves none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -47,6 +50,9 @@ pub(crate) struct PanelRow {
     pub selected: bool,
     /// Move the cursor here. On the chosen row it confirms like Enter.
     pub command: Command,
+    /// Words that the filter finds although no row shows them, such as ids.
+    #[serde(skip)]
+    pub terms: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,6 +73,7 @@ impl ListPanel {
             actions: Vec::new(),
             edit: None,
             marks: Vec::new(),
+            empty: None,
         }
     }
 
@@ -92,6 +99,7 @@ impl PanelRow {
             enabled: true,
             selected: false,
             command: Command::Stop {},
+            terms: Vec::new(),
         }
     }
 }
@@ -108,19 +116,41 @@ fn matches(def: &PanelDef, game: &Session, menu: &PanelMenu) -> Option<BTreeSet<
         .flat_map(|language| {
             let rows = (def.content)(game, menu, language).rows;
             rows.into_iter().filter(|row| {
-                let mut texts = row.cells.iter().chain([&row.detail]);
+                let shown = row.cells.iter().chain([&row.detail]);
+                let mut texts = shown.chain(&row.terms);
                 texts.any(|text| text.to_lowercase().contains(&wanted))
             })
         });
     Some(found.map(|row| row.id).collect())
 }
 
-/// The rows of a list that the filter leaves.
+/// The rows of a list that the filter leaves. The list sees the row under
+/// the cursor, or 0 when there is none, so its actions and marks fit it.
 fn content(game: &Session, language: Language) -> Option<ListPanel> {
     let (menu, def) = (game.panel()?, game.open_list()?);
-    let mut list = (def.content)(game, menu, language);
-    if let Some(found) = matches(def, game, menu) {
-        list.rows.retain(|row| found.contains(&row.id));
+    // The rows below a text field help to type. The filter must not hide them.
+    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
+        return Some((def.content)(game, menu, language));
+    }
+    let found = matches(def, game, menu);
+    let filtered = |menu: &PanelMenu| {
+        let mut list = (def.content)(game, menu, language);
+        if let Some(found) = &found {
+            list.rows.retain(|row| found.contains(&row.id));
+        }
+        list
+    };
+    let mut list = filtered(menu);
+    let kept = menu
+        .row
+        .filter(|&id| list.rows.iter().any(|row| row.id == id));
+    let row = kept.or(list.rows.first().map(|row| row.id)).unwrap_or(0);
+    if menu.row != Some(row) {
+        let menu = PanelMenu {
+            row: Some(row),
+            ..menu.clone()
+        };
+        list = filtered(&menu);
     }
     Some(list)
 }
@@ -166,6 +196,10 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         }
     }
     list.filter.clone_from(&menu.filter);
+    if list.rows.is_empty() && !list.filter.is_empty() {
+        let text = language.text("찾은 항목이 없습니다.", "Nothing found.");
+        list.empty = Some(text.into());
+    }
     list.edit = menu.edit.as_ref().map(|edit| EditView {
         label: language.text(&edit.label[0], &edit.label[1]).to_owned(),
         text: edit.text.clone(),
@@ -372,7 +406,10 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         }
     };
     let entries = list.rows.iter().skip(start).take(room).map(entry);
+    let empty = list.empty.iter();
+    let empty = empty.map(|text| text_row(line(format!("    {text}"), Some(DIM))));
     std::iter::once(text_row(heading(list, width)))
+        .chain(empty)
         .chain(entries)
         .chain(
             detail
@@ -454,8 +491,8 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en).to_owned();
         [
             tr(
-                " 방향키·클릭 커서 이동   Enter 선택   Esc 취소",
-                " Arrows or click move   Enter choose   Esc cancel",
+                " 방향키 커서 이동   Enter 선택   Esc 취소",
+                " Arrows move   Enter choose   Esc cancel",
             ),
             tr(
                 " 고르는 동안 시간은 멈춥니다.   P 저장   Q 종료",

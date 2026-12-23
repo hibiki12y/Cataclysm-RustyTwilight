@@ -334,7 +334,7 @@ impl Session<'_> {
     /// Act on a row of the open list, or only move the cursor there with
     /// [`SELECT`]. A client may send this late, so everything is checked.
     pub(crate) fn pick(&mut self, panel: &str, row: u64, action: char) -> Result<()> {
-        self.shown(panel, row)?;
+        let (def, _) = self.shown(panel, row)?;
         let menu = &self.panel;
         ensure!(
             menu.edit.is_none() && menu.cursor.is_none(),
@@ -347,7 +347,12 @@ impl Session<'_> {
             self.panel.row = Some(row);
             return Ok(());
         }
-        let list = data::current(self, Language::default()).context("no open list")?;
+        // The actions of the row that the command names, not of the cursor.
+        let named = PanelMenu {
+            row: Some(row),
+            ..menu.clone()
+        };
+        let list = (def.content)(self, &named, Language::default());
         ensure!(
             list.actions.iter().any(|item| item.key == Some(action)),
             "no such action in this list"

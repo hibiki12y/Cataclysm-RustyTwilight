@@ -27,6 +27,11 @@ impl LevelCoord {
         }
         format!("level/{}/{}/{}", self.region.x, self.region.y, self.z)
     }
+    /// Whether two maps of a campaign are floors over the same ground.
+    pub fn same_column(a: &str, b: &str) -> bool {
+        let both = Self::travel_zone(a).zip(Self::travel_zone(b));
+        both.is_some_and(|(a, b)| a.region == b.region)
+    }
     /// Scenario staircases occupy the valley column while retaining their
     /// own identifiers, independently of the shelter's basement.
     pub(crate) fn on_map(id: &str, map: &Map) -> Option<Self> {

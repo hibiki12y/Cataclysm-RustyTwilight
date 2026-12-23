@@ -2,7 +2,8 @@
 //! zone can have, and the choices for a typed option. The game rules are in
 //! `controls/zones.rs`.
 use crt_core::{
-    BlueprintLayout, Direction, LootCatalog, LootZone, Point, ZoneOptions, ZoneSquare, ZoneType,
+    overmap::LevelCoord, BlueprintLayout, Direction, LootCatalog, LootZone, Point, ZoneOptions,
+    ZoneSquare, ZoneType,
 };
 
 use super::{
@@ -104,10 +105,17 @@ impl Language {
     /// The way and the distance to the middle of the zone.
     fn zone_place(self, from: Option<&ZoneSquare>, zone: &LootZone) -> String {
         let tr = |ko: &str, en: &str| self.text(ko, en).to_owned();
-        let Some(from) = from.filter(|from| from.map.as_deref() == zone.map()) else {
+        let [low, high] = zone.corners();
+        // Each floor of a building is a map of its own.
+        let Some(from) = from.filter(|from| {
+            let here = from.map.as_deref();
+            let other_floor = !(low[2]..=high[2]).contains(&from.at[2]);
+            let both = here.zip(zone.map());
+            here == zone.map()
+                || other_floor && both.is_some_and(|(a, b)| LevelCoord::same_column(a, b))
+        }) else {
             return tr("다른 지역", "other area");
         };
-        let [low, high] = zone.corners();
         if from.at[2] < low[2] {
             return tr("위층", "above");
         }
@@ -311,9 +319,11 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         if let Some(options) = language.zone_options(game, zone) {
             row.detail.push_str(&format!(" · {options}"));
         }
+        row.terms = vec![zone.kind().to_owned()];
         row
     };
-    list.marks = shown(game, menu).map_or(Vec::new(), |zone| marks(game, zone));
+    let chosen = shown(game, menu);
+    list.marks = chosen.map_or(Vec::new(), |zone| marks(game, zone));
     let own = || world.loot_zones().filter(|zone| zone.yours());
     let edit = menu
         .edit
@@ -334,20 +344,26 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         );
         let about = tr("칸을 골라 새 구역을 만듭니다.", &kind.description);
         row.detail = about.to_owned();
+        row.terms = vec![kind.id.clone()];
         row
     }));
-    for (key, label) in [
-        ('.', tr("칸 고르기", "Squares")),
-        ('e', tr("이름", "Name")),
-        ('t', tr("종류", "Kind")),
-        ('o', tr("옵션", "Options")),
-        ('l', tr("모양", "Layout")),
-        ('a', tr("켜기/끄기", "On/off")),
-        ('u', tr("위로", "Up")),
-        ('d', tr("아래로", "Down")),
-        ('x', tr("지우기", "Delete")),
-    ] {
-        list.action(key, label);
+    // Only what works on the chosen row. A new zone has only its squares.
+    if let Some(zone) = chosen {
+        list.action('.', tr("칸 고르기", "Squares"));
+        list.action('e', tr("이름", "Name"));
+        list.action('t', tr("종류", "Kind"));
+        if !matches!(zone.options(), ZoneOptions::None) {
+            list.action('o', tr("옵션", "Options"));
+        }
+        if matches!(zone.options(), ZoneOptions::Blueprint { .. }) {
+            list.action('l', tr("모양", "Layout"));
+        }
+        list.action('a', tr("켜기/끄기", "On/off"));
+        list.action('u', tr("위로", "Up"));
+        list.action('d', tr("아래로", "Down"));
+        list.action('x', tr("지우기", "Delete"));
+    } else if menu.row != Some(0) {
+        list.action('.', tr("칸 고르기", "Squares"));
     }
     list
 }
@@ -456,6 +472,32 @@ mod tests {
                 names.insert(korean(id).expect(id)),
                 "{id} has a shared name"
             );
+        }
+    }
+
+    /// Every floor of a building is a map of its own. Look at a zone on the
+    /// ground from the floors above and below it, and from another building.
+    #[test]
+    fn another_floor_of_one_building_is_above_or_below() {
+        let mut game = game();
+        let player = game.mission.world.player();
+        let world = &mut game.mission.world;
+        let id = world.add_loot_zone("LOOT_FOOD", player, player).unwrap();
+        let zone = game.mission.world.loot_zone(id).unwrap();
+        let at = zone.corners()[0];
+        for (map, z, words) in [
+            ("level/0/0/1", 1, "below"),
+            ("level/0/0/-1", -1, "above"),
+            ("scenario/lower", -1, "above"),
+            ("level/1/0/1", 1, "other area"),
+            ("frontier/1/0", 0, "other area"),
+            ("valley", 0, "here"),
+        ] {
+            let from = ZoneSquare {
+                map: Some(map.into()),
+                at: [at[0], at[1], z],
+            };
+            assert_eq!(Language::En.zone_place(Some(&from), zone), words, "{map}");
         }
     }
 
