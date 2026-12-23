@@ -1,6 +1,6 @@
 //! Effects that require the local map, a real inventory or an allied actor.
 use super::{effects, Spell, SpellEffect, SpellPreview, SpellStatus, World};
-use crate::{Item, Outcome, Point, SpawnKind};
+use crate::{Item, Outcome, Point, SpawnKind, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
@@ -287,6 +287,7 @@ impl World<'_> {
     }
     pub(super) fn expire_conjurations(&mut self, turns: u64) {
         let seconds = turns.min(u64::from(u32::MAX)) as u32;
+        let before = (self.elapsed_moves / u64::from(MOVES_PER_TURN)).saturating_sub(turns);
         let state = self.magic.as_mut().expect("magic");
         state.allies.retain(|_, rows| {
             rows.retain_mut(|e| {
@@ -297,9 +298,10 @@ impl World<'_> {
         });
         let mut created = std::mem::take(&mut state.creations);
         created.retain(|&id, e| {
+            let last = before + u64::from(e.seconds);
             e.seconds = e.seconds.saturating_sub(seconds);
             if e.seconds == 0 {
-                self.dismiss_item(id);
+                self.fade_item(id, last);
                 false
             } else {
                 self.conjured_kind(id).is_some()

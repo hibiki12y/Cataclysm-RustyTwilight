@@ -13,10 +13,10 @@ fn setup(id: &str) -> (World<'static>, Vec<Area>) {
 fn setup_with_catalog(id: &str, catalog: &CommunityCatalog) -> (World<'static>, Vec<Area>) {
     let d = data();
     let (rules, owner) = catalog
-        .with_ranch_prospectus(id, None, &d.data, &d.maps, 42)
+        .with_ranch_prospectus(id, None, d.data, d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("evac_merchant"));
-    let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
     let mut w = base(&rules, "evac_merchant");
     w.enable_mission_events(None).unwrap();
     w.enable_mission_rewards().unwrap();
@@ -173,10 +173,10 @@ fn ranch_prospectus_route_is_bound_to_the_original_merchant() {
     let d = data();
     let c = d.data.community_catalog().unwrap();
     assert!(c
-        .with_mission_terminals(JOB, None, &d.data, &d.maps, 42)
+        .with_mission_terminals(JOB, None, d.data, d.maps, 42)
         .is_err());
     assert!(c
-        .with_ranch_prospectus(JOB, Some("evac_broker"), &d.data, &d.maps, 42)
+        .with_ranch_prospectus(JOB, Some("evac_broker"), d.data, d.maps, 42)
         .is_err());
     let maps = ["evac_center_9", "field", "ranch_camp_67", "evac_center_8"];
     for (i, id) in [
@@ -220,6 +220,8 @@ fn mission_identities_restore_the_foreman_trait_from_placement() {
         residents[&staff.foreman].traits,
         BTreeSet::from(["NPC_MISSION_LEV_1".into()])
     );
+    // The trait only opens further jobs. BN never displays it.
+    assert!(w.shown_resident_traits(staff.foreman).is_empty());
     assert!(!residents.contains_key(&staff.worker));
     assert!(!residents.contains_key(&1));
     for swapped in [false, true] {

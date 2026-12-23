@@ -16,7 +16,7 @@ fn named_job(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
         .unwrap()
         .with_assignment(id, None)
         .unwrap();
-    let site = Building::assignment(&d.data, &d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
+    let site = Building::assignment(d.data, d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
     let mut initial = base(&rules, &owner);
     initial.enable_mission_events(None).unwrap();
     initial.enable_mission_rewards().unwrap();

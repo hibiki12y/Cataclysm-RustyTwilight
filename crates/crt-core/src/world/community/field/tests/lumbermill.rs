@@ -14,11 +14,11 @@ fn start(id: &str) -> (World<'static>, Building<'static>) {
         .community_catalog()
         .unwrap()
         .clone()
-        .with_lumbermill_worksites(Some(id), &d.data, &d.maps)
+        .with_lumbermill_worksites(Some(id), d.data, d.maps)
         .unwrap()
-        .with_mission_chains(id, None, &d.data, &d.maps, 42)
+        .with_mission_chains(id, None, d.data, d.maps, 42)
         .unwrap();
-    let [mill, depot]: [_; 2] = Building::mission_route(&d.data, &d.maps, &rules, id, 42)
+    let [mill, depot]: [_; 2] = Building::mission_route(d.data, d.maps, &rules, id, 42)
         .unwrap()
         .try_into()
         .ok()
@@ -206,9 +206,9 @@ fn lumbermill_validates_only_the_selected_work_orders() {
     job.site.mill_update.as_mut().unwrap()[1]["place_nested"][0]["x"] = json!(1);
     assert!(rules
         .clone()
-        .with_lumbermill_worksites(Some(NAILS), &d.data, &d.maps)
+        .with_lumbermill_worksites(Some(NAILS), d.data, d.maps)
         .is_err());
     assert!(rules
-        .with_lumbermill_worksites(Some(TRADE), &d.data, &d.maps)
+        .with_lumbermill_worksites(Some(TRADE), d.data, d.maps)
         .is_ok());
 }

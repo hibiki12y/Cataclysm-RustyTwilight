@@ -10,11 +10,11 @@ fn visit(current: bool) -> (World<'static>, Building<'static>, World<'static>, u
     let book = d.data.community_catalog().unwrap();
     let (rules, owner) = if current {
         book.clone()
-            .with_farm_worksites(Some(JOB), &d.data, &d.maps, 42)
+            .with_farm_worksites(Some(JOB), d.data, d.maps, 42)
             .unwrap()
-            .with_mission_chains(JOB, None, &d.data, &d.maps, 42)
+            .with_mission_chains(JOB, None, d.data, d.maps, 42)
     } else {
-        book.with_hub_elevator(JOB, None, &d.data, &d.maps, 42)
+        book.with_hub_elevator(JOB, None, d.data, d.maps, 42)
     }
     .unwrap();
     let mut initial = base(&rules, owner.as_deref().unwrap());
@@ -31,12 +31,12 @@ fn visit(current: bool) -> (World<'static>, Building<'static>, World<'static>, u
     w.interact_npc(1, NpcAction::Accept).unwrap();
     assert!(w.interact_npc(1, report()).is_err());
     let b = if current {
-        let mut route = Building::mission_route(&d.data, &d.maps, &rules, JOB, 42).unwrap();
+        let mut route = Building::mission_route(d.data, d.maps, &rules, JOB, 42).unwrap();
         assert_eq!(route.len(), 2);
         assert_eq!(route[1].id, "cabin_isherwood");
         route.remove(0)
     } else {
-        Building::new(&d.sites, &d.data, &d.maps, "Mi-Go Scout Tower", 42).unwrap()
+        Building::new(&d.sites, d.data, d.maps, "Mi-Go Scout Tower", 42).unwrap()
     };
     w.enter_zone_at(
         &Building::REGION.zone_id(),
@@ -161,7 +161,7 @@ fn farm_rescue_repairs_the_cabin_only_after_barry_and_chris_have_spoken() {
     use crate::overmap::RegionCoord;
     let (mut w, tower, initial, barry) = visit(true);
     let d = data();
-    let cabin = Building::quest_section(&d.data, &d.maps, "cabin_isherwood", 42).unwrap();
+    let cabin = Building::quest_section(d.data, d.maps, "cabin_isherwood", 42).unwrap();
     let region = RegionCoord::new(2, 0);
     let zone = region.zone_id();
     let arrival = cabin.gate(Direction::West).unwrap();

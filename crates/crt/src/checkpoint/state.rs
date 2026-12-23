@@ -5,7 +5,7 @@ use crt_core::{Catalog, Item, Outcome, Point, WorldSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
-use crate::controls::{CommunityInput, CommunityReport};
+use crate::controls::{CommunityInput, CommunityReport, Notice};
 use crate::messages::Message;
 use crate::mission::{CampaignRules, Mission, Phase};
 
@@ -33,13 +33,26 @@ pub(super) struct MissionState {
     /// The report of any other action, written with `Session::tell`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<Message>,
+    /// The same for `Session::announce`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<Message>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
     last: Option<(Outcome<String>, u64)>,
+    /// When an action without an outcome began. Only the news that [`dated`]
+    /// looks for need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    began: Option<u64>,
     committed: usize,
+}
+
+/// Whether the world holds news with a time of its own: a storm or a conjured
+/// item that vanished. The screen tells of them if they came with the last action.
+fn dated(world: &crt_core::World) -> bool {
+    world.storm_report().is_some() || !world.faded_items().is_empty()
 }
 
 /// The resident can offer a successor immediately after either response.
@@ -103,19 +116,23 @@ impl MissionState {
             cat_report: game.cat_report(),
             vehicle_report: game.vehicle_report().copied(),
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
-            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
+            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report.clone()),
             work_report: game.work_report().cloned(),
             message: session.report.clone(),
+            notice: session.announced.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
             last,
+            began: Some(session.action_start()).filter(|&at| {
+                game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
+            }),
             committed,
         })
     }
 
-    pub(super) fn message(&self) -> Option<&Message> {
-        self.message.as_ref()
+    pub(super) fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.message.iter().chain(&self.notice)
     }
 
     pub(super) fn restore<'a>(
@@ -393,9 +410,9 @@ impl MissionState {
                 .context("no community campaign")?
                 .community_report = Some(report.clone());
         }
-        if let Some(report) = self.powers_report {
+        if let Some(report) = &self.powers_report {
             ensure!(report.valid(&game.world), "invalid ability report");
-            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report);
+            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report.clone());
         }
         if let Some(report) = self.tactics_report {
             ensure!(report.valid(&game.world), "invalid tactics report");
@@ -503,6 +520,12 @@ impl MissionState {
                 Ok((outcome, cost))
             })
             .transpose()?;
+        ensure!(
+            self.began.map_or(true, |at| {
+                at < now && game.last.is_none() && dated(&game.world)
+            }),
+            "invalid start of the last action"
+        );
         if let Some(id) = saved.legacy_pickup {
             ensure!(
                 game.last == Some((Outcome::NoStorage, 0))
@@ -513,6 +536,9 @@ impl MissionState {
         }
         session.legacy_pickup = saved.legacy_pickup;
         session.report = self.message.clone();
+        session.resume_clock(self.began);
+        session.announced = self.notice.clone();
+        session.notice = self.notice.clone().map(Notice::Kept);
         session.restore_commands(&saved.actions, self.committed)
     }
 }
@@ -548,6 +574,11 @@ mod tests {
             |s| s.battery.x = u16::MAX,
             |s| s.sector_battery = Some(s.battery),
             |s| s.last.as_mut().unwrap().1 = 201,
+            |s| s.began = Some(0),
+            |s| {
+                s.last = None;
+                s.began = Some(0);
+            },
             |s| s.committed = 3,
             |s| s.last = Some((Outcome::PickedUp("unknown_test_item".to_owned()), 1)),
         ] {
@@ -563,19 +594,17 @@ mod tests {
     #[test]
     fn tactics_checkpoint_checks_the_restored_menu_and_feedback() {
         use crate::mission::Start;
-        use std::path::Path;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let start = Start {
             campaign: true,
             seed: Some(42),
-            survivor: Some(crt_core::Survivor::new(&data)),
+            survivor: Some(crt_core::Survivor::new(data)),
             ..Default::default()
         };
-        let mut session = Session::new(start.build(&data, Some(&maps)).unwrap());
+        let mut session = Session::new(start.build(data, Some(maps)).unwrap());
         session.replay("@s1.@m").unwrap();
-        let bytes = checkpoint::encode(&data, &session).unwrap();
-        assert!(checkpoint::decode_with_maps(&bytes, &data, &maps).is_ok());
+        let bytes = checkpoint::encode(data, &session).unwrap();
+        assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_ok());
         for edit in [
             (|c: &mut Checkpoint| c.tactics.as_mut().unwrap().index = usize::MAX)
                 as fn(&mut Checkpoint),
@@ -595,12 +624,10 @@ mod tests {
             let mut file: FileContents = serde_json::from_slice(&bytes).unwrap();
             edit(&mut file.game);
             file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
-            assert!(checkpoint::decode_with_maps(
-                &serde_json::to_vec(&file).unwrap(),
-                &data,
-                &maps
-            )
-            .is_err());
+            assert!(
+                checkpoint::decode_with_maps(&serde_json::to_vec(&file).unwrap(), data, maps)
+                    .is_err()
+            );
         }
     }
 
@@ -609,16 +636,14 @@ mod tests {
     #[test]
     fn horde_choice_and_seeded_roster_must_agree() {
         use crate::mission::{CampaignRules, Start};
-        use std::path::Path;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
         let start = Start {
             campaign: true,
             seed: Some(42),
-            survivor: Some(crt_core::Survivor::new(&data)),
+            survivor: Some(crt_core::Survivor::new(data)),
             ..Default::default()
         };
-        let open = |s: Start| Session::new(s.build(&data, Some(&maps)).unwrap());
+        let open = |s: Start| Session::new(s.build(data, Some(maps)).unwrap());
         for (rules, enabled) in [
             (CampaignRules::Traps, false),
             (CampaignRules::Hordes, false),
@@ -629,11 +654,11 @@ mod tests {
                 wandering_hordes: enabled,
                 ..start
             });
-            let bytes = checkpoint::encode(&data, &session).unwrap();
-            let load = |b: &[u8]| checkpoint::decode_with_maps(b, &data, &maps);
+            let bytes = checkpoint::encode(data, &session).unwrap();
+            let load = |b: &[u8]| checkpoint::decode_with_maps(b, data, maps);
             let restored = load(&bytes).unwrap();
             assert_eq!(restored.mission.world.hordes_enabled(), enabled);
-            assert_eq!(checkpoint::encode(&data, &restored).unwrap(), bytes);
+            assert_eq!(checkpoint::encode(data, &restored).unwrap(), bytes);
             for edit in 0..if enabled { 4 } else { 1 } {
                 let mut raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 let game = &mut raw["game"];
@@ -656,7 +681,7 @@ mod tests {
             wandering_hordes: true,
             ..start
         }
-        .build(&data, Some(&maps))
+        .build(data, Some(maps))
         .is_err());
     }
 

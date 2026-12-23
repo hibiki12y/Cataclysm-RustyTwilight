@@ -1,10 +1,44 @@
 #!/usr/bin/env bash
 # Build the last distinct CRT release in the checked-out history. Run in
-# the repository root with a trusted history and a freshly built client.
+# the repository root with a trusted history and a freshly built client:
+# upgrade-history.sh [--jobs N] [client] [commit]. --jobs (-j) sets how many
+# examples upgrade-smoke.py checks at once. Cargo reads CARGO_BUILD_JOBS.
 set -euo pipefail
 
-current=$(realpath "${1:-target/release/crt}")
-tip=$(git rev-parse --verify "${2:-HEAD}^{commit}")
+jobs=()
+paths=()
+while (($#)); do
+    case $1 in
+    -j | --jobs)
+        jobs=(--jobs "${2-}")
+        shift "$(($# > 1 ? 2 : 1))"
+        ;;
+    --jobs=*)
+        jobs=(--jobs "${1#*=}")
+        shift
+        ;;
+    -*)
+        echo "Unknown option $1" >&2
+        exit 2
+        ;;
+    *)
+        paths+=("$1")
+        shift
+        ;;
+    esac
+done
+# Refuse a wrong number here, not after the build of the previous release.
+if ((${#jobs[@]})) && [[ ! ${jobs[1]} =~ ^[1-9][0-9]*$ ]]; then
+    echo "--jobs must be a number of at least 1" >&2
+    exit 2
+fi
+if ((${#paths[@]} > 2)); then
+    echo "Usage: upgrade-history.sh [--jobs N] [client] [commit]" >&2
+    exit 2
+fi
+
+current=$(realpath "${paths[0]:-target/release/crt}")
+tip=$(git rev-parse --verify "${paths[1]:-HEAD}^{commit}")
 scripts=$(dirname "$(realpath "$0")")
 version=$("$current" --version)
 [[ $version =~ ^Cataclysm:\ Rusty\ Twilight\ 0\.([0-9]+)\.0$ ]] || {
@@ -43,7 +77,8 @@ for commit in $commits; do
     # comes from the current checkout for both clients.
     git archive "$commit" Cargo.toml Cargo.lock crates/crt crates/crt-core data/names/en.json | tar -x -C "$tree"
     cargo build --release --locked --bin crt --manifest-path "$tree/Cargo.toml" --target-dir "$tree/target"
-    python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json
+    python3 "$scripts/upgrade-smoke.py" "$tree/target/release/crt" "$current" --data-dir data/json \
+        ${jobs[@]+"${jobs[@]}"}
     exit 0
 done
 echo "No previous CRT release from v0.81.0 onwards was found in the available history." >&2

@@ -1,6 +1,8 @@
 //! Keep the highlighted stack, predicted load and skipped quantities visible
 //! on a minimum-size terminal, even when the inventory spans multiple pages.
-use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{
+    fit_name, told, Language, Session, Told, Tone, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
 
 impl Language {
     pub(in crate::view) fn stash_commands(self, session: &Session) -> Vec<(char, &'static str)> {
@@ -147,7 +149,7 @@ impl View {
 }
 
 impl View {
-    pub(in crate::view) fn stash_progress(&self, report: crt_core::PetStashReport) -> String {
+    pub(in crate::view) fn stash_progress(&self, report: crt_core::PetStashReport) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         let status = if report.cancelled {
             tr("작업 중단", "Stopped")
@@ -156,11 +158,11 @@ impl View {
         } else {
             tr("보관 중", "In progress")
         };
-        self.paint(
+        told(
             if report.dropped > 0 || report.cancelled {
-                AMBER
+                Tone::Warn
             } else {
-                MINT
+                Tone::Good
             },
             format!(
                 " {status}   {} {}   {} {}",

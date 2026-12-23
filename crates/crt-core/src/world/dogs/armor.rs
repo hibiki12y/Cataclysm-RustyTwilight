@@ -82,11 +82,7 @@ impl<'a> World<'a> {
                 def.mount_ratio_millionths,
             ))?;
         }
-        for item in data
-            .item_ids()
-            .filter_map(|id| data.item_definition(id))
-            .filter(|d| d.pet_armor.is_some())
-        {
+        for item in data.item_definitions().filter(|d| d.pet_armor.is_some()) {
             hash.record(&(&item.id, item.weight_mg, &item.pet_armor))?;
         }
         self.pet_armor = Some(hash.finish());

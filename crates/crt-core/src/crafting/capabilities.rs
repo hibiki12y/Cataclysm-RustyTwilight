@@ -1,6 +1,7 @@
 //! Project only the inherited item fields used by the fabrication planner.
-use crate::catalog::optional;
+use crate::catalog::{optional, records::Record};
 use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,46 +18,67 @@ pub(super) struct Tools {
     pub batteries: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// Members of a book that older records keep outside of "book_data".
+const BOOK: [&str; 6] = [
+    "time",
+    "skill",
+    "max_level",
+    "required_level",
+    "intelligence",
+    "martial_art",
+];
+
+/// Decode only what `project` looks at. Of an item without any of these
+/// members only the id matters, which then stands for the whole row.
+pub(super) fn pick(row: Record<'_>) -> Result<Value> {
+    let used = |key: &str| kept(key) || BOOK.contains(&key);
+    if row.kind() != "BOOK"
+        && row
+            .keys()
+            .all(|key| matches!(key, "type" | "id") || !used(key))
+    {
+        if let Some(id @ Value::String(_)) = row.get("id").map(serde_json::from_str).transpose()? {
+            return Ok(id);
+        }
+    }
+    row.pick(|key| key == "ident" || used(key))
+}
+
+fn kept(key: &str) -> bool {
+    matches!(
+        key,
+        "type"
+            | "id"
+            | "abstract"
+            | "copy-from"
+            | "qualities"
+            | "extend"
+            | "delete"
+            | "sub"
+            | "charge_factor"
+            | "magazines"
+            | "book_data"
+            | "repair_difficulty"
+            | "repairs_like"
+            | "charges_per_use"
+            | "use_action"
+    )
+}
+
 pub(super) fn project(mut row: Value) -> Value {
     if row["type"] == "BOOK" || row["book_data"].is_object() {
         let mut book = row
             .get("book_data")
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        for key in [
-            "time",
-            "skill",
-            "max_level",
-            "required_level",
-            "intelligence",
-            "martial_art",
-        ] {
+        for key in BOOK {
             if let Some(value) = row.get(key) {
                 book[key] = value.clone();
             }
         }
         row["book_data"] = book;
     }
-    row.as_object_mut().expect("item").retain(|k, _| {
-        matches!(
-            k.as_str(),
-            "type"
-                | "id"
-                | "abstract"
-                | "copy-from"
-                | "qualities"
-                | "extend"
-                | "delete"
-                | "sub"
-                | "charge_factor"
-                | "magazines"
-                | "book_data"
-                | "repair_difficulty"
-                | "repairs_like"
-                | "charges_per_use"
-                | "use_action"
-        )
-    });
+    row.as_object_mut().expect("item").retain(|k, _| kept(k));
     row
 }
 
@@ -67,12 +89,12 @@ pub(crate) fn quality_edits(
 ) -> Result<Vec<(String, i16)>> {
     let mut list: Vec<(String, i16)> = child
         .get("qualities")
-        .map(|v| serde_json::from_value(v.clone()))
+        .map(Vec::deserialize)
         .transpose()?
         .unwrap_or(inherited);
     for key in ["delete", "extend"] {
         if let Some(edit) = child.get(key).and_then(|v| v.get("qualities")) {
-            let edits: Vec<(String, i16)> = serde_json::from_value(edit.clone())?;
+            let edits = Vec::<(String, i16)>::deserialize(edit)?;
             if key == "delete" {
                 list.retain(|p| !edits.contains(p));
             } else {
@@ -87,7 +109,7 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
     // Changes only apply to this row. Its descendants inherit the result.
     let inherited = parent
         .get("qualities")
-        .map(|v| serde_json::from_value(v.clone()))
+        .map(Vec::deserialize)
         .transpose()?
         .unwrap_or_default();
     let list = quality_edits(child, inherited)?;
@@ -136,7 +158,7 @@ impl Tools {
                 result.repairs_like.insert(id.clone(), v.to_owned());
             }
             if let Some(v) = row.get("qualities") {
-                let list: Vec<(String, i16)> = serde_json::from_value(v.clone())
+                let list = Vec::<(String, i16)>::deserialize(v)
                     .with_context(|| format!("item qualities for {id}"))?;
                 result
                     .qualities
@@ -175,7 +197,7 @@ impl Tools {
             }
             for group in row["magazines"].as_array().into_iter().flatten() {
                 if group[0] == "battery" {
-                    let mags: BTreeSet<String> = serde_json::from_value(group[1].clone())?;
+                    let mags = BTreeSet::<String>::deserialize(&group[1])?;
                     result.batteries.entry(id.clone()).or_default().extend(mags);
                 }
             }

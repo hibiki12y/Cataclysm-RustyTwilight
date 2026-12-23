@@ -5,7 +5,10 @@ use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{items::assigned, Catalog, ItemDefinition};
+use super::{
+    items::{assigned, Members},
+    Catalog, ItemDefinition, OptionFault, Wanted,
+};
 use crate::Item;
 
 /// Only always-on, inline enchantments confer food immunity here.
@@ -126,54 +129,49 @@ pub(crate) fn duration(value: &Value) -> Option<i64> {
 #[derive(Default)]
 pub(super) struct Options {
     pub(super) rates: NeedsRates,
-    seen: [bool; 3],
 }
 
 impl Options {
+    /// Read a disease_type. Only food poisoning matters here.
     pub(super) fn add(&mut self, record: &Value) -> Result<()> {
-        if record["type"] == "disease_type" {
-            if record["id"] == "bad_food" {
-                let seconds = |key: &str| -> Result<u32> {
-                    let v = &record[key];
-                    v.as_u64()
-                        .and_then(|n| n.try_into().ok())
-                        .or_else(|| u32::try_from(duration(v)?).ok())
-                        .with_context(|| format!("invalid bad_food {key}"))
-                };
-                self.rates.sickness_min = seconds("min_duration")?;
-                self.rates.sickness_max = seconds("max_duration")?;
-                ensure!(
-                    self.rates.sickness_min > 0
-                        && self.rates.sickness_min <= self.rates.sickness_max,
-                    "invalid food poisoning duration"
-                );
-                self.rates.health_threshold =
-                    record.get("health_threshold").map_or(Ok(i32::MAX), |v| {
-                        i32::try_from(v.as_i64().context("invalid health_threshold")?)
-                            .context("invalid health_threshold")
-                    })?;
-            }
+        if record["id"] != "bad_food" {
             return Ok(());
         }
-        let Some(name) = record["name"].as_str() else {
-            return Ok(());
+        let seconds = |key: &str| -> Result<u32> {
+            let v = &record[key];
+            v.as_u64()
+                .and_then(|n| n.try_into().ok())
+                .or_else(|| u32::try_from(duration(v)?).ok())
+                .with_context(|| format!("invalid bad_food {key}"))
         };
-        let (i, rate) = match name {
-            "PLAYER_HUNGER_RATE" => (0, &mut self.rates.hunger),
-            "PLAYER_THIRST_RATE" => (1, &mut self.rates.thirst),
-            "PLAYER_FATIGUE_RATE" => (2, &mut self.rates.fatigue),
+        self.rates.sickness_min = seconds("min_duration")?;
+        self.rates.sickness_max = seconds("max_duration")?;
+        ensure!(
+            self.rates.sickness_min > 0 && self.rates.sickness_min <= self.rates.sickness_max,
+            "invalid food poisoning duration"
+        );
+        self.rates.health_threshold = record.get("health_threshold").map_or(Ok(i32::MAX), |v| {
+            i32::try_from(v.as_i64().context("invalid health_threshold")?)
+                .context("invalid health_threshold")
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn option(&mut self, name: &str, record: &Value) -> Result<(), OptionFault> {
+        let rate = match name {
+            "PLAYER_HUNGER_RATE" => &mut self.rates.hunger,
+            "PLAYER_THIRST_RATE" => &mut self.rates.thirst,
+            "PLAYER_FATIGUE_RATE" => &mut self.rates.fatigue,
             _ => return Ok(()),
         };
-        ensure!(
-            !self.seen[i] && record["stype"] == "float",
-            "invalid or duplicate {name}"
-        );
-        let n = record["value"]
+        if record["stype"] != "float" {
+            return Err(OptionFault::Stype("float"));
+        }
+        *rate = record["value"]
             .as_f64()
-            .with_context(|| format!("invalid {name}"))? as f32;
-        ensure!(n.is_finite() && n >= 0.0, "invalid {name}");
-        self.seen[i] = true;
-        *rate = n;
+            .map(|n| n as f32)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .ok_or(OptionFault::Value(Wanted::AtLeastZero))?;
         Ok(())
     }
 }
@@ -194,7 +192,7 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+    pub(super) fn apply(&mut self, record: Members) -> Result<()> {
         if let Some(tool) = record.get("tool") {
             self.requires_tool = !matches!(tool.as_str(), Some("null" | ""));
         }
@@ -209,19 +207,19 @@ impl Slot {
             ("fun", &mut self.fun),
             ("parasites", &mut self.parasites),
         ] {
-            if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, i64::from(*field), Value::as_i64)? {
                 *field = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
             }
         }
         ensure!(self.parasites >= 0, "negative parasites");
-        if let Some(n) = assigned(record, "spoils_in", self.spoilage, duration)? {
+        if let Some(n) = assigned(&record, "spoils_in", self.spoilage, duration)? {
             ensure!(n >= 0, "negative shelf life");
             self.spoilage = n;
         }
         let kcal = if let Some(value) = record.get("calories") {
             Some(value.as_i64().context("invalid calories")?)
         } else {
-            assigned(record, "calories", i64::from(self.kcal), Value::as_i64)?
+            assigned(&record, "calories", i64::from(self.kcal), Value::as_i64)?
         };
         if let Some(n) = kcal {
             ensure!(

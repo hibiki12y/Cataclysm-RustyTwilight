@@ -130,6 +130,9 @@ pub struct SpellHit {
 pub struct SpellReport {
     pub cast: SpellPreview,
     pub power: i32,
+    /// The spells that a random list cast, in their order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawn: Vec<String>,
     pub hits: Vec<SpellHit>,
     pub healed: u16,
     pub success: bool,
@@ -616,6 +619,7 @@ impl<'a> World<'a> {
             return Ok(SpellReport {
                 cast,
                 power: 0,
+                drawn: Vec::new(),
                 hits: Vec::new(),
                 healed: 0,
                 success: false,
@@ -640,6 +644,7 @@ impl<'a> World<'a> {
         let mut result = SpellReport {
             cast,
             power,
+            drawn: Vec::new(),
             hits: Vec::new(),
             healed: 0,
             success: true,

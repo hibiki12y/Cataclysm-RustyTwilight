@@ -1,7 +1,8 @@
 //! Exercise real BN packages as well as isolated invalid manifests.
 use crt_core::{
-    character::CharacterOptions, mods::ModIndex, Catalog, DamageType, MapSpec, Point, SpawnKind,
-    World,
+    character::CharacterOptions,
+    mods::{Misfit, ModIndex},
+    Catalog, DamageType, MapSpec, Point, SpawnKind, World,
 };
 use serde_json::json;
 use std::{fs, path::Path, sync::OnceLock};
@@ -55,6 +56,48 @@ fn bundled_packages_are_discoverable() {
     assert!(index.resolve(&["missing"]).is_err());
     assert!(index.resolve(&["No_Fungi", "dangerous_fungi"]).is_err());
     assert!(index.resolve(&["dangerous_fungi", "No_Fungi"]).is_err());
+}
+
+/// A player should learn about all missing mods at once, not one per start.
+/// Name two unknown mods and a mod whose dependency is gone. The refusal must
+/// list what the player asked for first and say which mod needs the rest.
+#[test]
+fn every_missing_mod_is_named_at_once() {
+    let dir = std::env::temp_dir().join(format!("crt-mods-missing-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let infos = json!([
+        {"type":"MOD_INFO","id":"a","name":"core","core":true},
+        {"type":"MOD_INFO","id":"b","name":"b","dependencies":["a","gone","c"]},
+        {"type":"MOD_INFO","id":"c","name":"c","dependencies":["b","lost","nope"]},
+    ]);
+    fs::write(dir.join("modinfo.json"), infos.to_string()).unwrap();
+    let graph = ModIndex::discover(&dir).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    let missing = |ids: &[&str]| match graph.resolve(ids).unwrap_err() {
+        Misfit::Missing(mods) => mods
+            .into_iter()
+            .map(|m| (m.id, m.needed_by.unwrap_or_default()))
+            .collect::<Vec<_>>(),
+        other => panic!("{other}"),
+    };
+    let named = |rows: &[(&str, &str)]| {
+        rows.iter()
+            .map(|(id, by)| ((*id).to_owned(), (*by).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        missing(&["b", "nope", "nada"]),
+        named(&[("nope", ""), ("nada", ""), ("gone", "b"), ("lost", "c")])
+    );
+    assert_eq!(
+        graph
+            .resolve(&["nope", "nada", "b"])
+            .unwrap_err()
+            .to_string(),
+        "mods nope, nada are not installed; mod b needs gone, which is not installed; \
+         mod c needs lost, which is not installed"
+    );
+    assert_eq!(missing(&["a", "nope"]), named(&[("nope", "")]));
 }
 
 /// A broken graph or a path leaving a mod must fail before loading any

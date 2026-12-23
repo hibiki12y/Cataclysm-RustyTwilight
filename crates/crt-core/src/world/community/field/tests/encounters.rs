@@ -13,9 +13,9 @@ fn setup(job: &str) -> (World<'static>, Vec<Building<'static>>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_encounters(job, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(job, None, d.data, d.maps, 42)
         .unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &rules, job, 42)
+    let route = Building::mission_route(d.data, d.maps, &rules, job, 42)
         .unwrap_or_else(|error| panic!("{job}: {error:#}"));
     let mut world = base(&rules, owner.as_deref().unwrap());
     world.enable_settlement(crate::Calendar::default()).unwrap();
@@ -66,10 +66,10 @@ fn mission_encounters_version_and_issuer_gate_the_new_sites() {
     let book = d.data.community_catalog().unwrap();
     for id in [ROBOT, CULT, PRISON] {
         assert!(book
-            .with_mission_sites(id, None, &d.data, &d.maps, 42)
+            .with_mission_sites(id, None, d.data, d.maps, 42)
             .is_err());
         assert!(book
-            .with_mission_encounters(id, Some("evac_broker"), &d.data, &d.maps, 42)
+            .with_mission_encounters(id, Some("evac_broker"), d.data, d.maps, 42)
             .is_err());
     }
     let (w, route) = setup("MISSION_GET_RELIC");
@@ -254,21 +254,21 @@ fn office_tower_accounts_and_garage_follow_the_actual_entrance() {
     let d = data();
     let book = d.data.community_catalog().unwrap();
     assert!(book
-        .with_mission_encounters(OFFICE, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(OFFICE, None, d.data, d.maps, 42)
         .is_err());
     assert!(book
-        .with_office_tower(OFFICE, Some("evac_broker"), &d.data, &d.maps, 42)
+        .with_office_tower(OFFICE, Some("evac_broker"), d.data, d.maps, 42)
         .is_err());
     for seed in [0, 42, u64::MAX] {
         let (rules, owner) = book
-            .with_office_tower(OFFICE, None, &d.data, &d.maps, seed)
+            .with_office_tower(OFFICE, None, d.data, d.maps, seed)
             .unwrap();
         assert_eq!(owner.as_deref(), Some("NPC_evac_shelter_survivor"));
         assert_eq!(
             rules.missions()[OFFICE].encounter_map(),
             Some("office_tower_1")
         );
-        let route = Building::mission_route(&d.data, &d.maps, &rules, OFFICE, seed).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, OFFICE, seed).unwrap();
         let [tower, bank] = &route[..] else {
             panic!("expected an office and a bank")
         };
@@ -310,7 +310,7 @@ fn office_tower_parking_survives_stairs_and_restore() {
         .data
         .community_catalog()
         .unwrap()
-        .with_office_tower(OFFICE, None, &d.data, &d.maps, 42)
+        .with_office_tower(OFFICE, None, d.data, d.maps, 42)
         .unwrap();
     let mut initial = base(&rules, owner.as_deref().unwrap());
     initial.enable_mission_events(None).unwrap();
@@ -319,7 +319,7 @@ fn office_tower_parking_survives_stairs_and_restore() {
         .enable_vehicles(d.data.vehicle_catalog().unwrap(), Default::default())
         .unwrap();
     initial.populate_vehicle_sections(None, 42).unwrap();
-    let route = Building::mission_route(&d.data, &d.maps, &rules, OFFICE, 42).unwrap();
+    let route = Building::mission_route(d.data, d.maps, &rules, OFFICE, 42).unwrap();
     let b = &route[0];
     let mut w = initial.clone();
     enter(&mut w, b);
@@ -376,10 +376,10 @@ fn photonics(seed: u64) -> (World<'static>, Building<'static>) {
         .data
         .community_catalog()
         .unwrap()
-        .with_photonics(LIGHT, None, &d.data, &d.maps, seed)
+        .with_photonics(LIGHT, None, d.data, d.maps, seed)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("robofac_intercom"));
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, LIGHT, seed)
+    let mut route = Building::mission_route(d.data, d.maps, &rules, LIGHT, seed)
         .unwrap_or_else(|e| panic!("seed {seed}: {e:#}"));
     let b = route.remove(0);
     assert_eq!(b.id, "office_tower_collapsed");
@@ -411,13 +411,13 @@ fn photonics_is_versioned_and_has_real_stairs_and_one_template() {
     let d = data();
     let book = d.data.community_catalog().unwrap();
     assert!(book
-        .with_hospital_blood(LIGHT, None, &d.data, &d.maps, 42)
+        .with_hospital_blood(LIGHT, None, d.data, d.maps, 42)
         .is_err());
     assert!(book
-        .with_photonics(LIGHT, Some("science_rep"), &d.data, &d.maps, 42)
+        .with_photonics(LIGHT, Some("science_rep"), d.data, d.maps, 42)
         .is_err());
     let (old, _) = book
-        .with_mission_encounters(ROBOT, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(ROBOT, None, d.data, d.maps, 42)
         .unwrap();
     assert!(!old.missions()[LIGHT].uses_mission_route());
     for seed in [42, 0, 1, 3, 17] {

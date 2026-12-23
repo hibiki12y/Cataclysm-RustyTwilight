@@ -1,15 +1,27 @@
 //! Exercise conversation, orders and trade through normal terminal keys.
 
 use super::*;
-use crt_core::community::{CommunityCatalog, Duty, QuestStatus};
+use crt_core::community::{CommunityCatalog, Duty, NpcAction, QuestStatus};
+
+fn community() -> &'static CommunityCatalog {
+    populated_catalog().0.community_catalog().unwrap()
+}
 
 fn neighbors(templates: &[&str]) -> Session<'static> {
+    neighbors_of(community(), templates)
+}
+
+fn neighbors_of(catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
+    neighbors_on(5, catalog, templates)
+}
+
+/// The column beside the map is as high as the map. A test that reads it needs
+/// more than the usual five rows.
+fn neighbors_on(rows: usize, catalog: &CommunityCatalog, templates: &[&str]) -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
-    let catalog = COMMUNITY.get_or_init(|| CommunityCatalog::load(data.source().unwrap()).unwrap());
     let map: MapSpec = serde_json::from_value(serde_json::json!({
-        "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
+        "rows": vec!["....."; rows], "fill_ter":"t_floor"
     }))
     .unwrap();
     let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
@@ -248,16 +260,24 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
     });
 }
 
-/// A huge boomer dies beside one of two neighbors. The talk menu names the
-/// bile on that one with the seconds left, and nothing on the other.
-#[test]
-fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
-    let mut game = neighbors(&["survivor_camper", "NPC_evac_shelter_survivor"]);
+/// Stand the neighbors around the survivor and kill a huge boomer in the
+/// northeast. Its bile lands on every square beside it.
+fn burst_boomer(templates: &[&str]) -> Session<'static> {
+    burst_boomer_after(neighbors(templates), |_| ())
+}
+
+/// The same after `prepare`, which sees every rule and the living boomer.
+fn burst_boomer_after(
+    mut game: Session<'static>,
+    prepare: impl FnOnce(&mut World),
+) -> Session<'static> {
     let w = &mut game.mission.world;
     w.enable_wave(crt_core::Wave::CURRENT).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w.enable_monster_tactics().unwrap();
+    w.enable_environment(crt_core::Calendar::default(), 42)
+        .unwrap();
     w.enable_lifecycle(42).unwrap();
     w.enable_death_effects().unwrap();
     w.spawn_monster(Point { x: 3, y: 1 }, "mon_boomer_huge")
@@ -267,9 +287,109 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     weak["zones"][0]["monsters"][0]["hp"] = serde_json::json!(1);
     w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
         .unwrap();
+    prepare(w);
     while w.kills() == 0 {
         w.apply(crt_core::Action::Step(Direction::NorthEast));
     }
+    game
+}
+
+/// The sign on one square of the text map, counted from the survivor.
+fn sign_at(game: &Session, screen: &str, at: Point) -> Option<char> {
+    let here = game.mission.world.player();
+    let grid: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    // The sidebar, which also uses an @, starts after three blanks.
+    let (row, col) = screen.lines().enumerate().find_map(|(y, line)| {
+        let map = line.split("   ").next()?;
+        Some((y, map.chars().position(|c| c == '@')?))
+    })?;
+    // A wide screen leaves one column between two squares.
+    let step = if grid[row].get(col + 1) == Some(&' ') {
+        2
+    } else {
+        1
+    };
+    let col = (col + step * usize::from(at.x)).checked_sub(step * usize::from(here.x))?;
+    let row = (row + usize::from(at.y)).checked_sub(here.y.into())?;
+    grid.get(row)?.get(col).copied()
+}
+
+/// The bile of a huge boomer covers the square of a neighbor. Like a monster,
+/// the resident stands above it: a green N for a friend and a red X for an
+/// enemy, who would otherwise strike from a square that looks empty. The
+/// square without a resident still shows the bile.
+#[test]
+fn a_resident_is_drawn_above_the_bile_on_the_square() {
+    for (template, sign, tint) in [("survivor_camper", 'N', MINT), ("bandit", 'X', DANGER)] {
+        let game = burst_boomer(&[template]);
+        let w = &game.mission.world;
+        let at = w.player().neighbor(Direction::East).unwrap();
+        let free = w.player().neighbor(Direction::North).unwrap();
+        assert_eq!(w.npc_at(at).unwrap().hostile, sign == 'X');
+        for p in [at, free] {
+            assert_eq!(w.shown_field(p).unwrap().0, crt_core::FieldKind::Bile);
+            assert!(w.harmful_field(p));
+        }
+        screens(&game, |_, screen| {
+            assert_eq!(sign_at(&game, screen, at), Some(sign), "{screen}");
+            assert_eq!(sign_at(&game, screen, free), Some('%'), "{screen}");
+        });
+        let view = View {
+            language: Language::En,
+            color: true,
+        };
+        let frame = view.frame(&game, 80, 24);
+        assert!(frame.contains(&view.paint(tint, sign)), "{frame}");
+    }
+}
+
+/// Aim a grenade across a neighbor, throw it and let another resident step on
+/// it. The dots of the flight path and the lit charge leave both visible, as
+/// they do with monsters. The time to the blast stays below the map.
+#[test]
+fn a_resident_is_drawn_above_a_flight_path_and_a_lit_charge() {
+    let mut game = neighbors(&["survivor_camper"]);
+    let w = &mut game.mission.world;
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    let here = w.player();
+    let neighbor = here.neighbor(Direction::East).unwrap();
+    let beyond = neighbor.neighbor(Direction::East).unwrap();
+    let grenade = w.map().catalog().item_kind("grenade").unwrap();
+    let grenade = w.give_starting_item(grenade).unwrap();
+    game.replay(&format!(";{grenade}@")).unwrap();
+    while game.aim.unwrap().target.x < beyond.x {
+        game.key('d').unwrap();
+    }
+    assert_eq!(game.aim.unwrap().target, beyond);
+    screens(&game, |_, screen| {
+        assert_eq!(sign_at(&game, screen, beyond), Some('X'), "{screen}");
+        assert_eq!(sign_at(&game, screen, neighbor), Some('N'), "{screen}");
+    });
+    game.key('.').unwrap();
+    let w = &mut game.mission.world;
+    let charge = w.active_explosives()[0].position;
+    assert_ne!(charge, neighbor);
+    screens(&game, |_, screen| {
+        assert_eq!(sign_at(&game, screen, charge), Some('^'), "{screen}");
+    });
+    let w = &mut game.mission.world;
+    w.spawn_npc("survivor_camper", charge).unwrap();
+    screens(&game, |lang, screen| {
+        assert_eq!(sign_at(&game, screen, charge), Some('N'), "{screen}");
+        assert!(
+            screen.contains(lang.text("^ 폭발까지", "^ Blast in")),
+            "{screen}"
+        );
+    });
+}
+
+/// A huge boomer dies beside one of two neighbors. The talk menu names the
+/// bile on that one with the seconds left, and nothing on the other.
+#[test]
+fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
+    let mut game = burst_boomer(&["survivor_camper", "NPC_evac_shelter_survivor"]);
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
         for text in [
@@ -283,6 +403,90 @@ fn resident_bile_is_visible_only_on_the_soiled_neighbor() {
     screens(&game, |lang, screen| {
         assert!(screen.contains("2/2"), "{screen}");
         assert!(!screen.contains(lang.text("담즙", "Bile")), "{screen}");
+    });
+}
+
+/// Wrap a patient with asthma in a web, then burst a boomer beside them. The
+/// talk menu must name the web, both effects of the bile and the trait at the
+/// same time, because each one alone used to hide the others. The keys of the
+/// menu still fit on the smallest screen.
+#[test]
+fn a_resident_shows_every_state_at_once() {
+    let (catalog, owner) = community()
+        .with_mission("MISSION_GET_INHALER", None)
+        .unwrap();
+    let game = neighbors_of(&catalog, &[owner.as_str()]);
+    let mut game = burst_boomer_after(game, |w| {
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_resident_webs().unwrap();
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        let at = w.npc(1).unwrap().position;
+        w.add_field(at, crt_core::FieldKind::Web, 3).unwrap();
+    });
+    game.key('"').unwrap();
+    screens(&game, |lang, screen| {
+        for text in [
+            lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30"),
+            lang.text("담즙 실명 2", "Bile blindness 2"),
+            lang.text("빛나는 점액 2", "Glowing goo 2"),
+            lang.text("특성 Asthmatic", "Traits Asthmatic"),
+            lang.text("A 수락", "A accept"),
+        ] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+}
+
+/// Stand beside a bandit. The column beside the map names him with his state
+/// and square instead of claiming that nothing is there, also with bile in the
+/// eyes of the survivor. A friend is no threat, and the blinded survivor
+/// learns nothing of a second bandit two squares away.
+#[test]
+fn a_hostile_resident_in_view_is_named_beside_the_map() {
+    let nobody = |lang: Language| lang.text("보이는 몬스터 없음", "No monsters in view");
+    for burst in [false, true] {
+        for template in ["bandit", "survivor_camper"] {
+            let mut game = neighbors_on(17, community(), &[template]);
+            if burst {
+                game = burst_boomer_after(game, |w| {
+                    w.enable_senses(Default::default()).unwrap();
+                    w.enable_advanced_tactics().unwrap();
+                    w.enable_combat_effects().unwrap();
+                });
+            }
+            let w = &mut game.mission.world;
+            if burst {
+                let far = w.spawn_npc("thug", Point { x: 2, y: 4 }).unwrap();
+                assert!(!w.can_see(w.npc(far).unwrap().position));
+            }
+            let npc = w.npc(1).unwrap().clone();
+            screens(&game, |lang, screen| {
+                assert_eq!(screen.contains(nobody(lang)), !npc.hostile, "{screen}");
+                let name = format!("X {}", npc.name);
+                assert_eq!(screen.contains(&name), npc.hostile, "{screen}");
+                let state = format!("{}   HP {}", lang.text("적대", "Hostile"), npc.hp);
+                assert_eq!(screen.contains(&state), npc.hostile, "{screen}");
+            });
+        }
+    }
+}
+
+/// With a monster in view as well, both are named: neither hides the other.
+#[test]
+fn a_hostile_resident_and_a_monster_are_both_named_beside_the_map() {
+    let mut game = neighbors_on(17, community(), &["bandit"]);
+    let w = &mut game.mission.world;
+    w.spawn_monster(Point { x: 0, y: 2 }, "mon_boomer").unwrap();
+    let name = w.npc(1).unwrap().name.clone();
+    screens(&game, |lang, screen| {
+        let place = lang.text("동 1", "E 1");
+        assert!(screen.contains(&format!("X {name}  {place}")), "{screen}");
+        let place = lang.text("서 2", "W 2");
+        assert!(screen.contains(&format!("boomer  {place}")), "{screen}");
     });
 }
 
@@ -311,6 +515,52 @@ fn mission_events_select_the_current_dialogue_stage() {
         assert!(screen.contains(&script.failure), "{screen}")
     });
     assert_eq!(session.mission.world.elapsed_moves(), 200);
+}
+
+/// A patient who asks for an inhaler has asthma, and the bartender who got his
+/// yeast can sell brandy. The talk menu names the first trait. The second only
+/// tracks a conversation: BN never displays it, so no id may reach the player.
+#[test]
+fn a_resident_shows_the_names_of_traits_but_no_internal_ones() {
+    for (job, paid, id, name) in [
+        ("MISSION_GET_INHALER", None, "ASTHMA", Some("Asthmatic")),
+        (
+            "MISSION_RANCH_BARTENDER_2",
+            Some(("yeast", 20)),
+            "NPC_BRANDY",
+            None,
+        ),
+    ] {
+        let (catalog, owner) = community().with_mission(job, None).unwrap();
+        let mut game = neighbors_of(&catalog, &[owner.as_str()]);
+        let w = &mut game.mission.world;
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        if let Some((item, count)) = paid {
+            w.place_item_by_id(Point { x: 1, y: 1 }, item, count)
+                .unwrap();
+            w.interact_npc(
+                1,
+                NpcAction::Complete {
+                    skills: Default::default(),
+                },
+            )
+            .unwrap();
+        }
+        assert!(w.mission_rewards().unwrap().residents[&1]
+            .traits
+            .contains(id));
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            assert!(!screen.contains(id), "{screen}");
+            let label = lang.text("특성", "Traits");
+            match name {
+                Some(name) => assert!(screen.contains(&format!("{label} {name}")), "{screen}"),
+                None => assert!(!screen.contains(label), "{screen}"),
+            }
+        });
+    }
 }
 
 /// The mission panel names the actual BN bakery at both supported widths.
@@ -355,8 +605,7 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
 /// both languages and check that accepting the offer opens the eastern exit.
 #[test]
 fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let (data, maps) = populated_catalog();
     let mut s = Session::new(
         Start {
             campaign: true,
@@ -384,8 +633,7 @@ fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
 /// including the minimum-width Korean and English quest panels.
 #[test]
 fn office_tower_panel_names_the_accounts_and_the_real_building() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let (data, maps) = populated_catalog();
     let mut s = Session::new(
         Start {
             campaign: true,

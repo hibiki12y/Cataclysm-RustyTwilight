@@ -11,10 +11,10 @@
 //! - the item is consumed, and its record goes with it.
 //!
 //! Packs with different records do not merge, as in item::stacks_with.
-use super::World;
+use super::{super::FADED_LIMIT, World};
 use crate::{
     character::{NativeItemState, StartingItem},
-    MOVES_PER_TURN,
+    Item, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use std::{collections::BTreeMap, sync::Arc};
@@ -120,11 +120,35 @@ impl World<'_> {
         let turn = self.elapsed_moves / SECOND;
         let ended: Vec<_> = self
             .imported_conjurations()
-            .filter_map(|(id, last)| (last <= turn).then_some(id))
+            .filter(|&(_, last)| last <= turn)
             .collect();
-        for id in ended {
-            self.dismiss_item(id);
+        for (id, last) in ended {
+            self.fade_item(id, last);
         }
+    }
+
+    /// The conjured items that disappeared from the pack or the hands of the
+    /// survivor most recently, each with its turn, in the order of time. A
+    /// front end tells which of them belong to the last action.
+    pub fn faded_items(&self) -> &[(u64, Item)] {
+        &self.faded
+    }
+
+    /// Remove a conjured item whose time ended on `turn`. As in BN, only the
+    /// one who carries it notices.
+    pub(in crate::world) fn fade_item(&mut self, id: u64, turn: u64) {
+        let carried = self.instance(id).filter(|it| it.position.is_none());
+        self.dismiss_item(id);
+        let Some(item) = carried.filter(|_| self.in_wave(1)) else {
+            return;
+        };
+        let mut faded = std::mem::take(&mut self.faded);
+        faded.push((turn, item.kind));
+        // One long step and many short ones must leave the same record.
+        faded.sort_by_key(|&(turn, kind)| (turn, self.item_id(kind)));
+        let old = faded.len().saturating_sub(FADED_LIMIT);
+        faded.drain(..old);
+        self.faded = faded;
     }
 
     /// Change the state of one item on this floor, carried, stowed or
@@ -175,23 +199,26 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{world::items::ItemDrop, Catalog, Item, MapSpec, Outcome, Point, Survivor, Wave};
+    use crate::{
+        world::items::ItemDrop, Action, Direction, MapSpec, Outcome, Point, Survivor, Wave,
+    };
     use serde_json::json;
-    use std::{path::Path, sync::OnceLock};
 
     const HERE: Point = Point { x: 1, y: 0 };
     const THERE: Point = Point { x: 2, y: 0 };
 
     fn game() -> World<'static> {
-        static DATA: OnceLock<Catalog> = OnceLock::new();
-        let data = DATA.get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-            Catalog::load(&root).unwrap()
-        });
+        campaign(Some(Wave::CURRENT))
+    }
+
+    fn campaign(wave: Option<Wave>) -> World<'static> {
+        let data = crate::catalog::checkout::data();
         let spec: MapSpec =
             serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
         let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
+        if let Some(wave) = wave {
+            w.enable_wave(wave).unwrap();
+        }
         w.prepare_gun_mods().unwrap();
         w.set_survivor(Survivor::new(data)).unwrap();
         w.enable_injuries().unwrap();
@@ -349,6 +376,130 @@ mod tests {
         assert_eq!(label(&w, magazine), "Empty");
         w.dismiss_item(gun);
         assert!(w.items.native.0.is_empty());
+    }
+
+    /// BN says "Your knife disappears!" only to the one who carries it. Two
+    /// conjured items end in the pack and one on the ground, all within one
+    /// wait. The world must remember the first two with their turns, however
+    /// the wait is divided and also in a save. A turn that has not come yet
+    /// is refused.
+    #[test]
+    fn the_world_remembers_what_vanished_from_the_pack() {
+        let mut first = game();
+        for (id, turns, at) in [("rock", 5, HERE), ("hammer", 3, HERE), ("ax", 4, THERE)] {
+            let row = StartingItem {
+                id: id.into(),
+                count: 1,
+                native: Some(NativeItemState {
+                    conjured: Some(turns),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if at == HERE {
+                carry(&mut first, row);
+            } else {
+                first.place_bn_stack(at, &[row]).unwrap();
+            }
+        }
+        assert_eq!((first.elapsed_moves, first.items.native.0.len()), (0, 3));
+        let gone = |w: &World| -> Vec<_> {
+            let all = w.faded_items().iter();
+            all.map(|&(turn, kind)| (turn, w.item_id(kind).to_owned()))
+                .collect()
+        };
+        assert_eq!(gone(&first), []);
+        let mut long = first.clone();
+        long.advance_time(1000).unwrap();
+        assert_eq!(gone(&long), [(3, "hammer".into()), (5, "rock".into())]);
+        assert!(long.items.native.0.is_empty());
+        let mut short = first.clone();
+        for _ in 0..10 {
+            short.advance_time(100).unwrap();
+        }
+        assert_eq!(gone(&short), gone(&long));
+
+        let mut saved = serde_json::to_value(long.snapshot().unwrap()).unwrap();
+        let load = |saved: &serde_json::Value| {
+            let mut copy = first.clone();
+            let saved = serde_json::from_value(saved.clone()).unwrap();
+            copy.restore_snapshot(&saved, |_| unreachable!())?;
+            anyhow::Ok(copy)
+        };
+        assert_eq!(gone(&load(&saved).unwrap()), gone(&long));
+        saved["feedback"]["faded"][1][0] = json!(13);
+        let error = format!("{:#}", load(&saved).unwrap_err());
+        assert!(
+            error.contains("invalid record of vanished items"),
+            "{error}"
+        );
+    }
+
+    /// Spells of an older campaign conjure items as well. Its saves must not
+    /// change, so an item that ends there leaves no record.
+    #[test]
+    fn an_older_campaign_has_no_record_of_vanished_items() {
+        for (wave, records) in [(None, 0), (Some(Wave::CURRENT), 1)] {
+            let mut w = campaign(wave);
+            let rock = w.map.catalog().item_kind("rock").unwrap();
+            let id = w.give_starting_item(rock).unwrap();
+            w.fade_item(id, 0);
+            assert!(w.instance(id).is_none());
+            assert_eq!(w.faded_items().len(), records);
+        }
+    }
+
+    /// A report has to name a labelled item that was picked up. Take a plain
+    /// and a labelled hammer by hand, and then by a step onto their square:
+    /// only the labelled one is on record, a snapshot keeps the record, and
+    /// the next action clears it. An older campaign has no such record.
+    #[test]
+    fn a_pickup_records_the_items_with_a_state() {
+        let hammer = |text| StartingItem {
+            charges: None,
+            ..pack("hammer", 1, text)
+        };
+        let mut w = game();
+        let ids = w
+            .place_bn_stack(HERE, &[hammer(""), hammer("Ada")])
+            .unwrap();
+        for (id, own) in [(ids[0], &[][..]), (ids[1], &ids[1..])] {
+            assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+            assert_eq!(w.own_pickups(), own);
+        }
+
+        let mut w = game();
+        w.set_manual_pickup(false);
+        let start = w.clone();
+        let ids = w
+            .place_bn_stack(THERE, &[hammer(""), hammer("Ada")])
+            .unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.last_pickups().iter().map(|p| p.1).sum::<u16>(), 2);
+        assert_eq!(w.own_pickups(), &ids[1..]);
+
+        let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let load = |saved: &serde_json::Value| {
+            let mut copy = start.clone();
+            let saved = serde_json::from_value(saved.clone()).unwrap();
+            copy.restore_snapshot(&saved, |_| unreachable!())?;
+            anyhow::Ok(copy)
+        };
+        assert_eq!(load(&saved).unwrap().own_pickups(), &ids[1..]);
+        for wrong in [json!([99]), json!([0]), json!([1, 1, 1])] {
+            saved["feedback"]["own_pickups"] = wrong;
+            let error = format!("{:#}", load(&saved).unwrap_err());
+            assert!(error.contains("invalid record of items"), "{error}");
+        }
+        w.apply(Action::Wait);
+        assert!(w.own_pickups().is_empty());
+
+        let mut old = campaign(None);
+        let rock = old.map.catalog().item_kind("rock").unwrap();
+        let id = old.give_starting_item(rock).unwrap();
+        old.items.native.insert(id, labeled("Ada").unwrap());
+        old.note_own_pickups([id]);
+        assert!(old.own_pickups().is_empty());
     }
 
     /// A row stands for one object. Reject a count above one and the state

@@ -96,11 +96,7 @@ impl World<'_> {
         {
             hash.record(&(&def.id, &def.petfood))?;
         }
-        for def in data
-            .item_ids()
-            .filter_map(|id| data.item_definition(id))
-            .filter(|d| pet_food(d))
-        {
+        for def in data.item_definitions().filter(|d| pet_food(d)) {
             hash.record(&(&def.id, &def.petfood, def.default_charges))?;
         }
         self.pet_feeding = Some(FeedingRules {

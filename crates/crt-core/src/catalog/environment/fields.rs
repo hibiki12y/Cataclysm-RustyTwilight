@@ -1,7 +1,7 @@
 //! Every BN field type except `fd_null`, and the parts of its definition that
 //! drive it from data. Rule wave 1 brought all kinds after [`FieldKind::Milk`].
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -270,6 +270,7 @@ impl FieldRules {
                 drawn: kind.classic(),
                 ..Nature::default()
             },
+            fault: None,
             spread: 0,
             protection: 0,
             opaque: vec![false; LEVELS],
@@ -306,6 +307,17 @@ impl FieldRules {
 }
 
 impl Catalog {
+    /// A game with the rules of wave 1 uses every field, so it needs all of
+    /// their definitions.
+    pub(crate) fn check_field_types(&self) -> Result<()> {
+        for (kind, rules) in &self.climate.fields {
+            if let Some(fault) = &rules.fault {
+                bail!("field {}: {fault}", kind.id());
+            }
+        }
+        Ok(())
+    }
+
     /// The rules of every kind that rule wave 1 added, and of the classic
     /// kinds in `held`.
     pub(crate) fn field_kinds_hash(&self, held: &BTreeSet<FieldKind>) -> Result<u64> {

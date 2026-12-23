@@ -22,9 +22,9 @@ fn visit_or_recruit_or_defeat_the_designated_target_before_reporting_once() {
         ),
     ] {
         let (rules, owner) = book
-            .with_mission_chains(job, None, &d.data, &d.maps, 42)
+            .with_mission_chains(job, None, d.data, d.maps, 42)
             .unwrap();
-        let b = Building::mission_route(&d.data, &d.maps, &rules, job, 42)
+        let b = Building::mission_route(d.data, d.maps, &rules, job, 42)
             .unwrap()
             .remove(0);
         let mut initial = base(&rules, owner.as_deref().unwrap());
@@ -34,7 +34,7 @@ fn visit_or_recruit_or_defeat_the_designated_target_before_reporting_once() {
                 strength: 20,
                 dexterity: 20,
                 melee: 10,
-                ..Survivor::new(&d.data)
+                ..Survivor::new(d.data)
             })
             .unwrap();
         initial.enable_mutations(&[]).unwrap();

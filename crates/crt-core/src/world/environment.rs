@@ -19,7 +19,8 @@ use super::{
 use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use fields::Fields;
-pub use physiology::{EnvironmentalProtection, Exposure};
+pub(super) use fields::Glow;
+pub use physiology::{EnvironmentalHarm, EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -47,6 +48,10 @@ pub(super) struct Environment {
     /// Lightning lights the current turn. The clock tells it after a reload.
     #[serde(skip)]
     flash: bool,
+    /// Health lost to each [`EnvironmentalHarm`] during the last action.
+    /// Like the flash it is not saved. Read it before the next action.
+    #[serde(skip)]
+    harm: [u16; EnvironmentalHarm::ALL.len()],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     storm: Option<storm::StormReport>,
     here: Fields,
@@ -75,6 +80,7 @@ impl World<'_> {
         let data = self.map.catalog();
         let mut rules = data.environment_hash(calendar, seed)?;
         if self.storms_enabled() {
+            data.check_field_types()?;
             rules = data.storm_hash(rules)?;
         }
         self.environment = Some(Environment {
@@ -88,6 +94,7 @@ impl World<'_> {
             hazards: None,
             webs: None,
             flash: false,
+            harm: Default::default(),
             storm: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),

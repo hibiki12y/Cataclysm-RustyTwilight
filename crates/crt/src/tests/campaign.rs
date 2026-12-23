@@ -12,13 +12,7 @@ use crate::mission::Start;
 use crt_core::{overmap::RegionCoord, Direction, MapLibrary};
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
-    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
-    DATA.get_or_init(|| {
-        Catalog::load_with_start_maps(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
-        )
-        .unwrap()
-    })
+    crate::client::tests::checkout()
 }
 
 /// Match native robot controls, deployment, firearm, pulse and death revisions in both
@@ -372,12 +366,36 @@ fn a_pre_block_campaign_keeps_its_torso_wound() {
 
 /// Try a different boundary on each seed and compare the first action
 /// after restoring in the neighboring BN site to uninterrupted play.
-#[test]
-#[ignore = "1024 live campaign routes, each with a return after loading"]
-fn campaign_seed_sweep() {
-    for seed in 0..1024 {
-        verify_crossing(seed, seed as usize % 4);
+/// The 1024 seeds take turns with the four directions. One test for each
+/// direction lets them run at the same time.
+fn sweep_crossings(n: usize) {
+    for seed in (n as u64..1024).step_by(4) {
+        verify_crossing(seed, n);
     }
+}
+
+#[test]
+#[ignore = "256 live campaign routes to the east, each with a return after loading"]
+fn campaign_seed_sweep_east() {
+    sweep_crossings(0);
+}
+
+#[test]
+#[ignore = "256 live campaign routes to the south, each with a return after loading"]
+fn campaign_seed_sweep_south() {
+    sweep_crossings(1);
+}
+
+#[test]
+#[ignore = "256 live campaign routes to the west, each with a return after loading"]
+fn campaign_seed_sweep_west() {
+    sweep_crossings(2);
+}
+
+#[test]
+#[ignore = "256 live campaign routes to the north, each with a return after loading"]
+fn campaign_seed_sweep_north() {
+    sweep_crossings(3);
 }
 
 /// Reopen a remembered landing in darkness. Bogus or conflicting

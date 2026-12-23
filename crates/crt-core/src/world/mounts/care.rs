@@ -106,11 +106,7 @@ impl World<'_> {
         for def in data.monster_definitions().filter(|def| def.animal_mount()) {
             hash.record(&(&def.id, &def.petfood))?;
         }
-        for def in data
-            .item_ids()
-            .filter_map(|id| data.item_definition(id))
-            .filter(|def| food(def) || tack(def))
-        {
+        for def in data.item_definitions().filter(|def| food(def) || tack(def)) {
             hash.record(&(
                 &def.id,
                 &def.petfood,

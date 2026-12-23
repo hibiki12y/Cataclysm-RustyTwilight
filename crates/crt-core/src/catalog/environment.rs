@@ -34,6 +34,9 @@ pub(crate) struct FieldRules {
     pub immune_traits: Vec<String>,
     #[serde(skip)]
     pub nature: Nature,
+    /// Why a row of a mod was left out. See [`Self::read`].
+    #[serde(skip)]
+    fault: Option<String>,
     pub spread: u16,
     pub protection: u16,
     pub opaque: Vec<bool>,
@@ -94,6 +97,7 @@ impl FieldRules {
                 _ => Vec::new(),
             },
             nature: Nature::of(kind),
+            fault: None,
             spread,
             protection,
             opaque: opaque.to_vec(),
@@ -115,12 +119,37 @@ impl FieldRules {
         }
     }
 
+    /// Releases before wave 1 read neither the newer kinds nor the nature of
+    /// a classic one. A bad entry there only stops a game that would use it.
     fn read(&mut self, kind: FieldKind, row: &Value) -> Result<()> {
-        if !kind.classic() && row.get("copy-from").is_none() {
-            // Like BN, a mod replaces the whole definition.
-            *self = Self::inert(kind);
+        if kind.classic() {
+            let mut nature = self.nature.clone();
+            match nature.read(row) {
+                Ok(()) => {
+                    self.nature = nature;
+                    if row.get("copy-from").is_none() {
+                        self.fault = None;
+                    }
+                }
+                Err(fault) => self.fault = Some(format!("{fault:#}")),
+            }
+            return self.read_rules(kind, row);
         }
-        self.nature.read(row)?;
+        // Like BN, a mod replaces the whole definition.
+        let mut rules = if row.get("copy-from").is_none() {
+            Self::inert(kind)
+        } else {
+            self.clone()
+        };
+        let read = rules.nature.read(row);
+        match read.and_then(|()| rules.read_rules(kind, row)) {
+            Ok(()) => *self = rules,
+            Err(fault) => self.fault = Some(format!("{fault:#}")),
+        }
+        Ok(())
+    }
+
+    fn read_rules(&mut self, kind: FieldKind, row: &Value) -> Result<()> {
         for (key, out) in [
             ("half_life", &mut self.half_life),
             ("outdoor_age_speedup", &mut self.outdoor_age),
@@ -339,17 +368,12 @@ impl Catalog {
                 &rules.immune_traits,
             ))?;
         }
-        for id in self.item_ids() {
-            let Some(item) = self.item_kind(id) else {
-                continue;
-            };
+        for (item, def) in self.item_entries() {
+            let id = &def.id;
             if let Some((stats, profile)) = self.radiation_suit(item) {
                 hash.record(&(id, stats.suit_contact, profile))?;
             }
-            if let Some(def) = self
-                .item_definition(id)
-                .filter(|d| d.use_actions.contains("ANTIFUNGAL"))
-            {
+            if def.use_actions.contains("ANTIFUNGAL") {
                 hash.record(&(id, def.default_charges))?;
             }
         }
@@ -362,19 +386,13 @@ impl Catalog {
     pub(crate) fn thermal_hash(&self, legacy: u64) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&legacy)?;
-        for id in self.item_ids() {
-            let Some(item) = self.item_kind(id) else {
-                continue;
-            };
-            let Some(def) = self.item_definition(id) else {
-                continue;
-            };
+        for (item, def) in self.item_entries() {
             if self.combat_armor_stats(item).is_some()
                 || self.mask(item).is_some()
                 || self.extremity_gear(item).is_some()
             {
                 hash.record(&(
-                    id,
+                    &def.id,
                     def.wet_loss,
                     def.wind_resist,
                     &def.flags,
@@ -388,17 +406,16 @@ impl Catalog {
     pub(crate) fn environment_hash(&self, calendar: Calendar, seed: u64) -> Result<u64> {
         let mut out = Fingerprint::new();
         out.record(&(calendar, seed, &self.climate))?;
-        for id in self.item_ids() {
-            if let Some(mask) = self.item_kind(id).and_then(|i| self.mask(i)) {
+        for (item, def) in self.item_entries() {
+            let id = &def.id;
+            if let Some(mask) = self.mask(item) {
                 out.record(&(id, mask))?;
             }
-            if let Some(def) = self.item_definition(id) {
-                if def.firestarter_moves.is_some() || def.flags.contains("FIREWOOD") {
-                    out.record(&(id, def.firestarter_moves, def.charges_per_use, &def.flags))?;
-                }
-                if def.warmth != 0 {
-                    out.record(&(id, def.warmth))?;
-                }
+            if def.firestarter_moves.is_some() || def.flags.contains("FIREWOOD") {
+                out.record(&(id, def.firestarter_moves, def.charges_per_use, &def.flags))?;
+            }
+            if def.warmth != 0 {
+                out.record(&(id, def.warmth))?;
             }
         }
         for (id, t) in &self.terrain.entries {

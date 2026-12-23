@@ -1,6 +1,7 @@
 //! Minute-boundary exposure in the production weather and equipment paths.
 use crt_core::{
-    Action, BodyTemperature, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor,
+    Action, BodyTemperature, Calendar, Catalog, Direction, EnvironmentalHarm, MapSpec, Outcome,
+    Point, Survivor,
     ThermalPart::{self, *},
     World,
 };
@@ -192,6 +193,28 @@ fn overheating_raises_thirst_and_pain() {
     assert!(hot.survivor().unwrap().stamina < control.survivor().unwrap().stamina);
     assert!(hot.needs().unwrap().thirst > control.needs().unwrap().thirst);
     assert!(hot.injuries().unwrap().pain() > control.injuries().unwrap().pain());
+}
+
+/// The limbs lose health a point at a time, which looks like any other wound.
+/// The cause must be the body temperature, with one temperature for the whole
+/// body as well as with one for each part.
+#[test]
+fn damage_from_the_body_temperature_names_cold_or_heat() {
+    for (temp, harm) in [
+        (-40, EnvironmentalHarm::Cold),
+        (80, EnvironmentalHarm::Heat),
+    ] {
+        let data = climate(temp, false, 80);
+        for regional in [false, true] {
+            let mut w = world(&data, "..", regional);
+            let hurt = (0..180).any(|_| {
+                w.advance_time(MIN).unwrap();
+                w.damage_taken() > 0
+            });
+            assert!(hurt, "{temp} {regional}");
+            assert_eq!(w.environmental_harm(), Some(harm), "{temp} {regional}");
+        }
+    }
 }
 
 /// Thermal material changes invalidate only the new rules. No existing save

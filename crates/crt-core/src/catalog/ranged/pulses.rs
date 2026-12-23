@@ -120,13 +120,11 @@ impl Catalog {
             .map(|(&item, tool)| (self.item_id(item), tool))
             .collect();
         hash.record(&tools)?;
-        for id in self.item_ids() {
-            if let Some(d) = self
-                .item_definition(id)
-                .filter(|d| d.battery_powered && d.tool_capacity > 0)
-            {
-                hash.record(&(id, d.tool_capacity, d.tool_initial))?;
-            }
+        for d in self
+            .item_definitions()
+            .filter(|d| d.battery_powered && d.tool_capacity > 0)
+        {
+            hash.record(&(&d.id, d.tool_capacity, d.tool_initial))?;
         }
         for d in self
             .monster_definitions()

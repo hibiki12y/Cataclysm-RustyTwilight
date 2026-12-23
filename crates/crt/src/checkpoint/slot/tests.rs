@@ -103,32 +103,32 @@ fn entering_and_leaving_the_cave_save_at_the_gate() {
     let path = tmp.0.join("auto");
     let backup = tmp.0.join("auto.bak");
     let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (data, maps) = Catalog::load_with_maps(&data_dir).unwrap();
+    let (data, maps) = crate::client::tests::checkout();
     let manual = Slot {
         path: &tmp.0.join("manual"),
         data_dir: &data_dir,
-        data: &data,
+        data,
     };
     let mut game = Session::new(
         Start {
             seed: Some(42),
-            survivor: Some(Survivor::new(&data)),
+            survivor: Some(Survivor::new(data)),
             sector: Some("cave"),
             ..Default::default()
         }
-        .build(&data, Some(&maps))
+        .build(data, Some(maps))
         .unwrap(),
     );
     let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
     press(&mut game, &mut auto, ">").unwrap();
     let cave = fs::read(&path).unwrap();
-    assert_eq!(cave, encode(&data, &game).unwrap());
+    assert_eq!(cave, encode(data, &game).unwrap());
     press(&mut game, &mut auto, "s").unwrap();
     assert!(press(&mut game, &mut auto, "<").is_err());
     assert!(!backup.exists());
     assert_eq!(fs::read(&path).unwrap(), cave);
     press(&mut game, &mut auto, "w<").unwrap();
     assert_eq!(fs::read(&backup).unwrap(), cave);
-    assert_eq!(fs::read(&path).unwrap(), encode(&data, &game).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
     assert!(!manual.path.exists());
 }

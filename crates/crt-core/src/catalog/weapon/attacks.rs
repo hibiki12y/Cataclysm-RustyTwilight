@@ -165,8 +165,7 @@ impl Catalog {
     pub(crate) fn weapon_attacks_hash(&self) -> Result<u64> {
         let mut hash = Fingerprint::new();
         for d in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
+            .item_definitions()
             .filter(|d| d.profiled_weapon.is_some())
         {
             hash.record(&(&d.id, &d.melee_attacks, d.profiled_weapon, &d.flags))?;

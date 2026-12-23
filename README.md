@@ -107,6 +107,7 @@ The last command takes you back through the city. Use `@g` to escape a grab on t
 Campaigns start on day 16 of spring at 08:00 by default. Press **~** to see the time, season, sunrise, sunset, moon phase and light level.
 Choose **1** for a minute, **2** for five minutes, **3** for an hour, **4** for sunrise, **5** for sunset, **6** for midnight, **7** for 24 hours or **8** for eight hours.
 In a new campaign, **9** catches your breath until stamina is full (15 minutes at most) and **#** waits until the weather changes. Both also stop when an enemy comes into sight.
+If cold, smoke or other surroundings hurt you, any wait in a new campaign stops and names the cause.
 An attack or exploding grenade interrupts the wait. Close the panel with **~** or **Esc**.
 
 ```sh
@@ -392,7 +393,7 @@ Pass comma-separated data mods to `--mods`. Dependencies load first. Include old
 The save records the mod list and data fingerprints. If you set `--mods-dir`, supply that directory again on load.
 
 A BN import uses the mods in the `mods.json` of its world, in that order. Pass `--mods` to choose another list; CRT then says how it differs.
-Scripts stay off until you name their mods in `--lua-mods`. If a mod is not installed, CRT names it and stops. Select its directory with `--mods-dir`, or leave it out with `--mods`.
+Scripts stay off until you name their mods in `--lua-mods`. If mods are not installed, CRT names them and stops. Put them in `data/mods`, or leave them out with `--mods`. `--mods-dir` replaces `data/mods`, so its directory must be next to `data/json` and hold every mod, including `bn`.
 CRT lists mod options that have no effect yet on stderr when it starts or resumes. The tile window does not show this list.
 
 The optional Lua 5.4 build needs a C compiler. Use `--lua-mods` only for scripts you trust. Repeat that approval on each launch.

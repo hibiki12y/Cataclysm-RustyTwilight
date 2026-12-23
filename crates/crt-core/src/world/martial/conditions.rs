@@ -31,13 +31,11 @@ impl World<'_> {
         for m in data.mutations().filter(|m| m.natural != Default::default()) {
             hash.record(&(&m.id, m.natural))?;
         }
-        for name in data.item_ids() {
-            if let Some(def) = data.item_definition(name) {
-                let fist = def.flags.contains("UNARMED_WEAPON");
-                let natural = PERMITS_NATURAL.iter().any(|f| def.flags.contains(*f));
-                if fist || natural {
-                    hash.record(&(name, fist, natural, def.fist_weapon))?;
-                }
+        for def in data.item_definitions() {
+            let fist = def.flags.contains("UNARMED_WEAPON");
+            let natural = PERMITS_NATURAL.iter().any(|f| def.flags.contains(*f));
+            if fist || natural {
+                hash.record(&(&def.id, fist, natural, def.fist_weapon))?;
             }
         }
         self.fist_gear = true;

@@ -11,7 +11,9 @@ mod terrain;
 
 use super::{nested, paint};
 use crate::{
-    catalog::optional, overmap::SECTOR_SIZE, Catalog, GeneratedMap, Map, MapLibrary, Point,
+    catalog::optional::{self, Layers, Selection},
+    overmap::SECTOR_SIZE,
+    Catalog, GeneratedMap, Map, MapLibrary, Point,
 };
 use anyhow::{ensure, Context, Result};
 pub use starts::{SiteStairs, SiteStart};
@@ -96,25 +98,23 @@ impl Part {
     }
 }
 
+pub(crate) const RECORDS: Selection = optional::all(&[
+    "overmap_special",
+    "city_building",
+    "region_settings",
+    "overmap_terrain",
+    "start_location",
+]);
+
 impl SiteCatalog {
     /// Optional pass for campaign sites. Legacy previews do not load these layouts.
     pub fn load(root: &Path) -> Result<Self> {
-        Self::load_layers(root, &[])
+        Self::load_layers(Layers::Disk(root, &[]))
     }
 
-    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
+    pub(crate) fn load_layers(data: Layers) -> Result<Self> {
         let mut sites = Self::default();
-        let (rows, base_len) = optional::rows_and_base_len(
-            root,
-            extra,
-            &[
-                "overmap_special",
-                "city_building",
-                "region_settings",
-                "overmap_terrain",
-                "start_location",
-            ],
-        )?;
+        let (rows, base_len) = data.rows_and_base_len(&RECORDS)?;
         for (index, row) in rows.into_iter().enumerate() {
             if !matches!(
                 row["type"].as_str(),

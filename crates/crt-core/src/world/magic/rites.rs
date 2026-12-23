@@ -25,7 +25,7 @@ pub struct SpellReach {
 }
 
 #[derive(Clone, Copy)]
-enum Occupant {
+pub(super) enum Occupant {
     Caster,
     /// An index into the monsters.
     Monster(usize),
@@ -66,7 +66,7 @@ impl<'a> World<'a> {
         )
     }
 
-    fn occupant(&self, p: Point) -> Option<Occupant> {
+    pub(super) fn occupant(&self, p: Point) -> Option<Occupant> {
         if p == self.player {
             return Some(Occupant::Caster);
         }
@@ -228,6 +228,15 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// A stun is the only status of an attack that its caster can get.
+    pub(super) fn dazes_caster(&self, spell: &Spell) -> bool {
+        let status = spell.rules.as_ref().and_then(|r| r.status.as_deref());
+        status == Some("stunned")
+            && self.exact_spells()
+            && self.combat_effects_enabled()
+            && self.spell_accepts(spell, self.player)
+    }
+
     fn strike_caster(&mut self, spell: &Spell, level: u8, hit: Blow, result: &mut SpellReport) {
         // The whole share counts before armor here, because the report of an
         // incoming hit has one amount for the armor to reduce.
@@ -241,8 +250,7 @@ impl<'a> World<'a> {
             self.spell_harm_caster(spell, unit);
             result.self_damage = self.damage_taken;
         }
-        let rules = spell.rules.as_ref().expect("exact spell");
-        if rules.status.as_deref() == Some("stunned") && self.combat_effects_enabled() {
+        if self.dazes_caster(spell) {
             let limit = CombatCondition::Dazed
                 .max_seconds(self.map.catalog(), self.native_mount_fear_enabled());
             let seconds = self.spell_seconds(spell, level).min(u32::from(limit)) as u16;
@@ -461,6 +469,7 @@ impl<'a> World<'a> {
             }
             let rolls = &mut self.magic.as_mut().expect("caster").rolls;
             let step = &list[rolls.below(list.len() as u64) as usize];
+            result.drawn.push(step.id.clone());
             self.cast_child(step, cast, result, staged)?;
         }
         Ok(())

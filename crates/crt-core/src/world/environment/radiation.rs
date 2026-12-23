@@ -40,14 +40,14 @@ impl Radiation {
     }
     fn rules(data: &Catalog) -> Result<u64> {
         let mut h = Fingerprint::new();
-        for d in data.item_ids().filter_map(|id| data.item_definition(id)) {
+        for (item, d) in data.item_entries() {
             if d.flags.contains("RADIOACTIVE")
                 || d.flags.contains("RAD_RESIST")
                 || d.flags.contains("RAD_PROOF")
                 || d.flags.iter().any(|s| s.starts_with("POWERARMOR_"))
                 || d.use_actions.contains("GEIGER")
             {
-                let suit = data.item_kind(&d.id).and_then(|k| data.radiation_suit(k));
+                let suit = data.radiation_suit(item);
                 h.record(&(d, &d.use_actions, &d.tool_cells, d.charges_per_use, suit))?;
             }
         }

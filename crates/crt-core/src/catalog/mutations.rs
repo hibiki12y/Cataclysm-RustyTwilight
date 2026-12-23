@@ -68,6 +68,12 @@ pub struct Mutation {
     #[serde(skip)]
     pub(crate) lie: i16,
     pub id: String,
+    // Labels change no rule, so they stay out of every fingerprint.
+    #[serde(skip)]
+    pub name: String,
+    /// False for a mark that only steers conversations and missions.
+    #[serde(skip)]
+    pub player_display: bool,
     // Older mutation fingerprints predate clothing sizing. The workshop
     // hashes the resolved body sizes only when this rule is enabled.
     #[serde(default, skip_serializing)]
@@ -200,11 +206,7 @@ impl Catalog {
     pub(crate) fn mutation_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.mutations)?;
-        for d in self
-            .item_ids()
-            .filter_map(|s| self.item_definition(s))
-            .filter(|d| d.mutagen.is_some())
-        {
+        for d in self.item_definitions().filter(|d| d.mutagen.is_some()) {
             h.record(&(&d.id, &d.mutagen))?;
         }
         Ok(h.finish())
@@ -264,7 +266,7 @@ pub(super) fn resolve(
         if row.get("abstract").is_some() {
             continue;
         }
-        let mut branch: Mutation = serde_json::from_value(row.clone())?;
+        let mut branch = Mutation::deserialize(&row)?;
         branch.read_extras(&row)?;
         match traits.remove(&id).context("missing mutation traits")? {
             Ok(read) => branch.traits = read,
@@ -272,11 +274,11 @@ pub(super) fn resolve(
         }
         for (i, key) in ["persuade", "intimidate"].into_iter().enumerate() {
             if let Some(v) = row["social_modifiers"].get(key) {
-                branch.social[i] = serde_json::from_value(v.clone())?;
+                branch.social[i] = i16::deserialize(v)?;
             }
         }
         if let Some(value) = row["social_modifiers"].get("lie") {
-            branch.lie = serde_json::from_value(value.clone())?;
+            branch.lie = i16::deserialize(value)?;
         }
         let food_enchantments = &row["mut_enchantments"];
         branch.food_poison_immune =
@@ -343,7 +345,7 @@ impl Catalog {
         for branch in self.mutations() {
             hash.record(&(&branch.id, &branch.limits))?;
         }
-        for def in self.item_ids().filter_map(|id| self.item_definition(id)) {
+        for def in self.item_definitions() {
             if def.smart_shot.is_some() || def.id == "syringe" {
                 hash.record(&(def, def.smart_shot))?;
             }

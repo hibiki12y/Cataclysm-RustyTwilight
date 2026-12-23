@@ -147,19 +147,15 @@ impl World<'_> {
         for style in data.martial_styles().filter(|s| s.force_unarmed) {
             hash.record(&style.id)?;
         }
-        for name in data.item_ids() {
-            let Some(def) = data.item_definition(name) else {
-                continue;
-            };
+        for (item, def) in data.item_entries() {
             if def.block_bonus(true) == 0 {
                 continue;
             }
-            let item = data.item_kind(name).expect("known gear");
             let gear = data
                 .blocking_armor(item)
                 .or_else(|| Some((data.armor_stats(item)?, data.armor_profile(item)?)));
             hash.record(&(
-                name,
+                &def.id,
                 &def.flags,
                 def.conductive,
                 def.block_bonus(true),

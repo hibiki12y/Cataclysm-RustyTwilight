@@ -16,17 +16,16 @@ fn at(dx: u16) -> Point {
 
 /// The spells without and with the extended pack.
 fn data(extended: bool) -> &'static Catalog {
-    static DATA: [OnceLock<Catalog>; 2] = [OnceLock::new(), OnceLock::new()];
-    DATA[usize::from(extended)].get_or_init(|| {
+    static EXTENDED: OnceLock<Catalog> = OnceLock::new();
+    if !extended {
+        return crate::catalog::checkout::arcana();
+    }
+    EXTENDED.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let pack = root.join("mods/MagicalNights");
         let mut data = Catalog::load(&root.join("json")).unwrap();
         data.load_spells(&pack.join("Spells")).unwrap();
-        if extended {
-            data.enable_spell_effects(&pack).unwrap();
-        } else {
-            data.enable_arcana(&pack).unwrap();
-        }
+        data.enable_spell_effects(&pack).unwrap();
         data
     })
 }

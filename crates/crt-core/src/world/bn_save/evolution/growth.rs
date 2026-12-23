@@ -146,15 +146,13 @@ impl NativeEvolution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     /// GROUP_ZOMBIE_UPGRADE defaults to its own member mon_zombie_tough.
     /// Whenever that member is selected, a day-zero roll must still move
     /// the deadline forward and never repeat when checked the same day.
     #[test]
     fn native_evolution_same_species_advances_the_original_deadline() {
-        let data =
-            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let data = crate::catalog::checkout::data();
         let clock = NativeEvolution::read(0, 0, None).unwrap();
         let def = data.monster_definition("mon_zombie_tough").unwrap();
         let mut seen = false;
@@ -166,13 +164,13 @@ mod tests {
                 last_updated: 0,
                 effect_pet: false,
             };
-            let forms = clock.grow(&data, def, &mut state, 0, origin, false);
+            let forms = clock.grow(data, def, &mut state, 0, origin, false);
             if forms.first().is_some_and(|m| m.id == def.id) {
                 assert_eq!(forms.len(), 1);
                 assert!(!state.upgrades || state.upgrade_time > 0);
                 let first = state;
                 assert!(clock
-                    .grow(&data, def, &mut state, 0, origin, false)
+                    .grow(data, def, &mut state, 0, origin, false)
                     .is_empty());
                 assert_eq!(state, first);
                 seen = true;

@@ -23,13 +23,19 @@ const HOUR: u32 = 360_000;
 fn p(x: u16) -> Point {
     Point { x, y: 0 }
 }
-fn checkout() -> &'static (Catalog, MapLibrary, CommunityCatalog) {
-    static DATA: OnceLock<(Catalog, MapLibrary, CommunityCatalog)> = OnceLock::new();
-    DATA.get_or_init(|| {
+type Checkout = (
+    &'static Catalog,
+    &'static MapLibrary,
+    &'static CommunityCatalog,
+);
+
+fn checkout() -> Checkout {
+    static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    let (data, maps) = DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
-        (data, maps, CommunityCatalog::load(&root).unwrap())
-    })
+        Catalog::load_with_maps(&root).unwrap()
+    });
+    (data, maps, data.community_catalog().unwrap())
 }
 fn blank(data: &Catalog) -> World<'_> {
     let spec: MapSpec =
@@ -51,7 +57,7 @@ fn resume(w: &World<'_>) -> World<'static> {
     let mut fresh = game();
     fresh
         .restore_snapshot(&serde_json::from_slice(&bytes(w)).unwrap(), |_| {
-            Ok(blank(&checkout().0))
+            Ok(blank(checkout().0))
         })
         .unwrap();
     assert_eq!(bytes(w), bytes(&fresh));
@@ -236,7 +242,7 @@ fn physical_follower_crosses_zones_and_guard_stays() {
         assert_eq!(w.player(), p(x));
         assert_eq!(w.npc(id).unwrap().position, p(x - 1));
     }
-    let data = &checkout().0;
+    let data = checkout().0;
     w.enter_zone_at("outpost", Some(blank(data)), p(4)).unwrap();
     assert_eq!(w.npc(id).unwrap().zone, "outpost");
     assert_eq!(w.npc(id).unwrap().position, p(3));
@@ -293,7 +299,7 @@ fn stairs_take_a_nearby_companion() {
 #[test]
 fn foragers_and_parked_camp_use_real_provisions() {
     let mut w = game();
-    let data = &checkout().0;
+    let data = checkout().0;
     let bottle = w.place_single_by_id(p(1), "bottle_plastic").unwrap();
     w.place_liquid(bottle, data.item_kind("water_clean").unwrap(), 2)
         .unwrap();
@@ -404,7 +410,7 @@ fn a_guard_fights_and_completes_a_kill_job() {
 /// at the deadline, then fails once and cannot award its credit.
 #[test]
 fn overdue_job_loses_trust_once() {
-    let data = &checkout().0;
+    let data = checkout().0;
     let defs = custom(
         json!({"type":"mission_definition","id":"job","name":"supply","value":10,
         "goal":"MGOAL_FIND_ITEM","item":"rock","deadline_low":1,"deadline_high":1}),
@@ -771,7 +777,7 @@ fn mission_events_are_separate_from_the_legacy_fingerprint() {
         )
     };
     let make = |value: &str, enabled: bool| {
-        let mut w = blank(&checkout().0);
+        let mut w = blank(checkout().0);
         w.enable_community(&rule(value)).unwrap();
         if enabled {
             w.enable_mission_events(None).unwrap();

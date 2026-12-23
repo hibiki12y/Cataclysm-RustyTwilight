@@ -12,6 +12,14 @@ use crate::world::items::has_flag;
 use crate::{Direction, Map};
 use FieldKind::{Fire, Smoke};
 
+/// Which fields give light. Before rule wave 1 only fire and electricity did,
+/// whatever a mod wrote for the others.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::world) enum Glow {
+    Classic,
+    All,
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cloud {
@@ -357,8 +365,8 @@ impl Environment {
     pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
         self.here.unobscured(map, from, to)
     }
-    pub(in crate::world) fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
-        self.here.fire_light(map, to)
+    pub(in crate::world) fn field_light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
+        self.here.light(map, to, glow)
     }
 
     /// Light from a parked floor uses its current fire and smoke density.
@@ -367,13 +375,14 @@ impl Environment {
         id: &str,
         map: &Map<'_>,
         at: Point,
+        glow: Glow,
         incident: impl FnOnce(&dyn Fn(Point) -> bool) -> u8,
     ) -> u8 {
         let Some(fields) = self.parked.get(id) else {
             return incident(&|_| true);
         };
         let clear = |from| fields.unobscured(map, from, at);
-        incident(&clear).max(fields.fire_light(map, at))
+        incident(&clear).max(fields.light(map, at, glow))
     }
 }
 
@@ -389,12 +398,15 @@ impl Fields {
             })
     }
 
-    fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
+    fn light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
         self.cells
             .iter()
             .filter_map(|(&i, row)| {
                 let power = row
                     .iter()
+                    .filter(|(&k, _)| {
+                        glow == Glow::All || matches!(k, Fire | FieldKind::Electricity)
+                    })
                     .map(|(k, c)| {
                         map.catalog().climate.fields[k].light[usize::from(c.intensity - 1)]
                     })
@@ -413,23 +425,36 @@ impl Fields {
 }
 
 impl World<'_> {
+    pub(in crate::world) fn field_glow(&self) -> Glow {
+        if self.in_wave(1) {
+            Glow::All
+        } else {
+            Glow::Classic
+        }
+    }
+
     /// Each addition is bounded to the intensities in field_type.json.
     pub fn add_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         // Water, bile and milk once needed the rule that spills them.
         let spilled = kind == FieldKind::Water || kind.companion_field();
         ensure!(
             self.older_field(kind) || self.in_wave(1) && (spilled || !kind.classic()),
-            "invalid field"
+            "{} needs a rule that this game does not use",
+            kind.id()
         );
         self.lay_field(p, kind, intensity)
     }
 
     fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
-            self.hp > 0
-                && self.map.at(p).is_some()
-                && (1..=self.map.catalog().climate.fields[&kind].levels()).contains(&intensity),
-            "invalid field"
+            self.hp > 0 && self.map.at(p).is_some(),
+            "invalid place for a field"
+        );
+        let highest = self.map.catalog().field_levels(kind);
+        ensure!(
+            (1..=highest).contains(&intensity),
+            "{} has no intensity {intensity}. Its highest intensity is {highest}",
+            kind.id()
         );
         let Some(e) = &mut self.environment else {
             anyhow::bail!("environment disabled")

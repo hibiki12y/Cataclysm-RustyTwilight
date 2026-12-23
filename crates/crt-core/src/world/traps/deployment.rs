@@ -111,12 +111,13 @@ impl<'a> World<'a> {
         hash.record(&("place_trap", self.trap_rules_hash()))?;
         let data = self.map.catalog();
         let mut shovels = BTreeSet::new();
-        for id in data.item_ids() {
+        for (item, def) in data.item_entries() {
+            let id = def.id.as_str();
             if recipes.quality(id, "DIG").is_some_and(|level| level >= 3) {
-                shovels.insert(data.item_kind(id).expect("catalog item"));
+                shovels.insert(item);
                 hash.record(&("DIG", id))?;
             }
-            if let Some(tool) = data.item_definition(id).and_then(|d| d.trap_tool.as_ref()) {
+            if let Some(tool) = &def.trap_tool {
                 hash.record(&(id, tool))?;
             }
         }

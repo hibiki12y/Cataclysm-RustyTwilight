@@ -63,6 +63,7 @@ fn a_name_is_text_even_when_it_contains_restart_or_quit() {
         checkpoint::encode(data, &s).unwrap()
     );
     let mut s = reload(&s);
+    shows(&s, &[("이름을 바꿨습니다.", "Name changed.")]);
     s.replay("_6").unwrap();
     shows(&s, &[("QRP 온빛", "QRP 온빛")]);
     let world = &s.mission.world;

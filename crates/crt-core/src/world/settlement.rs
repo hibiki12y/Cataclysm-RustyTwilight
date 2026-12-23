@@ -313,13 +313,11 @@ impl<'a> World<'a> {
         for name in ["water", "water_clean", "water_sewage", "salt_water"] {
             hash.record(&(name, data.item_definition(name)))?;
         }
-        for id in data.item_ids() {
-            if let Some(d) = data
-                .item_definition(id)
-                .filter(|d| d.use_actions.contains("WATER_PURIFIER"))
-            {
-                hash.record(&(id, d, d.tool_capacity, d.tool_initial, &d.tool_cells))?;
-            }
+        for d in data
+            .item_definitions()
+            .filter(|d| d.use_actions.contains("WATER_PURIFIER"))
+        {
+            hash.record(&(&d.id, d, d.tool_capacity, d.tool_initial, &d.tool_cells))?;
         }
         state.rules = hash.finish();
         state.water_rolls = Some(Random(seed ^ 0x7761_7465_725f_626e));

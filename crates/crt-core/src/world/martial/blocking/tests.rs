@@ -1,17 +1,10 @@
 use super::*;
+use crate::catalog::checkout::data;
 use crate::{
     Action, BodyPart::*, Catalog, DamageType::*, MapSpec, Outcome, Point, Survivor, WeaponWear,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::OnceLock};
-
-fn data() -> &'static Catalog {
-    static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        Catalog::load(&root).unwrap()
-    })
-}
+use std::path::Path;
 
 fn new_game(data: &Catalog, blocks: bool) -> World<'_> {
     trained_game(data, blocks, 0, &[])

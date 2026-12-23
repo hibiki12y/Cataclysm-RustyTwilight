@@ -32,12 +32,12 @@ fn back_bay_report_opens_both_doors_once_and_keeps_legacy_saves_locked() {
     for (enabled, prior_work) in [(false, false), (true, false), (true, true)] {
         let mut catalog = d.data.community_catalog().unwrap().clone();
         if enabled {
-            catalog = catalog.with_back_bay(Some(JOB), &d.data).unwrap();
+            catalog = catalog.with_back_bay(Some(JOB), d.data).unwrap();
         }
         let (rules, owner) = catalog
-            .with_mission_chains(JOB, None, &d.data, &d.maps, 42)
+            .with_mission_chains(JOB, None, d.data, d.maps, 42)
             .unwrap();
-        let route = Building::mission_route(&d.data, &d.maps, &rules, JOB, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, JOB, 42).unwrap();
         let bay = &route[0];
         let mut initial = base(&rules, owner.as_deref().unwrap());
         initial.enable_mission_events(None).unwrap();
@@ -121,9 +121,9 @@ fn back_bay_rejects_an_invalid_report_before_acceptance() {
         } else {
             update["set"][0][key] = value;
         }
-        assert!(rules.clone().with_back_bay(Some(JOB), &d.data).is_err());
+        assert!(rules.clone().with_back_bay(Some(JOB), d.data).is_err());
         assert!(rules
-            .with_back_bay(Some("MISSION_FREE_MERCHANTS_EVAC_2"), &d.data)
+            .with_back_bay(Some("MISSION_FREE_MERCHANTS_EVAC_2"), d.data)
             .is_ok());
     }
 }

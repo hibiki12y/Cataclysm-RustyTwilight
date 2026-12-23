@@ -13152,6 +13152,56 @@
     "Pixel comparison: draw the same saves with the base commit and the branch, with animation off and the software renderer, under xvfb-run or SDL's dummy video driver, and read the canvas back. Report which saves you used."
    ]
   },
+  "restart-confirm": {
+   "title": "다시 시작하기 전의 확인",
+   "status": "done",
+   "area": "foundation",
+   "items": [],
+   "size": "S",
+   "risk": "low",
+   "value": "medium",
+   "priority": false,
+   "foundation": false,
+   "owns_integrator_files": false,
+   "needs": [
+    "f-client-input",
+    "f-client-output"
+   ],
+   "exclusive_files": [
+    "crates/crt/src/client.rs",
+    "crates/crt/src/client/keys.rs",
+    "crates/crt/src/graphics/draw.rs",
+    "crates/crt/src/graphics/mod.rs",
+    "crates/crt/src/graphics/terrain.rs",
+    "crates/crt/src/main.rs",
+    "crates/crt/src/terminal.rs",
+    "crates/crt/src/view/actions.rs",
+    "crates/crt/src/view/screen.rs",
+    "crates/crt/src/view/snapshot.rs"
+   ],
+   "seam_files": [
+    "crates/crt/src/controls.rs",
+    "crates/crt/src/view.rs"
+   ],
+   "new_files": [
+    "crates/crt/src/client/restart_tests.rs",
+    "crates/crt/src/view/question.rs"
+   ],
+   "native_capture": "none",
+   "capture_note": "",
+   "bn_sources": [],
+   "saved_state": "없음. 질문은 저장 파일과 행동 기록에 남지 않는다.",
+   "acceptance": [
+    "R과 행동 목록의 다시 시작은 질문만 연다. Y나 확인 버튼으로 답해야 다시 시작한다",
+    "질문이 열려 있을 때 다른 키와 버튼 밖 클릭은 취소만 하고 게임에 영향을 주지 않는다. 누르고 있던 키의 반복도 답이나 행동이 되지 않는다",
+    "저장, 불러오기, 슬롯과 종료 명령은 질문을 닫고 제 일을 한다",
+    "화면 자료의 question에 문구와 답할 명령이 있고, 터미널과 SDL이 같은 질문을 두 언어로 보인다",
+    "--replay와 저장된 행동 기록의 r은 이전처럼 묻지 않고 다시 시작한다"
+   ],
+   "review_notes": [
+    "Added to wave 1 while it was being merged. This record was written after the merge."
+   ]
+  },
   "f-client-status": {
    "title": "경로, 저장 슬롯과 거부 결과를 화면 자료에 넣고 SDL에서 세션 읽기를 없애기",
    "status": "todo",

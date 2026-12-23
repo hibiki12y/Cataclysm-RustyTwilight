@@ -588,6 +588,28 @@ fn a_bn_save_brings_both_effects() {
     }
 }
 
+/// Releases before wave 1 ignored `env_protec`. A mod with an entry that BN
+/// cannot read must still load, and its good entries still protect.
+#[test]
+fn an_implant_with_a_bad_seal_still_loads() {
+    for (seals, read) in [
+        (
+            json!([["eyes", -1], ["head", 7], "torso"]),
+            vec![("head", 7)],
+        ),
+        (json!({"eyes": 7}), vec![]),
+    ] {
+        let rows = json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+            {"type":"bionic","id":"lenses","env_protec":seals}
+        ]);
+        let data = Catalog::from_json(&rows.to_string()).unwrap();
+        let found = &data.bionic("lenses").unwrap().env_protec;
+        let found: Vec<_> = found.iter().map(|(part, n)| (part.as_str(), *n)).collect();
+        assert_eq!(found, read, "{seals}");
+    }
+}
+
 /// A save belongs to the rules that it was played with. Bile must beat the
 /// environmental protection of an implant and of a garment, so a game that
 /// changes either number may not load such a save. Releases up to 0.207 had

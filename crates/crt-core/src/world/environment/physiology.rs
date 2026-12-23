@@ -65,6 +65,41 @@ impl Exposure {
     }
 }
 
+/// What takes health without an attacker. The screen shows only the loss, so
+/// a front end can ask for the cause.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EnvironmentalHarm {
+    Cold,
+    Heat,
+    Acid,
+    Electricity,
+    Smoke,
+    Poison,
+    Radiation,
+}
+
+impl EnvironmentalHarm {
+    pub const ALL: [Self; 7] = [
+        Self::Cold,
+        Self::Heat,
+        Self::Acid,
+        Self::Electricity,
+        Self::Smoke,
+        Self::Poison,
+        Self::Radiation,
+    ];
+
+    pub(super) fn kind(self) -> DamageType {
+        match self {
+            Self::Cold => DamageType::Cold,
+            Self::Heat => DamageType::Heat,
+            Self::Acid => DamageType::Acid,
+            Self::Electricity => DamageType::Electric,
+            Self::Smoke | Self::Poison | Self::Radiation => DamageType::Biological,
+        }
+    }
+}
+
 /// Effective environmental resistance after damage, worn layers and mutations.
 /// Compare mouth and eyes separately against the field's own thresholds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -202,17 +237,43 @@ impl World<'_> {
         n
     }
 
-    fn environmental_damage(&mut self, kind: DamageType, n: u16) {
+    /// The surroundings or the state of the body that took the most health
+    /// during the last action. A loaded game no longer knows it.
+    pub fn environmental_harm(&self) -> Option<EnvironmentalHarm> {
+        let lost = &self.environment.as_ref()?.harm;
+        EnvironmentalHarm::ALL
+            .into_iter()
+            .filter(|&harm| lost[harm as usize] > 0)
+            .max_by_key(|&harm| lost[harm as usize])
+    }
+
+    pub(in crate::world) fn forget_environmental_harm(&mut self) {
+        if let Some(e) = &mut self.environment {
+            e.harm = Default::default();
+        }
+    }
+
+    /// Damage from the surroundings after every protection.
+    pub(super) fn suffer(&mut self, part: BodyPart, harm: EnvironmentalHarm, n: u16) {
+        let before = self.damage_taken;
+        if self.injuries.is_some() {
+            self.receive_units(part, [(harm.kind(), n)], false);
+        } else {
+            self.receive_damage(part, n, super::super::InjuryKind::Bash);
+            self.reset_aim();
+        }
+        let lost = self.damage_taken.saturating_sub(before);
+        let total = &mut self.environment.as_mut().expect("enabled").harm[harm as usize];
+        *total = total.saturating_add(lost);
+    }
+
+    fn environmental_damage(&mut self, harm: EnvironmentalHarm, n: u16) {
+        let kind = harm.kind();
         let n = n.saturating_sub(self.mutation_armor(kind));
         if self.hp == 0 || n == 0 || self.hazard_immune(kind) {
             return;
         }
-        if self.injuries.is_some() {
-            self.receive_units(BodyPart::Torso, [(kind, n)], false);
-        } else {
-            self.receive_damage(BodyPart::Torso, n, super::super::InjuryKind::Bash);
-            self.reset_aim();
-        }
+        self.suffer(BodyPart::Torso, harm, n);
         if self.hp == 0 {
             self.running = false;
         }
@@ -241,6 +302,7 @@ impl World<'_> {
             Default::default()
         };
         let mut damage = 0;
+        let mut cause = EnvironmentalHarm::Smoke;
         let rules = &self.map.catalog().climate.fields;
         let e = self.environment.as_mut().expect("enabled");
         let exp = &mut e.exposure;
@@ -254,6 +316,7 @@ impl World<'_> {
             exp.poison = (exp.poison + 2 * u16::from(toxic)).min(600);
             if second % 5 == 0 {
                 damage += 2 * u16::from(toxic);
+                cause = EnvironmentalHarm::Poison;
             }
         }
         if nuclear > 0 && !gear.sealed && shield != super::RadiationProtection::Immune {
@@ -269,6 +332,7 @@ impl World<'_> {
             exp.radiation = exp.radiation.saturating_add(incident);
             if hi > 0 {
                 damage = damage.saturating_add(lo + e.rolls.below(1 + u64::from(hi - lo)) as u16);
+                cause = EnvironmentalHarm::Radiation;
             }
         }
         if !gear.filters.is_empty() {
@@ -286,20 +350,23 @@ impl World<'_> {
                 self.spend_tool_charges(gear.filters[0], 1);
             }
         }
-        self.environmental_damage(DamageType::Biological, damage);
+        self.environmental_damage(cause, damage);
         if hazards {
             if self.hp > 0 {
                 self.contact_fields(second);
             }
             return;
         }
-        self.environmental_damage(DamageType::Acid, 2 * u16::from(self.field_at(p, Acid)));
         self.environmental_damage(
-            DamageType::Electric,
+            EnvironmentalHarm::Acid,
+            2 * u16::from(self.field_at(p, Acid)),
+        );
+        self.environmental_damage(
+            EnvironmentalHarm::Electricity,
             2 * u16::from(self.field_at(p, Electricity)),
         );
         self.environmental_damage(
-            DamageType::Heat,
+            EnvironmentalHarm::Heat,
             (u16::from(fire) * 4).saturating_sub(gear.heat),
         );
     }
@@ -375,16 +442,23 @@ impl World<'_> {
         let illness = u16::from(exp.radiation >= 100)
             + u16::from(exp.poison >= 30)
             + u16::from(exp.smoke >= 60);
+        let cause = if exp.radiation >= 100 {
+            EnvironmentalHarm::Radiation
+        } else if exp.poison >= 30 {
+            EnvironmentalHarm::Poison
+        } else {
+            EnvironmentalHarm::Smoke
+        };
         let acid = !indoors && w.acidic && !gear.waterproof;
-        self.environmental_damage(DamageType::Biological, illness);
+        self.environmental_damage(cause, illness);
         if !regional && temp < 3500 {
-            self.environmental_damage(DamageType::Cold, 1 + (3500 - temp) as u16 / 100);
+            self.environmental_damage(EnvironmentalHarm::Cold, 1 + (3500 - temp) as u16 / 100);
         }
         if !regional && temp > 4000 {
-            self.environmental_damage(DamageType::Heat, 1 + (temp - 4000) as u16 / 100);
+            self.environmental_damage(EnvironmentalHarm::Heat, 1 + (temp - 4000) as u16 / 100);
         }
         if acid {
-            self.environmental_damage(DamageType::Acid, 1);
+            self.environmental_damage(EnvironmentalHarm::Acid, 1);
         }
     }
 }

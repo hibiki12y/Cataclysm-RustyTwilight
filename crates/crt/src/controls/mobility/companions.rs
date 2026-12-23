@@ -483,11 +483,11 @@ impl Session<'_> {
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
-        self.notice = Some(notice);
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push_str(&action);
         self.commit_commands();
+        self.announce(notice);
         Ok(())
     }
 }
@@ -517,11 +517,11 @@ impl Session<'_> {
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
-        self.notice = Some(Notice::RobotCard(card));
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.extend(['_', step_key(dir), '-', '.']);
         self.commit_commands();
+        self.announce(Notice::RobotCard(card));
         Ok(())
     }
 }
@@ -550,13 +550,13 @@ impl Session<'_> {
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
-        self.notice = Some(Notice::BotPayment(report));
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.extend(['_', step_key(dir), '-']);
         self.commands.push_str(&minutes.to_string());
         self.commands.push('.');
         self.commit_commands();
+        self.announce(Notice::BotPayment(report));
         Ok(())
     }
 }
@@ -617,11 +617,6 @@ impl Session<'_> {
         self.mission.clear_work_reports();
         self.mission.last = None;
         self.cancel();
-        self.notice = Some(Notice::RobotAmmo {
-            item: ammo,
-            count: change.count,
-            unloaded: change.unloaded,
-        });
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         let mut action = String::from("_");
@@ -630,6 +625,11 @@ impl Session<'_> {
         action.push('.');
         self.commands.push_str(&action);
         self.commit_commands();
+        self.announce(Notice::RobotAmmo {
+            item: ammo,
+            count: change.count,
+            unloaded: change.unloaded,
+        });
         Ok(())
     }
 }

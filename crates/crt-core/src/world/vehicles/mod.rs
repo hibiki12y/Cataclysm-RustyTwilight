@@ -22,6 +22,7 @@ mod travel;
 mod vision;
 pub(super) use vision::VehicleSight;
 mod work;
+pub(crate) use data::RECORDS;
 pub use data::{Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
 pub use drive::{VehicleAction, VehicleReport};
 pub use work::VehicleWork;

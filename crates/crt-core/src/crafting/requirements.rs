@@ -1,8 +1,11 @@
+mod text;
+pub(super) use text::Needs;
+
 use super::{capabilities::Tools, RecipeCatalog};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// Positive tools consume charges. Negative tools must be present and
 /// components always have positive quantities. Each group offers alternatives.
@@ -49,6 +52,38 @@ fn array<'a>(row: &'a Value, key: &str) -> Result<&'a [Value]> {
     }
 }
 
+/// One alternative in a list of components or tools.
+#[derive(Clone, Debug, PartialEq)]
+struct Choice<'a> {
+    id: Cow<'a, str>,
+    count: i32,
+    /// The id names a requirement that has the actual alternatives.
+    list: bool,
+    recoverable: bool,
+}
+
+impl<'a> Choice<'a> {
+    fn read(value: &'a Value, tool: bool) -> Result<Self> {
+        let (id, count, flags) = if let (true, Some(id)) = (tool, value.as_str()) {
+            (id, -1, &[][..])
+        } else {
+            let args = value
+                .as_array()
+                .filter(|a| a.len() >= 2)
+                .context("expected id and count")?;
+            let count = i32::deserialize(&args[1])?;
+            let id = args[0].as_str().context("invalid component id")?;
+            (id, count, &args[2..])
+        };
+        Ok(Self {
+            id: id.into(),
+            count,
+            list: flags.iter().any(|s| s == "LIST"),
+            recoverable: !flags.iter().any(|s| s == "NO_RECOVER"),
+        })
+    }
+}
+
 struct Expansion<'a> {
     raw: &'a BTreeMap<String, Value>,
     tools: &'a Tools,
@@ -60,7 +95,7 @@ impl Expansion<'_> {
     fn entry(
         &mut self,
         key: &str,
-        value: &Value,
+        choice: Result<Choice<'_>>,
         factor: i32,
         out: &mut Vec<Component>,
     ) -> Result<()> {
@@ -69,20 +104,8 @@ impl Expansion<'_> {
             .checked_sub(1)
             .context("requirement expansion too large")?;
         let tool = key == "tools";
-        let (id, count, flags) = if tool && value.is_string() {
-            (value.as_str().expect("tool"), -1, &[][..])
-        } else {
-            let args = value
-                .as_array()
-                .filter(|a| a.len() >= 2)
-                .context("expected id and count")?;
-            let count: i32 = serde_json::from_value(args[1].clone())?;
-            (
-                args[0].as_str().context("invalid component id")?,
-                count,
-                &args[2..],
-            )
-        };
+        let choice = choice?;
+        let (id, count) = (choice.id, choice.count);
         ensure!(
             !id.is_empty() && (count > 0 || tool && count < 0),
             "invalid {key} count for {id}"
@@ -92,70 +115,77 @@ impl Expansion<'_> {
         } else {
             multiply(count, factor)?
         };
-        if flags.iter().any(|s| s == "LIST") {
+        if choice.list {
             ensure!(
-                count > 0 && self.path.len() < 64 && !self.path.iter().any(|k| k == id),
+                count > 0 && self.path.len() < 64 && !self.path.iter().any(|k| *k == id),
                 "invalid or recursive LIST {id}"
             );
             let target = self
                 .raw
-                .get(id)
+                .get(&*id)
                 .with_context(|| format!("unknown LIST {id}"))?;
             let choices = array(target, key)?
                 .first()
                 .with_context(|| format!("missing {key} for LIST {id}"))?;
-            self.path.push(id.to_owned());
+            self.path.push(id.into_owned());
             for entry in group(choices) {
-                self.entry(key, entry, count, out)?;
+                self.entry(key, Choice::read(entry, tool), count, out)?;
             }
             self.path.pop();
             return Ok(());
         }
-        let id = self.tools.migrations.get(id).map_or(id, String::as_str);
+        let id = match self.tools.migrations.get(&*id) {
+            Some(new) => new.into(),
+            None => id,
+        };
         if let Some(old) = out.iter_mut().find(|c| c.id == id) {
             old.count = old.count.min(count);
         } else {
             out.push(Component {
-                id: id.to_owned(),
+                id: id.into_owned(),
                 count,
-                recoverable: !flags.iter().any(|s| s == "NO_RECOVER"),
+                recoverable: choice.recoverable,
             });
         }
         Ok(())
     }
 
-    fn alternatives(&mut self, row: &Value, key: &str) -> Result<Vec<Vec<Component>>> {
+    fn alternatives<'c, G: Iterator<Item = Result<Choice<'c>>>>(
+        &mut self,
+        key: &str,
+        lists: impl Iterator<Item = G>,
+    ) -> Result<Vec<Vec<Component>>> {
         let mut groups = Vec::new();
-        for entry in array(row, key)? {
+        for list in lists {
             let mut choices = Vec::new();
-            for v in group(entry) {
-                self.entry(key, v, 1, &mut choices)?;
+            for choice in list {
+                self.entry(key, choice, 1, &mut choices)?;
             }
             if choices.is_empty() {
                 continue;
             }
             if key == "tools" {
-                let mut expanded = Vec::<Component>::new();
+                let mut expanded = Vec::<Component>::with_capacity(choices.len());
+                let known = |list: &[Component], id: &str| list.iter().any(|e| e.id == id);
                 for choice in choices {
-                    let push = |list: &mut Vec<Component>, id: &str, factor: i32| -> Result<()> {
-                        if !list.iter().any(|e| e.id == id) {
-                            let count = choice
-                                .count
-                                .checked_mul(factor)
-                                .context("tool charge overflow")?;
-                            list.push(Component {
-                                id: id.to_owned(),
-                                count,
-                                recoverable: true,
-                            });
+                    let subtypes = self.tools.substitutes.get(&choice.id);
+                    let count = choice.count;
+                    if !known(&expanded, &choice.id) {
+                        expanded.push(Component {
+                            recoverable: true,
+                            ..choice
+                        });
+                    }
+                    for (id, &factor) in subtypes.into_iter().flatten() {
+                        if known(&expanded, id) {
+                            continue;
                         }
-                        Ok(())
-                    };
-                    push(&mut expanded, &choice.id, 1)?;
-                    if let Some(subtypes) = self.tools.substitutes.get(&choice.id) {
-                        for (id, &factor) in subtypes {
-                            push(&mut expanded, id, factor)?;
-                        }
+                        let count = count.checked_mul(factor).context("tool charge overflow")?;
+                        expanded.push(Component {
+                            id: id.clone(),
+                            count,
+                            recoverable: true,
+                        });
                     }
                 }
                 choices = expanded;
@@ -174,18 +204,28 @@ fn multiply(count: i32, factor: i32) -> Result<i32> {
 }
 
 impl Requirements {
-    pub(super) fn read(row: &Value, raw: &BTreeMap<String, Value>, tools: &Tools) -> Result<Self> {
+    /// The usual form was already decoded into `needs`. The members of `row`
+    /// are in any other form, or absent.
+    pub(super) fn read(
+        row: &Value,
+        needs: Option<Needs>,
+        raw: &BTreeMap<String, Value>,
+        tools: &Tools,
+    ) -> Result<Self> {
         let mut exp = Expansion {
             raw,
             tools,
             remaining: 65536,
             path: Vec::new(),
         };
+        if let Some(needs) = needs {
+            return needs.expand(exp);
+        }
         let mut qualities = Vec::new();
         for entry in array(row, "qualities")? {
             let mut choices = Vec::new();
             for value in group(entry) {
-                let q: Quality = serde_json::from_value(value.clone())?;
+                let q = Quality::deserialize(value)?;
                 ensure!(q.amount > 0 && !q.id.is_empty(), "invalid quality");
                 choices.push(q);
             }
@@ -193,9 +233,16 @@ impl Requirements {
                 qualities.push(choices);
             }
         }
+        let mut read = |key| {
+            let lists = array(row, key)?.iter().map(|list| {
+                let choices = group(list).iter();
+                choices.map(move |value| Choice::read(value, key == "tools"))
+            });
+            exp.alternatives(key, lists)
+        };
         Ok(Self {
-            components: exp.alternatives(row, "components")?,
-            tools: exp.alternatives(row, "tools")?,
+            components: read("components")?,
+            tools: read("tools")?,
             qualities,
         })
     }
@@ -226,6 +273,10 @@ impl RecipeCatalog {
     /// External sets contribute all their groups. A LIST contributes only the
     /// first choice group of the matching kind.
     pub fn resolve(&self, row: &Value) -> Result<Requirements> {
+        self.resolve_needs(row, None)
+    }
+
+    pub(super) fn resolve_needs(&self, row: &Value, own: Option<Needs>) -> Result<Requirements> {
         ensure!(row.is_object(), "expected requirement object");
         let mut needs = Requirements::default();
         if let Some(value) = row.get("using") {
@@ -240,7 +291,7 @@ impl RecipeCatalog {
                 } else {
                     (
                         pair[0].as_str().context("expected requirement id")?,
-                        serde_json::from_value(pair[1].clone())?,
+                        i32::deserialize(&pair[1])?,
                     )
                 };
                 let requirements = self
@@ -250,7 +301,7 @@ impl RecipeCatalog {
                 needs.append(requirements.clone(), factor)?;
             }
         }
-        needs.append(Requirements::read(row, &self.raw, &self.tools)?, 1)?;
+        needs.append(Requirements::read(row, own, &self.raw, &self.tools)?, 1)?;
         Ok(needs)
     }
 }

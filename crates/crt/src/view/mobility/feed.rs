@@ -1,6 +1,8 @@
 //! Choose a real food instance. Freshness and portions use the same
 //! values as the survivor's own food panel.
-use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{
+    fit_name, told, Language, Session, Told, Tone, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
 use crt_core::{PetFeedingOutcome, MOVES_PER_TURN};
 
 impl Language {
@@ -31,26 +33,29 @@ impl Language {
 }
 
 impl View {
-    pub(in crate::view) fn meal_feedback(&self, outcome: PetFeedingOutcome) -> String {
+    pub(in crate::view) fn meal_feedback(&self, outcome: PetFeedingOutcome) -> Told {
         use PetFeedingOutcome::*;
         let tr = |ko, en| self.language.text(ko, en);
         let (color, message) = match outcome {
-            Fed => (MINT, tr(" 동물에게 먹이를 줬습니다.", " Animal fed.")),
-            Tamed => (MINT, tr(" 동물을 길들였습니다.", " Animal tamed.")),
+            Fed => (Tone::Good, tr(" 동물에게 먹이를 줬습니다.", " Animal fed.")),
+            Tamed => (Tone::Good, tr(" 동물을 길들였습니다.", " Animal tamed.")),
             Refused => (
-                AMBER,
+                Tone::Warn,
                 tr(" 동물이 먹이를 거부했습니다.", " Animal refused the food."),
             ),
-            Declined => (AMBER, tr(" 먹이를 주지 않았습니다.", " Feeding declined.")),
+            Declined => (
+                Tone::Warn,
+                tr(" 먹이를 주지 않았습니다.", " Feeding declined."),
+            ),
             Stolen => (
-                DANGER,
+                Tone::Danger,
                 tr(
                     " 손을 물고 먹이를 빼앗았습니다!",
                     " It bit your hand and stole the food!",
                 ),
             ),
         };
-        self.paint(color, message)
+        told(color, message)
     }
 
     pub(super) fn feed_panel(&self, session: &Session, width: usize) -> Vec<String> {

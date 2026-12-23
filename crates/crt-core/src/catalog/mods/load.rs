@@ -1,8 +1,11 @@
 //! Keep file order lexical within each mod and preserve mod order across
 //! directories. Optional catalogs read the same layers as the main one.
-use super::{collect_files, read_data_file, ModInfo, ModPlan};
+use super::{collect_files, read_data_file, BrokenFile, ModInfo, ModPlan};
 use crate::{
-    catalog::{Header, Sources},
+    catalog::{
+        optional::{self, DataFile, DataFiles, Selection},
+        Header, Sources,
+    },
     fingerprint::Fingerprint,
     Catalog, MapLibrary, SpawnKind,
 };
@@ -140,7 +143,6 @@ impl ModInfo {
     fn files(&self) -> Result<Vec<PathBuf>> {
         let mut files = vec![];
         collect_files(&self.root, &mut files)?;
-        files.sort();
         Ok(files)
     }
     /// Validate JSON and JSONC record headers and inventory the entry points.
@@ -153,15 +155,21 @@ impl ModInfo {
             let text = read_data_file(&path)?;
             hash.record(&path.strip_prefix(&self.root)?)?;
             hash.update(text.as_bytes());
-            let rows: Vec<&RawValue> = if text.trim_start().starts_with('[') {
-                serde_json::from_str(&text)?
-            } else {
-                vec![serde_json::from_str(&text)?]
-            };
-            for row in rows {
-                let header: Header =
-                    serde_json::from_str(row.get()).with_context(|| path.display().to_string())?;
-                *result.records.entry(header.kind.into_owned()).or_insert(0) += 1;
+            let mut count = |kind: &str| *result.records.entry(kind.to_owned()).or_insert(0) += 1;
+            match DataFile::new(text) {
+                DataFile::Split(rows) => rows.iter().for_each(|row| count(row.kind())),
+                DataFile::Whole(text) => {
+                    let rows: Vec<&RawValue> = if text.trim_start().starts_with('[') {
+                        serde_json::from_str(&text)?
+                    } else {
+                        vec![serde_json::from_str(&text)?]
+                    };
+                    for row in rows {
+                        let header: Header = serde_json::from_str(row.get())
+                            .with_context(|| path.display().to_string())?;
+                        count(&header.kind);
+                    }
+                }
             }
             result.files += 1;
         }
@@ -181,17 +189,13 @@ impl ModInfo {
 
 impl Catalog {
     pub fn character_catalog(&self) -> Result<crate::character::CharacterCatalog> {
-        crate::character::CharacterCatalog::load_layers(
-            self.source().context("missing character data")?,
-            &self.mod_files,
-        )
+        self.source().context("missing character data")?;
+        self.optional("character", crate::character::CharacterCatalog::load_layers)
     }
     /// Use the same building layers as the selected mapgen definitions.
     pub fn site_catalog(&self) -> Result<crate::overmap::SiteCatalog> {
-        crate::overmap::SiteCatalog::load_layers(
-            self.source().context("missing site directory")?,
-            &self.mod_files,
-        )
+        self.source().context("missing site directory")?;
+        self.optional("site", crate::overmap::SiteCatalog::load_layers)
     }
     pub fn mod_hash(&self) -> Option<u64> {
         self.mod_hash
@@ -203,6 +207,16 @@ impl Catalog {
         }
     }
 }
+/// Rows of a mod that filter the definitions of all layers.
+const FILTERS: Selection = optional::all(&[
+    "ITEM_BLACKLIST",
+    "MONSTER_BLACKLIST",
+    "MONSTER_WHITELIST",
+    "monster_adjustment",
+    "region_overlay",
+    "base_weather",
+]);
+
 impl ModPlan {
     /// Match Catalog::load_for_mission when using a partial data directory.
     /// A relay uses its own placements and needs no BN spawn groups.
@@ -230,6 +244,9 @@ impl ModPlan {
         let mut extras = vec![];
         let mut layers = vec![];
         let mut interactions = vec![];
+        // The optional catalogs take the whole directory of the first mod and
+        // only add-on files of the others. Without such a base they read the disk.
+        let mut data = self.ordered[0].core.then(DataFiles::default);
         // DynamicDataLoader loads ordinary content first, then interactions
         // only for the selected targets, in the active world's mod order.
         for m in &self.ordered {
@@ -245,6 +262,9 @@ impl ModPlan {
                 }
             }
             layers.push((m, primary));
+            if m.core && !conditional.is_empty() {
+                data = None;
+            }
             for target in self.ids() {
                 if let Some(files) = conditional.remove(target) {
                     interactions.push((m, files));
@@ -263,26 +283,23 @@ impl ModPlan {
                 if !m.core {
                     extras.push(path.clone());
                 }
-                let text = read_data_file(&path).with_context(|| path.display().to_string())?;
+                let broken = || BrokenFile {
+                    mod_id: m.id.clone(),
+                    file: path.clone(),
+                };
+                let text = read_data_file(&path).with_context(broken)?;
                 hash.record(&path.strip_prefix(&m.root)?)?;
                 hash.update(text.as_bytes());
-                sources
-                    .add(&text, &path)
-                    .with_context(|| format!("mod {}: {}", m.id, path.display()))?;
+                let file = sources.read(text, &path).with_context(broken)?;
                 if !m.core {
-                    for row in crate::catalog::optional::parse(
-                        &text,
-                        &[
-                            "ITEM_BLACKLIST",
-                            "MONSTER_BLACKLIST",
-                            "MONSTER_WHITELIST",
-                            "monster_adjustment",
-                            "region_overlay",
-                            "base_weather",
-                        ],
-                    )? {
-                        filters.add(&row)?;
+                    let mut rows = vec![];
+                    file.select(&FILTERS, &mut rows)?;
+                    for row in &rows {
+                        filters.add(row)?;
                     }
+                }
+                if let Some(data) = data.as_mut().filter(|_| layer == 0 || !m.core) {
+                    data.push(path, file, !m.core);
                 }
             }
         }
@@ -291,6 +308,7 @@ impl ModPlan {
         filters.apply(&mut catalog)?;
         catalog.source = Some(self.ordered[0].root.clone());
         catalog.mod_files = extras;
+        catalog.files = data;
         #[cfg(feature = "lua")]
         catalog.mod_sources.clone_from(&self.ordered);
         catalog.mod_hash = Some(hash.finish());

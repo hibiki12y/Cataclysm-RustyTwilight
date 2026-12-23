@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::super::{
-    items::{assigned, tags},
-    positive, string_set, weapon,
+    items::{assigned, tags, Members},
+    positive, string_set, weapon, OptionFault, Wanted,
 };
 use super::{
     damage, AmmoStats, DamageType, DamageUnit, ExplosionStats, GunStats, Item, ItemDefinition,
@@ -52,30 +52,35 @@ impl Rules {
                     (minimum, number(info, "time_reduction_per_level", 0)?),
                 );
             }
-        } else if record["name"] == "DISPERSION_PER_GUN_DAMAGE" {
-            ensure!(
-                self.wear_dispersion.is_none() && record["stype"] == "int",
-                "invalid DISPERSION_PER_GUN_DAMAGE"
-            );
-            self.wear_dispersion = Some(i32::try_from(
-                record["value"]
-                    .as_u64()
-                    .context("invalid DISPERSION_PER_GUN_DAMAGE")?,
-            )?);
-        } else if record["name"] == "GUN_DISPERSION_DIVIDER" {
-            ensure!(self.divider.is_none(), "duplicate GUN_DISPERSION_DIVIDER");
-            ensure!(
-                record["stype"] == "float",
-                "GUN_DISPERSION_DIVIDER expected stype float"
-            );
-            self.divider = Some(
-                record["value"]
-                    .as_f64()
-                    .filter(|n| *n > 0.0)
-                    .context("GUN_DISPERSION_DIVIDER expected positive value")?,
-            );
         }
         Ok(())
+    }
+
+    pub(in crate::catalog) fn option(
+        &mut self,
+        name: &str,
+        record: &Value,
+    ) -> Result<(), OptionFault> {
+        let (stype, value) = (&record["stype"], &record["value"]);
+        match name {
+            "DISPERSION_PER_GUN_DAMAGE" if stype != "int" => Err(OptionFault::Stype("int")),
+            "DISPERSION_PER_GUN_DAMAGE" => {
+                let wanted = Wanted::Whole {
+                    min: Some(0),
+                    max: i32::MAX.unsigned_abs(),
+                };
+                let n = value.as_u64().and_then(|n| i32::try_from(n).ok());
+                self.wear_dispersion = Some(n.ok_or(OptionFault::Value(wanted))?);
+                Ok(())
+            }
+            "GUN_DISPERSION_DIVIDER" if stype != "float" => Err(OptionFault::Stype("float")),
+            "GUN_DISPERSION_DIVIDER" => {
+                let n = value.as_f64().filter(|n| *n > 0.0);
+                self.divider = Some(n.ok_or(OptionFault::Value(Wanted::AboveZero))?);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn fire_time(&self, skill: &str) -> u32 {
@@ -127,7 +132,7 @@ fn number<T: TryFrom<i64>>(data: &Value, key: &str, fallback: T) -> Result<T> {
 impl Slot {
     pub(in crate::catalog) fn apply(
         &mut self,
-        record: &Value,
+        record: Members,
         kind: &str,
         slot: &mut Value,
     ) -> Result<()> {
@@ -147,7 +152,7 @@ impl Slot {
             return self
                 .modification
                 .get_or_insert_with(Default::default)
-                .apply(record);
+                .apply(record.row);
         }
         if kind == "GUN" {
             ensure!(
@@ -155,18 +160,18 @@ impl Slot {
                 "cannot specify both burst and modes"
             );
             // Item_factory reads the nested gun_data after the outer fields.
-            for row in [record, &record["gun_data"]] {
+            for row in [record.row, &record["gun_data"]] {
                 if let Some(value) =
                     assigned(row, "durability", self.firing_durability, Value::as_i64)?
                 {
                     self.firing_durability = value;
                 }
             }
-            tags(record, "faults", &mut self.faults)?;
-            tags(record, "ammo_effects", &mut self.effects)?;
+            tags(&record, "faults", &mut self.faults)?;
+            tags(&record, "ammo_effects", &mut self.effects)?;
             self.mounts
                 .get_or_insert_with(Default::default)
-                .apply(record)?;
+                .apply(record.row)?;
         }
         if matches!(kind, "GUN" | "AMMO") {
             let ammo = kind == "AMMO";
@@ -182,17 +187,17 @@ impl Slot {
                 ("dispersion", &mut shot.dispersion),
                 ("recoil", &mut shot.recoil),
             ] {
-                if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
+                if let Some(n) = assigned(&record, key, i64::from(*field), Value::as_i64)? {
                     *field = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
                 }
             }
             damage::assign(
-                record,
+                record.row,
                 if ammo { "damage" } else { "ranged_damage" },
                 &mut shot.damage,
             )?;
             if ammo {
-                tags(record, "effects", &mut self.effects)?;
+                tags(&record, "effects", &mut self.effects)?;
             }
         }
 
@@ -218,13 +223,13 @@ impl Slot {
         };
         for &(key, default) in fields {
             let base = number(slot, key, default)?;
-            if let Some(n) = assigned(record, key, base, Value::as_i64)? {
+            if let Some(n) = assigned(&record, key, base, Value::as_i64)? {
                 slot[key] = n.into();
             }
         }
         if kind == "GUN" {
             if let Some(ml) = assigned(
-                record,
+                &record,
                 "magazine_well",
                 number(slot, "magazine_well", 0)?,
                 weapon::volume_ml,

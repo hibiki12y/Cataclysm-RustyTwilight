@@ -1,11 +1,12 @@
 //! Scenario-only projection of BN fixtures, alongside the normal placement streams.
 //! Keep a fixture and its inventory on the same square, even for ranged coordinates.
 
+use super::known::Known;
 use super::paint::{index, Canvas, Size};
 use super::spawn::{defaulted, Range, SpawnRolls};
 use super::weights::Selection;
 use super::{ItemPlacement, Spawn, SpawnKind, SpawnRule};
-use crate::{random::Random, Catalog, FieldKind, FieldPlacement, Point};
+use crate::{random::Random, FieldKind, FieldPlacement, Point};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -233,7 +234,7 @@ impl Fixture {
         self.y.is_some_and(|y| y.bounds().0 >= height)
     }
 
-    pub(super) fn check(&self, size: Option<Size>, catalog: &Catalog) -> Result<()> {
+    pub(super) fn check(&self, size: Option<Size>, catalog: Known) -> Result<()> {
         match size {
             Some((w, h)) => {
                 self.x.context("missing fixture x")?.check_axis("x", w)?;

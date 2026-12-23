@@ -44,11 +44,7 @@ fn game(modern: bool) -> World<'static> {
     w
 }
 fn cars() -> &'static VehicleCatalog {
-    static C: OnceLock<VehicleCatalog> = OnceLock::new();
-    C.get_or_init(|| {
-        VehicleCatalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
-    })
+    data().vehicle_catalog().unwrap()
 }
 fn vehicle(name: &str, fuel: u8) -> World<'static> {
     let mut w = game(true);

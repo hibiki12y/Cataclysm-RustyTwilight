@@ -196,11 +196,13 @@ Verify the integrated wave in ${INT} on ${BRANCH}. Merged packages: ${ids}. Repo
 ${t}`, { label: `verify:${k}${round ? `#${round + 1}` : ''}`, phase: 'Verify', schema: CHECK }).then(r => ({ check: k, ...(r || { passed: false, not_run: ['the agent failed'], failures: [] }) }))
 // Each check hands its findings to a repair in its own lane at once, without waiting for the slower checks.
 const LAST = 2
+// Every repair needs a complete new check. After the first round only a failed check is worth that; minor findings go to todo.md.
+const due = (r, round) => round ? (r.passed ? [] : r.failures) : r.failures
 const verifyAndRepair = async round => {
   const fixes = []
   const results = (await parallel(checks.map(([k, t], i) => async () => {
     const r = await verify(k, t, round)
-    if (r.failures.length && round < LAST) {
+    if (due(r, round).length && round < LAST) {
       const dir = `${a.root}/repair-${i}`, branch = `${BRANCH}-repair-${round + 1}-${k}`
       const f = await agent(`${COMMON}
 Fix the failures that the check "${k}" found in the integrated wave ${BRANCH}. Checkout: ${dir}. Cargo environment: ${target(dir)}
@@ -217,7 +219,7 @@ Repairs: ${JSON.stringify(fixes)}`, { label: `merge-repairs#${round + 1}`, phase
   return results
 }
 let results = await verifyAndRepair(0)
-for (let round = 1; round <= LAST && results.some(r => r.failures.length); round++) results = await verifyAndRepair(round)
+for (let round = 1; round <= LAST && results.some(r => due(r, round - 1).length); round++) results = await verifyAndRepair(round)
 const green = results.length === checks.length && results.every(r => r.passed)
 
 phase('Document')
@@ -225,7 +227,7 @@ const reports = built.filter(b => merged.some(m => m.id === b.id)).map(b => ({ i
 const docs = await agent(`${COMMON}
 Write the documentation of this wave in ${INT} on ${BRANCH} and commit it. You alone edit todo.md, README.md, README.ko.md, crates/README.md and crates/AGENTS.md.
 - todo.md: add a section for this release in the style of the latest ones. Remove an open item only when all of its packages are merged (see ${TOOL} show); for a partly finished item, rewrite its CRT line to say what remains. Put deliberate differences under "의도적으로 다르게 두는 규칙". Keep the **ID** marks of the remaining items and never reuse an ID.
-- State only what the reports and checks below show. Name checks that were not run or failed.
+- State only what the reports and checks below show. Name checks that were not run or failed. Add the minor findings of the checks as open items.
 Reports: ${a.mode === 'check' ? `read "reports" and "not_accepted" in ${a.result} (summary, deviations and left_out of each package)` : JSON.stringify(reports)}
 Checks: ${JSON.stringify(results)}
 Return a short Korean summary for the user.`, { label: `document:${nn}`, phase: 'Document' })

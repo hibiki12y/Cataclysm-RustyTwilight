@@ -48,7 +48,7 @@ impl World<'_> {
                 }
             }
         }
-        for d in data.item_ids().filter_map(|id| data.item_definition(id)) {
+        for d in data.item_definitions() {
             if d.shear_quality > 0 || d.flags.contains("MECH_BAT") || d.id == "wool_staple" {
                 hash.record(&(
                     &d.id,
@@ -113,7 +113,7 @@ impl World<'_> {
                 ))?;
             }
         }
-        for def in data.item_ids().filter_map(|id| data.item_definition(id)) {
+        for def in data.item_definitions() {
             if def.flags.contains("MECH_BAT") {
                 hash.record(&(&def.id, def.self_charge))?;
             }

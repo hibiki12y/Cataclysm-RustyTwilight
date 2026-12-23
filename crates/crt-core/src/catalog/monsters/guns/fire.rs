@@ -269,8 +269,7 @@ mod tests {
     /// switch from four shots to one at seventeen squares.
     #[test]
     fn turret_modes_and_mixed_cartridges() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        let data = Catalog::load(&root).unwrap();
+        let data = crate::catalog::checkout::data();
         let index = data.monster_guns().unwrap();
         assert_eq!(index.for_kind("mon_feral_labsecurity_9mm").len(), 1);
         // Count resolved monster kinds, not the raw attack declarations.

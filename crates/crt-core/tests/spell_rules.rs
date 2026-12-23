@@ -2,9 +2,8 @@
 //! `tests/rusty_twilight/sm_spell_rules_test.cpp`. Numbers in a comment
 //! without another source come from that test.
 use crt_core::{
-    community::CommunityCatalog, Calendar, Catalog, CombatCondition, DamageType, FieldKind,
-    MapSpec, Monster, MonsterAttitude, Point, Rite, RiteMutation, SpellEffect, SpellReport,
-    Survivor, Wave, World, ZombieStats,
+    Calendar, Catalog, CombatCondition, DamageType, FieldKind, MapSpec, Monster, MonsterAttitude,
+    Point, Rite, RiteMutation, SpellEffect, SpellReport, Survivor, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
@@ -594,11 +593,10 @@ fn a_spell_accepts_only_its_own_targets() {
 /// the vines grow around the same person.
 #[test]
 fn a_survivor_is_an_ally() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let community = CommunityCatalog::load(&root).unwrap();
+    let community = data().community_catalog().unwrap();
     let start = || {
         let mut w = game(&["gravity_well", "druid_veggrasp", "light_healing"]);
-        w.enable_community(&community).unwrap();
+        w.enable_community(community).unwrap();
         w.spawn_npc("survivor_camper", at(5, 0)).unwrap();
         dummy(&mut w, at(6, 0), 3000);
         w
@@ -699,6 +697,43 @@ fn the_shock_reaches_its_caster() {
     let dazed = w.combat_conditions()[&CombatCondition::Dazed];
     assert!(dazed > 0);
     resumed(start(), &w);
+}
+
+/// A page that shows a status needs the time that a cast can roll and what is
+/// left of it. The caster keeps a stun with the other conditions of combat,
+/// and a monster with its spells, so cast at each and ask for both.
+#[test]
+fn a_status_tells_its_time() {
+    let spell = |w: &World<'static>, id| w.playable_spells().find(|s| s.id == id).unwrap();
+    let start = || {
+        let mut w = game(&["near_shock", "far_shock", "druid_veggrasp", "far_acid"]);
+        dummy(&mut w, at(3, 0), 1000);
+        w
+    };
+    let mut w = start();
+    let shock = spell(&w, "near_shock");
+    let far = spell(&w, "far_shock");
+    assert_eq!(shock.seconds(0), 3..=9);
+    let vines = spell(&w, "druid_veggrasp");
+    let fixed = vines.rules.as_ref().unwrap().duration(0);
+    assert_eq!(vines.seconds(0), fixed..=fixed);
+    assert_eq!(w.spell_time_left(shock, at(0, 0)), Some(0));
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(0));
+
+    cast(&mut w, "near_shock", at(0, 0));
+    let moves = w.combat_conditions()[&CombatCondition::Dazed];
+    let left = w.spell_time_left(shock, at(0, 0));
+    assert_eq!(left, Some(moves.div_ceil(100) as u32));
+    // The stun of the caster is not the one of the monster.
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(0));
+    assert_eq!(resumed(start(), &w).spell_time_left(shock, at(0, 0)), left);
+    cast(&mut w, "far_shock", at(3, 0));
+    let stored = w.monsters()[0].spell_effects()[0].seconds;
+    assert!((1..=9).contains(&stored));
+    assert_eq!(w.spell_time_left(far, at(3, 0)), Some(stored));
+    // Acid never stays on its caster, and nobody stands on the free tile.
+    assert_eq!(w.spell_time_left(spell(&w, "far_acid"), at(0, 0)), None);
+    assert_eq!(w.spell_time_left(far, at(-3, 0)), None);
 }
 
 /// The acid trap wounds, leaves strong acid on the ground and corrodes for 5
@@ -891,6 +926,7 @@ fn a_storm_aims_by_itself() {
         let mut copy = resumed(trial.game(&["squall"]), &w);
         let r = cast(&mut w, "squall", at(0, 0));
         assert_eq!(r.power, 3);
+        assert_eq!(r.drawn, ["AEA_STORM_bolt"; 3]);
         assert!(r.hits.is_empty());
         assert_eq!(r.self_damage, 0);
         assert_eq!(r, cast(&mut copy, "squall", at(0, 0)));
@@ -904,7 +940,8 @@ fn a_storm_aims_by_itself() {
 }
 
 /// The tentacle takes the free hands and lasts 7500 turns. A fist of stone
-/// finds them full and goes to the pack for 4000 turns. Both end on time.
+/// finds them full and goes to the pack for 4000 turns. Both end on time, and
+/// the world records the turn of each, however long the waits are.
 #[test]
 fn conjured_weapons_leave_the_hands() {
     let trial = Trial {
@@ -932,6 +969,14 @@ fn conjured_weapons_leave_the_hands() {
     assert_eq!(held(&w).as_deref(), Some("tentacle_whip"));
     let fist = left(&w, "stonefist").unwrap();
     assert!((3990..=4000).contains(&fist), "{fist}");
+    let now = w.elapsed_moves() / 100;
+    let ends = ["stonefist", "tentacle_whip"].map(|name| {
+        let end = now + u64::from(left(&w, name).unwrap());
+        (end, w.map().catalog().item_kind(name).unwrap())
+    });
+    let mut long = w.clone();
+    long.advance_time(8000 * 100).unwrap();
+    assert_eq!(long.faded_items(), ends);
     w.advance_time((fist - 1) * 100).unwrap();
     assert_eq!(left(&w, "stonefist"), Some(1));
     let mut w = resumed(start(), &w);
@@ -941,6 +986,7 @@ fn conjured_weapons_leave_the_hands() {
     let whip = left(&w, "tentacle_whip").unwrap();
     w.advance_time(whip * 100).unwrap();
     assert_eq!(held(&w), None);
+    assert_eq!(resumed(start(), &w).faded_items(), ends);
 }
 
 /// A save belongs to one set of rules. Neither an earlier nor a later game

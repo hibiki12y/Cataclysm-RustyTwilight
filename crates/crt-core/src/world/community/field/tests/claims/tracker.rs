@@ -42,7 +42,7 @@ fn offer(cabin: bool, existing: bool, occupied: bool) -> World<'static> {
         "target_npc_id":3,"target":[100,100,0],"follow_up":HORDE}));
     }
     let source = fixture(player, master, region);
-    let at = source.native_tracker_cabin(&data().data, 42).unwrap();
+    let at = source.native_tracker_cabin(data().data, 42).unwrap();
     assert_eq!(at, cabin.then_some([2411, 2411, 0]));
     let mut start = imported(&source, 42);
     start.enable_native_tracker(at).unwrap();

@@ -113,8 +113,7 @@ impl BnSave {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Catalog, Cell, Map, Point};
-    use std::path::Path;
+    use crate::{Cell, Map, Point};
 
     /// Opening a wave means one new row and a new workspace version. Check
     /// that both were changed, that no wave number was skipped and that a
@@ -155,13 +154,12 @@ mod tests {
     /// is harmless, but another wave or a game in progress is refused.
     #[test]
     fn a_game_keeps_the_wave_it_started_with() {
-        let data =
-            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let data = crate::catalog::checkout::data();
         let cell = Cell {
             terrain: data.terrain("t_dirt").unwrap(),
             furniture: None,
         };
-        let map = Map::from_cells(&data, 3, 3, vec![cell; 9]);
+        let map = Map::from_cells(data, 3, 3, vec![cell; 9]);
         let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
         let mut late = w.clone();
         assert!(!w.in_wave(0));

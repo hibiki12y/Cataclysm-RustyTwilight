@@ -3,15 +3,13 @@ use crt_core::{crafting::RecipeCatalog, Action, Catalog, Item, MapSpec, Outcome,
 use serde_json::json;
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 
-fn data() -> &'static (Catalog, RecipeCatalog) {
-    static DATA: OnceLock<(Catalog, RecipeCatalog)> = OnceLock::new();
-    DATA.get_or_init(|| {
+fn data() -> (&'static Catalog, &'static RecipeCatalog) {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-        (
-            Catalog::load_for_mission(&root).unwrap(),
-            RecipeCatalog::load(&root).unwrap(),
-        )
-    })
+        Catalog::load_for_mission(&root).unwrap()
+    });
+    (data, data.recipe_catalog().unwrap())
 }
 
 fn pos(x: u16) -> Point {

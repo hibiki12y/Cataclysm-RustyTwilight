@@ -5,7 +5,7 @@ mod chains;
 mod classes;
 mod coverage;
 mod progression;
-use super::{Catalog, DamageType};
+use super::{Catalog, DamageType, OptionFault, Wanted};
 use anyhow::{ensure, Result};
 pub use coverage::{Rite, RiteMutation};
 pub(crate) use progression::Followup;
@@ -337,16 +337,22 @@ impl Default for MagicRules {
     }
 }
 impl MagicRules {
-    pub(super) fn option(&mut self, r: &Value) -> Result<()> {
-        let value = || serde_json::from_value(r["value"].clone());
-        match r["name"].as_str() {
-            Some("MANA_REGEN_HOURS_RATE") => {
-                self.hours = value()?;
-                ensure!(self.hours > 0, "zero mana recharge time");
+    pub(super) fn option(&mut self, name: &str, value: &Value) -> Result<(), OptionFault> {
+        let number = |min| {
+            let n = value.as_u64().and_then(|n| u32::try_from(n).ok());
+            n.filter(|n| *n >= min)
+                .ok_or(OptionFault::Value(Wanted::Whole {
+                    min: Some(min),
+                    max: u32::MAX,
+                }))
+        };
+        match name {
+            "MANA_REGEN_HOURS_RATE" => self.hours = number(1)?,
+            "MANA_REGEN_FLAT" => self.rate = number(0)?,
+            "MANA_REGEN_IS_FLAT" => {
+                self.flat = value.as_bool().ok_or(OptionFault::Value(Wanted::Bool))?;
             }
-            Some("MANA_REGEN_FLAT") => self.rate = value()?,
-            Some("MANA_REGEN_IS_FLAT") => self.flat = serde_json::from_value(r["value"].clone())?,
-            Some("MAGIC_STAT_SCALING_PERCENT") => self.scaling = value()?,
+            "MAGIC_STAT_SCALING_PERCENT" => self.scaling = number(0)?,
             _ => {}
         }
         Ok(())
@@ -375,7 +381,7 @@ impl Catalog {
             "load spells before enabling progression"
         );
         let mut entries = BTreeMap::new();
-        for row in super::optional::load(root, &["SPELL"])? {
+        for row in super::optional::load(root, &super::optional::all(&["SPELL"]))? {
             let s = Spell::read(&row)?;
             entries.insert(s.id.clone(), s);
         }
@@ -399,8 +405,7 @@ impl Catalog {
             }
         }
         for book in self
-            .item_ids()
-            .filter_map(|id| self.item_definition(id))
+            .item_definitions()
             .filter(|it| !it.teaches_spells.is_empty())
         {
             h.record(&(&book.id, &book.teaches_spells))?;

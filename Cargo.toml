@@ -18,3 +18,13 @@ unicode-width = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# For CARGO_PROFILE_DEV_OPT_LEVEL=1. Inlining between codegen units costs half of a build and most
+# of a rebuild after a small change, and makes the tests only about a tenth faster.
+[profile.dev]
+codegen-units = 32
+lto = "off"
+
+# The game reads 27 MB of JSON at each start, and so does nearly every test.
+[profile.dev.package.serde_json]
+opt-level = 3

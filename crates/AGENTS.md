@@ -387,6 +387,18 @@
   and must not raise its wearer's damage resistance.
 - Load the full catalog for combat tests with real death drops. Restore the
   same starting monsters before replaying the next guard and damage rolls.
+- Load the data of the game once in a test process. Unit tests share
+  `catalog::checkout`, client tests `client::tests::checkout`. Take recipes,
+  vehicles, residents, sites and professions from the loaded `Catalog`
+  instead of reading the directory again.
+- Decode only the members of a record that a catalog uses, through
+  `catalog::records`. A typed reader may give up on an unusual form, but the
+  general decoder then has to report the error. `catalog::optional` compares
+  both ways for all files.
+  Use such a reader only on a record that the scanner has checked
+  (`Row::checked`), as `serde_json` skips damaged values without an error.
+- Always pass a `MapLibrary` the `Catalog` that was loaded with it. The
+  library checks a map on the first request and keeps the answer.
 - Test saved BN shield sides on both wooden shields and on a newer shield.
   Count direct interception and its passive sleeve coverage separately. An
   item that breaks while parrying still protects against that last blow.
@@ -646,6 +658,10 @@
   source tree its own Cargo target directory. Copied files can keep old
   timestamps, causing Cargo to reuse a client from the other tree. Check
   the changed behavior in the actual binary before trusting replay results.
+- Give a build with other features its own target directory as well, and
+  build nothing there while its tests run. The client tests start
+  `debug/crt`; a second build replaced it with one without `graphics`, and
+  a sound test failed.
 - Accepting the tracker’s badge job makes the recruit follow immediately.
   Report to the original giver before handing over the badge, then check
   both jobs and the next unused mission ID after restarting.
@@ -688,6 +704,13 @@
 - Read a mod option through `Catalog::options` and add its name to
   `APPLIED` together with the rule. Do not refuse a loosely typed row:
   older modded saves hold them.
+- A new warning in `crt-core/src/world/bn_save` needs its Korean text in
+  `crt/src/compat/warnings.rs`. Never reword an old one: saves keep it.
+- Give a refusal that a player can cause a type in `crt-core`, such as
+  `Misfit` or `OptionMisfit`, and explain it in both languages in
+  `crt/src/compat/notice.rs`. Say what to do about it.
+- A restore check that counts past deaths needs the species that died, not
+  the present one: a revived body can evolve before the save.
 - A rule that starts to use `Mutation::traits` calls
   `Catalog::check_mutation_traits` when it is enabled and binds the fields
   it reads to its own fingerprint. A spell effect opens with its wave in
@@ -704,6 +727,8 @@
   or a drawing branch. `choose` checks everything itself, because a replay
   calls it without an open list, and returns `Step::Changed` only when the
   game changed. Report with `Session::tell` and never with a new `Notice`.
+  An older action that shows a `Notice` calls `Session::announce` after it is
+  recorded, so that a save keeps the words.
   Its row ids start at 1. `crt/src/controls/panels/tests.rs` has an example.
 - A restart needs two commands: `Restart` opens the question and only
   `Answer { yes: true }` restarts. While it is open, every key except Y only

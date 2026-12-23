@@ -19,7 +19,7 @@ fn original_and_expanded_sectors_preserve_physical_items_and_occupants() {
         .unwrap();
     let mut counts = [0; 4];
     let mut rejected = std::collections::BTreeMap::new();
-    for id in maps.ids().chain(maps.additional_ids()) {
+    for id in maps.ids().chain(maps.additional_ids(&data)) {
         counts[0] += 1;
         let generated = maps.build_populated(&data, id, 42).unwrap();
         let sector = match World::from_sector(generated, 42) {

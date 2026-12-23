@@ -10,16 +10,16 @@ fn lab(seed: u64, computers: u8) -> (World<'static>, Building<'static>, World<'s
         .data
         .community_catalog()
         .unwrap()
-        .with_mission_terminals(JOB, None, &d.data, &d.maps, seed)
+        .with_mission_terminals(JOB, None, d.data, d.maps, seed)
         .unwrap();
-    let mut route = Building::mission_route(&d.data, &d.maps, &rules, JOB, seed).unwrap();
+    let mut route = Building::mission_route(d.data, d.maps, &rules, JOB, seed).unwrap();
     assert_eq!(route.len(), 2);
     assert_eq!(route[1].id, "haz_sar_b_1");
     let b = route.remove(0);
     let mut start = base(&rules, owner.as_deref().unwrap());
-    let mut profile = CharacterProfile::valley(Survivor::new(&d.data), 1);
+    let mut profile = CharacterProfile::valley(Survivor::new(d.data), 1);
     profile.skills.insert("computer".into(), computers);
-    start.set_survivor(profile.survivor(&d.data)).unwrap();
+    start.set_survivor(profile.survivor(d.data)).unwrap();
     start.enable_training(&profile).unwrap();
     start.enable_injuries().unwrap();
     start.enable_mission_events(None).unwrap();
@@ -199,16 +199,16 @@ fn mission_terminals_do_not_rewrite_old_routes_or_grant_earlier_rewards() {
     let d = data();
     let c = d.data.community_catalog().unwrap();
     assert!(c
-        .with_mission_encounters(JOB, None, &d.data, &d.maps, 42)
+        .with_mission_encounters(JOB, None, d.data, d.maps, 42)
         .is_err());
     assert!(c
-        .with_mission_terminals(JOB, Some("evac_broker"), &d.data, &d.maps, 42)
+        .with_mission_terminals(JOB, Some("evac_broker"), d.data, d.maps, 42)
         .is_err());
     for id in ["MISSION_GET_FLAG", "MISSION_GET_BLACK_BOX", JOB] {
         let (rules, giver) = c
-            .with_mission_terminals(id, None, &d.data, &d.maps, 42)
+            .with_mission_terminals(id, None, d.data, d.maps, 42)
             .unwrap();
-        let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+        let route = Building::mission_route(d.data, d.maps, &rules, id, 42).unwrap();
         assert!(rules.missions()[id].uses_mission_route());
         assert_eq!(
             route.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),

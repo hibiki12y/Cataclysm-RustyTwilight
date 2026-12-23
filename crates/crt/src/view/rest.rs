@@ -31,6 +31,24 @@ fn duration(moves: u32) -> String {
 }
 
 impl Language {
+    /// Every choice of the wait menu with its key. `Session::wait_moves`
+    /// knows which of them it offers now.
+    pub(super) fn waits(self) -> [(char, &'static str); 10] {
+        let tr = |ko, en| self.text(ko, en);
+        [
+            ('1', tr("1분", "1 minute")),
+            ('2', tr("5분", "5 minutes")),
+            ('3', tr("1시간", "1 hour")),
+            ('4', tr("다음 일출", "Next sunrise")),
+            ('5', tr("다음 일몰", "Next sunset")),
+            ('6', tr("다음 자정", "Midnight")),
+            ('7', tr("24시간", "24 hours")),
+            ('8', tr("8시간", "8 hours")),
+            ('9', tr("숨 고르기", "Catch breath")),
+            ('#', tr("날씨 변화", "Weather change")),
+        ]
+    }
+
     fn calendar_date(self, now: ClockReading) -> String {
         let season = match now.season {
             Season::Spring => self.text("봄", "Spring"),
@@ -187,19 +205,23 @@ impl View {
                 }),
             ));
         }
-        for (key, label) in [
-            ('1', tr("1분", "1 minute")),
-            ('2', tr("5분", "5 minutes")),
-            ('3', tr("1시간", "1 hour")),
-            ('4', tr("다음 일출", "Next sunrise")),
-            ('5', tr("다음 일몰", "Next sunset")),
-            ('6', tr("다음 자정", "Midnight")),
-            ('7', tr("24시간", "24 hours")),
-            ('8', tr("8시간", "8 hours")),
-        ] {
+        for (key, label) in self.language.waits() {
             let Some(moves) = session.wait_moves(key) else {
                 continue;
             };
+            let gap = " ".repeat(15 - label.width());
+            if matches!(key, '9' | '#') {
+                let time = match key {
+                    '9' => format!("{} {}", tr("최대", "Up to"), duration(moves)),
+                    _ => tr("시각 미정", "No set time").into(),
+                };
+                let enemies = tr("적이 오면 중단", "stops for enemies");
+                rows.push(format!(
+                    "  {}   {label}{gap}{time}, {enemies}",
+                    self.paint(MINT, key)
+                ));
+                continue;
+            }
             let end = calendar.at(elapsed.saturating_add(u64::from(moves)));
             let days = end.days - now.days;
             let extra = if days == 0 {
@@ -207,7 +229,6 @@ impl View {
             } else {
                 format!(" +{days}{}", tr("일", "d"))
             };
-            let gap = " ".repeat(15 - label.width());
             rows.push(format!(
                 "  {}   {label}{gap}{:<15}{}{}",
                 self.paint(MINT, key),
@@ -215,20 +236,6 @@ impl View {
                 wall_time(end),
                 self.paint(AMBER, extra)
             ));
-        }
-        for (key, label) in [
-            ('9', tr("숨 고르기", "Catch breath")),
-            ('#', tr("날씨 변화", "Weather change")),
-        ] {
-            let Some(moves) = session.wait_moves(key) else {
-                continue;
-            };
-            let time = match key {
-                '9' => format!("{} {}", tr("최대", "Up to"), duration(moves)),
-                _ => tr("시각 미정", "No set time").into(),
-            };
-            let gap = " ".repeat(15 - label.width());
-            rows.push(format!("  {}   {label}{gap}{time}", self.paint(MINT, key)));
         }
         rows.push(if game.world.senses_enabled() {
             self.paint(WATER, line(&self.senses_summary(&game.world)))

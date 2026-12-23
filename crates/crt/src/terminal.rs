@@ -183,12 +183,13 @@ fn request(
 struct Answered {
     code: KeyCode,
     modifiers: KeyModifiers,
-    /// A press after a longer pause is a new one.
-    pause: Duration,
+    /// Whether the key repeats already.
+    repeats: bool,
 }
 
 impl Answered {
-    /// The longest usual delay before a held key starts to repeat.
+    /// Most keyboards start to repeat a held key within this delay. Settings
+    /// allow a longer one, so a later press can still be a repeat.
     const FIRST: Duration = Duration::from_millis(700);
     /// Repeats follow each other faster than a finger can.
     const NEXT: Duration = Duration::from_millis(150);
@@ -202,13 +203,13 @@ impl Answered {
         Self {
             code,
             modifiers: key.modifiers - KeyModifiers::SHIFT,
-            pause: Self::FIRST,
+            repeats: false,
         }
     }
 
-    fn held(&self, key: KeyEvent, waited: Duration) -> bool {
+    fn same(&self, key: KeyEvent) -> bool {
         let new = Self::by(key);
-        (new.code, new.modifiers) == (self.code, self.modifiers) && waited <= self.pause
+        (new.code, new.modifiers) == (self.code, self.modifiers)
     }
 }
 
@@ -217,35 +218,69 @@ impl Answered {
 struct Keyboard {
     actions: Option<Actions>,
     answered: Option<Answered>,
+    /// An event that was read to understand the one before it.
+    ahead: Option<Event>,
 }
 
 impl Keyboard {
+    /// Whether this press comes from the key that answered a question and is
+    /// still held. After a long pause only the next event can tell: a held key
+    /// repeats at once. `next` waits that long for it.
+    fn held(
+        &mut self,
+        key: KeyEvent,
+        waited: Duration,
+        next: impl FnOnce(Duration) -> io::Result<Option<Event>>,
+    ) -> io::Result<bool> {
+        let Some(last) = self.answered.take().filter(|last| last.same(key)) else {
+            return Ok(false);
+        };
+        let limit = if last.repeats {
+            Answered::NEXT
+        } else {
+            Answered::FIRST
+        };
+        let mut held = waited <= limit || key.kind == KeyEventKind::Repeat;
+        let mut released = false;
+        if !held && !last.repeats {
+            match next(Answered::NEXT)? {
+                Some(Event::Key(key)) if last.same(key) => {
+                    held = true;
+                    released = key.kind == KeyEventKind::Release;
+                }
+                event => self.ahead = event,
+            }
+        }
+        self.answered = (held && !released).then_some(Answered {
+            repeats: true,
+            ..last
+        });
+        Ok(held)
+    }
+
     /// The command of a key that came after `waited`. The key that answered a
     /// question does nothing more while it is held.
     fn command(
         &mut self,
         key: KeyEvent,
         waited: Duration,
+        next: impl FnOnce(Duration) -> io::Result<Option<Event>>,
         session: &Session,
         language: Language,
         size: (u16, u16),
-    ) -> Option<Command> {
-        let answered = self.answered.take();
+    ) -> io::Result<Option<Command>> {
         if key.kind == KeyEventKind::Release {
-            self.answered = answered.filter(|last| !last.held(key, Duration::ZERO));
-            return None;
+            self.answered = self.answered.take().filter(|last| !last.same(key));
+            return Ok(None);
         }
-        if let Some(last) = answered.filter(|last| last.held(key, waited)) {
-            self.answered = Some(Answered {
-                pause: Answered::NEXT,
-                ..last
-            });
-            return None;
+        if self.held(key, waited, next)? {
+            return Ok(None);
         }
-        let cmd = request(key, &mut self.actions, session, language, size)?;
+        let cmd = request(key, &mut self.actions, session, language, size);
         // Every command closes an open question.
-        self.answered = session.question.map(|_| Answered::by(key));
-        Some(cmd)
+        let asked = session.question.filter(|_| cmd.is_some());
+        self.answered = asked.map(|_| Answered::by(key));
+        Ok(cmd)
     }
 }
 
@@ -294,11 +329,16 @@ pub(crate) fn play<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
-        let Event::Key(key) = event::read()? else {
+        let event = match keyboard.ahead.take() {
+            Some(event) => event,
+            None => event::read()?,
+        };
+        let Event::Key(key) = event else {
             continue;
         };
         let waited = ready.elapsed();
-        let Some(cmd) = keyboard.command(key, waited, session, view.language, size) else {
+        let next = |limit| event::poll(limit)?.then(event::read).transpose();
+        let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
             continue;
         };
         // A refused key shows nothing in live play. Replays report it as an error.
@@ -419,8 +459,9 @@ mod tests {
         // True when the key reached the game.
         let mut send = |game: &mut Session<'static>, key, waited| {
             let size = (MIN_COLS, MIN_ROWS);
-            let cmd = keyboard.command(key, waited, game, Language::Ko, size);
-            cmd.map(|cmd| table.send(cmd, game)).is_some()
+            let next = |_| Ok(None);
+            let cmd = keyboard.command(key, waited, next, game, Language::Ko, size);
+            cmd.unwrap().map(|cmd| table.send(cmd, game)).is_some()
         };
         let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
         let letter = |ch| press(KeyCode::Char(ch));
@@ -451,6 +492,76 @@ mod tests {
         assert!(send(&mut game, letter('c'), TAP));
         let quit = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(send(&mut game, quit, REPEAT));
+    }
+
+    /// A keyboard can wait a second or more before it repeats a held key. The
+    /// first repeat then looks like a new press, and only the quick one after
+    /// it tells. Play whole rows of events, each with the time since the last
+    /// one, after N closed the question. Count the N presses that reach the
+    /// game: none while the key is held, and each one that was typed.
+    #[test]
+    fn a_slow_keyboard_does_not_repeat_an_answer() {
+        use crate::client::{
+            tests::{campaign, encode, Table},
+            Question,
+        };
+        const N: KeyCode = KeyCode::Char('n');
+        const UP: KeyCode = KeyCode::Up;
+        let on = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let off = |code| {
+            let (none, kind) = (KeyModifiers::NONE, KeyEventKind::Release);
+            Event::Key(KeyEvent::new_with_kind(code, none, kind))
+        };
+        let resize = || Event::Resize(80, 24);
+        for (row, reached) in [
+            // Held, with a delay of 0.75, 1 and 2 seconds.
+            (vec![(750, on(N)), (40, on(N)), (40, on(N))], vec![]),
+            (vec![(1000, on(N)), (110, on(N)), (110, on(N))], vec![]),
+            (vec![(2000, on(N)), (33, on(N)), (900, on(N))], vec![N]),
+            // A terminal that reports releases. The last N is a new press.
+            (vec![(2000, on(N)), (30, off(N)), (90, on(N))], vec![N]),
+            // Typed again. What follows must not be lost.
+            (vec![(1000, on(N))], vec![N]),
+            (vec![(1000, on(N)), (300, on(N))], vec![N, N]),
+            (
+                vec![(1000, on(N)), (60, on(UP)), (60, on(N))],
+                vec![N, UP, N],
+            ),
+            (vec![(1000, on(N)), (60, resize()), (60, on(N))], vec![N, N]),
+            (vec![(1000, on(UP)), (60, on(UP))], vec![UP, UP]),
+        ] {
+            let mut game = campaign(crate::mission::CampaignRules::default(), None);
+            let mut table = Table::new(&game);
+            let before = encode(&game);
+            game.question = Some(Question::Restart);
+            let mut keyboard = Keyboard::default();
+            let mut events = std::iter::once((300, on(N))).chain(row.clone()).peekable();
+            let mut found = Vec::new();
+            loop {
+                let (waited, event) = match keyboard.ahead.take() {
+                    Some(event) => (0, event),
+                    None => match events.next() {
+                        Some(row) => row,
+                        None => break,
+                    },
+                };
+                let Event::Key(key) = event else { continue };
+                let next = |limit: Duration| {
+                    let soon = |row: &(u64, Event)| u128::from(row.0) <= limit.as_millis();
+                    Ok(events.next_if(soon).map(|row| row.1))
+                };
+                let (waited, size) = (Duration::from_millis(waited), (MIN_COLS, MIN_ROWS));
+                let cmd = keyboard.command(key, waited, next, &game, Language::En, size);
+                let Some(cmd) = cmd.unwrap() else { continue };
+                if game.question.is_some() {
+                    let _ = table.send(cmd, &mut game);
+                    assert!(game.question.is_none() && encode(&game) == before);
+                } else {
+                    found.push(key.code);
+                }
+            }
+            assert_eq!(found, reached, "{row:?}");
+        }
     }
 
     /// Navigate both trap modes via actual terminal key translation.

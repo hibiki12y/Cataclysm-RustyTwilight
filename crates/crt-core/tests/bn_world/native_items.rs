@@ -299,6 +299,7 @@ fn native_items_with_a_label_are_not_sold() {
         .partition(|&id| w.item_state(id).is_some());
     let before = state(&w);
     assert_eq!(w.npc_sell_price(1, labeled[0]), None);
+    assert!(w.npc_refuses_state(1, labeled[0]) && !w.npc_refuses_state(1, plain[0]));
     assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
     assert_eq!(state(&w), before);
     let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);
@@ -447,6 +448,63 @@ fn native_items_conjured_for_others_are_left_out() {
     assert!(!json!(save).to_string().contains("knife_combat"));
     let w = start(&save);
     assert_eq!(w.vehicle(1).unwrap().cargo.len(), 1);
+}
+
+/// BN lets one put a conjured blade into an ordinary sheath, and rounds or a
+/// magazine into a gun. CRT takes such contents out of their container, so
+/// only the container may reach a vehicle or a resident. Hide a conjured item
+/// at different depths and check that the rest of each stack arrives.
+#[test]
+fn native_items_conjured_inside_others_are_left_out() {
+    let conjured = |kind: &str| json!({"typeid":kind,"item_tags":["ETHEREAL_ITEM"],"item_vars":{"ethereal":"900"}});
+    let holding = |kind: &str, items: Value| json!({"typeid":kind,"contents":{"items":items}});
+    let sheath = holding("sheath", json!([conjured("knife_combat")]));
+    let stack = json!([
+        sheath,
+        {"typeid":"sheath","contents":[conjured("knife_combat")]},
+        holding("backpack", json!([sheath, conjured("ax"), {"typeid":"rock"}])),
+        holding("glock_19", json!([conjured("glockmag")]))
+    ]);
+    let arrived = ["backpack", "glock_19", "rock", "sheath", "sheath", "sheath"];
+    let omitted = "Conjured items in vehicles and with residents were omitted.";
+    for resident in [false, true] {
+        let files = Files::new();
+        let mut row = map();
+        row[0]["vehicles"][0]["parts"][1]["items"] = json!([{"typeid":"hammer"}]);
+        if resident {
+            outfit(&files, |n| {
+                n["weapon"] = sheath.clone();
+                n["worn"] = json!([]);
+                n["inv"] = stack.clone();
+            });
+        } else {
+            row[0]["vehicles"][0]["parts"][1]["items"] = stack.clone();
+        }
+        files.map(&row);
+        let save = files.load().unwrap();
+        drop(files);
+        assert!(save.warnings().contains(omitted));
+        let text = json!(save).to_string();
+        for gone in ["knife_combat", "glockmag", "\"ax\"", "conjured"] {
+            assert!(!text.contains(gone), "{gone}");
+        }
+        let w = start(&save);
+        let names = |ids: Vec<u64>| {
+            let mut names: Vec<_> = ids
+                .into_iter()
+                .map(|id| w.item_id(w.cargo_item(id).unwrap().kind).to_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        if resident {
+            let gear = w.npcs().find_map(|n| n.gear.as_ref()).unwrap();
+            assert_eq!(names(gear.weapon.into_iter().collect()), ["sheath"]);
+            assert_eq!(names(gear.carried.clone()), arrived);
+        } else {
+            assert_eq!(names(w.vehicle(1).unwrap().cargo.clone()), arrived);
+        }
+    }
 }
 
 /// Items without individual state must not add a field, and a campaign of an

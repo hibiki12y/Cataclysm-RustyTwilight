@@ -1,5 +1,6 @@
 //! Expand only an explicitly selected spell pack. Legacy spellbooks and
 //! fingerprints must retain their original set of supported definitions.
+use super::super::optional::{all, id, load};
 pub(crate) use super::chains::Followup;
 use super::coverage::Roster;
 use super::{damage, energy, Catalog, Scale, Spell, SpellEffect, SpellEnergy};
@@ -8,7 +9,7 @@ use crate::{random::Random, FieldKind};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, ops::RangeInclusive, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,7 +130,7 @@ impl SpellRules {
     pub fn duration(&self, level: u8) -> u32 {
         (self.duration.at(level).max(0) as u32 / 100).min(self.duration_cap())
     }
-    pub(crate) fn longest(&self, level: u8, random: bool) -> u32 {
+    fn longest(&self, level: u8, random: bool) -> u32 {
         if random {
             self.duration(level)
                 .max(self.duration.limit.max(0) as u32 / 100)
@@ -140,6 +141,16 @@ impl SpellRules {
     }
     pub fn damage_per_turn(&self, level: u8) -> u16 {
         self.dot.at(level).clamp(0, 65535) as u16
+    }
+}
+
+impl Spell {
+    /// The shortest and the longest time in seconds that the status can last.
+    /// They differ only when each cast rolls its own time.
+    pub fn seconds(&self, level: u8) -> RangeInclusive<u32> {
+        self.rules.as_ref().map_or(0..=0, |r| {
+            r.duration(level)..=r.longest(level, self.flags.contains("RANDOM_DURATION"))
+        })
     }
 }
 
@@ -168,16 +179,15 @@ impl Catalog {
             !self.spell_progression(),
             "spell progression already enabled"
         );
-        for row in
-            super::super::optional::load(&root.join("ter_fur_transform"), &["ter_furn_transform"])?
-        {
+        for row in load(
+            &root.join("ter_fur_transform"),
+            &all(&["ter_furn_transform"]),
+        )? {
             if matches!(
                 row["id"].as_str(),
                 Some("druidic_renewal" | "move_earth" | "fungicide")
             ) {
-                self.magic
-                    .transformations
-                    .insert(super::super::optional::id(&row)?.to_owned(), row);
+                self.magic.transformations.insert(id(&row)?.to_owned(), row);
             }
         }
         let objects = self
@@ -210,8 +220,8 @@ impl Catalog {
             &root.join("requirements/spell_requirements.json"),
         )?)?;
         let mut effects = BTreeMap::new();
-        for row in super::super::optional::load(&root.join("effects"), &["effect_type"])? {
-            effects.insert(super::super::optional::id(&row)?.to_owned(), row);
+        for row in load(&root.join("effects"), &all(&["effect_type"]))? {
+            effects.insert(id(&row)?.to_owned(), row);
         }
         let mut spells = BTreeMap::new();
         let pack = Expansion {
