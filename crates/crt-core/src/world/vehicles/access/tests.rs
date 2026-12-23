@@ -132,7 +132,7 @@ fn a_trap_under_a_vehicle_does_not_go_off() {
     assert!(w.in_vehicle());
     // Nothing warns of it either, so a walk does not stop before it.
     assert!(w.known_traps().any(|(p, _)| p == DOOR));
-    assert!(!w.dangerous_trap(DOOR));
+    assert!(!w.trap_on_the_way(DOOR));
     assert_eq!((w.hp(), w.trap_event().map(|e| e.outcome)), (hp, None));
     assert_eq!(w.apply(Action::Step(South)), Outcome::Moved);
 }
@@ -364,7 +364,10 @@ fn a_slanted_wall_keeps_food_and_blows_apart() {
     let found = w.forage_step(near, base, &food(far));
     assert_ne!(found, Some((near, Some(7))));
     let open = Point { x: 9, y: 10 };
-    assert_eq!(w.forage_step(near, base, &food(open)), Some((near, Some(7))));
+    assert_eq!(
+        w.forage_step(near, base, &food(open)),
+        Some((near, Some(7)))
+    );
     w.player = far;
     w.npc_mut(friend).hostile = true;
     for _ in 0..8 {

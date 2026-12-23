@@ -283,7 +283,7 @@ impl World<'_> {
                     .chain(
                         self.known_traps()
                             .map(|(p, _)| p)
-                            .filter(|&p| self.dangerous_trap(p)),
+                            .filter(|&p| self.trap_on_the_way(p)),
                     ),
                 |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
                 (&decks, &|a, b| self.vehicle_wall(a, b)),

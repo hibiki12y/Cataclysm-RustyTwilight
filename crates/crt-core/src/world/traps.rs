@@ -317,11 +317,15 @@ impl<'a> World<'a> {
             .any(|t| !t.benign)
     }
 
-    /// Whether a known trap here can hurt a walker.
     pub fn dangerous_trap(&self, p: Point) -> bool {
         self.known_trap(p)
             .is_some_and(|t| !t.benign && t.action != "none")
-            // No trap goes off under somebody in a vehicle.
+    }
+
+    /// Whether a walk has to keep off a known trap here. None goes off under
+    /// somebody in a vehicle.
+    pub fn trap_on_the_way(&self, p: Point) -> bool {
+        self.dangerous_trap(p)
             && !(self.in_wave(super::gates::VEH_ACCESS_DOORS)
                 && !self.is_riding()
                 && self.vehicle_mount_flag(p, "BOARDABLE"))
