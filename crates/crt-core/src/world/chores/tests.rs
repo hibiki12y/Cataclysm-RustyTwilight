@@ -266,12 +266,16 @@ fn what_a_resident_fetched_survives_a_save_and_goes_back() {
     let mut fresh = town();
     fresh.set_manual_pickup(true);
     fresh
-        .restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
-            unreachable!()
-        })
+        .restore_snapshot(
+            &serde_json::from_value(saved.clone()).unwrap(),
+            |_| unreachable!(),
+        )
         .unwrap();
     let mut world = fresh;
-    assert_eq!(serde_json::to_value(world.snapshot().unwrap()).unwrap(), saved);
+    assert_eq!(
+        serde_json::to_value(world.snapshot().unwrap()).unwrap(),
+        saved
+    );
     assert_eq!(world.fetched_by(id), [hammer]);
     assert!(world.take_fetched(id, hammer));
     assert!(world.fetched_by(id).is_empty());

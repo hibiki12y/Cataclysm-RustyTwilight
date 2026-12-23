@@ -12,7 +12,7 @@ use crate::{
         gates,
         items::Spot,
         work::{Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
-        ZoneSearch, ZoneSquare, World, YOUR_FOLLOWERS,
+        World, ZoneSearch, ZoneSquare, YOUR_FOLLOWERS,
     },
     Point,
 };
@@ -461,7 +461,10 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
     let notes: Sorting = serde_json::from_value(work.notes.clone())?;
     let inside = |p: Point| world.map().at(p).is_some();
     ensure!(
-        notes.rest.windows(2).all(|w| (w[0].y, w[0].x) < (w[1].y, w[1].x))
+        notes
+            .rest
+            .windows(2)
+            .all(|w| (w[0].y, w[0].x) < (w[1].y, w[1].x))
             && notes.rest.iter().all(|&p| inside(p)),
         "invalid squares to sort"
     );

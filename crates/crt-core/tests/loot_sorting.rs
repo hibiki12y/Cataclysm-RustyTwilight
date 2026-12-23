@@ -110,9 +110,7 @@ fn restored(world: &World) -> World<'static> {
     let save: WorldSnapshot = serde_json::from_str(&saved(world)).unwrap();
     let mut fresh = initial(Some(Wave::CURRENT));
     fresh.set_manual_pickup(true);
-    fresh
-        .restore_snapshot(&save, |_| unreachable!())
-        .unwrap();
+    fresh.restore_snapshot(&save, |_| unreachable!()).unwrap();
     fresh
 }
 
@@ -255,7 +253,9 @@ fn an_earlier_campaign_has_no_sorting() {
     zone(&mut world, "LOOT_UNSORTED", 4, 1);
     put(&mut world, "stick", 4, 1);
     let before = saved(&world);
-    assert!(world.work_offers(Worker::Survivor, &Target::Here).is_empty());
+    assert!(world
+        .work_offers(Worker::Survivor, &Target::Here)
+        .is_empty());
     assert!(world
         .start_work("sort_loot", order(Worker::Survivor), u32::MAX)
         .is_err());

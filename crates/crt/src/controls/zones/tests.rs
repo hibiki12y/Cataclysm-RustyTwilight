@@ -13,9 +13,9 @@ use crate::{
     mission::CampaignRules,
     view::{
         marks::{Mark, Shape},
-        zones::SORT,
         panels::{current, ListPanel},
         snapshot::Snapshot,
+        zones::SORT,
     },
 };
 
@@ -447,7 +447,9 @@ fn the_list_sorts_loot() {
     table.done(open(), &mut game);
     let unsorted = template(&game, "LOOT_UNSORTED");
     let world = &mut game.mission.world;
-    world.add_loot_zone("LOOT_UNSORTED", west(1), west(1)).unwrap();
+    world
+        .add_loot_zone("LOOT_UNSORTED", west(1), west(1))
+        .unwrap();
     world.add_loot_zone("LOOT_WOOD", west(2), west(2)).unwrap();
     world.place_item_by_id(west(1), "stick", 1).unwrap();
     for language in [Language::Ko, Language::En] {
@@ -461,7 +463,9 @@ fn the_list_sorts_loot() {
     let world = &game.mission.world;
     let holds = |at| {
         let found = world.items_at(at);
-        found.iter().any(|&(kind, _)| world.item_id(kind) == "stick")
+        found
+            .iter()
+            .any(|&(kind, _)| world.item_id(kind) == "stick")
     };
     assert!(holds(west(2)) && !holds(west(1)));
     assert!(game.mission.world.elapsed_moves() > 0);

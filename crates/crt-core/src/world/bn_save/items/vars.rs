@@ -302,7 +302,10 @@ mod tests {
             let row = Row::read(&raw, data, true, 0).unwrap();
             let state = inventory.unread_state(&row).unwrap();
             let text = serde_json::to_string(&state).unwrap();
-            assert!(text.contains(&format!(r#""activity_var":"{mark}""#)), "{text}");
+            assert!(
+                text.contains(&format!(r#""activity_var":"{mark}""#)),
+                "{text}"
+            );
         }
     }
 }

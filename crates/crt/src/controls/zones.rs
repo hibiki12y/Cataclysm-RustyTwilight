@@ -3,7 +3,7 @@
 //! new zone can have. A change counts at once and takes no time.
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    work::{Order, Target, WorkEnd, Words, Worker},
+    work::{Order, Target, Words, WorkEnd, Worker},
     BlueprintLayout, LootZone, ZoneOptions, ZONE_FILTER_LIMIT, ZONE_NAME_LIMIT,
 };
 

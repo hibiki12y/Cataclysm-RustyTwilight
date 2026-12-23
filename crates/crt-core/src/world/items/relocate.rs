@@ -88,7 +88,9 @@ impl World<'_> {
     /// The cargo part that can take this item now.
     fn shelf_for(&self, id: u64, at: Point, volume_ml: u64) -> Option<Hold> {
         let hold = self.hold_at(at)?;
-        let open_vessel = self.contents(id).or_else(|| self.items.cargo.get(&id)?.contents);
+        let open_vessel = self
+            .contents(id)
+            .or_else(|| self.items.cargo.get(&id)?.contents);
         let spills = open_vessel.is_some()
             && self
                 .instance(id)
@@ -191,9 +193,17 @@ impl World<'_> {
     pub(in crate::world) fn divide_ground_pack(&mut self, id: u64, count: u16) -> Result<u64> {
         let have = self.pack_charges(id).context("not a pack")?;
         anyhow::ensure!(count > 0 && count < have, "impossible split");
-        let new = self.items.last_id.checked_add(1).context("too many items")?;
+        let new = self
+            .items
+            .last_id
+            .checked_add(1)
+            .context("too many items")?;
         let kind = self.items.isolate(id).kind;
-        let at = self.items.isolate(id).position.context("not on the ground")?;
+        let at = self
+            .items
+            .isolate(id)
+            .position
+            .context("not on the ground")?;
         let batch = *self.items.isolate(id);
         self.items.last_id = new;
         self.items.native.divide(id, new);
@@ -209,7 +219,13 @@ impl World<'_> {
             self.items.add_ground(at, kind, 1);
             1
         };
-        self.items.batches.insert(new, super::Batch { count: units, ..batch });
+        self.items.batches.insert(
+            new,
+            super::Batch {
+                count: units,
+                ..batch
+            },
+        );
         Ok(new)
     }
 }

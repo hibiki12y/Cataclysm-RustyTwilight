@@ -22,9 +22,9 @@ pub(super) const FETCHED: Feature = Feature {
         ensure!(
             case.npc.alive()
                 && !ids.is_empty()
-                && ids.iter().all(|&id| {
-                    seen.insert(id) && case.world.cargo_item(id).is_some()
-                }),
+                && ids
+                    .iter()
+                    .all(|&id| { seen.insert(id) && case.world.cargo_item(id).is_some() }),
             "invalid items fetched by a resident"
         );
         Ok(())
@@ -48,8 +48,15 @@ impl World<'_> {
     /// Hand a resident an item that is already among the stored items.
     pub(in crate::world) fn keep_fetched(&mut self, npc: u32, id: u64) {
         let npc = self.npc_mut(npc);
-        npc.gear.get_or_insert_with(NpcGear::default).carried.push(id);
-        npc.features.fetched.get_or_insert_with(Fetched::default).0.push(id);
+        npc.gear
+            .get_or_insert_with(NpcGear::default)
+            .carried
+            .push(id);
+        npc.features
+            .fetched
+            .get_or_insert_with(Fetched::default)
+            .0
+            .push(id);
     }
 
     /// Take a fetched item away from the resident again. The caller places

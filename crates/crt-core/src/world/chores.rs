@@ -3,8 +3,8 @@
 //! clock and the record; this module moves the worker, whoever it is.
 
 mod build;
-pub(in crate::world) mod fetch;
 mod farm;
+pub(in crate::world) mod fetch;
 mod gather;
 mod multiple;
 mod rules;
@@ -39,7 +39,10 @@ pub(in crate::world) enum Act {
     Held,
     /// `to` is a square; whether it takes the item into cargo is decided at
     /// the end.
-    Carry { item: u64, to: Point },
+    Carry {
+        item: u64,
+        to: Point,
+    },
 }
 
 /// The next step of a walk.
@@ -54,7 +57,9 @@ fn chebyshev(a: Point, b: Point) -> u16 {
 }
 
 fn neighbors(p: Point) -> impl Iterator<Item = Point> {
-    Direction::ALL.into_iter().filter_map(move |d| p.neighbor(d))
+    Direction::ALL
+        .into_iter()
+        .filter_map(move |d| p.neighbor(d))
 }
 
 impl World<'_> {
@@ -135,12 +140,7 @@ impl World<'_> {
             }
             Worker::Resident(id) => self.npc(id).map_or(true, |n| n.webbed > 0),
         };
-        held.then(|| {
-            Words::new(
-                "지금은 돌아다닐 수 없습니다.",
-                "You cannot walk about now.",
-            )
-        })
+        held.then(|| Words::new("지금은 돌아다닐 수 없습니다.", "You cannot walk about now."))
     }
 
     /// Squares that the worker cannot enter. With `crowd`, every creature
@@ -220,11 +220,14 @@ impl World<'_> {
         if at == stand {
             return Approach::There;
         }
-        let taken = |p: Point| {
-            self.npc_at(p).is_some() || self.zombies().iter().any(|m| m.position == p)
-        };
+        let taken =
+            |p: Point| self.npc_at(p).is_some() || self.zombies().iter().any(|m| m.position == p);
         let mut route = self.walk(at, stand, &self.walk_closed(worker, false));
-        if route.as_ref().and_then(|r| r.first()).is_some_and(|&p| taken(p)) {
+        if route
+            .as_ref()
+            .and_then(|r| r.first())
+            .is_some_and(|&p| taken(p))
+        {
             route = self.walk(at, stand, &self.walk_closed(worker, true));
         }
         let Some(&next) = route.as_ref().and_then(|r| r.first()) else {
@@ -237,9 +240,7 @@ impl World<'_> {
             return Approach::Blocked;
         };
         let moves = match worker {
-            Worker::Survivor => {
-                self.step_moves(next, base, at.x != next.x && at.y != next.y)
-            }
+            Worker::Survivor => self.step_moves(next, base, at.x != next.x && at.y != next.y),
             Worker::Resident(_) => base,
         };
         Approach::Go(Act::Step(next), moves.max(1))

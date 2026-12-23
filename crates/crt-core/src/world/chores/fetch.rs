@@ -443,7 +443,9 @@ impl World<'_> {
         let ground = self
             .instance(haul.item)
             .filter(|it| it.position == Some(haul.from));
-        let held = self.hold_at(haul.from).filter(|h| h.items.contains(&haul.item));
+        let held = self
+            .hold_at(haul.from)
+            .filter(|h| h.items.contains(&haul.item));
         let Some(item) = ground.or_else(|| held.as_ref().and(self.cargo_item(haul.item))) else {
             return Ok(None);
         };
@@ -521,4 +523,3 @@ impl World<'_> {
             })
     }
 }
-

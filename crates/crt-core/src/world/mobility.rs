@@ -290,10 +290,7 @@ impl World<'_> {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;
             self.enter_monster_web(i);
-        } else if collect
-            && self.collects_at(target)
-            && self.map.faction_owner(target).is_none()
-        {
+        } else if collect && self.collects_at(target) && self.map.faction_owner(target).is_none() {
             let stays = self.floor_fixtures(target);
             let (stacks, ids) = self.items.take_at(target, stays);
             self.last_pickups = stacks;

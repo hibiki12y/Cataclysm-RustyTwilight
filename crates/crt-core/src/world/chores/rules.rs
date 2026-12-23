@@ -38,7 +38,11 @@ mod tests {
             (15_000, 0, 9, 200),
             (15_000, 350, 0, 200),
         ] {
-            assert_eq!(carry_moves(free, volume, distance), moves, "{free} {volume}");
+            assert_eq!(
+                carry_moves(free, volume, distance),
+                moves,
+                "{free} {volume}"
+            );
         }
     }
 }
