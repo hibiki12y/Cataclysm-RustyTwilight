@@ -131,6 +131,15 @@ impl<'a> World<'a> {
                 && self.vehicle_in_zone(id, landing).map(|v| v.id) == driver,
             "vehicle blocking transition"
         );
+        // On foot one does not leave the map from a vehicle square. A drive
+        // has already taken its vehicle away from here.
+        ensure!(
+            !self.in_wave(super::gates::VEH_ACCESS_DOORS)
+                || crossing.is_some()
+                || self.boarded_vehicle().is_some()
+                || self.vehicle_at(self.player).is_none(),
+            "vehicle blocking transition"
+        );
         let mut next = if let Some(new) = destination {
             ensure!(
                 !self.zones.parked.contains_key(id),

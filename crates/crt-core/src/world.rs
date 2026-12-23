@@ -813,6 +813,7 @@ impl<'a> World<'a> {
         // speed shown in its preview and use new injuries on the next action.
         let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
+        let mut silent = false;
         let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
             && matches!(action, Action::Step(_) | Action::Wait);
         let result = match action {
@@ -934,14 +935,35 @@ impl<'a> World<'a> {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
                 };
-                if self.boarded_vehicle().is_some() || self.vehicle_at(target).is_some() {
+                // A vehicle square is shut to walkers without vehicle doors.
+                // From a seat the doors can be worked, nothing else.
+                let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
+                let car = self.vehicle_at(target).is_some();
+                if self.boarded_vehicle().is_some() && (!doors || matches!(action, Action::Step(_)))
+                    || car && !doors
+                    || matches!(action, Action::Step(_)) && self.vehicle_wall(self.player, target)
+                {
                     return Outcome::Blocked;
                 }
                 let npc = self.npc_at(target);
-                if npc.is_some() && !matches!(action, Action::Step(_)) {
+                if car && !matches!(action, Action::Step(_)) {
+                    // Opening does not ask who stands there. Nothing reaches
+                    // the ground below a vehicle.
+                    let open = matches!(action, Action::Open(_));
+                    if !self.use_vehicle_door(self.player, target, open) {
+                        return Outcome::Blocked;
+                    }
+                    silent = true;
+                    if open {
+                        cost = vehicles::OPEN_MOVES;
+                        Outcome::Opened
+                    } else {
+                        cost = vehicles::CLOSE_MOVES;
+                        Outcome::Closed
+                    }
+                } else if npc.is_some() && !matches!(action, Action::Step(_)) {
                     return Outcome::Blocked;
-                }
-                if npc.is_some_and(|n| n.hostile) {
+                } else if npc.is_some_and(|n| n.hostile) {
                     if !self.mount_powered() {
                         return Outcome::Blocked;
                     }
@@ -972,8 +994,22 @@ impl<'a> World<'a> {
                         );
                         return Outcome::Blocked;
                     }
-                    let step = self.map.step_cost(self.player, target, self.distance);
+                    let step = if doors {
+                        self.walk_cost(self.player, target)
+                    } else {
+                        self.map.step_cost(self.player, target, self.distance)
+                    };
+                    // A walk into a closed door or curtain opens it first.
+                    let ahead = car && self.door_ahead(self.player, target);
                     match (action, step) {
+                        (Action::Step(_), _) if ahead => {
+                            if !self.use_vehicle_door(self.player, target, true) {
+                                return Outcome::Blocked;
+                            }
+                            silent = true;
+                            cost = vehicles::OPEN_MOVES;
+                            Outcome::Opened
+                        }
                         (Action::Step(_), Some(moves)) => {
                             if self.grabbed()
                                 || !self.can_ride_to(target)
@@ -989,6 +1025,7 @@ impl<'a> World<'a> {
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }
+                        _ if car => return Outcome::Blocked,
                         (Action::Close(_), _) if self.map.change_door(target, false) => {
                             Outcome::Closed
                         }
@@ -1036,8 +1073,9 @@ impl<'a> World<'a> {
         }
         #[cfg(feature = "lua")]
         self.lua_after_item(action, result, previous_gear);
+        // BN's vehicle doors make no noise that anything hears.
         self.advance_action_clock(
-            result,
+            if silent { Outcome::Waited } else { result },
             cost,
             elapsed,
             load,
@@ -1175,21 +1213,29 @@ impl<'a> World<'a> {
         if reach < 2 || (self.weapon_attacks_enabled() && self.boarded_vehicle().is_some()) {
             return None;
         }
+        let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
         let mut pos = self.player;
         for _ in 0..reach {
+            let previous = pos;
             pos = pos.neighbor(direction)?;
-            if self.vehicle_at(pos).is_some()
-                || (self.weapon_attacks_enabled() && self.npc_at(pos).is_some())
-            {
+            let car = self.vehicle_at(pos).is_some();
+            let blocked = if doors {
+                self.vehicle_wall(previous, pos) || self.vehicle_obstacle(pos)
+            } else {
+                car
+            };
+            if blocked || (self.weapon_attacks_enabled() && self.npc_at(pos).is_some()) {
                 return None;
             }
             let cell = self.map.at(pos)?;
-            cell.move_cost()?;
+            if !car {
+                cell.move_cost()?;
+            }
             if let Some(index) = self.zombies.iter().position(|z| z.position == pos) {
                 return Some(index);
             }
             // Like Map::sees, opacity hides squares beyond this one, not its occupant.
-            if !cell.transparent() {
+            if !cell.transparent() || self.vehicle_opaque(pos) && doors {
                 return None;
             }
         }

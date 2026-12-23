@@ -185,6 +185,14 @@ impl World<'_> {
                     source.zone == v.zone && source.origin == v.origin && source.facing == v.facing
                 });
             let moored = parked && !aboard && v.speed == 0;
+            // With vehicle doors one walks into a parked vehicle.
+            let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+            let still = v.speed == 0 && !v.engine_on;
+            // The checks below look at all parts of a mount at once.
+            ensure!(
+                v.parts.iter().all(|p| data.parts().contains_key(&p.part)),
+                "unknown vehicle part"
+            );
             for p in &v.parts {
                 let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                 let at = v.position(p.offset).context("mount outside map")?;
@@ -195,10 +203,19 @@ impl World<'_> {
                         "invalid packed part"
                     );
                 } else {
+                    // A free square, or one on which a broken door has
+                    // left another part to block: nobody gets in, but whoever
+                    // was there stays.
+                    let stands = || {
+                        doors
+                            && (self.vehicle_foothold(map, v, at).is_some()
+                                || v.left_behind_a_door(data, p.offset))
+                    };
                     ensure!(
                         (self.can_lie(map, at) || moored && afloat(map, at))
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
-                                && saved.passengers.get(&n.id) == Some(&p.offset))
+                                && saved.passengers.get(&n.id) == Some(&p.offset)
+                                || still && stands())
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
                         "invalid or obstructed mount on vehicle {} at {at:?} in {}",
                         v.id,
@@ -207,20 +224,37 @@ impl World<'_> {
                     if let Some(actor) = actors.iter().find(|m| m.position == at) {
                         // Only the original actor on the same unobstructed aisle
                         // may remain there.
+                        // One that still is where BN saved it needs the
+                        // aisle of that save, in every wave.
+                        let original = actor.native.as_ref().is_some_and(|m| m.started_at(at));
                         ensure!(
-                            parked
-                                && actor.native.as_ref().is_some_and(|m| m.started_at(at))
-                                && self.monster_origin_in(&v.zone, actor).0 == v.zone
-                                && self.vehicle_aisle(&fleet.state.vehicles[i], at)
-                                && self.vehicle_aisle(v, at),
+                            !original && still && stands()
+                                || parked
+                                    && original
+                                    && self.monster_origin_in(&v.zone, actor).0 == v.zone
+                                    && self.vehicle_aisle(&fleet.state.vehicles[i], at)
+                                    && self.vehicle_aisle(v, at),
                             "vehicle {} overlaps a monster at {at:?} in {}",
                             v.id,
                             v.zone
                         );
                     }
                     if at == player {
-                        ensure!(active && aboard, "vehicle overlaps player");
-                        driver |= d.flags.contains("BOARDABLE");
+                        ensure!(
+                            // Nobody rides into a vehicle.
+                            active && (aboard || still && !self.is_riding() && stands()),
+                            "vehicle overlaps player"
+                        );
+                        // Only a seat or the controls make somebody aboard:
+                        // a door alone does not.
+                        driver |= aboard
+                            && d.flags.contains("BOARDABLE")
+                            && (!doors
+                                || saved.passenger_only
+                                || v.parts.iter().any(|q| {
+                                    q.offset == p.offset
+                                        && data.parts()[&q.part].flags.contains("CONTROLS")
+                                }));
                     }
                 }
                 if let Some(fuel) = &p.fuel {

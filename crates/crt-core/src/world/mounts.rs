@@ -467,7 +467,10 @@ impl<'a> World<'a> {
 
     pub(super) fn can_ride_to(&self, p: Point) -> bool {
         !self.is_riding()
-            || (!self.deep(p) && self.map.at(p).is_some_and(|cell| self.can_ride_on(cell)))
+            || (!self.deep(p)
+                // BN: nobody boards a vehicle while riding.
+                && !(self.in_wave(super::gates::VEH_ACCESS_DOORS) && self.vehicle_at(p).is_some())
+                && self.map.at(p).is_some_and(|cell| self.can_ride_on(cell)))
     }
 
     /// A native stair preview checks the actual destination floor before

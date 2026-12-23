@@ -130,7 +130,7 @@ impl ItemMenu {
     fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
         match it.position {
             None => mode == Mode::Carried,
-            Some(pos) => mode == Mode::Nearby && world.can_access_items(pos),
+            Some(pos) => mode == Mode::Nearby && world.can_pick_up_at(pos),
         }
     }
 

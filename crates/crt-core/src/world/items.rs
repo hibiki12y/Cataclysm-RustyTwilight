@@ -747,6 +747,12 @@ impl World<'_> {
                 .is_some_and(|cell| !has_flag(cell, "SEALED"))
     }
 
+    /// In reach and not behind the wall of a slanted vehicle, through which
+    /// BN picks nothing up.
+    pub fn can_pick_up_at(&self, pos: Point) -> bool {
+        self.can_access_items(pos) && !self.vehicle_wall(self.player, pos)
+    }
+
     /// Character::drop also requires map::can_put_items_ter_furn at the destination.
     pub fn can_drop_at(&self, pos: Point) -> bool {
         self.can_access_items(pos)
@@ -946,7 +952,7 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0 || !item.position.is_some_and(|p| self.can_access_items(p)) {
+        if self.hp == 0 || !item.position.is_some_and(|p| self.can_pick_up_at(p)) {
             return Outcome::Blocked;
         }
         let kind = item.kind;

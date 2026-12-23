@@ -51,9 +51,14 @@ pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
-use crt_core::{Action, BodyPart, Direction, Item, Outcome};
+use crt_core::{vehicles::DoorRefusal, Action, BodyPart, Direction, Item, Outcome, World};
 
-use crate::{client::Question, messages::Told, mission::Mission};
+use crate::{
+    client::Question,
+    messages::{Message, Told},
+    mission::Mission,
+    view::marks::Tone,
+};
 
 /// The causes of the mood that the smallest screen shows at the least: five
 /// rows, one of them for what else there is.
@@ -570,6 +575,11 @@ impl<'a> Session<'a> {
                 }
                 self.commit(Told::Pace { again: changes > 1 });
                 return;
+            }
+            if outcome == Outcome::Blocked {
+                if let Some(message) = door_warning(&self.mission.world, action) {
+                    self.tell(message);
+                }
             }
             if cost == 0
                 && !matches!(
@@ -1219,4 +1229,34 @@ impl<'a> Session<'a> {
         );
         Ok(())
     }
+}
+
+/// Why a vehicle door did not move. Games without vehicle doors never get a
+/// reason, so their checkpoints do not change.
+fn door_warning(world: &World<'_>, action: Action) -> Option<Message> {
+    let (direction, open) = match action {
+        Action::Open(direction) => (direction, true),
+        Action::Close(direction) => (direction, false),
+        _ => return None,
+    };
+    let at = world.player().neighbor(direction)?;
+    let (ko, en) = match world.door_refusal(world.player(), at, open)? {
+        DoorRefusal::Occupied(_) => ("누가 서 있어 닫을 수 없습니다.", "Someone is in the way."),
+        DoorRefusal::InsideOnly if open => (
+            "차 안에서만 열 수 있습니다.",
+            "It only opens from the inside.",
+        ),
+        DoorRefusal::InsideOnly => (
+            "차 안에서만 닫을 수 있습니다.",
+            "It only closes from the inside.",
+        ),
+        DoorRefusal::AlreadyOpen => ("이미 열려 있습니다.", "It is already open."),
+        DoorRefusal::AlreadyClosed => ("이미 닫혀 있습니다.", "It is already closed."),
+        DoorRefusal::Nothing => ("여닫을 문이 없습니다.", "There is no door here."),
+        DoorRefusal::Riding => (
+            "이 탈것에 탄 채로는 문을 다룰 수 없습니다.",
+            "You can't use doors on this mount.",
+        ),
+    };
+    Some(Message::new(Tone::Warn, ko, en))
 }
