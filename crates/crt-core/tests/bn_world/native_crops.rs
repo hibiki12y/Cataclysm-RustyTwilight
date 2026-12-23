@@ -664,8 +664,8 @@ fn crop_rows_and_item_limit_are_checked() {
     let files = field(vec![plot((4, 4), "f_plant_seed", 0)]);
     let save = files.load().unwrap();
     let saved = serde_json::to_value(&save).unwrap();
-    let check = |import: &Value| {
-        let save: BnSave = serde_json::from_value(import.clone()).unwrap();
+    let check = |import: Value| {
+        let save: BnSave = serde_json::from_value(import).unwrap();
         save.validate().map_err(|e| e.to_string())
     };
     let crop_at = saved["nearby"]["extras"]["crops"][0][0].clone();
@@ -674,9 +674,13 @@ fn crop_rows_and_item_limit_are_checked() {
         .as_array_mut()
         .unwrap()
         .push(json!([crop_at, saved["nearby"]["ground"][0][1].clone()]));
-    assert_eq!(check(&covered), Err("invalid or duplicate BN crop".into()));
+    assert_eq!(check(covered), Err("invalid or duplicate BN crop".into()));
 
-    // Fill the ground up to the limit, then count without the crop.
+    // Fill the ground up to the limit, then count without the crop. A few
+    // items are not on the ground: people and the bicycle carry some.
+    let ground = saved["nearby"]["ground"].as_array().unwrap();
+    let lying: usize = ground.iter().map(|r| r[1].as_array().unwrap().len()).sum();
+    let most = (1 << 18) - lying;
     let filled = |rocks: usize| {
         let mut import = saved.clone();
         let stack = import["nearby"]["ground"][0][1].as_array_mut().unwrap();
@@ -684,18 +688,16 @@ fn crop_rows_and_item_limit_are_checked() {
         stack.extend(vec![item; rocks]);
         import
     };
-    let (mut fits, mut over) = (0, 20_000);
-    while over - fits > 1 {
-        let half = (fits + over) / 2;
-        match check(&filled(half)) {
-            Ok(()) => fits = half,
-            Err(_) => over = half,
-        }
-    }
-    assert_eq!(check(&filled(over)), Err("too many BN items".into()));
+    let error = "The BN world has more than 262144 items";
+    let over = (most - 16..=most)
+        .rev()
+        .take_while(|&rocks| check(filled(rocks)) == Err(error.into()))
+        .last()
+        .unwrap();
+    assert_eq!(check(filled(over - 1)), Ok(()));
     let mut without = filled(over);
     without["nearby"].as_object_mut().unwrap().remove("extras");
-    assert_eq!(check(&without), Ok(()));
+    assert_eq!(check(without), Ok(()));
 
     let snapshot = serde_json::to_value(farm(&save).snapshot().unwrap()).unwrap();
     let mut empty = snapshot;
