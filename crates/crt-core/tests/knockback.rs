@@ -18,6 +18,12 @@ fn data_dir(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// A catalog needs some terrain, item or monster beside its techniques.
+fn techniques(mut rows: Vec<Value>) -> anyhow::Result<Catalog> {
+    rows.push(json!({"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":"."}));
+    Catalog::from_json(&serde_json::to_string(&rows)?)
+}
+
 fn catalog() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -163,7 +169,7 @@ fn the_catalog_reads_the_throwing_data_of_bn_and_the_mods() {
     let load = |dir: &str| {
         let mut all = Vec::new();
         rows(&data_dir(dir), &mut all);
-        Catalog::from_json(&serde_json::to_string(&all).unwrap()).unwrap()
+        techniques(all).unwrap()
     };
     let count = |c: &Catalog, f: fn(&crt_core::Technique) -> bool| {
         c.techniques().filter(|t| f(t)).count()
@@ -197,8 +203,9 @@ fn the_catalog_reads_the_throwing_data_of_bn_and_the_mods() {
 #[test]
 fn a_bad_throwing_number_is_a_load_error() {
     let load = |spread: Value| {
-        let row = json!([{"type":"technique","id":"t","knockback_dist":1,"knockback_spread":spread}]);
-        Catalog::from_json(&row.to_string())
+        techniques(vec![
+            json!({"type":"technique","id":"t","knockback_dist":1,"knockback_spread":spread}),
+        ])
     };
     for bad in [json!(-1), json!(0.5), json!(9), json!("1")] {
         assert!(load(bad.clone()).is_err(), "{bad}");
@@ -550,7 +557,7 @@ fn an_earlier_campaign_pushes_as_before() {
             assert_eq!(attacks.len(), 1);
             assert!(attacks[0].trajectory.is_none());
             assert_eq!((w.monsters()[0].position, down(&w)), (p(4), 0));
-            assert_eq!(u32::from(1500 - w.monsters()[0].hp), attacks[0].damage.iter().map(|r| u32::from(r.dealt)).sum());
+            assert_eq!(u32::from(1500 - w.monsters()[0].hp), attacks[0].damage.iter().map(|r| u32::from(r.dealt)).sum::<u32>());
             hits += 1;
         }
         assert!(hits > 0);
