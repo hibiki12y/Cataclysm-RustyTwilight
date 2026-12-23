@@ -3,7 +3,7 @@
 use super::{distance, MonsterDefinition, Point, SpecialAttack, World, SECOND};
 use crate::{
     catalog::{Affliction, AttackProfile},
-    BodyPart, Catalog, DamageType, Direction,
+    AttackReport, BodyPart, Catalog, Combatant, DamageType, Direction,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -508,7 +508,18 @@ impl World<'_> {
             _ => {}
         }
         let slot = self.zombies[index].spawn_index;
-        if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
+        // BN mattack::grab returns at once for a monster that already holds:
+        // no roll, no dodge and no lesson. grab_drag then drags.
+        let held = self.zombies[index].timers.holding_until > now;
+        if kind == GrabDrag && held && self.combat_practice_enabled() {
+            let kind = self.zombies[index].kind.id().to_owned();
+            let mut report = AttackReport::landed(
+                Combatant::Monster(kind),
+                Combatant::Player,
+            );
+            report.unseen_attacker = self.attacker_unseen(from);
+            self.record_blow(report);
+        } else if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
             return;
         }
         if kind == Boomer {
@@ -521,12 +532,14 @@ impl World<'_> {
         }) {
             return;
         }
-        // BN grab_drag strikes after the hold and before it drags. A counter
-        // to that blow can end the attack.
+        // BN grab_drag takes hold, then strikes and then drags. A counter to
+        // that blow can end the attack.
         let mut index = index;
         // One that already holds does not take hold again, so no blow follows.
-        let fresh = self.zombies[index].timers.holding_until <= now;
-        if kind == GrabDrag && fresh && self.combat_practice_enabled() {
+        if kind == GrabDrag && !held && self.combat_practice_enabled() {
+            self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
+            self.running = false;
+            self.reset_aim();
             self.blow_after_grab(slot, now);
             let held = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index);
             let Some(found) = held.ok().filter(|&i| {
