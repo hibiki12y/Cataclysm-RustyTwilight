@@ -490,6 +490,7 @@ impl World<'_> {
                 ensure!(
                     food.freshness != Freshness::Rotten
                         && !food.stats.unsafe_to_eat
+                        && !self.resident_refuses(item)
                         && (food.stats.effective_kcal() > 0 || food.stats.quench > 0),
                     "unsafe or empty provision"
                 );

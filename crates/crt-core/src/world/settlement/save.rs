@@ -124,6 +124,7 @@ impl<'a> World<'a> {
         let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
         let takedowns = self.takedowns_open();
+        let taint = self.in_wave(gates::B_TAINTED_FOOD);
         let active_tiles = self.in_wave(gates::B_ACTIVE_TILES);
         let second = self.elapsed_moves / super::SECOND;
         let Some(s) = &mut self.settlement else {
@@ -172,6 +173,10 @@ impl<'a> World<'a> {
             }
         }
         for (&i, crop) in &site.crops {
+            ensure!(
+                crop.taint.is_none() || taint && crop.before.is_none(),
+                "invalid taint of a crop"
+            );
             ensure!(
                 i < len && crop.expected(map, s.calendar, now) == Some(crop.stage),
                 "invalid planted crop"

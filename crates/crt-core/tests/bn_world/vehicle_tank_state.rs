@@ -101,6 +101,7 @@ fn vehicle_tank_clock_and_power_cross_the_native_check_together() {
         assert_eq!(
             liquid(&w, id),
             TankLiquid {
+                marks: Default::default(),
                 rot_seconds: 90,
                 poison: 0,
                 last_rot_check: START
@@ -113,6 +114,7 @@ fn vehicle_tank_clock_and_power_cross_the_native_check_together() {
         assert_eq!(
             liquid(&w, id),
             TankLiquid {
+                marks: Default::default(),
                 rot_seconds: 90 + u64::from(temp.rot_per_hour) * 601 / 3600,
                 last_rot_check: START + 601,
                 poison: 0
@@ -139,12 +141,10 @@ fn vehicle_tank_keeps_water_poison_and_rejects_unsafe_values() {
     assert_eq!(liquid(&w, 2).rot_seconds, 3980405);
     assert_eq!(liquid(&resume(&save, &w), 1).poison, 4);
     for (key, value) in [
-        ("poison", json!(5)),
         ("poison", json!(-1)),
         ("rot", json!(-1)),
         ("last_rot_check", json!(START + 601)),
-        ("item_tags", json!(["HIDDEN_POISON"])),
-        ("typeid", json!("water_clean")),
+        ("item_tags", json!(["NO_INGEST"])),
         ("charges", json!(1000000)),
     ] {
         let mut invalid = input.clone();
@@ -295,7 +295,7 @@ fn vehicle_tank_keeps_nonfood_sewage_poison() {
     let w = game(&save, true).unwrap();
     assert_eq!(w.vehicle(1).unwrap().fuel("water_sewage"), 12);
     assert_eq!(liquid(&resume(&save, &w), 1).poison, 7);
-    for (key, value) in [("poison", 8), ("rot", 100)] {
+    for (key, value) in [("rot", 100)] {
         let mut invalid = input.clone();
         invalid[0]["vehicles"][0]["parts"][1]["base"]["contents"]["items"][0][key] = json!(value);
         files.map(&invalid);

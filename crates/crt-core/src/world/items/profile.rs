@@ -303,6 +303,8 @@ impl Outfit {
             && gear.container.is_none()
             && gear.contents.is_empty()
             && gear.water_poison.is_none()
+            && gear.water_marks.is_none()
+            && !gear.native.as_ref().is_some_and(|s| s.tainted())
             && gear.mission_uid.is_none()
             && gear.damage.is_none()
             && gear.ammo.is_none()
@@ -380,7 +382,7 @@ impl Outfit {
         }
         if let Some(poison) = gear.water_poison {
             ensure!(
-                gear.valid_water_poison(poison),
+                gear.valid_water_poison(poison, world.in_wave(crate::world::gates::B_TAINTED_FOOD)),
                 "invalid starting water contamination"
             );
         }
@@ -570,7 +572,8 @@ impl Outfit {
                     u16::try_from(uses)?,
                     opened,
                 )?);
-                world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                let (poison, marks) = gear.liquid_taint();
+                world.taint_liquid(host, poison, marks);
                 world.items.isolate(host).born_at =
                     -i128::from(gear.rot_seconds.unwrap_or_default())
                         * i128::from(crate::MOVES_PER_TURN);
@@ -586,7 +589,8 @@ impl Outfit {
                         loop {
                             let n = u16::try_from(remaining).map_or(capacity, |n| n.min(capacity));
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
-                            world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                            let (poison, marks) = gear.liquid_taint();
+                            world.taint_liquid(host, poison, marks);
                             if let Some(seconds) = gear.rot_seconds {
                                 world.items.isolate(host).born_at =
                                     -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
@@ -692,6 +696,7 @@ impl Outfit {
                         && part.gas_mask.is_none()
                         && part.rot_seconds.is_none()
                         && part.water_poison.is_none()
+                        && part.water_marks.is_none()
                         && !part.alterations.is_some_and(|a| a.reinforced),
                     "invalid nested gun modification"
                 );

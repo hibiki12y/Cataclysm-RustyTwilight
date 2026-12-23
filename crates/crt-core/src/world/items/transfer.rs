@@ -220,7 +220,7 @@ impl World<'_> {
                 && self.conjured_seconds(id).is_none()
                 && !self.fuse_burning(id)
         };
-        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges, c.poison));
+        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges, c.poison, c.marks));
         let ammo = &self.items.ammo;
         let load = |id| ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
         x.kind == y.kind
@@ -839,6 +839,7 @@ mod state_tests {
                 kind: water,
                 charges: 1,
                 poison,
+                marks: Default::default(),
             };
             w.items.isolate(id).contents = Some(stack);
         };
@@ -879,6 +880,7 @@ mod state_tests {
             kind: water,
             charges: 1,
             poison: 0,
+            marks: Default::default(),
         });
         assert!(w.fixed_item(full, TransferPlace::Ground(HERE), TransferPlace::Bag));
         assert!(!w.fixed_item(empty, TransferPlace::Ground(HERE), TransferPlace::Bag));

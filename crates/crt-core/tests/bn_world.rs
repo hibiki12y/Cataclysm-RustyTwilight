@@ -67,6 +67,8 @@ mod native_packs;
 mod native_records;
 #[path = "bn_world/native_spawns.rs"]
 mod native_spawns;
+#[path = "bn_world/native_taint.rs"]
+mod native_taint;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
 #[path = "bn_world/native_tracker.rs"]

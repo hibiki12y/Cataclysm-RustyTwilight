@@ -626,6 +626,7 @@ impl World<'_> {
             let food = self.food_for_npc(it.id)?;
             (food.freshness != Freshness::Rotten
                 && !food.stats.unsafe_to_eat
+                && !self.resident_refuses(it.id)
                 && (food.stats.effective_kcal() > 0 || food.stats.quench > 0))
                 .then_some((pos, it.id))
         }) {

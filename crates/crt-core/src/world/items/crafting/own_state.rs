@@ -5,6 +5,7 @@ use super::World;
 use crate::{
     character::{NativeItemState, RobotItemState, StartingItem},
     world::items::{GasMask, GunCondition},
+    world::Marks,
     Item,
 };
 use anyhow::{ensure, Context, Result};
@@ -41,8 +42,13 @@ impl OwnState {
     /// The state of an ingredient as BN wrote it on a row of an unfinished
     /// item. None when the row has none.
     pub(super) fn of_gear(gear: &StartingItem) -> Option<Box<Self>> {
+        let mut native = gear.native.clone().unwrap_or_default();
+        if gear.water_poison.is_some() || !gear.water_marks.is_none() {
+            native.poison = gear.water_poison.unwrap_or_default().into();
+            native.marks = gear.water_marks;
+        }
         let state = Self {
-            native: gear.native.clone().and_then(NativeItemState::nonempty),
+            native: native.nonempty(),
             robot: gear.robot.clone(),
             gas_mask: gear.gas_mask,
             relic_turn: gear.relic_turn,
@@ -53,6 +59,27 @@ impl OwnState {
         (state != Self::default()).then(|| Box::new(state))
     }
 
+    /// The record of a liquid ingredient: its poison and flags alone.
+    pub(super) fn of_taint((poison, marks): (i32, Marks)) -> Option<Box<Self>> {
+        let native = NativeItemState {
+            poison,
+            marks,
+            ..Default::default()
+        };
+        native.nonempty().map(|native| {
+            Box::new(Self {
+                native: Some(native),
+                ..Self::default()
+            })
+        })
+    }
+
+    pub(super) fn taint(&self) -> (i32, Marks) {
+        self.native
+            .as_ref()
+            .map_or_else(Default::default, |s| (s.poison, s.marks))
+    }
+
     /// The rules for the same state of a loose item, see restore_object.
     pub(super) fn validate(&self, w: &World<'_>, kind: Item, charges: Option<u32>) -> Result<()> {
         let data = w.map().catalog();
@@ -61,10 +88,14 @@ impl OwnState {
             native: self.native.clone(),
             ..Self::default()
         };
+        let taint_only = *self == only_native
+            && self.native.as_ref().is_some_and(|s| s.only_taint());
         ensure!(
             w.in_wave(2)
                 && *self != Self::default()
-                && (!def.count_by_charges || !def.liquid && *self == only_native),
+                && (!self.native.as_ref().is_some_and(|s| s.tainted())
+                    || w.in_wave(crate::world::gates::B_TAINTED_FOOD))
+                && (!def.count_by_charges || *self == only_native && (!def.liquid || taint_only)),
             "unexpected state of an ingredient"
         );
         if let Some(state) = &self.native {

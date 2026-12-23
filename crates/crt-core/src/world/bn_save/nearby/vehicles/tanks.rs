@@ -2,7 +2,10 @@
 //! switch can refrigerate it, even if a cargo freezer shares its mount.
 use super::super::BnSave;
 use super::{children, Inventory, Parked, World};
-use crate::vehicles::TankLiquid;
+use crate::{
+    vehicles::TankLiquid,
+    world::{items::serving_poison, Marks},
+};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -23,23 +26,17 @@ pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid
         .transpose()?
         .unwrap_or_default();
     ensure!(
-        !tags.iter().any(|s| matches!(
-            s.as_str(),
-            "DIRTY"
-                | "FILTHY"
-                | "HIDDEN_POISON"
-                | "HIDDEN_HALLU"
-                | "RADIOACTIVE"
-                | "NO_INGEST"
-                | "INEDIBLE"
-        )),
+        !tags
+            .iter()
+            .any(|s| matches!(s.as_str(), "NO_INGEST" | "INEDIBLE")),
         "unsupported BN tank contamination"
     );
+    let marks = Marks::of_tags(&tags);
     let poison = row
         .get("poison")
-        .map(u8::deserialize)
+        .map(u32::deserialize)
         .transpose()?
-        .unwrap_or(0);
+        .map_or(0, |n| serving_poison(n.min(u8::MAX.into()) as i32));
     let age = row.get("rot").map(u32::deserialize).transpose()?;
     let check = row
         .get("last_rot_check")
@@ -50,6 +47,7 @@ pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid
     // when the cataclysm started later, even though the fuel never ages.
     let inert = food.is_none() && age.unwrap_or(0) == 0 && check.unwrap_or(0) == 0;
     if poison == 0
+        && marks.is_none()
         && (inert
             || age.is_none() && check.is_none() && !food.is_some_and(|f| f.spoils_seconds > 0))
     {
@@ -58,18 +56,24 @@ pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid
     let now = u64::from(inv.turn);
     let liquid = TankLiquid {
         poison,
+        marks,
         rot_seconds: u64::from(age.unwrap_or(0)),
         last_rot_check: u64::from(check.unwrap_or(inv.turn)),
     };
     ensure!(
-        liquid.valid_source(inv.data, id, now),
+        liquid.valid_source(inv.data, id, now, true),
         "invalid BN tank poison or food clock"
     );
     Ok(Some(liquid))
 }
 
 impl Parked {
-    pub(in crate::world::bn_save::nearby) fn validate_tanks(&self, turn: u32) -> Result<()> {
+    /// `taint` tells whether the import has the rules of `b-tainted-food`.
+    pub(in crate::world::bn_save::nearby) fn validate_tanks(
+        &self,
+        turn: u32,
+        taint: bool,
+    ) -> Result<()> {
         ensure!(
             self.tank_cooling.windows(2).all(|pair| pair[0] < pair[1])
                 && self
@@ -84,7 +88,7 @@ impl Parked {
                         && p.hp > 0
                         && p.fuel
                             .as_deref()
-                            .is_some_and(|name| liquid.valid(name, u64::from(turn))))),
+                            .is_some_and(|name| liquid.valid(name, u64::from(turn), taint)))),
             "invalid original vehicle tank"
         );
         Ok(())

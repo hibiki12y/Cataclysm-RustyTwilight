@@ -236,6 +236,8 @@ pub use crate::world::ItemUse;
 pub use crate::world::LeashAction;
 pub use crate::world::LeashState;
 pub use crate::world::LiquidStack;
+pub use crate::world::Marks;
+pub use crate::world::TaintTags;
 pub use crate::world::Livestock;
 pub use crate::world::Load;
 pub use crate::world::LootCatalog;

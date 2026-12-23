@@ -40,7 +40,10 @@ impl World<'_> {
                     .values()
                     .flat_map(|zone| &zone.ground.batches),
             )
-            .filter_map(|(&id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
+            .filter_map(|(&id, b)| {
+                let tainted = |s: &super::LiquidStack| s.poison > 0 || !s.marks.is_none();
+                Some((id, b.contents.filter(tainted)?))
+            })
             .collect()
     }
 

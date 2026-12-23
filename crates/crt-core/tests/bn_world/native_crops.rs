@@ -426,10 +426,11 @@ fn damaged_crop_records_are_refused() {
     }
 }
 
-/// What: seeds that make the old import fail or that are not food work.
+/// What: seeds that make the old import fail or that are not food work, and
+/// the harvest of a poisoned culture.
 /// Why: a poisoned mushroom culture stopped the whole import, and BN's
 /// fungal_seeds are ammunition with seed data.
-/// How: import both, then try to harvest them.
+/// How: import both, then harvest them.
 #[test]
 fn poisoned_and_fungal_seeds() {
     let mut culture = seed("mushroom_culture", 0);
@@ -448,9 +449,6 @@ fn poisoned_and_fungal_seeds() {
         },
     ]);
     let save = files.load().unwrap();
-    assert!(save
-        .warnings()
-        .contains("Poison of planted mushrooms does not pass to their harvest."));
     let mut w = farm(&save);
     let taint = w.crop_at(square((4, 4))).unwrap().before.unwrap().taint;
     assert_eq!((taint.poison, taint.hidden_poison), (5, true));
@@ -460,10 +458,32 @@ fn poisoned_and_fungal_seeds() {
         "this plant has no ordinary harvest"
     );
     assert_eq!(w.elapsed_moves(), before);
+    // The fruit and the seed keep the poison and the flag of the culture.
+    let fruit = w.harvest(square((4, 4)), 0).unwrap();
     let snapshot = w.snapshot().unwrap();
+    let saved = text(&snapshot);
+    let mut tainted = Vec::new();
+    let mut queue = vec![&saved];
+    while let Some(value) = queue.pop() {
+        match value {
+            Value::Object(map) => {
+                let harvested = fruit.iter().any(|&id| value["id"] == id);
+                if harvested && value["native"]["poison"] == 5 {
+                    tainted.push(value);
+                }
+                queue.extend(map.values());
+            }
+            Value::Array(rows) => queue.extend(rows),
+            _ => {}
+        }
+    }
+    assert!(!tainted.is_empty(), "{saved}");
+    for object in tainted {
+        assert_eq!(object["native"]["marks"], json!({"hidden_poison": true}));
+    }
     assert_eq!(
         text(&restored(&save, &snapshot, farm).snapshot().unwrap()),
-        text(&snapshot)
+        saved
     );
 }
 

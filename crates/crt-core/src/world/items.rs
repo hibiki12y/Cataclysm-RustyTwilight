@@ -62,6 +62,8 @@ pub use gas_mask::GasMask;
 pub(super) use haul::Haul;
 pub use haul::{HaulBlock, HaulReport};
 pub use liquids::LiquidStack;
+pub(super) use native::{inherited, serving_poison};
+pub use native::{Marks, TaintTags};
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
@@ -1252,7 +1254,8 @@ impl World<'_> {
             return;
         }
         let own = |id: &u64| {
-            self.item_state(*id).is_some()
+            // Taint alone is no news: it must stay hidden.
+            self.item_state(*id).is_some_and(|s| !s.only_taint())
                 || self.robot_item(*id).is_some()
                 || self.conjuration(*id).is_some()
         };

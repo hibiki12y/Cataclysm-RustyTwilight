@@ -207,21 +207,26 @@ impl World<'_> {
         };
         if self.hp == 0
             || item.position.is_some_and(|p| !self.can_access_items(p))
-            || !self.water_sources_enabled() && self.contents(id).is_some_and(|s| s.poison > 0)
+            || !self.water_sources_enabled() && self.taint_of(id).0 > 0
         {
             return Outcome::Blocked;
         }
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
-        self.serving_preview(Serving {
+        self.serving_preview(self.serving_of(id, food.kind, &food))
+    }
+
+    fn serving_of(&self, id: u64, kind: Item, food: &FoodState) -> Serving {
+        Serving {
             item: Some(id),
-            kind: food.kind,
+            kind,
             stats: food.stats,
             freshness: food.freshness,
             age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        })
+            poison: super::serving_poison(self.taint_of(id).0),
+            marks: self.marks_of(id, kind),
+        }
     }
 
     fn serving_preview(&self, serving: Serving) -> Outcome {
@@ -237,14 +242,7 @@ impl World<'_> {
         };
         let mut needs = self.needs()?.clone();
         let food = self.food(id)?;
-        let serving = Serving {
-            item: Some(id),
-            kind,
-            stats: food.stats,
-            freshness: food.freshness,
-            age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        };
+        let serving = self.serving_of(id, kind, &food);
         self.preview_before(&serving, &mut needs);
         if self.fungicide(kind) {
             self.absorb_fungicide(&mut needs, food.stats);
@@ -330,14 +328,7 @@ impl World<'_> {
             return Err(result);
         };
         let food = self.food(id).expect("checked serving");
-        let serving = Serving {
-            item: Some(id),
-            kind,
-            stats: food.stats,
-            freshness: food.freshness,
-            age_seconds: food.age_seconds,
-            poison: self.contents(id).map_or(0, |s| s.poison),
-        };
+        let serving = self.serving_of(id, kind, &food);
         self.use_before_eating(&serving)?;
         self.remove_portion(id, food);
         self.swallow(&serving);
