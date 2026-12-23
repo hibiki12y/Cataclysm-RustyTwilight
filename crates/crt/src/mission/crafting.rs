@@ -252,7 +252,9 @@ impl<'a> Mission<'a> {
                 .iter()
                 .all(|id| initial.is_some_and(|ids| ids.contains(id))
                     || recipes.get(id).is_some_and(|r| !r.never_learn
-                        && (!r.book_learn.is_empty() || learning && recipes.taught_by_parts(id)))),
+                        && (!r.book_learn.is_empty()
+                            || self.world.recalled_from_reader(id)
+                            || learning && recipes.taught_by_parts(id)))),
             "invalid book knowledge"
         );
         if let Some(r) = &report {

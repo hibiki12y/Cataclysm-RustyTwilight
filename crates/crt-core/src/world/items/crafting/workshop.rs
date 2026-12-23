@@ -32,6 +32,10 @@ pub(in crate::world::items) struct Workshop {
     job: Option<Job>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maintenance: Option<u64>,
+    /// Recipes of no paper book that were memorized at a finished craft. Only
+    /// a digital reader can have started such work.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::world::items) recalled: BTreeSet<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +130,7 @@ impl World<'_> {
             ingredient_age: false,
             job: None,
             maintenance: None,
+            recalled: BTreeSet::new(),
         });
         Ok(())
     }
@@ -231,6 +236,10 @@ impl World<'_> {
                 && w.ingredient_age == initial.ingredient_age
                 && w.attempts <= self.elapsed_moves,
             "changed workshop rules or seed"
+        );
+        ensure!(
+            w.recalled.is_empty() || self.in_wave(crate::world::gates::B_ITEM_LABELS),
+            "recipes of a reader without its rules"
         );
         if let Some(j) = &w.job {
             ensure!(

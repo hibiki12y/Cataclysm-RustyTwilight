@@ -1103,3 +1103,40 @@ fn an_earlier_campaign_keeps_its_book_rules() {
     let copy = reload(&unskilled);
     assert_eq!(encode(&copy), encode(&unskilled));
 }
+
+/// A file of a reader can name a recipe that no paper book teaches. Such a
+/// craft can teach it too, and the save must still load after that, also when
+/// the reader is gone. An arm splint is certain to be memorized at first aid 1.
+#[test]
+fn crafting_from_a_reader_teaches_a_recipe_of_no_book() {
+    let mut game = shelter();
+    raise(&mut game, "firstaid", 1);
+    assert!(!game.mission.knows_recipe("arm_splint"));
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let tablet = world.place_single_by_id(at, "eink_tablet_pc").unwrap();
+    world.set_initial_charge(tablet, 100).unwrap();
+    world
+        .update_item_state(tablet, |s| {
+            s.recipes.insert("arm_splint".into(), Some(1));
+        })
+        .unwrap();
+    for (id, n) in [("medical_gauze", 2), ("medical_tape", 25), ("stick", 1)] {
+        world.place_item_by_id(at, id, n).unwrap();
+    }
+    game.replay("+/arm_splint..").unwrap();
+    let report = game.mission.craft_report().unwrap().clone();
+    assert!(report.completed, "{report:?}");
+    assert!(report.recall.as_ref().is_some_and(|r| r.learned));
+    assert_eq!(learned(&game), ["arm_splint"]);
+    let copy = reload(&game);
+    assert_eq!(learned(&copy), ["arm_splint"]);
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[(
+            "/learned",
+            serde_json::json!(["arm_splint", "pointy_stick"]),
+        )],
+    );
+}

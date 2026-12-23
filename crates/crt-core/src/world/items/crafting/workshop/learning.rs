@@ -82,6 +82,10 @@ impl World<'_> {
             let workshop = self.items.workshop.as_mut().expect("recipe learning");
             let drawn = workshop.begin_attempt()?.uniform() < chance;
             learned = drawn && !recipe.never_learn;
+            // A load accepts a recipe of no book only with this record.
+            if learned && recipe.book_learn.is_empty() {
+                workshop.recalled.insert(recipe.id.clone());
+            }
         }
         Ok(Some(Recall { guide, learned }))
     }

@@ -76,6 +76,13 @@ impl<'a> World<'a> {
             && (!recipe.book_learn.is_empty() || self.in_wave(gates::B_ITEM_LABELS))
     }
 
+    /// Whether the survivor has memorized `id`, a recipe of no paper book,
+    /// from work that a reader started. The reader may be gone by now.
+    pub fn recalled_from_reader(&self, id: &str) -> bool {
+        let workshop = self.items.workshop.as_ref();
+        workshop.is_some_and(|w| w.recalled.contains(id))
+    }
+
     /// Whether a saved guide can have been given for `recipe`.
     pub fn guide_fits(&self, recipes: &RecipeCatalog, recipe: &Recipe, guide: &Guide) -> bool {
         let required = recipes.chapter(&guide.book).map_or(0, |c| c.required);
