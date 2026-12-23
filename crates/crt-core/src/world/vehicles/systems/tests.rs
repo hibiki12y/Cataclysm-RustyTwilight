@@ -750,3 +750,23 @@ fn a_blow_from_outside_during_a_drive_is_neither_lost_nor_doubled() {
     assert_eq!(later.unwrap().len(), 1);
     load(shore(Some(Wave::CURRENT), 1), &save(&w)).unwrap();
 }
+
+/// A gate, a falling roof or a flung body can crash into the vehicle that is
+/// driving, for example when a monster under its wheels explodes. The drive
+/// works on a copy, so the test puts an old copy back and then looks for the
+/// damage: it must come after that, with each broken part told once.
+#[test]
+fn a_crash_from_outside_during_an_action_waits_for_its_end() {
+    let mut w = parked("cart");
+    let copy = w.vehicle(1).unwrap().clone();
+    w.hold_blows();
+    assert!(w.gate_impact(p(5, 5), 500));
+    assert_eq!((w.vehicle(1).unwrap(), drill(&w).broken.len()), (&copy, 0));
+    *w.vehicle_mut(1) = copy;
+    let broken = w.release_blows();
+    assert!(!broken.is_empty());
+    assert_eq!(drill(&w).broken, broken);
+    for part in broken {
+        assert_eq!(w.vehicle(1).unwrap().parts[part.part].hp, 0);
+    }
+}
