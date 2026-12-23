@@ -122,8 +122,18 @@ impl View {
         ];
         let recipes = game.recipes().expect("settlement recipes");
         let skills = &game.training().expect("construction skills").skills;
+        // The client refuses work that would cut a way, which the rules of
+        // the world do not know about.
+        let ready = world
+            .construction_preview(target, &plan.id, skills, recipes)
+            .and_then(|_| {
+                if game.levels_enabled() {
+                    game.check_takedown_passages(target)?;
+                }
+                Ok(())
+            });
         lines.push(
-            match world.construction_preview(target, &plan.id, skills, recipes) {
+            match ready {
                 Ok(_) if world.takedown_warning(target).is_some() => self.paint(
                     AMBER,
                     line(tr(
