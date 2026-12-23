@@ -175,11 +175,7 @@ impl World<'_> {
         if always && !matches!(size, Some("LARGE" | "HUGE")) {
             return true;
         }
-        let factor = if always && size != Some("HUGE") {
-            2
-        } else {
-            4
-        };
+        let factor = if always && size != Some("HUGE") { 2 } else { 4 };
         self.dimensions(it).0 / 113_000 > strength * factor
     }
 
@@ -390,10 +386,7 @@ mod tests {
     /// results of BN at ability 8 and 12.
     #[test]
     fn beak_pecks_follow_the_draw() {
-        for (ability, expected) in [
-            (8, [4, 3, 2, 1, 1, 1, 1]),
-            (12, [6, 6, 6, 5, 4, 3, 2]),
-        ] {
+        for (ability, expected) in [(8, [4, 3, 2, 1, 1, 1, 1]), (12, [6, 6, 6, 5, 4, 3, 2])] {
             let mut rolls = Random(7);
             let mut seen = [0; 7];
             for _ in 0..200 {

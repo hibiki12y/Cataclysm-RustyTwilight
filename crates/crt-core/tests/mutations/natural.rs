@@ -138,7 +138,12 @@ fn every_shipped_armor_counts_once_for_its_part() {
                     .get(&site)
                     .and_then(|row| row.get(&looked_up))
                     .map_or(0., |&n| n.max(0.));
-                assert_eq!(w.mutation_resistance(site, kind), value, "{} {site:?}", m.id);
+                assert_eq!(
+                    w.mutation_resistance(site, kind),
+                    value,
+                    "{} {site:?}",
+                    m.id
+                );
             }
         }
     }
@@ -429,7 +434,10 @@ fn each_natural_hit_can_shock_and_takes_no_time() {
         let mut plain = SURE.facing(&[], seed, "mon_zombie");
         horned.apply(Step(East));
         plain.apply(Step(East));
-        assert_eq!(save(&horned)["elapsed_moves"], save(&plain)["elapsed_moves"]);
+        assert_eq!(
+            save(&horned)["elapsed_moves"],
+            save(&plain)["elapsed_moves"]
+        );
     }
     // A pipe keeps the blow itself away from the unarmed skill.
     let taught = (0..50).any(|seed| {
@@ -470,10 +478,7 @@ fn burden_lowers_dodge() {
         w.spawn_zombie(p(1), BLOW).unwrap();
         w.apply(Action::Wait);
         for _ in 0..5 {
-            if let Some(a) = attacks(&w)
-                .iter()
-                .find(|a| a.defender == Combatant::Player)
-            {
+            if let Some(a) = attacks(&w).iter().find(|a| a.defender == Combatant::Player) {
                 return a.dodge_roll;
             }
             w.apply(Action::Wait);
@@ -656,8 +661,6 @@ fn body_numbers_guard_the_data() {
         .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
         .is_err());
 }
-
-
 
 /// What: the burden of torso and hands on a throw. Why: shooting and throwing
 /// read the same sums as dodge. How: the same chitin with and without the

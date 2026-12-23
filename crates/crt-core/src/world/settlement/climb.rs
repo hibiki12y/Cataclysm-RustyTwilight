@@ -206,8 +206,7 @@ impl World<'_> {
                 let percent = armor.round() as u16;
                 let worn = self.protect(part, &mut damage, None, percent);
                 if self.natural_body() {
-                    let left =
-                        self.passive_protect(part.into(), part, &damage, worn.left, percent);
+                    let left = self.passive_protect(part.into(), part, &damage, worn.left, percent);
                     fraction = Some(left);
                 }
             }

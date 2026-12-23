@@ -401,11 +401,8 @@ fn rpg_rules_do_not_add_armor_twice() {
         m["hp"] = json!(1);
     }
     let mut w = new();
-    w.restore_snapshot(
-        &serde_json::from_value(state).unwrap(),
-        |_| unreachable!(),
-    )
-    .unwrap();
+    w.restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+        .unwrap();
     let mut w = train_against_pair(w);
     promote(&mut w, 1, 2);
     assert!(w.natural_body());

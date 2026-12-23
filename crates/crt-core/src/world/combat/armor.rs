@@ -117,10 +117,7 @@ impl World<'_> {
     ) -> Absorbed {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
-            return Absorbed {
-                added: 0,
-                left: 0.,
-            };
+            return Absorbed { added: 0, left: 0. };
         }
         let mut added = self.relic_protect(unit);
         // A game with the natural body keeps the fraction of each layer. Its

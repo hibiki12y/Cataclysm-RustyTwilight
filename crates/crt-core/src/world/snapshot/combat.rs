@@ -395,8 +395,10 @@ fn validate_path(
                             let cap = if gun.no_crits { 1.1 } else { 1.5 };
                             row.kind == u.kind
                                 && row.raw
-                                    <= (f64::from(u.amount) * cap * world.bone_bound(attack, u.kind))
-                                        .round() as u16
+                                    <= (f64::from(u.amount)
+                                        * cap
+                                        * world.bone_bound(attack, u.kind))
+                                    .round() as u16
                         }),
                 "invalid firearm projectile"
             );

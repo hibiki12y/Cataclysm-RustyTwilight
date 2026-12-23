@@ -894,11 +894,9 @@ impl<'a> World<'a> {
         let hp = self.zombies[index].hp;
         let left = hp - combo.damage.min(u32::from(hp)) as u16;
         // A target that fangs or horns have killed takes nothing from the blow.
-        let damage = combo.damage.saturating_add(if left > 0 {
-            report.impact_damage()
-        } else {
-            0
-        });
+        let damage = combo
+            .damage
+            .saturating_add(if left > 0 { report.impact_damage() } else { 0 });
         report.cap_damage(left);
         let result = self.strike_in(index, damage, blasts);
         if result == Outcome::Hit {

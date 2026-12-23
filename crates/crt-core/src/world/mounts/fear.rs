@@ -1,9 +1,9 @@
 //! BN checks a mount's willingness before moving and its fear once per
 //! calendar turn. Previews share the threat calculation without rolling.
 use super::{Fingerprint, Monster, Point, Posture, World, MOVES_PER_TURN};
-use crate::{BodySite, 
-    random::Random, BodyPart, CombatCondition, DamageType, DamageUnit, Direction, InjuryKind,
-    MonsterAttitude, Side,
+use crate::{
+    random::Random, BodyPart, BodySite, CombatCondition, DamageType, DamageUnit, Direction,
+    InjuryKind, MonsterAttitude, Side,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};

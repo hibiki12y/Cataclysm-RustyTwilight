@@ -8,9 +8,7 @@ mod powered;
 use super::{Item, ItemInstance, Outcome, World};
 use crate::crafting::GarmentSize;
 use crate::world::gates;
-use crate::{
-    ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, SplitArmor,
-};
+use crate::{ArmorProfile, ArmorStats, BodyPart, BodySite, CoverPart, Side, SplitArmor};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
