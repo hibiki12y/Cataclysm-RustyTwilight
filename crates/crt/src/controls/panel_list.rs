@@ -19,4 +19,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &transfer::PANEL,
     &look::PANEL,
     &crate::view::butchery::PANEL,
+    &homestead::work::PANEL,
 ];

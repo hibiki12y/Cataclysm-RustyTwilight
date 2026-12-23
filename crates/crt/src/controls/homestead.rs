@@ -2,7 +2,7 @@
 //! and the history stores an unfiltered row so it is independent of the UI.
 
 mod takedown;
-mod work;
+pub(super) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
