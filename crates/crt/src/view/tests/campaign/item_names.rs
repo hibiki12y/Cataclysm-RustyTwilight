@@ -92,6 +92,21 @@ fn the_report_of_a_pickup_shows_the_label() {
     }
 }
 
+/// The map names the gun in the hands beside its rounds. Wield a labelled
+/// shotgun: the label has to stand there and not the type.
+#[test]
+fn the_map_shows_the_label_of_the_gun_in_the_hands() {
+    let mut s = hammers_and("gun", |save| {
+        let gun = json!({"typeid":"mossberg_500","item_vars":{"item_label":"Bea"}});
+        save["player"]["inv"].as_array_mut().unwrap().push(gun);
+    });
+    let gun = id_of(&s, "mossberg_500", 0);
+    s.replay(&format!(";{gun}e")).unwrap();
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.weapon_instance(), Some(gun));
+    shows(&s, &[("Bea 0/", "Bea 0/")]);
+}
+
 /// A label can hold signs that turn the direction of writing. One of them
 /// would reverse the rest of the row on a terminal, so no screen may hold it.
 #[test]

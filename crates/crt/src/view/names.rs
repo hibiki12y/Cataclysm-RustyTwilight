@@ -120,6 +120,16 @@ impl View {
         all
     }
 
+    /// The name of the item `id` of the type `kind`. A broken item is gone,
+    /// and an implant has no item, so the name of the type has to do there.
+    pub(super) fn name_of(&self, game: &Mission, id: Option<u64>, kind: Item) -> ItemName {
+        let item = id.and_then(|id| game.world.instance(id));
+        match item.filter(|it| it.kind == kind) {
+            Some(it) => self.instance_name(game, it),
+            None => ItemName::plain(self.item(game, kind).1),
+        }
+    }
+
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
         self.own_name(&game.world, it.id, self.item(game, it.kind).1)
     }

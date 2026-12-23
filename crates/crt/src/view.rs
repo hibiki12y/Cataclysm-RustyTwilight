@@ -648,7 +648,7 @@ impl View {
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {
                 let action = self.language.text("바닷물 부식", "Salt water corrosion");
-                let (_, name) = self.item(game, item.kind);
+                let name = self.instance_name(game, item);
                 return Some(self.paint(
                     PINK,
                     fit_name(&format!("  #{id}  {action}  {name}"), usize::from(cols)),
@@ -680,7 +680,7 @@ impl View {
             } else {
                 DANGER
             };
-            let (_, name) = self.item(game, event.kind);
+            let name = self.name_of(game, Some(event.id), event.kind);
             return Some(self.paint(
                 color,
                 fit_name(&format!("{status}   {name}"), usize::from(cols)),
