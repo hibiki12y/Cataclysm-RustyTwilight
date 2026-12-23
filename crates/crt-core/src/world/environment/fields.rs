@@ -57,6 +57,14 @@ fn fast_rate(map: &Map<'_>, p: Point, kind: FieldKind) -> u64 {
     }
 }
 
+/// The rules of this game that change how the classic kinds age.
+#[derive(Clone, Copy)]
+pub(super) struct Habits {
+    pub(super) hazards: bool,
+    /// Fire burns fuel: it steps by the second on its own, see `fire.rs`.
+    pub(super) fuel: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct Fields {
@@ -64,7 +72,7 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    pub(super) fn new(map: &Map<'_>) -> Self {
+    pub(super) fn new(map: &Map<'_>, fuel: bool) -> Self {
         let mut fields = Self::default();
         for y in 0..map.height() {
             for x in 0..map.width() {
@@ -83,6 +91,14 @@ impl Fields {
                     age: i64::from(f.age),
                 };
                 fields.stack(map, f.position, f.kind, cloud);
+                continue;
+            }
+            if fuel && f.kind == Fire {
+                let cloud = Cloud {
+                    intensity: f.intensity,
+                    age: i64::from(f.age),
+                };
+                fields.feed(map, index(map, f.position), cloud);
                 continue;
             }
             let life = map.catalog().climate.fields[&f.kind].half_life;
@@ -120,8 +136,10 @@ impl Fields {
     }
 
     /// Place any kind. Only a classic field starts its life again.
-    fn put(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8) {
-        if kind.classic() {
+    fn put(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8, fuel: bool) {
+        if fuel && kind == Fire {
+            self.feed(map, index(map, p), Cloud { intensity, age: 0 });
+        } else if kind.classic() {
             self.add(index(map, p), kind, intensity);
         } else {
             self.stack(map, p, kind, Cloud { intensity, age: 0 });
@@ -195,8 +213,9 @@ impl Fields {
                             || *k == FieldKind::Electricity && source().is_some()
                             || *k == FieldKind::Acid && (sprinklers || deaths))
                         && (1..=3).contains(&c.intensity)
-                        && ((0..i64::from(map.catalog().climate.fields[k].half_life))
-                            .contains(&c.age)
+                        && (*k == Fire && world.burns_fuel() && i32::try_from(c.age).is_ok()
+                            || (0..i64::from(map.catalog().climate.fields[k].half_life))
+                                .contains(&c.age)
                             || source().is_some_and(|f| {
                                 // Native fire can be fuelled beyond turn zero.
                                 // An already mature field keeps its exact age
@@ -230,11 +249,14 @@ impl Fields {
 
     /// Fast decay uses elapsed seconds, including on parked floors. Rain
     /// and ordinary outdoor ageing stay on the shared weather tick.
-    pub(super) fn age_hazards(&mut self, map: &Map<'_>, seconds: u64) -> bool {
+    pub(super) fn age_hazards(&mut self, map: &Map<'_>, seconds: u64, fuel: bool) -> bool {
         let mut changed = false;
         self.cells.retain(|&i, row| {
             let p = point(map, i);
             row.retain(|&kind, cloud| {
+                if fuel && kind == Fire {
+                    return true;
+                }
                 let rate = fast_rate(map, p, kind);
                 if rate == 0 {
                     return true;
@@ -252,7 +274,8 @@ impl Fields {
         changed
     }
 
-    pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8, hazards: bool) -> bool {
+    pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8, habits: Habits) -> bool {
+        let Habits { hazards, fuel } = habits;
         let mut changed = false;
         self.cells.retain(|&i, row| {
             let cell = map.at(point(map, i)).expect("field tile");
@@ -260,7 +283,7 @@ impl Fields {
             row.retain(|kind, c| {
                 if !kind.classic()
                     || *kind == FieldKind::Electricity
-                    || *kind == Fire && cell.terrain.id == "t_lava"
+                    || *kind == Fire && (fuel || cell.terrain.id == "t_lava")
                 {
                     return true;
                 }
@@ -291,7 +314,7 @@ impl Fields {
         map: &Map<'_>,
         weather: &Weather,
         rng: &mut Random,
-        hazards: bool,
+        habits: Habits,
     ) -> bool {
         if self.cells.is_empty() {
             return false;
@@ -304,7 +327,7 @@ impl Fields {
             } else {
                 0
             },
-            hazards,
+            habits,
         );
         let mut births = Vec::new();
         for (&i, cell) in &mut self.cells {
@@ -312,6 +335,9 @@ impl Fields {
             for (kind, c) in cell.iter_mut().filter(|(kind, _)| kind.classic()) {
                 let fire = *kind == Fire;
                 if fire {
+                    if habits.fuel {
+                        continue;
+                    }
                     let tile = map.at(p).expect("field square");
                     if !has_flag(tile, "SUPPRESS_SMOKE") {
                         births.push((i, Smoke, 1));
@@ -457,10 +483,11 @@ impl World<'_> {
             "{} has no intensity {intensity}. Its highest intensity is {highest}",
             kind.id()
         );
+        let fuel = self.burns_fuel();
         let Some(e) = &mut self.environment else {
             anyhow::bail!("environment disabled")
         };
-        e.here.put(&self.map, p, kind, intensity);
+        e.here.put(&self.map, p, kind, intensity, fuel);
         if kind == FieldKind::Web {
             if let Some(id) = self.npc_at(p).map(|n| n.id) {
                 self.enter_resident_web(id);
@@ -491,12 +518,17 @@ impl World<'_> {
         if cells.is_empty() {
             return;
         }
+        let fuel = self.burns_fuel();
         let e = self
             .environment
             .as_mut()
             .expect("fields require an environment");
         for (p, intensity) in cells {
-            e.here.put(&self.map, p, kind, intensity);
+            if fuel && kind == FieldKind::Fire {
+                e.here.raise(&self.map, index(&self.map, p), intensity);
+            } else {
+                e.here.put(&self.map, p, kind, intensity, fuel);
+            }
         }
         if kind == FieldKind::Web {
             self.resolve_resident_webs();
@@ -561,6 +593,20 @@ impl World<'_> {
         if let Some(e) = &mut self.environment {
             e.here.cells.remove(&index(&self.map, p));
             self.invalidate_visibility();
+        }
+    }
+
+    /// BN's bash takes a web off the square before anything else breaks.
+    pub(in crate::world) fn remove_web(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&i) {
+                row.remove(&FieldKind::Web);
+                if row.is_empty() {
+                    e.here.cells.remove(&i);
+                }
+                self.invalidate_visibility();
+            }
         }
     }
 
@@ -636,6 +682,7 @@ impl World<'_> {
         elapsed: u64,
     ) -> impl Iterator<Item = (FieldKind, u8)> + '_ {
         let e = self.environment.as_ref().expect("hazard fields");
+        let fuel = self.burns_fuel();
         e.here
             .cells
             .get(&index(&self.map, p))
@@ -643,7 +690,11 @@ impl World<'_> {
             .flatten()
             .filter_map(move |(&kind, &cloud)| {
                 let mut next = cloud;
-                let rate = fast_rate(&self.map, p, kind);
+                let rate = if fuel && kind == Fire {
+                    0
+                } else {
+                    fast_rate(&self.map, p, kind)
+                };
                 if rate > 0 && elapsed > 0 {
                     next.advance(
                         rate.saturating_mul(elapsed),

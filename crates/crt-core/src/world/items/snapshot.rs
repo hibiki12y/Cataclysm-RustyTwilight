@@ -261,6 +261,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.burns_fuel() {
+                hash.record(&definition.map(|d| &d.materials))?;
+            }
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;
             }
@@ -368,6 +371,15 @@ impl World<'_> {
                         hash.record(&("BN gas cells", cells))?;
                     }
                 }
+            }
+            if self.grades_shots() {
+                hash.record(&(
+                    data.gun_stats(kind)
+                        .map(|g| g.reliability.effects.grading()),
+                    data.ammo_stats(kind).map(|a| a.effects.grading()),
+                    self.item_definition(kind)
+                        .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
+                ))?;
             }
             self.record_uses(kind, &mut hash)?;
             self.record_relic_rules(kind, &mut hash)?;
@@ -595,13 +607,13 @@ impl World<'_> {
         if obj.gas_mask.is_some_and(|mask| mask.active) && obj.charges == Some(0) {
             self.items.expiring_filters.push(obj.id);
         }
-        let q = self.items.quantities.entry(kind).or_default();
-        q.total = q
-            .total
-            .checked_add(obj.count)
+        let limit = self.quantity_limit();
+        self.items
+            .add_total(kind, u32::from(obj.count), limit)
             .context("saved quantity overflow")?;
         if obj.position.is_none() && !installed {
-            q.carried += obj.count;
+            let q = self.items.quantities.get_mut(&kind).expect("reserved kind");
+            q.carried += u32::from(obj.count);
         }
         if let Some(altered) = obj.alterations {
             ensure!(
@@ -625,6 +637,7 @@ impl World<'_> {
             ensure!(
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
+                    && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
                     && !loose_liquid
                     && state.valid()
@@ -742,7 +755,7 @@ impl World<'_> {
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("restored item")
-                .carried -= batch.count;
+                .carried -= u32::from(batch.count);
             self.items.nested.insert(id, child.object.id, batch);
             self.restore_contents(child, batch, level + 1, ids)?;
         }
@@ -796,6 +809,9 @@ impl World<'_> {
             );
         }
         let rec_magazine = rec.magazine.as_ref().filter(|_| tool.is_none());
+        // By-products of construction merge into stacks above the pack size.
+        let built = self.settlement_enabled()
+            && self.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
         if rec_magazine.is_some() || load.is_some() {
             let detached = rec_magazine.is_none() && data.magazine_stats(batch.kind).is_some();
             ensure!(
@@ -803,11 +819,13 @@ impl World<'_> {
                 "unexpected ammunition state"
             );
         }
+        // Taking a tile apart stacks more than a pack of rounds on one square.
+        let taken = self.settlement_enabled() && self.takedowns_open();
         if let Some(rounds) = rec.loose {
             ensure!(
                 rounds > 0
                     && batch.units() == 1
-                    && (((self.ranged_enabled() || salvaged)
+                    && (((self.ranged_enabled() || salvaged || built || taken)
                         && data.ammo_stats(batch.kind).is_some())
                         || (self.needs.is_some()
                             && data
@@ -954,7 +972,7 @@ impl World<'_> {
             ensure!(map.at(position).is_some(), "item outside zone");
             let batch = self.restore_record(rec, ids)?;
             temp.batches.insert(rec.object.id, batch);
-            temp.add_ground(position, batch.kind, batch.count);
+            temp.add_ground(position, batch.kind, u32::from(batch.count));
         }
         Ok(Ground {
             batches: temp.batches,
@@ -1010,7 +1028,7 @@ impl World<'_> {
                 .quantities
                 .get_mut(&b.kind)
                 .expect("restored item")
-                .carried -= b.count;
+                .carried -= u32::from(b.count);
             self.items.cargo.insert(rec.object.id, b);
         }
         for &id in saved.weapon.iter().chain(&saved.worn) {

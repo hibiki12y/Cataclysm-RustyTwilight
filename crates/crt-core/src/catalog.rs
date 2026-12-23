@@ -12,6 +12,9 @@ pub(crate) mod checkout;
 mod clothing_mods;
 mod combat;
 mod construction;
+pub use construction::BuildRules;
+mod deconstruct;
+pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
 mod creature_size;
 pub(crate) mod cutting;
@@ -81,8 +84,8 @@ pub use items::{
     BatteryStats, ContainerStats, DrugUse, EffectDose, Instrument, ItemDefinition, SetTransform,
     SetTransformed, SkillPractice, Transform, UseAction, UseActions, UseRule,
 };
-pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease};
-pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
+pub(crate) use lifecycle::{Breeding, CorpseRules, DeathBurst, DeathSpawn, FieldRelease, HARDENED};
+pub use lifecycle::{HarvestEntry, LifeCycle, Part, Upgrade, Yield};
 pub(crate) use magic::Followup as SpellStep;
 pub use magic::{Rite, RiteMutation, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{
@@ -104,6 +107,7 @@ pub use mutations::{
 pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use protection::{CoverPart, SplitArmor};
+pub(crate) use ranged::Burst;
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
@@ -307,11 +311,14 @@ pub struct Catalog {
     healing_rate: f32,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    /// The whole lists. A bad one fails only a game that asks for them.
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     /// What a survivor does in each activity_type, for example "crafting".
     activity_verbs: BTreeMap<String, String>,
@@ -780,7 +787,7 @@ fn described(key: &str) -> bool {
 
 /// The largest members of terrain and furniture that `Source` does not hold.
 fn unused_site_member(key: &str) -> bool {
-    described(key) || matches!(key, "deconstruct" | "harvest_by_season" | "pry")
+    described(key) || matches!(key, "harvest_by_season" | "pry")
 }
 
 #[derive(Default, Deserialize)]
@@ -863,6 +870,7 @@ struct Sources {
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    yields: BTreeMap<String, std::result::Result<Vec<Yield>, String>>,
     arts: martial::MartialArts,
     activity_verbs: BTreeMap<String, String>,
     gates: BTreeMap<String, settlement::Gate>,
@@ -928,6 +936,7 @@ impl Sources {
             "material" => {
                 let record = serde_json::from_str(text)?;
                 self.items.nutrition.material(&record);
+                self.items.burns.add(&record);
                 return self.items.materials.add(&record);
             }
             "vitamin" | "json_flag" => {
@@ -995,8 +1004,10 @@ impl Sources {
             }
             "harvest" => {
                 let row = serde_json::from_str(text)?;
-                self.harvests
-                    .insert(optional::id(&row)?.to_owned(), lifecycle::harvest(&row)?);
+                let id = optional::id(&row)?.to_owned();
+                self.harvests.insert(id.clone(), lifecycle::harvest(&row)?);
+                let yields = lifecycle::yields(&row).map_err(|e| format!("{e:#}"));
+                self.yields.insert(id, yields);
                 return Ok(());
             }
             "gate" => {
@@ -1196,6 +1207,10 @@ impl Sources {
         tolerated.append(&mut items.tolerated);
         tolerated.append(&mut benches.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
+        // A child repeats what its parent left out.
+        let rows = monsters.definitions.values().chain(monsters.later.values());
+        let unread: BTreeSet<_> = rows.flat_map(|m| &m.life.breeding.left_out).collect();
+        tolerated.extend(unread.into_iter().cloned());
         for monster in monsters.definitions.values_mut() {
             monster
                 .tactics
@@ -1211,12 +1226,14 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
-        let mut builds = BTreeMap::new();
-        for (id, row) in optional::inherit(self.builds, optional::fill_missing)? {
-            if let Some(build) = Construction::read(row)? {
-                builds.insert(id, build);
-            }
+        let rows = optional::inherit(self.builds, optional::fill_missing)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut takedown = deconstruct::Takedowns::default();
+        for (_, row) in &rows {
+            takedown.read_plan(row)?;
         }
+        let builds = construction::resolve_builds(rows)?;
         let mut catalog = Catalog {
             source: None,
             files: None,
@@ -1262,8 +1279,10 @@ impl Sources {
             options,
             climate: self.climate,
             builds,
+            takedown,
             gates: self.gates,
             harvests: self.harvests,
+            yields: self.yields,
             arts: self.arts,
             activity_verbs: self.activity_verbs,
             magic: self.magic,
@@ -1278,7 +1297,9 @@ impl Sources {
         }
         catalog.groups.validate(&catalog)?;
         catalog.item_groups.migrate(&self.migrations);
+        construction::migrate_byproducts(&mut catalog.builds, &self.migrations);
         catalog.item_groups.validate(&catalog)?;
+        catalog.read_takedown_blocks(self.mission_only, &self.migrations)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

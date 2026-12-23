@@ -184,3 +184,257 @@ fn homestead_validates_search_and_move_independently() {
     assert!(game.homestead.valid(&game.mission, Mode::Move));
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
+
+/// A shelter campaign of the current rules with the tools to take up a floor
+/// on a neighbouring square, and the direction of the floor to take up.
+fn floor_job(lit: bool) -> (Session<'static>, char) {
+    let (data, maps) = populated_catalog();
+    let mut options = crt_core::character::CharacterOptions::default();
+    options.skills.insert("fabrication".into(), 3);
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        character: Some(&options),
+        clock: crate::mission::ClockStart {
+            hour: Some(12),
+            ..Default::default()
+        },
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut game.mission.world;
+    let player = world.player();
+    let floors: Vec<_> = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| player.neighbor(d).map(|p| (d, p)))
+        .filter(|&(_, p)| {
+            world
+                .map()
+                .at(p)
+                .is_some_and(|c| c.terrain.id == "t_floor" && c.furniture.is_none())
+        })
+        .collect();
+    let (d, site) = *floors
+        .iter()
+        .find(|(_, p)| world.items_at(*p).is_empty())
+        .expect("an empty floor square beside the survivor");
+    let (_, tools) = *floors
+        .iter()
+        .find(|(_, p)| *p != site)
+        .expect("a second floor square");
+    // The shelter is an unlit basement.
+    if lit {
+        let lamp = data.item_kind("flashlight").expect("flashlight");
+        world.give_starting_item(lamp).unwrap();
+        let outcome = world.apply(crt_core::Action::ToggleLight);
+        assert!(world.can_see_fine_details(), "{outcome:?}");
+    }
+    for name in ["hammer", "chisel", "crowbar", "shovel"] {
+        world.place_item_by_id(tools, name, 1).unwrap();
+    }
+    (game, crate::controls::step_key(d))
+}
+
+/// The panel of a construction shows the condition and by-product rows and a
+/// refusal of the new conditions in both languages at both sizes. A finished
+/// job reports the leftovers, which survive a checkpoint and stay out of
+/// every other report.
+#[test]
+fn a_finished_floor_leaves_boards_that_the_report_counts() {
+    let (mut game, d) = floor_job(true);
+    game.replay(&format!("|{d}b/constr_remove_floor.")).unwrap();
+    let mut leaves = false;
+    for _ in 0..8 {
+        let screen = sized_frame(&game, Language::En, 80, 40);
+        leaves |= screen.contains("Leaves   2x4 5–10");
+        game.key('d').unwrap();
+        assert!(game.homestead.valid(&game.mission, game.mode));
+    }
+    assert!(leaves, "the by-product row is reachable");
+    game.replay(".|>|>").unwrap();
+    let report = *game.mission.homestead_report().unwrap();
+    assert!(report.completed, "{report:?}");
+    assert!((15..=30).contains(&report.leftovers), "{report:?}");
+    let mark = format!("+{}", report.leftovers);
+    screens(&game, |_, screen| {
+        assert!(screen.contains(&mark), "{screen}")
+    });
+    let (data, maps) = populated_catalog();
+    let bytes = crate::checkpoint::encode(data, &game).unwrap();
+    let again = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(again.mission.homestead_report(), Some(&report));
+    let campaign = game.mission.campaign.as_mut().unwrap();
+    campaign.homestead_report.as_mut().unwrap().completed = false;
+    let bytes = crate::checkpoint::encode(data, &game).unwrap();
+    assert!(crate::checkpoint::decode_with_maps(&bytes, data, maps).is_err());
+}
+
+/// The fire ring refuses a wooden floor and the unlit basement refuses the
+/// floor job. A resume that is refused by `|>` opens the panel with the
+/// reason and leaves the world and the recorded keys alone.
+#[test]
+fn a_refused_construction_names_its_reason() {
+    let (mut game, d) = floor_job(false);
+    game.replay(&format!("|{d}b/constr_firering.")).unwrap();
+    screens(&game, |lang, screen| {
+        let text = lang.text(
+            "불에 타는 바닥에는 지을 수 없습니다.",
+            "The surface here can burn.",
+        );
+        assert!(screen.contains(text), "{screen}");
+    });
+    game.replay(&format!("||{d}b/constr_remove_floor."))
+        .unwrap();
+    assert!(game.key('.').is_err());
+    screens(&game, |lang, screen| {
+        let text = lang.text(
+            "너무 어두워 지금은 건설할 수 없습니다.",
+            "It is too dark to construct right now.",
+        );
+        assert!(screen.contains(text), "{screen}");
+    });
+
+    let (mut game, d) = floor_job(true);
+    game.replay(&format!("|{d}b/constr_remove_floor.."))
+        .unwrap();
+    let job = game.mission.world.current_build().expect("a job").target;
+    game.mission.world.spawn_monster(job, "mon_zombie").unwrap();
+    game.key('|').unwrap();
+    let commands = game.commands().to_owned();
+    let elapsed = game.mission.world.elapsed_moves();
+    assert!(game.key('>').is_err());
+    assert_eq!(game.commands(), commands);
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    screens(&game, |lang, screen| {
+        let text = lang.text("작업할 칸을 먼저 비우세요.", "Clear the work site first.");
+        assert!(screen.contains(text), "{screen}");
+    });
+}
+
+fn takedown_plot() -> Session<'static> {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt", "furniture": {"c": "f_chair"}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let profile = game.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    for name in ["crowbar", "screwdriver"] {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    game.world = world;
+    Session::new(game)
+}
+
+/// The panel names the result and the pieces of a takedown in both languages
+/// and both sizes, the finished job reports what came out, and the recorded
+/// command replays to the same report. Why: the client is how a player uses
+/// this. How: take a chair apart through the keys.
+#[test]
+fn a_chair_is_taken_apart_from_the_build_menu() {
+    let mut game = takedown_plot();
+    let initial = game.mission.clone();
+    game.replay("|6b").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            "constr_deconstruct",
+            "1200.00s",
+            lang.text("빈 바닥", "bare floor"),
+            lang.text("해체 가능", "Ready to take apart"),
+            "2x4 4",
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.key('.').unwrap();
+    let report = *game.mission.homestead_report().unwrap();
+    assert!(report.completed);
+    let note = report.takedown.unwrap();
+    assert_eq!((note.placed, note.lost), (12, 0));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("해체 완료", "Taken apart")),
+            "{screen}"
+        );
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.homestead_report(), Some(&report));
+}
+
+/// A construction that BN has and CRT cannot run is named instead of being
+/// missing without a word. Why: players look for the grave. How: filter for it.
+#[test]
+fn an_unsupported_construction_is_named() {
+    let mut game = takedown_plot();
+    game.replay("|6b/constr_grave.").unwrap();
+    screens(&game, |lang, screen| {
+        let text = lang.text("아직 지원하지 않는 건설", "Not supported yet");
+        assert!(screen.contains(text), "{screen}");
+    });
+}
+
+/// Choosing a direction keeps the building that the player has selected, also
+/// in a campaign of an earlier release, and puts an untouched cursor on the
+/// take-apart plan. Why: the cursor picks what `.` starts. How: move the
+/// cursor and then look at a chair and at empty ground.
+#[test]
+fn a_direction_keeps_the_chosen_building() {
+    let mut older = plot();
+    older.replay("|bjj").unwrap();
+    for keys in ["1", "6", "4"] {
+        older.replay(keys).unwrap();
+        assert_eq!(older.homestead.index, 2, "{keys}");
+    }
+    let mut game = takedown_plot();
+    game.replay("|bjj").unwrap();
+    for keys in ["4", "6", "8"] {
+        game.replay(keys).unwrap();
+        assert_eq!(game.homestead.index, 2, "{keys}");
+    }
+    // Close the menu and open it again with an untouched cursor.
+    game.replay("||6b").unwrap();
+    assert!(game.homestead.index >= 549, "{}", game.homestead.index);
+    game.replay("4").unwrap();
+    assert!(game.homestead.index >= 549, "{}", game.homestead.index);
+}
+
+/// The panel lists the pieces of what stands on the square. Why: completion
+/// takes apart the chair, not the console under it, as in BN. How: select the
+/// console plan on a chair that stands on a console.
+#[test]
+fn the_panel_shows_the_pieces_of_the_furniture_on_top() {
+    let mut game = takedown_plot();
+    let (data, _) = populated_catalog();
+    let console = data.terrain("t_console").unwrap();
+    let chair = data.furniture("f_chair").unwrap();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".....", ".....", "...c.", ".....", "....."],
+        "fill_ter": "t_dirt",
+        "terrain": {"c": console.id}, "furniture": {"c": chair.id}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let mut profile = game.mission.character().unwrap().clone();
+    profile.skills.insert("electronics".into(), 8);
+    profile.skills.insert("fabrication".into(), 8);
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    game.mission.world = world;
+    game.replay("|6b/constr_remove_t_console.").unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("constr_remove_t_console"), "{screen}");
+        assert!(screen.contains("2x4 4"), "{screen}");
+    });
+}

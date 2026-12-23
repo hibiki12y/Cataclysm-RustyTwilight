@@ -193,9 +193,20 @@ fn a_slow_fuse_takes_several_turns_for_a_charge() {
 /// last ones count with item_counter instead of charges.
 #[test]
 fn a_lit_grenade_without_a_blast_is_reported() {
-    let duds = ["flashbang_act", "gasbomb_makeshift_act", "grenade_inc_act"];
-    let timers = ["gasbomb", "smokebomb"];
-    let charged = duds.map(|id| json!({"typeid":id,"active":true,"charges":2}));
+    let duds = [
+        "flashbang_act",
+        "gasbomb_makeshift_act",
+        "grenade_inc_act",
+        "molotov_lit",
+        "firecracker_act",
+        "firecracker_pack_act",
+    ];
+    let timers = ["gasbomb", "smokebomb", "gasbomb_act", "smokebomb_act"];
+    // A lit molotov holds one charge. The others hold at least two.
+    let charged = duds.map(|id| {
+        let charges = if id == "molotov_lit" { 1 } else { 2 };
+        json!({"typeid":id,"active":true,"charges":charges})
+    });
     let counted = timers.map(|id| json!({"typeid":id,"active":true,"item_counter":4}));
     let pack: Vec<_> = charged.into_iter().chain(counted).collect();
     let save = source(json!(pack), json!([]), &[]);

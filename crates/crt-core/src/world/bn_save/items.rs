@@ -40,7 +40,10 @@ pub(super) struct Inventory<'a> {
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
     pub(super) warnings: &'a mut BTreeSet<String>,
-    pub(super) remaining: usize,
+    /// Item records that the caller still accepts.
+    pub(super) items: super::nearby::Budget,
+    /// Records read, also those of rejected neighbors.
+    pub(super) read: super::nearby::Budget,
     /// Room left for records of item variables. Unlike too many items, more
     /// text than this does not stop the import.
     pub(super) state_bytes: usize,
@@ -73,11 +76,20 @@ pub(super) fn children(item: &Value) -> Result<&[Value]> {
     }
 }
 
+/// BN reads `charges` into an `int` and raises a negative value to zero.
 pub(super) fn count(item: &Value) -> Result<Option<u32>> {
     item.get("charges")
-        .map(|v| serde_json::from_value(v.clone()).context("invalid BN item charges"))
+        .map(|v| {
+            i32::deserialize(v)
+                .map(|n| u32::try_from(n).unwrap_or(0))
+                .context("invalid BN item charges")
+        })
         .transpose()
 }
+
+/// BN's `item::INFINITE_CHARGES`. CRT has no endless stack.
+const ENDLESS: u32 = i32::MAX as u32;
+pub(super) const ENDLESS_WARNING: &str = "An endless BN stack was imported as a finite one.";
 
 fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
     match value.map(i32::deserialize).transpose()?.unwrap_or(-1) {
@@ -160,7 +172,7 @@ impl Inventory<'_> {
         flag: Option<&str>,
         depth: u8,
     ) -> Result<StartingItem> {
-        self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
+        self.charge_item()?;
         ensure!(depth < 24, "BN item nesting too deep");
         let row = Row::read(raw, self.data, self.native_world, depth)?;
         ensure!(
@@ -180,6 +192,7 @@ impl Inventory<'_> {
             self.read_package(&row, &mut gear)?;
             return Ok(gear);
         }
+        self.read_burnt(&row, &mut gear)?;
         self.read_wear(&row, &mut gear)?;
         self.read_timers(&row, &mut gear)?;
         self.read_robot(&row, &mut gear)?;
@@ -197,8 +210,13 @@ impl Inventory<'_> {
         }
         self.read_package(&row, &mut gear)?;
         if row.def.count_by_charges {
+            // BN gives a counted item without charges its default.
+            gear.charges = gear.charges.filter(|&n| n > 0);
             let n = gear.charges.unwrap_or(u32::from(row.def.default_charges));
-            ensure!((1..=u32::from(u16::MAX)).contains(&n), "invalid BN stack");
+            ensure!(n > 0, "invalid BN stack");
+            if n == ENDLESS {
+                self.warnings.insert(ENDLESS_WARNING.into());
+            }
         } else if row.def.tool_capacity > 0 {
             // BN omits a zero charge count. The catalog initial_charges
             // apply to a newly spawned tool, not to a depleted saved one.
@@ -209,6 +227,24 @@ impl Inventory<'_> {
         Ok(gear)
     }
 
+    /// Count one item record against both budgets.
+    pub(super) fn charge_item(&mut self) -> Result<()> {
+        self.items.take(1)?;
+        self.read.take(1)?;
+        Ok(())
+    }
+
+    /// The charges of a nested stack. A missing or zero value of a counted
+    /// type becomes the default, at most what the holder takes.
+    pub(super) fn child_charges(&self, child: &Value, room: u32) -> Result<u32> {
+        let named = count(child)?.filter(|&n| n > 0);
+        let def = child["typeid"]
+            .as_str()
+            .and_then(|id| self.data.item_definition(id))
+            .filter(|def| def.count_by_charges);
+        Ok(named.unwrap_or_else(|| def.map_or(0, |d| u32::from(d.default_charges).min(room))))
+    }
+
     /// A cell holds its charge as a nested stack of `battery` ammunition.
     fn read_battery(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         let cell = row.def.battery.context("missing battery definition")?;
@@ -217,7 +253,7 @@ impl Inventory<'_> {
                 child["typeid"] == "battery",
                 "unsupported nested battery ammo"
             );
-            gear.charges = Some(count(child)?.context("missing battery charge")?);
+            gear.charges = Some(self.child_charges(child, cell.capacity)?);
         } else {
             ensure!(row.contents.is_empty(), "multiple nested battery stacks");
         }
@@ -303,7 +339,8 @@ impl Inventory<'_> {
                     children(child)?.is_empty() && loaded.is_none() && gear.magazine.is_none(),
                     "ambiguous BN ammunition"
                 );
-                loaded = Some((id.to_owned(), count(child)?));
+                // A missing count takes its default once the capacity is known.
+                loaded = Some((id.to_owned(), count(child)?.filter(|&n| n > 0)));
             } else if data.magazine_stats(kind).is_some() {
                 ensure!(
                     gun.is_some_and(|g| g.accepts_magazine(id))
@@ -350,7 +387,11 @@ impl Inventory<'_> {
                 );
                 gun.clip_size
             };
-            let amount = amount.context("missing BN round count")?;
+            // A load that came from the default fits the holder.
+            let amount = amount.unwrap_or_else(|| {
+                data.item_definition(&ammo)
+                    .map_or(0, |d| u32::from(d.default_charges).min(u32::from(capacity)))
+            });
             ensure!(
                 (1..=u32::from(capacity)).contains(&amount),
                 "invalid BN round count"

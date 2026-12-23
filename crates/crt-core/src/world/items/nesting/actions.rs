@@ -241,20 +241,22 @@ impl<'a> World<'a> {
     }
 
     /// Move an outer item into the table below `into`.
-    fn nest(&mut self, item: u64, into: u64) {
+    pub(in crate::world) fn nest(&mut self, item: u64, into: u64) {
         if self.items.weapon == Some(item) {
             self.items.equip_weapon(None);
         }
         self.items.isolate(item);
         let mut batch = self.items.batches.remove(&item).expect("isolated item");
         match batch.position.take() {
-            Some(at) => self.items.remove_ground(at, batch.kind, batch.count),
+            Some(at) => self
+                .items
+                .remove_ground(at, batch.kind, u32::from(batch.count)),
             None => {
                 self.items
                     .quantities
                     .get_mut(&batch.kind)
                     .expect("carried item")
-                    .carried -= batch.count;
+                    .carried -= u32::from(batch.count);
             }
         }
         let root = self.items.nested.root(into);
@@ -315,22 +317,35 @@ impl<'a> World<'a> {
         }
         let mut all = true;
         for child in children {
-            let mut batch = self.items.nested.remove(child);
-            batch.position = Some(at);
-            self.items.add_ground(at, batch.kind, batch.count);
-            self.items.batches.insert(child, batch);
-            let drop = self.settle_overflowing(at, &[child], false);
-            if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
-                // A refused pack goes as a whole. One dismissal of a bandage
-                // pack removes one application.
-                while self.instance(child).is_some() {
-                    self.dismiss_item(child);
-                }
-                all = false;
-            }
+            self.unwrap_item(child, at);
+            all &= self.settle_unwrapped(child, at);
         }
         self.invalidate_visibility();
         all
+    }
+
+    /// Put one nested item on the square `at`, whatever lies there already.
+    /// [`World::settle_unwrapped`] then finds its place.
+    pub(in crate::world) fn unwrap_item(&mut self, child: u64, at: Point) {
+        let mut batch = self.items.nested.remove(child);
+        batch.position = Some(at);
+        self.items
+            .add_ground(at, batch.kind, u32::from(batch.count));
+        self.items.batches.insert(child, batch);
+    }
+
+    /// Answer whether the item found a square. Without one it is gone.
+    pub(in crate::world) fn settle_unwrapped(&mut self, child: u64, at: Point) -> bool {
+        let drop = self.settle_overflowing(at, &[child], false);
+        if !matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
+            return true;
+        }
+        // A refused pack goes as a whole. One dismissal of a bandage pack
+        // removes one application.
+        while self.instance(child).is_some() {
+            self.dismiss_item(child);
+        }
+        false
     }
 
     /// The square on which the contents of `item` land if it ends.
@@ -353,7 +368,7 @@ impl<'a> World<'a> {
             .and_then(|def| def.unseals_into.as_deref())
             .and_then(|name| self.map.catalog().item_kind(name));
         if let Some(opened) = opened {
-            if self.items.quantities.get(&opened).map_or(0, |q| q.total) == u16::MAX {
+            if self.items.quantities.get(&opened).map_or(0, |q| q.total) >= self.quantity_limit() {
                 return Err(NestDenial::TooMany);
             }
             self.open_vessel(parent);
@@ -373,7 +388,7 @@ impl<'a> World<'a> {
                 .quantities
                 .get_mut(&batch.kind)
                 .expect("nested item")
-                .carried += batch.count;
+                .carried += u32::from(batch.count);
             self.items.batches.insert(item, batch);
             // A bucket spills when it is picked up.
             if bucket && self.holds_solids(item) && (!self.can_drop_at(at) || !self.spill(item, at))
@@ -387,7 +402,8 @@ impl<'a> World<'a> {
         }
         let mut batch = batch;
         batch.position = Some(at);
-        self.items.add_ground(at, batch.kind, batch.count);
+        self.items
+            .add_ground(at, batch.kind, u32::from(batch.count));
         self.items.batches.insert(item, batch);
         Ok(true)
     }
@@ -525,7 +541,7 @@ mod tests {
         w.give_starting_item(kind).unwrap()
     }
 
-    fn kind_total(w: &World, id: &str) -> u16 {
+    fn kind_total(w: &World, id: &str) -> u32 {
         let kind = w.map.catalog().item_kind(id).unwrap();
         w.items.quantities.get(&kind).map_or(0, |q| q.total)
     }
@@ -547,6 +563,37 @@ mod tests {
         let data = crate::catalog::checkout::data();
         let there = World::new(spec.build(data).unwrap(), HERE).unwrap();
         w.enter_zone("forest", Some(there)).unwrap();
+    }
+
+    /// A package that opens becomes another type. No opened package fits while
+    /// the count of that type is full, and the refusal changes nothing. Fill
+    /// the count by hand, because the limit is 32 bits in new games.
+    #[test]
+    fn no_package_opens_into_a_full_count() {
+        let mut w = game();
+        let sack = give(&mut w, "bag_canvas");
+        let pack = give(&mut w, "plastic_bag_vac");
+        let hammer = give(&mut w, "hammer");
+        w.nest(hammer, pack);
+        w.nest(pack, sack);
+        let opened = w.map.catalog().item_kind("bag_plastic").unwrap();
+        let limit = w.quantity_limit();
+        let fill = |w: &mut World, total| {
+            w.items.quantities.entry(opened).or_default().total = total;
+        };
+        let state = |w: &World| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        fill(&mut w, limit);
+        let unchanged = state(&w);
+        assert_eq!(w.empty_preview(pack), Err(NestDenial::TooMany));
+        assert_eq!(w.take_out_preview(hammer), Err(NestDenial::TooMany));
+        assert!(w.empty_container(pack).is_err());
+        assert_eq!(state(&w), unchanged);
+        assert_eq!(w.items.quantities[&opened].total, limit);
+        // Room for one more is enough.
+        fill(&mut w, limit - 1);
+        w.empty_container(pack).unwrap();
+        assert_eq!(w.nested(sack).map(|n| n.kind).collect::<Vec<_>>(), [opened]);
+        assert_eq!(w.items.quantities[&opened].total, limit);
     }
 
     /// A self-charging cell in a sack is processed like a loose cell in the
@@ -598,7 +645,7 @@ mod tests {
         for id in [floor.0, floor.2] {
             let batch = w.items.isolate(id);
             batch.position = Some(HERE);
-            let (kind, count) = (batch.kind, batch.count);
+            let (kind, count) = (batch.kind, u32::from(batch.count));
             w.items.quantities.get_mut(&kind).unwrap().carried -= count;
             w.items.add_ground(HERE, kind, count);
         }

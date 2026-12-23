@@ -34,8 +34,10 @@ impl Language {
         }
     }
 
-    fn vehicle_name(self, v: &Vehicle) -> &str {
-        if v.prototype == "none" {
+    pub(super) fn vehicle_name(self, v: &Vehicle) -> &str {
+        if v.is_wreck() {
+            self.text("잔해", "Wreckage")
+        } else if v.prototype == "none" {
             self.text("조립 차량", "Custom vehicle")
         } else {
             &v.prototype
@@ -681,7 +683,7 @@ impl View {
                 let items = menu.items(world, v);
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
-                    let name = self.own_name(world, id, world.item_id(it.kind));
+                    let name = self.line_name(game, *it);
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food

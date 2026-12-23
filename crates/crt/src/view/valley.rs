@@ -306,9 +306,17 @@ impl View {
             );
             labels.push(self.paint(WATER, self.combat_stats(game)));
             labels.push(self.paint(PALE, format!("{location} @{},{}", here.x, here.y)));
-            let pile = self.paint(MINT, tr("& 묶음", "& Pile"));
+            let pile = tr("& 묶음", "& Pile");
             let gap = if count < 10_000 { " " } else { "" };
-            let packs = self.paint(supplies, format!("! {bandages} ×{gap}{count}"));
+            let number = format!("×{gap}{count}");
+            // A long count first takes the space after the sign, and then
+            // cuts the name, never the number.
+            let room = usize::from(SIDEBAR_COLS)
+                .saturating_sub(pile.width() + " !  ".width() + number.width());
+            let sign = if bandages.width() > room { "!" } else { "! " };
+            let name = super::fit_name(bandages, room + 2 - sign.len());
+            let pile = self.paint(MINT, pile);
+            let packs = self.paint(supplies, format!("{sign}{name} {number}"));
             labels.push(format!("{pile} {packs}"));
         } else {
             labels.push(self.paint(PALE, location));
@@ -331,9 +339,10 @@ impl View {
             let blocked = game.world.last_hit_blocked();
             labels.push(self.paint(
                 if blocked > 0 { WATER } else { DANGER },
-                match self.language {
-                    Language::Ko => format!("피격 {part} 막음 {blocked}"),
-                    Language::En => format!("Last  {part}  Block {blocked}"),
+                if self.language.korean() {
+                    format!("피격 {part} 막음 {blocked}")
+                } else {
+                    format!("Last  {part}  Block {blocked}")
                 },
             ));
         }

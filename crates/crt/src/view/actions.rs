@@ -561,6 +561,9 @@ impl Language {
                     ('x', tr("시체 파괴", "Pulp")),
                     ('b', tr("도축", "Butcher")),
                 ];
+                if game.tactics.blocked && game.asks_about_remains() {
+                    actions.push(('y', tr("훼손 확인", "Desecrate")));
+                }
                 if world.weapon_attacks_enabled() {
                     actions.push(('w', tr("무기 공격", "Weapons")));
                 }
@@ -701,6 +704,10 @@ impl Language {
                     ('s', tr("판매", "Sell")),
                     ('d', tr("기부", "Donate")),
                 ];
+                let talks = |n| game.community.can_converse(mission, n);
+                if game.community.selected(world).is_some_and(talks) {
+                    options.insert(0, ('.', tr("대화하기", "Start talking")));
+                }
                 if game
                     .community
                     .selected(world)

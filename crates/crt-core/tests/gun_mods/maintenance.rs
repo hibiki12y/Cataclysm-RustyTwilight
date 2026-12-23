@@ -22,6 +22,8 @@ fn bench(gun: &str, faults: &[&str], skill: u8) -> World<'static> {
     w.prepare_advanced_gun_mods().unwrap();
     w.prepare_burst_fire().unwrap();
     w.prepare_gun_reliability().unwrap();
+    // The workshop takes the rules of its wave, so the wave comes first.
+    w.enable_wave(save.wave().unwrap()).unwrap();
     w.enable_repair_outcomes(7).unwrap();
     w.import_bn_save(&save).unwrap();
     w

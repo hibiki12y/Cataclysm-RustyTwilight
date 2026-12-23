@@ -1,7 +1,8 @@
 //! Before visiting a map, BN keeps concrete monster placements in each
 //! submap. Once actors exist, only the ordinary native actor list is saved.
 use super::super::monsters::RawMonster;
-use super::{offset, valid_id, Abs, Inventory, Nearby, Point, SIDE, SUB};
+use super::limits::MAX_MONSTERS;
+use super::{offset, valid_id, Abs, Budget, ImportLimit, Inventory, Nearby, Point, SIDE, SUB};
 use crate::{random::Random, SpawnKind};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -23,10 +24,9 @@ pub(super) struct Marker {
 
 impl Nearby {
     pub(super) fn queue_spawns(&mut self, at: Point, rows: Vec<Marker>) -> Result<()> {
-        ensure!(
-            self.actors.pending.len() + rows.len() <= 4096,
-            "too many BN spawn points"
-        );
+        if self.actors.pending.len() + rows.len() > MAX_MONSTERS {
+            return Err(Budget::new(ImportLimit::Monsters).exceeded().into());
+        }
         for mut row in rows {
             let p = offset(at, row.x, row.y)?;
             ensure!(
@@ -49,13 +49,10 @@ impl Nearby {
         &mut self,
         player: Abs,
         inventory: &mut Inventory<'_>,
-        remaining: &mut usize,
+        monsters: &mut Budget,
     ) -> Result<()> {
         let mut rows = std::mem::take(&mut self.actors.pending);
-        let count: usize = rows.iter().map(|r| usize::from(r.count)).sum();
-        *remaining = remaining
-            .checked_sub(count + self.actors.monsters.len())
-            .context("too many native actors and spawn points")?;
+        monsters.take(self.actors.monsters.len())?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -112,6 +109,8 @@ impl Nearby {
                     );
                     break;
                 };
+                // Only a monster that gets a square counts.
+                monsters.take(1)?;
                 let mut state = RawMonster::default().read(
                     &row.kind,
                     at,

@@ -258,7 +258,7 @@ fn ranch_works_direct_starts_keep_the_clinic_and_bar_independent() {
     }
 }
 
-fn count(w: &World<'_>, at: Point, name: &str) -> u16 {
+fn count(w: &World<'_>, at: Point, name: &str) -> u32 {
     w.items_at(at)
         .iter()
         .find(|(kind, _)| w.item_id(*kind) == name)

@@ -39,6 +39,7 @@ fn campaign(
     Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(seed),
             survivor: Some(Survivor::new(data)),
             character,
@@ -250,6 +251,7 @@ fn field_job(giver: &str) -> Session<'static> {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
+        campaign_rules: crate::mission::CampaignRules::pinned(),
         seed: Some(42),
         // The bandit in the cabin fights back. For the combat mission,
         // send a trained survivor. Keep the two civilian trips unmodified.
@@ -485,10 +487,18 @@ fn hostile_target_uses_one_permanent_resident_id() {
 }
 
 fn field_assignment(id: &str) -> Session<'static> {
+    field_assignment_in(crate::mission::CampaignRules::pinned(), id)
+}
+
+fn field_assignment_in(
+    campaign_rules: crate::mission::CampaignRules,
+    id: &str,
+) -> Session<'static> {
     let (data, maps) = checkout();
     let mut s = Session::new(
         Start {
             campaign: true,
+            campaign_rules,
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             quest_id: Some(id),
@@ -622,6 +632,7 @@ fn field_assignment_requires_a_matching_giver_and_real_objective() {
     ] {
         assert!(Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             quest_id: Some(quest_id),
@@ -641,6 +652,7 @@ fn mission_terminals_lab_panel_names_the_real_console_and_scanner() {
     let mut run = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor {
                 strength: 20,
@@ -702,6 +714,7 @@ fn office_tower_retrieve_accounts_and_report_back() {
     let mut game = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor {
                 strength: 20,
@@ -774,7 +787,14 @@ fn office_tower_retrieve_accounts_and_report_back() {
 /// real foreman. Reloading the prompt must neither grant nor duplicate paper.
 #[test]
 fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
-    let mut run = field_assignment("MISSION_FREE_MERCHANTS_EVAC_3");
+    let old = crate::mission::CampaignRules::pinned();
+    for rules in [old, crate::mission::CampaignRules::default()] {
+        prospectus_in(rules, rules == old);
+    }
+}
+
+fn prospectus_in(rules: crate::mission::CampaignRules, old: bool) {
+    let mut run = field_assignment_in(rules, "MISSION_FREE_MERCHANTS_EVAC_3");
     let target = run.mission.world.ranch().unwrap().foreman;
     walk(&mut run, Some(target));
     run.replay("\"i").unwrap();
@@ -805,9 +825,23 @@ fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
         "commune_prospectus"
     );
     assert!(!w.quest_contact(target));
-    let before = w.elapsed_moves();
-    assert!(run.replay("\"i.").is_err());
-    assert_eq!(run.mission.world.elapsed_moves(), before);
+    if old {
+        let before = w.elapsed_moves();
+        assert!(run.replay("\"i.").is_err());
+        assert_eq!(run.mission.world.elapsed_moves(), before);
+        return;
+    }
+    // With the paper issued the foreman is nobody's contact any more, so the
+    // dot starts an ordinary conversation. It hands out no second paper.
+    let papers = |w: &crt_core::World<'_>| {
+        let kinds = w.instances().map(|it| w.item_id(it.kind));
+        kinds.filter(|&id| id == "commune_prospectus").count()
+    };
+    run.replay("\"i.").unwrap();
+    let w = &run.mission.world;
+    assert_eq!(w.ranch().unwrap().issued, Some(id));
+    assert_eq!(papers(w), 1);
+    assert_eq!(w.talking_to(), Some(target));
 }
 
 /// Follow campaign movement and the real conversation menu, then reload
@@ -860,6 +894,7 @@ fn security_console_task_is_chosen_from_the_work_menu() {
     let mut s = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor {
                 strength: 20,
@@ -931,6 +966,7 @@ fn lab_routes_bilingual_destination_survives_reload() {
         let mut run = Session::new(
             Start {
                 campaign: true,
+                campaign_rules: crate::mission::CampaignRules::pinned(),
                 seed: Some(42),
                 survivor: Some(Survivor::new(data)),
                 quest_id: Some(id),
@@ -1032,6 +1068,7 @@ fn photonics_offer_displays_the_basement_in_both_languages() {
     let mut s = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             quest_id: Some("MISSION_ROBOFAC_INTERCOM_3"),
@@ -1069,6 +1106,7 @@ fn anomaly_destination_is_on_the_intercom_panel() {
     let mut run = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             survivor: Some(Survivor::new(data)),
             quest_id: Some("MISSION_ROBOFAC_INTERCOM_4"),
@@ -1137,6 +1175,7 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
     let mut run = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(42),
             quest_id: Some(job),
             survivor: Some(Survivor {
@@ -1258,6 +1297,7 @@ fn mission_chains_select_the_same_route_by_issuer_and_by_first_job() {
             let mut s = Session::new(
                 Start {
                     campaign: true,
+                    campaign_rules: crate::mission::CampaignRules::pinned(),
                     seed: Some(42),
                     survivor: Some(Survivor::new(data)),
                     quest_giver,
@@ -1412,4 +1452,35 @@ fn mission_chains_restrict_distant_contacts_to_the_requested_message() {
         .world
         .in_talking_range(s.mission.world.npc(contact).unwrap()));
     turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 0);
+}
+
+/// A resident without a request only has something to say. The first screen
+/// must not offer to confirm, and pressing '.' anyway must explain that,
+/// instead of naming requirements. Talk to the first guard in both languages.
+#[test]
+fn a_greeting_alone_offers_nothing_to_confirm() {
+    let mut game = campaign(42, None, None);
+    game.key('"').unwrap();
+    for (language, hint, answer) in [
+        (
+            Language::Ko,
+            ". 실행",
+            "이 말이 전부입니다. 의뢰·명령·거래를 고르세요.",
+        ),
+        (
+            Language::En,
+            ". confirm",
+            "That is all. Pick a job, order or trade.",
+        ),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let before = view.frame(&game, 56, 21);
+        assert!(!before.contains(hint), "{before}");
+        assert!(game.key('.').is_err());
+        let after = view.frame(&game, 56, 21);
+        assert!(after.contains(answer), "{after}");
+    }
 }

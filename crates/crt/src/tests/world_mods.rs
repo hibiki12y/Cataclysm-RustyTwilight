@@ -5,7 +5,7 @@ use crate::{
     compat::{self, Options},
     mission::Start,
 };
-use crt_core::MapLibrary;
+use crt_core::{MapLibrary, SaveFault};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -618,5 +618,34 @@ fn an_impossible_ability_is_refused_in_the_players_language() {
             let shown = format!("{:#}", compat::translate(refused, language));
             assert_eq!(shown, format!("{}: {expected}", path.display()));
         }
+    }
+}
+
+/// A damaged save or BN world is refused in the language of the player. The
+/// file that was read stays in front, and the cause of a bad value below.
+#[test]
+fn a_damaged_save_is_refused_in_the_players_language() {
+    let cause = serde_json::from_str::<String>("7").unwrap_err();
+    for (fault, ko) in [
+        (
+            SaveFault::TileVarsTwice,
+            "BN 타일 변수가 중복됩니다".to_owned(),
+        ),
+        (
+            SaveFault::Conversation("scavenger".into()),
+            "scavenger과(와)의 대화 상태가 올바르지 않습니다".to_owned(),
+        ),
+        (
+            SaveFault::TileVarValue(cause),
+            format!(
+                "BN 타일 변수가 올바르지 않습니다: {}",
+                serde_json::from_str::<String>("7").unwrap_err()
+            ),
+        ),
+    ] {
+        let en = fault.to_string();
+        let refused = anyhow::Error::from(fault).context("loading p.json");
+        let shown = format!("{:#}", compat::translate(refused, Language::Ko));
+        assert_eq!(shown, format!("loading p.json: {ko}"), "{en}");
     }
 }

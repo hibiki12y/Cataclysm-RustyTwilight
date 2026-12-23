@@ -444,3 +444,64 @@ fn an_imported_boat_stays_moored_on_deep_water() {
         .to_string()
         .contains("obstructed mount"));
 }
+
+/// Take the field out of every resident row, as a release without it wrote it.
+fn forget_dexterity(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.contains_key("follows") {
+                if let Some(state) = fields.get_mut("state").and_then(Value::as_object_mut) {
+                    state.remove("dexterity");
+                }
+            }
+            fields.values_mut().for_each(forget_dexterity);
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(forget_dexterity),
+        _ => {}
+    }
+}
+
+/// A resident's dodge starts from the dexterity that BN saved (dex_max), not
+/// from the class. It is kept within a byte, and BN's 8 stands in for a save
+/// that has none. The imported game saves and opens again.
+#[test]
+fn a_native_resident_keeps_their_saved_dexterity() {
+    for (saved, kept) in [
+        (Some(14), 14),
+        (Some(-3), 0),
+        (Some(100_000), 255),
+        (None, 8),
+    ] {
+        let files = source(vehicle(), true, true);
+        let path = files.0.join("o.-1.-1");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (_, json) = text.split_once('\n').unwrap();
+        let mut overmap: Value = serde_json::from_str(json).unwrap();
+        if let Some(dexterity) = saved {
+            overmap["npcs"][0]["dex_max"] = json!(dexterity);
+        }
+        files.write("o.-1.-1", overmap);
+        let save = files.load().unwrap();
+        let mut w = start(&save);
+        let encoded = serde_json::to_value(&save).unwrap().to_string();
+        assert!(
+            encoded.contains(&format!("\"dexterity\":{kept}")),
+            "{saved:?}"
+        );
+        let state = w.snapshot().unwrap();
+        w = start(&save);
+        w.restore_snapshot(&state, |_| unreachable!()).unwrap();
+        assert_eq!(snapshot(&w), serde_json::to_value(state).unwrap());
+
+        // An import that 0.209.0 stored has no dexterity. It opens, and so
+        // does the game that was started from it.
+        let mut old = serde_json::to_value(&save).unwrap();
+        rewind(&mut old, "0.209.0");
+        forget_dexterity(&mut old);
+        let old: BnSave = serde_json::from_value(old).unwrap();
+        let mut w = start(&old);
+        let state = w.snapshot().unwrap();
+        w = start(&old);
+        w.restore_snapshot(&state, |_| unreachable!()).unwrap();
+    }
+}

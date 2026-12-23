@@ -45,11 +45,14 @@ impl OwnState {
             "unexpected state of an ingredient"
         );
         if let Some(state) = &self.native {
+            // These have a clock or a body of their own that stops here.
+            let held = state.magazine.is_some()
+                || state.conjured.is_some()
+                || state.running.is_some()
+                || state.fuse.is_some()
+                || state.corpse.is_some();
             ensure!(
-                state.valid()
-                    && state.magazine.is_none()
-                    && state.conjured.is_none()
-                    && state.running.is_none(),
+                state.valid() && !held && (!state.singed() || w.burns_fuel()),
                 "invalid item state"
             );
         }
@@ -125,5 +128,48 @@ impl World<'_> {
                 self.items.ammo.modes.insert(id, mode.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{character::CorpseState, Catalog, MapSpec, Point, Wave};
+
+    /// A craft keeps what made its ingredients special. A burning fuse or a
+    /// dead body would stop there, so an edited save cannot hide one in it.
+    #[test]
+    fn a_craft_holds_no_fuse_and_no_body() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let kind = data.item_kind("rag").unwrap();
+        let check = |native| {
+            let state = OwnState {
+                native: Some(native),
+                ..OwnState::default()
+            };
+            state.validate(&w, kind, None).is_ok()
+        };
+        let labelled = NativeItemState {
+            vars: [("item_label".to_owned(), "mine".to_owned())].into(),
+            ..Default::default()
+        };
+        assert!(check(labelled.clone()));
+        assert!(!check(NativeItemState {
+            fuse: Some(5),
+            ..labelled.clone()
+        }));
+        let corpse = Some(CorpseState {
+            monster: "mon_zombie".into(),
+            ..Default::default()
+        });
+        assert!(!check(NativeItemState { corpse, ..labelled }));
     }
 }

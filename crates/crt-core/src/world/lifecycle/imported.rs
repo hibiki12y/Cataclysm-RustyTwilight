@@ -46,6 +46,9 @@ pub(super) struct Body {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) remains: Option<Corpse>,
+    /// Where construction moved the body to. Older games move none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) shifted: Option<Point>,
     /// The number of the creature that got up from here.
     #[serde(
         default,
@@ -146,6 +149,11 @@ impl Population {
         remains.any(|body| body.position == at)
     }
 
+    /// What the BN save said about the body `slot`.
+    pub(super) fn found_state(&self, slot: usize) -> Option<&CorpseState> {
+        self.imported(slot).map(|body| &body.found)
+    }
+
     pub(super) fn imported_remains(&mut self, slot: usize) -> Option<&mut Option<Corpse>> {
         let index = slot.checked_sub(SlotRange::Bodies.start())?;
         Some(&mut self.bodies.get_mut(index)?.remains)
@@ -181,8 +189,15 @@ impl Population {
                 "a body changed its origin"
             );
             let before = first.remains.as_ref().context("a body without remains")?;
+            // Only finished construction moves a body.
+            let moved = world.settlement_enabled()
+                && world.in_wave(crate::world::gates::ITEMS_DECONSTRUCTION_CONDITIONS);
+            ensure!(
+                body.shifted.map_or(true, |_| moved),
+                "a body changed its place"
+            );
             match (&body.remains, body.risen) {
-                (Some(now), None) => check_remains(now, before, world, saved)?,
+                (Some(now), None) => check_remains(now, before, world, saved, body.shifted)?,
                 (None, Some(slot)) => {
                     let birth = slot
                         .checked_sub(SlotRange::Births.start())
@@ -191,7 +206,7 @@ impl Population {
                     ensure!(
                         birth.cause == RISEN[usize::from(body.found.damage_level()).min(3)].name
                             && birth.kind == body.found.monster
-                            && birth.position == body.position
+                            && birth.position == body.shifted.unwrap_or(body.position)
                             && before.revive_at.is_some_and(|due| due <= birth.at)
                             && creatures.insert(slot),
                         "another creature rose from a body"
@@ -210,15 +225,39 @@ impl Population {
     }
 }
 
+impl World<'_> {
+    /// A moved body lies on the map of its own floor. The floors are restored
+    /// after the lifecycle records, so a load asks this at its end.
+    pub(in crate::world) fn check_shifted_bodies(&self) -> Result<()> {
+        let zones = self.lifecycle.iter().flat_map(|l| &l.zones);
+        for (zone, population) in zones {
+            for place in population.bodies.iter().filter_map(|b| b.shifted) {
+                // A save without zones has one map.
+                let map = self.zone_map(zone).unwrap_or(self.map());
+                ensure!(map.at(place).is_some(), "a body changed its place");
+            }
+        }
+        Ok(())
+    }
+}
+
 fn check_remains(
     now: &Corpse,
     before: &Corpse,
     world: &World<'_>,
     saved: &Lifecycle,
+    shifted: Option<Point>,
 ) -> Result<()> {
     let expected = Corpse {
+        position: shifted.unwrap_or(before.position),
         pulped: now.pulped,
         revive_at: before.revive_at.filter(|_| !now.pulped),
+        // Pulping is the only change of the damage after the start.
+        damage: if now.pulped && saved.yield_rules.is_some() {
+            4000
+        } else {
+            before.damage
+        },
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
         ..before.clone()
@@ -253,7 +292,7 @@ impl World<'_> {
     /// Take the bodies of the BN save from the ground of this map. Only a new
     /// game does this, and a load does it again to know how it started. The
     /// contents of a body lie beside it already.
-    pub(super) fn adopt_bodies(&mut self, seed: u64) -> Vec<Body> {
+    pub(super) fn adopt_bodies(&mut self, seed: u64, yields: bool) -> Vec<Body> {
         if !self.in_wave(WAVE) || self.elapsed_moves != 0 {
             return Vec::new();
         }
@@ -273,6 +312,12 @@ impl World<'_> {
         (SlotRange::Bodies.start()..)
             .zip(found)
             .map(|(slot, (id, position, state, def))| {
+                let mut state = state;
+                // A part of the identity and the dice, which an import of an
+                // older game must not see.
+                if !yields {
+                    state.marks.remove("BLED");
+                }
                 self.dismiss_item(id);
                 let mut key = Fingerprint::new();
                 key.record(&("imported corpse", seed, &zone, slot, &state))
@@ -285,11 +330,19 @@ impl World<'_> {
                     died_at: 0,
                     revive_at: due(&state, def, Random(key.finish())).filter(|_| enabled),
                     pulped: state.pulped(),
+                    // BN's GIBBED can sit on any damage, and counts too.
+                    damage: match (yields, state.pulped()) {
+                        (false, _) => 0,
+                        (true, true) => 4000,
+                        (true, false) => state.damage as u16,
+                    },
+                    gibbed: yields && state.marked("GIBBED"),
                     age_seconds: (data.corpse_shelf_seconds(def) > 0)
                         .then_some(u64::from(state.rot)),
                     rot_remainder: 0,
                 };
                 Body {
+                    shifted: None,
                     found: state,
                     position,
                     remains: Some(remains),
@@ -335,7 +388,9 @@ impl World<'_> {
     }
 
     fn raise_body(&mut self, body: &Body) -> Option<usize> {
-        let (state, at) = (&body.found, body.position);
+        // Where it lies now. In older games no body moves.
+        let at = body.remains.as_ref().map_or(body.position, |c| c.position);
+        let state = &body.found;
         let def = self.map.catalog().monster_definition(&state.monster)?;
         // Someone hid this body to surprise the survivor.
         let waits = state.marked("REVIVE_SPECIAL") || def.flags.contains("REVIVE_SPECIAL");

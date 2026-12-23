@@ -301,15 +301,26 @@ impl<'s, 'a> Seen<'s, 'a> {
             .iter()
             .map(|charge| frame(charge.position, Tone::Danger, Some('!')));
         let aim = self.focus();
-        let path = aim
+        let line = aim.map(|target| world.shot_line(target));
+        // The two walls of a closed corner stand where the flight ends.
+        let walls = match line.as_ref().and_then(|line| line.stop) {
+            Some(crt_core::ShotStop::Corner { walls, .. }) => Some(walls),
+            _ => None,
+        };
+        let walls = walls
             .into_iter()
-            .flat_map(|target| world.projectile_path(target))
+            .flatten()
+            .map(|at| frame(at, Tone::Danger, Some('×')));
+        let path = line
+            .into_iter()
+            .flat_map(|line| line.reach)
             .map(|at| Mark {
                 at,
                 shape: Shape::Dot { size: 4 },
                 tone: Tone::Danger,
                 glyph: None,
-            });
+            })
+            .chain(walls);
         exits
             .chain(stair)
             .chain(goals)

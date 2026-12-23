@@ -2,6 +2,7 @@
 //! See Item_factory::load_item_group and Item_group::create in the BN checkout.
 
 mod bind;
+pub(crate) use bind::Outputs;
 mod text;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -21,6 +22,10 @@ use super::{
 use crate::{catalog::optional::Row, random::Random, Catalog};
 
 const EMPTY: &str = "EMPTY_GROUP";
+
+/// One entry: its group, whether that is a collection, the kind and id of the
+/// target, the weight and the count.
+pub(crate) type DrawRule<'a> = (&'a str, bool, &'static str, &'a str, u32, [i32; 2]);
 
 #[derive(Debug, Default)]
 pub(crate) struct ItemGroups(BTreeMap<String, Group>);
@@ -479,6 +484,40 @@ impl ItemGroups {
         (!members.is_empty()).then(|| members.into_iter().collect())
     }
 
+    /// Everything that decides what [`Self::roll`] can give: every group
+    /// reached from this one with its kind, weights and counts.
+    pub(crate) fn draw_rules<'a>(&'a self, name: &'a str) -> Vec<DrawRule<'a>> {
+        let mut seen = std::collections::BTreeSet::from([name]);
+        let mut todo: Vec<_> = self.0.get(name).map(|g| (name, g)).into_iter().collect();
+        let mut rules = Vec::new();
+        while let Some((name, group)) = todo.pop() {
+            for entry in &group.entries {
+                let (target, id) = match &entry.target {
+                    Target::Item(id) => ("item", id.as_str()),
+                    Target::Group(id) => {
+                        if let Some(next) = self.0.get(id).filter(|_| seen.insert(id)) {
+                            todo.push((id, next));
+                        }
+                        ("group", id.as_str())
+                    }
+                    Target::Inline(child) => {
+                        todo.push(("", child));
+                        ("inline", "")
+                    }
+                };
+                rules.push((
+                    name,
+                    group.collection,
+                    target,
+                    id,
+                    entry.probability,
+                    entry.count,
+                ));
+            }
+        }
+        rules
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         name == EMPTY || self.0.contains_key(name)
     }
@@ -617,6 +656,23 @@ impl ItemSource {
             Source::Inline(group) => draw.group(group, 0)?,
         }
         Ok(draw.into_loot())
+    }
+
+    /// The items of one draw as BN creates them, at most `most` of them.
+    pub(crate) fn pieces(
+        &self,
+        catalog: &Catalog,
+        rng: &mut Random,
+        most: usize,
+    ) -> Result<Vec<super::FoundPiece>> {
+        self.validate(catalog.into())?;
+        let mut out = vec![];
+        for row in self.loot(catalog, rng, &mut usize::from(u16::MAX))? {
+            for _ in 0..(row.count as usize).min(most - out.len()) {
+                out.push(row.resolve(catalog, rng)?);
+            }
+        }
+        Ok(out)
     }
 
     /// Whether the source names an item. BN adds that item without a group.

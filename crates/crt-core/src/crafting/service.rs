@@ -34,6 +34,9 @@ pub struct WorkReport {
     pub recovery: Option<Recovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining: Option<u32>,
+    /// What taking the item apart taught about its recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<super::Lesson>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]

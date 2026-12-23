@@ -1,8 +1,12 @@
 //! Life after the first days: residents, missions, trade, homesteads, zones and vehicles.
 //! One entry per file of tests/, in alphabetical order.
 
+#[path = "../building.rs"]
+mod building;
 #[path = "../community.rs"]
 mod community;
+#[path = "../deconstruct.rs"]
+mod deconstruct;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
 #[path = "../metal_cutting.rs"]

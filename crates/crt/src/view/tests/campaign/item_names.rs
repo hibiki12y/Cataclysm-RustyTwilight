@@ -278,3 +278,31 @@ fn a_sawn_gun_is_named_as_bn_does() {
     s.key('i').unwrap();
     shows(&s, &[("총열 자른 ", "sawn-off ")]);
 }
+
+/// BN puts what fire has done before the name of an item: "badly burnt" from
+/// one point for each 125 ml of a large thing, "burnt" for less and for small
+/// things. Import damaged items and read the pack in both languages, also
+/// after a reload.
+#[test]
+fn a_burnt_item_says_so_before_its_name() {
+    let mut s = hammers_and("burnt", |save| {
+        save["player"]["inv"] = json!([
+            {"typeid":"hammer","burnt":99,"item_vars":{"item_label":"Ada"}},
+            {"typeid":"2x4","burnt":35},
+            {"typeid":"2x4","burnt":36},
+        ]);
+    });
+    for _ in 0..2 {
+        s.key(';').unwrap();
+        shows(
+            &s,
+            &[
+                ("탄 Ada", "burnt Ada"),
+                ("탄 plank", "burnt plank"),
+                ("심하게 탄 plank", "badly burnt plank"),
+            ],
+        );
+        s.key(';').unwrap();
+        s = reload(&s);
+    }
+}

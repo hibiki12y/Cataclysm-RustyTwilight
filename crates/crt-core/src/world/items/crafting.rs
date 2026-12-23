@@ -47,7 +47,7 @@ impl World<'_> {
         Ok(usage)
     }
 
-    pub(super) fn consume_material(&mut self, id: u64, count: u16) {
+    pub(in crate::world) fn consume_material(&mut self, id: u64, count: u16) {
         let kind = self.instance(id).expect("reserved item").kind;
         let remaining = self.pack_charges(id).unwrap_or(1) - count;
         self.items.isolate(id);
@@ -264,6 +264,7 @@ impl World<'_> {
                 consumption: Consumption::default(),
                 completed: false,
                 outcome: None,
+                recall: None,
             });
         }
         let destination = self.product_square()?;
@@ -286,6 +287,7 @@ impl World<'_> {
             consumption,
             completed: false,
             outcome: None,
+            recall: None,
         };
         if budget.is_some() {
             self.items.craft = None;

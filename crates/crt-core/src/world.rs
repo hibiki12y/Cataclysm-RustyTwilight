@@ -59,6 +59,7 @@ mod perks;
 mod ranged;
 mod recreation;
 mod rules;
+mod save_fault;
 mod senses;
 mod settlement;
 mod sleep;
@@ -417,6 +418,9 @@ pub struct World<'a> {
     zombies: Vec<Monster<'a>>,
     /// The slot of a thrown creature in the middle of its flight.
     airborne: Option<usize>,
+    /// The start of the action whose time the mood ledger has not counted
+    /// yet. Only set while the clock of that action runs.
+    ledger_clock: Option<u64>,
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
@@ -433,7 +437,7 @@ pub struct World<'a> {
     dangerous_pickups: bool,
     charger: Option<Point>,
     items: items::Items,
-    last_pickups: Vec<(Item, u16)>,
+    last_pickups: Vec<(Item, u32)>,
     /// See [`World::own_pickups`].
     own_pickups: Vec<u64>,
     healed: u16,
@@ -526,6 +530,7 @@ impl<'a> World<'a> {
             distance: Distance::default(),
             zombies: Vec::new(),
             airborne: None,
+            ledger_clock: None,
             drop_rolls: Random(0),
             unplaced_monsters: 0,
             hp: PLAYER_MAX_HP,
@@ -751,6 +756,7 @@ impl<'a> World<'a> {
         }
         if let Some(state) = &mut self.ranged {
             state.report = None;
+            state.toll = None;
             state.gun_event = None;
         }
         self.terminal_page = None;
@@ -1053,6 +1059,7 @@ impl<'a> World<'a> {
         reach: bool,
     ) {
         let start = self.elapsed_moves;
+        self.ledger_clock = Some(start);
         self.tend_fuses();
         // ACT_STASH cannot be put on the backlog. Continuing the activity
         // temporarily takes its cursor out while the world clock advances.

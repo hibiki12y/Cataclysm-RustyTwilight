@@ -51,4 +51,21 @@ impl View {
         let name = fit_name(self.actor(game, &who), room);
         Some(self.paint(color, format!("  {name}{tail}")))
     }
+
+    /// Name the first item that the last blast destroyed in sight and count
+    /// the others.
+    pub(super) fn toll_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let toll = game.world.blast_toll()?;
+        let head = self
+            .language
+            .text("  폭발로 부서진 물품: ", "  Detonation destroyed: ");
+        let tail = if toll.destroyed > 1 {
+            format!("  +{}", toll.destroyed - 1)
+        } else {
+            String::new()
+        };
+        let room = usize::from(cols).saturating_sub(head.width() + tail.width());
+        let name = fit_name(&toll.first, room);
+        Some(self.paint(DANGER, format!("{head}{name}{tail}")))
+    }
 }

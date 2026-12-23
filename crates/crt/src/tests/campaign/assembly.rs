@@ -14,6 +14,7 @@ fn mechanic_can_rebuild_a_foldable_bicycle_and_ride_after_loading() {
     };
     let start = Start {
         campaign: true,
+        campaign_rules: crate::mission::CampaignRules::pinned(),
         seed: Some(42),
         survivor: Some(Survivor::new(data)),
         combat: true,

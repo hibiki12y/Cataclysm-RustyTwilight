@@ -5,15 +5,15 @@ mod korean;
 use crt_core::ToolStop;
 use std::fmt;
 
-use crt_core::{Item, ItemInstance, World};
+use crt_core::{Item, ItemDefinition, ItemInstance, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     fit_name,
     screen::{turns, unprintable},
-    View,
+    Language, View,
 };
-use crate::mission::Mission;
+use crate::{mission::Mission, translate::Text};
 
 /// A BN save can hold a megabyte of text. No line shows more letters.
 const LETTERS: usize = 128;
@@ -71,6 +71,34 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     [item, robot].into_iter().flatten().find_map(written)
 }
 
+impl Language {
+    /// The files of the language, then the built-in Korean names, then English.
+    pub(super) fn item_name(self, def: &ItemDefinition) -> &str {
+        if def.id == "generic_folded_vehicle" {
+            return self.text("접은 차량", "folded vehicle");
+        }
+        let text = Text {
+            context: def.name_context.as_deref(),
+            one: &def.name,
+        };
+        // BN asks the plural getter for the quantity 1.
+        let translated = self.find(&text, Some(1)).map(|name| {
+            let end = name.char_indices().nth(LETTERS);
+            &name[..end.map_or(name.len(), |(at, _)| at)]
+        });
+        if let Some(name) =
+            translated.filter(|name| !name.trim().is_empty() && !name.chars().any(unprintable))
+        {
+            return name;
+        }
+        let built_in = self
+            .korean()
+            .then(|| korean::ITEMS.iter().find(|(id, _)| *id == def.id))
+            .flatten();
+        built_in.map_or(&def.name, |&(_, name)| name)
+    }
+}
+
 /// One entry in the report of a pickup.
 pub(super) struct Pickup {
     pub kind: Item,
@@ -78,7 +106,7 @@ pub(super) struct Pickup {
     pub own: bool,
     pub symbol: char,
     pub name: ItemName,
-    pub count: u16,
+    pub count: u32,
 }
 
 impl View {
@@ -95,18 +123,18 @@ impl View {
             let mut left = count;
             named.retain(|it| {
                 let name = self.instance_name(game, *it);
-                if it.kind != kind || it.count > left || name == plain {
+                if it.kind != kind || u32::from(it.count) > left || name == plain {
                     return true;
                 }
-                left -= it.count;
+                left -= u32::from(it.count);
                 match all.iter_mut().find(|p| p.kind == kind && p.name == name) {
-                    Some(same) => same.count += it.count,
+                    Some(same) => same.count += u32::from(it.count),
                     None => all.push(Pickup {
                         kind,
                         own: true,
                         symbol,
                         name,
-                        count: it.count,
+                        count: u32::from(it.count),
                     }),
                 }
                 false
@@ -132,6 +160,16 @@ impl View {
             Some(it) => self.instance_name(game, it),
             None => ItemName::plain(self.item(game, kind).1),
         }
+    }
+
+    /// The name below a list and in the lists of a vehicle. They give the id
+    /// of a type, but a lit explosive has its name there as in the pack.
+    pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
+        if game.world.fuse_burning(it.id) {
+            return self.instance_name(game, it).to_string();
+        }
+        let id = game.world.item_id(it.kind);
+        self.own_name(&game.world, it.id, id).to_string()
     }
 
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {
@@ -162,11 +200,28 @@ impl View {
                 .conjured_seconds(id)
                 .map_or_else(String::new, |n| format!(" ({n}s)")),
         };
+        if let Some(adjective) = self.burnt(world, id) {
+            item.name.insert_str(0, adjective);
+        }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
             item.tail.push('*');
         }
         item
+    }
+
+    /// BN `item::tname`: what fire has done to an item, before its name.
+    fn burnt(&self, world: &World, id: u64) -> Option<&'static str> {
+        let burnt = world.burnt(id);
+        if burnt == 0 {
+            return None;
+        }
+        let volume = world.instance(id).map_or(0, |it| world.dimensions(it).1);
+        Some(if volume >= 1000 && u64::from(burnt) * 125 >= volume {
+            self.language.text("심하게 탄 ", "badly burnt ")
+        } else {
+            self.language.text("탄 ", "burnt ")
+        })
     }
 
     /// The note on an item, to stand behind its name.

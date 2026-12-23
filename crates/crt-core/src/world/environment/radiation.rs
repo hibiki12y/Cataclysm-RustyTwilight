@@ -95,11 +95,18 @@ impl Radiation {
             .collect::<BTreeMap<_, _>>();
         ensure!(original == self.origins, "initial map radiation changed");
         let seconds = w.elapsed_moves / SECOND;
+        // With the yield rules a fast creature can irradiate within the
+        // first second, so only the start itself is fixed.
+        let started = w.in_wave(crate::world::gates::ITEMS_BUTCHERY_YIELDS) && w.elapsed_moves > 0;
+        if seconds == 0 && !started {
+            ensure!(
+                body == self.initial && self.exposure == baseline.exposure,
+                "unexpected starting exposure"
+            );
+        }
         if seconds == 0 {
             ensure!(
-                body == self.initial
-                    && self.exposure == baseline.exposure
-                    && self.fallout == baseline.fallout
+                self.fallout == baseline.fallout
                     && self.emitted == baseline.emitted
                     && self.deposits.is_empty(),
                 "unexpected starting exposure"
@@ -198,10 +205,15 @@ impl World<'_> {
             .background(self.active_zone(), &self.map, p)
     }
     pub fn radiation_protection(&self) -> RadiationProtection {
-        use RadiationProtection::*;
         if self.mutations().any(|m| m.no_radiation) {
-            return Immune;
+            return RadiationProtection::Immune;
         }
+        self.suit_protection()
+    }
+
+    /// What the equipment alone keeps out.
+    fn suit_protection(&self) -> RadiationProtection {
+        use RadiationProtection::*;
         let mut protection = None;
         for id in self.worn_armor_ids() {
             let Some(it) = self.instance(id) else {
@@ -232,6 +244,34 @@ impl World<'_> {
             }
         }
         protection
+    }
+
+    /// BN's Character::irradiate for one hit of an IRRADIATED creature.
+    /// `hundredths` is the damage before armour times 100, and `through` is
+    /// whether the hit did damage, which passes the equipment.
+    pub(in crate::world) fn expose_to_strike(&mut self, hundredths: u64, through: bool) {
+        use RadiationProtection::*;
+        if !self.radiation_enabled() || self.mutations().any(|m| m.no_radiation) {
+            return;
+        }
+        let divisor = match (through, self.suit_protection()) {
+            (false, Immune) => return,
+            (false, Resistant) => 400,
+            _ => 100,
+        };
+        let e = self.environment.as_mut().expect("radiation");
+        let r = e.radiation.as_mut().expect("radiation");
+        let mut most = hundredths / divisor;
+        let rest = hundredths % divisor;
+        if rest != 0 {
+            most += u64::from(r.exposure.below(divisor) < rest);
+        }
+        let most = most.min(u64::from(u16::MAX));
+        if most == 0 {
+            return;
+        }
+        let dose = r.exposure.below(most + 1) as u16;
+        e.exposure.radiation = e.exposure.radiation.saturating_add(dose);
     }
 
     /// BN inventory::leak_level sums leaking items in the pack, excluding

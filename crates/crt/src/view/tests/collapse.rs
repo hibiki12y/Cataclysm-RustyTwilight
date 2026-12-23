@@ -145,3 +145,31 @@ fn an_earlier_campaign_keeps_its_window_frames() {
         }
     }
 }
+
+/// Debris that kills the survivor ends the strike before its time passes, so
+/// the report has no time to name. Take the report of a real blow, set its
+/// time to nothing as such a death does, and read the line in both languages.
+#[test]
+fn a_strike_without_time_names_no_duration() {
+    let mut game = house(CampaignRules::default());
+    let (_, dir, keys) = window(&game);
+    game.replay(&keys).unwrap();
+    game.replay(&format!("|{}x.", step_key(dir))).unwrap();
+    let line = |game: &Session, language| {
+        let screen = sized_frame(game, language, 80, 24);
+        let word = language.text("강타  ", "Bash  ");
+        let line = screen.lines().find(|line| line.contains(word));
+        line.unwrap_or_else(|| panic!("{screen}")).trim().to_owned()
+    };
+    for language in [Language::Ko, Language::En] {
+        assert!(line(&game, language).ends_with('s'), "{language:?}");
+    }
+    let campaign = game.mission.campaign.as_mut().unwrap();
+    let report = campaign.homestead_report.as_mut().unwrap();
+    assert!(report.moves > 0);
+    report.moves = 0;
+    for language in [Language::Ko, Language::En] {
+        let line = line(&game, language);
+        assert!(!line.ends_with('s'), "{line}");
+    }
+}

@@ -279,9 +279,9 @@ impl View {
             }
             Combatant::Vehicle(id) => {
                 let vehicle = game.world.vehicle(*id);
-                return vehicle
-                    .filter(|v| v.prototype != "none")
-                    .map_or(tr("조립 차량", "Custom vehicle"), |v| &v.prototype);
+                return vehicle.map_or(tr("조립 차량", "Custom vehicle"), |v| {
+                    self.language.vehicle_name(v)
+                });
             }
             Combatant::Monster(id) => id,
         };
@@ -534,6 +534,9 @@ impl View {
         }
         if let Some(flames) = self.flame_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(flames);
+        }
+        if let Some(toll) = self.toll_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(toll);
         }
         if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(impact);

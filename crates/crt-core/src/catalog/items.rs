@@ -125,6 +125,10 @@ pub struct ItemDefinition {
     pub id: String,
     pub kind: String,
     pub name: String,
+    /// The gettext context of `name`. Not part of the rules, so no save
+    /// knows it.
+    #[serde(skip)]
+    pub name_context: Option<String>,
     pub symbol: char,
     /// Trade prices in cents, resolved before post-apocalyptic fallback.
     #[serde(skip)]
@@ -188,6 +192,9 @@ pub struct ItemDefinition {
     pub(crate) robot_use: Option<Box<Result<RobotUse, String>>>,
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
+    /// An armed canister: it gives off a field until its countdown ends.
+    #[serde(skip)]
+    pub(crate) canister: bool,
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
@@ -229,11 +236,17 @@ pub struct ItemDefinition {
     pub(crate) gun_durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) max_damage: u32,
+    /// The item has BN faults that it can get.
+    #[serde(skip)]
+    pub(crate) faults: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     /// An inherited fd_milk spill turns a pour into a field on ordinary ground.
     #[serde(skip)]
     pub(crate) spills_milk: bool,
+    /// The field of `spill_field`, for liquid that falls on the ground.
+    #[serde(skip)]
+    pub(crate) spill_field: Option<crate::FieldKind>,
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
     #[serde(skip)]
     pub conductive: bool,
@@ -242,6 +255,10 @@ pub struct ItemDefinition {
     pub materials: BTreeSet<String>,
     #[serde(skip)]
     pub seed: Option<super::Seed>,
+    /// BN reads `seed_data` for items of every type. Outside food the slot
+    /// only makes a plant of an imported world, and nobody can sow it.
+    #[serde(skip)]
+    pub(crate) ammo_seed: Option<super::Seed>,
     #[serde(skip)]
     pub warmth: i16,
     #[serde(skip)]
@@ -346,9 +363,14 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    /// Bound by `Catalog::burn_hash`, outside the item checksums.
+    pub(super) burns: burn::Burns,
     /// Members that could not be read, for [`Catalog::tolerated_rows`].
     pub(super) tolerated: Vec<String>,
     pub(super) rotting_materials: BTreeSet<String>,
+    /// All materials, for the durability of bodies under a blast.
+    pub(super) materials: BTreeMap<String, super::protection::Material>,
+    pub(super) blast: BTreeMap<Item, ranged::BlastTraits>,
     pub(super) food: BTreeMap<Item, super::FoodStats>,
     pub(super) food_details: BTreeMap<Item, super::FoodDetails>,
     pub(super) ranged: ranged::Items,
@@ -559,6 +581,12 @@ impl Catalog {
     pub fn definition_for_item(&self, item: Item) -> Option<&ItemDefinition> {
         self.items.definitions.get(item)
     }
+
+    /// The seed slot of an item under a plant, whatever type the item has.
+    pub(crate) fn planted_seed(&self, id: &str) -> Option<(&ItemDefinition, &super::Seed)> {
+        let def = self.item_definition(id)?;
+        Some((def, def.seed.as_ref().or(def.ammo_seed.as_ref())?))
+    }
 }
 
 /// Where an item was defined. Only an error spells it out.
@@ -625,6 +653,7 @@ pub(super) struct Sources {
     pub(super) materials: weapon::Materials,
     /// Query-only food values: materials, vitamins and tastes.
     pub(super) nutrition: food::Nutrition,
+    pub(super) burns: burn::Sources,
     concrete: BTreeMap<String, Box<Loaded>>,
     templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
@@ -797,6 +826,8 @@ impl Sources {
             ..ItemCatalog::default()
         };
         let materials = self.materials.resolve()?;
+        catalog.materials = materials.clone();
+        catalog.burns = self.burns.resolve();
         catalog.rotting_materials = materials
             .iter()
             .filter(|(_, mat)| mat.rotting)
@@ -1039,6 +1070,14 @@ impl Sources {
             // inheritance, so zero-volume parents still allow relative changes.
             def.materials = loaded.materials;
             def.no_volume = def.volume_ml <= 0;
+            let blast = blast_traits(
+                def,
+                &materials,
+                &loaded.slot,
+                loaded.max_damage.zip(loaded.min_damage),
+                catalog.ranged.cookoffs.remove(&item),
+            );
+            catalog.blast.insert(item, blast);
             def.volume_ml = def.volume_ml.max(1);
             if let Some(container) = &mut def.container {
                 container.rigid = loaded.rigid.unwrap_or(true);
@@ -1243,6 +1282,11 @@ impl Loaded {
         };
         ensure!(!name.chars().any(char::is_control), "invalid item name");
         name.clone_into(&mut def.name);
+        // The context of the parent is never that of a child.
+        def.name_context = record
+            .get("name")
+            .and_then(|name| name["ctxt"].as_str())
+            .map(str::to_owned);
         if let Some(n) = assigned(&record, "price", def.price, money)? {
             ensure!(n >= 0, "negative price");
             def.price = n;
@@ -1288,6 +1332,7 @@ impl Loaded {
         }
         if let Some(spill) = record.get("spill_field") {
             def.spills_milk = spill == "fd_milk";
+            def.spill_field = spill.as_str().and_then(crate::FieldKind::from_id);
         }
         if let Some(phase) = record.get("phase") {
             def.liquid = match phase.as_str() {
@@ -1299,6 +1344,7 @@ impl Loaded {
         if let Some(value) = record.get("rigid") {
             self.rigid = Some(value.as_bool().context("invalid rigid")?);
         }
+        tags(&record, "faults", &mut def.faults)?;
         if let Some(material) = record.get("material") {
             self.materials = string_set(material).context("invalid material")?;
         }
@@ -1381,6 +1427,9 @@ impl Loaded {
                 .map(|(_, n)| n.max(0) as u16)
                 .max()
                 .unwrap_or_default();
+        }
+        if record.get("emits").is_some() && record.get("countdown_action").is_some() {
+            def.canister = true;
         }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
@@ -1516,6 +1565,13 @@ impl Loaded {
             if let Some(seed) = record.get("seed_data") {
                 def.seed = Some(super::Seed::read(seed)?);
             }
+        } else if let Some(seed) = record.get("seed_data") {
+            // A mod may give only the members that differ from its parent.
+            // A slot that CRT cannot read keeps the inherited seed instead of
+            // failing the load.
+            if let Ok(seed) = super::Seed::read_over(seed, def.ammo_seed.as_ref()) {
+                def.ammo_seed = Some(seed);
+            }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
         if kind == "PET_ARMOR" || record.get("pet_armor_data").is_some() {
@@ -1574,13 +1630,50 @@ impl Loaded {
                 self.slot[key] = n.into();
             }
         }
-        for key in ["covers", "use_action", "resistance", "consumed_slots"] {
+        for key in [
+            "covers",
+            "use_action",
+            "resistance",
+            "consumed_slots",
+            "explosion",
+            "explode_in_fire",
+            "stackable",
+        ] {
             if let Some(value) = record.get(key) {
                 self.slot[key] = value.clone();
             }
         }
         super::protection::inherit(&mut self.slot, &record)?;
         Ok(())
+    }
+}
+
+/// BN `item::chip_resistance`, `item::can_shatter`, the damage range of
+/// `itype::damage_max` and the material exclusions of the cook-off flags.
+fn blast_traits(
+    def: &ItemDefinition,
+    materials: &BTreeMap<String, super::protection::Material>,
+    slot: &Value,
+    damage_range: Option<(u32, i32)>,
+    cookoff: Option<ranged::Cookoff>,
+) -> ranged::BlastTraits {
+    let components: Vec<_> = def
+        .materials
+        .iter()
+        .filter_map(|id| materials.get(id).copied())
+        .collect();
+    let glass = !def.materials.is_empty() && def.materials.iter().all(|m| m == "glass");
+    let mut cookoff = cookoff.unwrap_or_default();
+    if def.materials.contains("hydrocarbons") || def.materials.contains("oil") {
+        cookoff.rounds = false;
+        cookoff.bursts.clear();
+    }
+    ranged::BlastTraits {
+        chip: chip_resistance(&components, false),
+        shatters: glass || def.flags.contains("SHATTERS"),
+        breakable: (!def.count_by_charges || slot["stackable"] == true)
+            && damage_range != Some((0, 0)),
+        cookoff,
     }
 }
 

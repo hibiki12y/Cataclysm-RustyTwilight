@@ -296,6 +296,7 @@ fn water_source_and_treatment_use_the_selected_bottle() {
     let mut game = Session::new(
         Start {
             campaign: true,
+            campaign_rules: crate::mission::CampaignRules::pinned(),
             seed: Some(24),
             shelter_item: Some("pur_tablets"),
             survivor: Some(Survivor::new(data)),

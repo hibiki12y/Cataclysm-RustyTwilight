@@ -88,6 +88,8 @@ pub struct Class {
     #[serde(skip)]
     pub(super) teacher: super::teachers::Teacher,
     #[serde(skip)]
+    pub(super) dexterity: super::defense::Dexterity,
+    #[serde(skip)]
     pub(super) instructor: super::events::tuition::Instructor,
 }
 
@@ -712,6 +714,7 @@ impl CommunityCatalog {
                                 shop: optional_text(&row["shopkeeper_item_group"]),
                                 strength,
                                 teacher: super::teachers::Teacher::class(&row),
+                                dexterity: super::defense::Dexterity::class(&row),
                                 instructor: super::events::tuition::Instructor::class(&row),
                             },
                         )

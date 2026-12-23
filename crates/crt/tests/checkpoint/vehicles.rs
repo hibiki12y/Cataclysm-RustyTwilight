@@ -7,7 +7,7 @@ const BIKE: &str = "aeddvawssssssssssssss1aaa";
 /// The model and reusable horn both retain the original BN mount order.
 #[test]
 fn part_queries_match_a_real_bicycle_and_spawn_group() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     for (mode, expected) in [
         ("--list-vehicles", 266),
         ("--list-vehicle-parts", 823),
@@ -52,7 +52,7 @@ fn part_queries_match_a_real_bicycle_and_spawn_group() {
 /// and a bandage pack, then reverse through the same gate and recover it.
 #[test]
 fn a_driver_a_follower_and_cargo_cross_and_return_together() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let args = [
         "--campaign",
         "--seed",
@@ -110,7 +110,7 @@ fn a_driver_a_follower_and_cargo_cross_and_return_together() {
 /// the replacement. Installation spends 150 s and leaves the tool intact.
 #[test]
 fn horn_removal_and_installation_survive_a_saved_search() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&["--campaign", "--replay", BIKE]);
     let prefix = format!("{BIKE}$x3.$i1/horn_bi");
     let edit = crt.replay(&["--campaign", "--replay", &prefix, "--save", SAVE]);
@@ -134,7 +134,7 @@ fn horn_removal_and_installation_survive_a_saved_search() {
 /// vehicle population record even if no actual vehicle was generated.
 #[test]
 fn tower_before_first_move_has_no_unregistered_surface() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let start = crt.replay(&[
         "--campaign",
         "--freeform",

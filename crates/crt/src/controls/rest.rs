@@ -1,6 +1,7 @@
 //! Longer waits use the normal simulation clock. Stop at the first
 //! attack, detonation, injury or death instead of skipping over it. From
-//! wave 2 they also stop when a body rises in sight.
+//! wave 2 they also stop when a body rises in sight, when something
+//! collapses and when an eyebot comes down in view.
 //!
 //! From wave 1 a survivor can also wait for something other than a time:
 //! until the stamina is full or until the weather changes. As in BN, a new
@@ -41,6 +42,10 @@ enum Halt {
     Hurt(Option<EnvironmentalHarm>),
     Wound,
     Rising(Rising),
+    /// Something came down, whether or not it hurt.
+    Collapse,
+    /// An eyebot came down in view.
+    Eyebot,
     /// An enemy stands within [`CLOSE`] squares.
     Close {
         survivor: bool,
@@ -70,6 +75,8 @@ impl Halt {
             Self::Wound => ("상처가 나빠졌습니다.", "a wound got worse."),
             Self::Rising(Rising::Corpse) => ("시체가 일어났습니다.", "a corpse rose."),
             Self::Rising(Rising::Robot) => ("로봇이 일어섰습니다.", "a robot stood up."),
+            Self::Collapse => ("건물이 무너졌습니다.", "something collapsed."),
+            Self::Eyebot => ("아이봇이 나타났습니다.", "an eyebot arrived."),
             Self::Close { survivor: false } => ("적이 가까이 있습니다.", "an enemy is close."),
             Self::Close { survivor: true } => (
                 "적대 생존자가 가까이 있습니다.",
@@ -293,6 +300,7 @@ impl Session<'_> {
             {
                 step = u64::from(step).min(fuse.saturating_sub(now).max(1)) as u32;
             }
+            let noticed = world.timed_event_report();
             world.advance_wait(step)?;
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
@@ -302,6 +310,11 @@ impl Session<'_> {
                 Some(Halt::Hurt(world.environmental_harm()))
             } else if let Some(body) = world.rising() {
                 Some(Halt::Rising(body))
+            } else if world.in_wave(2) && world.last_collapse().is_some() {
+                Some(Halt::Collapse)
+            } else if world.timed_event_report() != noticed {
+                // Only rules that have waiting events can report one.
+                Some(Halt::Eyebot)
             } else {
                 watch.as_mut().and_then(|w| w.danger(world))
             };
@@ -525,6 +538,10 @@ mod tests {
     /// the reason away. A wait that reaches its goal has nothing to explain.
     #[test]
     fn an_early_end_names_its_reason() {
+        let start = |stamina| Start {
+            campaign_rules: crate::mission::CampaignRules::pinned(),
+            ..start(stamina)
+        };
         let told = |game: &Session, reason: Option<(&str, &str, u64)>| {
             each_screen(game, |language, frame| {
                 let head = language.text("대기 중단: ", "Wait stopped: ");
@@ -576,7 +593,7 @@ mod tests {
         // Walk up to the camp of the bandits. Its hostile residents are not
         // on the list of monsters.
         let quest = Some("MISSION_FREE_MERCHANTS_EVAC_2");
-        let mut game = campaign(CampaignRules::default(), quest);
+        let mut game = campaign(CampaignRules::pinned(), quest);
         game.replay("\"a.aeddvag>>>>>>>>d").unwrap();
         let waited = wait(&mut game, WEATHER);
         told(&game, Some((hostile.0, hostile.1, waited)));

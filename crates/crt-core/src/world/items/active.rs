@@ -635,7 +635,7 @@ impl World<'_> {
         let limit = self.damage_limit(to);
         // A full count cannot take one more. The tool keeps its type, off.
         let full = self.items.quantities.get(&to);
-        if full.is_some_and(|q| q.total == u16::MAX) {
+        if full.is_some_and(|q| q.total >= self.quantity_limit()) {
             return;
         }
         let cargo = self.items.cargo.contains_key(&id);
@@ -651,10 +651,10 @@ impl World<'_> {
         let carried = !cargo && position.is_none();
         let old = self.items.quantities.get_mut(&from).expect("live item");
         old.total -= 1;
-        old.carried -= u16::from(carried);
+        old.carried -= u32::from(carried);
         let new = self.items.quantities.entry(to).or_default();
         new.total += 1;
-        new.carried += u16::from(carried);
+        new.carried += u32::from(carried);
         if let Some(p) = position.filter(|_| !cargo) {
             self.items.remove_ground(p, from, 1);
             self.items.add_ground(p, to, 1);
@@ -926,7 +926,8 @@ mod tests {
         let lit = w.tool_kind(id).unwrap();
         let def = w.item_definition(lit).unwrap();
         let out = data().item_kind(def.revert_to.as_deref().unwrap()).unwrap();
-        w.items.quantities.entry(out).or_default().total = u16::MAX;
+        let limit = w.quantity_limit();
+        w.items.quantities.entry(out).or_default().total = limit;
         w.stop_tool(id, 1, ToolStop::Rain);
         assert!(!w.tool_running(id));
         assert_eq!(w.tool_kind(id), Some(lit));

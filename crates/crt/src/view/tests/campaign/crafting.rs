@@ -317,7 +317,7 @@ fn a_short_status_line_keeps_the_name_of_the_product() {
 #[test]
 fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
     use crt_core::Direction::{East, West};
-    let mut game = shelter();
+    let mut game = pinned_campaign(None);
     game.replay("aeddvag>>>>>>>>").unwrap();
     let gate = game.mission.region_exit(East).unwrap();
     assert_eq!(game.mission.world.player(), gate);
@@ -362,6 +362,8 @@ fn work_abandoned_from_the_city_leaves_its_parts_at_the_gate() {
 fn a_mistake_shows_the_lost_ingredient_and_takes_a_new_one() {
     let mut game = shelter();
     game.replay("^,56b").unwrap();
+    // The chapter teaches the dish only with the skill. The mistake needs none.
+    game.mission.learn_for_test("liver_onion");
     let world = &mut game.mission.world;
     let shelf = world.instance(19).unwrap().position.unwrap();
     // One piece of liver has four charges.
@@ -805,4 +807,299 @@ fn split_armor_lists_every_group_of_parts() {
             }
         }
     }
+}
+
+/// The square of the workbench shelf with the cookbook, which is item 56.
+fn shelf(game: &Session) -> crt_core::Point {
+    let book = game.mission.world.instance(56).unwrap();
+    assert_eq!(game.mission.world.item_id(book.kind), "cookbook");
+    book.position.unwrap()
+}
+
+/// One call raises a skill by at most one level.
+fn raise(game: &mut Session, skill: &str, level: u8) {
+    while game.mission.world.skill(skill) < level {
+        game.mission.world.practice(skill, 10_000, level);
+    }
+}
+
+fn learned(game: &Session) -> Vec<String> {
+    let all = game.mission.learned_recipes().unwrap();
+    all.iter().cloned().collect()
+}
+
+/// Change one value of a save, sign it again and expect that it is refused.
+/// Signing it unchanged must still load.
+fn refused(game: &Session, edits: &[(&str, serde_json::Value)]) {
+    let (data, maps) = populated_catalog();
+    let load = |file| {
+        let bytes = crate::checkpoint::signed(file).unwrap();
+        crate::checkpoint::decode_with_maps(&bytes, data, maps)
+    };
+    let file: serde_json::Value = serde_json::from_slice(&encode(game)).unwrap();
+    assert!(load(file.clone()).is_ok());
+    for (path, value) in edits {
+        let mut bad = file.clone();
+        let state = &mut bad["game"]["state"];
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        state.pointer_mut(parent).unwrap()[key] = value.clone();
+        assert!(load(bad).is_err(), "{path} {value}");
+    }
+}
+
+const BOOK_DISHES: [&str; 7] = [
+    "fried_tripe",
+    "grilled_sweetbread",
+    "humble_pie",
+    "jam_fruit",
+    "macaroni_helper",
+    "mayonnaise",
+    "stewed_tripe",
+];
+
+/// A new campaign lists the recipes of a book in reach next to the known
+/// ones, with a mark, the level of the book and its name. Without the skill
+/// there is none. The menu shows both languages at both screen sizes.
+#[test]
+fn the_menu_marks_recipes_that_only_a_book_offers() {
+    let mut game = shelter();
+    game.replay("+/mayonnaise.").unwrap();
+    assert!(game.crafting.rows(&game.mission).is_empty());
+    game.replay("+").unwrap();
+    raise(&mut game, "cooking", 1);
+    let rows: Vec<_> = crate::controls::CraftMenu::default()
+        .rows(&game.mission)
+        .iter()
+        .filter(|r| !game.mission.knows_recipe(&r.id))
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(rows, BOOK_DISHES);
+    game.replay("+/mayonnaise.").unwrap();
+    screens(&game, |lang, screen| {
+        let mark = format!("{} mayonnaise", lang.text("[책]", "[B]"));
+        assert!(screen.contains(&mark), "{screen}");
+        let level = format!("{} 1", lang.text("책", "Book"));
+        assert!(screen.contains(&level), "{screen}");
+    });
+    game.replay("++/pointy_stick.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("[책]", "[B]")), "{screen}");
+    });
+}
+
+/// Mayonnaise at cooking 1 is certain to be memorized from the cookbook: nine
+/// minutes are far longer than the time BN expects. A mistake draws nothing.
+/// The number of the row replays to the same recipe, and the recipe stays
+/// known after a reload, without the mark and after the book is gone. An
+/// edited report is refused.
+#[test]
+fn crafting_from_a_book_teaches_the_recipe_and_keeps_it() {
+    let mut game = shelter();
+    raise(&mut game, "cooking", 1);
+    let at = shelf(&game);
+    let supplies = [
+        ("butter", 2),
+        ("powder_eggs", 1),
+        ("pickle", 1),
+        ("salt", 1),
+        ("ceramic_bowl", 1),
+        ("bottle_plastic", 1),
+    ];
+    let stock = |game: &mut Session| {
+        for (id, n) in supplies {
+            game.mission.world.place_item_by_id(at, id, n).unwrap();
+        }
+    };
+    stock(&mut game);
+    let start = game.mission.clone();
+    game.replay("+/mayonnaise..").unwrap();
+    for _ in 0..50 {
+        let report = game.mission.craft_report().unwrap();
+        if report.completed {
+            break;
+        }
+        assert_eq!(report.recall, None);
+        stock(&mut game);
+        game.replay("+>").unwrap();
+    }
+    let report = game.mission.craft_report().unwrap().clone();
+    let recall = report.recall.clone().unwrap();
+    let guide = recall.guide.clone().unwrap();
+    assert!(report.completed && recall.learned, "{report:?}");
+    assert_eq!((guide.book.as_str(), guide.level), ("cookbook", 1));
+    assert_eq!(learned(&game), ["mayonnaise"]);
+    screens(&game, |lang, screen| {
+        let line = lang.text("+1 제작법", "+1 recipe");
+        assert!(screen.contains(line), "{screen}");
+    });
+    if !game.commands().contains("+>") {
+        let mut replay = Session::new(start);
+        replay.replay(game.commands()).unwrap();
+        assert_eq!(replay.mission.craft_report(), Some(&report));
+    }
+    let copy = reload(&game);
+    assert_eq!(copy.mission.craft_report(), Some(&report));
+    assert_eq!(learned(&copy), ["mayonnaise"]);
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[
+            ("/craft_report/recall/guide/level", 2.into()),
+            ("/craft_report/recall/guide/book", "mag_fiction".into()),
+            ("/learned", serde_json::json!([])),
+            ("/learned", serde_json::json!(["pointy_stick"])),
+        ],
+    );
+    game.replay("+/mayonnaise.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("[책]", "[B]")), "{screen}");
+    });
+}
+
+/// The book only has to start the work. A casing of an unknown recipe is
+/// saved half done after the manual is taken to pieces, loads, is finished,
+/// and BN then computes the chance as for a book of level 1.
+#[test]
+fn a_started_craft_goes_on_without_its_book() {
+    let mut game = shelter();
+    raise(&mut game, "fabrication", 3);
+    game.mission.world.seed_combat(13);
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let manual = world.place_single_by_id(at, "manual_pistol").unwrap();
+    for (id, n) in [("22_casing", 10), ("oxy_powder", 100)] {
+        world.place_item_by_id(at, id, n).unwrap();
+    }
+    let recipes = game.mission.recipes().unwrap();
+    assert!(!game.mission.knows_recipe("22_casing_new"));
+    let world = &mut game.mission.world;
+    let part = world.craft_for(recipes, "22_casing_new", 1, 100).unwrap();
+    assert!(!part.completed && part.recall.is_none(), "{part:?}");
+    game.mission
+        .item_work(manual, crt_core::crafting::ItemWork::Dismantle)
+        .unwrap();
+    assert!(game.mission.world.instance(manual).is_none());
+    assert!(game
+        .mission
+        .world
+        .recipe_guide(recipes, "22_casing_new")
+        .is_none());
+    let mut copy = reload(&game);
+    assert!(copy.mission.world.current_craft().is_some());
+    copy.replay("+>").unwrap();
+    let report = copy.mission.craft_report().unwrap().clone();
+    let recall = report.recall.clone().unwrap();
+    assert!(
+        report.completed && recall.guide.is_none() && recall.learned,
+        "{report:?}"
+    );
+    assert_eq!(learned(&copy), ["22_casing_new"]);
+    assert_eq!(encode(&reload(&copy)), encode(&copy));
+}
+
+/// BN teaches a chapter's recipes by the level of each one alone, before the
+/// practice of the chapter. The last points of cooking 2 show the order: the
+/// chapter teaches jam and then raises cooking to the level that learns it
+/// without a book.
+#[test]
+fn a_chapter_teaches_by_level_before_its_practice() {
+    let mut game = shelter();
+    game.replay(",56b").unwrap();
+    assert!(learned(&game).is_empty());
+    let mut skilled = shelter();
+    raise(&mut skilled, "cooking", 1);
+    skilled.replay(",56b").unwrap();
+    assert_eq!(learned(&skilled), BOOK_DISHES);
+    let mut close = shelter();
+    raise(&mut close, "cooking", 2);
+    let mut probe = close.mission.world.clone();
+    let mut points = 0;
+    while probe.skill("cooking") == 2 {
+        probe.practice("cooking", 1, 10);
+        points += 1;
+    }
+    for _ in 30..points {
+        close.mission.world.practice("cooking", 1, 10);
+    }
+    assert!(!close.mission.knows_recipe("jam_fruit"));
+    close.replay(",56b").unwrap();
+    assert_eq!(close.mission.world.skill("cooking"), 3);
+    let report = close.mission.work_report().unwrap();
+    assert!(report.learned.contains("jam_fruit"), "{report:?}");
+    let copy = reload(&close);
+    assert_eq!(learned(&copy), learned(&close));
+    assert_eq!(encode(&copy), encode(&close));
+    // A report that claims a recipe of no such book is refused.
+    refused(
+        &close,
+        &[
+            ("/work_report/learned", serde_json::json!(["two_way_radio"])),
+            ("/work_report/lesson", "another".into()),
+        ],
+    );
+}
+
+/// A radio has no book, so only its parts can teach it. The lesson is saved,
+/// loads with the recipe known, and the line for it fits the smallest screen.
+#[test]
+fn dismantling_teaches_a_recipe_of_no_book() {
+    let mut game = shelter();
+    raise(&mut game, "electronics", 7);
+    let at = shelf(&game);
+    let world = &mut game.mission.world;
+    let radio = world.place_single_by_id(at, "two_way_radio").unwrap();
+    world.place_item_by_id(at, "screwdriver", 1).unwrap();
+    let iron = world.place_single_by_id(at, "soldering_ethanol").unwrap();
+    world.set_initial_charge(iron, 500).unwrap();
+    assert!(!game.mission.knows_recipe("two_way_radio"));
+    // Half an hour of work takes three requests of ten minutes each.
+    for _ in 0..3 {
+        game.mission
+            .item_work(radio, crt_core::crafting::ItemWork::Dismantle)
+            .unwrap();
+    }
+    let report = game.mission.work_report().unwrap().clone();
+    assert_eq!(report.lesson, Some(crt_core::crafting::Lesson::Learned));
+    assert_eq!(learned(&game), ["two_way_radio"]);
+    screens(&game, |lang, screen| {
+        let line = lang.text("+1 제작법", "+1 recipe");
+        assert!(screen.contains(line), "{screen}");
+    });
+    let copy = reload(&game);
+    assert!(copy.mission.knows_recipe("two_way_radio"));
+    assert_eq!(encode(&copy), encode(&game));
+    refused(
+        &game,
+        &[
+            ("/work_report/lesson", "another".into()),
+            ("/work_report/lesson", "unskilled".into()),
+            (
+                "/learned",
+                serde_json::json!(["two_way_radio", "pointy_stick"]),
+            ),
+        ],
+    );
+}
+
+/// A campaign of the release before keeps its rules: no recipe comes from a
+/// book in reach, and a chapter still teaches a dish without the skill.
+#[test]
+fn an_earlier_campaign_keeps_its_book_rules() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.209.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    raise(&mut game, "cooking", 1);
+    game.replay("+/mayonnaise.").unwrap();
+    assert!(game.crafting.rows(&game.mission).is_empty());
+    let mut unskilled = earlier();
+    unskilled.replay(",56b").unwrap();
+    assert_eq!(learned(&unskilled), ["liver_onion"]);
+    let copy = reload(&unskilled);
+    assert_eq!(encode(&copy), encode(&unskilled));
 }

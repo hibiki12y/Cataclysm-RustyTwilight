@@ -27,7 +27,7 @@ fn a_prior_barter_menu_keeps_its_original_movement_rules() {
 /// the same adjacent square when the menu is opened in a second process.
 #[test]
 fn resume_direction_and_change_posture_without_spending_a_turn() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let menu = crt.replay(&["--campaign", "--replay", "_c_6", "--save", SAVE]);
     assert_eq!(menu["elapsed_moves"], 0);
     assert_eq!(menu["movement"]["posture"], "crouching");
@@ -51,7 +51,7 @@ fn resume_direction_and_change_posture_without_spending_a_turn() {
 /// and returns all of them when the survivor abandons it.
 #[test]
 fn interrupted_batches_keep_their_physical_ingredients() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let first = crt.replay(&[
         "--campaign",
         "--hazard",
@@ -92,7 +92,7 @@ fn interrupted_batches_keep_their_physical_ingredients() {
 /// time, land on the same tile and lead back to the valley on the next step.
 #[test]
 fn both_climb_commands_share_the_tower_fence() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let inside = crt.replay(&[
         "--campaign",
         "--freeform",
@@ -121,7 +121,7 @@ fn both_climb_commands_share_the_tower_fence() {
 /// and support files saved with a UTF-8 BOM and Windows line endings.
 #[test]
 fn replay_files_and_inline_keys_use_the_same_parser() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let keys = "week one.keys";
     let path = crt.dir.join(keys);
     fs::write(&path, "\u{feff}_c\r\n_u\r\n+/pointy stick\r\n").unwrap();
@@ -155,10 +155,12 @@ fn replay_files_and_inline_keys_use_the_same_parser() {
 /// Play seven days from the shipped key file in one go and with a restart
 /// on every line. Verify the real door, companion, camp supplies, combat,
 /// batteries and crop rather than accepting two equally broken replays.
+/// The survivor never eats, so the last two water batches go on too slowly
+/// for one resume and their lines in the key file resume twice.
 #[test]
 #[ignore = "full campaign week with 18 process boundaries"]
 fn a_week_with_a_companion_matches_the_uninterrupted_game() {
-    let crt = Sandbox::new("");
+    let crt = Sandbox::pinned("");
     let keys = "week.keys";
     let script = include_str!("../../data/settlement-week.keys");
     fs::write(crt.dir.join(keys), script).unwrap();

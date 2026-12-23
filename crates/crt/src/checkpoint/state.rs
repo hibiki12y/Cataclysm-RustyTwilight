@@ -473,7 +473,14 @@ impl MissionState {
                         report.target == game.world.player()
                             && game.campaign.as_ref().is_some_and(|c| c.building.is_some())
                     } else {
+                        // A telepad under a site that was taken down can
+                        // throw the survivor away from it.
                         nearby(report.target)
+                            || report.reclaimed.is_some()
+                                && game.world.trap_event().is_some_and(|e| {
+                                    e.position == report.target
+                                        && e.effect == Some(crt_core::TrapEffect::Teleported)
+                                })
                     })
                     && match report.winch {
                         Some(result) => {
@@ -491,6 +498,11 @@ impl MissionState {
                         None =>
                             report.input != HomesteadInput::Gate || !game.ranch_winch(report.target),
                     }
+                    && report.reclaimed.map_or(true, |_| {
+                        report.input == HomesteadInput::Build
+                            && !report.completed
+                            && game.world.build_site_gone(report.target)
+                    })
                     && report.input.available(game)
                     && report.input != HomesteadInput::Inspect
                     && report.moves <= now
@@ -498,7 +510,19 @@ impl MissionState {
                     && report
                         .destination
                         .map_or(true, |d| nearby(d) && d != report.target)
-                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0),
+                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0)
+                    && (report.leftovers == 0
+                        || report.input == HomesteadInput::Build
+                            && report.completed
+                            && game
+                                .world
+                                .in_wave(crt_core::gates::ITEMS_DECONSTRUCTION_CONDITIONS))
+                    && report.takedown.map_or(true, |t| {
+                        game.world.takedowns().next().is_some()
+                            && report.input == HomesteadInput::Build
+                            && report.completed
+                            && t.valid()
+                    }),
                 "invalid homestead report"
             );
             game.campaign
@@ -648,6 +672,57 @@ mod tests {
             assert!(
                 checkpoint::decode_with_maps(&serde_json::to_vec(&file).unwrap(), data, maps)
                     .is_err()
+            );
+        }
+    }
+
+    /// A take-apart report is saved with its numbers, and one that no job
+    /// could leave is refused. Why: a checkpoint stores the report. How: give
+    /// the report of a real campaign a note, then break one rule at a time.
+    #[test]
+    fn a_takedown_report_is_saved_and_checked() {
+        use crate::controls::{HomesteadInput, TakedownNote};
+        use crate::mission::Start;
+        use crt_core::TakedownFailure;
+        let (data, maps) = crate::client::tests::checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(data, Some(maps)).unwrap());
+        session.replay("|7v.").unwrap();
+        let bytes = checkpoint::encode(data, &session).unwrap();
+        type Edit = fn(&mut crate::controls::HomesteadReport);
+        let load = |edit: Edit| {
+            let mut file: FileContents = serde_json::from_slice(&bytes).unwrap();
+            let state = file.game.state.as_mut().unwrap();
+            let report = state.homestead_report.as_mut().unwrap();
+            report.input = HomesteadInput::Build;
+            report.takedown = Some(TakedownNote {
+                placed: 12,
+                above: 3,
+                lost: 1,
+                failed: None,
+            });
+            edit(report);
+            file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
+            checkpoint::decode_with_maps(&serde_json::to_vec(&file).unwrap(), data, maps)
+        };
+        let restored = load(|_| {}).unwrap();
+        let note = restored.mission.homestead_report().unwrap().takedown;
+        assert_eq!(note.map(|n| (n.placed, n.above, n.lost)), Some((12, 3, 1)));
+        let edits: [Edit; 3] = [
+            |r| r.input = HomesteadInput::Switch,
+            |r| r.completed = false,
+            |r| r.takedown.as_mut().unwrap().failed = Some(TakedownFailure::NoBlock),
+        ];
+        for edit in edits {
+            let error = load(edit).err().unwrap();
+            assert!(
+                format!("{error:#}").contains("invalid homestead report"),
+                "{error:#}"
             );
         }
     }

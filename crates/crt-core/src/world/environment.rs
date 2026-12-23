@@ -20,8 +20,8 @@ use super::{
 };
 use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
-use fields::Fields;
 pub(super) use fields::Glow;
+use fields::{Fields, Habits};
 pub use physiology::{EnvironmentalHarm, EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -85,6 +85,10 @@ impl World<'_> {
             data.check_field_types()?;
             rules = data.storm_hash(rules)?;
         }
+        let fuel = self.burns_fuel();
+        if fuel {
+            rules = data.burn_hash(rules)?;
+        }
         self.environment = Some(Environment {
             calendar,
             seed,
@@ -98,7 +102,7 @@ impl World<'_> {
             flash: false,
             harm: Default::default(),
             storm: None,
-            here: Fields::new(&self.map),
+            here: Fields::new(&self.map, fuel),
             parked: BTreeMap::new(),
         });
         self.initialize_sky();
@@ -222,12 +226,13 @@ impl World<'_> {
                 self.inhaled_poison_turn(tick);
             }
             let hazards = self.hazard_fields_enabled();
+            let fuel = self.burns_fuel();
             if hazards {
                 let seconds = tick.min(end) - previous;
                 let e = self.environment.as_mut().expect("enabled");
-                let changed = e.here.age_hazards(&self.map, seconds);
+                let changed = e.here.age_hazards(&self.map, seconds, fuel);
                 for (id, fields) in &mut e.parked {
-                    fields.age_hazards(&self.zones.parked[id].map, seconds);
+                    fields.age_hazards(&self.zones.parked[id].map, seconds, fuel);
                 }
                 if changed {
                     self.invalidate_visibility();
@@ -255,14 +260,15 @@ impl World<'_> {
                     .catalog()
                     .weather_at(e.calendar, e.seed, tick * SECOND);
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
-                let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, hazards);
+                let habits = Habits { hazards, fuel };
+                let field_changed = e.here.tick(&self.map, &next, &mut e.rolls, habits);
                 if layered {
                     // Age sparse, inactive plumes on the same minute as the
                     // active weather. Outdoor fire also responds to rainfall.
                     let rain = if next.rain { next.precipitation } else { 0 };
                     for (id, fields) in &mut e.parked {
                         if !fields.cells.is_empty() {
-                            fields.age(&self.zones.parked[id].map, 1, rain, hazards);
+                            fields.age(&self.zones.parked[id].map, 1, rain, habits);
                         }
                     }
                 }
@@ -298,6 +304,7 @@ impl World<'_> {
 
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
         let layered = self.layered_floors_enabled();
+        let fuel = self.burns_fuel();
         let Some(e) = &mut self.environment else {
             return;
         };
@@ -309,17 +316,18 @@ impl World<'_> {
         let mut next = e
             .parked
             .remove(new)
-            .unwrap_or_else(|| Fields::new(&self.map));
+            .unwrap_or_else(|| Fields::new(&self.map, fuel));
         // Older campaigns compute the entire absence only on return.
         if !layered {
+            let hazards = e.hazards.is_some();
             next.age(
                 &self.map,
                 self.elapsed_moves / MINUTE - paused_at / MINUTE,
                 0,
-                e.hazards.is_some(),
+                Habits { hazards, fuel },
             );
             let missed = e.missed(paused_at, self.elapsed_moves);
-            next.settle(&self.map, missed);
+            next.settle(&self.map, missed, fuel);
         }
         e.parked
             .insert(old.into(), std::mem::replace(&mut e.here, next));

@@ -439,7 +439,10 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             game.continue_from(action);
         }
         Command::Save {} => match slots.apply(Action::Write, game, storage) {
-            Ok(true) => game.notice = Some(Notice::Saved),
+            Ok(true) => {
+                game.forget_refusals();
+                game.notice = Some(Notice::Saved);
+            }
             Ok(false) => return Ok(Reply::Confirm),
             Err(error) => {
                 game.notice = Some(Notice::SaveFailed);
@@ -672,8 +675,12 @@ pub(crate) mod tests {
             table.done(Command::Open { key: ';' }, &mut game);
             table.press(Input::Down, &mut game);
             screens(&game, ("소지품", "CARRIED"));
+            // No save holds the reason under a menu, so it leaves with it.
+            game.vehicle.blocked = true;
+            game.powers.blocked = true;
             table.done(Command::Save {}, &mut game);
             assert_eq!(game.notice, Some(Notice::Saved));
+            assert!(!game.vehicle.blocked && !game.powers.blocked);
             typed.replay("aeddva;s").unwrap();
             same(&table, &typed);
 

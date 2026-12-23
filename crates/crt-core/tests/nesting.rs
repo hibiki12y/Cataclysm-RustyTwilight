@@ -588,8 +588,8 @@ fn a_save_keeps_what_no_player_could_put_there() {
     reload(&data, &w);
 }
 
-/// A package inside another item opens too, and no more opened packages than
-/// the count of a type can hold.
+/// A package inside another item opens too. A unit test beside the rule fills
+/// the count of the opened type, which play cannot do.
 #[test]
 fn a_nested_package_opens_when_emptied() {
     let data = catalog();
@@ -602,15 +602,7 @@ fn a_nested_package_opens_when_emptied() {
     let mut saved = save(&w);
     stuff(&mut saved, pack, hammer);
     let mut w = load(&data, Wave::CURRENT, &saved).unwrap();
-    // No opened package fits while the count of its type is full.
-    let mut full = w.clone();
     let opened = data.item_kind("bag_plastic").unwrap();
-    full.place_item(EAST, opened, u16::MAX).unwrap();
-    let unchanged = save(&full);
-    assert_eq!(full.empty_preview(pack), Err(NestDenial::TooMany));
-    assert_eq!(full.take_out_preview(hammer), Err(NestDenial::TooMany));
-    assert!(full.empty_container(pack).is_err());
-    assert_eq!(save(&full), unchanged);
     let before = elapsed(&w);
     w.empty_container(pack).unwrap();
     assert_eq!(elapsed(&w) - before, 117);

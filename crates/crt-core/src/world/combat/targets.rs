@@ -361,25 +361,29 @@ mod tests {
         }
     }
 
-    /// A shot at the survivor stops at the resident in its way and hurts
-    /// nobody, as before. A dead resident is no target any more.
+    /// In a campaign from before the shared line of fire, a shot at the
+    /// survivor stops at the resident in its way and hurts nobody (line_of_fire.rs
+    /// checks the new rule). A dead resident is no target in any campaign.
     #[test]
     fn a_resident_in_the_way_stops_a_shot_and_a_dead_one_cannot_be_aimed_at() {
-        for wave in [None, Some(Wave::CURRENT)] {
+        let [_, last] = earlier();
+        for wave in [None, last, Some(Wave::CURRENT)] {
             let mut w = range(NOON, wave);
-            for _ in 0..5 {
-                let shot = shoot(&mut w, Target::Player);
-                assert_eq!(shot.defender, Combatant::Player);
-                assert_eq!(shot.result, HitResult::Miss);
+            if wave != Some(Wave::CURRENT) {
+                for _ in 0..5 {
+                    let shot = shoot(&mut w, Target::Player);
+                    assert_eq!(shot.defender, Combatant::Player);
+                    assert_eq!(shot.result, HitResult::Miss);
+                }
+                assert_eq!((w.damage_taken(), w.npc(1).unwrap().hp), (0, 84));
             }
-            assert_eq!((w.damage_taken(), w.npc(1).unwrap().hp), (0, 84));
-            let shots = w.combat_report().unwrap().attacks.len();
+            let shots = w.combat_report().map_or(0, |r| r.attacks.len());
             assert_eq!(w.target_at(at(10, 10)), Some(Target::Resident(1)));
             w.hurt_npc(1, u16::MAX);
             assert_eq!(w.target_at(at(10, 10)), None);
             let (gun, round) = gun();
             w.fire_at(0, Target::Resident(1), gun, round, 0, 0);
-            assert_eq!(w.combat_report().unwrap().attacks.len(), shots);
+            assert_eq!(w.combat_report().map_or(0, |r| r.attacks.len()), shots);
         }
     }
 
