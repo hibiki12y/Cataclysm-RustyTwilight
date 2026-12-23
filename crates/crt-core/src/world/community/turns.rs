@@ -188,8 +188,10 @@ impl World<'_> {
         impact: Impact<'_>,
     ) -> u16 {
         report.damage.extend(impact.unarmored());
-        let lost = report.cap_damage(self.resident(id).hp);
-        self.hurt_npc(id, lost);
+        // A blow without a known part takes the torso.
+        let part = report.part.unwrap_or(BodyPart::Torso);
+        let lost = report.cap_damage(self.resident(id).part_hp(part));
+        self.hurt_part(id, part, lost);
         if self.in_wave(2) {
             // A dead passenger leaves the seat free.
             self.release_dead_riders();
@@ -201,11 +203,7 @@ impl World<'_> {
     /// Lost health without a report, such as from hunger. New attacks use
     /// [`World::hit_resident`].
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
-        let n = self.npc_mut(id);
-        n.hp = n.hp.saturating_sub(damage);
-        if !n.alive() {
-            self.release_resident_gear(id);
-        }
+        self.hurt_part(id, BodyPart::Torso, damage);
     }
 
     pub(in crate::world) fn record_quest_kill(&mut self, kind: ZombieKind<'_>) {
