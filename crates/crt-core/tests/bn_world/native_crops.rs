@@ -298,10 +298,13 @@ fn imported_plants_grow_and_are_harvested_once() {
         assert!(w.harvest(square(at), 0).is_err());
     }
     let snapshot = w.snapshot().unwrap();
-    assert_eq!(
-        text(&restored(&save, &snapshot, farm).snapshot().unwrap()),
-        text(&snapshot)
-    );
+    let mut copy = restored(&save, &snapshot, farm);
+    assert_eq!(text(&copy.snapshot().unwrap()), text(&snapshot));
+    // A load does not bring a harvested crop back.
+    let before = copy.elapsed_moves();
+    assert!(copy.harvest(square((4, 5)), 0).is_err());
+    assert_eq!(copy.elapsed_moves(), before);
+    assert_eq!(text(&copy.snapshot().unwrap()), text(&snapshot));
 }
 
 /// What: a checkpoint keeps every stage, also of a crop on a parked floor,
@@ -541,6 +544,17 @@ fn damaged_imports_are_refused() {
         .unwrap()
         .push(row);
     assert_eq!(error(doubled), "invalid or duplicate BN crop");
+    // A seed without a birthday is as old as this copy of the calendar start.
+    for start in [None, Some(0), Some(i64::MIN)] {
+        let mut moved = saved.clone();
+        match start {
+            Some(start) => moved["cataclysm"] = json!(start),
+            None => {
+                moved.as_object_mut().unwrap().remove("cataclysm");
+            }
+        }
+        assert_eq!(error(moved), "invalid BN calendar start", "{start:?}");
+    }
     let mut older = saved.clone();
     rewind(&mut older, "0.209.0");
     assert_eq!(error(older), "BN crops need newer rules");
@@ -577,4 +591,117 @@ fn earlier_imports_keep_their_ground_seeds() {
         text(&restored(&save, &snapshot, farm).snapshot().unwrap()),
         text(&snapshot)
     );
+}
+
+/// What: a plant of a rack, of fungal seeds and of a marloss seed grows.
+/// Why: the other tests import these only when they are ripe already.
+/// How: import each a move before its first step, wait, reload and ask for
+/// the harvest of each.
+#[test]
+fn racks_and_special_seeds_grow() {
+    use CropStage::*;
+    // mushroom_culture and both special seeds take 14 days for three steps.
+    let step = 2 * E;
+    let files = field(vec![
+        Plot {
+            at: (4, 4),
+            furniture: "f_rack_mushroom_mature",
+            items: vec![seed("mushroom_culture", 3 * step - 1)],
+        },
+        Plot {
+            at: (6, 4),
+            furniture: "f_plant_mature",
+            items: vec![seed("fungal_seeds", 3 * step - 1)],
+        },
+        Plot {
+            at: (4, 5),
+            furniture: "f_plant_mature",
+            items: vec![seed("marloss_seed", 3 * step - 1)],
+        },
+    ]);
+    let save = files.load().unwrap();
+    let mut w = farm(&save);
+    let now = |w: &World<'_>| [(4, 4), (6, 4), (4, 5)].map(|at| stage(w, at));
+    assert_eq!(now(&w), [Mature; 3]);
+    pass(&mut w, 100);
+    assert_eq!(now(&w), [Harvest; 3]);
+    let snapshot = w.snapshot().unwrap();
+    let mut w = restored(&save, &snapshot, farm);
+    assert_eq!(now(&w), [Harvest; 3]);
+    for at in [(6, 4), (4, 5)] {
+        assert_eq!(
+            w.harvest(square(at), 0).unwrap_err().to_string(),
+            "this plant has no ordinary harvest"
+        );
+    }
+    let out = w.harvest(square((4, 4)), 0).unwrap();
+    assert!(!out.is_empty());
+    assert_eq!(furniture(&w, (4, 4)).unwrap(), "f_rack_mushroom");
+}
+
+/// What: duplicate plant rows, ground items on a crop square, a `before` of
+/// null and too many items are refused.
+/// Why: the import takes seed rows away before the other checks see them.
+/// How: spoil a raw save, a normalized import and a snapshot.
+#[test]
+fn crop_rows_and_item_limit_are_checked() {
+    for (rows, expected) in [
+        ("furniture", "invalid or duplicate BN furniture"),
+        ("items", "invalid or duplicate BN stack"),
+    ] {
+        let files = field(vec![plot((4, 4), "f_plant_seed", 0)]);
+        edit_json(&files, MAP, |maps| {
+            let extra = match rows {
+                "furniture" => vec![json!([4, 4, "f_plant_seed"])],
+                _ => vec![json!(4), json!(4), json!([{"typeid":"rock"}])],
+            };
+            maps[0][rows].as_array_mut().unwrap().extend(extra);
+        });
+        let error = format!("{:#}", files.load().unwrap_err());
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let files = field(vec![plot((4, 4), "f_plant_seed", 0)]);
+    let save = files.load().unwrap();
+    let saved = serde_json::to_value(&save).unwrap();
+    let check = |import: &Value| {
+        let save: BnSave = serde_json::from_value(import.clone()).unwrap();
+        save.validate().map_err(|e| e.to_string())
+    };
+    let crop_at = saved["nearby"]["extras"]["crops"][0][0].clone();
+    let mut covered = saved.clone();
+    covered["nearby"]["ground"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([crop_at, saved["nearby"]["ground"][0][1].clone()]));
+    assert_eq!(check(&covered), Err("invalid or duplicate BN crop".into()));
+
+    // Fill the ground up to the limit, then count without the crop.
+    let filled = |rocks: usize| {
+        let mut import = saved.clone();
+        let stack = import["nearby"]["ground"][0][1].as_array_mut().unwrap();
+        let item = stack[0].clone();
+        stack.extend(vec![item; rocks]);
+        import
+    };
+    let (mut fits, mut over) = (0, 20_000);
+    while over - fits > 1 {
+        let half = (fits + over) / 2;
+        match check(&filled(half)) {
+            Ok(()) => fits = half,
+            Err(_) => over = half,
+        }
+    }
+    assert_eq!(check(&filled(over)), Err("too many BN items".into()));
+    let mut without = filled(over);
+    without["nearby"].as_object_mut().unwrap().remove("extras");
+    assert_eq!(check(&without), Ok(()));
+
+    let snapshot = serde_json::to_value(farm(&save).snapshot().unwrap()).unwrap();
+    let mut empty = snapshot;
+    let crops = empty["settlement"]["zones"]["valley"]["crops"]
+        .as_object_mut()
+        .unwrap();
+    crops.values_mut().next().unwrap()["before"] = Value::Null;
+    assert!(serde_json::from_value::<WorldSnapshot>(empty).is_err());
 }
