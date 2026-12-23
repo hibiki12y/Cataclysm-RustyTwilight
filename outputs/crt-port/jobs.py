@@ -18,7 +18,8 @@ BN_SCRIPTS = ("native-save-smoke.py", "capture-native.sh")
 # GiB of each kind before there are SAMPLES peaks of it (measured in wave 2 and in seeded lanes)
 FIRST = {"check": 1.5, "check-ws": 3.8, "suite": 2.8, "crate": 5.5, "client": 4.6, "ws": 6.8, "clippy": 4.3, "cmake": 8, "bn": 6.8}
 OTHER, WIDE_WS = 5, 9.8  # everything else; the tests of the workspace with more than 16 jobs
-LIMITS = {"reserve": 30, "shed": 22, "shed_all": 15, "cpus": 64, "meminfo": "/proc/meminfo"}  # GiB, GiB, GiB, jobs
+# GiB, GiB, GiB, jobs; command_limit: seconds after which a command is ended, because one that hangs keeps its share
+LIMITS = {"reserve": 30, "shed": 22, "shed_all": 15, "cpus": 64, "command_limit": 2 * 3600, "meminfo": "/proc/meminfo"}
 
 
 read = {}  # packages.json at its last change
@@ -279,8 +280,8 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
                 time.sleep(2 * TICK)
             say(f"{n} jobs, {book:.1f} GiB booked for {kind}")
             tell(state="running", jobs=n, since=start)
-            peak, stopped = 0, False
-            while p.poll() is None and not stopped:
+            peak, stopped, late = 0, False, False
+            while p.poll() is None and not stopped and not late:
                 row["use"] = round(tree_gib(p.pid), 2)
                 peak = max(peak, row["use"])
                 replace(mine, row)
@@ -294,15 +295,19 @@ def run(cmd, *, kind=None, jobs=None, prio=1, cwd=None, env=None, log=None, stat
                         sample(cfg)
                 else:
                     sample(cfg)
+                if not stopped and time.time() - start > cfg["command_limit"]:
+                    late = True
+                    end_child()
+                    say(f"ended after {cfg['command_limit'] / 60:.0f} minutes, the limit of one command")
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    if not stopped:
+                    if not stopped and not late:
                         p.wait(TICK)
             if not stopped:
                 end_child()
+                code = 124 if late else p.returncode if p.returncode >= 0 else 128 - p.returncode
                 with open(room / "peaks.jsonl", "a") as f:
                     f.write(json.dumps({"kind": kind, "jobs": n, "peak": peak, "book": row["book"], "seconds": round(time.time() - start), "at": round(start),
-                                        "code": p.returncode, "tag": tag, "cwd": str(cwd or os.getcwd()), "cmd": " ".join(cmd)[-200:]}) + "\n")
-                code = p.returncode if p.returncode >= 0 else 128 - p.returncode
+                                        "code": code if late else p.returncode, "tag": tag, "cwd": str(cwd or os.getcwd()), "cmd": " ".join(cmd)[-200:]}) + "\n")
                 tell(state="done", code=code)
                 return code
             say(f"stopped to give memory back, {peak:.1f} GiB" + ("" if stops == STOPS else "; it starts again by itself"))

@@ -170,6 +170,17 @@ class Pool(unittest.TestCase):
         self.assertIn("out\nerr\n", log.read_text())
         self.assertFalse(list(self.room.glob("run-*")) + list(self.room.glob("wait-*")))
 
+    def test_a_hung_command_ends(self):
+        """A command that waits for ever, for example a client that waits for a key, keeps its jobs and memory. The limit ends it and all below it."""
+        os.environ["CRT_POOL"] = json.dumps(self.limits | {"command_limit": 1})
+        mark = f"8{os.getpid()}"
+        status, log = self.room / "status", self.room / "log"
+        self.assertEqual(jobs.run(["sh", "-c", f"setsid sleep {mark} & sleep {mark}"], status=status, log=log), 124)
+        self.assertEqual(json.loads(status.read_text()), {"state": "done", "code": 124})
+        self.assertIn("the limit of one command", log.read_text())
+        self.assertEqual(subprocess.run(["pgrep", "-f", f"^sleep {mark}"], capture_output=True).returncode, 1)
+        self.assertEqual(jobs.running(self.room), [])
+
     def test_nothing_survives(self):
         """When a supervisor ends in any way, all its programs end, also detached ones, and its booking goes."""
         for n, sig in enumerate((signal.SIGKILL, signal.SIGTERM)):
