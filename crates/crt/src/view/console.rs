@@ -375,7 +375,7 @@ mod tests {
     const WARNING_TEXT: &str =
         "ERROR!  Access denied!  Unauthorized access will be met with lethal force!";
 
-    fn terminal<'w>(security: i32, access_denied: Option<&'w str>) -> TerminalView<'w> {
+    fn terminal(security: i32, access_denied: Option<&str>) -> TerminalView<'_> {
         TerminalView {
             at: Point { x: 1, y: 1 },
             denial: None,

@@ -86,7 +86,7 @@ impl Scene {
     }
 }
 
-fn start<'a>(map: GeneratedMap<'a>, at: Point, wave: Wave, seed: u64) -> World<'a> {
+fn start(map: GeneratedMap<'_>, at: Point, wave: Wave, seed: u64) -> World<'_> {
     let mut world = World::from_frontier(map, 42, at).unwrap();
     world.enable_wave(wave).unwrap();
     world.seed_combat(seed);
