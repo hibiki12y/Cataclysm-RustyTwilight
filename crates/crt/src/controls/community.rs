@@ -1106,6 +1106,9 @@ impl Session<'_> {
             .collect::<Vec<_>>());
         if let Some(npc) = menu.selected(world) {
             info["selected"] = json!(npc.id);
+            if let Some(moves) = world.restock_in(npc.id) {
+                info["restock_in"] = json!(moves);
+            }
             #[cfg(feature = "lua")]
             if menu.lua.as_ref().is_some_and(|s| s.question.is_some()) {
                 return info;

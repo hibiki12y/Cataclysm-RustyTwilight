@@ -12,12 +12,8 @@ use std::sync::OnceLock;
 const PERIOD: u64 = 25_920_000;
 
 fn catalog(option: Option<f64>) -> Catalog {
-    let item = |id: &str, price: u32, volume: &str| {
-        json!({"type":"GENERIC","id":id,"name":id,"volume":volume,"weight":"1 g","price":price})
-    };
-    let group = |id: &str, kind: &str, entries: Value| {
-        json!({"type":"item_group","id":id,"subtype":kind,"entries":entries})
-    };
+    let item = |id: &str, price: u32, volume: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":volume,"weight":"1 g","price":price});
+    let group = |id: &str, kind: &str, entries: Value| json!({"type":"item_group","id":id,"subtype":kind,"entries":entries});
     let one = |id: &str| json!([{"item":id,"prob":1}]);
     let mut rows = vec![
         json!({"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]}),
@@ -83,11 +79,11 @@ fn people() -> CommunityCatalog {
         ("cook", "modest", "half_wet"),
         ("pauper", "no_faction", "rations"),
     ] {
-        rows.push(json!({"type":"npc_class","id":npc,"name":npc,"job_description":"trade",
-            "shopkeeper_item_group":group}));
         rows.push(
-            json!({"type":"npc","id":npc,"name_suffix":npc,"class":npc,"faction":faction}),
+            json!({"type":"npc_class","id":npc,"name":npc,"job_description":"trade",
+            "shopkeeper_item_group":group}),
         );
+        rows.push(json!({"type":"npc","id":npc,"name_suffix":npc,"class":npc,"faction":faction}));
     }
     CommunityCatalog::from_json(&Value::from(rows).to_string()).unwrap()
 }
@@ -147,7 +143,17 @@ fn wait(w: &mut World<'_>, mut moves: u64, step: u64) {
 /// The money of BN is 0.75 % of the wealth, cut to whole cents.
 #[test]
 fn a_shop_spends_a_part_of_the_wealth_of_its_faction() {
-    let wealth = [0, 1, 100, 10_000, 75_000, 10_000_000, 75_000_000, 100_000_000, -5];
+    let wealth = [
+        0,
+        1,
+        100,
+        10_000,
+        75_000,
+        10_000_000,
+        75_000_000,
+        100_000_000,
+        -5,
+    ];
     let cents = wealth.map(money);
     assert_eq!(cents, [0, 0, 0, 75, 562, 75_000, 562_500, 750_000, 0]);
 }
@@ -192,7 +198,10 @@ fn a_shop_draws_one_item_at_a_time() {
     let data = &data().0;
     for seed in 0..100 {
         let mut rolls = Random(seed);
-        assert_eq!(data.draw_one("first", &mut rolls).as_deref(), Some("ration"));
+        assert_eq!(
+            data.draw_one("first", &mut rolls).as_deref(),
+            Some("ration")
+        );
         assert_eq!(data.draw_one("nested", &mut rolls), None);
         assert_eq!(data.draw_one("nothing", &mut rolls), None);
         assert_eq!(data.draw_one("EMPTY_GROUP", &mut rolls), None);
@@ -292,7 +301,10 @@ fn a_resumed_game_has_the_same_goods() {
         resumed = load(shop("general"), &bytes(&resumed)).unwrap();
     }
     assert_eq!(state(&w), (3 * PERIOD, 2));
-    assert_ne!(w.npc(1).unwrap().stock, shop("general").npc(1).unwrap().stock);
+    assert_ne!(
+        w.npc(1).unwrap().stock,
+        shop("general").npc(1).unwrap().stock
+    );
 }
 
 /// A faction of wealth 1 has no money, so the shop keeps the goods that it
@@ -449,7 +461,10 @@ fn an_imported_shop_waits_for_its_saved_time() {
         assert_eq!((stock(&w), state(&w)), (vec![("ration", 3)], (PERIOD, 0)));
     }
     let far = imported(Some(10 * PERIOD));
-    assert_eq!((stock(&far), state(&far)), (vec![("brick", 2)], (PERIOD, 0)));
+    assert_eq!(
+        (stock(&far), state(&far)),
+        (vec![("brick", 2)], (PERIOD, 0))
+    );
 }
 
 /// The shops of the game: their currency pieces follow the wealth and the
