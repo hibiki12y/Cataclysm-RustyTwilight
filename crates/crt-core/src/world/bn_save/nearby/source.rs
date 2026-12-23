@@ -1,14 +1,12 @@
 //! Source paths come exclusively from the player's coordinates. Only committed
 //! SQLite pages are safe to read with immutable=1, which suppresses all sidecars.
+use super::limits::{check_values, ImportLimit, LimitExceeded, MAX_MAP_RECORD, MAX_REGION_RECORD, MAX_TOTAL};
 use anyhow::{ensure, Context, Result};
 use std::{
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
-
-const MAX_RECORD: usize = 8 * 1024 * 1024;
-const MAX_TOTAL: usize = 64 * 1024 * 1024;
 
 fn regular(root: &Path, relative: &str) -> Result<Option<PathBuf>> {
     let mut path = root.to_owned();
@@ -66,22 +64,48 @@ impl Source {
         })
     }
 
+    /// A map, a ceiling or the world options.
     pub(super) fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
-        let limit = self.remaining.min(MAX_RECORD);
-        let bytes = self
-            .record(path, limit)
-            .with_context(|| format!("reading BN world record {path}"))?;
+        self.read_up_to(path, MAX_MAP_RECORD)
+    }
+
+    /// An overmap or `master.gsav`, which hold a whole region.
+    pub(super) fn read_region(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        self.read_up_to(path, MAX_REGION_RECORD)
+    }
+
+    fn read_up_to(&mut self, path: &str, max: usize) -> Result<Option<Vec<u8>>> {
+        let limit = self.remaining.min(max);
+        let too_large = || {
+            let (limit, max) = if limit < max {
+                (ImportLimit::TotalBytes, MAX_TOTAL)
+            } else {
+                (ImportLimit::RecordBytes, max)
+            };
+            LimitExceeded {
+                limit,
+                max: max as u64,
+            }
+        };
+        let bytes = self.record(path, limit, &too_large);
+        let bytes = bytes.with_context(|| format!("reading BN world record {path}"))?;
         if let Some(bytes) = &bytes {
-            ensure!(
-                bytes.len() <= limit,
-                "BN record or total size limit exceeded"
-            );
+            if bytes.len() > limit {
+                return Err(too_large().into());
+            }
+            check_values(bytes)?;
             self.remaining -= bytes.len();
         }
         Ok(bytes)
     }
 
-    fn record(&self, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+    #[cfg_attr(not(feature = "bn-sqlite"), allow(unused_variables))]
+    fn record(
+        &self,
+        path: &str,
+        limit: usize,
+        too_large: &dyn Fn() -> LimitExceeded,
+    ) -> Result<Option<Vec<u8>>> {
         #[cfg(feature = "bn-sqlite")]
         if let Some(db) = self
             .db
@@ -89,18 +113,25 @@ impl Source {
             .filter(|_| !matches!(path, "master.gsav" | "worldoptions.json"))
         {
             let mut query=db.prepare("SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2")?;
-            let mut rows = query.query(rusqlite::params![path, MAX_RECORD])?;
+            let mut rows = query.query(rusqlite::params![path, limit])?;
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
             let compression: Option<String> = row.get(0)?;
-            ensure!(row.get::<_, usize>(1)? <= MAX_RECORD, "oversized BN blob");
+            if row.get::<_, usize>(1)? > limit {
+                return Err(too_large().into());
+            }
             let data = row.get_ref(2)?.as_blob()?;
             let bytes = match compression.as_deref() {
                 None => data.to_vec(),
                 Some("zlib") => {
-                    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, limit)
-                        .map_err(|_| anyhow::anyhow!("invalid or oversized zlib record"))?
+                    use miniz_oxide::inflate::TINFLStatus;
+                    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, limit).map_err(
+                        |e| match e.status {
+                            TINFLStatus::HasMoreOutput => too_large().into(),
+                            _ => anyhow::anyhow!("invalid or oversized zlib record"),
+                        },
+                    )?
                 }
                 _ => anyhow::bail!("unsupported BN compression"),
             };
@@ -158,7 +189,7 @@ fn open_db(root: &Path, path: &Path) -> Result<rusqlite::Connection> {
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
     db.set_limit(
         rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
-        (MAX_RECORD + 4096) as i32,
+        (MAX_REGION_RECORD + 4096) as i32,
     );
     let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name='files' AND type='table')",[],|row|row.get(0))?;
     ensure!(found, "missing BN files table");

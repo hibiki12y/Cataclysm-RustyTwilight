@@ -183,12 +183,12 @@ impl<'a> World<'a> {
                 self.issue_gun_mods(id, to, 1).ok()?;
             }
         }
+        let limit = self.quantity_limit();
         let old = self.items.quantities.get_mut(&from).expect("live item");
         old.total -= 1;
         old.carried -= 1;
-        let new = self.items.quantities.entry(to).or_default();
-        new.total = new.total.checked_add(1)?;
-        new.carried += 1;
+        self.items.add_total(to, 1, limit)?;
+        self.items.quantities.get_mut(&to).expect("reserved kind").carried += 1;
         // A half finished repair was work on the old type.
         if let Some(workshop) = &mut self.items.workshop {
             workshop.forget(id);

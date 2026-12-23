@@ -552,13 +552,13 @@ impl World<'_> {
         if obj.gas_mask.is_some_and(|mask| mask.active) && obj.charges == Some(0) {
             self.items.expiring_filters.push(obj.id);
         }
-        let q = self.items.quantities.entry(kind).or_default();
-        q.total = q
-            .total
-            .checked_add(obj.count)
+        let limit = self.quantity_limit();
+        self.items
+            .add_total(kind, u32::from(obj.count), limit)
             .context("saved quantity overflow")?;
         if obj.position.is_none() && !installed {
-            q.carried += obj.count;
+            let q = self.items.quantities.get_mut(&kind).expect("reserved kind");
+            q.carried += u32::from(obj.count);
         }
         if let Some(altered) = obj.alterations {
             ensure!(
@@ -766,7 +766,7 @@ impl World<'_> {
             ensure!(map.at(position).is_some(), "item outside zone");
             let batch = self.restore_record(rec, ids)?;
             temp.batches.insert(rec.object.id, batch);
-            temp.add_ground(position, batch.kind, batch.count);
+            temp.add_ground(position, batch.kind, u32::from(batch.count));
         }
         Ok(Ground {
             batches: temp.batches,
@@ -822,7 +822,7 @@ impl World<'_> {
                 .quantities
                 .get_mut(&b.kind)
                 .expect("restored item")
-                .carried -= b.count;
+                .carried -= u32::from(b.count);
             self.items.cargo.insert(rec.object.id, b);
         }
         for &id in saved.weapon.iter().chain(&saved.worn) {

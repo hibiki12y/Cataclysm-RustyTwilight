@@ -76,6 +76,10 @@ pub(in crate::world::bn_save) struct Parked {
 }
 
 impl RawVehicle {
+    pub(super) fn part_count(&self) -> usize {
+        self.parts.len()
+    }
+
     pub(super) fn parse(self, at: Point, inventory: &mut Inventory<'_>) -> Result<Parked> {
         use Direction::*;
         const DIR: [Direction; 8] = [
@@ -210,7 +214,7 @@ impl RawVehicle {
                 let level = match contents {
                     [] => count(&p.base)?.unwrap_or(0),
                     [cell] if cell["typeid"] == "battery" => {
-                        count(cell)?.context("missing BN battery charge")?
+                        inventory.child_charges(cell, battery.capacity)?
                     }
                     _ => anyhow::bail!("invalid BN vehicle battery"),
                 };
@@ -229,7 +233,9 @@ impl RawVehicle {
                             .context("missing BN fuel id")?
                             .to_owned(),
                     );
-                    part.charges = count(fuel)?.context("missing BN fuel amount")?;
+                    // A tank is far wider than a portable vessel: keep
+                    // every charge, also the default of a fuel without one.
+                    part.charges = inventory.child_charges(fuel, u32::MAX)?;
                     part.liquid = tanks::read(fuel, inventory)?;
                 } else {
                     ensure!(contents.is_empty(), "multiple BN vehicle fuels");

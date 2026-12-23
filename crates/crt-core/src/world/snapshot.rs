@@ -36,7 +36,7 @@ struct Feedback {
     collapse: Option<super::settlement::Collapse>,
     last_hit: Option<(BodyPart, u16)>,
     target: Option<Kind>,
-    pickups: Vec<(String, u16)>,
+    pickups: Vec<(String, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_pickups: Vec<u64>,
     wear: Option<(u64, String, bool)>,
@@ -850,12 +850,13 @@ impl<'a> World<'a> {
             .iter()
             .map(|(id, n)| {
                 ensure!(*n > 0, "empty pickup record");
+                ensure!(*n <= self.quantity_limit(), "impossible pickup count");
                 Ok((resolve(data, id)?, *n))
             })
             .collect::<Result<_>>()?;
         ensure!(
             (f.own_pickups.is_empty() || self.in_wave(1))
-                && f.own_pickups.len() <= f.pickups.iter().map(|p| usize::from(p.1)).sum()
+                && f.own_pickups.len() as u64 <= f.pickups.iter().map(|p| u64::from(p.1)).sum()
                 && f.own_pickups.iter().all(|id| (1..=last).contains(id)),
             "invalid record of items picked up"
         );

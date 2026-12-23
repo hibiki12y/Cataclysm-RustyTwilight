@@ -15,6 +15,9 @@ mod husbandry;
 mod journal;
 mod lesson;
 mod limits;
+pub(in crate::world) use limits::{MAX_AREAS, MAX_NEW_OBJECTS};
+pub(in crate::world::bn_save) use limits::{check_values, Budget};
+pub use limits::{ImportLimit, LimitExceeded};
 mod memory;
 mod pet_play;
 mod pet_stash;
@@ -30,7 +33,6 @@ pub use study::{NativeSpellPractice, NativeSpellStudy};
 mod floors;
 pub use floors::NativeStairPush;
 mod travel;
-pub(in crate::world) use travel::MAX_AREAS;
 mod residents;
 mod source;
 mod spawns;
@@ -49,7 +51,6 @@ use std::{collections::HashSet, io::Read, path::Path};
 
 const SIDE: u16 = 120;
 const SUB: u16 = 12;
-pub(super) const MAX_ITEMS: usize = 16384;
 type Abs = [i32; 3];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,7 +258,7 @@ impl Nearby {
                     && x.abs_diff(home[0]) % u32::from(SIDE) == 0
                     && y.abs_diff(home[1]) % u32::from(SIDE) == 0
                     && x.abs_diff(home[0]).saturating_add(y.abs_diff(home[1]))
-                        <= u32::from(SIDE) * (travel::MAX_AREAS as u32 - 1)
+                        <= u32::from(SIDE) * (MAX_AREAS as u32 - 1)
             },
             "BN world origin mismatch"
         );
@@ -289,7 +290,6 @@ impl Nearby {
                 "invalid BN monster mission position"
             );
         }
-        ensure!(self.fleet.len() <= 256, "too many BN vehicles");
         self.validate_vehicle_cables()?;
         for vehicle in &self.fleet {
             vehicle.validate(saved)?;
@@ -370,8 +370,11 @@ impl Nearby {
                         furniture: sm.furniture,
                         traps: sm.traps,
                     });
+                    // Also neighbors that are rejected later keep these.
+                    inventory.read.take(sm.spawns.len())?;
                     area.queue_spawns(at, sm.spawns)?;
                     for vehicle in sm.vehicles {
+                        inventory.read.take(1 + vehicle.part_count())?;
                         area.fleet.push(vehicle.parse(at, inventory)?);
                     }
                     ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
@@ -528,6 +531,7 @@ impl BnSave {
         let clipped = save.warnings.take(super::progress::CAPPED_SPELL_XP);
         let body: Value =
             serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
+        drop(text);
         ensure!(
             body.get("current_dimension_id").map_or(true, |id| id == ""),
             "unsupported BN dimension"
@@ -544,7 +548,8 @@ impl BnSave {
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
-            remaining: MAX_ITEMS,
+            items: Budget::new(ImportLimit::WorldItems),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: MAX_STATE_BYTES,
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
@@ -560,9 +565,9 @@ impl BnSave {
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
-        let mut remaining = 4096;
+        let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
-            current.place_queued_spawns(position, &mut inventory, &mut remaining)?;
+            current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
         }
         save.position = Some(position);
         save.nearby = Some(area);
@@ -593,6 +598,7 @@ impl BnSave {
             }
         }
         save.validate()?;
+        save.validate_expansion(data)?;
         let mut preview = save.build_nearby(data)?;
         save.read_native_stash(&body, &preview);
         // A live reading may coexist with an instructor in the backlog.
@@ -739,6 +745,7 @@ impl BnSave {
     pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
         self.validate_dropped_ammo(data)?;
+        self.validate_expansion(data)?;
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)
@@ -749,6 +756,7 @@ impl BnSave {
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
         self.validate_dropped_ammo(world.map.catalog())?;
+        self.validate_expansion(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
         next.tend_fuses();

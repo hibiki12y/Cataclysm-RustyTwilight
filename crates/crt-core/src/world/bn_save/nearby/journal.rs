@@ -564,7 +564,7 @@ impl Journal {
             self.start,
             source.read("worldoptions.json")?.as_deref(),
         )?);
-        let Some(bytes) = source.read("master.gsav")? else {
+        let Some(bytes) = source.read_region("master.gsav")? else {
             ensure!(
                 wanted.is_empty(),
                 "missing BN master.gsav for assigned missions"

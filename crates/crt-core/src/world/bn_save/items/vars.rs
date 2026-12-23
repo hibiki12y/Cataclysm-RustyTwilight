@@ -4,6 +4,7 @@
 //! item of the type has the same one.
 use super::{Inventory, Row};
 use crate::character::{NativeItemState, RobotItemState, StartingItem};
+use crate::Catalog;
 use anyhow::{ensure, Context, Result};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -68,11 +69,15 @@ const CABLE_ENDS: [&str; 8] = [
 
 /// The JSON text of a record. CRT divides a large stack into packs, and each
 /// of them has a copy.
-fn state_size(row: &Row<'_>, state: &NativeItemState) -> usize {
+fn state_size(row: &Row<'_>, data: &Catalog, state: &NativeItemState) -> usize {
+    // The same pack size as the placement, which copies the record.
     let packs = row.raw["charges"]
         .as_u64()
         .filter(|_| row.def.count_by_charges)
-        .map_or(1, |n| n.div_ceil(u64::from(row.def.default_charges.max(1))));
+        .map_or(1, |n| {
+            n.div_ceil(u64::from(crate::world::items::pack_size(data, row.kind)))
+                .max(1)
+        });
     serde_json::to_string(state)
         .map_or(usize::MAX, |text| text.len())
         .saturating_mul(usize::try_from(packs).unwrap_or(usize::MAX))
@@ -164,7 +169,7 @@ impl Inventory<'_> {
             "Variables saved on a liquid were omitted."
         } else if !state.valid() {
             "Oversized item variables were omitted."
-        } else if let Some(left) = self.state_bytes.checked_sub(state_size(row, &state)) {
+        } else if let Some(left) = self.state_bytes.checked_sub(state_size(row, self.data, &state)) {
             self.state_bytes = left;
             return Some(state);
         } else {
@@ -212,7 +217,7 @@ impl Inventory<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Catalog;
+    use crate::world::bn_save::nearby::{Budget, ImportLimit};
     use serde_json::json;
 
     /// Releases before wave 1 ignored `item_vars` of a type. A mod with a
@@ -249,7 +254,8 @@ mod tests {
             cataclysm: 0,
             data,
             warnings: &mut warnings,
-            remaining: 0,
+            items: Budget::new(ImportLimit::WorldItems),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
         };
         let (mut guns, mut typed) = (0, 0);

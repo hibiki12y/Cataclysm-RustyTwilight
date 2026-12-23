@@ -218,6 +218,7 @@ pub use crate::world::NativeModifier;
 pub use crate::world::NativeSpellPractice;
 pub use crate::world::NativeSpellStudy;
 pub use crate::world::NativeStairPush;
+pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::NeedDeath;
 pub use crate::world::Needs;
 pub use crate::world::Outcome;

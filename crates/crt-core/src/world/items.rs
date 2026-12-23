@@ -29,6 +29,7 @@ mod nesting;
 mod overflow;
 pub(super) use overflow::ItemDrop;
 mod profile;
+pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
 mod reliability;
 pub use reliability::{GunCondition, GunEvent, GunFailure};
@@ -65,7 +66,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Outcome, World};
+use super::{gates, Outcome, World};
 use crate::{ArmorStats, BandageStats, Cell, ItemDefinition, Point, Spawn, SpawnKind, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
@@ -180,8 +181,8 @@ impl Batch {
 #[derive(Clone, Debug, Default)]
 struct Quantities {
     /// The placement limit applies across all squares and the inventory together.
-    total: u16,
-    carried: u16,
+    total: u32,
+    carried: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -206,7 +207,7 @@ pub(super) struct Items {
     pub(super) cargo: BTreeMap<u64, Batch>,
     pub(super) last_id: u64,
     /// Cached totals for rendering each visible square.
-    ground: HashMap<Point, Vec<(Item, u16)>>,
+    ground: HashMap<Point, Vec<(Item, u32)>>,
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
@@ -290,18 +291,29 @@ impl Items {
             .collect()
     }
 
-    fn add_ground(&mut self, pos: Point, item: Item, count: u16) {
+    /// Reserve `count` more of a kind. `None` when the limit of this game is
+    /// reached.
+    fn add_total(&mut self, item: Item, count: u32, limit: u32) -> Option<()> {
+        let quantities = self.quantities.entry(item).or_default();
+        quantities.total = quantities
+            .total
+            .checked_add(count)
+            .filter(|&total| total <= limit)?;
+        Some(())
+    }
+
+    fn add_ground(&mut self, pos: Point, item: Item, count: u32) {
         Self::add_to_stacks(self.ground.entry(pos).or_default(), item, count);
     }
 
-    fn add_to_stacks(stacks: &mut Vec<(Item, u16)>, item: Item, count: u16) {
+    fn add_to_stacks(stacks: &mut Vec<(Item, u32)>, item: Item, count: u32) {
         match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
             Ok(index) => stacks[index].1 += count,
             Err(index) => stacks.insert(index, (item, count)),
         }
     }
 
-    fn remove_ground(&mut self, pos: Point, item: Item, count: u16) {
+    fn remove_ground(&mut self, pos: Point, item: Item, count: u32) {
         let stacks = self.ground.get_mut(&pos).expect("occupied square");
         let index = stacks
             .binary_search_by_key(&item, |&(kind, _)| kind)
@@ -320,7 +332,7 @@ impl Items {
         &mut self,
         pos: Point,
         leave: impl Fn(Item) -> bool,
-    ) -> (Vec<(Item, u16)>, Vec<u64>) {
+    ) -> (Vec<(Item, u32)>, Vec<u64>) {
         let Some(mut stacks) = self.ground.remove(&pos) else {
             return Default::default();
         };
@@ -392,6 +404,18 @@ impl Items {
 
 pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
     cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+}
+
+impl World<'_> {
+    /// One kind of item over all maps. Before this package it had to fit in
+    /// 16 bits.
+    pub(in crate::world) fn quantity_limit(&self) -> u32 {
+        if self.in_wave(gates::B_IMPORT_LIMITS) {
+            u32::MAX
+        } else {
+            u16::MAX.into()
+        }
+    }
 }
 
 impl<'a> World<'a> {
@@ -568,8 +592,8 @@ impl World<'_> {
                         .quantities
                         .get(&part)
                         .map_or(0, |q| q.total)
-                        .checked_add(count)
-                        .is_some(),
+                        .checked_add(u32::from(count))
+                        .is_some_and(|total| total <= self.quantity_limit()),
                     "too many factory gun mods"
                 );
                 units = units
@@ -612,18 +636,22 @@ impl World<'_> {
             .last_id
             .checked_add(u64::from(batch.units()))
             .context("item instance ids exhausted")?;
-        let quantities = self.items.quantities.entry(item).or_default();
-        quantities.total = quantities
-            .total
-            .checked_add(count)
+        self.check_new_objects(last)?;
+        let limit = self.quantity_limit();
+        self.items
+            .add_total(item, u32::from(count), limit)
             .with_context(|| format!("too many {item:?} items"))?;
         let first = self.items.last_id + 1;
         self.items.batches.insert(first, batch);
         self.items.last_id = last;
         if let Some(pos) = position {
-            self.items.add_ground(pos, item, count);
+            self.items.add_ground(pos, item, u32::from(count));
         } else {
-            quantities.carried += count;
+            self.items
+                .quantities
+                .get_mut(&item)
+                .expect("reserved kind")
+                .carried += u32::from(count);
         }
         Ok(first)
     }
@@ -669,7 +697,7 @@ impl World<'_> {
     }
 
     /// At most one stack per kind, in objective-first order regardless of placement order.
-    pub fn items_at(&self, pos: Point) -> &[(Item, u16)] {
+    pub fn items_at(&self, pos: Point) -> &[(Item, u32)] {
         self.items.ground.get(&pos).map_or(&[], Vec::as_slice)
     }
 
@@ -720,7 +748,7 @@ impl World<'_> {
     }
 
     /// Carried totals including equipment, in the same order as the ground stacks.
-    pub fn inventory(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
+    pub fn inventory(&self) -> impl Iterator<Item = (Item, u32)> + '_ {
         self.items
             .quantities
             .iter()
@@ -729,7 +757,7 @@ impl World<'_> {
     }
 
     /// Includes the equipped unit, if any.
-    pub fn count(&self, item: Item) -> u16 {
+    pub fn count(&self, item: Item) -> u32 {
         self.items.quantities.get(&item).map_or(0, |q| q.carried)
     }
 
@@ -928,7 +956,7 @@ impl World<'_> {
         }
         let item = self.instance(id).expect("validated pickup");
         self.collect(item);
-        self.last_pickups.push((item.kind, item.count));
+        self.last_pickups.push((item.kind, u32::from(item.count)));
         self.note_own_pickups([id]);
         Outcome::PickedUp(item.kind)
     }
@@ -938,12 +966,12 @@ impl World<'_> {
         let pos = item.position.expect("item on the ground");
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id).position = None;
-        self.items.remove_ground(pos, kind, count);
+        self.items.remove_ground(pos, kind, u32::from(count));
         self.items
             .quantities
             .get_mut(&kind)
             .expect("placed item")
-            .carried += count;
+            .carried += u32::from(count);
     }
 
     /// Preview the selected quantity before choosing a destination.
@@ -1016,12 +1044,12 @@ impl World<'_> {
             }
             self.items.worn.remove(id);
         }
-        self.items.add_ground(position, kind, count);
+        self.items.add_ground(position, kind, u32::from(count));
         self.items
             .quantities
             .get_mut(&kind)
             .expect("carried item")
-            .carried -= count;
+            .carried -= u32::from(count);
         Outcome::Dropped(kind)
     }
 
@@ -1160,7 +1188,7 @@ impl World<'_> {
     }
 
     /// Quantities transferred by the last action, independent of any items already carried.
-    pub fn last_pickups(&self) -> &[(Item, u16)] {
+    pub fn last_pickups(&self) -> &[(Item, u32)] {
         &self.last_pickups
     }
 

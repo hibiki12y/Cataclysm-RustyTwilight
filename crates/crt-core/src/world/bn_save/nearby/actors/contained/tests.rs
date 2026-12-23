@@ -1,5 +1,6 @@
 //! Exercise the same serialized monster and shared item budget as BN.
 use super::*;
+use crate::world::bn_save::nearby::{Budget, ImportLimit};
 use crate::catalog::checkout::data as catalog;
 use crate::SpecialAttack;
 use serde_json::json;
@@ -23,7 +24,8 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             cataclysm: 0,
             turn: TURN,
             warnings: &mut Default::default(),
-            remaining,
+            items: Budget::of(ImportLimit::WorldItems, remaining),
+            read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
         },
     )

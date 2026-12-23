@@ -418,8 +418,8 @@ impl World<'_> {
                 let batch = self.items.isolate(id);
                 let (kind, count) = (batch.kind, batch.count);
                 batch.position = Some(at);
-                self.items.remove_ground(origin, kind, count);
-                self.items.add_ground(at, kind, count);
+                self.items.remove_ground(origin, kind, u32::from(count));
+                self.items.add_ground(at, kind, u32::from(count));
             }
             self.invalidate_visibility();
         }
