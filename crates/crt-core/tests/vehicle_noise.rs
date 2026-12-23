@@ -4,7 +4,9 @@
 //! `play_music` and `play_chimes`.
 use crt_core::{
     vehicles::{Ready, Speaker, VehicleAction, VehicleAction::*, VehicleCatalog},
-    Calendar, Catalog, Direction::East, FieldKind, MapSpec, Point, Wave, World,
+    Calendar, Catalog,
+    Direction::East,
+    FieldKind, MapSpec, Point, Wave, World,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -132,10 +134,9 @@ fn data() -> &'static Catalog {
 }
 
 fn yard(cars: &VehicleCatalog, wave: Wave) -> World<'static> {
-    let spec: MapSpec = serde_json::from_value(
-        json!({"rows":vec![".".repeat(40); 40],"fill_ter":"t_road"}),
-    )
-    .unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(40); 40],"fill_ter":"t_road"}))
+            .unwrap();
     let mut w = World::new(spec.build(data()).unwrap(), p(10, 9)).unwrap();
     w.enable_wave(wave).unwrap();
     w.enable_environment(Calendar::default(), SEED).unwrap();
@@ -250,7 +251,9 @@ fn an_engine_is_as_loud_as_in_bn() {
     let loud = |motor, extra: &[(i16, i16, &str)]| {
         let mut w = started(&cars(motor, extra));
         let idle = second(&mut w);
-        assert!(idle.iter().all(|&v| Some(v) == w.vehicle_loudness(1).map(u64::from)));
+        assert!(idle
+            .iter()
+            .all(|&v| Some(v) == w.vehicle_loudness(1).map(u64::from)));
         let at = w.elapsed_moves();
         let before = heard(&w, at).len();
         drive(&mut w, 1);
@@ -353,7 +356,9 @@ fn an_idling_engine_burns_fuel_and_stops() {
     assert_eq!(burnt(497_500, 10, 0, 60), 8);
     let mut w = fuelled(&cars, &w, 3);
     let now = w.elapsed_moves() / 100;
-    let last = (now + 1..).find(|&s| burnt(497_500, 10, now, s) >= 3).unwrap();
+    let last = (now + 1..)
+        .find(|&s| burnt(497_500, 10, now, s) >= 3)
+        .unwrap();
     for s in now + 1..last {
         assert_eq!(second(&mut w), [31], "second {s}");
     }
@@ -488,7 +493,10 @@ fn a_beeper_beeps_on_even_seconds_of_reversing() {
         drive(&mut w, 0);
         beeps.push((even, heard(&w, at).iter().any(|s| s.2 == 40)));
     }
-    assert!(beeps.iter().all(|&(even, beeped)| even == beeped), "{beeps:?}");
+    assert!(
+        beeps.iter().all(|&(even, beeped)| even == beeped),
+        "{beeps:?}"
+    );
     assert!(beeps.iter().any(|b| b.1));
     let mut dead = edit(&cars, &w, |v| v["battery_j"] = json!(0));
     let speed = dead.vehicle(1).unwrap().speed;
@@ -518,7 +526,9 @@ fn a_stereo_plays_and_drains_the_battery() {
     assert_eq!(second(&mut w), [70]);
     assert_eq!(second(&mut w), [] as [u64; 0]);
     let v = w.vehicle(1).unwrap();
-    assert!(!save(&w)["vehicles"]["vehicles"][0].to_string().contains("noise"));
+    assert!(!save(&w)["vehicles"]["vehicles"][0]
+        .to_string()
+        .contains("noise"));
     assert_eq!(v.battery_j, 0);
     let before = save(&w);
     assert!(w.switch_speaker(1, Speaker::Stereo).is_err());
@@ -547,7 +557,10 @@ fn chimes_sound_together_in_one_second_of_three() {
 /// works at the plain controls of the driver.
 #[test]
 fn a_device_needs_its_control_in_reach() {
-    let far = cars("v6", &[(-3, 1, "panel"), (1, 0, "stereo"), (1, 0, "horn_car")]);
+    let far = cars(
+        "v6",
+        &[(-3, 1, "panel"), (1, 0, "stereo"), (1, 0, "horn_car")],
+    );
     let mut w = parked(&far);
     let state = w.vehicle_speaker(1, Speaker::Stereo).unwrap();
     assert_eq!(state.ready, Ready::Unreachable);

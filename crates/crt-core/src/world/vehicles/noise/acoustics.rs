@@ -191,7 +191,7 @@ fn spew(
             break;
         }
     }
-    Some(([x, y], (joules / 10_000.0).max(1.0).min(3.0) as u8))
+    Some(([x, y], (joules / 10_000.0).clamp(1.0, 3.0) as u8))
 }
 
 /// One turn of `noise_and_smoke`, or `None` without a running combustion
@@ -322,8 +322,7 @@ mod tests {
             let fuel = data.parts()[engine].fuels[0].clone();
             let mut v = truck(&data, &[(engine, [0, 0]), ("tank_medium", [1, 0])]);
             v.parts[1].fuel = Some(fuel);
-            let loud =
-                |v: &Vehicle| [10, 500, 1000].map(|load| volume(v, &data, load).unwrap());
+            let loud = |v: &Vehicle| [10, 500, 1000].map(|load| volume(v, &data, load).unwrap());
             assert_eq!(loud(&v), plain, "{engine}");
             v.parts.push(VehiclePart::new("muffler", [-1, 0], 50));
             assert_eq!(loud(&v), muffled, "{engine}");
@@ -350,11 +349,9 @@ mod tests {
     fn only_the_best_muffler_counts() {
         let data = real();
         let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
-        v.parts
-            .push(VehiclePart::new("muffler", [0, 1], 25));
+        v.parts.push(VehiclePart::new("muffler", [0, 1], 25));
         assert_eq!(volume(&v, &data, 1000), Some(50));
-        v.parts
-            .push(VehiclePart::new("muffler", [0, 2], 50));
+        v.parts.push(VehiclePart::new("muffler", [0, 2], 50));
         assert_eq!(volume(&v, &data, 1000), Some(28));
         // Both at load 25000: the smoke certainly leaves, past the muffler.
         let mut rolls = Random(3);
@@ -459,7 +456,8 @@ mod tests {
         let data = real();
         let mut v = truck(&data, &[("engine_v6", [0, 0]), ("tank_medium", [1, 0])]);
         assert_eq!(idle_load(&v, &data), Some(10));
-        v.parts.push(VehiclePart::new("alternator_truck", [2, 0], 1));
+        v.parts
+            .push(VehiclePart::new("alternator_truck", [2, 0], 1));
         assert_eq!(idle_load(&v, &data), Some(10));
         v.parts[2].offset = [0, 0];
         assert_eq!(idle_load(&v, &data), Some(15));

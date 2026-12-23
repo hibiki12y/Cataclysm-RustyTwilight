@@ -11,12 +11,7 @@ use super::{
     systems::{Case, Ride, System},
     BrokenPart, PartDefinition, Vehicle, VehicleCatalog, VehiclePart, World,
 };
-use crate::{
-    random::Random,
-    world::gates,
-    FieldKind,
-    Point, MOVES_PER_TURN,
-};
+use crate::{random::Random, world::gates, FieldKind, Point, MOVES_PER_TURN};
 pub(super) use acoustics::{appetite, sip};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -276,10 +271,7 @@ impl World<'_> {
             .into_iter()
             .filter(|&(_, _, bell)| bell || charged)
             .collect();
-        ensure!(
-            !horns.is_empty(),
-            "you honk the horn, but nothing happens"
-        );
+        ensure!(!horns.is_empty(), "you honk the horn, but nothing happens");
         let at = self.elapsed_moves;
         for (offset, volume, _) in horns {
             self.sound_mount(&v, offset, volume, at);
@@ -422,7 +414,9 @@ fn depart(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>) -> Result
     if v.speed < 0 && world.charged(v.id) {
         let even = world.tank_turn() % 2 == 0;
         for (part, def) in acoustics::active(&old, data) {
-            let skipped = def.flags.contains(if even { "EVENTURN" } else { "ODDTURN" });
+            let skipped = def
+                .flags
+                .contains(if even { "EVENTURN" } else { "ODDTURN" });
             if def.flags.contains("BEEPER") && !skipped {
                 world.sound_mount(&old, part.offset, loudness(acoustics::bonus(def)), at);
             }
@@ -531,7 +525,6 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {
