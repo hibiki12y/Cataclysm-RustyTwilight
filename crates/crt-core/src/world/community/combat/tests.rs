@@ -386,10 +386,11 @@ fn a_hostile_resident_fights_the_survivor_the_same_after_every_load() {
 /// A fire near a resident without any foe makes them step away for 5 turns.
 #[test]
 fn a_resident_shies_from_a_fire() {
-    let (mut w, id) = start(&Setup {
+    let setup = Setup {
         outdoors: true,
         ..Setup::default()
-    });
+    };
+    let (mut w, id) = start(&setup);
     let now = w.elapsed_moves;
     w.add_field(at(8), FieldKind::Fire, 1).unwrap();
     turn(&mut w);
@@ -398,6 +399,12 @@ fn a_resident_shies_from_a_fire() {
     assert_eq!(state(&w, id).threat, [0; 8]);
     assert_ne!(w.npc(id).unwrap().position, at(6));
     assert_eq!(w.resident_mood(id), Some(ResidentMood::AvoidingFire));
+    let save = bytes(&w);
+    let mut loaded = load(&setup, &save).unwrap();
+    assert_eq!(bytes(&loaded), save);
+    turn(&mut w);
+    turn(&mut loaded);
+    assert_eq!(bytes(&w), bytes(&loaded));
 }
 
 /// Every stored value is checked on a load: a time beyond the longest effect,
@@ -471,4 +478,75 @@ fn an_earlier_release_fights_as_before() {
         assert!(damage.iter().all(|&d| d == 10), "{wave:?} {damage:?}");
         assert!(!bytes(&w).contains("\"combat\":{\"d"));
     }
+}
+
+/// An imported resident keeps the bravery of the BN save, which is a signed
+/// char there, and BN reads all four members of the personality or none.
+#[test]
+fn an_imported_resident_keeps_the_saved_bravery() {
+    let dir = std::env::temp_dir().join(format!("crt-bravery-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
+    let write = |file: &str, row: Value| {
+        std::fs::write(dir.join(file), format!("# version 30\n{row}")).unwrap();
+    };
+    write(
+        "test.sav",
+        json!({"turn":123,"player":{"id":1,"name":"Explorer","abs_pos":[-7,-7,0],
+            "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
+            "active_monsters":[]}),
+    );
+    let person = |id: u32, personality: Value| {
+        json!({"name":format!("Neighbor {id}"),"id":id,"abs_pos":[-6 - i64::from(id),-7,0],
+            "my_fac":"no_faction","myclass":"NC_SCAVENGER","attitude":1,"str_max":9,
+            "personality":personality,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},
+            "inv":[{"typeid":"hammer"}],"body":{"torso":{"hp_cur":43,"hp_max":87}}})
+    };
+    let all = |bravery: i64| json!({"aggression":0,"bravery":bravery,"collector":0,"altruism":0});
+    write(
+        "o.-1.-1",
+        json!({"layers":vec![json!([["field",32399],["house_01",1]]);21],
+            "npcs":[person(2, all(15)), person(3, all(-11)), person(4, all(200)),
+                person(5, json!({"aggression":0,"bravery":9}))]}),
+    );
+    std::fs::write(
+        dir.join("maps/-1.-1.0/-1.-1.0.map"),
+        json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],
+            "furniture":[],"items":[],"vehicles":[]}])
+        .to_string(),
+    )
+    .unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let catalog = Catalog::load(&root).unwrap();
+    let save = crate::BnSave::load_world(&dir.join("test.sav"), &catalog);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let save = save.unwrap();
+    let mut w = save.build_nearby(&catalog).unwrap();
+    w.import_bn_save(&save).unwrap();
+    w.enable_vehicles(catalog.vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    let bravery: Vec<(String, i32)> = w
+        .npcs()
+        .map(|n| (n.name.clone(), w.bravery_of(n.id)))
+        .collect();
+    let expected = [15, -11, -56, 0];
+    assert_eq!(bravery.len(), 4, "{bravery:?}");
+    for (name, value) in bravery {
+        let id: usize = name.strip_prefix("Neighbor ").unwrap().parse().unwrap();
+        assert_eq!(value, expected[id - 2], "{name}");
+    }
+}
+
+/// A companion counts the survivor beside them as help: BN takes half of the
+/// survivor's strength off the danger before the factor of a tenth.
+#[test]
+fn a_companion_counts_the_survivor_as_help() {
+    let (mut w, id) = start(&Setup {
+        player: 5,
+        foes: &[("ogre", 10), ("ogre", 11)],
+        ..Setup::default()
+    });
+    w.npc_mut(id).duty = Duty::Follow;
+    turn(&mut w);
+    assert_eq!(state(&w, id).danger, 28_496);
 }
