@@ -445,19 +445,61 @@ fn forged_movement_state_is_refused() {
     }
 }
 
-/// A campaign without the wave keeps the plain pursuit: the fence stops the
-/// climber, the biter stays beside its victim, and nothing new is saved.
+/// A campaign without the wave keeps the plain pursuit: the fence and the
+/// wall stop as before, nobody pushes or flees, and nothing new is saved. The
+/// squares, the credit and both random streams below were recorded with the
+/// source from before these rules, across a save in the middle.
 #[test]
 fn earlier_campaigns_do_not_change() {
-    let mut w = bare(&[".....F..."], p(0, 0), None);
-    w.spawn_monster(p(6, 0), "climber").unwrap();
-    w.advance_time(300).unwrap();
-    assert_eq!(at(&w, 0), p(6, 0));
-    let mut w = bare(&["....."], p(0, 0), None);
-    w.spawn_monster(p(1, 0), "biter").unwrap();
-    w.advance_time(300).unwrap();
-    assert_eq!(at(&w, 0), p(1, 0));
-    assert!(save(&w)["zones"][0]["monsters"][0]["timers"]["state"].is_null());
+    let rows = ["..........", "....F.....", "..........", "......#..."];
+    let start = [
+        (p(2, 1), "biter"),
+        (p(8, 1), "climber"),
+        (p(7, 3), "walker"),
+        (p(5, 2), "pusher"),
+    ];
+    let mut w = bare(&rows, p(0, 0), None);
+    for (at, id) in start {
+        w.spawn_monster(at, id).unwrap();
+    }
+    let run = |w: &mut World<'static>, turns: std::ops::Range<u32>| {
+        turns
+            .map(|turn| {
+                w.advance_time(if turn % 2 == 0 { 70 } else { 130 })
+                    .unwrap();
+                let squares = w.monsters().iter().map(|m| (m.position.x, m.position.y));
+                squares.collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = run(&mut w, 0..4);
+    assert_eq!(
+        first,
+        [
+            [(2, 1), (7, 1), (7, 3), (5, 2)],
+            [(1, 1), (5, 1), (7, 3), (3, 2)],
+            [(1, 1), (5, 1), (7, 3), (3, 2)],
+            [(1, 1), (3, 0), (7, 3), (2, 1)],
+        ]
+    );
+    let saved: WorldSnapshot = serde_json::from_value(save(&w)).unwrap();
+    let mut w = bare(&rows, p(0, 0), None);
+    for (at, id) in start {
+        w.spawn_monster(at, id).unwrap();
+    }
+    w.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    let rest = run(&mut w, 4..12);
+    assert_eq!(rest[0], [(1, 1), (2, 0), (7, 3), (2, 1)]);
+    assert_eq!(rest[1], [(1, 1), (1, 0), (7, 3), (1, 2)]);
+    assert_eq!(rest[7], [(1, 1), (1, 0), (7, 3), (0, 1)]);
+    let saved = save(&w);
+    assert_eq!(saved["combat"]["rolls"], 12_722_868_088_643_346_471_u64);
+    assert_eq!(saved["combat"]["armor"], 7_021_795_094_451_679_849_u64);
+    let monsters = &saved["zones"][0]["monsters"];
+    assert_eq!(monsters[1]["credit"], 5800);
+    for m in monsters.as_array().unwrap() {
+        assert!(m["timers"].is_null());
+    }
 }
 
 /// BN charges the victim of every trample, an immobile one too, and sets no

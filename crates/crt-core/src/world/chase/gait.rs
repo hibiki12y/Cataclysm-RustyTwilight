@@ -753,18 +753,29 @@ impl<'a> World<'a> {
 
     /// The most a monster may owe for the movement rules, in hundredths of a
     /// move. BN sets no bound, and pushes can add up: every pusher may charge
-    /// the same victim again, an immobile one included. So with them only the
-    /// limit by elapsed time holds. Without them only a crossing owes.
+    /// the same victim again, an immobile one included. So once a game has
+    /// somebody who pushes, or a dead one who may have, only the limit by
+    /// elapsed time holds. Otherwise only a crossing owes.
     pub(in crate::world) fn gait_debt_limit(&self, m: &Monster<'_>) -> u64 {
         if !self.in_wave(gates::COMBAT_MONSTER_GAIT) {
             0
-        } else if self.advanced_tactics_enabled() {
+        } else if self.advanced_tactics_enabled() && self.may_have_pushed() {
             u64::MAX
         } else if self.gait_flag(m, "CLIMBS") || self.gait_flag(m, "FLIES") {
             150 * u64::from(MOVES_PER_TURN)
         } else {
             0
         }
+    }
+
+    fn may_have_pushed(&self) -> bool {
+        let parked = self.zones.parked.values().flat_map(|z| &z.monsters);
+        self.ended_lives() > 0
+            || self
+                .zombies
+                .iter()
+                .chain(parked)
+                .any(|m| self.gait_flag(m, "PUSH_MON"))
     }
 
     fn knock_down(&mut self, index: usize, now: u64, turns: u32) {
