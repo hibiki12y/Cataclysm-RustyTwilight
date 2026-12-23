@@ -134,13 +134,26 @@ impl World<'_> {
             self.active_explosives().is_empty(),
             "active explosive aboard"
         );
+        ensure!(
+            !self.vehicle_tows().iter().any(|t| t.towed == v.id),
+            "a towed vehicle cannot leave its tower"
+        );
+        // Both vehicles of a line cross together or neither does.
+        let towed = self.towed_by_vehicle(v.id).cloned();
+        let mounts = |v: &Vehicle| {
+            v.parts
+                .iter()
+                .filter_map(|part| v.position(part.offset))
+                .collect::<Vec<_>>()
+        };
+        let towed_mounts = towed.as_ref().map(mounts).unwrap_or_default();
         let mut fresh = None;
         let mut population = None;
         let (id, gate, entrance) = match route {
             Route::Native => self
                 .native_vehicle_crossing(
                     direction,
-                    v.parts.iter().filter_map(|part| v.position(part.offset)),
+                    mounts(v).into_iter().chain(towed_mounts.iter().copied()),
                 )
                 .context("no aligned saved BN vehicle crossing")?,
             Route::Roads(route) => {
@@ -201,6 +214,7 @@ impl World<'_> {
         };
         let extent = std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|part| v.position(part.offset)))
+            .chain(towed_mounts.iter().copied())
             .map(|p| along(p).abs_diff(along(gate)))
             .max()
             .context("no mounts")?;
@@ -225,52 +239,84 @@ impl World<'_> {
             map.at(next.origin).is_some(),
             "vehicle origin outside region"
         );
-        for part in &next.parts {
-            let end = next
-                .position(part.offset)
-                .context("vehicle outside region")?;
-            let start = match direction {
-                East | West => Point {
-                    x: entrance.x,
-                    ..end
-                },
-                _ => Point {
-                    y: entrance.y,
-                    ..end
-                },
-            };
-            for p in std::iter::once(start).chain(start.line_to(end)) {
-                let square = self.rolling_cost(&next, map, p);
-                let taken = if square.is_none() {
-                    Some("terrain")
-                } else if self.vehicle_in_zone(&id, p).is_some() {
-                    Some("vehicle")
-                } else if self.npc_in_zone(&id, p).is_some() {
-                    Some("NPC")
-                } else if monsters.iter().any(|m| m.position == p) {
-                    Some("monster")
-                } else {
-                    None
+        // The towed vehicle keeps its place behind the tower.
+        let towed_next = towed
+            .as_ref()
+            .map(|towed| -> Result<Vehicle> {
+                let shifted = |at: u16, to: u16, from: u16| {
+                    u16::try_from(i32::from(at) + i32::from(to) - i32::from(from))
+                        .context("towed vehicle outside region")
                 };
-                if let Some(reason) = taken {
-                    anyhow::bail!("blocked vehicle entrance by {reason} at {p:?}");
+                let mut moved = towed.clone();
+                moved.origin = Point {
+                    x: shifted(towed.origin.x, next.origin.x, v.origin.x)?,
+                    y: shifted(towed.origin.y, next.origin.y, v.origin.y)?,
+                };
+                moved.zone.clone_from(&id);
+                Ok(moved)
+            })
+            .transpose()?;
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            for part in &arriving.parts {
+                let end = arriving
+                    .position(part.offset)
+                    .context("vehicle outside region")?;
+                let start = match direction {
+                    East | West => Point {
+                        x: entrance.x,
+                        ..end
+                    },
+                    _ => Point {
+                        y: entrance.y,
+                        ..end
+                    },
+                };
+                for p in std::iter::once(start).chain(start.line_to(end)) {
+                    let square = self.rolling_cost(arriving, map, p);
+                    let taken = if square.is_none() {
+                        Some("terrain")
+                    } else if self.vehicle_in_zone(&id, p).is_some() {
+                        Some("vehicle")
+                    } else if self.npc_in_zone(&id, p).is_some() {
+                        Some("NPC")
+                    } else if monsters.iter().any(|m| m.position == p) {
+                        Some("monster")
+                    } else {
+                        None
+                    };
+                    if let Some(reason) = taken {
+                        anyhow::bail!("blocked vehicle entrance by {reason} at {p:?}");
+                    }
+                    *cost = square.map_or(*cost, |square| square.max(*cost));
                 }
-                *cost = square.map_or(*cost, |square| square.max(*cost));
             }
         }
         // Sweep the source half too. A narrow trailer must not drag an
         // offset load through a wall just because its nose is at the gate.
-        for part in &v.parts {
-            let at = v.position(part.offset).context("invalid departure mount")?;
-            let end = match direction {
-                East | West => Point { x: gate.x, ..at },
-                _ => Point { y: gate.y, ..at },
-            };
-            for p in at.line_to(end) {
-                let square = self
-                    .open_square(v, p)
+        for leaving in std::iter::once(&*v).chain(&towed) {
+            for part in &leaving.parts {
+                let at = leaving
+                    .position(part.offset)
+                    .context("invalid departure mount")?;
+                let end = match direction {
+                    East | West => Point { x: gate.x, ..at },
+                    _ => Point { y: gate.y, ..at },
+                };
+                for p in at.line_to(end) {
+                    // The two do not block each other: they move as one.
+                    let partner = self
+                        .vehicle_at(p)
+                        .filter(|o| {
+                            o.id != leaving.id
+                                && (o.id == v.id || towed.as_ref().is_some_and(|t| o.id == t.id))
+                        });
+                    let square = match partner {
+                        Some(_) => self.rolling_cost(leaving, &self.map, p),
+                        None => self.open_square(leaving, p),
+                    }
                     .with_context(|| format!("blocked departure lane {p:?}"))?;
-                *cost = (*cost).max(square);
+                    *cost = (*cost).max(square);
+                }
             }
         }
         // Commit the two halves only after both lanes pass obstruction
@@ -288,6 +334,12 @@ impl World<'_> {
         let arrival = next.seat(data).context("missing arrival seat")?;
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
+        if let Some(towed) = towed_next {
+            // UNMOUNT_ON_MOVE cables stay behind with the departing map.
+            report.produced.extend(self.shed_vehicle_cables(towed.id));
+            let id = towed.id;
+            *self.vehicle_mut(id) = towed;
+        }
         self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);

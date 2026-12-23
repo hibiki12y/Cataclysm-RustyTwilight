@@ -312,6 +312,14 @@ impl VehicleFeedback {
         {
             return false;
         }
+        if self.produced == 0 {
+            // Damage can take a tow line away at any later time.
+            match world.vehicle_tows().iter().find(|t| t.item == cable.item) {
+                Some(t) => return t.involves(self.id) && t.involves(cable.other),
+                None if world.is_tow_cable(cable.item) => return true,
+                None => {}
+            }
+        }
         let link = world.vehicle_cables().iter().find(|link| {
             (link.a == self.id && link.b == cable.other)
                 || (link.b == self.id && link.a == cable.other)

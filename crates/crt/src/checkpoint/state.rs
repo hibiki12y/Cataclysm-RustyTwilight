@@ -237,7 +237,8 @@ impl MissionState {
                                         .world
                                         .boarded_vehicle()
                                         .is_some_and(|v| v.id == report.id)
-                                    && report.produced < game.world.vehicles().count(),
+                                    // One more than the cables for a tow line.
+                                    && report.produced <= game.world.vehicles().count(),
                             VehicleInput::Remove | VehicleInput::Fold | VehicleInput::Cables =>
                                 report.produced == 1,
                             _ => false,
