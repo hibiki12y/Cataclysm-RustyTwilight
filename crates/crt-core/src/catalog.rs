@@ -20,7 +20,7 @@ mod dreams;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
 mod emit;
-mod enchantments;
+pub(crate) mod enchantments;
 mod environment;
 mod fluid;
 mod food;
@@ -285,6 +285,7 @@ pub struct Catalog {
     furniture: Definitions,
     benches: workbench::Benches,
     items: items::ItemCatalog,
+    relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
@@ -1235,6 +1236,7 @@ impl Sources {
             moods: self.moods,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
+            relics: enchantments::resolve(&items.passives, &self.enchantments),
             items,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),

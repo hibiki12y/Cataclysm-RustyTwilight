@@ -1,6 +1,7 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
 use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
+use crate::world::enchantments::MeleeRelic;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
     random::Random, BodyPart, DamageType, Item, MonsterCombat, Outcome, Survivor, World,
@@ -84,6 +85,7 @@ struct Weapon<'a> {
     empty: bool,
     natural: NaturalDamage,
     condition_multiplier: f32,
+    relic: MeleeRelic,
 }
 
 fn cutting_scale(skill: u8) -> f32 {
@@ -110,21 +112,29 @@ impl Weapon<'_> {
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
-                let penetration = penetration
-                    .saturating_add(
-                        if technique
-                            .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
-                        {
-                            u32::from(survivor.strength)
-                        } else {
-                            0
+                let attack = self
+                    .profile
+                    .and_then(|p| p.unit(kind))
+                    .map_or(0, |u| u32::from(u.penetration));
+                // `penetration` is what a critical cut adds after the relic.
+                let strength = if technique
+                    .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
+                {
+                    u32::from(survivor.strength)
+                } else {
+                    0
+                };
+                let extra = penetration.saturating_add(strength);
+                let penetration = self
+                    .relic
+                    .penetration(kind, attack, bonus.penetration)
+                    .map_or_else(
+                        || {
+                            extra
+                                .saturating_add_signed(bonus.penetration)
+                                .saturating_add(attack)
                         },
-                    )
-                    .saturating_add_signed(bonus.penetration)
-                    .saturating_add(
-                        self.profile
-                            .and_then(|p| p.unit(kind))
-                            .map_or(0, |u| u32::from(u.penetration)),
+                        |changed| changed.saturating_add(extra),
                     );
                 let armor_multiplier = armor_multiplier
                     * self
@@ -169,6 +179,7 @@ impl Weapon<'_> {
         }
         let floor = (strength / 20.0).min(1.0) * weapon;
         let amount = floor + (weapon - floor) * fraction() + f32::from(self.natural.bash);
+        let amount = self.relic.damage(DamageType::Bash, amount);
         if crit {
             scale *= 1.5;
         }
@@ -205,6 +216,7 @@ impl Weapon<'_> {
                 self.natural.stab
             };
             let amount = i32::from(base) + i32::from(extra) + buffs.damage(edge).flat;
+            let amount = self.relic.damage(edge, amount as f32) as i32;
             if amount <= 0 {
                 continue;
             }
@@ -227,11 +239,15 @@ impl Weapon<'_> {
             if matches!(kind, DamageType::Bash | DamageType::Cut | DamageType::Stab) {
                 continue;
             }
-            if self.profile.is_none() && !matches!(kind, DamageType::Heat | DamageType::Electric) {
+            if self.profile.is_none()
+                && !matches!(kind, DamageType::Heat | DamageType::Electric)
+                && !self.relic.adds(kind)
+            {
                 continue;
             }
             let base = self.profile.map_or(0, |p| p.amount(kind, self.level));
             let amount = i32::from(base) + buffs.damage(kind).flat;
+            let amount = self.relic.damage(kind, amount as f32) as i32;
             if amount > 0 {
                 let mult = if crit && self.profile.is_some() {
                     1.5
@@ -335,6 +351,7 @@ impl<'a> World<'a> {
                 condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
             }
         }
+        let relic = self.relic_melee(weapon.and_then(|k| self.preferred_gear_id(k)));
         let Some(kind) = weapon else {
             let [bash, cutting, piercing] = if current {
                 [0; 3]
@@ -355,6 +372,7 @@ impl<'a> World<'a> {
                     Default::default()
                 },
                 condition_multiplier,
+                relic,
                 to_hit: 0,
                 bash,
                 piercing,
@@ -438,6 +456,7 @@ impl<'a> World<'a> {
                 Default::default()
             },
             condition_multiplier,
+            relic,
         }
     }
 
@@ -1151,6 +1170,7 @@ mod tests {
             empty: true,
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
+            relic: Default::default(),
         };
         for (dexterity, perception, glancing, clean) in [
             (8, 8, 0.06125, 0.215625),
@@ -1173,5 +1193,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Checks: a relic that doubles the cut penetration does not double the 5
+    /// points of a critical cut. Why: roll_cut_damage adds them after the
+    /// weapon's values. How: a blade without penetration of its own hits
+    /// armor critically, with and without the relic.
+    #[test]
+    fn a_relic_factor_leaves_the_critical_penetration() {
+        let blade = |relic| Weapon {
+            profile: None,
+            level: 0,
+            attack_skill: 0,
+            bash_skill: 0,
+            cut_skill: 0,
+            stab_skill: 0,
+            to_hit: 0,
+            bash: 0,
+            edge: DamageType::Cut,
+            cutting: 40,
+            piercing: 0,
+            unarmed: false,
+            empty: false,
+            natural: NaturalDamage::default(),
+            condition_multiplier: 1.,
+            relic,
+        };
+        let survivor = Survivor {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina: 0,
+        };
+        let records = serde_json::json!([{"type":"MONSTER","id":"plate","hp":50,
+            "speed":100,"melee_dice":1,"melee_dice_sides":1,"melee_skill":1,
+            "aggression":0,"morale":0,"vision_day":1,"vision_night":1,"armor_cut":20}]);
+        let data = crate::Catalog::from_json(&records.to_string()).unwrap();
+        let armored = &data.monster_definition("plate").expect("monster").combat;
+        let cut = |relic| {
+            let buffs = Default::default();
+            blade(relic).roll(survivor, true, None, Some(armored), None, &buffs)
+        };
+        let doubled = MeleeRelic::multiplying_penetration(DamageType::Cut, 1.);
+        assert_eq!(cut(doubled), cut(MeleeRelic::default()));
     }
 }

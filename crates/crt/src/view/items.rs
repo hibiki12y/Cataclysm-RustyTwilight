@@ -292,8 +292,13 @@ impl View {
         let show_food = world.needs().is_some()
             && menu.pour_from.is_none()
             && items.iter().any(|it| world.food(it.id).is_some());
-        let detail_rows =
-            u16::from(show_details) + u16::from(world.combat_enabled()) + 3 * u16::from(show_food);
+        let relics = items
+            .iter()
+            .any(|it| !world.unsupported_relic_values(it.id).is_empty());
+        let detail_rows = u16::from(show_details)
+            + u16::from(world.combat_enabled())
+            + 3 * u16::from(show_food)
+            + super::relics::RELIC_ROWS * u16::from(relics);
         let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
@@ -475,6 +480,11 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
+        if let Some(it) = selected {
+            let values = world.unsupported_relic_values(it.id);
+            let rows = self.relic_note(&values, width);
+            lines.extend(rows.iter().map(|row| self.paint(AMBER, line(row))));
+        }
         if show_food && !menu.aiming && !menu.editing {
             if let Some((id, food)) = selected.and_then(|it| Some((it.id, world.food(it.id)?))) {
                 lines.extend(self.food_details(world, id, food, width));

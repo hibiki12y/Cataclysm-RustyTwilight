@@ -338,6 +338,7 @@ impl World<'_> {
                 ))?;
             }
             self.record_uses(kind, &mut hash)?;
+            self.record_relic_rules(kind, &mut hash)?;
             if self.ranged_enabled() {
                 hash.record(&(
                     data.gun_stats(kind),

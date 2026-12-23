@@ -338,6 +338,9 @@ pub(super) struct ItemCatalog {
     definitions: definitions::Definitions,
     /// Sparse index for the fast path between global charging ticks.
     timed_cells: Vec<(Item, u64)>,
+    /// `relic_data.passive_effects`, those of the parents first, and whether
+    /// the type is the powered form of a tool, which has `revert_to`.
+    pub(super) passives: BTreeMap<Item, (Vec<Value>, bool)>,
     #[cfg(feature = "lua")]
     callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -442,8 +445,12 @@ impl Catalog {
         start
             .checked_add(u32::try_from(count)?)
             .context("spellbook key overflow")?;
+        let mut passives = BTreeMap::new();
         for (i, (old, def)) in extra.definitions.into_entries().enumerate() {
             let key = Item::Dynamic(start + i as u32);
+            if let Some(effects) = extra.passives.remove(&old) {
+                passives.insert(key, effects);
+            }
             // Legacy standalone books were registered as generic items only.
             if equipment {
                 if let Some(piece) = extra.blockers.remove(&old) {
@@ -476,6 +483,10 @@ impl Catalog {
             }
             self.items.definitions.insert(key, def);
         }
+        // The named enchantments of these files are not loaded. An effect that
+        // names one is listed by that name in the item information.
+        self.relics
+            .extend(super::enchantments::resolve(&passives, &Default::default()));
         Ok(count)
     }
 
@@ -575,6 +586,8 @@ struct Loaded {
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
     relic: Value,
+    passives: Vec<Value>,
+    powered: bool,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
     min_damage: Option<i32>,
@@ -1027,6 +1040,11 @@ impl Sources {
                 catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
+            if !loaded.passives.is_empty() {
+                catalog
+                    .passives
+                    .insert(item, (loaded.passives, loaded.powered));
+            }
             catalog
                 .definitions
                 .insert(item, Box::new(loaded.definition));
@@ -1466,6 +1484,11 @@ impl Loaded {
                 }
             }
         }
+        // relic::load appends to the effects that a child inherits.
+        self.powered |= record.get("revert_to").is_some();
+        let passives = &record["relic_data"]["passive_effects"];
+        self.passives
+            .extend(passives.as_array().into_iter().flatten().cloned());
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(relic) = record.get("relic_data") {
                 self.relic = relic.clone();

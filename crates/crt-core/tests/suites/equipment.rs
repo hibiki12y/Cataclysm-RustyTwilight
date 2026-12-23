@@ -35,5 +35,7 @@ mod layering;
 mod liquids;
 #[path = "../loot.rs"]
 mod loot;
+#[path = "../relic_passives.rs"]
+mod relic_passives;
 #[path = "../transfer.rs"]
 mod transfer;
