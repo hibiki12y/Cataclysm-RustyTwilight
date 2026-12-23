@@ -6,7 +6,7 @@ use crate::{
     Freshness, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Source<'a> {
     id: u64,
@@ -171,23 +171,35 @@ impl Plan {
             );
         }
         let powered = planner.recipes.batteries(id);
-        let mut found_tool = None;
+        let mut found = BTreeSet::new();
+        let mut last = None;
         for s in stock {
             if s.name == id && self.supplied(s) {
-                found_tool = Some(s.id);
+                found.insert(s.id);
+                last = Some(s.id);
                 if s.fuel > 0 && self.drain(s, &mut remaining) {
                     return true;
                 }
             }
         }
-        if let (Some(tool), Some(cells)) = (found_tool, powered) {
+        if let (Some(tool), Some(cells)) = (last, powered) {
             self.report.reusable.insert(tool);
-            // The cell inside the tool goes before a loose one.
-            let own = stock.iter().filter(|c| c.inside == Some(tool));
+            // BN adds the charges of every such tool. The cells inside them
+            // go before the loose ones.
+            let own = stock
+                .iter()
+                .filter(|c| c.inside.is_some_and(|t| found.contains(&t)));
             for cell in own.chain(stock) {
-                let usable = cell.inside == Some(tool) || self.supplied(cell);
-                if usable && cells.contains(cell.name) && self.drain(cell, &mut remaining) {
-                    return true;
+                let usable = cell.inside.is_some_and(|t| found.contains(&t)) || self.supplied(cell);
+                if usable && cells.contains(cell.name) {
+                    let before = remaining;
+                    let done = self.drain(cell, &mut remaining);
+                    if remaining < before {
+                        self.report.reusable.extend(cell.inside);
+                    }
+                    if done {
+                        return true;
+                    }
                 }
             }
         }
