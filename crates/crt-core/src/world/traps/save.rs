@@ -178,8 +178,10 @@ impl World<'_> {
         );
         self.check_wheel_state(&saved)?;
         self.check_site_markers(|zone, key| {
-            let area = saved.areas.get(zone);
-            area.is_some_and(|area| area.removed.binary_search(&key).is_ok())
+            saved.areas.get(zone).is_some_and(|area| {
+                area.removed.binary_search(&key).is_err()
+                    && area.placed.get(&key).is_some_and(|id| id == super::MARKER)
+            })
         })?;
         if let Some(e) = &saved.last {
             let data = self.map.catalog();
@@ -216,6 +218,9 @@ impl World<'_> {
                 valid && (fired || e.effect.is_none()),
                 "invalid trap effect"
             );
+            // Taking down a construction tries any trap under it, also one
+            // that cannot be disarmed otherwise.
+            let taken_down = self.build_site_gone(e.position);
             let count: u32 = trap.drops.iter().map(|d| u32::from(d.quantity)).sum();
             ensure!(
                 self.map.at(e.position).is_some()
@@ -227,7 +232,7 @@ impl World<'_> {
                             == Some(&e.id))
                     && !trap.always_invisible
                     && (if e.outcome == TrapOutcome::Disarmed {
-                        self.trap_removable(trap)
+                        (self.trap_removable(trap) || taken_down)
                             && area.removed.binary_search(&key).is_ok()
                             && u32::from(e.recovered) == count
                     } else {
@@ -237,11 +242,8 @@ impl World<'_> {
                                 TrapOutcome::Avoided | TrapOutcome::Triggered => {
                                     self.trap_active(trap)
                                 }
-                                // Taking down a construction also tries
-                                // the trap under it.
-                                TrapOutcome::Misfire if self.was_build_site(e.position) => true,
                                 TrapOutcome::Failed | TrapOutcome::Misfire => {
-                                    self.trap_removable(trap) && trap.difficulty > 0
+                                    (self.trap_removable(trap) || taken_down) && trap.difficulty > 0
                                 }
                                 TrapOutcome::Disarmed => unreachable!(),
                             }

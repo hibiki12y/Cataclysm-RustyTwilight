@@ -95,7 +95,9 @@ impl<'a> World<'a> {
 
     /// Whether the construction at `p` was finished or taken down.
     pub fn build_site_gone(&self, p: Point) -> bool {
-        self.was_build_site(p) && !self.has_live_site(self.active_zone(), p)
+        let imported = self.map.native.as_ref();
+        imported.is_some_and(|floor| find(&floor.sites, p).is_some())
+            && !self.has_live_site(self.active_zone(), p)
     }
 
     fn site_plan(&self, site: &SavedSite) -> Option<&'a Construction> {
@@ -274,13 +276,21 @@ impl<'a> World<'a> {
         self.running = false;
         // The marker goes without a roll. Any other trap, such as the pit
         // under the site, gets a real attempt, and BN goes on whatever
-        // comes of it.
-        let mut attempted = false;
+        // comes of it. Only an attempt with rolls takes time.
+        let mut timed = false;
         if self.has_site_marker(p) {
             self.clear_site_marker(p);
         } else if let Some(trap) = self.active_trap(p) {
-            self.attempt_disarm(p, trap)?;
-            attempted = true;
+            let easy = trap.difficulty == 0 && trap.avoidance == 0;
+            // BN cannot remove the trap of a terrain, so an easy one (the
+            // downspout funnel) stays as it is. A telepad without its rules
+            // is inert here.
+            let terrain = self.map.at(p).is_some_and(|c| c.terrain.trap.is_some());
+            let inert = trap.action == "telepad" && !self.trap_effects_enabled();
+            if !(easy && terrain || inert) {
+                self.attempt_disarm(p, trap)?;
+                timed = !easy;
+            }
         }
         let mut reclaimed = Reclaimed::default();
         for part in &parts {
@@ -289,7 +299,7 @@ impl<'a> World<'a> {
         self.record_site(p, Work::Gone);
         self.end_imported_conjurations();
         self.tend_fuses();
-        if attempted {
+        if timed {
             let cost = self.elapsed_cost(MOVES_PER_TURN);
             self.advance_clock(crate::world::Outcome::Waited, 0, cost, self.load());
         }
@@ -337,17 +347,35 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// Check the saved rows of one floor against its imported sites.
-    pub(super) fn check_site_works(
-        &self,
-        map: &crate::Map<'a>,
-        works: &BTreeMap<u32, Work>,
-    ) -> Result<()> {
+    /// Check the saved rows of one floor against its imported sites, and the
+    /// work of all floors together against the time that has passed.
+    pub(super) fn check_site_works(&self, zone: &str, map: &crate::Map<'a>) -> Result<()> {
+        let Some(settlement) = &self.settlement else {
+            return Ok(());
+        };
+        let mut spent = 0u64;
+        for (id, floor) in &settlement.zones {
+            if id == zone {
+                spent = spent.saturating_add(self.floor_site_work(map, &floor.works)?);
+            } else if let Some(other) = self.zone_map(id) {
+                spent = spent.saturating_add(self.floor_site_work(other, &floor.works)?);
+            }
+        }
+        let most = self
+            .elapsed_moves
+            .saturating_mul(u64::from(self.maximum_construction_rate()));
+        ensure!(spent <= most, "invalid construction progress");
+        Ok(())
+    }
+
+    /// Hundredths of a move that the rows of one floor claim as done.
+    fn floor_site_work(&self, map: &crate::Map<'a>, works: &BTreeMap<u32, Work>) -> Result<u64> {
         ensure!(
             works.is_empty() || self.in_wave(super::gates::B_PARTIAL_CONSTRUCTION),
             "unfinished construction before its rules"
         );
         let sites = map.native.as_ref().map(|floor| floor.sites.as_slice());
+        let mut spent = 0u64;
         for (&i, &work) in works {
             let site = sites
                 .into_iter()
@@ -364,50 +392,33 @@ impl<'a> World<'a> {
                 .and_then(|id| map.catalog().construction(id))
                 .context("work on an unknown plan")?;
             let imported = u64::from(site.moves_left(plan.duration_moves.max(1))) * SCALE;
-            let most = self
-                .elapsed_moves
-                .saturating_mul(u64::from(self.maximum_construction_rate()));
             ensure!(
-                left >= 1 && left < imported && imported - left <= most,
+                left >= 1 && left < imported,
                 "invalid construction progress"
             );
+            spent = spent.saturating_add(imported - left);
         }
-        Ok(())
+        Ok(spent)
     }
 
-    /// A finished or removed site must not still carry its marker.
+    /// A finished or removed site must not still carry its marker. `marked`
+    /// says whether the restored trap of a square is the marker: the survivor
+    /// can have put another trap there since.
     pub(in crate::world) fn check_site_markers(
         &self,
-        removed: impl Fn(&str, u32) -> bool,
+        marked: impl Fn(&str, u32) -> bool,
     ) -> Result<()> {
         let Some(settlement) = &self.settlement else {
             return Ok(());
         };
         for (zone, floor) in &settlement.zones {
-            let Some(map) = self.zone_map(zone) else {
-                continue;
-            };
-            let marked = |i: u32| {
-                let p = super::point(map, i);
-                map.initial_traps()
-                    .iter()
-                    .any(|t| t.position == p && t.id == crate::world::traps::MARKER)
-            };
             for (&i, &work) in &floor.works {
                 ensure!(
-                    work != Work::Gone || !marked(i) || removed(zone, i),
+                    work != Work::Gone || !marked(zone, i),
                     "unfinished construction marker returned"
                 );
             }
         }
         Ok(())
-    }
-
-    /// Whether a square of the active floor belonged to an imported site.
-    pub(in crate::world) fn was_build_site(&self, p: Point) -> bool {
-        self.map
-            .native
-            .as_ref()
-            .is_some_and(|floor| find(&floor.sites, p).is_some())
     }
 }

@@ -75,9 +75,7 @@ impl<'a> World<'a> {
         now: u64,
     ) -> Result<()> {
         self.repair_spell_edits(id, map, now);
-        if let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(id)) {
-            self.check_site_works(map, &site.works)?;
-        }
+        self.check_site_works(id, map)?;
         let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
         let Some(s) = &mut self.settlement else {

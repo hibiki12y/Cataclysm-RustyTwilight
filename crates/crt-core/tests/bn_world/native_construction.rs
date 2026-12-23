@@ -348,7 +348,15 @@ fn unknown_plans_can_only_be_taken_down() {
             "unsupported unfinished construction"
         );
         assert_eq!(w.cancel_site(WALL).unwrap().placed, 11);
-        reload(&save, &w);
+        let back = stock(&[("2x4", 10), ("nail", 20)]);
+        let mut here = lying(&w, w.player());
+        here.retain(|id, _| back.contains_key(id));
+        assert_eq!(here, back);
+        assert!(lying(&w, WALL).is_empty());
+        let w = reload(&save, &w);
+        let mut here = lying(&w, w.player());
+        here.retain(|id, _| back.contains_key(id));
+        assert_eq!(here, back);
     }
 }
 
@@ -518,4 +526,159 @@ fn an_older_import_stays_as_it_was() {
     assert!(w.can_disarm_trap(WALL));
     w.disarm_trap(WALL).unwrap();
     assert!(works(&w).is_null());
+}
+
+/// The sites with another terrain and trap under the half wall. `plan` is its
+/// construction and `counter` its progress; `skill` is the trap skill.
+fn wall_on(terrain: &str, trap: Option<&str>, plan: &str, counter: u32, skill: u8) -> Files {
+    let files = sites(Some(json!([
+        4,
+        5,
+        0,
+        counter,
+        plan,
+        parts("pointy_stick", 2)
+    ])));
+    edit(&files, HOME, |map| {
+        map["terrain"] = json!([["t_floor", 64], terrain, ["t_floor", 79]]);
+        map["traps"] = match trap {
+            Some(trap) => json!([[4, 5, trap]]),
+            None => json!([]),
+        };
+    });
+    let text = fs::read_to_string(files.0.join("test.sav")).unwrap();
+    let mut player: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    player["player"]["skills"] = json!({ "traps": skill });
+    files.write("test.sav", player);
+    files
+}
+
+fn deploying(save: &BnSave, seed: u64) -> World<'static> {
+    let mut w = layered(save);
+    w.enable_traps(seed).unwrap();
+    w.enable_trap_deployment(data().recipe_catalog().unwrap())
+        .unwrap();
+    w
+}
+
+fn reloaded(mut copy: World<'static>, w: &World<'_>) -> World<'static> {
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(saved(&copy), saved(w));
+    copy
+}
+
+/// A square is free again when its site was taken down or finished without a
+/// terrain trap. A trap that the survivor puts there afterwards must not
+/// count as the returned marker: the save would never load again.
+#[test]
+fn a_new_trap_on_a_former_site_saves_and_loads() {
+    // A half wall is cancelled; a carpet is finished and stays open.
+    for (finish, plan) in [(false, "constr_wall_half"), (true, "constr_carpet_red")] {
+        let marker = Some("tr_unfinished_construction");
+        let save = wall_on("t_floor", marker, plan, 10_000_000, 0)
+            .load()
+            .unwrap();
+        let mut w = deploying(&save, 81);
+        let tool = data().item_kind("beartrap").unwrap();
+        let id = w.give_starting_item(tool).unwrap();
+        if finish {
+            assert!(w.resume_site(WALL, &skills(9), 100).unwrap().completed);
+        } else {
+            w.cancel_site(WALL).unwrap();
+        }
+        w.deploy_trap(WALL, id, false).unwrap();
+        assert_eq!(w.known_trap(WALL).unwrap().id, "tr_beartrap");
+        reloaded(deploying(&save, 81), &w);
+    }
+}
+
+/// A trap of the terrain that needs no skill, the downspout funnel, cannot be
+/// removed in BN. Taking the site down leaves it, costs no time and writes
+/// nothing about the trap.
+#[test]
+fn a_site_on_a_downspout_funnel_is_taken_down() {
+    let save = wall_on("t_gutter_downspout", None, "constr_deconstruct", 0, 0)
+        .load()
+        .unwrap();
+    let mut w = begin(&save);
+    assert_eq!(w.cancel_site(WALL).unwrap().placed, 2);
+    assert!(w.trap_event().is_none());
+    assert_eq!(w.elapsed_moves(), 0);
+    reload(&save, &w);
+}
+
+/// BN tries whatever trap lies under a site, also one that CRT does not let
+/// the survivor disarm (goo), a hidden one and an inert telepad. Every
+/// outcome must save and load. An easy trap takes no time, as in BN.
+#[test]
+fn any_trap_under_a_site_gives_a_save_that_loads() {
+    let plan = "constr_wall_half";
+    let save = wall_on("t_floor", Some("tr_goo"), plan, 0, 8)
+        .load()
+        .unwrap();
+    let mut seen = Vec::new();
+    for seed in 0..60 {
+        let mut w = layered(&save);
+        w.enable_traps(seed).unwrap();
+        w.cancel_site(WALL).unwrap();
+        let outcome = w.trap_event().unwrap().outcome;
+        if !seen.contains(&outcome) {
+            seen.push(outcome);
+            let mut copy = layered(&save);
+            copy.enable_traps(seed).unwrap();
+            reloaded(copy, &w);
+        }
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    for trap in ["tr_telepad", "tr_cot", "tr_glow"] {
+        let save = wall_on("t_floor", Some(trap), plan, 0, 0).load().unwrap();
+        let mut w = begin(&save);
+        assert_eq!(w.cancel_site(WALL).unwrap().placed, 2, "{trap}");
+        assert_eq!(w.player(), Point { x: 65, y: 65 });
+        if trap != "tr_glow" {
+            assert_eq!(w.elapsed_moves(), 0, "{trap}");
+        }
+        reload(&save, &w);
+    }
+}
+
+/// Only an attempt on a site that is gone can have misfired. The marker and
+/// the pit of an untouched site accept no such feedback.
+#[test]
+fn a_misfire_on_a_live_site_is_refused() {
+    let save = imported();
+    let mut w = begin(&save);
+    w.resume_site(WALL, &skills(2), 100).unwrap();
+    for (at, id) in [(WALL, "tr_unfinished_construction"), (PIT, "tr_pit")] {
+        let mut forged = saved(&w);
+        forged["traps"]["last"] = json!({
+            "position": at, "id": id, "outcome": "misfire",
+            "monster": null, "recovered": 0
+        });
+        let forged = serde_json::from_value(forged).unwrap();
+        let found = begin(&save)
+            .restore_snapshot(&forged, |_| unreachable!())
+            .unwrap_err();
+        assert!(format!("{found:#}").contains("trap feedback"), "{found:#}");
+    }
+}
+
+/// The work of all sites was done in the same elapsed time. Two rows that
+/// each fit into it, but not together, are a changed save.
+#[test]
+fn the_work_of_all_sites_fits_into_the_elapsed_time() {
+    let save = imported();
+    let mut w = begin(&save);
+    w.resume_site(WALL, &skills(2), 60_000).unwrap();
+    let mut forged = saved(&w);
+    forged["settlement"]["zones"]["valley"]["works"]["7984"] = json!({"left": 250_000});
+    let forged = serde_json::from_value(forged).unwrap();
+    let found = begin(&save)
+        .restore_snapshot(&forged, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{found:#}").contains("construction progress"),
+        "{found:#}"
+    );
 }

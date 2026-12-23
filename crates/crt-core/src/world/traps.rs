@@ -364,6 +364,10 @@ impl<'a> World<'a> {
         recovered: u16,
         effect: Option<TrapEffect>,
     ) {
+        // A disarming attempt can meet such a trap under a construction.
+        if trap.always_invisible {
+            return;
+        }
         let state = self.traps.as_mut().expect("enabled");
         if (outcome == TrapOutcome::Spotted || monster.is_some())
             && state
