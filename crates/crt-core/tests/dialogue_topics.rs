@@ -41,6 +41,8 @@ struct Setup<'a> {
     speech: u8,
     /// A parked car beside both people.
     car: bool,
+    /// The survivor can feel drugs and illnesses.
+    body: bool,
 }
 
 impl Setup<'_> {
@@ -51,6 +53,7 @@ impl Setup<'_> {
             wave: Some(Wave::CURRENT),
             speech: 0,
             car: false,
+            body: false,
         }
     }
 
@@ -80,6 +83,12 @@ impl Setup<'_> {
         w.enable_martial_arts(0, &[]).unwrap();
         let noon = Calendar::new(0, 12, 30).unwrap();
         w.enable_senses(noon).unwrap();
+        if self.body {
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_environment(noon, 42).unwrap();
+        }
         if self.car {
             w.enable_vehicles(data().vehicle_catalog().unwrap(), noon)
                 .unwrap();
@@ -1144,6 +1153,47 @@ fn a_repeated_effect_lasts_longer() {
     setup.resume(&w);
 }
 
+/// The effect of a drug has one home, the timed effects of the survivor. A
+/// reply that gives one starts it there and one that takes it away ends it, so
+/// the attributes and later conditions follow. Without those rules both stay
+/// locked. The conversation keeps only effects that nothing else knows.
+#[test]
+fn a_drug_of_a_conversation_is_a_timed_effect() {
+    let rules = camp(json!([topic(json!([
+        {"text":"drink","topic":"TALK_GUIDE","effect":{"u_add_effect":"drunk","duration":"2 h"}},
+        {"text":"forever","topic":"TALK_GUIDE","effect":{"u_add_effect":"drunk","duration":"PERMANENT"}},
+        {"text":"sober","topic":"TALK_GUIDE","effect":{"u_lose_effect":"drunk"}},
+        {"text":"promise","topic":"TALK_GUIDE","effect":{"u_add_effect":"promised","duration":"2 h"}},
+        {"text":"reeling","topic":"TALK_GUIDE","condition":{"u_has_effect":"drunk"}},
+        {"text":"nimble","topic":"TALK_GUIDE","condition":{"u_has_dexterity":8}}
+    ]))]));
+    let mut setup = Setup::new(&rules, "guide");
+    let unsupported = || Some(TalkLock::Unsupported("drunk".into()));
+    let mut w = setup.start();
+    open(&mut w);
+    assert_eq!(lock(&w, "drink"), unsupported());
+    setup.body = true;
+    let mut w = setup.start();
+    open(&mut w);
+    assert_eq!(lock(&w, "forever"), unsupported());
+    let shown = |w: &World<'_>, text: &str| texts(w).contains(&text.to_owned());
+    for (reply, drunk) in [("promise", false), ("drink", true), ("sober", false)] {
+        say(&mut w, reply);
+        for w in [&setup.resume(&w), &w] {
+            assert_eq!(w.native_modifier_active("drunk"), drunk, "{reply}");
+            assert_eq!(shown(w, "reeling"), drunk, "{reply}");
+            assert_eq!(shown(w, "nimble"), !drunk, "{reply}");
+            let kept = &state(w)["community"]["talk"]["effects"];
+            assert!(kept["promised"].is_u64() && kept["drunk"].is_null());
+        }
+    }
+    // A save cannot keep the same effect in the conversation as well.
+    let mut twice = state(&w);
+    let kept = &mut twice["community"]["talk"]["effects"];
+    kept["drunk"] = kept["promised"].clone();
+    assert!(setup.load(&twice).is_err());
+}
+
 /// Going back skips the other mission topics of the game, but the Bone Seer's
 /// own ones are not in the list of BN: she goes back to her offer.
 #[test]
@@ -1319,6 +1369,11 @@ fn an_enemy_does_not_keep_the_passenger_seat() {
             assert!(w.boarded_vehicle().is_some());
         }
     }
+    // A dead passenger leaves the seat free as well.
+    say(&mut start, "die");
+    for w in [&setup.resume(&start), &start] {
+        assert!(!w.npc(ID).unwrap().alive() && !w.is_vehicle_passenger(ID));
+    }
 }
 
 /// The mercenary of the hub walks along for one mission. They keep their own
@@ -1367,10 +1422,5 @@ fn an_attacker_has_the_last_word() {
         assert_eq!(step.parting.as_deref(), words);
         assert!(step.ended && w.conversation(ID).is_none());
         assert!(setup.resume(&w).npc(ID).unwrap().hostile);
-    }
-    // A dead passenger leaves the seat free as well.
-    say(&mut start, "die");
-    for w in [&setup.resume(&start), &start] {
-        assert!(!w.npc(ID).unwrap().alive() && !w.is_vehicle_passenger(ID));
     }
 }

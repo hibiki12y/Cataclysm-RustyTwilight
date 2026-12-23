@@ -9,6 +9,7 @@ use super::{
     topics::{number, Factor, Opinion, Outcome},
     TalkLock, TalkMenu,
 };
+use crate::Dose;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
@@ -209,6 +210,12 @@ impl Outcome {
 }
 
 impl World<'_> {
+    /// Whether this belongs to the timed effects of the survivor, like the one
+    /// of a drug. The conversation then keeps nothing of its own about it.
+    pub(super) fn is_timed(&self, who: Who, name: &str) -> bool {
+        who == Who::Player && self.map.catalog().effect_rule(name).is_some()
+    }
+
     /// Why the player cannot get this outcome now.
     pub(super) fn outcome_lock(
         &self,
@@ -236,6 +243,10 @@ impl World<'_> {
             {
                 Some(TalkLock::Mission(name.clone()))
             }
+            Effect::Affect(who, name, seconds) if self.is_timed(*who, name) => (seconds.is_none()
+                || !self.ailments_enabled())
+            .then(|| TalkLock::Unsupported(name.clone())),
+            Effect::Cure(who, name) if self.is_timed(*who, name) && self.ailments_enabled() => None,
             Effect::Cure(who, name)
                 if self
                     .scene(id)
@@ -391,12 +402,22 @@ impl World<'_> {
             }
             // The record of the paper is enough.
             Effect::Affect(Who::Player, name, _) if self.paper_mark(name).is_some() => (),
+            Effect::Affect(who, name, seconds) if self.is_timed(*who, name) => {
+                self.take_dose(Dose {
+                    id: name,
+                    seconds: seconds.context("an effect without an end")?,
+                    ..Dose::default()
+                })?;
+            }
             Effect::Affect(who, name, seconds) => {
                 let old = self.talk_effects(id, *who).get(name).copied();
                 let data = &self.community.as_ref().expect("enabled").data;
                 let timing = data.0.topics.people.timing(name);
                 let until = timing.extend(old, *seconds, now);
                 self.talk_effects(id, *who).insert(name.clone(), until);
+            }
+            Effect::Cure(who, name) if self.is_timed(*who, name) => {
+                self.end_effect(name, None)?;
             }
             Effect::Cure(who, name) => {
                 self.talk_effects(id, *who).remove(name);

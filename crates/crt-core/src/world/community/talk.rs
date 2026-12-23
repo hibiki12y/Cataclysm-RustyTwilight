@@ -321,7 +321,9 @@ impl Case<'_, '_> {
     fn sound_memory(&self) -> bool {
         let topics = &self.data().0.topics;
         self.saved.talk.as_ref().map_or(true, |memory| {
+            let timed = |id: &String| self.world.is_timed(Who::Player, id);
             self.world.in_wave(WAVE)
+                && !memory.effects.keys().any(timed)
                 && sound_effects(
                     &memory.effects,
                     Who::Player,
