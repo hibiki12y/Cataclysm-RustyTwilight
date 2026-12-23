@@ -91,8 +91,7 @@ fn a_cauterize_action_with_a_flame_needs_fire() {
         .to_string(),
     )
     .unwrap();
-    let spec: MapSpec =
-        serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
     let mut world = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
     world.enable_wave(Wave::CURRENT).unwrap();
     world.set_survivor(Survivor::new(&data)).unwrap();
