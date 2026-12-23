@@ -22,14 +22,19 @@ struct Blast {
 
 enum Source {
     Survivor,
-    Monster { id: String, rolls: Random },
+    Monster {
+        id: String,
+        rolls: Random,
+        unseen: bool,
+    },
 }
 
 impl Source {
     fn report(&self, defender: Combatant) -> AttackReport {
         let mut report = blast_report(defender);
-        if let Self::Monster { id, .. } = self {
+        if let Self::Monster { id, unseen, .. } = self {
             report.attacker = Combatant::Monster(id.clone());
+            report.unseen_attacker = *unseen;
         }
         report
     }
@@ -49,6 +54,7 @@ impl BlastQueue {
             source: Source::Monster {
                 id: id.to_owned(),
                 rolls,
+                unseen: false,
             },
         });
     }
@@ -86,6 +92,7 @@ fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
 pub(super) fn blast_report(defender: Combatant) -> AttackReport {
     AttackReport {
         attacker: Combatant::Player,
+        unseen_attacker: false,
         defender,
         technique: None,
         trajectory: None,
@@ -241,7 +248,9 @@ impl World<'_> {
             Source::Monster { .. } => stats.damage.saturating_add(90).min(191) as u8,
         };
         self.noise(center, volume, now);
-        if let Source::Monster { rolls, .. } = &mut source {
+        if let Source::Monster { rolls, unseen, .. } = &mut source {
+            // The pressure below may open the view or fill it with smoke.
+            *unseen = self.attacker_unseen(center);
             self.pressure_front(center, stats, *rolls);
         } else if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
             let _ = self.add_field(

@@ -46,6 +46,7 @@ fn report(defender: Combatant) -> AttackReport {
         spell: None,
         block: None,
         attacker: Combatant::Player,
+        unseen_attacker: false,
         defender,
         result: HitResult::Hit,
         part: None,

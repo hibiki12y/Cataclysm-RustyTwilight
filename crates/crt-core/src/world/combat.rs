@@ -5,6 +5,8 @@ mod fling;
 mod mounted;
 mod projectile;
 mod strikes;
+mod targets;
+pub(in crate::world) use targets::Target;
 
 use anyhow::{ensure, Result};
 use serde::Serialize;
@@ -22,7 +24,7 @@ pub(super) struct Impact<'a> {
 }
 
 impl<'a> Impact<'a> {
-    fn ordinary(units: &'a [DamageUnit]) -> Self {
+    pub(super) fn ordinary(units: &'a [DamageUnit]) -> Self {
         Self {
             units,
             scale: 1.0,
@@ -43,6 +45,10 @@ pub struct CombatReport {
 pub enum Combatant {
     Player,
     Monster(String),
+    /// Permanent id of a resident, whose name survives a death.
+    Resident(u32),
+    /// Permanent id of a vehicle.
+    Vehicle(u32),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
@@ -173,6 +179,9 @@ pub struct AttackReport {
     )]
     pub aimed_mount: Option<String>,
     pub attacker: Combatant,
+    /// The survivor could not see the attacker when the attack was made.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unseen_attacker: bool,
     pub defender: Combatant,
     pub result: HitResult,
     pub part: Option<BodyPart>,
@@ -219,6 +228,7 @@ impl AttackReport {
             block: None,
             source: AttackSource::Melee,
             attacker,
+            unseen_attacker: false,
             defender,
             result,
             part: None,
@@ -227,6 +237,11 @@ impl AttackReport {
             retaliation: false,
             damage: Vec::new(),
         }
+    }
+
+    /// A blow of the simple rules between people, which roll no accuracy.
+    pub(in crate::world) fn landed(attacker: Combatant, defender: Combatant) -> Self {
+        Self::new(attacker, defender, 0, 0)
     }
 
     /// Total after mitigation, before the display is capped at the target's HP.
@@ -310,7 +325,7 @@ impl World<'_> {
 
 /// BN combines like damage types before resolving armor. Preserve the first
 /// occurrence so that a broken outer layer cannot protect against a later type.
-fn combined(units: &[DamageUnit], bash: u16) -> Vec<DamageUnit> {
+pub(super) fn combined(units: &[DamageUnit], bash: u16) -> Vec<DamageUnit> {
     let mut merged: Vec<DamageUnit> = Vec::new();
     let dice = DamageUnit {
         kind: DamageType::Bash,

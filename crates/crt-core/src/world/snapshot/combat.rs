@@ -136,6 +136,7 @@ impl Combat {
                                             )))
                                         && attack.part.is_none()
                                         && attack.block.is_none(),
+                                Combatant::Resident(_) | Combatant::Vehicle(_) => false,
                             },
                         "invalid mounted hit record"
                     );
@@ -184,14 +185,32 @@ impl Combat {
                     );
                 }
                 for actor in [&attack.attacker, &attack.defender] {
-                    if let Combatant::Monster(id) = actor {
-                        ensure!(
+                    match actor {
+                        Combatant::Player => {}
+                        Combatant::Monster(id) => ensure!(
                             data.monster_definition(id).is_some()
                                 || ZombieKind::ALL.iter().any(|kind| kind.id() == id),
                             "unknown monster in combat record"
-                        );
+                        ),
+                        Combatant::Resident(id) => ensure!(
+                            world.in_wave(2) && world.npc(*id).is_some(),
+                            "unknown resident in combat record"
+                        ),
+                        Combatant::Vehicle(id) => ensure!(
+                            world.in_wave(2) && world.vehicle(*id).is_some(),
+                            "unknown vehicle in combat record"
+                        ),
                     }
                 }
+                ensure!(
+                    !matches!(attack.defender, Combatant::Vehicle(_)) || attack.part.is_none(),
+                    "body part of a vehicle in combat record"
+                );
+                ensure!(
+                    !attack.unseen_attacker
+                        || world.in_wave(2) && attack.attacker != Combatant::Player,
+                    "invalid unseen attacker"
+                );
             }
             ensure!(
                 log.attacks
@@ -280,7 +299,10 @@ fn validate_path(
             let hit = matches!(attack.result, HitResult::Hit | HitResult::Critical);
             let target_ok = match &attack.defender {
                 Combatant::Player => attack.part.is_some() == hit,
-                Combatant::Monster(_) => attack.part.is_none() && attack.block.is_none(),
+                Combatant::Monster(_) | Combatant::Vehicle(_) => {
+                    attack.part.is_none() && attack.block.is_none()
+                }
+                Combatant::Resident(_) => attack.part.is_some() == hit && attack.block.is_none(),
             };
             ensure!(
                 gun.shots_at(world.distance_to(origin, aim)).is_some()

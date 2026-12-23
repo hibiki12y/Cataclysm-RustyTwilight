@@ -5,6 +5,8 @@
 mod ammunition;
 #[path = "../armor.rs"]
 mod armor;
+#[path = "../attack_targets.rs"]
+mod attack_targets;
 #[path = "../combat.rs"]
 mod combat;
 #[path = "../combat_catalog.rs"]

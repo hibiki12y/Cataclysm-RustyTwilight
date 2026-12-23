@@ -1,0 +1,214 @@
+//! Blows between the survivor, a resident and a monster, their reports and
+//! the saves that keep them.
+use crt_core::{
+    community::{CommunityCatalog, NpcAction},
+    Action, AttackReport, Catalog, Combatant, DamageType,
+    Direction::East,
+    HitResult, MapSpec, Outcome, Point, Survivor, Wave, World,
+};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+fn at(x: u16) -> Point {
+    Point { x, y: 0 }
+}
+
+fn data() -> &'static (Catalog, CommunityCatalog) {
+    static DATA: OnceLock<(Catalog, CommunityCatalog)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let things = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"MONSTER","id":"raider","hp":200,"speed":100,"attack_cost":100,"aggression":100,"vision_night":9,
+                "melee_skill":4,"melee_dice":2,"melee_dice_sides":3,"flags":["SEES"]}
+        ]);
+        let people = json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+            {"type":"faction","id":"gang","name":"gang","likes_u":0,"respects_u":0,
+                "relations":{"your_followers":{"kill on sight":true}}},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"cook","name_suffix":"cook","class":"helper","faction":"camp"},
+            {"type":"npc","id":"thug","name_suffix":"thug","class":"helper","faction":"gang"}
+        ]);
+        (
+            Catalog::from_json(&things.to_string()).unwrap(),
+            CommunityCatalog::from_json(&people.to_string()).unwrap(),
+        )
+    })
+}
+
+/// A corridor with the survivor at its west end. A wave of None is a
+/// campaign from before the waves.
+fn corridor(wave: Option<Wave>) -> World<'static> {
+    let (things, people) = data();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["........"],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(things).unwrap(), at(0)).unwrap();
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
+    w.set_survivor(Survivor::new(things)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_community(people).unwrap();
+    w
+}
+
+fn save(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn load(mut w: World<'static>, save: Value) -> anyhow::Result<World<'static>> {
+    w.restore_snapshot(&serde_json::from_value(save)?, |_| unreachable!())?;
+    Ok(w)
+}
+
+fn attacks<'a>(w: &'a World<'_>) -> &'a [AttackReport] {
+    w.combat_report().map_or(&[], |log| &log.attacks)
+}
+
+/// Everything but the reports and the number of the wave.
+fn without_reports(w: &World<'_>) -> Value {
+    let mut save = save(w);
+    save["combat"]["report"] = Value::Null;
+    save.as_object_mut().unwrap().remove("wave");
+    save
+}
+
+/// The survivor and a thug trade blows. Each side of the fight is reported
+/// with the health it lost. The game is saved after every blow and goes on
+/// from the save. A campaign from before this wave has the same fight and no
+/// report, so its save keeps its form.
+#[test]
+fn a_fight_with_a_resident_is_reported_in_new_games_only() {
+    let new = Some(Wave::CURRENT);
+    let (mut w, mut old) = (corridor(new), corridor(None));
+    for (w, wave) in [(&mut w, new), (&mut old, None)] {
+        w.spawn_npc("thug", at(1)).unwrap();
+        // Weak enough to lose this fight.
+        let mut weak = save(w);
+        weak["community"]["npcs"][0]["hp"] = json!(14);
+        *w = load(corridor(wave), weak).unwrap();
+    }
+    let (mut end, mut counters) = (Outcome::Hit, 0);
+    for blow in 0..100 {
+        let (mine, theirs) = (w.npc(1).unwrap().hp, w.hp());
+        end = w.apply(Action::Step(East));
+        assert_eq!(old.apply(Action::Step(East)), end);
+        assert_eq!(without_reports(&w), without_reports(&old), "blow {blow}");
+        assert_eq!(attacks(&old), []);
+
+        let log = attacks(&w);
+        let dealt = |hit: &AttackReport| hit.damage.iter().map(|row| row.dealt).sum::<u16>();
+        assert_eq!(log[0].attacker, Combatant::Player);
+        assert_eq!(log[0].defender, Combatant::Resident(1));
+        assert_eq!(log[0].result, HitResult::Hit);
+        assert_eq!(dealt(&log[0]), mine - w.npc(1).unwrap().hp);
+        assert_eq!(dealt(&log[0]), w.damage_dealt());
+        if let [_, counter] = log {
+            assert_eq!(counter.attacker, Combatant::Resident(1));
+            assert_eq!(counter.defender, Combatant::Player);
+            assert_eq!(counter.damage[0].kind, DamageType::Bash);
+            assert_eq!(dealt(counter), w.damage_taken());
+            assert!(w.hp() < theirs);
+            counters += 1;
+        } else {
+            assert_eq!((log.len(), w.damage_taken()), (1, 0));
+        }
+        w = load(corridor(new), save(&w)).unwrap();
+        old = load(corridor(None), save(&old)).unwrap();
+        if end != Outcome::Hit {
+            break;
+        }
+    }
+    assert_eq!(end, Outcome::Killed);
+    assert!(counters > 1);
+    // The report still names the dead.
+    assert_eq!(w.npc(1).unwrap().hp, 0);
+}
+
+/// A companion strikes a monster beside it. The report names both and takes
+/// no more health than the monster had.
+#[test]
+fn a_companion_and_a_monster_are_both_named() {
+    for wave in [None, Some(Wave::CURRENT)] {
+        let mut start = corridor(wave);
+        start.spawn_monster(at(2), "raider").unwrap();
+        let mut w = start.clone();
+        w.spawn_npc("cook", at(1)).unwrap();
+        w.interact_npc(1, NpcAction::Follow).unwrap();
+        let before = w.monsters()[0].hp;
+        w.apply(Action::Wait);
+        let lost = before - w.monsters()[0].hp;
+        assert!(lost > 0);
+        let blows: Vec<_> = attacks(&w)
+            .iter()
+            .filter(|a| a.attacker == Combatant::Resident(1))
+            .collect();
+        assert_eq!(blows.len(), usize::from(wave.is_some()));
+        for blow in blows {
+            assert_eq!(blow.defender, Combatant::Monster("raider".into()));
+            assert_eq!(blow.damage[0].dealt, lost);
+        }
+        assert_eq!(save(&load(start, save(&w)).unwrap()), save(&w));
+    }
+}
+
+/// The report of a fight with a monster keeps the saved form of the earlier
+/// releases in both kinds of game, to the letter.
+#[test]
+fn a_report_about_a_monster_keeps_its_saved_form() {
+    let mut saves = Vec::new();
+    for wave in [None, Some(Wave::CURRENT)] {
+        let mut start = corridor(wave);
+        start.spawn_monster(at(1), "raider").unwrap();
+        let mut w = start.clone();
+        while w.damage_taken() == 0 {
+            w.apply(Action::Step(East));
+        }
+        saves.push(serde_json::to_string(attacks(&w)).unwrap());
+        load(start, save(&w)).unwrap();
+    }
+    assert_eq!(saves[0], saves[1]);
+    // The output of the code before residents had reports.
+    assert_eq!(
+        saves[0],
+        concat!(
+            r#"[{"attacker":"player","defender":{"monster":"raider"},"result":"miss","part":null,"#,
+            r#""attack_roll":-13,"dodge_roll":0,"retaliation":false,"damage":[]},"#,
+            r#"{"attacker":{"monster":"raider"},"defender":"player","result":"hit","part":"leg_r","#,
+            r#""attack_roll":46,"dodge_roll":10,"retaliation":false,"#,
+            r#""damage":[{"kind":"bash","raw":4,"blocked":0,"dealt":4}]}]"#
+        )
+    );
+}
+
+/// A save cannot name a resident or a vehicle that does not exist, and an
+/// earlier campaign cannot have such a report at all.
+#[test]
+fn a_report_with_an_unknown_name_is_refused() {
+    let new = Some(Wave::CURRENT);
+    let mut w = corridor(new);
+    w.spawn_npc("thug", at(1)).unwrap();
+    w.apply(Action::Step(East));
+    let saved = save(&w);
+    assert!(load(corridor(new), saved.clone()).is_ok());
+    for (field, name, reason) in [
+        ("attacker", json!({"resident":0}), "unknown resident"),
+        ("defender", json!({"resident":2}), "unknown resident"),
+        ("defender", json!({"vehicle":1}), "unknown vehicle"),
+        ("unseen_attacker", json!(true), "invalid unseen attacker"),
+    ] {
+        let mut forged = saved.clone();
+        forged["combat"]["report"]["attacks"][0][field] = name;
+        let error = load(corridor(new), forged).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    let mut old = corridor(None);
+    old.spawn_npc("thug", at(1)).unwrap();
+    old.apply(Action::Step(East));
+    let mut forged = save(&old);
+    forged["combat"]["report"] = saved["combat"]["report"].clone();
+    let error = load(corridor(None), forged).unwrap_err().to_string();
+    assert!(error.contains("unknown resident"), "{error}");
+}
