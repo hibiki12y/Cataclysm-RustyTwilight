@@ -118,13 +118,13 @@ fn wear_counts_every_covered_part() {
     let mut worn = 0;
     for seed in 0..3000 {
         let mut replay = Random(seed);
-        let increment = if replay.below(100) >= 95 || replay.below(5) != 0 {
-            0
-        } else if replay.below(20) < 12 || replay.below(3) != 0 {
-            0
-        } else {
-            1
-        };
+        // A missed coverage roll, a failed part roll or a resisted chip
+        // ends the draws.
+        let breaks = replay.below(100) < 95
+            && replay.below(5) == 0
+            && replay.below(20) >= 12
+            && replay.below(3) == 0;
+        let increment = u32::from(breaks);
         w.set_armor_damage(1, 0);
         let (_, stream) = hit(&mut w, seed, BodyPart::Torso, unit(DamageType::Cut, 20, 0));
         assert_eq!(stream, replay, "seed {seed}");
