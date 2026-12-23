@@ -52,8 +52,8 @@ def clash(k, o):
     own = mine - set(regions)
     found = [f"{o} must stay apart"] if [k, o] in cfg.get("apart", []) or [o, k] in cfg.get("apart", []) else []
     # A file with regions has no single owner: there only the same function clashes. A name with + is a list with one entry per line.
-    found += [f"{o} owns {f}" for f in sorted((own | uses) & (theirs - set(areas)))]
-    found += [f"{o} uses {f}" for f in sorted(own & others - theirs)]
+    found += [f"{o} owns {f}" for f in sorted((own | uses | set(regions)) & (theirs - set(areas)))]
+    found += [f"{o} uses {f}" for f in sorted(own & (others | set(areas)) - (theirs - set(areas)))]
     found += [f"{o} changes {name} in {f}" for f in sorted(set(regions) & set(areas))
               for name in sorted(set(regions[f]) & set(areas[f])) if not name.startswith("+")]
     return found
