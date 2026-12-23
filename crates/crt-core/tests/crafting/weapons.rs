@@ -8,11 +8,16 @@ fn old_wave() -> Wave {
 
 /// A survivor with Dex 8, Str 8 and no melee skill, with the workshop.
 fn smith(wave: Wave, seed: u64, skill: u8) -> World<'static> {
+    smith_of_strength(wave, seed, skill, 8)
+}
+
+fn smith_of_strength(wave: Wave, seed: u64, skill: u8, strength: u8) -> World<'static> {
     let (data, _) = data();
     let mut w = fresh(data, "t_floor");
     w.enable_wave(wave).unwrap();
     let mut profile = CharacterProfile::valley(Survivor::new(data), 0);
     profile.skills.insert("fabrication".into(), skill);
+    profile.stats.strength = strength;
     w.set_survivor(profile.survivor(data)).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
@@ -303,7 +308,7 @@ fn a_glass_shiv_leaves_the_shard_in_hand() {
     assert!(w.instance(held).is_none() && w.last_weapon_parts().is_empty());
 }
 
-/// A report that names another weapon, or one in an older campaign, is refused.
+/// A report that names another weapon or disagrees with its parts is refused.
 #[test]
 fn forged_breakage_reports_are_refused() {
     let origin = arena(Wave::CURRENT);
@@ -333,7 +338,6 @@ fn forged_breakage_reports_are_refused() {
 
 /// Damage -1000 is BN's reinforcement. An import keeps it on a bat, on a
 /// profiled tool and on a stick, without a warning, and it saves and reloads.
-/// The same stored import is refused under the rules of an older release.
 #[test]
 fn bn_reinforced_weapons_keep_their_step() {
     let (data, _) = data();
@@ -444,8 +448,8 @@ fn rust_takes_the_reinforcement_first() {
 }
 
 /// A job half done on a weapon resumes to the same result, and BN's stacks
-/// keep their wear inside a craft: a reinforced, then damaged stick that goes
-/// into a halberd comes back into the hand with both.
+/// keep their wear inside a craft: a reinforced stick that goes into a
+/// halberd comes back into the hand with its reinforcement.
 #[test]
 fn a_stick_keeps_its_wear_inside_a_halberd() {
     let (_, recipes) = data();
@@ -474,4 +478,281 @@ fn a_stick_keeps_its_wear_inside_a_halberd() {
     let held = w.weapon_instance().expect("stick in hand");
     assert_eq!(w.item_id(w.instance(held).unwrap().kind), "stick_long");
     assert!(w.reinforced(held));
+}
+
+/// A BN save of a survivor with a backpack and the given wielded and packed
+/// items, imported into a campaign that has tailoring and gun mods.
+fn bn_import(weapon: Value, inv: Value) -> (World<'static>, World<'static>) {
+    let save = bn_save(weapon, inv);
+    let mut origin = import_origin();
+    let mut w = origin.clone();
+    w.import_bn_save(&save).unwrap();
+    origin.import_bn_save(&save).unwrap();
+    assert!(!save.warnings().iter().any(|w| w.contains("wear")));
+    (origin, w)
+}
+
+fn bn_save(weapon: Value, inv: Value) -> crt_core::BnSave {
+    let (data, _) = data();
+    let mut raw = json!({"turn":90062,"player":{"name":"Smith","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"weapon":weapon,
+        "worn":[{"typeid":"backpack"}],"inv":inv}});
+    for part in crt_core::BodyPart::MAIN {
+        raw["player"]["body"][part.id()] = json!({"hp_cur":84,"hp_max":84});
+    }
+    crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap()
+}
+
+fn import_origin() -> World<'static> {
+    let (data, _) = data();
+    let mut w = fresh(data, "t_floor");
+    w.enable_repair_outcomes(1).unwrap();
+    w.enable_tailoring_adjustments().unwrap();
+    w.enable_garment_sizing().unwrap();
+    w.prepare_gun_mods().unwrap();
+    w
+}
+
+fn all_of(w: &World, name: &str) -> Vec<u64> {
+    let kind = w.map().catalog().item_kind(name).unwrap();
+    w.instances()
+        .filter(|i| i.kind == kind)
+        .map(|i| i.id)
+        .collect()
+}
+
+/// BN keeps one wear value for a whole stack of sticks, but CRT makes one
+/// item per stick. Check that each of them gets the reinforcement or the
+/// damage, and that a reload keeps it.
+#[test]
+fn every_stick_of_a_bn_stack_keeps_its_wear() {
+    for damaged in [-1000, 2000] {
+        let (origin, w) = bn_import(
+            json!({"typeid":"bat"}),
+            json!([{"typeid":"stick","charges":3,"damaged":damaged}]),
+        );
+        let sticks = all_of(&w, "stick");
+        assert_eq!(sticks.len(), 3);
+        for id in sticks {
+            assert_eq!(w.reinforced(id), damaged < 0);
+            let worn = w.weapon_condition(id).unwrap().damage;
+            assert_eq!(worn, if damaged < 0 { 0 } else { 2 });
+        }
+        restore(&origin, &w);
+    }
+}
+
+/// A liquid is imported as an item of its own that names its vessel, and a
+/// gunmod as a part of its gun. Check that the reinforcement stays with the
+/// pressure cooker and with the bayonet, through a reload.
+#[test]
+fn a_filled_vessel_and_a_fitted_bayonet_stay_reinforced() {
+    let (origin, w) = bn_import(
+        json!({"typeid":"remington_870",
+            "contents":[{"typeid":"knife_combat","damaged":-1000}]}),
+        json!([{"typeid":"pressure_cooker","damaged":-1000,
+            "contents":[{"typeid":"water_clean","charges":1}]}]),
+    );
+    let pot = all_of(&w, "pressure_cooker");
+    assert!(w.reinforced(pot[0]));
+    let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    let reinforced = saved.to_string().matches("\"reinforced\":true").count();
+    assert_eq!(reinforced, 2, "{saved}");
+    restore(&origin, &w);
+}
+
+/// An older release never wrote a damaged stick. Check that a stored import
+/// of its wave is still refused, as that release refused it.
+#[test]
+fn an_older_import_cannot_have_a_damaged_stick() {
+    let save = bn_save(
+        json!({"typeid":"bat"}),
+        json!([{"typeid":"stick","damaged":2000}]),
+    );
+    import_origin().import_bn_save(&save).unwrap();
+    let mut stored = serde_json::to_value(&save).unwrap();
+    stored["wave"] = serde_json::to_value(old_wave()).unwrap();
+    let old: crt_core::BnSave = serde_json::from_value(stored).unwrap();
+    assert!(import_origin().import_bn_save(&old).is_err());
+}
+
+/// A glass shard pack has no damage: BN takes one shard for each wear event
+/// and removes the pack with the last one. Check the count after each event.
+#[test]
+fn a_wear_event_takes_one_shard_of_a_pack() {
+    let (origin, mut w) = bn_import(json!({"typeid":"glass_shard","charges":3}), json!([]));
+    let id = w.weapon_instance().unwrap();
+    for left in [2, 1] {
+        assert_eq!(w.damage_weapon(id), Some(false));
+        assert_eq!(w.loose_rounds(id), Some(left));
+        w = restore(&origin, &w);
+    }
+    assert_eq!(w.damage_weapon(id), Some(true));
+    assert!(w.instance(id).is_none());
+}
+
+/// A survivor with the gun rules of BN, under which guns wear.
+fn gunsmith(wave: Wave) -> World<'static> {
+    let (data, _) = data();
+    let mut w = fresh(data, "t_floor");
+    w.enable_wave(wave).unwrap();
+    w.prepare_gun_mods().unwrap();
+    let profile = CharacterProfile::valley(Survivor::new(data), 0);
+    w.set_survivor(profile.survivor(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w
+}
+
+/// BN spills what a broken gun holds. Check that the magazine of a Glock and
+/// the shells of a shotgun lie on the floor afterwards, and that the released
+/// rules still remove them with the gun.
+#[test]
+fn a_broken_gun_drops_its_magazine_and_rounds() {
+    let (data, _) = data();
+    for (gun, magazine, round) in [
+        ("glock_19", Some("glockmag"), "9mm"),
+        ("remington_870", None, "shot_00"),
+    ] {
+        for wave in [Wave::CURRENT, old_wave()] {
+            let origin = gunsmith(wave);
+            let mut w = origin.clone();
+            let id = w.give_starting_item(data.item_kind(gun).unwrap()).unwrap();
+            for name in magazine.into_iter().chain([round]) {
+                w.give_starting_item(data.item_kind(name).unwrap()).unwrap();
+            }
+            w.wield_starting_item(id).unwrap();
+            w.apply(Action::Reload);
+            assert!(w.ranged_weapon(id).unwrap().rounds > 0, "{gun}");
+            let loose = all_of(&w, round).len();
+            let events = (1..20).find(|_| w.damage_weapon(id) == Some(true)).unwrap();
+            assert!(events > 1);
+            let dropped = magazine.unwrap_or(round);
+            let on_floor = w
+                .instances()
+                .filter(|i| i.position == Some(w.player()) && w.item_id(i.kind) == dropped)
+                .count();
+            assert_eq!(on_floor, usize::from(wave == Wave::CURRENT), "{gun}");
+            if wave == old_wave() {
+                assert_eq!(all_of(&w, round).len(), loose);
+            }
+            restore(&origin, &w);
+        }
+    }
+}
+
+/// BN cannot wield a two-handed part with one arm, and the part is lost. A
+/// long stick needs two hands at Strength 7.
+#[test]
+fn a_two_handed_part_is_lost_with_one_arm() {
+    let mut start = smith_of_strength(Wave::CURRENT, 1, 0, 7);
+    let id = halberd(&mut start);
+    arm(&mut start, id);
+    start.injure(crt_core::BodyPart::ArmL, u16::MAX).unwrap();
+    // The first seed of the fates in which the stick survives.
+    start.seed_combat(1);
+    for _ in 0..4 {
+        assert_eq!(start.damage_weapon(id), Some(false));
+    }
+    dummy(&mut start);
+    start.set_weapon_wear(WeaponWear::Always);
+    strike(&mut start);
+    assert!(start.instance(id).is_none());
+    let stick = fates(&start).pop().unwrap();
+    assert_eq!(stick, ("stick_long".into(), 1, PartFate::Destroyed));
+    assert!(all_of(&start, "stick_long").is_empty());
+    assert_eq!(start.weapon_instance(), None);
+}
+
+/// The war scythe and the resin knife break by the same rule as the halberd.
+/// Check that each part in the report is where the report says it is.
+#[test]
+fn other_crafted_weapons_leave_their_parts_on_the_floor() {
+    let (_, recipes) = data();
+    for name in ["makeshift_scythe_war", "resin_knife"] {
+        let recipe = recipes.get(name).unwrap();
+        let mut seen = [false; 2];
+        for seed in 0..12 {
+            let mut w = smith(Wave::CURRENT, 1, 10);
+            // The war scythe needs a hammer.
+            w.place_single_by_id(pos(1), "hammer").unwrap();
+            for group in &recipe.requirements.components {
+                let part = &group[0];
+                w.place_item_by_id(pos(1), &part.id, u32::try_from(part.count).unwrap())
+                    .unwrap();
+            }
+            let id = w.craft(recipes, name, 1).unwrap().produced[0];
+            arm(&mut w, id);
+            dummy(&mut w);
+            w.seed_combat(seed);
+            for _ in 0..6 {
+                if w.instance(id).is_some() {
+                    strike(&mut w);
+                }
+            }
+            assert!(w.instance(id).is_none(), "{name}");
+            for part in w.last_weapon_parts() {
+                let there = w.instances().any(|i| {
+                    w.item_id(i.kind) == part.kind
+                        && match part.fate {
+                            PartFate::Dropped => i.position.is_some(),
+                            PartFate::Held => w.weapon_instance() == Some(i.id),
+                            PartFate::Destroyed => false,
+                        }
+                });
+                assert_eq!(there, part.fate != PartFate::Destroyed, "{name} {seed}");
+                seen[usize::from(there)] = true;
+            }
+        }
+        assert_eq!(seen, [true; 2], "{name}");
+    }
+}
+
+/// A report of parts needs a broken weapon that can break into parts, and a
+/// saved reinforcement job needs a target that can be reinforced.
+#[test]
+fn forged_reports_and_jobs_on_other_items_are_refused() {
+    let (_, recipes) = data();
+    let origin = arena(Wave::CURRENT);
+    let mut w = smith(Wave::CURRENT, 1, 0);
+    let bat = w.give_starting_item(Item::Bat).unwrap();
+    arm(&mut w, bat);
+    dummy(&mut w);
+    for _ in 0..5 {
+        strike(&mut w);
+    }
+    assert!(w.instance(bat).is_none());
+    let mut saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    restore(&origin, &w);
+    saved["features"]["broken_weapon"] =
+        json!({"weapon":bat,"parts":[{"kind":"blade","count":1,"fate":"destroyed"}]});
+    let mut new = origin.clone();
+    let old = bytes(&new);
+    assert!(new
+        .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(bytes(&new), old);
+
+    let start = smith(Wave::CURRENT, 61, 6);
+    let mut w = start.clone();
+    let id = w.give_starting_item(Item::Bat).unwrap();
+    kit(&mut w);
+    let part = w
+        .item_work_for(recipes, id, ItemWork::Repair, 999, &Default::default())
+        .unwrap();
+    assert_eq!(part.remaining, Some(1));
+    restore(&start, &w);
+    let text = String::from_utf8(bytes(&w)).unwrap();
+    assert!(text.contains("\"bat\""));
+    let forged = serde_json::from_str(&text.replace("\"bat\"", "\"rock\"")).unwrap();
+    assert!(start
+        .clone()
+        .restore_snapshot(&forged, |_| unreachable!())
+        .is_err());
 }

@@ -299,7 +299,7 @@ impl Inventory<'_> {
                     magazine.contents.is_empty(),
                     "unsupported BN magazine contents"
                 );
-                if magazine.damage.is_some() {
+                if magazine.damage.is_some() || magazine.alterations.is_some_and(|a| a.reinforced) {
                     self.warnings
                         .insert("Installed magazine wear was omitted.".into());
                 }

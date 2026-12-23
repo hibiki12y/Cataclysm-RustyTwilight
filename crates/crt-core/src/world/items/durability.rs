@@ -101,6 +101,9 @@ impl World<'_> {
             self.lua_reinforcement_lost(item.kind);
             return Some(false);
         }
+        if self.spend_worn_charge(id, item.kind) {
+            return Some(false);
+        }
         let step = self.wear_step(item.kind);
         let weapon = self.items.isolate(id);
         if weapon.damage < limit {
@@ -123,6 +126,7 @@ impl World<'_> {
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }
+        self.spill_broken_weapon(id);
         // Contents spill on breakage. CRT does not retain loose liquid on
         // the map, so the contained stack leaves play with its vessel.
         self.items.consume_one(id);

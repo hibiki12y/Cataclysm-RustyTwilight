@@ -847,9 +847,21 @@ fn a_broken_halberd_names_its_parts() {
         }
         world.apply(crt_core::Action::Step(toward));
     }
-    assert!(!world.last_weapon_parts().is_empty());
+    let parts = world.last_weapon_parts().to_vec();
+    assert!(!parts.is_empty());
+    let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+    let floor = count(crt_core::PartFate::Dropped);
+    let lost = count(crt_core::PartFate::Destroyed);
+    let held = count(crt_core::PartFate::Held) == 1;
+    assert!(held, "the seed leaves the stick in hand: {parts:?}");
     screens(&game, |lang, screen| {
-        let title = lang.text("무기가 부서져 흩어짐", "Weapon broke apart");
-        assert!(screen.contains(title), "{title}\n{screen}");
+        let line = format!(
+            "{}  {} {floor}  {} {lost}  {}",
+            lang.text("무기가 부서져 흩어짐", "Weapon broke apart"),
+            lang.text("바닥", "floor"),
+            lang.text("소실", "lost"),
+            lang.text("쥠", "holding"),
+        );
+        assert!(screen.contains(&line), "{line}\n{screen}");
     });
 }

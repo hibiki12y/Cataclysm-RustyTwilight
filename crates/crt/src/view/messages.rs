@@ -226,7 +226,7 @@ fn events(session: &Session) -> Vec<Message> {
             } else if game
                 .world
                 .weapon_condition(wear.id)
-                .is_some_and(|c| c.damage == 0)
+                .is_some_and(|c| c.damage == 0 && c.max_damage > 0)
             {
                 view.language
                     .text("보강이 벗겨짐", "Reinforcement worn off")

@@ -61,6 +61,8 @@ impl Inventory<'_> {
             );
         }
         item.container = Some(row.id.into());
+        // The reinforcement, like `native`, stays that of the vessel.
+        item.alterations = vessel.alterations.take().filter(|a| a.reinforced);
         item.native = vessel.native.take();
         Ok(Some(item))
     }

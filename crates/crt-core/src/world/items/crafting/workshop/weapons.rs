@@ -1,9 +1,16 @@
 //! Reinforced melee weapons, and the parts that a fragile weapon breaks into
 //! (BN's Character::handle_melee_wear).
 use super::super::{history::Part, History};
+#[cfg(feature = "lua")]
+use crate::Action;
 use crate::{
     crafting::{Adjustment, Alterations},
-    world::{features::subsystem::Subsystem, gates, items::ItemDrop, World},
+    world::{
+        features::subsystem::Subsystem,
+        gates,
+        items::{Batch, ItemDrop},
+        World,
+    },
     DurabilityStats, Item, Outcome, WeaponStats,
 };
 use anyhow::{ensure, Context, Result};
@@ -88,6 +95,12 @@ impl Subsystem for Breakage {
                 .last_weapon_wear()
                 .is_some_and(|e| e.destroyed && e.id == self.weapon),
             "broken parts without their broken weapon"
+        );
+        ensure!(
+            world
+                .last_weapon_wear()
+                .is_some_and(|e| world.fragile(e.kind)),
+            "broken parts of a weapon that stays whole"
         );
         ensure!(!self.parts.is_empty(), "broken weapon without parts");
         ensure!(
@@ -190,9 +203,19 @@ impl World<'_> {
     pub(in crate::world::items) fn fragile_part_kinds(&self) -> Vec<String> {
         let mut names = Vec::new();
         if self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
-            for (&id, history) in &self.items.provenance {
-                if self.instance(id).is_some_and(|it| self.fragile(it.kind)) {
-                    history.kinds(&mut names);
+            // A weapon in cargo or on a parked map can come back and break.
+            let parked = self.zones.parked.values();
+            for (id, batch) in self
+                .items
+                .batches
+                .iter()
+                .chain(&self.items.cargo)
+                .chain(parked.flat_map(|z| &z.ground.batches))
+            {
+                if let Some(history) = self.items.provenance.get(id) {
+                    if self.fragile(batch.kind) {
+                        history.kinds(&mut names);
+                    }
                 }
             }
         }
@@ -260,6 +283,69 @@ impl World<'_> {
         Some(destroyed)
     }
 
+    /// A charge pack that is not stackable has no damage: a wear event takes
+    /// one BN stack size of charges. False when that is the whole pack.
+    pub(in crate::world::items) fn spend_worn_charge(&mut self, id: u64, kind: Item) -> bool {
+        if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+            return false;
+        }
+        let Some(def) = self
+            .item_definition(kind)
+            .filter(|d| d.count_by_charges && !d.stackable)
+        else {
+            return false;
+        };
+        let charges = self.items.portions.get(&id).copied();
+        let charges = charges.unwrap_or(def.default_charges.max(1));
+        let spent = def.stack_size.max(1);
+        let Some(left) = u32::from(charges).checked_sub(spent).filter(|&n| n > 0) else {
+            return false;
+        };
+        self.items.isolate(id);
+        self.items.portions.insert(id, left as u16);
+        true
+    }
+
+    /// BN removes a broken weapon's gunmods and spills the rest on the
+    /// floor: the magazine, loose rounds and the mods that stay fitted.
+    pub(in crate::world::items) fn spill_broken_weapon(&mut self, id: u64) {
+        if !self.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+            return;
+        }
+        let at = self.player;
+        if let Some(mag) = self.items.ammo.installed.remove(&id) {
+            self.drop_fitted(mag.id, mag.batch);
+        }
+        let mods = self.items.ammo.mods.remove(&id).unwrap_or_default();
+        let data = self.map.catalog();
+        let (kept, removed): (Vec<_>, Vec<_>) = mods.into_iter().partition(|m| {
+            data.gun_mod_stats(m.batch.kind)
+                .is_some_and(|s| s.permanent)
+        });
+        if !removed.is_empty() {
+            // The removable mods leave with the weapon.
+            self.items.ammo.mods.insert(id, removed);
+        }
+        for part in kept {
+            self.drop_fitted(part.id, part.batch);
+        }
+        if let Some(load) = self.items.ammo.loads.remove(&id) {
+            // A limit of CRT can leave no room for one more stack.
+            if let Ok(rounds) = self.insert_items(load.ammo, 1, Some(at)) {
+                self.items.portions.insert(rounds, load.rounds);
+                self.settle_overflowing(at, &[rounds], false);
+            }
+        }
+    }
+
+    fn drop_fitted(&mut self, id: u64, mut batch: Batch) {
+        let (at, kind) = (self.player, batch.kind);
+        batch.position = Some(at);
+        self.items.batches.insert(id, batch);
+        self.items.add_ground(at, kind, 1);
+        self.settle_overflowing(at, &[id], false);
+    }
+
     fn scatter_parts(&mut self, pieces: &[Vec<Part>]) -> Vec<BrokenPart> {
         let measured = self.measure(pieces);
         let build = inspect(&measured);
@@ -316,7 +402,9 @@ impl World<'_> {
     /// only CRT has.
     fn hold_part(&mut self, id: u64) -> Option<PartFate> {
         let item = self.instance(id)?;
-        if self.working_arms() == 0 {
+        // can_wield: a part that needs two hands, with only one for it.
+        let arms = self.working_arms();
+        if arms == 0 || (self.is_two_handed(id) && (arms < 2 || self.hands_restricted())) {
             self.dismiss_item(id);
             return Some(PartFate::Destroyed);
         }
@@ -324,6 +412,12 @@ impl World<'_> {
         self.collect(item);
         match self.gear_change(id) {
             Outcome::Wielded(kind) => {
+                // A refusal of the Lua item loses the part as well.
+                #[cfg(feature = "lua")]
+                if !self.allow_lua_item(Action::ToggleInstance(id)) {
+                    self.dismiss_item(id);
+                    return Some(PartFate::Destroyed);
+                }
                 self.toggle_instance(id);
                 self.reset_aim();
                 #[cfg(feature = "lua")]
@@ -355,6 +449,33 @@ mod tests {
             chip,
             volume_ml,
         }
+    }
+
+    /// A weapon that was parked or loaded on a vehicle can come back and
+    /// break, so its stored parts stay part of the fingerprint. Move a
+    /// crafted halberd into cargo and ask for the part kinds.
+    #[test]
+    fn parts_of_a_weapon_in_cargo_are_still_listed() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load_for_mission(&root).unwrap();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let at = crate::Point { x: 0, y: 0 };
+        let mut w = World::new(spec.build(&data).unwrap(), at).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_repair_outcomes(1).unwrap();
+        for (name, count) in [("duct_tape", 100), ("blade", 1), ("stick_long", 1)] {
+            w.place_item_by_id(at, name, count).unwrap();
+        }
+        let recipes = data.recipe_catalog().unwrap();
+        let id = w.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
+        let listed = w.fragile_part_kinds();
+        assert!(listed.iter().any(|k| k == "duct_tape"), "{listed:?}");
+        let batch = w.items.batches.remove(&id).unwrap();
+        w.items.cargo.insert(id, batch);
+        assert_eq!(w.fragile_part_kinds(), listed);
     }
 
     /// The weakest part sets the wear odds and the largest goes to the hand.

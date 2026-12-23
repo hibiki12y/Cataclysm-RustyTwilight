@@ -647,7 +647,15 @@ impl View {
         }
         let tr = |ko, en| self.language.text(ko, en);
         let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
-        let mut text = tr("무기가 부서져 흩어짐", "Weapon broke apart").to_owned();
+        // The counts come first: a narrow screen cuts the end of the name.
+        let mut text = format!(
+            "{}  {} {}  {} {}",
+            tr("무기가 부서져 흩어짐", "Weapon broke apart"),
+            tr("바닥", "floor"),
+            count(PartFate::Dropped),
+            tr("소실", "lost"),
+            count(PartFate::Destroyed),
+        );
         if let Some(held) = parts.iter().find(|p| p.fate == PartFate::Held) {
             let name = game
                 .world
@@ -657,13 +665,6 @@ impl View {
                 .map_or(held.kind.as_str(), |kind| self.item(game, kind).1);
             text.push_str(&format!("  {} {name}", tr("쥠", "holding")));
         }
-        text.push_str(&format!(
-            "  {} {}  {} {}",
-            tr("바닥", "floor"),
-            count(PartFate::Dropped),
-            tr("소실", "lost"),
-            count(PartFate::Destroyed),
-        ));
         Some(text)
     }
 
@@ -815,7 +816,7 @@ impl View {
             } else if game
                 .world
                 .weapon_condition(event.id)
-                .is_some_and(|c| c.damage == 0)
+                .is_some_and(|c| c.damage == 0 && c.max_damage > 0)
             {
                 tr("보강이 벗겨짐", "Reinforcement worn off")
             } else {
