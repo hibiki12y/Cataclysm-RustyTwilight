@@ -262,6 +262,21 @@ fn an_import_keeps_the_last_try_and_the_reserve() {
         (fat["healthy_kcal"].as_i64(), fat["stored_kcal"].as_i64()),
         (Some(22_750), Some(22_750))
     );
+    // BN lists a gained mutation in `mutations` alone.
+    for (mutation, reserve, limit) in [("EATDEAD", 20_000, 20_125), ("EATHEALTH", 22_750, 22_750)] {
+        let mut mutations = serde_json::Map::new();
+        mutations.insert(mutation.into(), json!({}));
+        let extra = json!({"mutations":mutations,"stored_calories":reserve});
+        let needs = import(100_000, player(extra));
+        assert_eq!(
+            (
+                needs["healthy_kcal"].as_i64(),
+                needs["stored_kcal"].as_i64()
+            ),
+            (Some(limit), Some(reserve)),
+            "{mutation}"
+        );
+    }
     let plain = import(100_000, player(json!({"stored_calories":17_501})));
     assert_eq!(plain["stored_kcal"], 17_500);
 }
@@ -337,8 +352,8 @@ fn a_low_reserve_is_warned_about() {
     }
 }
 
-/// "Do not ask again" holds until the survivor falls asleep: after getting up
-/// at the end of an attempt, the next one does not ask either.
+/// "Do not ask again" outlasts an attempt that only runs out of time: the next
+/// one does not ask either. Falling asleep or an interruption ends it.
 #[test]
 fn no_more_questions_holds_for_the_next_attempt() {
     let mut w = tired(None, 100, 0);

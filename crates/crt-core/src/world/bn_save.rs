@@ -1223,7 +1223,7 @@ impl World<'_> {
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }
-        next.settle_imported_sleep(save.next_try, save.cough_until);
+        next.settle_imported_sleep(save.stored_kcal, save.next_try, save.cough_until);
         if !save.has_world() {
             next.tend_fuses();
         }

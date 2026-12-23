@@ -275,10 +275,18 @@ impl World<'_> {
 
     /// The limit and the sleep state of an imported survivor. An older
     /// import keeps the fixed limit.
-    pub(super) fn settle_imported_sleep(&mut self, next_try: Option<u64>, cough: Option<u64>) {
+    /// The reserve is set again: the inborn traits alone, which come before
+    /// the gained ones, may have cut it.
+    pub(super) fn settle_imported_sleep(
+        &mut self,
+        stored: i32,
+        next_try: Option<u64>,
+        cough: Option<u64>,
+    ) {
         if self.in_wave(super::gates::SM_SLEEP) {
             if let Some(n) = &mut self.needs {
                 n.sleep = Rest::imported(next_try, cough);
+                n.stored_kcal = stored;
             }
             self.resize_reserve();
         } else if let Some(n) = &mut self.needs {
