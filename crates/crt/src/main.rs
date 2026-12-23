@@ -2714,6 +2714,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 "sound": world.sound_at(point), "scent": world.scent_at(point),
                 "known_tiles": world.known_tiles(),
             });
+            if world.is_deaf() {
+                result["senses"]["deaf"] = true.into();
+            }
+            let warmth = world.warmth();
+            if !warmth.is_empty() {
+                result["senses"]["warmth"] = json!(warmth);
+            }
         }
         if let Some(needs) = game.world.needs() {
             let mut visible = json!(needs);

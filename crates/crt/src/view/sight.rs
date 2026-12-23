@@ -327,6 +327,13 @@ impl<'s, 'a> Seen<'s, 'a> {
             .chain(charges)
             .chain(path)
             .filter(|mark| self.known(mark.at))
+            // Warmth shows through the dark, on squares that are not in view.
+            .chain(
+                world
+                    .warmth()
+                    .into_iter()
+                    .map(|at| frame(at, Tone::Danger, Some('?'))),
+            )
             .chain(aim.map(|at| frame(at, Tone::Danger, None)))
             .collect()
     }
