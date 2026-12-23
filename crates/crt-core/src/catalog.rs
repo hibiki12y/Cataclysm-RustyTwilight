@@ -116,6 +116,7 @@ pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
+pub(crate) use furniture_tools::FurnitureTools;
 pub(crate) use workbench::Workbench;
 
 use crate::mapgen::{
@@ -289,6 +290,7 @@ pub struct Catalog {
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
     benches: workbench::Benches,
+    furniture_tools: furniture_tools::FurnitureTools,
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
@@ -653,6 +655,10 @@ impl Catalog {
         self.activities.get()?.get(id)
     }
 
+    pub(crate) fn furniture_tools(&self) -> &furniture_tools::FurnitureTools {
+        &self.furniture_tools
+    }
+
     pub(crate) fn benches(&self) -> &workbench::Benches {
         &self.benches
     }
@@ -844,6 +850,7 @@ struct Sources {
     trap_layers: BTreeMap<String, usize>,
     furniture: Table,
     benches: workbench::Loader,
+    furniture_tools: furniture_tools::Loader,
     items: items::Sources,
     monsters: monsters::Sources,
     attack_definitions: BTreeMap<String, serde_json::Value>,
@@ -1134,6 +1141,8 @@ impl Sources {
             "furniture" => {
                 let bench = self.benches.add_furniture(text);
                 self.tolerate(bench, file, index);
+                let tools = self.furniture_tools.add_furniture(text);
+                self.tolerate(tools, file, index);
                 &mut self.furniture
             }
             _ => return Ok(()),
@@ -1199,6 +1208,8 @@ impl Sources {
         let mut tolerated = self.tolerated;
         tolerated.append(&mut items.tolerated);
         tolerated.append(&mut benches.tolerated);
+        let mut furniture_tools = self.furniture_tools.finish();
+        tolerated.append(&mut furniture_tools.tolerated);
         let mut monsters = self.monsters.resolve(&self.factions)?;
         for monster in monsters.definitions.values_mut() {
             monster
@@ -1245,6 +1256,7 @@ impl Sources {
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             benches,
+            furniture_tools,
             tolerated,
             groups: self.groups,
             item_groups: self.item_groups,

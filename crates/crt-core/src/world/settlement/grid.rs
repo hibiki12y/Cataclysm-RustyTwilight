@@ -158,6 +158,17 @@ impl World<'_> {
         ))
     }
 
+    /// The network of this square and its stored energy, or `None` without
+    /// settlement.
+    pub(in crate::world) fn grid_store(&self, p: Point) -> Option<(Option<[i32; 3]>, u64)> {
+        if self.has_native_networks() {
+            return self
+                .native_store(p)
+                .map(|(root, kj)| (Some(root), kj));
+        }
+        self.grid_at(p).map(|grid| (None, grid.stored_kj))
+    }
+
     pub fn switch_appliance(&mut self, p: Point) -> Result<()> {
         let mut cell = self.work_square(p)?;
         let id = cell

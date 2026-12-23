@@ -1,9 +1,10 @@
 //! Resolve one paid BN repair or disassembly. The workshop has its own
 //! reproducible roll sequence, independent of combat, previews and retries.
+mod furniture;
 mod learning;
 mod maintenance;
 mod weapons;
-use super::{history::Part, World};
+use super::{history::Part, Reach, World};
 use crate::{
     crafting::{
         Adjustment, Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice,
@@ -32,6 +33,10 @@ pub(in crate::world::items) struct Workshop {
     job: Option<Job>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maintenance: Option<u64>,
+    /// The recipes that the survivor knows, for a repair at furniture. The
+    /// campaign owns them and tells them again after each load.
+    #[serde(skip)]
+    known: BTreeSet<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +130,7 @@ impl World<'_> {
             ingredient_age: false,
             job: None,
             maintenance: None,
+            known: BTreeSet::new(),
         });
         Ok(())
     }
@@ -390,6 +396,16 @@ impl World<'_> {
         id: u64,
         known: &BTreeSet<String>,
     ) -> Result<Plan> {
+        self.repair_plan_reaching(recipes, id, known, &Reach::Near)
+    }
+
+    fn repair_plan_reaching(
+        &self,
+        recipes: &RecipeCatalog,
+        id: u64,
+        known: &BTreeSet<String>,
+        reach: &Reach<'_>,
+    ) -> Result<Plan> {
         let (_, batch) = self.items.batch(id).context("missing repair target")?;
         let def = self
             .map()
@@ -417,7 +433,10 @@ impl World<'_> {
             amount,
         } in recipes.repairs(def, true)
         {
-            let Ok(usage) = self.check_requirements(recipes, &needs, 1) else {
+            if matches!(reach, Reach::Furniture { tool: own, .. } if *own != tool) {
+                continue;
+            }
+            let Ok(usage) = self.plan_reaching(recipes, &needs, 1, reach) else {
                 continue;
             };
             if usage.reusable.contains(&id) || usage.components.iter().any(|c| c.id == id) {
@@ -446,7 +465,7 @@ impl World<'_> {
                 tailoring: change.map(|(action, encumbrance, after)| TailoringPreview {
                     action,
                     moves: actor.moves,
-                    charges: usage.tools.iter().map(|t| t.count).sum(),
+                    charges: usage.charges(),
                     encumbrance,
                     after,
                 }),

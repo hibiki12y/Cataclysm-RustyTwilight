@@ -347,6 +347,12 @@ impl World<'_> {
         ))
     }
 
+    /// The root of the network of this square and its stored energy.
+    pub(super) fn native_store(&self, at: Point) -> Option<([i32; 3], u64)> {
+        self.circuit_in(self.active_zone(), at)
+            .map(|(_, root, c)| (root, c.power.stored_kj))
+    }
+
     pub(super) fn native_power(&self, zone: &str, at: Point) -> Option<GridPower> {
         self.circuit_in(zone, at).map(|(_, _, c)| c.power)
     }

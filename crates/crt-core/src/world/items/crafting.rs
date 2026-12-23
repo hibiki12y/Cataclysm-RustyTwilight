@@ -9,6 +9,7 @@ mod own_state;
 mod salvage;
 mod speed;
 mod workshop;
+pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub(in crate::world) use outcome::Unfinished;
 pub(super) use workshop::Workshop;
@@ -63,6 +64,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn apply_consumption(&mut self, usage: &Consumption) {
+        self.apply_fixtures(usage);
         if usage.implant_j > 0 {
             self.change_implant_power(-(usage.implant_j as i64));
         }
@@ -317,6 +319,9 @@ impl World<'_> {
             let data = self.map.catalog();
             data.check_mutation_traits()?;
             hash.record(data.benches())?;
+            if self.in_wave(crate::gates::ITEMS_FURNITURE_TOOLS) {
+                hash.record(data.furniture_tools())?;
+            }
             for m in data.mutations() {
                 let (speed, dice) = (
                     m.traits.values.crafting_speed_modifier,

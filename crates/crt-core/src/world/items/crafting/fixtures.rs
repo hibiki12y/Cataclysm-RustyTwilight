@@ -1,1 +1,412 @@
-//! Planned for the package `items-furniture-tools`.
+//! The tools of the furniture in reach: what they count for in a craft, what
+//! they draw from the grid or from their fuel, and the fuel itself. BN keeps
+//! one square per recipe of `crafting_pseudo_item` in `form_from_map`.
+use super::super::World;
+use crate::{
+    catalog::{FurnitureTools, ItemDefinition},
+    crafting::{Consumption, CraftStop, Requirements},
+    gates, Direction, Item, Outcome, Point,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::BTreeSet;
+
+const GRID_POWER: &str = "USES_GRID_POWER";
+const BATTERY: &str = "battery";
+/// Fuels that a refuel also takes from the ground.
+const GROUND_FUELS: &[&str] = &["charcoal", "coal_lump"];
+/// BN's furniture without `max_volume` holds 1000 L.
+const DEFAULT_MAX_ML: u64 = 1_000_000;
+
+/// Where a planner looks for tools of furniture.
+pub(in crate::world) enum Reach<'a> {
+    /// The own square and the neighbours.
+    Near,
+    /// Spells: the own square, and no furniture.
+    Underfoot,
+    /// Only this tool of this square, for its examination.
+    Furniture { at: Point, tool: &'a str },
+}
+
+/// The network that a grid tool draws from. `None` is the one store of a floor
+/// without native wiring.
+pub(in crate::world) type GridId = Option<[i32; 3]>;
+
+/// One tool of a piece of furniture and the store it takes charges from.
+pub(super) struct Fixed<'a> {
+    pub at: Point,
+    pub tool: &'a str,
+    pub store: Store,
+}
+
+pub(super) enum Store {
+    /// Only presence and qualities.
+    Nothing,
+    Grid { store: GridId, kj: u32 },
+    /// The stacks of fuel on the square, by id.
+    Fuel(Vec<u64>),
+}
+
+/// A tool of furniture as another rule sees it.
+pub(in crate::world) struct FurnitureTool {
+    pub item: Item,
+    pub charges: u32,
+}
+
+impl<'a> World<'a> {
+    fn table(&self) -> &'a FurnitureTools {
+        self.map.catalog().furniture_tools()
+    }
+
+    /// The tools of the furniture on this square, with their definitions.
+    /// Empty before the wave of this rule. A tool without definition is left
+    /// out, as a small data pack may lack it.
+    fn tools_on(&self, at: Point) -> Vec<(&'a str, Item, &'a ItemDefinition)> {
+        if !self.in_wave(gates::ITEMS_FURNITURE_TOOLS) {
+            return Vec::new();
+        }
+        let data = self.map.catalog();
+        let Some(furniture) = self.map.at(at).and_then(|cell| cell.furniture) else {
+            return Vec::new();
+        };
+        self.table()
+            .of(&furniture.id)
+            .filter_map(|id| {
+                let kind = data.item_kind(id)?;
+                Some((id, kind, data.definition_for_item(kind)?))
+            })
+            .collect()
+    }
+
+    /// The stacks of fuel on this square that this tool burns, with their
+    /// charges.
+    fn fuel_on(&self, at: Point, def: &ItemDefinition) -> Vec<(u64, u32)> {
+        let data = self.map.catalog();
+        let burns = |kind: Item| {
+            data.ammo_stats(kind).is_some_and(|ammo| {
+                ammo.ammo_type != BATTERY && def.tool_ammo.contains(&ammo.ammo_type)
+            })
+        };
+        let mut stacks: Vec<_> = self
+            .instances()
+            .filter(|it| it.position == Some(at) && burns(it.kind))
+            .map(|it| (it.id, self.pack_charges(it.id).map_or(1, u32::from)))
+            .collect();
+        stacks.sort_unstable();
+        stacks
+    }
+
+    /// The tools in reach for a plan. The grid is only read for a tool that
+    /// the requirements ask charges of, as it walks the whole network.
+    pub(super) fn fixtures(
+        &self,
+        reach: &Reach<'_>,
+        requirements: &Requirements,
+    ) -> Vec<Fixed<'a>> {
+        let (squares, only): (Vec<Point>, _) = match *reach {
+            Reach::Underfoot => return Vec::new(),
+            Reach::Near => (
+                std::iter::once(self.player)
+                    .chain(
+                        Direction::ALL
+                            .into_iter()
+                            .filter_map(|d| self.player.neighbor(d)),
+                    )
+                    .collect(),
+                None,
+            ),
+            Reach::Furniture { at, tool } => (vec![at], Some(tool)),
+        };
+        let charged = |id: &str| {
+            requirements
+                .tools
+                .iter()
+                .flatten()
+                .any(|t| t.id == id && t.count > 0)
+        };
+        let mut found = Vec::new();
+        for at in squares {
+            let mut grid = None;
+            for (tool, _, def) in self.tools_on(at) {
+                if only.is_some_and(|only| only != tool) {
+                    continue;
+                }
+                let store = if def.flags.contains(GRID_POWER) {
+                    match charged(tool).then(|| *grid.get_or_insert_with(|| self.grid_store(at))) {
+                        Some(Some((store, kj))) => Store::Grid {
+                            store,
+                            kj: u32::try_from(kj).unwrap_or(u32::MAX),
+                        },
+                        _ => Store::Nothing,
+                    }
+                } else if def.tool_ammo.is_empty() {
+                    Store::Nothing
+                } else {
+                    Store::Fuel(
+                        self.fuel_on(at, def)
+                            .into_iter()
+                            .map(|(id, _)| id)
+                            .collect(),
+                    )
+                };
+                found.push(Fixed { at, tool, store });
+            }
+        }
+        found
+    }
+
+    /// The tools of the furniture there that have this use action.
+    pub(in crate::world) fn furniture_tools_for(
+        &self,
+        at: Point,
+        action: &str,
+    ) -> Vec<FurnitureTool> {
+        self.tools_on(at)
+            .into_iter()
+            .filter(|(_, _, def)| {
+                def.use_actions.contains(action)
+                    || def.uses.values().any(|used| used.action == action)
+            })
+            .map(|(id, item, _)| FurnitureTool {
+                item,
+                charges: self.furniture_charges(at, id).unwrap_or(0),
+            })
+            .collect()
+    }
+
+    /// What this tool of the furniture there can spend now: the energy of the
+    /// grid, its fuel or nothing. `None` if the furniture or its tool is gone.
+    pub(in crate::world) fn furniture_charges(&self, at: Point, tool: &str) -> Option<u32> {
+        let (_, _, def) = self.tools_on(at).into_iter().find(|(id, ..)| *id == tool)?;
+        Some(if def.flags.contains(GRID_POWER) {
+            self.grid_store(at)
+                .map_or(0, |(_, kj)| u32::try_from(kj).unwrap_or(u32::MAX))
+        } else {
+            self.fuel_on(at, def)
+                .into_iter()
+                .fold(0, |sum, (_, n)| sum.saturating_add(n))
+        })
+    }
+
+    /// Take charges that a use of this tool spent.
+    pub(in crate::world) fn pay_furniture(
+        &mut self,
+        at: Point,
+        tool: &str,
+        charges: u32,
+    ) -> Result<()> {
+        if charges == 0 {
+            return Ok(());
+        }
+        ensure!(
+            self.furniture_charges(at, tool)
+                .is_some_and(|have| have >= charges),
+            "not enough charges in the furniture"
+        );
+        let (_, _, def) = self
+            .tools_on(at)
+            .into_iter()
+            .find(|(id, ..)| *id == tool)
+            .context("the tool is gone")?;
+        if def.flags.contains(GRID_POWER) {
+            self.draw_at(at, charges);
+            return Ok(());
+        }
+        let mut left = charges;
+        for (id, n) in self.fuel_on(at, def) {
+            let take = n.min(left);
+            if take > 0 {
+                self.consume_material(id, take as u16);
+                left -= take;
+            }
+        }
+        Ok(())
+    }
+
+    /// Pay what a plan took from furniture.
+    pub(super) fn apply_fixtures(&mut self, usage: &Consumption) {
+        for fixture in &usage.fixtures {
+            if fixture.kj > 0 {
+                self.draw_at(fixture.at, fixture.kj);
+            }
+            for used in &fixture.fuel {
+                self.consume_material(used.id, used.count as u16);
+            }
+        }
+    }
+
+    /// Whether a stored report can have these tools of furniture and this
+    /// stop. The furniture itself may be gone since.
+    pub fn furniture_report_fits(&self, usage: &Consumption, stop: Option<CraftStop>) -> bool {
+        let open = self.in_wave(gates::ITEMS_FURNITURE_TOOLS);
+        let new_stop = matches!(stop, Some(CraftStop::Charges | CraftStop::Tool));
+        (open || usage.fixtures.is_empty() && !new_stop)
+            && usage.fixtures.iter().all(|f| {
+                self.map.at(f.at).is_some() && self.map.catalog().item_kind(&f.tool).is_some()
+            })
+    }
+
+    /// The ammo items that the tools there can be filled with: the default
+    /// ammo of each of their ammo types, without batteries.
+    pub(in crate::world) fn furniture_fuels(&self, at: Point) -> Vec<&'a str> {
+        let data = self.map.catalog();
+        let mut fuels = BTreeSet::new();
+        for (_, _, def) in self.tools_on(at) {
+            for caliber in def.tool_ammo.iter().filter(|c| *c != BATTERY) {
+                fuels.extend(data.caliber_ammo(caliber).into_iter().find(|id| {
+                    data.item_kind(id)
+                        .and_then(|kind| data.ammo_stats(kind))
+                        .is_some_and(|ammo| ammo.default_for_type)
+                }));
+            }
+        }
+        fuels.into_iter().collect()
+    }
+
+    /// Loose stacks of this item that a refuel takes, the carried ones first.
+    /// The furniture itself is not a source, and only coal and charcoal come
+    /// from the ground.
+    fn fuel_sources(&self, at: Point, fuel: &str) -> Vec<(u64, u32)> {
+        let ground = GROUND_FUELS.contains(&fuel);
+        let mut sources: Vec<_> = self
+            .instances()
+            .filter(|it| self.item_id(it.kind) == fuel)
+            .filter(|it| match it.position {
+                None => true,
+                Some(p) => ground && p != at && self.can_access_items(p),
+            })
+            .map(|it| {
+                let place = it.position.map(|p| (p.y, p.x));
+                (place, it.id, self.pack_charges(it.id).map_or(1, u32::from))
+            })
+            .collect();
+        sources.sort_unstable();
+        sources.into_iter().map(|(_, id, n)| (id, n)).collect()
+    }
+
+    pub(in crate::world) fn fuel_available(&self, at: Point, fuel: &str) -> u32 {
+        self.fuel_sources(at, fuel)
+            .into_iter()
+            .fold(0, |sum, (_, n)| sum.saturating_add(n))
+    }
+
+    /// charges_per_volume of the free volume of the square.
+    pub(in crate::world) fn fuel_room(&self, at: Point, fuel: &str) -> u32 {
+        let data = self.map.catalog();
+        let Some(cell) = self.map.at(at) else {
+            return 0;
+        };
+        let Some(def) = data.item_kind(fuel).and_then(|k| data.definition_for_item(k)) else {
+            return 0;
+        };
+        let max = cell
+            .furniture
+            .and_then(|f| f.max_volume_ml)
+            .unwrap_or(DEFAULT_MAX_ML);
+        let used = self
+            .instances()
+            .filter(|it| it.position == Some(at))
+            .fold(0_u64, |sum, it| sum.saturating_add(self.dimensions(it).1));
+        let room = u128::from(max.saturating_sub(used)) * u128::from(def.stack_size.max(1))
+            / u128::from(def.volume_ml.max(1) as u64);
+        u32::try_from(room).unwrap_or(u32::MAX)
+    }
+
+    /// Move at most `amount` charges of fuel onto the square. Returns how many
+    /// moved.
+    pub(in crate::world) fn load_fuel(&mut self, at: Point, fuel: &str, amount: u32) -> Result<u32> {
+        let kind = self.map.catalog().item_kind(fuel).context("unknown fuel")?;
+        let amount = amount.min(self.fuel_room(at, fuel));
+        let mut left = amount;
+        for (id, n) in self.fuel_sources(at, fuel) {
+            let take = n.min(left);
+            if take > 0 {
+                self.consume_material(id, take as u16);
+                left -= take;
+            }
+        }
+        let moved = amount - left;
+        self.stack_fuel(at, kind, moved)?;
+        Ok(moved)
+    }
+
+    /// Join the charges to the first equal stack of the square, and start a
+    /// new one above the limit of a stack.
+    fn stack_fuel(&mut self, at: Point, kind: Item, mut charges: u32) -> Result<()> {
+        let existing: Vec<u64> = self
+            .items
+            .batches()
+            .filter(|(id, b)| {
+                b.position == Some(at)
+                    && b.kind == kind
+                    && b.units() == 1
+                    && b.damage == 0
+                    && self.items.provenance.get(id).is_none()
+                    && self.items.native_tags.get(id).is_none()
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in existing {
+            let have = self.pack_charges(id).unwrap_or(0);
+            let add = charges.min(u32::from(u16::MAX - have));
+            if add > 0 {
+                self.items.isolate(id);
+                self.items.portions.insert(id, have + add as u16);
+                charges -= add;
+            }
+        }
+        while charges > 0 {
+            let n = charges.min(u32::from(u16::MAX)) as u16;
+            let id = self.insert_items(kind, 1, Some(at))?;
+            self.items.portions.insert(id, n);
+            charges -= u32::from(n);
+        }
+        Ok(())
+    }
+
+    /// The stacks of fuel that lie on the furniture, with their charges.
+    pub(in crate::world) fn fuel_stacks(&self, at: Point) -> Vec<(u64, &'a str, u32)> {
+        let fuels = self.furniture_fuels(at);
+        let mut stacks: Vec<_> = self
+            .instances()
+            .filter(|it| it.position == Some(at))
+            .filter_map(|it| {
+                let fuel = fuels.iter().find(|f| **f == self.item_id(it.kind))?;
+                Some((it.id, *fuel, self.pack_charges(it.id).map_or(1, u32::from)))
+            })
+            .collect();
+        stacks.sort_unstable();
+        stacks
+    }
+
+    /// Why the survivor cannot carry this stack of fuel.
+    pub(in crate::world) fn fuel_carry(&self, id: u64) -> Outcome {
+        let Some(item) = self.instance(id) else {
+            return Outcome::Blocked;
+        };
+        if self.limited_inventory() {
+            let load = self.load();
+            let (weight, volume) = self.dimensions(item);
+            if !load.can_lift(weight, self.dangerous_pickups) {
+                return Outcome::TooHeavy;
+            }
+            if !load.can_store(weight, volume, self.dangerous_pickups) {
+                return Outcome::NoStorage;
+            }
+        }
+        Outcome::PickedUp(item.kind)
+    }
+
+    /// Pick up a stack that lies on furniture, which the ordinary pickup
+    /// refuses on a sealed square.
+    pub(in crate::world) fn unload_fuel(&mut self, id: u64) -> Result<()> {
+        ensure!(
+            matches!(self.fuel_carry(id), Outcome::PickedUp(_)),
+            "cannot carry the fuel"
+        );
+        let item = self.instance(id).context("the fuel is gone")?;
+        ensure!(item.position.is_some(), "the fuel is carried");
+        self.collect(item);
+        self.note_own_pickups([id]);
+        Ok(())
+    }
+}

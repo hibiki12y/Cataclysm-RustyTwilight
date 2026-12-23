@@ -107,6 +107,19 @@ impl<'a> Mission<'a> {
             })
     }
 
+    /// A repair at furniture counts the known recipes, which the campaign
+    /// keeps. Tell the world after each change of them.
+    pub(super) fn tell_known_recipes(&mut self) {
+        let Some(recipes) = self.recipes() else {
+            return;
+        };
+        let mut known = self.learned_recipes().cloned().unwrap_or_default();
+        if let Some(profile) = self.character() {
+            known.extend(recipes.known_at_start(&profile.skills));
+        }
+        self.world.know_recipes(known);
+    }
+
     /// A wheel contact belongs to the drive report. A save with only one of
     /// them could not be loaded.
     pub(crate) fn clear_work_reports(&mut self) {
@@ -188,6 +201,7 @@ impl<'a> Mission<'a> {
         let campaign = self.campaign.as_mut().expect("crafting campaign");
         campaign.learned.extend(report.learned.iter().cloned());
         campaign.work_report = Some(report);
+        self.tell_known_recipes();
         Ok(())
     }
 
@@ -202,6 +216,7 @@ impl<'a> Mission<'a> {
             "lost imported recipe"
         );
         if report.is_none() && learned.is_empty() {
+            self.tell_known_recipes();
             return Ok(());
         }
         let recipes = self.recipes().context("unexpected item work")?;
@@ -284,12 +299,7 @@ impl<'a> Mission<'a> {
                         && m.before == 0
                         && t.moves >= r.moves
                         && t.after <= t.encumbrance
-                        && r.consumption
-                            .tools
-                            .iter()
-                            .map(|c| u64::from(c.count))
-                            .sum::<u64>()
-                            == u64::from(t.charges)
+                        && r.consumption.charges() == t.charges
                         && match m.outcome {
                             Refitted => {
                                 t.action == Adjustment::Refit && state.is_some_and(|a| a.fitted)
@@ -348,13 +358,15 @@ impl<'a> Mission<'a> {
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.learned.is_subset(learned)
                     && initial.map_or(true, |ids| r.learned.is_disjoint(ids))
-                    && (r.learned.is_empty() || r.action == ItemWork::Study),
+                    && (r.learned.is_empty() || r.action == ItemWork::Study)
+                    && self.world.furniture_report_fits(&r.consumption, None),
                 "invalid item work report"
             );
         }
         let campaign = self.campaign.as_mut().expect("crafting campaign");
         campaign.work_report = report;
         campaign.learned.clone_from(learned);
+        self.tell_known_recipes();
         Ok(())
     }
 
@@ -406,6 +418,9 @@ impl<'a> Mission<'a> {
             });
             ensure!(
                 self.knows_recipe(&r.recipe)
+                    && self
+                        .world
+                        .furniture_report_fits(&r.consumption, r.outcome.as_ref().and_then(|o| o.stop))
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.moves <= 600 * MOVES_PER_TURN
                     && r.outcome.as_ref().map_or(true, |outcome| {

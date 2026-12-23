@@ -3,9 +3,10 @@
 use super::{history::Part, Delivery, World};
 use crate::{
     crafting::{
-        Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop, Recipe,
+        instalments, Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop, Recipe,
         RecipeCatalog, Requirements,
     },
+    gates,
     random::Random,
     Direction, Point, MOVES_PER_TURN,
 };
@@ -43,6 +44,10 @@ pub(in crate::world) struct Unfinished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<u64>,
     rolls: Random,
+    /// The charges of the tools are paid with each twentieth of the work, as
+    /// the start could not pay all of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    owing: bool,
 }
 
 /// One component group of the recipe: the chosen alternative and what is
@@ -259,7 +264,10 @@ impl World<'_> {
                 break;
             }
             if done >= total || self.elapsed_moves % u64::from(MOVES_PER_TURN) == 0 {
-                self.practise_craft(&mut work)?;
+                let steps = self.practise_craft(&mut work)?;
+                if !self.pay_steps(recipes, &work, steps, &mut report, &mut outcome)? {
+                    break;
+                }
                 if done < total && work.held.failure.is_some_and(|at| done >= at) {
                     self.botch(&mut work, &mut outcome);
                     if outcome.stop.is_some() {
@@ -314,9 +322,8 @@ impl World<'_> {
         Ok(work)
     }
 
-    /// The charges of the tools are paid in full here. BN takes them with
-    /// each twentieth of the work unless they are prepaid, so abandoned or
-    /// ruined work costs more in CRT, and work after a setback costs less.
+    /// Every charge of the tools is paid here if that is possible. Else the
+    /// start pays a twentieth and the work the rest, as BN does.
     fn take_ingredients(
         &mut self,
         recipes: &RecipeCatalog,
@@ -324,7 +331,7 @@ impl World<'_> {
         batch: u16,
         job: &CraftActivity,
     ) -> Result<(Unfinished, Consumption)> {
-        let spent = self.check_requirements(recipes, &recipe.requirements, batch)?;
+        let (spent, owing) = self.start_payment(recipes, recipe, batch)?;
         let groups = self
             .chosen_parts(recipe, batch, &spent)?
             .into_iter()
@@ -337,9 +344,106 @@ impl World<'_> {
             steps: 0,
             failure: None,
             rolls: Random(self.combat.0 ^ STREAM ^ job.started.rotate_left(17)),
+            owing,
         };
         self.roll_failure(recipe, job, &mut held);
         Ok((held, spent))
+    }
+
+    /// What a start takes, and whether the work owes the rest.
+    fn start_payment(
+        &self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+    ) -> Result<(Consumption, bool)> {
+        let needs = &recipe.requirements;
+        let full = self.check_requirements(recipes, needs, batch);
+        let parts = self.in_wave(gates::ITEMS_FURNITURE_TOOLS)
+            && instalments::divisible(needs, batch);
+        match full {
+            Err(_) if parts => {}
+            full => return Ok((full?, false)),
+        }
+        let components = needs
+            .components
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|c| {
+                        let count = c
+                            .count
+                            .checked_mul(i32::from(batch))
+                            .context("crafting count overflow")?;
+                        Ok(Component { count, ..c.clone() })
+                    })
+                    .collect::<Result<_>>()
+            })
+            .collect::<Result<_>>()?;
+        let qualities = needs
+            .qualities
+            .iter()
+            .map(|group| group.to_vec())
+            .collect();
+        let start = Requirements {
+            components,
+            tools: instalments::tools(needs, batch, instalments::at_start)?,
+            qualities,
+        };
+        Ok((self.check_requirements(recipes, &start, 1)?, true))
+    }
+
+    /// Whether a start of this work pays its tools in parts, or the work at
+    /// hand still does. For a preview.
+    pub fn craft_instalments(&self, recipes: &RecipeCatalog, id: &str, batch: u16) -> bool {
+        if let Some(job) = self.current_craft().filter(|job| job.recipe == id) {
+            return job.batch == batch
+                && self.items.unfinished.as_ref().is_some_and(|h| h.owing);
+        }
+        recipes.get(id).is_some_and(|recipe| {
+            self.start_payment(recipes, recipe, batch)
+                .is_ok_and(|(_, owing)| owing)
+        })
+    }
+
+    /// craft_consume_tools for the twentieths that the work just passed. False
+    /// if it could not pay: they are not asked again, and the work stops.
+    fn pay_steps(
+        &mut self,
+        recipes: &RecipeCatalog,
+        work: &Work<'_>,
+        steps: u32,
+        report: &mut CraftReport,
+        outcome: &mut CraftOutcome,
+    ) -> Result<bool> {
+        if !work.held.owing || steps == 0 {
+            return Ok(true);
+        }
+        let needs = &work.recipe.requirements;
+        let only = |tools| Requirements {
+            components: Vec::new(),
+            tools,
+            qualities: Vec::new(),
+        };
+        let share = |full| instalments::per_step(full).saturating_mul(steps);
+        let due = only(instalments::tools(needs, work.batch, share)?);
+        match self.check_requirements(recipes, &due, 1) {
+            Ok(paid) => {
+                self.apply_consumption(&paid);
+                report.consumption.add_tools(paid);
+                Ok(true)
+            }
+            Err(_) => {
+                let there = only(instalments::tools(needs, work.batch, |_| 0)?);
+                outcome.stop = Some(if self.check_requirements(recipes, &there, 1).is_ok() {
+                    CraftStop::Charges
+                } else {
+                    CraftStop::Tool
+                });
+                Ok(false)
+            }
+        }
     }
 
     /// Character::can_continue_craft: replace lost components with the same
@@ -379,6 +483,15 @@ impl World<'_> {
             qualities: recipe.requirements.qualities.clone(),
         };
         let spent = self.check_requirements(recipes, &needs, 1)?;
+        if held.owing {
+            // BN only looks for the charges of the next twentieth.
+            let next = Requirements {
+                components: Vec::new(),
+                tools: instalments::tools(&recipe.requirements, batch, instalments::per_step)?,
+                qualities: Vec::new(),
+            };
+            self.check_requirements(recipes, &next, 1)?;
+        }
         let mut inputs = spent.components.iter();
         for (group, _, mut count) in missing {
             while count > 0 {
@@ -493,14 +606,14 @@ impl World<'_> {
     }
 
     /// Character::craft_skill_gain
-    fn practise_craft(&mut self, work: &mut Work<'_>) -> Result<()> {
+    fn practise_craft(&mut self, work: &mut Work<'_>) -> Result<u32> {
         let (recipe, held) = (work.recipe, &mut work.held);
         let total = u64::from(work.job.total) * MOVE;
         let reached = (held.progress(&work.job) * STEPS / total) as u8;
         let steps = u32::from(reached.saturating_sub(held.steps));
         held.steps = reached;
         let Some(primary) = recipe.skill_used.as_deref().filter(|_| steps > 0) else {
-            return Ok(());
+            return Ok(steps);
         };
         let time = f64::from(recipe.batch_time(work.batch)?);
         let scale = (f64::from(work.batch) + time / 30_000.) / STEPS as f64;
@@ -518,7 +631,7 @@ impl World<'_> {
                 self.practice(id, points.saturating_mul(steps) / 2, cap(needed));
             }
         }
-        Ok(())
+        Ok(steps)
     }
 
     fn finish_work(
@@ -612,7 +725,10 @@ impl World<'_> {
                 && u64::from(held.steps) <= held.progress(job) * STEPS / total
                 && held.failure.map_or(true, |at| at <= total)
                 && held.groups.len() == options.len()
-                && (options.is_empty() || held.parts().next().is_some()),
+                && (options.is_empty() || held.parts().next().is_some())
+                && (!held.owing
+                    || self.in_wave(gates::ITEMS_FURNITURE_TOOLS)
+                        && instalments::divisible(&recipe.requirements, job.batch)),
             "invalid progress of a craft"
         );
         self.check_parts(recipes, recipe, job.batch, held)?;

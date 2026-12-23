@@ -159,6 +159,9 @@ pub struct ItemDefinition {
     /// A built-in battery reservoir is separate from a replaceable cell.
     #[serde(skip)]
     pub(crate) battery_powered: bool,
+    /// The ammo types that a tool burns or draws, for tools of furniture.
+    #[serde(skip)]
+    pub(crate) tool_ammo: BTreeSet<String>,
     #[serde(skip)]
     pub tool_initial: u32,
     /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
@@ -1386,6 +1389,7 @@ impl Loaded {
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
             if let Some(ammo) = record.get("ammo") {
+                def.tool_ammo = string_set(ammo).unwrap_or_default();
                 def.battery_powered = ammo == "battery"
                     || ammo
                         .as_array()

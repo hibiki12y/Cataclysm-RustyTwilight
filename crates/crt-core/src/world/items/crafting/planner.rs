@@ -1,5 +1,6 @@
 //! Allocate complete groups before mutating the inventory. A failed branch
 //! releases every reservation, including batteries shared by several tools.
+use super::fixtures::{Fixed, GridId, Reach, Store};
 use super::World;
 use crate::{
     crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
@@ -39,12 +40,15 @@ struct Planner<'a> {
     nearby_fire: bool,
     implants: Vec<&'a str>,
     implant_j: u64,
+    fixtures: Vec<Fixed<'a>>,
 }
 
 #[derive(Default, Clone)]
 struct Plan {
     spent: BTreeMap<u64, u32>,
     drained: BTreeMap<u64, u32>,
+    /// Energy that is already promised from each network.
+    grid: BTreeMap<GridId, u32>,
     report: Consumption,
 }
 
@@ -161,12 +165,16 @@ impl Plan {
         let stock = &planner.stock;
         let id = input.id.as_str();
         let integrated = planner.implants.contains(&id);
+        let fixed = || planner.fixtures.iter().filter(|f| f.tool == id);
         if input.count < 0 {
-            return self.reusable(
-                stock,
-                remaining.saturating_sub(u32::from(integrated)),
-                |name| name == id,
-            );
+            let present = u32::from(integrated) + fixed().count() as u32;
+            return self.reusable(stock, remaining.saturating_sub(present), |name| name == id);
+        }
+        // Furniture is asked before the carried tools.
+        for furniture in fixed() {
+            if self.fixture(stock, furniture, &mut remaining) {
+                return true;
+            }
         }
         let powered = planner.recipes.batteries(id);
         let mut found_tool = None;
@@ -199,6 +207,35 @@ impl Plan {
         false
     }
 
+    /// Take from the store of a tool of furniture. True when all is paid.
+    fn fixture(&mut self, stock: &[Source<'_>], fixed: &Fixed<'_>, remaining: &mut u32) -> bool {
+        match &fixed.store {
+            Store::Nothing => {}
+            Store::Grid { store, kj } => {
+                let spent = self.grid.entry(*store).or_default();
+                let n = (*remaining).min(kj.saturating_sub(*spent));
+                if n > 0 {
+                    *spent += n;
+                    *remaining -= n;
+                    let entry = self.report.fixture(fixed.at, fixed.tool);
+                    entry.kj = entry.kj.saturating_add(n);
+                }
+            }
+            Store::Fuel(ids) => {
+                for s in stock.iter().filter(|s| ids.contains(&s.id)) {
+                    let n = self.left(s).min(*remaining);
+                    if n > 0 {
+                        *self.spent.entry(s.id).or_default() += n;
+                        *remaining -= n;
+                        let used = s.usage(n, false);
+                        self.report.fixture(fixed.at, fixed.tool).fuel.push(used);
+                    }
+                }
+            }
+        }
+        *remaining == 0
+    }
+
     fn drain(&mut self, s: &Source<'_>, remaining: &mut u32) -> bool {
         let spent = self.drained.entry(s.id).or_default();
         let n = (*remaining).min(s.fuel - *spent);
@@ -224,7 +261,13 @@ impl Planner<'_> {
                             .quality(name, &q.id)
                             .is_some_and(|v| v >= q.level)
                     };
-                    let count = self.implants.iter().filter(|name| qualifies(name)).count() as u32;
+                    let count = self
+                        .implants
+                        .iter()
+                        .copied()
+                        .chain(self.fixtures.iter().map(|f| f.tool))
+                        .filter(|name| qualifies(name))
+                        .count() as u32;
                     plan.reusable(
                         &self.stock,
                         u32::from(q.amount).saturating_sub(count),
@@ -324,6 +367,23 @@ impl World<'_> {
         batch: u16,
         underfoot: bool,
     ) -> Result<Consumption> {
+        let reach = if underfoot {
+            Reach::Underfoot
+        } else {
+            Reach::Near
+        };
+        self.plan_reaching(recipes, requirements, batch, &reach)
+    }
+
+    /// As [`World::check_requirements`], with the tools of furniture that
+    /// `reach` names.
+    pub(super) fn plan_reaching(
+        &self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        batch: u16,
+        reach: &Reach<'_>,
+    ) -> Result<Consumption> {
         ensure!(
             self.hp > 0 && batch > 0,
             "crafting requires a living survivor and a positive batch"
@@ -340,7 +400,10 @@ impl World<'_> {
         for (first, placed) in self.items.batches() {
             if placed
                 .position
-                .is_some_and(|p| (underfoot && p != self.player) || !self.can_access_items(p))
+                .is_some_and(|p| {
+                    matches!(reach, Reach::Underfoot) && p != self.player
+                        || !self.can_access_items(p)
+                })
             {
                 continue;
             }
@@ -370,7 +433,9 @@ impl World<'_> {
                     available: self.pack_charges(id).map_or(1, u32::from),
                     fuel,
                     component,
-                    tool: true,
+                    // An examination uses the tool of the furniture, not
+                    // another one of the same kind.
+                    tool: !matches!(reach, Reach::Furniture { tool, .. } if *tool == name),
                 });
                 if let Some(liquid) = placed.contents {
                     stock.push(Source {
@@ -383,6 +448,28 @@ impl World<'_> {
                         tool: false,
                     });
                 }
+            }
+        }
+        // Fuel on sealed furniture can only feed the tool of that furniture.
+        let fixtures = self.fixtures(reach, requirements);
+        for fixed in &fixtures {
+            let Store::Fuel(ids) = &fixed.store else {
+                continue;
+            };
+            for &id in ids {
+                if stock.iter().any(|s| s.id == id) {
+                    continue;
+                }
+                let item = self.instance(id).context("missing fuel")?;
+                stock.push(Source {
+                    id,
+                    name: self.item_id(item.kind),
+                    vessel: None,
+                    available: self.pack_charges(id).map_or(1, u32::from),
+                    fuel: 0,
+                    component: false,
+                    tool: false,
+                });
             }
         }
         // Keep charged copies available to power a later tool requirement.
@@ -403,6 +490,7 @@ impl World<'_> {
                 .filter_map(|(b, _)| b.fake_item.as_deref())
                 .collect(),
             implant_j: self.bionic_power_j(),
+            fixtures,
         };
         planner
             .search(0, Plan::default())?

@@ -121,6 +121,8 @@ impl Language {
             Some(CraftStop::Morale) => self.text("사기가 낮아 중단", "Morale too low").into(),
             Some(CraftStop::Bench) => self.text("작업대 필요", "Needs a bench").into(),
             Some(CraftStop::Storage) => self.text("놓을 곳 없음", "No room for it").into(),
+            Some(CraftStop::Charges) => self.text("충전량 부족으로 중단", "Out of charges").into(),
+            Some(CraftStop::Tool) => self.text("도구가 없어 중단", "Tool is gone").into(),
             None => format!(
                 "{} −{}%",
                 self.text("실수: 진행도", "Mistake: progress"),
@@ -489,6 +491,10 @@ impl View {
                 Ok(_) if !missing.is_empty() => self.paint(
                     MINT,
                     line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
+                ),
+                Ok(_) if world.craft_instalments(catalog, &recipe.id, batch) => self.paint(
+                    MINT,
+                    line(tr("충전량을 5%마다 나눠 씀", "Charges paid per 5%")),
                 ),
                 Ok(_) => self.paint(MINT, line(tr("제작 가능", "Ready to craft"))),
                 Err(error) => {
