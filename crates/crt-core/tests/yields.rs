@@ -50,6 +50,8 @@ fn fixture() -> &'static Catalog {
             {"type":"COMESTIBLE","id":"meat_tainted","weight":"100 g","volume":"100 ml","calories":100,"spoils_in":"2 days","comestible_type":"FOOD"},
             monster("frail_nogib", 1, json!({"flags":["WARM","NOGIB","IMMOBILE"]})),
             monster("empty", 8, json!({"harvest":"exempt"})),
+            monster("glowing", 200, json!({"speed":1000,"attack_cost":10,"melee_skill":10,
+                "melee_dice":4,"melee_dice_sides":6,"flags":["WARM","IRRADIATED"]})),
         ]);
         Catalog::from_json(&rows.to_string()).unwrap()
     })
@@ -130,8 +132,8 @@ fn names(w: &World<'_>, ids: &[u64]) -> Vec<String> {
 }
 
 /// 2 kg, ratio 0.25, survival 5, tool 25, dexterity 8: BN keeps 55.5% of 450
-/// to 550 g, so three or four cuts of 100 g, on the square of the body and
-/// with its rot. Save before and after and get the same bytes and cuts.
+/// to 550 g, so three or four cuts of 100 g, on the square of the worker as
+/// in BN. Save before and after and get the same bytes and cuts.
 #[test]
 fn a_body_gives_bn_amounts_and_survives_a_reload() {
     let mut seen = [false; 2];
@@ -149,7 +151,7 @@ fn a_body_gives_bn_amounts_and_survives_a_reload() {
         assert!(report
             .produced
             .iter()
-            .all(|&id| w.instance(id).unwrap().position == Some(p(1))));
+            .all(|&id| w.instance(id).unwrap().position == Some(p(0))));
         assert_eq!(loaded.butcher(0, 5, &recipes()).unwrap(), report);
         assert_eq!(save(&loaded), save(&w));
         assert_eq!(w.corpses().count(), 0);
@@ -497,4 +499,72 @@ fn only_an_ordinary_death_leaves_a_body() {
         )
         .unwrap();
     assert_eq!(save(&loaded), saved);
+}
+
+/// The products carry the age of the body: a knife cannot turn old meat into
+/// fresh meat. The dog lies for two hours before the cut.
+#[test]
+fn the_meat_is_as_old_as_the_body() {
+    let mut w = empty(real());
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(real())).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_lifecycle(15).unwrap();
+    w.give_starting_item(real().item_kind("knife_butcher").unwrap())
+        .unwrap();
+    w.spawn_monster(p(1), "mon_dog").unwrap();
+    kill(&mut w);
+    w.advance_time(2 * HOUR).unwrap();
+    let report = w.butcher(0, 5, &recipes()).unwrap();
+    let meat = report
+        .produced
+        .iter()
+        .find(|&&id| w.item_id(w.instance(id).unwrap().kind) == "meat")
+        .expect("meat");
+    assert!(w.food(*meat).unwrap().age_seconds >= 7200);
+}
+
+/// A fast creature irradiates within the first second, before a restore can
+/// count a whole second. The dose must survive a save and a load, and so must
+/// a later one.
+#[test]
+fn a_dose_from_a_blow_survives_a_reload() {
+    let make = |seed| {
+        let mut w = empty(fixture());
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(fixture())).unwrap();
+        w.enable_injuries().unwrap();
+        w.seed_combat(seed);
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::default(), 9).unwrap();
+        w.enable_radiation(0).unwrap();
+        w.spawn_monster(p(1), "glowing").unwrap();
+        w
+    };
+    let mut early = false;
+    for seed in 0..6 {
+        let mut w = make(seed);
+        for step in [SECOND - 1, 3 * SECOND] {
+            w.advance_time(step).unwrap();
+            let saved = save(&w);
+            assert_eq!(save(&load(make(seed), saved.clone()).unwrap()), saved);
+            early |= step < SECOND && w.exposure().unwrap().radiation > 0;
+        }
+    }
+    assert!(early, "no dose within the first second");
+}
+
+/// A blade that is part of the body is a tool only while it is extended. BN
+/// gives it BUTCHER 22.
+#[test]
+fn an_extended_blade_is_a_butcher_tool() {
+    let recipes = RecipeCatalog::load(&root()).unwrap();
+    let mut w = empty(real());
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(real())).unwrap();
+    w.enable_bionics(&["bio_power_storage", "bio_blade"], 100_000)
+        .unwrap();
+    assert!(w.butcher_level(&recipes).is_err());
+    w.set_bionic("bio_blade", true).unwrap();
+    assert_eq!(w.butcher_level(&recipes).unwrap(), Some(22));
 }

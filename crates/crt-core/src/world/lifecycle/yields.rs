@@ -537,3 +537,127 @@ impl World<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout, Action, BodyPart, Calendar, Cell, DamageType, Map, Outcome,
+        Survivor, Wave,
+    };
+
+    const AT: Point = Point { x: 10, y: 10 };
+
+    /// A 21 x 21 dirt yard with a ring of `wall` around [`AT`].
+    fn yard(wall: Option<&str>) -> World<'static> {
+        let data = checkout::data();
+        let tile = |id: &str| Cell {
+            terrain: data.terrain(id).unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![tile("t_dirt"); 21 * 21];
+        if let Some(wall) = wall {
+            for (x, y) in (9..12).flat_map(|x| (9..12).map(move |y| (x, y))) {
+                if (x, y) != (10, 10) {
+                    cells[y * 21 + x] = tile(wall);
+                }
+            }
+        }
+        let map = Map::from_cells(data, 21, 21, cells);
+        let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lifecycle(1).unwrap();
+        w.enable_death_effects().unwrap();
+        w.enable_environment(Calendar::default(), 9).unwrap();
+        w
+    }
+
+    fn die(w: &mut World<'static>, slot: usize, excess: u32) {
+        let def = checkout::data().monster_definition("mon_zombie").unwrap();
+        let slain = Monster::from_definition(slot, AT, def);
+        w.splatter_death(&slain, excess, false);
+    }
+
+    /// BN's gib loop puts the gib kind also where it tests for blood, so a
+    /// blow that does not tear the body leaves blood on its own square only.
+    #[test]
+    fn the_gib_rounds_write_no_blood() {
+        for slot in 0..20 {
+            let mut w = yard(None);
+            die(&mut w, slot, 90);
+            for (x, y) in (9..12).flat_map(|x| (9..12).map(move |y| (x, y))) {
+                let p = Point { x, y };
+                let blood = w.field_at(p, FieldKind::Blood) > 0;
+                assert_eq!(blood, p == AT, "{slot} {p:?}");
+            }
+        }
+    }
+
+    /// A flying piece bashes the window that blocks it, as BN does. The force
+    /// is the distance of 2 to 4, so some seeds break one.
+    #[test]
+    fn flying_pieces_bash_what_blocks_them() {
+        let broken = |slot| {
+            let mut w = yard(Some("t_window"));
+            die(&mut w, slot, 200);
+            (9..12)
+                .flat_map(|x| (9..12).map(move |y| Point { x, y }))
+                .any(|p| p != AT && w.map.at(p).unwrap().terrain.id != "t_window")
+        };
+        assert!((0..20).any(broken));
+    }
+
+    /// BN asks the damage after armor, not the lost hit points, whether a hit
+    /// goes through a suit. A broken arm or leg has no hit points to lose.
+    #[test]
+    fn a_hit_on_a_broken_limb_goes_through_the_suit() {
+        let data = checkout::data();
+        let map = Map::from_cells(
+            data,
+            3,
+            3,
+            vec![
+                Cell {
+                    terrain: data.terrain("t_dirt").unwrap(),
+                    furniture: None,
+                };
+                9
+            ],
+        );
+        let mut w = World::new(map, Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.seed_combat(3);
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::default(), 9).unwrap();
+        w.enable_radiation(0).unwrap();
+        let suit = w
+            .give_starting_item(data.item_kind("hazmat_suit").unwrap())
+            .unwrap();
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(suit)),
+            Outcome::Worn(_)
+        ));
+        w.spawn_monster(Point { x: 1, y: 1 }, "mon_zombie_radiation_1")
+            .unwrap();
+        let limbs = [BodyPart::ArmL, BodyPart::ArmR, BodyPart::LegL, BodyPart::LegR];
+        for limb in limbs {
+            w.receive_units(limb, [(DamageType::Bash, 1000)], false);
+        }
+        let mut dose = 0;
+        for _ in 0..400 {
+            let mut trial = w.clone();
+            trial.combat = Random(w.combat.next());
+            trial.hit_rolls = Random(w.combat.next());
+            trial.last_hit = None;
+            let before = trial.exposure().unwrap().radiation;
+            trial.monster_strike(0, 0, None);
+            if trial.last_hit.is_some_and(|(part, _)| limbs.contains(&part)) {
+                dose += u32::from(trial.exposure().unwrap().radiation - before);
+            }
+        }
+        assert!(dose > 0);
+    }
+}
