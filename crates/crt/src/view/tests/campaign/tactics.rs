@@ -1217,17 +1217,70 @@ fn a_fight_with_a_resident_names_both_sides() {
         let line = format!("{}  {name}", lang.text("명중", "Hit"));
         assert!(screen.contains(&line), "{line} missing in {screen}");
     });
-    for (ko, en) in [
-        (format!("생존자 → {name}"), format!("You → {name}")),
-        (format!("{name} → 생존자"), format!("{name} → You")),
+    for (ko, en, roll) in [
+        (
+            format!("생존자 → {name}"),
+            format!("You → {name}"),
+            ("명중 판정", "Attack roll"),
+        ),
+        (
+            format!("{name} → 생존자"),
+            format!("{name} → You"),
+            ("판정 없이 명중", "Always hits"),
+        ),
     ] {
         s.key(if s.mode == Mode::Combat { ']' } else { '?' })
             .unwrap();
-        shows(&s, &[(&ko, &en), ("판정 없이 명중", "Always hits")]);
         screens(&s, |lang, screen| {
-            assert!(!screen.contains(lang.text("명중 판정", "Attack roll")));
+            assert!(screen.contains(lang.text(&ko, &en)), "{screen}");
+            assert!(screen.contains(lang.text(roll.0, roll.1)), "{screen}");
         });
     }
+}
+
+/// A bandit can dodge the survivor, and a hit names the struck part. Strike in
+/// new games until the last attack of an action is the survivor's, once with a
+/// dodge or miss and once with a hit, and read the line under the map in both
+/// languages and sizes.
+#[test]
+fn a_blow_at_a_resident_shows_a_dodge_or_the_part() {
+    use crt_core::{Combatant, HitResult};
+    let mut seen = [false; 2];
+    for seed in 0..60 {
+        let mut mission = standoff("bandit");
+        mission.world.seed_combat(seed);
+        let mut s = Session::new(mission);
+        s.key('d').unwrap();
+        let log = s.mission.world.combat_report().unwrap();
+        let attack = log.attacks.last().unwrap().clone();
+        if attack.attacker != Combatant::Player {
+            continue;
+        }
+        let landed = attack.part.is_some();
+        screens(&s, |lang, screen| {
+            let tr = |ko, en| lang.text(ko, en);
+            let wanted = match (attack.part, &attack.result) {
+                (Some(part), _) => {
+                    format!("{} 1   {}", tr("공격 횟수", "Attacks"), lang.body_part(part))
+                }
+                (None, HitResult::Dodge) => {
+                    format!("{} 1   {}", tr("공격 횟수", "Attacks"), tr("회피", "Dodge"))
+                }
+                (None, _) => format!("{} 1   {}", tr("공격 횟수", "Attacks"), tr("빗나감", "Miss")),
+            };
+            assert!(screen.contains(&wanted), "{wanted}: {screen}");
+        });
+        s.key('?').unwrap();
+        screens(&s, |lang, screen| {
+            assert!(!screen.contains(lang.text("판정 없이 명중", "Always hits")));
+            assert!(screen.contains(lang.text("명중 판정", "Attack roll")));
+        });
+        seen[usize::from(landed)] = true;
+        if seen == [true; 2] {
+            return;
+        }
+    }
+    panic!("{seen:?}");
 }
 
 /// A turret fires out of the dark end of the hall. The combat page and the

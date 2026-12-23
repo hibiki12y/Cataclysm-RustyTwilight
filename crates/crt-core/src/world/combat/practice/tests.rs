@@ -775,7 +775,7 @@ fn residents_teach_and_are_taught() {
             .map_or(0, |s| s.teacher);
         w.npc_mut(id).hostile = true;
         let mut struck = w.clone();
-        struck.strike_npc(FOE);
+        struck.strike_npc(FOE, &mut 0);
         assert!((3..=5).contains(&learned(&struck, "melee")));
         assert!(learned(&struck, "unarmed") >= 4);
         w.advance_npc_turn();
