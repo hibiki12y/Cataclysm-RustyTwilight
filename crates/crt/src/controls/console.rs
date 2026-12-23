@@ -7,7 +7,7 @@ use super::{
     panels::{Deed, PanelDef, Step},
     Session,
 };
-use crate::view::console::{done, list};
+use crate::view::console::{done, hacked, list};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "terminal",
@@ -30,8 +30,9 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 /// so a removed command never moves another one.
 pub(crate) const BLOCK: u64 = 1024;
 pub(crate) const COMMANDS: u64 = 256;
-/// The header. The next one is kept for the login.
 pub(crate) const HEADER: u64 = 512;
+/// The attempt to get past a secured login.
+pub(crate) const LOGIN: u64 = 513;
 pub(crate) const WARNING: u64 = 514;
 pub(crate) const PAGE: u64 = 600;
 
@@ -46,18 +47,28 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     let row = row.checked_sub(1).context("no such command")?;
     let slot = row % BLOCK;
-    ensure!(slot < COMMANDS, "no such command");
+    ensure!(slot < COMMANDS || slot == LOGIN, "no such command");
     let direction = *Direction::ALL
         .get(usize::try_from(row / BLOCK)?)
         .context("no such direction")?;
     let world = &mut game.mission.world;
     let at = world.player().neighbor(direction).context("no terminal")?;
+    if slot == LOGIN {
+        let report = world.hack_terminal(at)?;
+        game.tell(hacked(report, ""));
+        return Ok(Step::Changed);
+    }
     let option = u16::try_from(slot)?;
     let view = world.terminal(at).context("no terminal")?;
     let command = view.commands.iter().find(|c| c.option == option);
-    let action = command.context("no such command")?.action.to_owned();
-    let report = world.run_terminal(at, option)?;
-    game.tell(done(report, &action));
+    let command = command.context("no such command")?;
+    let (action, hack) = (command.action.to_owned(), command.hack.is_some());
+    let message = if hack {
+        hacked(world.hack_command(at, option)?, &action)
+    } else {
+        done(world.run_terminal(at, option)?, &action)
+    };
+    game.tell(message);
     Ok(Step::Changed)
 }
 
@@ -260,6 +271,105 @@ mod tests {
         let free = command(&game, at, "emerg_mess");
         let mut copy = reload(&game);
         assert!(copy.replay(&format!("{{terminal:{free}:a}}")).is_err());
+    }
+
+    /// A campaign that begins in a laboratory, walked to a terminal with a
+    /// secured login. Also the square of that terminal.
+    fn secured() -> (Session<'static>, Point) {
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            scenario: "lab_chal".into(),
+            location: Some("sloc_lab_random".into()),
+            freeform: true,
+            ..Default::default()
+        };
+        for seed in 1..40 {
+            let start = Start {
+                campaign: true,
+                seed: Some(seed),
+                survivor: Some(Survivor::new(data)),
+                character: Some(&options),
+                ..Default::default()
+            };
+            let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+            let world = &game.mission.world;
+            let found = world
+                .map()
+                .annotations()
+                .filter(|entry| matches!(&entry.note, Note::Console(c) if c.security > 0))
+                .flat_map(|entry| {
+                    let at = entry.position;
+                    Direction::ALL
+                        .into_iter()
+                        .filter_map(move |d| Some((at, at.neighbor(d)?)))
+                })
+                .filter_map(|(at, beside)| Some((at, world.walking_route(beside)?)))
+                .min_by_key(|(_, route)| route.steps.len());
+            let Some((terminal, route)) = found else {
+                continue;
+            };
+            let walked = route
+                .steps
+                .into_iter()
+                .all(|direction| game.key(step_key(direction)).is_ok());
+            let login = game.mission.world.terminal(terminal);
+            let login = login.and_then(|view| view.login);
+            if walked && login.is_some_and(|login| login.block.is_none()) {
+                println!("seed {seed}");
+                return (game, terminal);
+            }
+        }
+        panic!("no laboratory with a secured terminal to walk to");
+    }
+
+    /// The login row says the price of the attempt and whether it can pass.
+    /// Enter on it from another process tries, the recorded choice replays to
+    /// the same game, and a save keeps the result.
+    #[test]
+    fn a_secured_login_is_tried_from_the_list_saved_and_replayed() {
+        let (mut game, at) = secured();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "terminal"}),
+            &mut game,
+        );
+        let direction = Direction::ALL
+            .into_iter()
+            .position(|d| game.mission.world.player().neighbor(d) == Some(at))
+            .unwrap();
+        let login = row(direction, LOGIN);
+        let view = game.mission.world.terminal(at).unwrap();
+        let attempt = view.login.unwrap();
+        let time = game.mission.world.elapsed_cost(attempt.cost);
+        check_frames(&game, |language| {
+            let time = crate::view::seconds(time.into());
+            let text = language
+                .text(
+                    &format!("보안 우회 ({time}초)"),
+                    &format!("Bypass security ({time} s)"),
+                )
+                .to_owned();
+            vec![text]
+        });
+        let before = game.mission.world.elapsed_moves();
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "terminal", "row": login, "action": "."}),
+            &mut game,
+        );
+        assert_eq!(game.mission.world.elapsed_moves(), before + u64::from(time));
+        // The list is still there, open or locked, and the row is gone.
+        assert!(game.mission.world.terminal(at).map_or(true, |v| v.login.is_none()));
+
+        let copy = reload(&game);
+        assert_same(&game, &copy, "saved after the attempt");
+        let record = format!("{{terminal:{login}:.}}");
+        assert!(game.commands().ends_with(&record));
+        let (mut replayed, _) = secured();
+        replayed.replay(&record).unwrap();
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &replayed, "replayed");
     }
 
     /// The list exists only beside a terminal and only with the rules of this

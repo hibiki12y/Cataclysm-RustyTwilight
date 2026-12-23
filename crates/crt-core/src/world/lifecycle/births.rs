@@ -125,6 +125,7 @@ pub(in crate::world) struct BirthCause {
 static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
+    &crate::world::console::CONSOLE_FAILURE,
     &imported::RISEN[0],
     &imported::RISEN[1],
     &imported::RISEN[2],

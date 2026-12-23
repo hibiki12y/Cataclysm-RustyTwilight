@@ -250,3 +250,22 @@ fn mission_terminals_do_not_rewrite_old_routes_or_grant_earlier_rewards() {
         assert_eq!(world.npc(1).unwrap().credit, 0);
     }
 }
+
+/// The console of the transcript job has a login and a log of its own. The
+/// terminal list therefore refuses to hack it, before and after the job.
+#[test]
+fn mission_terminals_are_not_hacked_from_the_terminal_list() {
+    let (mut w, b, start, _) = lab_with(42, 4, |w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_settlement(Default::default()).unwrap();
+    });
+    let at = w.analyzer().unwrap().console;
+    let block = |w: &World<'_>| w.terminal(at).unwrap().login.unwrap().block;
+    assert_eq!(block(&w), Some(crate::HackBlock::Job));
+    let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(w.hack_terminal(at).is_err());
+    assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
+    w.interact_field().unwrap();
+    assert_eq!(block(&w), Some(crate::HackBlock::Job));
+    restore(&w, &b, &start);
+}

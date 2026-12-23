@@ -1,6 +1,9 @@
 //! Live targets from a BN import. A marker is never an interaction. The
 //! original object or actor must participate in the normal gameplay action.
-use super::{distance, Duty, NativeReport, Npc, PersonGoal, Quest, QuestStatus, State, World};
+use super::{
+    distance, Duty, FieldProgress, NativeReport, Npc, PersonGoal, Quest, QuestEvidence,
+    QuestStatus, State, World,
+};
 use crate::Point;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -253,6 +256,66 @@ impl World<'_> {
             .context("carry the original blood analysis file")?;
         self.record(uid, Event::Analysis(drive));
         Ok(())
+    }
+
+    /// Whether a drive holds a file that somebody still waits for. CRT keeps
+    /// no file inside the item, only these records of who wrote where.
+    pub(in crate::world) fn has_recording(&self, drive: u64) -> bool {
+        if self.remaining_files(drive) {
+            return true;
+        }
+        let Some(c) = &self.community else {
+            return false;
+        };
+        let delivered = |log: &[Action]| {
+            log.iter()
+                .any(|a| matches!(a.event, Event::Delivered(_)))
+        };
+        let tagged = self.items.native_tags.get(&drive);
+        tagged.is_some_and(|tags| {
+            tags.iter()
+                .any(|&(uid, ..)| !delivered(actions(&c.state, uid)))
+        }) || c
+            .state
+            .native_actions
+            .values()
+            .any(|log| download(log) == Some(drive) && !delivered(log))
+            || c.state.hospital.as_ref().is_some_and(|p| {
+                p.download.as_ref().is_some_and(|d| d.drive == drive)
+            })
+            || c.state.npcs.iter().flat_map(Npc::quests).any(|q| {
+                matches!(&q.evidence, Some(QuestEvidence::Field {
+                    progress: FieldProgress::Terminal { download: Some(d) }, ..
+                }) if d.drive == drive)
+            })
+    }
+
+    /// A drive is gone before its file was handed in. Take back the record of
+    /// the download, so that the console offers the file again. An imported
+    /// analysis file cannot come back: CRT has no blood analysis yet.
+    pub(in crate::world) fn forget_recording(&mut self, drive: u64) {
+        let Some(c) = &mut self.community else {
+            return;
+        };
+        c.state.native_actions.retain(|_, log| {
+            if !log.iter().any(|a| matches!(a.event, Event::Delivered(_))) {
+                log.retain(
+                    |a| !matches!(a.event, Event::Downloaded { drive: d, .. } if d == drive),
+                );
+            }
+            !log.is_empty()
+        });
+        if let Some(p) = &mut c.state.hospital {
+            p.forget_download(drive);
+        }
+        for q in c.state.npcs.iter_mut().flat_map(Npc::quests_mut) {
+            if matches!(&q.evidence, Some(QuestEvidence::Field {
+                progress: FieldProgress::Terminal { download: Some(d) }, ..
+            }) if d.drive == drive)
+            {
+                q.evidence = None;
+            }
+        }
     }
 
     /// Physical storage devices containing this survivor's outstanding files.

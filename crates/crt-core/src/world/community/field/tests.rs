@@ -448,6 +448,35 @@ fn a_second_blank_drive_does_not_contain_the_download() {
     assert!(w.quest_ready(1));
 }
 
+/// BN lets the survivor download again after a drive is destroyed. Forget the
+/// record of the drive, save, and take the software on a second drive.
+#[test]
+fn a_destroyed_download_can_be_made_again() {
+    let (mut w, b, initial) = trip("MISSION_GET_SOFTWARE");
+    solve(&mut w);
+    let Some(FieldProgress::Terminal {
+        download: Some(file),
+    }) = w.field_progress(1).cloned()
+    else {
+        panic!()
+    };
+    assert!(w.has_recording(file.drive));
+    w.forget_recording(file.drive);
+    w.dismiss_item(file.drive);
+    let mut w = restore(&w, &b, &initial);
+    assert!(!w.quest_ready(1));
+    let other = w.near_free(w.player, 1).unwrap();
+    let blank = w.place_single_by_id(other, "usb_drive").unwrap();
+    assert!(!w.has_recording(blank));
+    assert!(matches!(
+        w.apply(Action::Pickup(blank)),
+        Outcome::PickedUp(_)
+    ));
+    w.interact_field().unwrap();
+    assert!(w.has_recording(blank));
+    assert!(restore(&w, &b, &initial).quest_ready(1));
+}
+
 /// Check each real field contact. No one can agree from a parked zone.
 /// The original giver applies the reward counters only after a report.
 #[test]
