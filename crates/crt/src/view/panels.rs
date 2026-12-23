@@ -252,7 +252,7 @@ fn cursor_marks(cursor: MapCursor) -> Vec<Mark> {
 }
 
 /// Break a text into lines of at most `width` columns, at spaces if possible.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for ch in text.chars() {
         let line = lines.last_mut().expect("at least one line");
@@ -364,7 +364,11 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             .map(|text| line(indent(text), Some(MINT)))
             .collect()
     } else {
-        let hints = list.actions.iter().map(|item| match item.key {
+        // A refused row cannot be confirmed. Its detail says why.
+        let refused = chosen.is_some_and(|i| !list.rows[i].enabled);
+        let offered = list.actions.iter();
+        let offered = offered.filter(|item| !(refused && item.key == Some('.')));
+        let hints = offered.map(|item| match item.key {
             Some('.') => format!("Enter {}", item.label),
             Some(key) => format!("{} {}", key.to_ascii_uppercase(), item.label),
             None => item.label.clone(),
@@ -461,8 +465,16 @@ impl View {
                 pick: None,
             }]);
         };
+        let news = self.report_rest(game, cols).into_iter().map(|text| Row {
+            line: line(format!(" {text}"), None),
+            selected: false,
+            pick: None,
+        });
+        let mut shown: Vec<_> = news.collect();
         // Three lines above and one line of keys below belong to the screen.
-        Some(rows(&list, cols, height.saturating_sub(4)))
+        let room = height.saturating_sub(4 + shown.len() as u16);
+        shown.extend(rows(&list, cols, room));
+        Some(shown)
     }
 
     pub(super) fn list_keys(&self, game: &Session) -> String {

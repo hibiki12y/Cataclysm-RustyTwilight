@@ -6,6 +6,7 @@ mod character;
 mod combat;
 mod community;
 mod crafting;
+mod effects;
 mod encounter;
 mod events;
 mod flames;
@@ -108,6 +109,17 @@ impl Language {
             BodyPart::LegR => self.text("오른다리", "R leg"),
         }
     }
+}
+
+/// The parts of a report on the notice line.
+struct ReportWords {
+    text: String,
+    ink: u8,
+    faded: String,
+    wound: String,
+    guard: String,
+    /// Columns for `text`.
+    room: usize,
 }
 
 pub struct View {
@@ -878,12 +890,11 @@ impl View {
         }
     }
 
-    fn message(&self, session: &Session, cols: u16) -> String {
+    /// The hit that the survivor took and the damage that was blocked.
+    fn hurt(&self, game: &Mission) -> (String, String) {
         let tr = |ko, en| self.language.text(ko, en);
-        let game = &session.mission;
-        let longer_weapon = tr("사거리가 긴 무기를 드세요.", "Wield a longer weapon.");
         let taken = game.world.damage_taken();
-        let mut wound = if taken > 0 {
+        let wound = if taken > 0 {
             format!("  {} -{taken} HP", tr("피격", "You"))
         } else {
             String::new()
@@ -894,6 +905,60 @@ impl View {
         } else {
             String::new()
         };
+        (wound, guard)
+    }
+
+    /// The words of a report beside its additions, and the columns that are
+    /// left for them. None without a report.
+    fn report_words(&self, session: &Session, cols: u16) -> Option<ReportWords> {
+        let report = session.report.as_ref()?;
+        let game = &session.mission;
+        let since = session.action_start() / u64::from(MOVES_PER_TURN);
+        let faded = self.faded(game, since).unwrap_or_default();
+        let (mut wound, guard) = self.hurt(game);
+        let text = plain(&report.line(self.language));
+        let room = usize::from(cols).saturating_sub(1 + faded.width());
+        let taken = game.world.damage_taken();
+        if taken > 0 && text.width() + wound.width() + guard.width() > room {
+            wound = format!("  @-{taken}");
+        }
+        Some(ReportWords {
+            room: room.saturating_sub(wound.width() + guard.width()),
+            ink: report.tone().ink(),
+            text,
+            faded,
+            wound,
+            guard,
+        })
+    }
+
+    /// What of a long report does not fit on the notice line of a list. The
+    /// list shows it above its rows, so the result of an action is whole.
+    fn report_rest(&self, session: &Session, cols: u16) -> Vec<String> {
+        let world = &session.mission.world;
+        if session.notice.is_some() || !world.active_explosives().is_empty() {
+            return Vec::new();
+        }
+        let Some(words) = self.report_words(session, cols) else {
+            return Vec::new();
+        };
+        if words.text.width() <= words.room {
+            return Vec::new();
+        }
+        let head = panels::wrap(&words.text, words.room).swap_remove(0);
+        let rest = words.text[head.len()..].trim_start();
+        let width = usize::from(cols.saturating_sub(2));
+        let mut lines = panels::wrap(rest, width);
+        lines.truncate(3);
+        lines
+    }
+
+    fn message(&self, session: &Session, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let longer_weapon = tr("사거리가 긴 무기를 드세요.", "Wield a longer weapon.");
+        let taken = game.world.damage_taken();
+        let (mut wound, guard) = self.hurt(game);
         let wounds = |hit: &str| {
             let mut result = String::new();
             if !hit.is_empty() {
@@ -1027,17 +1092,24 @@ impl View {
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
         let faded = self.faded(game, since).unwrap_or_default();
         // Like an outcome: a danger comes first. Vanished items and wounds are added.
-        if let Some(report) = &session.report {
-            let text = plain(&report.line(self.language));
-            let room = usize::from(cols).saturating_sub(1 + faded.width());
-            if taken > 0 && text.width() + wound.width() + guard.width() > room {
-                wound = format!("  @-{taken}");
-            }
-            let text = fit_name(&text, room.saturating_sub(wound.width() + guard.width()));
-            let text = self.paint(report.tone().ink(), text);
-            let faded = Some(faded).filter(|text| !text.is_empty());
+        if let Some(words) = self.report_words(session, cols) {
+            // A list shows the rest of a long text in the lines below.
+            let text = if session.mode == Mode::Panel && words.text.width() > words.room {
+                panels::wrap(&words.text, words.room).swap_remove(0)
+            } else {
+                fit_name(&words.text, words.room)
+            };
+            let text = self.paint(words.ink, text);
+            let faded = Some(words.faded).filter(|text| !text.is_empty());
             let faded = faded.map_or_else(String::new, |text| self.paint(AMBER, text));
-            return format!("{text}{faded}{}", wounds(&wound));
+            let mut hit = String::new();
+            if !words.wound.is_empty() {
+                hit.push_str(&self.paint(DANGER, &words.wound));
+            }
+            if !words.guard.is_empty() {
+                hit.push_str(&self.paint(WATER, &words.guard));
+            }
+            return format!("{text}{faded}{hit}");
         }
         if session.mode == Mode::Move
             && !game.phase.finished()

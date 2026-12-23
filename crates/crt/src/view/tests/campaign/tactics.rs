@@ -926,7 +926,8 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     });
     session.replay("e3").unwrap();
     screens(&session, |lang, screen| {
-        assert!(screen.contains("badpoison ×1  5.00s"), "{screen}");
+        let poisoned = lang.text("심한 중독 ×1  5.00s", "Badly Poisoned ×1  5.00s");
+        assert!(screen.contains(poisoned), "{screen}");
         assert!(
             screen.contains(lang.text("내성 적용", "Resisted")),
             "{screen}"
@@ -946,7 +947,8 @@ fn native_modifiers_can_be_paged_without_spending_time() {
     });
     session.replay("e13").unwrap();
     screens(&session, |lang, screen| {
-        assert!(screen.contains("teargas ×1  5.00s"), "{screen}");
+        let gas = lang.text("최루 가스 ×1  5.00s", "Tear gas ×1  5.00s");
+        assert!(screen.contains(gas), "{screen}");
         assert!(
             screen.contains(lang.text("발생 가능 기침", "Possible Cough")),
             "{screen}"
@@ -1003,7 +1005,7 @@ fn effects_from_play_are_listed_in_a_new_campaign() {
     shows(
         &session,
         &[
-            ("paralyzepoison ×4  70.00s", "paralyzepoison ×4  70.00s"),
+            ("둔해짐 ×4  70.00s", "Slowed ×4  70.00s"),
             ("민첩-1", "DEX-1"),
             ("속도-20", "Speed-20"),
             ("전신", "Whole body"),
@@ -1013,14 +1015,15 @@ fn effects_from_play_are_listed_in_a_new_campaign() {
     shows(
         &session,
         &[
-            ("pkill1 ×1  40.00s", "pkill1 ×1  40.00s"),
+            ("진통제 ×1  40.00s", "Painkillers ×1  40.00s"),
             ("발생 가능 진통", "Possible Pain relief"),
         ],
     );
     session.mission.world.advance_time(7_100).unwrap();
     assert_eq!(session.mission.world.native_modifiers().count(), 0);
-    screens(&session, |_, screen| {
-        assert!(!screen.contains("pkill1"), "{screen}");
+    screens(&session, |lang, screen| {
+        let gone = lang.text("진통제", "Painkillers");
+        assert!(!screen.contains(gone), "{screen}");
     });
 }
 

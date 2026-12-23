@@ -232,6 +232,65 @@ mod tests {
         assert_eq!(name(&copy, ids[0]), "compbow");
     }
 
+    /// The result of a use is whole in the open list, also when it is longer
+    /// than the notice line. Enter on a refused row then takes the old news
+    /// off the screen, says no, and no longer offers Enter. A use without a
+    /// way back says so before the player chooses it.
+    #[test]
+    fn a_long_result_is_whole_and_a_refused_key_answers() {
+        let items = ["LAW_Packed", "wrapped_rad_badge", "compbow", "atomic_lamp"];
+        let (mut game, ids) = game(CampaignRules::default(), &items);
+        game.open_panel(PANEL.id).unwrap();
+        let text = |ko: &str, en: &str, language: Language| language.text(ko, en).to_owned();
+        let badge = row_of(&game, ids[1], "transform");
+        game.pick(PANEL.id, badge, '.').unwrap();
+        check_frames(&game, |language| {
+            vec![text(
+                "배지 포장 뜯기: wrapped radiation badge → radiation badge",
+                "You remove the badge from its wrapper, exposing it to ambient radiation.",
+                language,
+            )]
+        });
+        let law = row_of(&game, ids[0], "transform");
+        game.pick(PANEL.id, law, '.').unwrap();
+        check_frames(&game, |language| {
+            vec![text(
+                "작동:",
+                "You pull the activating lever, readying the LAW to fire.",
+                language,
+            )]
+        });
+        let bow = row_of(&game, ids[2], "loosen_limbs");
+        game.pick(PANEL.id, bow, SELECT).unwrap();
+        let before = encode(&game);
+        assert!(game.key('.').is_err());
+        assert!(encode(&game) == before);
+        for language in [Language::Ko, Language::En] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(&game, 56, 21);
+            let answer = language.text("지금은 할 수 없습니다.", "You cannot do that now.");
+            assert!(frame.contains(answer), "{frame}");
+            let enter = language.text("Enter 사용", "Enter Use");
+            assert!(!frame.contains(enter), "{frame}");
+        }
+        let lamp = row_of(&game, ids[3], "transform");
+        game.pick(PANEL.id, lamp, SELECT).unwrap();
+        check_frames(&game, |language| {
+            vec![text(
+                "이 메뉴로는 되돌릴 수 없습니다.",
+                "This menu cannot undo it.",
+                language,
+            )]
+        });
+        let uses = game.mission.world.item_uses();
+        let one_way = |item| uses.iter().find(|it| it.item == item).unwrap().one_way;
+        assert!(one_way(ids[3]));
+        assert!(!one_way(ids[2]), "a bow can be strung again");
+    }
+
     /// Every transformation of BN that a campaign can offer, one item at a
     /// time. Its whole text must fit in both languages and sizes. A second
     /// survivor gets the results of all possible ones, and that game must load

@@ -1,7 +1,7 @@
 //! Inspect visible attackers, reachable bodies and currently usable martial
 //! techniques. Defensive reactions remain automatic, never paid selections.
 
-use super::{fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, WATER};
+use super::{effects, fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, WATER};
 use crate::{
     controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
     mission::Mission,
@@ -110,7 +110,7 @@ impl Language {
             conditions.push(format!(
                 "E {} {count}   {} ×{} {}s",
                 self.text("상태 효과", "Effects"),
-                first.id,
+                effects::name(self, first.id, first.intensity),
                 first.intensity,
                 seconds(first.remaining_moves)
             ));
@@ -317,7 +317,7 @@ impl View {
                 for (i, effect) in world.native_modifiers().enumerate() {
                     choices.push(format!(
                         "{} ×{}  {}s",
-                        effect.id,
+                        effects::name(self.language, effect.id, effect.intensity),
                         effect.intensity,
                         seconds(effect.remaining_moves)
                     ));
@@ -330,7 +330,7 @@ impl View {
                         let part = if effect.part == "num_bp" {
                             tr("전신", "Whole body")
                         } else {
-                            effect.part
+                            effects::part(self.language, effect.part)
                         };
                         details.push(format!("{part}  {resistance}"));
                         for (label, value) in [
