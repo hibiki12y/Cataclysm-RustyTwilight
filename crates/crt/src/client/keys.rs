@@ -211,6 +211,11 @@ mod tests {
         ("tactics", "k[j].-", |g| g.mode = Mode::Tactics),
         ("powers", "k[j].<", |g| g.mode = Mode::Powers),
         ("community", "k[j].-", |g| g.mode = Mode::Community),
+        // Left and right choose amounts and never leave the resident.
+        ("trade list", "khjl.-", |g| {
+            g.mode = Mode::Community;
+            g.community.input = crate::controls::CommunityInput::Sell;
+        }),
         ("field talk", "k[j].-", |g| {
             g.mode = Mode::Community;
             g.community.field = true;
