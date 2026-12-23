@@ -3,8 +3,12 @@
 use super::features::{Actor, Feature, Turn};
 use super::{distance, Community, Duty, Goal, Npc, Quest, QuestStatus, World, FEATURES};
 use crate::{
-    BodyPart, Direction, Freshness, InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind,
-    MOVES_PER_TURN,
+    world::{
+        combat::{combined, Impact, Target},
+        death::KillCredit,
+    },
+    AttackReport, BodyPart, Combatant, DamageReport, DamageType, DamageUnit, Direction, Freshness,
+    InjuryKind, MonsterAttitude, Outcome, Point, ZombieKind, MOVES_PER_TURN,
 };
 use anyhow::ensure;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -118,24 +122,29 @@ impl World<'_> {
             return Outcome::Blocked;
         }
         let id = self.npc_at(target).expect("hostile NPC").id;
-        let raw = if self.piloting_mech() {
+        let (attacker, units) = if self.piloting_mech() {
             self.spend_mech_power(2);
             let mech = self.ridden_animal().expect("pilot");
             let stats = mech.melee_stats();
-            let fixed = mech
-                .definition
-                .expect("mech")
-                .combat
-                .melee_damage
-                .iter()
-                .fold(0u16, |sum, u| sum.saturating_add(u.amount));
-            fixed.saturating_add(self.roll_melee_dice(stats))
+            let mech = mech.definition.expect("mech");
+            let bash = self.roll_melee_dice(stats);
+            (
+                Combatant::Monster(mech.id.clone()),
+                combined(&mech.combat.melee_damage, bash),
+            )
+        } else if self.combat_enabled() {
+            let unit = |row: DamageReport| DamageUnit {
+                kind: row.kind,
+                amount: row.raw,
+                penetration: 0,
+            };
+            let swing = self.average_swing(self.weapon());
+            (Combatant::Player, swing.into_iter().map(unit).collect())
         } else {
-            self.attack_damage()
+            (Combatant::Player, combined(&[], self.attack_damage()))
         };
-        let damage = raw.min(self.npc(id).expect("hostile NPC").hp);
-        self.damage_dealt = damage;
-        self.hurt_npc(id, damage);
+        let blow = AttackReport::landed(attacker, self.combatant(Target::Resident(id)));
+        self.damage_dealt = self.hit_resident(id, blow, Impact::ordinary(&units));
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
@@ -169,6 +178,28 @@ impl World<'_> {
             .map(|n| n.id)
     }
 
+    /// The hit of any attack on a resident that has a report. A monster's
+    /// bite and a spell do not report yet. No armor or dodge applies so far.
+    /// Return the lost health.
+    pub(in crate::world) fn hit_resident(
+        &mut self,
+        id: u32,
+        mut report: AttackReport,
+        impact: Impact<'_>,
+    ) -> u16 {
+        report.damage.extend(impact.unarmored());
+        let lost = report.cap_damage(self.resident(id).hp);
+        self.hurt_npc(id, lost);
+        if self.in_wave(2) {
+            // A dead passenger leaves the seat free.
+            self.release_dead_riders();
+        }
+        self.record_blow(report);
+        lost
+    }
+
+    /// Lost health without a report, such as from hunger. New attacks use
+    /// [`World::hit_resident`].
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
         let n = self.npc_mut(id);
         n.hp = n.hp.saturating_sub(damage);
@@ -336,7 +367,30 @@ impl World<'_> {
             let damage = strength.saturating_add(2);
             #[cfg(feature = "lua")]
             let maximum = self.zombies[index].max_hp();
-            if self.hurt_monster(index, damage) == Outcome::Killed {
+            let foe = &self.zombies[index];
+            // BN says nothing of a fight between others that nobody sees. A
+            // record would also wake a sleeper, even one in the next square.
+            let witnessed = !self.asleep() && !self.attacker_unseen(at);
+            let mut blow = AttackReport::landed(
+                Combatant::Resident(id),
+                self.combatant(Target::Monster(foe.spawn_index)),
+            );
+            blow.damage.push(DamageReport {
+                kind: DamageType::Bash,
+                raw: damage,
+                blocked: 0,
+                dealt: damage.min(foe.hp),
+            });
+            let mut blasts = Default::default();
+            let outcome = self.hit_in(index, u32::from(damage), KillCredit::Survivor, &mut blasts);
+            if outcome == Outcome::Blocked {
+                blow.cap_damage(0);
+            }
+            if witnessed {
+                self.record_blow(blow);
+            }
+            blasts.resolve(self);
+            if outcome == Outcome::Killed {
                 let n = self.npc_mut(id);
                 n.kills = n.kills.saturating_add(1);
                 #[cfg(feature = "lua")]
@@ -348,8 +402,21 @@ impl World<'_> {
             return None;
         }
         self.npc_mut(id).moves -= MOVES_PER_TURN;
-        let damage = strength.saturating_sub(self.mutation_physical_armor(crate::DamageType::Bash));
+        let damage = strength.saturating_sub(self.mutation_physical_armor(DamageType::Bash));
+        let mut blow = AttackReport::landed(Combatant::Resident(id), Combatant::Player);
+        blow.unseen_attacker = self.attacker_unseen(at);
+        blow.part = Some(BodyPart::Torso);
+        let before = self.damage_taken;
         self.receive_damage(BodyPart::Torso, damage, InjuryKind::Bash);
+        let row = DamageReport {
+            kind: DamageType::Bash,
+            raw: strength,
+            blocked: strength - damage,
+            dealt: damage,
+        };
+        blow.damage.push(row);
+        blow.cap_damage(self.damage_taken.saturating_sub(before));
+        self.record_blow(blow);
         Some(if self.hp == 0 {
             Turn::Murder
         } else {

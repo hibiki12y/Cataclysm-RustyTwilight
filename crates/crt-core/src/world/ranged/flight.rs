@@ -226,6 +226,7 @@ impl World<'_> {
             block: None,
             source: AttackSource::Projectile,
             attacker: Combatant::Player,
+            unseen_attacker: false,
             defender: Combatant::Monster(actor.kind.id().to_owned()),
             result: contact.result,
             part: None,

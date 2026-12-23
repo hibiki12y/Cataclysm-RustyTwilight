@@ -566,11 +566,18 @@ impl<'a> World<'a> {
     /// BN average mode uses the midpoint at each roll. No armor, critical hit
     /// or RNG draw is involved. A damaged physical weapon keeps its own level.
     pub fn combat_damage_for(&self, weapon: Option<Item>) -> u16 {
+        self.average_swing(weapon)
+            .iter()
+            .fold(0_u16, |sum, row| sum.saturating_add(row.raw))
+    }
+
+    /// The same average, one row for each kind of damage.
+    pub(in crate::world) fn average_swing(&self, weapon: Option<Item>) -> Vec<DamageReport> {
         let Some(survivor) = self.spell_survivor() else {
-            return 0;
+            return Vec::new();
         };
         if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
-            return 0;
+            return Vec::new();
         }
         let swung = self.martial_weapon(weapon);
         let profile = swung.and_then(|k| self.preview_weapon_attack(k));
@@ -588,8 +595,6 @@ impl<'a> World<'a> {
                 technique,
                 &self.martial_bonuses(weapon, self.elapsed_moves),
             )
-            .into_iter()
-            .fold(0_u16, |sum, row| sum.saturating_add(row.raw))
     }
 
     pub(in crate::world) fn stumble_cost(&self) -> u32 {
@@ -926,12 +931,13 @@ impl<'a> World<'a> {
         let target = &self.zombies[enemy];
         let defenses = self.monster_defenses(target);
         let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
-        let report = AttackReport::new(
+        let mut report = AttackReport::new(
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
             roll.saturating_sub(penalty),
             target.melee_dodge_roll(defenses.as_deref(), now),
         );
+        report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let bash = self.roll_melee_dice(stats);
         if report.result == HitResult::Hit {
             let units = creature_damage(def, bash, disarmed);
@@ -973,6 +979,7 @@ impl<'a> World<'a> {
         if aimed_mount {
             self.direct_mount_attack(&mut report, now);
         }
+        report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
         let hits_mount = matches!(report.defender, Combatant::Monster(_));
         if !hits_mount && (!aimed_mount || projectile) && attack <= dodge {
             let state = self.combat_state();

@@ -1,7 +1,7 @@
 //! A ranged monster aims once. The intended defender keeps that error
 //! even when a wild shot crosses the original square on its way elsewhere.
 use super::{
-    AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random,
+    AttackPath, AttackReport, AttackSource, Combatant, Gunshot, HitResult, Impact, Random, Target,
 };
 use crate::catalog::{Firearm, Round};
 use crate::{
@@ -34,7 +34,7 @@ struct Shot<'a> {
     delta: f64,
     error: f64,
     size: f64,
-    defender: Option<usize>,
+    defender: Target,
 }
 
 impl Shot<'_> {
@@ -185,26 +185,14 @@ impl World<'_> {
             && (kind.companion_projectile() || self.is_riding() && matches!(kind, Acid | Boomer))
     }
 
-    fn defender_size(&self, defender: Option<usize>) -> f64 {
-        defender.map_or_else(
-            || match self.rider_size().0 {
-                30 => 0.10,
-                15 => 0.25,
-                -10 => 0.75,
-                -20 => 1.0,
-                _ => 0.5,
-            },
-            |i| self.target_size(i, false),
-        )
-    }
-
     fn aim_projectile(&mut self, index: usize, kind: SpecialAttack, now: u64) -> Shot<'static> {
         let origin = self.zombies[index].position;
         let aim = self.player;
-        let mount = self
-            .ridden_index()
-            .filter(|_| self.targets_mount(index, now));
-        let size = self.defender_size(mount);
+        let defender = self
+            .ridden_animal()
+            .filter(|_| self.targets_mount(index, now))
+            .map_or(Target::Player, |m| Target::Monster(m.spawn_index));
+        let size = self.defender_size(defender);
         let distance = f64::from(self.distance_to(origin, aim));
         let rng = &mut self.combat_state().rolls;
         let (range, damage, dispersion) = match kind {
@@ -228,22 +216,27 @@ impl World<'_> {
             delta,
             error,
             size,
-            defender: mount,
+            defender,
         }
     }
 
-    fn projectile_dodge(&mut self, defender: Option<usize>, now: u64) -> f32 {
-        if let Some(i) = defender {
-            let m = &self.zombies[i];
-            if m.disabled_until() > now {
-                return 0.0;
+    fn projectile_dodge(&mut self, defender: Target, now: u64) -> f32 {
+        match defender {
+            Target::Player => {
+                let buffs = self.martial_bonuses(self.weapon(), now);
+                self.survivor_avoidance(now, &buffs)
             }
-            return m
-                .definition
-                .map_or(0.0, |d| m.trained_dodge(d.combat.dodge));
+            Target::Monster(slot) => {
+                let m = &self.zombies[self.monster_index(slot).expect("live target")];
+                if m.disabled_until() > now {
+                    return 0.0;
+                }
+                m.definition
+                    .map_or(0.0, |d| m.trained_dodge(d.combat.dodge))
+            }
+            // Residents have no dodge value yet, in melee as well.
+            Target::Resident(_) | Target::Vehicle { .. } => 0.0,
         }
-        let buffs = self.martial_bonuses(self.weapon(), now);
-        self.survivor_avoidance(now, &buffs)
     }
 
     /// A boomer sprays the entire line. It neither diverts to a rider nor
@@ -267,10 +260,29 @@ impl World<'_> {
         ordinal: u16,
         now: u64,
     ) {
+        let target = defender.map_or(Target::Player, |i| {
+            Target::Monster(self.zombies[i].spawn_index)
+        });
+        self.fire_at(index, target, gun, round, ordinal, now);
+    }
+
+    /// Fire one cartridge at any kind of target. Nothing leaves the barrel
+    /// once the target is gone.
+    pub(in crate::world) fn fire_at(
+        &mut self,
+        index: usize,
+        defender: Target,
+        gun: &Firearm,
+        round: &Round,
+        ordinal: u16,
+        now: u64,
+    ) {
+        let Some(aim) = self.target_square(defender) else {
+            return;
+        };
         let actor = &self.zombies[index];
         let origin = actor.position;
         let friendly = actor.attitude(self.player) == crate::MonsterAttitude::Friend;
-        let aim = defender.map_or(self.player, |i| self.zombies[i].position);
         let size = self.defender_size(defender);
         let weather = self.weather().map_or(0., |w| f64::from(w.ranged_penalty));
         let delta = crate::world::ranged::flight::gun_deviation(
@@ -332,14 +344,17 @@ impl World<'_> {
         );
         report.source = AttackSource::Projectile;
         report.result = HitResult::Miss;
-        let mount = shot.defender.filter(|&i| Some(i) == self.ridden_index());
-        if let Some(i) = shot.defender {
-            let id = self.zombies[i].kind.id().to_owned();
-            if mount.is_some() {
-                report.aimed_mount = Some(id.clone());
-            }
-            report.defender = Combatant::Monster(id);
+        report.unseen_attacker = self.attacker_unseen(shot.origin);
+        report.defender = self.combatant(shot.defender);
+        let mounted = self
+            .ridden_animal()
+            .is_some_and(|m| shot.defender == Target::Monster(m.spawn_index));
+        if let (true, Combatant::Monster(id)) = (mounted, &report.defender) {
+            report.aimed_mount = Some(id.clone());
         }
+        // Residents and vehicles stop every shot, but only an aimed one hits them.
+        let stopper = matches!(shot.defender, Target::Resident(_) | Target::Vehicle { .. })
+            .then_some(shot.aim);
         let mut contact = None;
         for p in steps {
             path.path.push(p);
@@ -347,10 +362,10 @@ impl World<'_> {
             if kind == Some(Boomer) && self.environment.is_some() {
                 self.place_field_area(FieldKind::Bile, vec![(p, if solid { 3 } else { 1 })]);
             }
-            if solid || self.npc_at(p).is_some() {
+            if stopper != Some(p) && (solid || self.npc_at(p).is_some()) {
                 break;
             }
-            path.landing = p;
+            let before = std::mem::replace(&mut path.landing, p);
             // A deflected friendly shot also stops short of a protected actor.
             if matches!(shot.payload, Payload::Bullet { friendly: true, .. })
                 && self.protected_square(p)
@@ -362,25 +377,30 @@ impl World<'_> {
             }
             let (mut defender, size, miss) = if p == shot.aim {
                 (shot.defender, shot.size, shot.miss())
-            } else if let Some(i) = self.zombies.iter().position(|m| m.position == p) {
-                let size = self.target_size(i, false);
+            } else if let Some(other @ Target::Monster(_)) = self.target_at(p) {
+                let size = self.defender_size(other);
                 let random = self.combat_state().rolls.uniform();
                 let miss = ((0.1 + random * (1.4 - shot.miss())) / size).max(0.4);
-                (Some(i), size, miss)
+                (other, size, miss)
             } else {
                 continue;
             };
             if miss >= 1.0 {
+                // A shot that misses a blocking car ends at it all the same.
+                if solid {
+                    path.landing = before;
+                    break;
+                }
                 continue;
             }
             if p == shot.aim
-                && mount.is_some()
+                && mounted
                 && kind != Some(Boomer)
                 && self
                     .rider_hit_denominator()
                     .is_some_and(|n| self.combat_state().rolls.below(n) == 0)
             {
-                defender = None;
+                defender = Target::Player;
             }
             let dodge = self.projectile_dodge(defender, now);
             let rng = &mut self.combat_state().rolls;
@@ -396,9 +416,7 @@ impl World<'_> {
             if total >= 1.0 && p != shot.aim {
                 continue;
             }
-            report.defender = defender.map_or(Combatant::Player, |i| {
-                Combatant::Monster(self.zombies[i].kind.id().to_owned())
-            });
+            report.defender = self.combatant(defender);
             report.attack_roll = (1000. * size) as i32;
             report.dodge_roll = (1000. * total * size) as i32;
             if total >= 1.0 {
@@ -414,7 +432,7 @@ impl World<'_> {
         if let Some((defender, error)) = contact {
             self.projectile_contact(&shot, report, defender, error, now);
         } else {
-            self.combat_state().record(report);
+            self.record_blow(report);
         }
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
@@ -425,13 +443,13 @@ impl World<'_> {
         &mut self,
         shot: &Shot<'_>,
         mut report: AttackReport,
-        defender: Option<usize>,
+        defender: Target,
         error: f64,
         now: u64,
     ) {
         let kind = shot.special();
         if kind == Some(Boomer) {
-            if defender.is_none() && self.combat_effects_enabled() {
+            if defender == Target::Player && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
             }
             self.combat_state().record(report);
@@ -479,8 +497,18 @@ impl World<'_> {
             scale,
             shot: cartridge,
         };
-        if let Some(i) = defender {
-            let slot = self.zombies[i].spawn_index;
+        let slot = match defender {
+            Target::Player => None,
+            Target::Monster(slot) => Some(slot),
+            Target::Resident(id) => {
+                report.part = Some(part);
+                self.hit_resident(id, report, impact);
+                return;
+            }
+            Target::Vehicle { id, part } => return self.hit_vehicle(id, part, report, impact),
+        };
+        if let Some(slot) = slot {
+            let i = self.monster_index(slot).expect("struck monster");
             let hp = self.zombies[i].hp;
             self.resolve_creature_damage(i, report, impact);
             if kind == Some(SpitSap) {

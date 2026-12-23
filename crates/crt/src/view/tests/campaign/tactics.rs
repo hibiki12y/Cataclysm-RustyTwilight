@@ -5,12 +5,14 @@ use super::*;
 use crate::controls::{TacticsMenu, TacticsPage};
 
 fn dojo(items: &[&str], enemy: bool) -> Mission<'static> {
+    let hall = serde_json::json!({"rows":vec![".".repeat(24);24],"fill_ter":"t_floor"});
+    dojo_on(hall, items, enemy)
+}
+
+fn dojo_on(map: serde_json::Value, items: &[&str], enemy: bool) -> Mission<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
-    let spec: MapSpec = serde_json::from_value(serde_json::json!({
-        "rows":vec![".".repeat(24);24],"fill_ter":"t_floor"
-    }))
-    .unwrap();
+    let spec: MapSpec = serde_json::from_value(map).unwrap();
     let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
     world
         .set_survivor(Survivor {
@@ -1061,4 +1063,148 @@ fn a_bile_burst_names_its_effects() {
     screens(&s, |lang, screen| {
         assert!(!screen.contains(lang.text("담즙 실명", "Bile blindness")));
     });
+}
+
+/// A new game by day in a yard with an open hall in the west. Daylight does
+/// not reach the far end of the hall. A resident stands beside the survivor
+/// and a car behind them.
+fn standoff(resident: &str) -> Mission<'static> {
+    use crt_core::{community::CommunityCatalog, Calendar};
+    let map = serde_json::json!({
+        "rows":vec![format!("{}{}", "h".repeat(8), ".".repeat(16));24],
+        "fill_ter":"t_pavement","terrain":{"h":"t_floor"}
+    });
+    let mut game = dojo_on(map, &[], false);
+    let (data, _) = populated_catalog();
+    let w = &mut game.world;
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_monster_guns().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    // A shot at the survivor asks for the height of a rider.
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(Calendar::default(), 9).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    let people = CommunityCatalog::load(data.source().unwrap()).unwrap();
+    w.enable_community(&people).unwrap();
+    w.spawn_npc(resident, Point { x: 11, y: 10 }).unwrap();
+    w.spawn_vehicle("car", Point { x: 10, y: 18 }, Direction::East, 0)
+        .unwrap();
+    game
+}
+
+/// Strike a bandit with a real key press. The map line and both pages of the
+/// log name the resident, and the log says that such a blow needs no roll.
+#[test]
+fn a_fight_with_a_resident_names_both_sides() {
+    let mut s = Session::new(standoff("bandit"));
+    let name = s.mission.world.npc(1).unwrap().name.clone();
+    // The survivor is quick, so the bandit cannot answer every blow.
+    for _ in 0..5 {
+        s.key('d').unwrap();
+        if s.mission.world.combat_report().unwrap().attacks.len() == 2 {
+            break;
+        }
+    }
+    screens(&s, |lang, screen| {
+        let line = format!("{}  {name}", lang.text("명중", "Hit"));
+        assert!(screen.contains(&line), "{line} missing in {screen}");
+    });
+    for (ko, en) in [
+        (format!("생존자 → {name}"), format!("You → {name}")),
+        (format!("{name} → 생존자"), format!("{name} → You")),
+    ] {
+        s.key(if s.mode == Mode::Combat { ']' } else { '?' })
+            .unwrap();
+        shows(&s, &[(&ko, &en), ("판정 없이 명중", "Always hits")]);
+        screens(&s, |lang, screen| {
+            assert!(!screen.contains(lang.text("명중 판정", "Attack roll")));
+        });
+    }
+}
+
+/// A turret fires out of the dark end of the hall. The log shows only the
+/// wound. Take the mark off the same shot, and the log gives the name, gun and
+/// place as before. Give it a car as its target, and the log names the car.
+#[test]
+fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
+    let mut game = standoff("survivor_camper");
+    let start = game.world.clone();
+    let place = |w: &mut World<'static>| {
+        w.spawn_monster(Point { x: 2, y: 10 }, "mon_turret_light")
+            .unwrap();
+    };
+    place(&mut game.world);
+    let find = |w: &World| {
+        let log = w.combat_report()?;
+        let hit = |a: &&crt_core::AttackReport| a.result == crt_core::HitResult::Hit;
+        log.attacks.iter().find(hit).cloned()
+    };
+    let shot = (0..40)
+        .find_map(|_| {
+            game.world.advance_time(100).unwrap();
+            find(&game.world)
+        })
+        .expect("a hit in forty turns");
+    let damage = shot.damage[0].dealt;
+    let gun = shot
+        .trajectory
+        .as_ref()
+        .unwrap()
+        .gun
+        .clone()
+        .unwrap()
+        .weapon;
+    // Keep only this shot of the burst.
+    let mut saved = state(&game.world);
+    saved["combat"]["report"]["attacks"] = serde_json::json!([shot]);
+    let mut s = Session::new(game);
+    s.key('?').unwrap();
+    let mut open = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut save = saved.clone();
+        edit(&mut save["combat"]["report"]["attacks"][0]);
+        let mut w = start.clone();
+        place(&mut w);
+        w.restore_snapshot(&serde_json::from_value(save).unwrap(), |_| unreachable!())
+            .unwrap();
+        s.mission.world = w;
+        let pages = std::cell::RefCell::default();
+        screens(&s, |lang, screen| {
+            let pages: &std::cell::RefCell<Vec<_>> = &pages;
+            pages.borrow_mut().push((lang, screen.to_owned()));
+        });
+        pages.into_inner()
+    };
+    let show = |shot: &mut serde_json::Value| {
+        let mark = shot.as_object_mut().unwrap().remove("unseen_attacker");
+        assert_eq!(mark, Some(true.into()));
+    };
+    for (lang, page) in open(&show) {
+        let path = lang.text("투사체 경로  (2,10)", "Shot path  (2,10)");
+        for text in [path, "light turret", &gun] {
+            assert!(page.contains(text), "{text} missing in {page}");
+        }
+    }
+    for (lang, page) in open(&|_| {}) {
+        let line = lang.text("보이지 않는 공격자 → 생존자", "Unseen attacker → You");
+        for text in [line, &damage.to_string()] {
+            assert!(page.contains(text), "{text} missing in {page}");
+        }
+        for text in ["(2,10)", "light turret", &gun] {
+            assert!(!page.contains(text), "{text} given away in {page}");
+        }
+    }
+    for (_, page) in open(&|shot| {
+        shot["defender"] = serde_json::json!({"vehicle":1});
+        shot["part"] = serde_json::Value::Null;
+    }) {
+        assert!(page.contains("→ car"), "{page}");
+    }
 }
