@@ -120,8 +120,11 @@ fn loud_sounds_deafen_bare_ears_and_add_up() {
     assert_eq!(deaf(&w), Some((232, 3)));
     assert!(w.is_deaf());
     assert_eq!(w.sound_at(HERE), 0);
-    let copy = reload(&w, yard(NOON, &[]));
+    let mut copy = reload(&w, yard(NOON, &[]));
     assert!(copy.is_deaf());
+    // A deaf survivor hears nothing, but BN still harms the ears.
+    copy.emit_sound(HERE, 159).unwrap();
+    assert_eq!(deaf(&copy), Some((261, 3)));
 }
 
 /// Ear plugs take 40 dB off and sharpen the hearing to BN's 1.2649. Switched on
@@ -158,6 +161,7 @@ fn ear_protection_takes_the_damage_off() {
 /// 9mm, so it deafens bare ears, and nothing when a suppressor muffles it.
 #[test]
 fn a_shot_is_as_loud_as_the_gun_and_its_round() {
+    let mut carried = Vec::new();
     for muffled in [false, true] {
         let mut w = yard(NOON, &[]);
         w.prepare_gun_mods().unwrap();
@@ -180,6 +184,7 @@ fn a_shot_is_as_loud_as_the_gun_and_its_round() {
         }
         assert!(w.wielded_ranged().is_some_and(|gun| gun.rounds > 0));
         assert_eq!(w.apply(Action::Shoot(p(8))), Outcome::Fired);
+        carried.push(w.sound_at(p(11)));
         // The time of the shot itself has passed since the dose.
         let left = deaf(&w);
         if muffled {
@@ -188,6 +193,8 @@ fn a_shot_is_as_loud_as_the_gun_and_its_round() {
             assert!(matches!(left, Some((26..=29, 1))), "{left:?}");
         }
     }
+    // The monsters listen to the same field, so the muffled shot carries less.
+    assert!(carried[1] < carried[0], "{carried:?}");
 }
 
 /// Short sight keeps everything past four squares out of view, until glasses or
@@ -313,6 +320,8 @@ fn traits_change_how_strong_the_survivor_smells() {
         let w = yard(NOON, traits);
         assert_eq!(w.scent_at(HERE), strength, "{traits:?}");
         assert_eq!(w.ugliness() > 0, ugly, "{traits:?}");
+        let copy = reload(&w, yard(NOON, traits));
+        assert_eq!(copy.scent_at(HERE), strength, "{traits:?}");
     }
     let w = on(&["............"], older(), NOON, &["FLOWERS"]);
     assert_eq!(w.scent_at(HERE), 160);
@@ -343,4 +352,51 @@ fn an_older_campaign_keeps_its_senses() {
     assert_eq!(deaf(&w), None);
     let item = give(&mut w, "ear_plugs");
     assert!(!matches!(w.apply(Action::ToggleInstance(item)), Outcome::Worn(_)));
+}
+
+/// A far-sighted survivor cannot study a book. The refusal says why, costs no
+/// time and ends with reading glasses on.
+#[test]
+fn far_sight_refuses_the_study_of_a_manual() {
+    let mut w = yard(NOON, &["HYPEROPIC"]);
+    w.enable_martial_arts(0, &[]).unwrap();
+    let book = give(&mut w, "manual_karate");
+    let start = w.elapsed_moves();
+    let refusal = w.study_martial_manual(book).unwrap_err().to_string();
+    assert_eq!(refusal, "your eyes won't focus without reading glasses");
+    assert_eq!(w.elapsed_moves(), start);
+    wear(&mut w, "glasses_reading");
+    w.study_martial_manual(book).unwrap();
+}
+
+/// Contact lenses are a new use: an earlier campaign does not offer them, so no
+/// effect can start there.
+#[test]
+fn an_older_campaign_does_not_offer_contact_lenses() {
+    let mut w = on(&["............"], older(), NOON, &["MYOPIC"]);
+    let lenses = give(&mut w, "contacts");
+    assert!(w.item_uses().iter().all(|u| u.item != lenses));
+}
+
+/// Goggles are switched on from the use menu and burn their cell. When it is
+/// empty they switch off by themselves, and the dark comes back.
+#[test]
+fn night_vision_ends_with_the_battery() {
+    let mut w = yard(NIGHT, &[]);
+    let cell = w.place_single_by_id(BESIDE, "light_battery_cell").unwrap();
+    w.set_initial_charge(cell, 2).unwrap();
+    assert!(matches!(w.apply(Action::Pickup(cell)), Outcome::PickedUp(_)));
+    let goggles = wear(&mut w, "goggles_nv");
+    w.apply(Action::Reload);
+    let name = |w: &World<'_>| w.item_id(w.instance(goggles).unwrap().kind).to_owned();
+    assert!(!w.can_see(p(9)));
+    let offered = w.item_uses().into_iter().find(|u| u.item == goggles);
+    let offered = offered.expect("a use of the goggles");
+    assert_eq!(offered.denial, None);
+    w.use_item(goggles, offered.slot).unwrap();
+    assert_eq!(name(&w), "goggles_nv_on");
+    assert!(w.can_see(p(9)));
+    w.advance_time(2 * 60 * 60 * 100).unwrap();
+    assert_eq!(name(&w), "goggles_nv");
+    assert!(!w.can_see(p(9)));
 }
