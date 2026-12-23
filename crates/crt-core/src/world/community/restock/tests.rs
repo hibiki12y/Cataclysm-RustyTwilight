@@ -21,6 +21,7 @@ fn catalog(option: Option<f64>) -> Catalog {
         item("brick", 70, "1 ml"),
         item("tank", 10, "1000 L"),
         item("coin", 10, "1 ml"),
+        item("jerky", 1, "1 ml"),
         json!({"type":"COMESTIBLE","comestible_type":"DRINK","id":"water","name":"water",
             "phase":"liquid","volume":"250 ml","weight":"1 g","price":5}),
         group("rations", "distribution", one("ration")),
@@ -188,6 +189,8 @@ fn a_shop_gets_its_currency_in_the_order_of_bn() {
     let expected = [112, 135, 157, 180, 202, 225, 247, 270, 292, 315, 337];
     assert!(seen.iter().copied().eq(expected), "{seen:?}");
     assert_eq!(pieces(562_500, None, &mut rolls), 0);
+    // BN has no limit here. A stock of CRT holds 65,535 pieces of a kind.
+    assert_eq!(pieces(750_000, Some(1), &mut rolls), u16::MAX);
     assert_eq!(pieces(562, Some(250), &mut rolls), 0);
 }
 
@@ -308,12 +311,13 @@ fn a_resumed_game_has_the_same_goods() {
 }
 
 /// A faction of wealth 1 has no money, so the shop keeps the goods that it
-/// came with and shows no time.
+/// came with and shows no time. Those are the goods of its group only, as in
+/// BN, without the extras of other residents.
 #[test]
 fn a_shop_without_money_keeps_its_first_goods() {
     let mut w = shop("pauper");
     let first = w.npc(1).unwrap().stock.clone();
-    assert!(!first.is_empty());
+    assert_eq!(stock(&w), [("ration", 1)]);
     assert_eq!(w.restock_in(1), None);
     wait(&mut w, 2 * PERIOD, PERIOD);
     assert_eq!(w.npc(1).unwrap().stock, first);
@@ -343,16 +347,84 @@ fn the_dead_the_hostile_and_companions_get_nothing() {
         wait(&mut w, PERIOD, PERIOD);
         assert_eq!((stock(&w), state(&w).1), (vec![], 1), "case {i}");
     }
-    let mut w = shop("grocer");
+}
+
+/// A recruited resident is an ally also while guarding (BN `is_player_ally`),
+/// so no goods come, also after a reload. The test recruits in a game with
+/// mission events, which remember the company, and then lets two periods pass.
+#[test]
+fn a_recruit_gets_nothing_while_guarding() {
+    let campaign = || {
+        let mut w = shop("grocer");
+        w.enable_mission_events(None).unwrap();
+        w
+    };
+    let mut w = campaign();
     w.npc_mut(1).position.x = 1;
     w.interact_npc(1, NpcAction::Follow).unwrap();
+    w.interact_npc(1, NpcAction::Guard).unwrap();
+    assert_eq!(w.npc(1).unwrap().duty, Duty::Guard);
     w.npc_mut(1).stock.clear();
     wait(&mut w, PERIOD, PERIOD);
-    assert_eq!(stock(&w), []);
-    w.interact_npc(1, NpcAction::Guard).unwrap();
-    wait(&mut w, PERIOD, PERIOD);
-    assert_eq!(stock(&w), [("ration", 3)]);
-    assert_eq!(bytes(&load(shop("grocer"), &bytes(&w)).unwrap()), bytes(&w));
+    assert_eq!((stock(&w), w.restock_in(1)), (vec![], None));
+    let mut resumed = load(campaign(), &bytes(&w)).unwrap();
+    wait(&mut resumed, PERIOD, PERIOD);
+    assert_eq!((stock(&resumed), state(&resumed).1), (vec![], 2));
+}
+
+/// Items that a mod blacklists are not in any item group, as in BN. The test
+/// loads the market with a mod that bans bricks. A distribution then gives
+/// only its other entries, and a collection goes on past a banned first entry.
+#[test]
+fn a_shop_never_gets_blacklisted_goods() {
+    let dir = std::env::temp_dir().join(format!("crt-restock-ban-{}", std::process::id()));
+    let (base, ban) = (dir.join("base"), dir.join("ban"));
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::create_dir_all(&ban).unwrap();
+    let item = |id: &str| json!({"type":"GENERIC","id":id,"name":id,"volume":"1 ml","weight":"1 g","price":1});
+    let group = |id: &str, kind: &str, entries: Value| json!({"type":"item_group","id":id,"subtype":kind,"entries":entries});
+    let mixed = json!([{"item":"brick","prob":95},{"item":"ration","prob":5}]);
+    let first = json!([{"item":"brick","prob":100},{"item":"ration","prob":100}]);
+    let inline = json!([{"collection":[{"item":"brick"}],"prob":95},{"item":"ration","prob":5}]);
+    let rows = json!([
+        {"type":"MOD_INFO","id":"core","name":"base","core":true},
+        {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+        item("brick"),
+        item("ration"),
+        group("mixed", "distribution", mixed.clone()),
+        group("first", "collection", first),
+        group("inline", "distribution", inline),
+        group("named", "collection", json!([{"group":"mixed"}])),
+        group("only", "distribution", json!([{"item":"brick"}])),
+    ]);
+    std::fs::write(base.join("modinfo.json"), rows.to_string()).unwrap();
+    let rows = json!([
+        {"type":"MOD_INFO","id":"ban","name":"ban","dependencies":["core"]},
+        {"type":"ITEM_BLACKLIST","items":["brick"]}
+    ]);
+    std::fs::write(ban.join("modinfo.json"), rows.to_string()).unwrap();
+    let index = crate::mods::ModIndex::discover(&dir).unwrap();
+    let (data, _) = index.resolve(&["ban"]).unwrap().load_with_maps().unwrap();
+    for seed in 0..100 {
+        let mut rolls = Random(seed);
+        for name in ["mixed", "first", "inline", "named"] {
+            let drawn = data.draw_one(name, &mut rolls);
+            assert_eq!(drawn.as_deref(), Some("ration"), "{name}");
+        }
+        assert_eq!(data.draw_one("only", &mut rolls), None);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The clock of the world stops at its largest value. An edited save can put
+/// a delivery there, and the shop must then neither wait nor loop for ever.
+#[test]
+fn a_clock_at_its_end_brings_no_more_goods() {
+    let mut w = shop("grocer");
+    w.npc_mut(1).features.restock.as_mut().unwrap().next = u64::MAX;
+    w.elapsed_moves = u64::MAX;
+    w.restock_shop(1);
+    assert_eq!(state(&w), (u64::MAX, 0));
 }
 
 /// A save cannot move the clock of a shop, give a clock to somebody without
@@ -417,11 +489,12 @@ fn earlier_campaigns_never_restock() {
         let mut w = town(wave);
         w.spawn_npc("grocer", Point { x: 2, y: 0 }).unwrap();
         // The goods of earlier releases: the full roll and three extras, of
-        // which this catalog knows the ration only.
-        assert_eq!(stock(&w), [("ration", 1)]);
+        // which this catalog knows the jerky only.
+        let goods = [("jerky", 2), ("ration", 1)];
+        assert_eq!(stock(&w), goods);
         assert_eq!(w.npc(1).unwrap().needs, now.npc(1).unwrap().needs);
         wait(&mut w, 2 * PERIOD, PERIOD);
-        assert_eq!(stock(&w), [("ration", 1)]);
+        assert_eq!(stock(&w), goods);
         assert_eq!(w.restock_in(1), None);
         assert!(!bytes(&w).contains("restock"));
     }
