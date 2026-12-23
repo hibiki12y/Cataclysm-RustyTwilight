@@ -16,7 +16,9 @@ pub struct WeaponCondition {
 
 impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
-        let mut stats = self.base_weapon_durability(kind)?;
+        let mut stats = self
+            .base_weapon_durability(kind)
+            .or_else(|| self.held_part(kind).map(|part| part.1))?;
         if let Some(limit) = self.wreck_limit(kind) {
             stats.max_damage = limit;
         }
@@ -95,6 +97,8 @@ impl World<'_> {
         }
         let limit = self.weapon_durability(item.kind)?.max_damage;
         if self.absorb_reinforcement(id, 1) == 0 {
+            #[cfg(feature = "lua")]
+            self.lua_reinforcement_lost(item.kind);
             return Some(false);
         }
         let step = self.wear_step(item.kind);
@@ -114,6 +118,9 @@ impl World<'_> {
             // carrier at maximum damage until there is room to escape.
             self.spill_caged_cat(uid)?;
         }
+        #[cfg(feature = "lua")]
+        self.lua_weapon_destroyed(item.kind, limit);
+        self.eject_magazine(id);
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }

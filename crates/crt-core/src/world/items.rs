@@ -50,6 +50,7 @@ mod zones;
 pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::{BatteryState, CellRecharge};
+pub use crafting::{Breakage, BrokenPart, PartFate};
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness, FungicideTaste};
 pub use gas_mask::GasMask;
@@ -1230,6 +1231,7 @@ impl World<'_> {
         } else {
             self.map.catalog().weapon_stats(item)
         }
+        .or_else(|| self.held_part(item).map(|part| part.0))
     }
 
     pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {

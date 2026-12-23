@@ -198,6 +198,11 @@ impl World<'_> {
         for bomb in self.saved_ranged().iter().flat_map(|r| &r.explosives) {
             add(resolve(data, &bomb.item_id)?);
         }
+        // Parts of a fragile weapon need their definitions, also when no
+        // loose copy is left.
+        for name in self.fragile_part_kinds() {
+            add(resolve(data, &name)?);
+        }
         let mut hash = Fingerprint::new();
         if self.gun_mods_enabled() {
             hash.record(&"BN gun modifications")?;
@@ -256,6 +261,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.in_wave(super::super::gates::ITEMS_GUN_UPKEEP_WEAPONS) {
+                hash.record(&definition.map(|d| (d.chip_resistance, d.stackable)))?;
+            }
             if self.tailoring_enabled() {
                 hash.record(&definition.map(|d| d.reinforceable))?;
             }

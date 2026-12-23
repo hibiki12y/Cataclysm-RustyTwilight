@@ -264,15 +264,22 @@ impl World<'_> {
         })
     }
 
-    /// monster::on_hit tests even a killing strike. Resolve direct contact
-    /// before wear can remove the weapon that conducted or insulated the hit.
-    pub(in crate::world) fn contact_retaliation(&mut self) {
+    /// monster::on_hit tests even a killing strike. BN delivers the blow after
+    /// the wear, so this meets the weapon that is then in the hand. In the
+    /// released waves it ran before the wear.
+    pub(in crate::world) fn contact_retaliation(&mut self, reach: bool) {
         let target = self.last_target.expect("successful strike");
         let Some(def) = self.monster_definition(target) else {
             return;
         };
         let (kind, parts) = if let Some(chance) = def.combat.zapback {
-            if self.combat_state().rolls.below(101) > u64::from(chance) || self.insulated() {
+            // BN: after a reach attack, empty hands cannot be shocked either.
+            if self.combat_state().rolls.below(101) > u64::from(chance)
+                || self.insulated()
+                || (reach
+                    && self.weapon().is_none()
+                    && self.in_wave(crate::world::gates::ITEMS_GUN_UPKEEP_WEAPONS))
+            {
                 return;
             }
             (DamageType::Electric, vec![BodyPart::ArmL, BodyPart::ArmR])

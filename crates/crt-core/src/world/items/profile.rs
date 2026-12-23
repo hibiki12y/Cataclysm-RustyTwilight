@@ -392,12 +392,19 @@ impl Outfit {
                 "invalid starting shield side"
             );
         }
-        if let Some(a) = gear.alterations {
+        // A world without tailoring cannot keep a reinforcement.
+        let alterations = gear
+            .alterations
+            .filter(|a| !a.reinforced || world.tailoring_enabled());
+        if let Some(a) = alterations {
+            // A reinforced weapon, of which a pack of sticks can hold many.
+            let weapon = a.reinforced && world.can_reinforce_weapon(kind);
             ensure!(
-                world.garment_sizing_enabled()
-                    && gear.count == 1
-                    && gear.container.is_none()
-                    && !a.reinforced
+                if weapon {
+                    !a.fitted && a.size.is_none() && gear.damage.is_none()
+                } else {
+                    world.garment_sizing_enabled() && gear.count == 1 && !a.reinforced
+                } && gear.container.is_none()
                     && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
                 "invalid native garment size or fit"
             );
@@ -594,7 +601,7 @@ impl Outfit {
                     world.items.expiring_filters.push(id);
                 }
             }
-            if let Some(a) = gear.alterations {
+            if let Some(a) = alterations {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
             }
@@ -625,8 +632,8 @@ impl Outfit {
                     });
                 ensure!(
                     count == 1
-                        && gear.count == 1
-                        && !def.count_by_charges
+                        && (gear.count == 1 || def.stackable)
+                        && (!def.count_by_charges || def.stackable)
                         && outer.is_none()
                         && (1..=max).contains(&damage),
                     "invalid starting item wear"

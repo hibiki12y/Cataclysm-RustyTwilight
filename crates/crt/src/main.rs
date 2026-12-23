@@ -2711,6 +2711,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 "instance": wear.id,
                 "destroyed": wear.destroyed,
             });
+            let parts = game.world.last_weapon_parts();
+            if !parts.is_empty() {
+                result["last_weapon_wear"]["parts"] = parts
+                    .iter()
+                    .map(|p| json!({"id": p.kind, "count": p.count, "fate": p.fate}))
+                    .collect();
+            }
         }
         let load = game.world.load();
         result["load"] = json!({
@@ -3443,7 +3450,10 @@ fn report(game: &Mission) -> serde_json::Value {
                         instance["weapon_condition"]["edge"] = json!(edge);
                         instance["weapon_condition"]["edge_damage"] = damage.into();
                     }
-                    instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
+                    if game.world.reinforced(it.id) {
+                        instance["weapon_condition"]["reinforced"] = true.into();
+                    }
+                    instance["wear_one_in"] = json!(game.world.instance_wear_chance(it.id));
                 }
                 if let Some(cell) = game.world.battery(it.id) {
                     instance["battery"] = json!(cell);

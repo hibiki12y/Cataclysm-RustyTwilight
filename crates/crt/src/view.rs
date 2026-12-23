@@ -66,7 +66,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, PartFate, Point, Side, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -638,6 +638,35 @@ impl View {
         labels
     }
 
+    /// What a broken weapon left behind: the held part, then the counts on the
+    /// floor and lost.
+    fn broken_parts(&self, game: &Mission) -> Option<String> {
+        let parts = game.world.last_weapon_parts();
+        if parts.is_empty() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+        let mut text = tr("무기가 부서져 흩어짐", "Weapon broke apart").to_owned();
+        if let Some(held) = parts.iter().find(|p| p.fate == PartFate::Held) {
+            let name = game
+                .world
+                .map()
+                .catalog()
+                .item_kind(&held.kind)
+                .map_or(held.kind.as_str(), |kind| self.item(game, kind).1);
+            text.push_str(&format!("  {} {name}", tr("쥠", "holding")));
+        }
+        text.push_str(&format!(
+            "  {} {}  {} {}",
+            tr("바닥", "floor"),
+            count(PartFate::Dropped),
+            tr("소실", "lost"),
+            count(PartFate::Destroyed),
+        ));
+        Some(text)
+    }
+
     /// Show the physical copy in hand or under the cursor, even when its
     /// type also has an undamaged copy elsewhere in the inventory.
     fn weapon_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
@@ -646,14 +675,13 @@ impl View {
         }
         let world = &game.world;
         let condition = world.weapon_condition(id)?;
-        let kind = world.instance(id)?.kind;
         let tr = |ko, en| self.language.text(ko, en);
         let slot = if world.weapon_instance() == Some(id) {
             tr("들고 있음", "In hand")
         } else {
             tr("미장착", "Not equipped")
         };
-        let (color, note) = match world.wear_chance(kind) {
+        let (color, note) = match world.instance_wear_chance(id) {
             None => (WATER, tr("마모 없음", "No wear").to_owned()),
             Some(_) if condition.damage == condition.max_damage => {
                 (DANGER, tr("파괴 직전", "At limit").to_owned())
@@ -663,14 +691,25 @@ impl View {
                 format!("{} 1/{chance}", tr("마모 확률", "Wear risk")),
             ),
         };
-        let status = format!(
-            "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
-            tr("손상", "Wear"),
-            condition.damage,
-            condition.max_damage,
-            tr("타격", "Bash"),
-            condition.bashing,
-        );
+        let status = if world.reinforced(id) {
+            // Bashing is unchanged, so it gives way to the wear risk.
+            format!(
+                "  #{id}  {slot}  {} {} {}/{}  {note}",
+                tr("보강", "Reinforced"),
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+            )
+        } else {
+            format!(
+                "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
+                tr("손상", "Wear"),
+                condition.damage,
+                condition.max_damage,
+                tr("타격", "Bash"),
+                condition.bashing,
+            )
+        };
         Some(self.paint(color, fit_name(&status, usize::from(cols))))
     }
 
@@ -767,8 +806,18 @@ impl View {
         }
         if let Some(event) = game.world.last_weapon_wear() {
             let tr = |ko, en| self.language.text(ko, en);
+            if let Some(text) = self.broken_parts(game) {
+                let status = format!("  #{}  {text}", event.id);
+                return Some(self.paint(DANGER, fit_name(&status, usize::from(cols))));
+            }
             let action = if event.destroyed {
                 tr("무기 파괴", "Weapon broken")
+            } else if game
+                .world
+                .weapon_condition(event.id)
+                .is_some_and(|c| c.damage == 0)
+            {
+                tr("보강이 벗겨짐", "Reinforcement worn off")
             } else {
                 tr("무기 손상", "Weapon damaged")
             };

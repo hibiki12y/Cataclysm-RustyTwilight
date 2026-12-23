@@ -414,7 +414,8 @@ impl View {
         let tailoring = selected
             .filter(|it| {
                 world.tailoring_enabled()
-                    && world.armor_damage(it.id) == Some(0)
+                    && (world.armor_damage(it.id) == Some(0)
+                        || world.weapon_condition(it.id).is_some_and(|c| c.damage == 0))
                     && !menu.editing
                     && !menu.aiming
                     && menu.pour_from.is_none()

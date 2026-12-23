@@ -162,6 +162,83 @@ impl Catalog {
             .map(|v| v.1)
             .or_else(|| self.combat_durability(item))
     }
+    /// item::reinforceable for a melee weapon. Guns and armor have their own
+    /// rules. Asks the catalog only, because a BN import equips weapons before
+    /// the campaign enables their attack profiles.
+    pub(crate) fn weapon_reinforceable(&self, item: Item) -> bool {
+        self.definition_for_item(item).is_some_and(|def| {
+            !matches!(def.kind.as_str(), "GUN" | "ARMOR" | "TOOL_ARMOR")
+                && (self.profiled_durability(item).is_some() || def.fist_weapon.is_some())
+                && def.reinforceable
+                && !def.flags.contains("NO_REPAIR")
+                && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")
+                && !def.liquid
+                && (!def.count_by_charges || def.stackable)
+        })
+    }
+
+    /// Stats of a part that the survivor can hold after a weapon broke apart,
+    /// although it has no weapon profile. BN wields any such item.
+    pub(crate) fn held_part(&self, item: Item) -> Option<(WeaponStats, DurabilityStats)> {
+        if !self.held_parts().contains(&item) || self.profiled_weapon_stats(item).is_some() {
+            return None;
+        }
+        let def = self.definition_for_item(item)?;
+        let max_damage = if def.count_by_charges && !def.stackable {
+            0
+        } else {
+            4
+        };
+        let durability = DurabilityStats {
+            max_damage,
+            chip_resistance: def.chip_resistance,
+        };
+        Some((WeaponStats::melee(def, false).ok()?, durability))
+    }
+
+    /// The components that can be the largest of a fragile weapon's inputs.
+    fn held_parts(&self) -> &std::collections::BTreeSet<Item> {
+        self.held_parts.get_or_init(|| {
+            let mut found = std::collections::BTreeSet::new();
+            let Ok(recipes) = self.recipe_catalog() else {
+                return found;
+            };
+            let volume = |id: &str, count: i32| {
+                self.item_definition(id)
+                    .map_or(0, |d| d.volume_for(u16::try_from(count).unwrap_or(u16::MAX)))
+            };
+            for recipe in recipes.reversible.iter().filter_map(|id| recipes.get(id)) {
+                if !self
+                    .item_definition(&recipe.result)
+                    .is_some_and(|d| d.flags.contains("FRAGILE_MELEE"))
+                {
+                    continue;
+                }
+                let groups: Vec<Vec<(&str, u64)>> = recipe
+                    .requirements
+                    .components
+                    .iter()
+                    .map(|options| {
+                        options
+                            .iter()
+                            .map(|o| (o.id.as_str(), volume(&o.id, o.count)))
+                            .collect()
+                    })
+                    .collect();
+                for (i, group) in groups.iter().enumerate() {
+                    for &(id, size) in group {
+                        if groups[..i].iter().flatten().all(|&(_, v)| size > v)
+                            && groups[i + 1..].iter().flatten().all(|&(_, v)| size >= v)
+                        {
+                            found.extend(self.item_kind(id));
+                        }
+                    }
+                }
+            }
+            found
+        })
+    }
+
     pub(crate) fn weapon_attacks_hash(&self) -> Result<u64> {
         let mut hash = Fingerprint::new();
         for d in self

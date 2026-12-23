@@ -313,7 +313,8 @@ impl<'a> Mission<'a> {
                             }
                             Reinforced => {
                                 t.action == Adjustment::Reinforce
-                                    && state.is_some_and(|a| a.reinforced)
+                                    && (state.is_some_and(|a| a.reinforced)
+                                        || self.world.reinforced(r.item))
                             }
                             Repaired => false,
                             _ => true,

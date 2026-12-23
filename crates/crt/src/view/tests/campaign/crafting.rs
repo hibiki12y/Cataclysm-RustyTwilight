@@ -753,3 +753,90 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
         assert_eq!(world.wielded_ranged().unwrap().rounds, 11);
     }
 }
+
+/// The item menu offers to reinforce an intact bat, then tells the result of
+/// the attempt in the words for a weapon, in both languages and sizes.
+#[test]
+fn an_intact_bat_offers_reinforcement_in_the_item_menu() {
+    let mut game = shelter();
+    game.replay("aed;2").unwrap();
+    screens(&game, |lang, screen| {
+        for hint in [lang.text("M 보강", "M reinforce"), "splinter"] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('m').unwrap();
+    let done = game.mission.world.reinforced(2);
+    screens(&game, |lang, screen| {
+        let result = if done {
+            lang.text("보강 완료", "Reinforced")
+        } else {
+            lang.text("보강 실패, 변화 없음", "Not reinforced")
+        };
+        assert!(screen.contains(result), "{screen}");
+        if done {
+            let status = lang.text("보강 손상 0/4", "Reinforced Wear 0/4");
+            assert!(screen.contains(status), "{screen}");
+        }
+    });
+}
+
+/// A crafted halberd that breaks in a fight reports the held stick and how
+/// many parts lie on the floor or are lost, at both minimum sizes.
+#[test]
+fn a_broken_halberd_names_its_parts() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        combat: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut game.mission.world;
+    let at = world.player();
+    for (name, count) in [("duct_tape", 100), ("blade", 1), ("stick_long", 1)] {
+        world.place_item_by_id(at, name, count).unwrap();
+    }
+    let recipes = data.recipe_catalog().unwrap();
+    let id = world.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
+    if world.instance(id).unwrap().position.is_some() {
+        world.apply(crt_core::Action::Pickup(id));
+    }
+    if let Some(other) = world.weapon_instance().filter(|&other| other != id) {
+        world.apply(crt_core::Action::ToggleInstance(other));
+    }
+    if world.weapon_instance() != Some(id) {
+        world.apply(crt_core::Action::ToggleInstance(id));
+    }
+    assert_eq!(world.weapon_instance(), Some(id));
+    let zombie = crt_core::ZombieStats {
+        hp: 500,
+        speed: 1,
+        vision_night: 2,
+        melee_dice: 1,
+        melee_dice_sides: 1,
+        attack_cost: 100,
+    };
+    let toward = crt_core::Direction::ALL
+        .into_iter()
+        .find(|&d| {
+            at.neighbor(d)
+                .is_some_and(|p| world.spawn_zombie(p, zombie).is_ok())
+        })
+        .expect("free square");
+    world.set_weapon_wear(crt_core::WeaponWear::Always);
+    world.seed_combat(1);
+    for _ in 0..100 {
+        if world.instance(id).is_none() {
+            break;
+        }
+        world.apply(crt_core::Action::Step(toward));
+    }
+    assert!(!world.last_weapon_parts().is_empty());
+    screens(&game, |lang, screen| {
+        let title = lang.text("무기가 부서져 흩어짐", "Weapon broke apart");
+        assert!(screen.contains(title), "{title}\n{screen}");
+    });
+}

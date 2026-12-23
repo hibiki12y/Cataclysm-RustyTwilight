@@ -291,6 +291,7 @@ pub use crate::world::WaterPurification;
 pub use crate::world::Wave;
 pub use crate::world::WeaponAttackUse;
 pub use crate::world::WeaponCondition;
+pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::WeaponWear;
 pub use crate::world::WeaponWearEvent;
 pub use crate::world::WheelHit;

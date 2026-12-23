@@ -3,6 +3,7 @@
 mod learning;
 mod maintenance;
 mod weapons;
+pub use weapons::{Breakage, BrokenPart, PartFate};
 use super::{history::Part, World};
 use crate::{
     crafting::{
@@ -281,7 +282,7 @@ impl World<'_> {
                                     w.sizing.is_some()
                                         && def.flags.contains("VARSIZE")
                                         && !def.flags.contains("OVERSIZE"),
-                                Some(Adjustment::Reinforce) => def.reinforceable,
+                                Some(Adjustment::Reinforce) => self.can_reinforce_saved(&j.kind),
                                 None => false,
                             })),
                 "invalid saved workshop task"
@@ -408,14 +409,20 @@ impl World<'_> {
             .context("unknown repair target")?;
         let limit = self.repair_limit(batch.kind);
         let change = self.next_adjustment(id);
+        let sturdy = self.can_reinforce_weapon(batch.kind);
+        let reinforcing = sturdy && matches!(change, Some((Adjustment::Reinforce, ..)));
+        if reinforcing {
+            self.check_reinforcement_site()?;
+        }
         ensure!(
             (batch.damage > 0 || change.is_some())
                 && batch.damage <= limit
-                && !def.count_by_charges
+                && (!def.count_by_charges || (sturdy && def.stackable))
+                && self.pack_charges(id).map_or(true, |n| n <= 1 || !sturdy)
                 && !def.flags.contains("NO_REPAIR")
                 && def.kind != "GUN"
                 && batch.position.map_or(true, |p| self.can_access_items(p))
-                && self.unloaded_for_work(id)
+                && (reinforcing || self.unloaded_for_work(id))
                 && self.conjured_seconds(id).is_none(),
             "select a damaged item or an adjustable, empty garment"
         );
@@ -430,7 +437,10 @@ impl World<'_> {
             let Ok(usage) = self.check_requirements(recipes, &needs, 1) else {
                 continue;
             };
-            if usage.reusable.contains(&id) || usage.components.iter().any(|c| c.id == id) {
+            if usage.reusable.contains(&id)
+                || usage.components.iter().any(|c| c.id == id)
+                || (reinforcing && usage.tools.iter().any(|c| c.id == id))
+            {
                 continue;
             }
             // The ordinary repair actor mends damage first. A pristine

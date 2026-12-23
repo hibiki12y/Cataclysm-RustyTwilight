@@ -32,6 +32,18 @@ impl Inventory<'_> {
     pub(super) fn read_wear(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
         gear.alterations = alterations(row);
         let n = row.damage()?;
+        // BN writes a reinforcement as negative damage, -1000 for the step.
+        if n < 0 && !row.robot && self.data.weapon_reinforceable(row.kind) {
+            gear.alterations = Some(Alterations {
+                reinforced: true,
+                ..Default::default()
+            });
+            if n != -1000 {
+                self.warnings
+                    .insert("Partial item wear was rounded to whole CRT increments.".into());
+            }
+            return Ok(());
+        }
         if n != 0 && row.robot_damage()?.is_none() {
             gear.damage = self.whole_damage(row, n)?;
         }
@@ -77,7 +89,12 @@ impl Inventory<'_> {
             ensure!(n as u32 <= part.max_damage, "excessive BN gunmod damage");
             return Ok(Some(n as u32));
         }
-        if n < 0 || max == 0 || row.def.count_by_charges || row.def.liquid {
+        // A stick is counted by charges, but BN wears its stack.
+        if n < 0
+            || max == 0
+            || (row.def.count_by_charges && !row.def.stackable)
+            || row.def.liquid
+        {
             self.warnings
                 .insert("Unsupported item wear or reinforcement was omitted.".into());
             return Ok(None);

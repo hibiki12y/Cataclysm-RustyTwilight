@@ -20,4 +20,5 @@ subsystems! {
     #[cfg(test)] bell: tests::Bell,
     #[cfg(test)] tally: tests::Tally,
     work: super::work::engine::Record,
+    broken_weapon: super::items::Breakage,
 }

@@ -691,9 +691,15 @@ impl BnSave {
                             && item.container.is_none()
                             && item.contents.is_empty())
                         && item.alterations.map_or(true, |a| inventory
-                            && !a.reinforced
-                            && (a.fitted || a.size.is_some())
-                            && item.container.is_none())
+                            && item.container.is_none()
+                            && if a.reinforced {
+                                save.in_wave(super::gates::ITEMS_GUN_UPKEEP_WEAPONS)
+                                    && !a.fitted
+                                    && a.size.is_none()
+                                    && item.damage.is_none()
+                            } else {
+                                a.fitted || a.size.is_some()
+                            })
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
                             && s.valid()

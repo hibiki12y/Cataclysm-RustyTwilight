@@ -218,8 +218,18 @@ fn events(session: &Session) -> Vec<Message> {
             Tone::Warn
         };
         news.extend(both(tone, |view| {
+            if let Some(text) = view.broken_parts(game) {
+                return Some(text);
+            }
             let text = if wear.destroyed {
                 view.language.text("무기 파괴", "Weapon broken")
+            } else if game
+                .world
+                .weapon_condition(wear.id)
+                .is_some_and(|c| c.damage == 0)
+            {
+                view.language
+                    .text("보강이 벗겨짐", "Reinforcement worn off")
             } else {
                 view.language.text("무기 손상", "Weapon damaged")
             };

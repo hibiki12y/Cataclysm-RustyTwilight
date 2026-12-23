@@ -263,7 +263,11 @@ impl View {
                                     .as_ref()
                                     .is_some_and(|m| m.chance.tailoring.is_some()) =>
                             {
-                                tr("의복 변화 없음", "Garment unchanged")
+                                if game.world.garment_adjustments(work.item).is_none() {
+                                    tr("보강 실패, 변화 없음", "Not reinforced")
+                                } else {
+                                    tr("의복 변화 없음", "Garment unchanged")
+                                }
                             }
                             Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
                             Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),
