@@ -755,7 +755,7 @@ mod tests {
                     1
                 },
                 |language, text| {
-                    let price = language.text("보안 우회 (4.7초)", "Bypass security (4.7 s)");
+                    let price = language.text("보안 우회 (4.70초)", "Bypass security (4.70 s)");
                     assert!(text.contains(price), "{text}");
                     let reason = language.text(ko, en);
                     let packed = |t: &str| t.split_whitespace().collect::<String>();

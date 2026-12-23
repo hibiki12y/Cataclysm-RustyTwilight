@@ -315,7 +315,6 @@ mod tests {
             let login = game.mission.world.terminal(terminal);
             let login = login.and_then(|view| view.login);
             if walked && login.is_some_and(|login| login.block.is_none()) {
-                println!("seed {seed}");
                 return (game, terminal);
             }
         }
