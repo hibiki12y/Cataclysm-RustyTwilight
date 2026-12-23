@@ -339,6 +339,8 @@ impl<'a> World<'a> {
                 idle,
             }
         };
+        // The console of the transcript job belongs to the job screen.
+        let job = hacking && self.analyzer().is_some_and(|a| a.console == at);
         let command = |(option, entry): (usize, &'w ConsoleOption)| {
             let option = u16::try_from(option).ok()?;
             if state.is_some_and(|state| state.spent.contains(&option)) {
@@ -359,7 +361,10 @@ impl<'a> World<'a> {
             };
             let hack = (hacking && denial == Some(CommandDenial::Password)).then(|| {
                 let password = if opened { 0 } else { entry.security };
-                attempt(password, unknown.then_some(HackBlock::Failure), 0)
+                let block = job
+                    .then_some(HackBlock::Job)
+                    .or(unknown.then_some(HackBlock::Failure));
+                attempt(password, block, 0)
             });
             Some(CommandView {
                 option,
@@ -384,7 +389,6 @@ impl<'a> World<'a> {
                 .iter()
                 .filter(|c| matches!(commands::effect(c.action), Effect::Todo(_)))
                 .count();
-            let job = self.analyzer().is_some_and(|a| a.console == at);
             let block = if job {
                 Some(HackBlock::Job)
             } else if unknown {

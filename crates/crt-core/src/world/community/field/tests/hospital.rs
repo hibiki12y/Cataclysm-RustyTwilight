@@ -286,8 +286,11 @@ fn hospital_blood_can_be_recorded_again_after_the_drive_is_destroyed() {
     let (mut w, initial, b, kit, drive) = hospital(None);
     w.interact_field().unwrap();
     assert!(w.has_recording(drive));
-    w.forget_recording(drive);
-    w.dismiss_item(drive);
+    assert_eq!(
+        destroy_on_scanner(&mut w, drive),
+        crate::SampleError::Destroyed
+    );
+    assert!(w.instance(drive).is_none());
     let mut w = restore(&w, &b, &initial);
     assert!(!w.quest_ready(1));
     let at = w.near_free(w.player, 1).unwrap();

@@ -204,8 +204,11 @@ fn blocked(w: &World<'_>) -> Option<u64> {
     w.terminal(AT).unwrap().blocked_until
 }
 
-fn skill(w: &World<'_>) -> (u8, u8) {
-    (w.skill("computer"), w.training().unwrap().level("computer"))
+/// The rank and the points towards the next one.
+fn lesson(w: &World<'_>) -> (u8, Option<u32>) {
+    let training = w.training().unwrap();
+    let points = training.practice.get("computer").copied();
+    (w.skill("computer"), points)
 }
 
 /// Acceptance 1: a good hacker breaks the login. The row says BN's price
@@ -281,7 +284,8 @@ fn every_attempt_is_practice() {
         let mut twin = data.world(who);
         w.hack_terminal(AT).unwrap();
         twin.practice("computer", points, 10);
-        assert_eq!(skill(&w), skill(&twin), "{points}");
+        assert!(lesson(&twin).1 > Some(0), "{points}");
+        assert_eq!(lesson(&w), lesson(&twin), "{points}");
     }
 }
 
@@ -398,9 +402,12 @@ fn an_alarm_is_searched_above_the_ground_only() {
     let who = Who { level: 1, ..NOVICE };
     let mut w = data.world(who);
     w.hack_command(AT, 0).unwrap();
-    let once = save(&w)["features"]["timed_events"].clone();
     w.hack_command(AT, 0).unwrap();
-    assert_eq!(save(&w)["features"]["timed_events"], once);
+    let searches: Vec<_> = (w.timed_events().iter())
+        .filter(|event| event.kind == TimedEventKind::Wanted)
+        .map(|event| event.until - event.since)
+        .collect();
+    assert_eq!(searches, [1800]);
 }
 
 /// BN drops 4 to 8 manhacks on random free squares of the 7x7 round the

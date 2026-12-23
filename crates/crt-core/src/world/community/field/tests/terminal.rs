@@ -269,3 +269,31 @@ fn mission_terminals_are_not_hacked_from_the_terminal_list() {
     assert_eq!(block(&w), Some(crate::HackBlock::Job));
     restore(&w, &b, &start);
 }
+
+/// An edited save can say that the login of the job console is broken. Its
+/// passwords are still refused: the job screen owns that console.
+#[test]
+fn a_broken_login_does_not_open_the_job_console_to_hacks() {
+    let (w, b, start, _) = lab_with(42, 4, |w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_settlement(Default::default()).unwrap();
+    });
+    let at = w.analyzer().unwrap().console;
+    let record = w.annotated_map().unwrap().console_at(at).unwrap();
+    let entry = serde_json::json!({"zone": w.active_zone(), "at": at,
+        "record": record.fingerprint(), "security": 0});
+    let mut saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    saved["features"]["terminals"] = serde_json::json!([entry]);
+    let mut w = start.clone();
+    let saved = serde_json::from_value(saved).unwrap();
+    w.restore_snapshot(&saved, |_| b.fresh(0)).unwrap();
+    let view = w.terminal(at).unwrap();
+    let passwords: Vec<_> = (view.commands.iter())
+        .filter_map(|c| Some((c.option, c.hack?.block)))
+        .collect();
+    assert!(!passwords.is_empty());
+    for (option, block) in passwords {
+        assert_eq!(block, Some(crate::HackBlock::Job));
+        assert!(w.hack_command(at, option).is_err());
+    }
+}

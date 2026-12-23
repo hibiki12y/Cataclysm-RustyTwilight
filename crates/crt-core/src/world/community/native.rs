@@ -267,7 +267,11 @@ impl World<'_> {
         let Some(c) = &self.community else {
             return false;
         };
-        let delivered = |log: &[Action]| log.iter().any(|a| matches!(a.event, Event::Delivered(_)));
+        // A report empties the drives that were handed in, and no others.
+        let delivered = |log: &[Action]| {
+            log.iter()
+                .any(|a| matches!(&a.event, Event::Delivered(ids) if ids.contains(&drive)))
+        };
         let tagged = self.items.native_tags.get(&drive);
         tagged.is_some_and(|tags| {
             tags.iter()
@@ -313,6 +317,18 @@ impl World<'_> {
             {
                 q.evidence = None;
             }
+        }
+    }
+
+    /// The records of a BN parcel job, for tests of what is on a drive.
+    #[cfg(test)]
+    pub(super) fn record_parcel(&mut self, uid: i32, downloaded: Option<u64>, handed_in: &[u64]) {
+        if let Some(drive) = downloaded {
+            let at = [0; 3];
+            self.record(uid, Event::Downloaded { at, drive });
+        }
+        if !handed_in.is_empty() {
+            self.record(uid, Event::Delivered(handed_in.to_vec()));
         }
     }
 

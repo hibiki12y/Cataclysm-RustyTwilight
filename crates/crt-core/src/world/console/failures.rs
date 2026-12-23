@@ -58,7 +58,7 @@ static FAILURES: &[FailureRule] = &[
     rule("alarm", |world, _| { world.sound_alarm()?; Ok(HackReport::Alarm) }),
     rule("damage", |world, rng| Ok(world.console_shock(rng))),
     rule("destroy_blood", |world, _| world.destroy_samples(Sample::Blood).map(HackReport::Blood)),
-    rule("destroy_data", |world, _| world.destroy_samples(Sample::Data).map(HackReport::Data)),
+    rule("destroy_data", |world, _| world.destroy_data().map(HackReport::Data)),
     rule("manhacks", |world, rng| {
         let count = 4 + rng.below(5) as u8;
         Ok(HackReport::Manhacks(world.release_robots("mon_manhack", count, rng)))
@@ -197,6 +197,11 @@ impl World<'_> {
         released
     }
 
+    /// BN `failure_destroy_data`, with the drives on the scanners around.
+    pub(in crate::world) fn destroy_data(&mut self) -> Result<SampleError> {
+        self.destroy_samples(Sample::Data)
+    }
+
     /// BN `failure_destroy_data` and `failure_destroy_blood`: every machine in
     /// the 5x5 round the survivor. Reports the first one in row order, or that
     /// a sample was destroyed.
@@ -221,9 +226,12 @@ impl World<'_> {
     }
 
     fn destroy_sample(&mut self, sample: Sample, p: Point) -> SampleError {
-        let kind: Item = match self.items_at(p) {
-            [] => return SampleError::Nothing,
-            &[(kind, 1)] => kind,
+        // For BN a corpse is one more item of the square. CRT keeps it apart.
+        let bodies = self.corpses().filter(|body| body.position == p).count();
+        let kind: Item = match (self.items_at(p), bodies) {
+            ([], 0) => return SampleError::Nothing,
+            ([], 1) => return SampleError::WrongItem,
+            (&[(kind, 1)], 0) => kind,
             _ => return SampleError::Several,
         };
         let Some(id) = self
@@ -238,7 +246,8 @@ impl World<'_> {
                 if self.item_id(kind) != "usb_drive" {
                     return SampleError::WrongItem;
                 }
-                if !self.has_recording(id) {
+                // BN asks for any contents of the drive.
+                if !self.has_recording(id) && !self.holds_items(id) {
                     return SampleError::Empty;
                 }
                 self.forget_recording(id);
@@ -301,6 +310,37 @@ mod tests {
             w.items.analysis_files = Some([(drive, (kind, files))].into());
             assert_eq!(w.destroy_sample(Sample::Data, pad), expected);
             assert_eq!(w.instance(drive).is_none(), files > 0);
+        }
+    }
+
+    /// BN counts a corpse on the scanner or in the centrifuge as an item: with
+    /// the sample there are two, and nothing breaks. Alone it is the wrong one.
+    #[test]
+    fn a_corpse_counts_as_an_item_on_a_machine() {
+        let data = Catalog::from_json(
+            r#"[{"type":"terrain","id":"t_floor_blue","name":"pad","symbol":".","move_cost":2},
+                {"type":"MONSTER","id":"dummy","speed":0,"hp":1},
+                {"type":"GENERIC","id":"rock","name":"rock","volume":"10 ml","weight":"10 g"}]"#,
+        )
+        .unwrap();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows":["..."],"fill_ter":"t_floor_blue"
+        }))
+        .unwrap();
+        let pad = Point { x: 2, y: 0 };
+        for sample in [Sample::Data, Sample::Blood] {
+            for (items, expected) in [(0, SampleError::WrongItem), (1, SampleError::Several)] {
+                let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+                w.enable_lifecycle(42).unwrap();
+                w.spawn_monster(pad, "dummy").unwrap();
+                assert!(w.kill_monster(0));
+                assert_eq!(w.corpses().count(), 1);
+                for _ in 0..items {
+                    w.place_single_by_id(pad, "rock").unwrap();
+                }
+                assert_eq!(w.destroy_sample(sample, pad), expected);
+                assert_eq!(w.items_at(pad).len(), items);
+            }
         }
     }
 
