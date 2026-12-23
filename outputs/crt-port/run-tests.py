@@ -128,7 +128,7 @@ if not total:
 print(f"tests {time.time() - t:.0f}s, {total - ignored} tests ({ignored} more ignored) in {len(work)} processes, failed processes: {failed}; slowest:",
       ", ".join(f"{n} {s:.0f}s" for s, n in sorted(slow, reverse=True)[:5]))
 if spent:
-    new = PACE.with_suffix(f".{os.getpid()}")
+    new = PACE.with_suffix(f".{time.time_ns()}")  # not the pid: each lane has its own pid namespace
     new.write_text(json.dumps(pace | {k: round(sum(v) / len(v), 3) for k, v in spent.items()}))
     new.replace(PACE)  # atomic, because other lanes read it
 sys.exit(bool(failed))
