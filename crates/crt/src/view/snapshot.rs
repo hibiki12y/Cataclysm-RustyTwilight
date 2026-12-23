@@ -212,7 +212,9 @@ impl Snapshot {
             navigation: language.navigation(game),
             list: panels::current(game, language),
             flames: view.flame_line(&game.mission, 95),
-            healing: view.healing_line(&game.mission, 95),
+            healing: view
+                .sunburn_line(&game.mission, 95)
+                .or_else(|| view.healing_line(&game.mission, 95)),
             blast_toll: view.toll_line(&game.mission, 95),
             trap: view.trap_feedback(&game.mission, 95),
             vehicle: view.vehicle_feedback(&game.mission, 95),

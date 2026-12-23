@@ -43,3 +43,35 @@ fn healing_in_view_is_named_with_its_amount() {
         }
     }
 }
+
+/// BN tells why a monster in view loses health in the sun. A darkman stands in
+/// the open by day; the screen names it in both languages, also after a reload.
+#[test]
+fn a_monster_burning_in_the_sun_is_named() {
+    let mut s = pen_with("sunburn", Start::default(), |raw| {
+        raw["active_monsters"] = json!([
+            {"typeid":"mon_darkman","pos_abs":[3,2,0],"speed":1}
+        ]);
+    });
+    let hp = s.mission.world.monsters()[0].hp;
+    s.key('.').unwrap();
+    assert!(s.mission.world.monsters()[0].hp < hp);
+    s = reload(&s);
+    for (language, tail) in [
+        (Language::Ko, ": 햇빛에 끔찍하게 타들어 갑니다!"),
+        (Language::En, ": burns horribly in the sunlight!"),
+    ] {
+        let line = Snapshot::new(&s, Status::default(), language)
+            .healing
+            .unwrap();
+        assert!(line.ends_with(tail), "{line}");
+        let view = View {
+            language,
+            color: false,
+        };
+        s.key('?').unwrap();
+        let screen = view.frame(&s, 80, 24);
+        assert!(screen.contains(tail), "{screen}");
+        s.key('?').unwrap();
+    }
+}

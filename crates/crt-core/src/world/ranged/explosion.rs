@@ -8,7 +8,11 @@ mod fling;
 pub(in crate::world) use damage::{Contact, Frame};
 
 use super::{ActiveExplosive, RangedReport};
-use crate::{catalog::Burst, random::Random, world::death::KillCredit};
+use crate::{
+    catalog::Burst,
+    random::Random,
+    world::{death::KillCredit, mood::Culprit},
+};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
@@ -51,6 +55,18 @@ impl Source {
             report.unseen_attacker = *unseen;
         }
         report
+    }
+}
+
+impl World<'_> {
+    /// Whom the mood of a monster blames for a blast: BN's source of it. An
+    /// item that went off counts for who set off the chain.
+    fn blast_culprit(&self, source: &Source) -> Culprit {
+        match source {
+            Source::Survivor | Source::Item(KillCredit::Survivor) => Culprit::Character,
+            Source::Item(KillCredit::Other) => Culprit::Nobody,
+            Source::Monster { id, .. } => self.culprit(&Combatant::Monster(id.clone())),
+        }
     }
 }
 
@@ -395,7 +411,7 @@ impl World<'_> {
                 false,
             );
             if !report.damage.is_empty() {
-                let by = self.culprit(&report.attacker);
+                let by = self.blast_culprit(&source);
                 let health = actor.hp;
                 let outcome = self.land_harm(index, by, |world| match source {
                     Source::Survivor => world.damage_monster(index, &mut report, queue),

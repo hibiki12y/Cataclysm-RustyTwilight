@@ -507,6 +507,10 @@ fn the_sun_burns_what_cannot_bear_it() {
         let most = w.zombies[index].hp;
         w.heal_monsters(1, &BTreeMap::new());
         assert_eq!(most - w.zombies[index].hp, lost, "{hour} {roofed}");
+        // The survivor who sees it is told why, once for each monster.
+        let told: Vec<_> = w.sunburnt_monsters().collect();
+        let expected: &[&str] = if lost > 0 { &["mon_darkman"] } else { &[] };
+        assert_eq!(told, expected, "{hour} {roofed}");
     }
 }
 
@@ -799,29 +803,141 @@ fn a_blast_is_blamed_on_who_set_it_off() {
         fragment_type: crate::DamageType::Bullet,
         fragment_armor_percent: 100,
     };
-    let mut w = noon();
-    let bot = put(&mut w, at(6, 0), "mon_chickenbot");
-    w.blast_at(at(6, 0), stats, 0);
-    assert!(w.zombies[bot].hp < w.zombies[bot].stats.hp);
-    assert!(w.zombies[bot].anger_at_mount("player") > 0);
+    // Campaigns with settlement rules damage the surroundings of a blast and
+    // hit its victims on another path.
+    for settled in [false, true] {
+        let world = || {
+            if !settled {
+                return noon();
+            }
+            let mut w = field(Some(Wave::CURRENT), 12);
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+                .unwrap();
+            w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+                .unwrap();
+            assert!(w.blast_damage_enabled());
+            w
+        };
+        let mut w = world();
+        let bot = put(&mut w, at(6, 0), "mon_chickenbot");
+        let moose = put(&mut w, at(6, 1), "mon_moose");
+        w.blast_at(at(6, 0), stats, 0);
+        assert!(w.zombies[bot].hp < w.zombies[bot].stats.hp);
+        assert!(w.zombies[bot].anger_at_mount("player") > 0, "{settled}");
+        assert!(feels(&w, moose).2, "{settled}");
 
-    let mut w = noon();
-    let bot = put(&mut w, at(6, 0), "mon_chickenbot");
-    let mut queue = super::super::ranged::BlastQueue::default();
-    queue.push("mon_zombie", at(6, 0), stats, Random(1));
-    queue.resolve(&mut w);
-    assert!(w.zombies[bot].anger_at_mount("zombie") > 0);
+        let mut w = world();
+        let bot = put(&mut w, at(6, 0), "mon_chickenbot");
+        let mut queue = super::super::ranged::BlastQueue::default();
+        queue.push("mon_zombie", at(6, 0), stats, Random(1));
+        queue.resolve(&mut w);
+        assert!(w.zombies[bot].anger_at_mount("zombie") > 0, "{settled}");
+        assert_eq!(w.zombies[bot].anger_at_mount("player"), 0);
 
-    // A kill by a blast leaves a grudge in those that saw it.
+        // A kill by a blast leaves a grudge in those that saw it.
+        let mut w = world();
+        put(&mut w, at(3, 0), "mon_chickenbot");
+        put(&mut w, at(3, 6), "mon_chickenbot");
+        w.zombies[0].hp = 1;
+        let witness = w.zombies[1].spawn_index;
+        w.blast_at(at(3, 0), stats, 0);
+        let witness = w.monster_index(witness).unwrap();
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.zombies[witness].anger_at_mount("player"), 15, "{settled}");
+    }
+}
+
+/// BN's `can_hear`: a deaf rabbit does not start at a noise. The check gives
+/// the rabbit the state Deaf and lets it hear 65 dB.
+#[test]
+fn a_deaf_monster_hears_nothing() {
     let mut w = noon();
-    put(&mut w, at(3, 0), "mon_chickenbot");
-    put(&mut w, at(3, 6), "mon_chickenbot");
-    w.zombies[0].hp = 1;
-    let witness = w.zombies[1].spawn_index;
-    w.blast_at(at(3, 0), stats, 0);
-    let witness = w.monster_index(witness).unwrap();
-    assert_eq!(w.zombies.len(), 1);
-    assert_eq!(w.zombies[witness].anger_at_mount("player"), 15);
+    let rabbit = put(&mut w, at(5, 0), "mon_rabbit");
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    let before = feels(&w, rabbit);
+    let (slot, p) = (w.zombies[rabbit].spawn_index, w.zombies[rabbit].position);
+    w.afflict_monster(slot, crate::MonsterCondition::Deaf, 100, 1)
+        .unwrap();
+    w.emit_sound(p, 65).unwrap();
+    let def = w.kind_definition(rabbit).unwrap();
+    w.hear(rabbit, def, 1);
+    assert_eq!(feels(&w, rabbit), before);
+}
+
+/// A noise that draws a monster without frightening it is passed over below
+/// 90 dB when a neutral faction makes it. No species of the game has both, so
+/// a wasp, neutral to robots, gets the SOUND trigger of its insect species
+/// added. A robot makes a noise, then a louder one, then a person one.
+#[test]
+fn a_drawn_monster_passes_over_neutral_noise() {
+    let data = crate::catalog::checkout::data();
+    let mut wasp_def = data.monster_definition("mon_wasp").unwrap().clone();
+    wasp_def.traits.temper.anger.insert("SOUND".to_owned());
+    let robot = &data
+        .monster_definition("mon_secubot")
+        .unwrap()
+        .default_faction;
+    let relation = data.faction_relation(&wasp_def.default_faction, robot);
+    assert_eq!(relation, FactionRelation::Neutral);
+    let heard = |volume: u8, by_robot: bool| {
+        let mut w = noon();
+        let wasp = put(&mut w, at(5, 0), "mon_wasp");
+        let bot = put(&mut w, at(9, 0), "mon_secubot");
+        let before = feels(&w, wasp).0;
+        let p = w.zombies[wasp].position;
+        if by_robot {
+            let kind = w.zombies[bot].kind;
+            w.monster_noise(kind, p, volume, 0);
+        } else {
+            w.emit_sound(p, volume).unwrap();
+        }
+        w.hear(wasp, &wasp_def, 1);
+        feels(&w, wasp).0 - before
+    };
+    assert_eq!(heard(70, true), 0);
+    assert!(heard(100, true) > 0);
+    assert!(heard(70, false) > 0);
+}
+
+/// The weather muffles a noise once. Under heavy rain a noise of 40 dB still
+/// passes the floor of 33 dB around a rabbit, as in BN.
+#[test]
+fn the_weather_counts_once_against_a_noise() {
+    let mut w = noon();
+    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+        .unwrap();
+    w.environment
+        .as_mut()
+        .unwrap()
+        .current
+        .as_mut()
+        .unwrap()
+        .sound_attenuation = 8;
+    let rabbit = put(&mut w, at(5, 0), "mon_rabbit");
+    let before = feels(&w, rabbit).1;
+    let p = w.zombies[rabbit].position;
+    w.emit_sound(p, 40).unwrap();
+    let def = w.kind_definition(rabbit).unwrap();
+    w.hear(rabbit, def, 1);
+    assert_eq!(before - feels(&w, rabbit).1, 4);
+}
+
+/// PRIORITIZE_TARGETS divides the distance by the target's power, 2 for an
+/// unarmed person. The zombie master takes a person 8 squares away as within
+/// 5, and one 12 squares away not.
+#[test]
+fn a_smart_monster_rates_how_near_a_person_is() {
+    for (away, anger) in [(8, 5), (12, 0)] {
+        let mut w = noon();
+        let master = put(&mut w, at(away, 0), "mon_zombie_master");
+        let def = w.kind_definition(master).unwrap().clone();
+        let mut now = w.zombies[master].temperament(&def);
+        now.anger = 0;
+        w.zombies[master].keep_temperament(&def, now);
+        regard(&mut w, master);
+        assert_eq!(feels(&w, master).0, anger, "{away}");
+    }
 }
 
 /// Each monster that heals in view is told of by itself.

@@ -114,6 +114,17 @@ pub struct Healed {
 #[serde(deny_unknown_fields)]
 pub(super) struct Heals {
     rows: Vec<Healed>,
+    /// Monsters in view that the sun burned during the last action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    burnt: Vec<Burnt>,
+}
+
+/// A monster that the survivor saw burn in the sunlight.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Burnt {
+    slot: usize,
+    monster: String,
 }
 
 impl Subsystem for Heals {
@@ -121,15 +132,16 @@ impl Subsystem for Heals {
         gates::COMBAT_MONSTER_MOOD
     }
     fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
+        let known = |monster: &str| world.map.catalog().monster_definition(monster).is_some();
         ensure!(
-            !self.rows.is_empty()
+            !(self.rows.is_empty() && self.burnt.is_empty())
                 && self.rows.len() <= MAX_HEALED
-                && self.rows.iter().all(|row| row.amount > 0
-                    && world
-                        .map
-                        .catalog()
-                        .monster_definition(&row.monster)
-                        .is_some()),
+                && self.burnt.len() <= MAX_HEALED
+                && self
+                    .rows
+                    .iter()
+                    .all(|row| row.amount > 0 && known(&row.monster))
+                && self.burnt.iter().all(|row| known(&row.monster)),
             "invalid healing notice"
         );
         Ok(())
@@ -353,6 +365,32 @@ impl World<'_> {
     /// monster. The next action clears it.
     pub fn healed_monsters(&self) -> &[Healed] {
         self.features.heals.as_deref().map_or(&[], |h| &h.rows)
+    }
+
+    /// The kinds of the monsters seen to burn in the sunlight during the last
+    /// action, one for each monster.
+    pub fn sunburnt_monsters(&self) -> impl ExactSizeIterator<Item = &str> {
+        let rows = self.features.heals.as_deref().map_or(&[][..], |h| &h.burnt);
+        rows.iter().map(|row| row.monster.as_str())
+    }
+
+    fn note_sunburn(&mut self, index: usize) {
+        let actor = &self.zombies[index];
+        if !self.can_see(actor.position) {
+            return;
+        }
+        let row = Burnt {
+            slot: actor.spawn_index,
+            monster: actor.kind.id().to_owned(),
+        };
+        let burnt = &mut self
+            .features
+            .heals
+            .get_or_insert_with(Default::default)
+            .burnt;
+        if burnt.len() < MAX_HEALED && !burnt.contains(&row) {
+            burnt.push(row);
+        }
     }
 
     pub(super) fn clear_heal_notices(&mut self) {
@@ -710,6 +748,7 @@ impl World<'_> {
                 self.restore_morale(index, def);
             }
             if self.zombies[index].flagged(def, "SUNDEATH") && self.sunlit(position) {
+                self.note_sunburn(index);
                 self.apply_monster_hit(index, 100, super::death::KillCredit::Other);
             }
         }
@@ -783,36 +822,48 @@ impl World<'_> {
         ambient.saturating_sub(if good { 20 } else { 10 }).max(10)
     }
 
-    /// SOUND: `monster::hear_sound` of the noises of the last second. A noise
-    /// without a monster that made it is taken for one of people.
+    /// SOUND: `monster::hear_sound` of the noises of the last second, by
+    /// those that BN's `can_hear` lets hear. A noise without a monster that
+    /// made it is taken for one of people.
     fn hear(&mut self, index: usize, def: &MonsterDefinition, second: u64) {
         let afraid = def.fear_triggers.contains("SOUND");
         let actor = &self.zombies[index];
-        if !actor.flagged(def, "HEARS") || !(afraid || def.traits.temper.anger.contains("SOUND")) {
+        let angry = def.traits.temper.anger.contains("SOUND");
+        let end = second * SECOND;
+        if !actor.flagged(def, "HEARS") || actor.deafened(end) || !(afraid || angry) {
             return;
         }
-        let end = second * SECOND;
         let at = actor.position;
         let floor = self.hearing_floor(at, actor.flagged(def, "GOODHEARING"));
         let every = afraid && def.fear_triggers.contains("PLAYER_CLOSE");
+        // BN's monsters that the noise draws and does not frighten off: they
+        // also pass over the noise of neutral factions.
+        let drawn = angry && !(afraid && def.fear_triggers.contains("HOSTILE_CLOSE"));
+        let drawn = drawn && !actor.is_pet();
+        // The weather muffled the noise when it was made. BN raises only the
+        // noise around the listener, which is part of the floor.
+        let muffled = self.weather().map_or(0, |w| w.sound_attenuation);
         let catalog = self.map.catalog();
         let own = &def.default_faction;
         let mut single = Vec::new();
         let mut loudest = None;
         for noise in self.heard_between(at, end.saturating_sub(SECOND), end) {
-            if noise.volume < floor {
+            let volume = noise.volume.saturating_add(muffled);
+            if volume < floor {
                 continue;
             }
             let maker = noise.maker.as_deref();
             let source = maker.unwrap_or(PLAYER);
-            // The own and friendly factions are not heard unless it is an alarm.
-            if noise.emitted < 90
+            // The own and friendly factions are not heard unless it is loud.
+            let relation = catalog.faction_relation(own, source);
+            if noise.emitted.saturating_add(muffled) < 90
                 && (source == own
-                    || catalog.faction_relation(own, source) == FactionRelation::Friendly)
+                    || relation == FactionRelation::Friendly
+                    || drawn && relation == FactionRelation::Neutral)
             {
                 continue;
             }
-            let amount = i32::from(noise.volume) / 10;
+            let amount = i32::from(volume) / 10;
             let hostile = maker.is_none()
                 || matches!(
                     catalog.faction_relation(source, own),
@@ -872,17 +923,23 @@ impl World<'_> {
                 new.anger = new.anger.saturating_add(amount);
             }
         };
-        // The distance of the current target, as BN's `dist`.
-        let mut best = sight;
-        let seen =
-            self.hp > 0 && distance(at, self.player) < sight && self.sees_survivor(actor, now);
+        // A monster that rates its targets divides each distance by the
+        // target's power. Without that the rating is the distance.
+        let smart = actor.flagged(def, "PRIORITIZE_TARGETS");
+        // The rating of the current target, as BN's `dist`.
+        let mut best = if smart { 8.6 } else { f32::from(sight) };
+        let apart = distance(at, self.player);
+        let seen = self.hp > 0
+            && (apart < sight || smart && apart == sight)
+            && self.sees_survivor(actor, now);
+        let survivor_power = (smart).then(|| self.survivor_power());
         let mut target = None;
         let mut fleeing = false;
         if seen {
-            best = distance(at, self.player);
+            best = rules::rating(apart, survivor_power);
             target = Some(Target::Survivor);
             fleeing = actor.flees_from(start, self.player);
-            if best <= 5 {
+            if best <= 5.0 {
                 if anger_at("PLAYER_CLOSE") {
                     raise(&mut new, 5);
                     new.aggro |= draw(new.anger, rolls);
@@ -900,22 +957,21 @@ impl World<'_> {
                     .filter(|&i| i != index && self.zombies[i].kind.id() == baby)
                     .collect();
                 // BN writes this loop twice over one running distance.
-                let mut limit = u32::from(best);
                 for &cub in cubs.iter().chain(&cubs) {
                     let cub = &self.zombies[cub];
-                    let d = u32::from(distance(cub.position, self.player));
-                    limit = if d > 0 && d < limit && self.sees_survivor(cub, now) {
-                        d
+                    let rating =
+                        rules::rating(distance(cub.position, self.player), survivor_power);
+                    best = if (smart || rating < best) && self.sees_survivor(cub, now) {
+                        rating
                     } else {
-                        u32::MAX
+                        f32::MAX
                     };
-                    if limit <= 3 {
+                    if best <= 3.0 {
                         raise(&mut new, 8);
                         new.morale = new.morale.saturating_add(4);
                         new.aggro = true;
                     }
                 }
-                best = u16::try_from(limit).unwrap_or(u16::MAX);
             }
         }
         if def.player_relation != FactionRelation::Friendly
@@ -927,7 +983,16 @@ impl World<'_> {
                 if d > sight {
                     continue;
                 }
-                let closer = d < best && self.sees_actor_at(actor, npc.position, 100, now);
+                let power = smart.then(|| self.resident_power(npc.id));
+                let rating = rules::rating(d, power);
+                let rating = if (smart || rating < best)
+                    && self.sees_actor_at(actor, npc.position, 100, now)
+                {
+                    rating
+                } else {
+                    f32::MAX
+                };
+                let closer = rating < best;
                 let flees = actor.flees_from(start, npc.position);
                 // BN takes a hated person also when farther or out of sight.
                 if def.player_relation == FactionRelation::Hate
@@ -935,11 +1000,11 @@ impl World<'_> {
                         && (fleeing || actor.attitude(npc.position) == MonsterAttitude::Attack)
                     || !fleeing && flees
                 {
-                    best = if closer { d } else { u16::MAX };
+                    best = rating;
                     target = Some(Target::Resident(npc.id));
                 }
                 fleeing |= flees;
-                if !closer || d > 5 {
+                if rating > 5.0 {
                     continue;
                 }
                 if anger_at("PLAYER_CLOSE") {
@@ -957,15 +1022,23 @@ impl World<'_> {
         if group {
             for (i, other) in self.zombies.iter().enumerate() {
                 let d = distance(at, other.position);
-                if i != index
-                    && d <= 10
-                    && d < best
-                    && self
-                        .kind_definition(i)
-                        .is_some_and(|d| d.default_faction == def.default_faction)
+                let Some(kind) = self
+                    .kind_definition(i)
+                    .filter(|d| i != index && d.default_faction == def.default_faction)
+                else {
+                    continue;
+                };
+                let power = smart.then(|| {
+                    let electronic = other.flagged(kind, "ELECTRONIC");
+                    rules::monster_power(kind.combat.size_penalty, electronic)
+                });
+                let rating = rules::rating(d, power);
+                if d <= sight
+                    && rating <= 10.0
+                    && (smart || rating < best)
                     && self.sees_actor_at(actor, other.position, 100, now)
                 {
-                    new.morale = new.morale.saturating_add(10 - i32::from(d));
+                    new.morale = new.morale.saturating_add(10 - rating as i32);
                 }
             }
         }
@@ -988,6 +1061,58 @@ impl World<'_> {
             actor.keep_temperament(def, new);
         }
         actor.resent(def, PLAYER, remembered);
+    }
+
+    /// BN's `Character::power_rating`: what a person holds, a huge body and
+    /// power armor.
+    fn person_power(&self, weapon: Option<crate::Item>, worn: &[u64], huge: bool) -> i8 {
+        let flagged = |item, flag: &str| {
+            self.item_definition(item)
+                .is_some_and(|d| d.flags.contains(flag))
+        };
+        if worn
+            .iter()
+            .filter_map(|&id| self.kind_of_batch(id))
+            .any(|item| flagged(item, "POWERARMOR_EXO"))
+        {
+            return 5;
+        }
+        let held = weapon.and_then(|item| self.item_definition(item));
+        let power = match held {
+            Some(d) if d.volume_ml <= 250 => 2,
+            Some(d) if d.kind == "GUN" => 4,
+            Some(d) if d.bashing.max(d.cutting) > 12 => 3,
+            _ => 2,
+        };
+        power + i8::from(huge)
+    }
+
+    fn kind_of_batch(&self, id: u64) -> Option<crate::Item> {
+        self.items
+            .batches()
+            .find(|&(first, _)| first == id)
+            .map(|(_, batch)| batch.kind)
+    }
+
+    fn survivor_power(&self) -> i8 {
+        let huge = self
+            .mutations()
+            .filter_map(|m| m.body_size.as_deref())
+            .last()
+            == Some("HUGE");
+        let worn: Vec<u64> = self.worn_armor_ids().collect();
+        self.person_power(self.weapon(), &worn, huge)
+    }
+
+    fn resident_power(&self, id: u32) -> i8 {
+        let gear = self
+            .npcs()
+            .find(|n| n.id == id)
+            .and_then(|n| n.gear.as_ref());
+        let weapon = gear
+            .and_then(|g| g.weapon)
+            .and_then(|id| self.kind_of_batch(id));
+        self.person_power(weapon, gear.map_or(&[], |g| &g.worn), false)
     }
 
     fn survivor_health_percent(&self) -> u32 {
