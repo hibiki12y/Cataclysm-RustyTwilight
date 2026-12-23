@@ -248,7 +248,9 @@ impl<'a> World<'a> {
         self.items.isolate(item);
         let mut batch = self.items.batches.remove(&item).expect("isolated item");
         match batch.position.take() {
-            Some(at) => self.items.remove_ground(at, batch.kind, u32::from(batch.count)),
+            Some(at) => self
+                .items
+                .remove_ground(at, batch.kind, u32::from(batch.count)),
             None => {
                 self.items
                     .quantities
@@ -317,7 +319,8 @@ impl<'a> World<'a> {
         for child in children {
             let mut batch = self.items.nested.remove(child);
             batch.position = Some(at);
-            self.items.add_ground(at, batch.kind, u32::from(batch.count));
+            self.items
+                .add_ground(at, batch.kind, u32::from(batch.count));
             self.items.batches.insert(child, batch);
             let drop = self.settle_overflowing(at, &[child], false);
             if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
@@ -387,7 +390,8 @@ impl<'a> World<'a> {
         }
         let mut batch = batch;
         batch.position = Some(at);
-        self.items.add_ground(at, batch.kind, u32::from(batch.count));
+        self.items
+            .add_ground(at, batch.kind, u32::from(batch.count));
         self.items.batches.insert(item, batch);
         Ok(true)
     }
@@ -547,6 +551,37 @@ mod tests {
         let data = crate::catalog::checkout::data();
         let there = World::new(spec.build(data).unwrap(), HERE).unwrap();
         w.enter_zone("forest", Some(there)).unwrap();
+    }
+
+    /// A package that opens becomes another type. No opened package fits while
+    /// the count of that type is full, and the refusal changes nothing. Fill
+    /// the count by hand, because the limit is 32 bits in new games.
+    #[test]
+    fn no_package_opens_into_a_full_count() {
+        let mut w = game();
+        let sack = give(&mut w, "bag_canvas");
+        let pack = give(&mut w, "plastic_bag_vac");
+        let hammer = give(&mut w, "hammer");
+        w.nest(hammer, pack);
+        w.nest(pack, sack);
+        let opened = w.map.catalog().item_kind("bag_plastic").unwrap();
+        let limit = w.quantity_limit();
+        let fill = |w: &mut World, total| {
+            w.items.quantities.entry(opened).or_default().total = total;
+        };
+        let state = |w: &World| serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        fill(&mut w, limit);
+        let unchanged = state(&w);
+        assert_eq!(w.empty_preview(pack), Err(NestDenial::TooMany));
+        assert_eq!(w.take_out_preview(hammer), Err(NestDenial::TooMany));
+        assert!(w.empty_container(pack).is_err());
+        assert_eq!(state(&w), unchanged);
+        assert_eq!(w.items.quantities[&opened].total, limit);
+        // Room for one more is enough.
+        fill(&mut w, limit - 1);
+        w.empty_container(pack).unwrap();
+        assert_eq!(w.nested(sack).map(|n| n.kind).collect::<Vec<_>>(), [opened]);
+        assert_eq!(w.items.quantities[&opened].total, limit);
     }
 
     /// A self-charging cell in a sack is processed like a loose cell in the
